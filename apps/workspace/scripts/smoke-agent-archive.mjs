@@ -227,24 +227,26 @@ try {
     "archived-agents-menu-agent-" + agent.id
   );
   await expect(archivedRow).toBeVisible();
-  const history = sent
+  // The current client lists the subscribed archive head without fetching a history page.
+  const head = sent
     .slice(fresh)
     .find(
-      ({ type, filter }) =>
-        type === "fetch_agent_history_request" && filter?.archivedOnly
+      ({ type, args }) =>
+        type === "agent.archive.sync.request" && args?.workspaceId === workspace.id
     );
-  assert.ok(history);
-  assert.equal(history.filter.workspaceId, workspace.id);
-  assert.equal(history.filter.excludeSubagents, true);
-  const historyPage = await response(history.requestId);
-  assert.equal(historyPage.type, "fetch_agent_history_response");
-  assert.deepEqual(
-    historyPage.payload.entries.map(({ agent }) => agent.id),
-    [agent.id]
-  );
+  assert.ok(head?.subscribe);
+  const snapshot = await response(head.requestId);
+  assert.equal(snapshot.type, "agent.archive.sync.response");
+  assert.equal(snapshot.payload.error, null);
+  assert.equal(snapshot.payload.sync.mode, "snapshot");
+  const entries = snapshot.payload.snapshot.items.map(({ value }) => value);
+  assert.deepEqual(entries.map(({ id }) => id), [agent.id]);
+  assert.equal(entries[0].archivedAt, archived.payload.archivedAt);
   assert.equal(
-    historyPage.payload.entries[0].agent.archivedAt,
-    archived.payload.archivedAt
+    sent.slice(fresh).some(({ type, filter }) =>
+      type === "fetch_agent_history_request" && filter?.archivedOnly
+    ),
+    false
   );
 
   await archivedRow.click();
