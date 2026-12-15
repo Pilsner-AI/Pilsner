@@ -162,7 +162,9 @@ def exercise(binary, root):
             schema = advertised[name]["inputSchema"]
             flag = schema["properties"]["archiveOnFinish"]
             assert flag["type"] == "boolean" and "const" not in flag
-            assert ("archiveOnFinish" in schema["required"]) == (name == "create_schedule")
+            assert "archiveOnFinish" not in schema["required"]
+            if name == "create_schedule":
+                assert flag["default"] is True
             assert schema["properties"]["isolation"]["enum"] == ["local", "worktree"]
         assert call("list_schedules")["schedules"][0]["id"] == interval
         assert call("inspect_schedule", id=interval)["cadence"]["type"] == "every"
@@ -176,7 +178,9 @@ def exercise(binary, root):
         call("run_schedule_once", id=" ", fail=True)
 
         common = {"prompt": "first scheduled prompt", "cron": FUTURE_CRON}
-        call("create_schedule", workspace=workspace, caller=caller, fail=True, **common)
+        default_job = call("create_schedule", workspace=workspace, caller=caller, **common)
+        assert default_job["target"]["config"]["archiveOnFinish"] is True
+        assert call("delete_schedule", id=default_job["id"]) == {"success": True}
         common["archiveOnFinish"] = False
         for bad in (
             {"isolation": "worktree", "archiveOnFinish": True}, {"archiveOnFinish": None},

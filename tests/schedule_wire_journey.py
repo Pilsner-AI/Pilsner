@@ -106,7 +106,23 @@ def exercise(binary, root):
             "update", scheduleId=job, name="must not be written", fail=True,
             newAgentConfig={"cwd": str(root / "missing"), "archiveOnFinish": True},
         )
+        for invalid in (
+            {"newAgentConfig": {"thinkingOptionId": "unsupported-fixture"}},
+            {"newAgentConfig": {"isolation": "container"}},
+            {"newAgentConfig": {"archiveOnFinish": "true"}},
+            {"newAgentConfig": {"unknown": True}},
+            {"maxRuns": 0}, {"expiresAt": "not-a-date"},
+        ):
+            wire("update", scheduleId=job, name="must not be written", fail=True, **invalid)
         assert wire("inspect", scheduleId=job)["schedule"] == edited
+
+        limited = wire("update", scheduleId=job, maxRuns=2,
+                       expiresAt="2099-01-01T00:00:00Z")["schedule"]
+        assert limited["maxRuns"] == 2 and limited["expiresAt"] == "2099-01-01T00:00:00Z"
+        assert limited["nextRunAt"] == created["nextRunAt"]
+        cleared = wire("update", scheduleId=job, maxRuns=None, expiresAt=None)["schedule"]
+        assert cleared["maxRuns"] is None and cleared["expiresAt"] is None
+        assert cleared["target"] == edited["target"]
 
         request = str(uuid4())
         ran = wire("run-once", request_id=request, scheduleId=job)["schedule"]
@@ -141,6 +157,10 @@ def exercise(binary, root):
         assert [call["cwd"] for call in starts] == [str(checkout)], starts
         assert len(turns) == 1 and turns[0]["effort"] == "high", turns
         assert prompt in turns[0]["input"][0]["text"], turns
+        changed = wire("update", scheduleId=job, newAgentConfig={"thinkingOptionId": None})["schedule"]
+        assert "thinkingOptionId" not in changed["target"]["config"]
+        assert changed["runs"] == [run]
+        assert cli("agent", "inspect", aid)["thinkingOptionId"] == "high"
     print("PASS: graphical schedule patch, rejection, worktree run, and replay")
 
 

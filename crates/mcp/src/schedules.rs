@@ -105,7 +105,7 @@ fn schema(name: &str) -> (Value, Vec<&'static str>) {
         fields["cwd"] = json!({"type":"string","minLength":1,"maxLength":4096,
             "description":"Registered working directory. Required without a launch workspace."});
         fields["archiveOnFinish"] = archive_on_finish_schema();
-        required.push("archiveOnFinish");
+        fields["archiveOnFinish"]["default"] = json!(true);
     }
     if matches!(name, "create_schedule" | "update_schedule") {
         fields["isolation"] = json!({"type":"string","enum":["local","worktree"],

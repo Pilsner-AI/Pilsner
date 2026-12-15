@@ -282,7 +282,7 @@ passing one codec case does not qualify every client or the entire workflow.
 
 ## Scheduled run workspaces
 
-MCP `create_schedule` requires a boolean `archiveOnFinish`.
+MCP `create_schedule` accepts a boolean `archiveOnFinish` (default `true`).
 `update_schedule` can change this and `isolation` for later runs.
 The default, `local`, creates a separate workspace and agent sharing the
 source directory. With `worktree`, a registered Git project gets a new
@@ -303,6 +303,15 @@ Restoring an archived workspace does not arm automatic archival again.
 Schedules saved without this option before the migration keep their
 previous target behavior. Existing-agent heartbeats do not create or
 archive workspaces.
+
+For a graphical new-agent schedule, `schedule/update` accepts a nested
+`newAgentConfig`. Change the registered `cwd`, `provider`, `model`, `modeId`,
+`thinkingOptionId`, `isolation` and `archiveOnFinish` for future invocations.
+Omitted choices remain unchanged. Null clears an optional model, mode or
+thinking choice. Top-level `maxRuns` and RFC 3339 `expiresAt` can also be
+cleared with null. The daemon validates the entire patch and checks
+permissions on resolved resources before writing. A request ID cannot be
+reused with different input. Changes do not modify previously created agents.
 
 The legacy MCP `every` update is accepted only when the interval maps
 exactly to five-field cron. A blank `every` or `cron` counts as omitted.

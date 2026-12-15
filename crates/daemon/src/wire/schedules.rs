@@ -7,6 +7,9 @@ use pilsner_automation::{
 };
 use uuid::Uuid;
 
+#[path = "schedule_patch.rs"]
+mod schedule_patch;
+
 fn stamp(value: i64) -> Result<String> {
     Ok(DateTime::from_timestamp(value, 0)
         .context("invalid schedule timestamp")?
@@ -89,7 +92,7 @@ async fn target(h: &Host, input: &Value) -> Result<Target> {
             let c = &input["config"];
             let worktree = worktree_option(c, false)?;
             ensure!(c.get("archiveOnFinish").is_none_or(Value::is_boolean)
-                && ["thinkingOptionId","systemPrompt","mcpServers","featureValues","providerOptions"].iter().all(|key|c[key].is_null() || c[key].as_object().is_some_and(|o|o.is_empty())),
+                && ["systemPrompt","mcpServers","featureValues","providerOptions"].iter().all(|key|c[key].is_null() || c[key].as_object().is_some_and(|o|o.is_empty())),
                 "unsupported scheduled-agent settings");
             let cwd = string(c, "cwd")?;
             let id =
@@ -100,11 +103,26 @@ async fn target(h: &Host, input: &Value) -> Result<Target> {
                 })
                 .await?;
             let opt = |k: &str| c[k].as_str().map(str::to_owned);
+            let thinking_option_id = crate::agent_config::choice(&c["thinkingOptionId"])?;
+            if thinking_option_id.is_some() {
+                let mut launch = h.config.read().await.catalog.launch(
+                    &string(c, "provider")?,
+                    &string(c, "cwd")?,
+                    "",
+                    &pilsner_catalog::LaunchOptions {
+                        model: opt("model"),
+                        mode_id: opt("modeId"),
+                        ..Default::default()
+                    },
+                )?;
+                launch.select_thinking(thinking_option_id.clone())?;
+            }
             Ok(Target::WorkspaceAgent {
                 id,
                 provider: string(c, "provider")?,
                 model: opt("model"),
                 mode_id: opt("modeId"),
+                thinking_option_id,
                 title: opt("title"),
                 worktree,
                 archive_on_finish: Some(c["archiveOnFinish"].as_bool().unwrap_or(true)),
@@ -173,6 +191,16 @@ async fn perform(
     let request = string(m, "requestId")?;
     let now = Utc::now().timestamp();
     let mut id = m["scheduleId"].as_str().unwrap_or_default().to_owned();
+    if !new_agent_only
+        && kind == "schedule/update"
+        && ["newAgentConfig", "maxRuns", "expiresAt"]
+            .iter()
+            .any(|k| m.get(k).is_some())
+    {
+        let update = schedule_patch::graphical(m)?;
+        let result = change_new_agent(h, principal, kind, &update, request, false).await?;
+        return Ok(json!({"schedule":result,"error":null}));
+    }
     if kind == "schedule/create" {
         let spec = if new_agent_only {
             create_mcp_spec(h, m).await?
@@ -280,12 +308,6 @@ async fn perform(
                 return Ok(json!({"scheduleId":id,"error":null}));
             }
             "schedule/update" => {
-                ensure!(
-                    ["maxRuns", "expiresAt", "newAgentConfig"]
-                        .iter()
-                        .all(|k| input.get(k).is_none()),
-                    "limit and target changes require a new schedule"
-                );
                 let name = input
                     .get("name")
                     .map(|v| v.as_str().unwrap_or("Scheduled task").to_owned());
@@ -392,6 +414,7 @@ fn project(
             }
             if let Target::WorkspaceAgent {
                 mode_id,
+                thinking_option_id,
                 title,
                 archive_on_finish,
                 worktree,
@@ -406,6 +429,9 @@ fn project(
                 }
                 if let Some(mode) = mode_id {
                     config["modeId"] = json!(mode);
+                }
+                if let Some(choice) = thinking_option_id {
+                    config["thinkingOptionId"] = json!(choice);
                 }
                 if let Some(title) = title {
                     config["title"] = json!(title);
@@ -597,7 +623,7 @@ pub(super) async fn mcp(
         return heartbeat(h, principal, kind, args, key).await;
     }
     if matches!(kind, "schedule/update" | "schedule/delete") {
-        return change_new_agent(h, principal, kind, args, key).await;
+        return change_new_agent(h, principal, kind, args, key, true).await;
     }
     let mut input = args.clone();
     input["requestId"] = json!(key);
@@ -619,6 +645,7 @@ async fn change_new_agent(
     kind: &str,
     args: &Value,
     key: String,
+    mcp: bool,
 ) -> Result<Value> {
     let id = string(args, "scheduleId")?;
     let (mut store, schedule) = {
@@ -633,18 +660,19 @@ async fn change_new_agent(
         .await??
     };
 
-    let (source_id, provider, model, mode_id, title, archive_on_finish, worktree) =
+    let (source_id, provider, model, mode_id, thinking, title, archive_on_finish, worktree) =
         match &schedule.spec.target {
             Target::Workspace {
                 id,
                 provider,
                 model,
-            } => (id, provider, model, None, None, None, false),
+            } => (id, provider, model, None, None, None, None, false),
             Target::WorkspaceAgent {
                 id,
                 provider,
                 model,
                 mode_id,
+                thinking_option_id,
                 title,
                 archive_on_finish,
                 worktree,
@@ -653,6 +681,7 @@ async fn change_new_agent(
                 provider,
                 model,
                 mode_id.clone(),
+                thinking_option_id.clone(),
                 title.clone(),
                 *archive_on_finish,
                 *worktree,
@@ -721,16 +750,30 @@ async fn change_new_agent(
     if let Some(prompt) = args["prompt"].as_str() {
         spec.prompt = prompt.to_owned();
     }
-    let trigger = mcp_cadence_update(args, &spec.trigger)?;
+    let trigger = if mcp {
+        mcp_cadence_update(args, &spec.trigger)?
+    } else {
+        args.get("cadence").map(cadence).transpose()?
+    };
     let cadence_changed = trigger.is_some();
     if let Some(trigger) = trigger {
         spec.trigger = trigger;
     }
-    let expires_after = match (args["expiresIn"].as_str(), args["clearExpires"] == true) {
-        (Some(_), true) => anyhow::bail!("specify at most one of expiresIn or clearExpires"),
-        (Some(value), false) => Some(Some(expiry_seconds(value)?)),
-        (None, true) => Some(None),
-        (None, false) => None,
+    let now = Utc::now().timestamp();
+    let expires_after = if let Some(expiry) = args.get("expiresAt") {
+        Some(
+            expiry
+                .as_str()
+                .map(|s| DateTime::parse_from_rfc3339(s).map(|value| value.timestamp() - now))
+                .transpose()?,
+        )
+    } else {
+        match (args["expiresIn"].as_str(), args["clearExpires"] == true) {
+            (Some(_), true) => anyhow::bail!("specify at most one of expiresIn or clearExpires"),
+            (Some(value), false) => Some(Some(expiry_seconds(value)?)),
+            (None, true) => Some(None),
+            (None, false) => None,
+        }
     };
     let max_runs = args
         .get("maxRuns")
@@ -746,6 +789,7 @@ async fn change_new_agent(
                 "provider",
                 "model",
                 "mode",
+                "thinkingOptionId",
                 "cwd",
                 "isolation",
                 "archiveOnFinish"
@@ -760,16 +804,28 @@ async fn change_new_agent(
         .get("mode")
         .map(|value| value.as_str().map(str::to_owned))
         .unwrap_or(mode_id);
+    let thinking = match args.get("thinkingOptionId") {
+        Some(value) => crate::agent_config::choice(value)?,
+        None => thinking,
+    };
     if destination.id != source.id
-        || ["provider", "model", "mode", "archiveOnFinish", "isolation"]
-            .iter()
-            .any(|key| args.get(*key).is_some())
+        || [
+            "provider",
+            "model",
+            "mode",
+            "thinkingOptionId",
+            "archiveOnFinish",
+            "isolation",
+        ]
+        .iter()
+        .any(|key| args.get(*key).is_some())
     {
         spec.target = Target::WorkspaceAgent {
             id: destination.id.clone(),
             provider: provider.clone(),
             model: model.clone(),
             mode_id: mode_id.clone(),
+            thinking_option_id: thinking.clone(),
             title,
             worktree,
             archive_on_finish: args["archiveOnFinish"]
@@ -809,7 +865,7 @@ async fn change_new_agent(
             );
         }
     }
-    let launch = cfg.catalog.launch(
+    let mut launch = cfg.catalog.launch(
         &provider,
         &destination.cwd,
         "",
@@ -820,6 +876,7 @@ async fn change_new_agent(
         },
     )?;
     drop(cfg);
+    launch.select_thinking(thinking)?;
     let (_, mut launch_args) = spec.request();
     launch_args["cwd"] = json!(destination.cwd);
     launch_args["model"] = json!(launch.model);
@@ -853,9 +910,8 @@ async fn change_new_agent(
         request: args.clone(),
     };
     tokio::task::spawn_blocking(move || {
-        let now = Utc::now().timestamp();
         let job = store.edit_new_agent(&id, patch, now, &key)?;
-        project(&store, job, &directories, true, now, true)
+        project(&store, job, &directories, true, now, mcp)
     })
     .await?
 }
@@ -1046,9 +1102,7 @@ fn mcp_cron(input: &Value) -> Result<Trigger> {
 
 async fn create_mcp_spec(h: &Host, input: &Value) -> Result<Spec> {
     let worktree = worktree_option(input, false)?;
-    let archive_on_finish = input["archiveOnFinish"]
-        .as_bool()
-        .context("archiveOnFinish must be a boolean")?;
+    let archive_on_finish = input["archiveOnFinish"].as_bool().unwrap_or(true);
     let prompt = string(input, "prompt")?;
     let trigger = mcp_cron(input)?;
     let opt = |key: &str| input[key].as_str().map(str::to_owned);
@@ -1107,6 +1161,7 @@ async fn create_mcp_spec(h: &Host, input: &Value) -> Result<Spec> {
         h.config.read().await.catalog.enabled(&provider),
         "unknown or disabled provider"
     );
+    let thinking_option_id = caller.as_ref().and_then(|a| a.thinking_option_id.clone());
     let mode_id = caller
         .filter(|a| a.provider == provider)
         .and_then(|a| a.mode_id);
@@ -1122,6 +1177,7 @@ async fn create_mcp_spec(h: &Host, input: &Value) -> Result<Spec> {
             provider,
             model,
             mode_id,
+            thinking_option_id,
             title: None,
             worktree,
             archive_on_finish: Some(archive_on_finish),
