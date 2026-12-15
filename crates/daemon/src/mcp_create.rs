@@ -36,102 +36,6 @@ fn checked_id(value: Option<String>) -> Result<Option<String>> {
     choice(value.map(Value::String).as_ref(), "launch ID", 256)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::access::AccessPolicy;
-    use pilsner_client::{Auth, Client};
-
-    struct DenyEffective;
-
-    impl AccessPolicy for DenyEffective {
-        fn authorize(&self, _: Origin, _: Option<&str>, method: &str, args: &Value) -> Result<()> {
-            ensure!(method != "mcp.agent.create", "MCP alias reached policy");
-            if method == "agent.create" {
-                ensure!(
-                    args["provider"] == "synthetic"
-                        && args["model"] == "vendor/real"
-                        && args["cwd"].is_string()
-                        && args["background"] == true,
-                    "policy did not receive the effective creation request"
-                );
-                anyhow::bail!("effective model denied");
-            }
-            Ok(())
-        }
-    }
-
-    #[tokio::test]
-    async fn create_checks_the_effective_model_and_rejects_remote_callers() -> Result<()> {
-        let temp = tempfile::tempdir()?;
-        let home = temp.path().join("home");
-        crate::init_home(&home)?;
-        let password = "synthetic-loopback-password";
-        let password_file = temp.path().join("password");
-        fs::write(&password_file, password)?;
-        fs::write(
-            home.join("config.json"),
-            json!({
-                "listen":"127.0.0.1:0",
-                "passwordFile":password_file,
-                "providers":{"synthetic":{
-                    "adapter":"codex","command":temp.path().join("missing-synthetic-executable"),
-                    "models":[{"id":"vendor/real","aliases":["friendly"]}]
-                }}
-            })
-            .to_string(),
-        )?;
-        let host = tokio::spawn(crate::serve_with_policy(
-            home.clone(),
-            None,
-            None,
-            Arc::new(DenyEffective),
-        ));
-        let endpoint = tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                if let Ok(endpoint) = crate::read_endpoint(&home) {
-                    break endpoint;
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await?;
-        let url = format!("ws://{}/ws", endpoint.listen);
-        let token = fs::read_to_string(home.join("runtime/local-credential"))?;
-        let mut owner = Client::connect(&url, Auth::Local(token)).await?;
-        let request = json!({"cwd":temp.path(),"args":{
-            "title":"Policy fixture","initialPrompt":"Never run",
-            "provider":"synthetic/friendly","background":true
-        }});
-        let rejected = owner
-            .request("mcp.agent.create", request.clone())
-            .await
-            .unwrap_err();
-        assert!(
-            rejected.to_string().contains("effective model denied"),
-            "{rejected}"
-        );
-        assert_eq!(owner.request("workspace.list", json!({})).await?, json!([]));
-        assert_eq!(owner.request("agent.list", json!({})).await?, json!([]));
-
-        let mut remote = Client::connect(&url, Auth::Password(password.to_owned())).await?;
-        let rejected = remote
-            .request("mcp.agent.create", request)
-            .await
-            .unwrap_err();
-        assert!(
-            rejected
-                .to_string()
-                .contains("local agent creation tool session required"),
-            "{rejected}"
-        );
-        remote.close().await?;
-        owner.request("daemon.stop", json!({})).await?;
-        tokio::time::timeout(Duration::from_secs(5), host).await???;
-        Ok(())
-    }
-}
-
 impl Host {
     pub(super) async fn mcp_create(
         self: &Arc<Self>,
@@ -384,5 +288,101 @@ impl Host {
             "currentModeId":snapshot["currentModeId"],"availableModes":snapshot["availableModes"],
             "guidance":"Creation acknowledged. Observe completion using get_agent_status or get_agent_activity."
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::access::AccessPolicy;
+    use pilsner_client::{Auth, Client};
+
+    struct DenyEffective;
+
+    impl AccessPolicy for DenyEffective {
+        fn authorize(&self, _: Origin, _: Option<&str>, method: &str, args: &Value) -> Result<()> {
+            ensure!(method != "mcp.agent.create", "MCP alias reached policy");
+            if method == "agent.create" {
+                ensure!(
+                    args["provider"] == "synthetic"
+                        && args["model"] == "vendor/real"
+                        && args["cwd"].is_string()
+                        && args["background"] == true,
+                    "policy did not receive the effective creation request"
+                );
+                anyhow::bail!("effective model denied");
+            }
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn create_checks_the_effective_model_and_rejects_remote_callers() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let home = temp.path().join("home");
+        crate::init_home(&home)?;
+        let password = "synthetic-loopback-password";
+        let password_file = temp.path().join("password");
+        fs::write(&password_file, password)?;
+        fs::write(
+            home.join("config.json"),
+            json!({
+                "listen":"127.0.0.1:0",
+                "passwordFile":password_file,
+                "providers":{"synthetic":{
+                    "adapter":"codex","command":temp.path().join("missing-synthetic-executable"),
+                    "models":[{"id":"vendor/real","aliases":["friendly"]}]
+                }}
+            })
+            .to_string(),
+        )?;
+        let host = tokio::spawn(crate::serve_with_policy(
+            home.clone(),
+            None,
+            None,
+            Arc::new(DenyEffective),
+        ));
+        let endpoint = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let Ok(endpoint) = crate::read_endpoint(&home) {
+                    break endpoint;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await?;
+        let url = format!("ws://{}/ws", endpoint.listen);
+        let token = fs::read_to_string(home.join("runtime/local-credential"))?;
+        let mut owner = Client::connect(&url, Auth::Local(token)).await?;
+        let request = json!({"cwd":temp.path(),"args":{
+            "title":"Policy fixture","initialPrompt":"Never run",
+            "provider":"synthetic/friendly","background":true
+        }});
+        let rejected = owner
+            .request("mcp.agent.create", request.clone())
+            .await
+            .unwrap_err();
+        assert!(
+            rejected.to_string().contains("effective model denied"),
+            "{rejected}"
+        );
+        assert_eq!(owner.request("workspace.list", json!({})).await?, json!([]));
+        assert_eq!(owner.request("agent.list", json!({})).await?, json!([]));
+
+        let mut remote = Client::connect(&url, Auth::Password(password.to_owned())).await?;
+        let rejected = remote
+            .request("mcp.agent.create", request)
+            .await
+            .unwrap_err();
+        assert!(
+            rejected
+                .to_string()
+                .contains("local agent creation tool session required"),
+            "{rejected}"
+        );
+        remote.close().await?;
+        owner.request("daemon.stop", json!({})).await?;
+        tokio::time::timeout(Duration::from_secs(5), host).await???;
+        Ok(())
     }
 }

@@ -94,6 +94,7 @@ fn project_override_invalidates_saved_archive_names_without_changing_workspace_i
 #[test]
 fn workspace_head_caps_user_and_background_independently_and_searches_beyond_them() -> Result<()> {
     let f = Fixture::new()?;
+    let seed = f.sql.unchecked_transaction()?;
     for index in 0..=101 {
         f.workspace(
             &format!("user-{index:03}"),
@@ -116,6 +117,7 @@ fn workspace_head_caps_user_and_background_independently_and_searches_beyond_the
             true,
         )?;
     }
+    seed.commit()?;
     let head = f.store.archive_head(None)?;
     assert_eq!(
         head.items
@@ -159,6 +161,7 @@ fn workspace_head_caps_user_and_background_independently_and_searches_beyond_the
 #[test]
 fn truncated_workspace_titles_remain_searchable_and_agent_heads_filter_delegates() -> Result<()> {
     let f = Fixture::new()?;
+    let seed = f.sql.unchecked_transaction()?;
     f.workspace("w", "Billing dashboard", false)?;
     for index in 0..=100 {
         f.agent(
@@ -190,6 +193,7 @@ fn truncated_workspace_titles_remain_searchable_and_agent_heads_filter_delegates
             ..Visibility::default()
         },
     )?;
+    seed.commit()?;
     let head = f.store.archive_head(None)?;
     assert_eq!(head.items.len(), 1);
     assert_eq!(head.items[0]["agents"].as_array().unwrap().len(), 50);
