@@ -14,7 +14,11 @@ RPC methods, execute a shell command, or override the host.
 Use `list_workspaces` to search by query, project ID or directory. It
 returns up to 20 active results by default (maximum 100), plus totalCount
 and hasMore. Pass includeBackground to include background workspaces.
-An explicit archived flag retains the older list response shape.
+Use `list_agents` for compact summaries. Filter by workspaceId, cwd (including
+descendants), statuses or exact string labels. Query terms also match project
+names, branches and provider/model. includeArchived and includeBackground
+default to false. The reply contains agents, totalCount and hasMore.
+An explicit archived flag on either list retains the older response shape.
 
 `inspect_workspace`, `rename_workspace` and `update_workspace` select a
 workspace by ID. You may omit the ID if the companion was launched with

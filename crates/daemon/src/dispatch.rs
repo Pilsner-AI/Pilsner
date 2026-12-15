@@ -257,7 +257,12 @@ impl Host {
                 let id = string(&args, "id")?;
                 self.db.call(move |db| db.workspace_record(&id)).await
             }
-            "workspace.discover" | "workspace.inspect" => {
+            "workspace.discover" | "workspace.inspect" | "agent.discover" => {
+                let providers = if action == "agent.discover" {
+                    Some(self.config.read().await.catalog.enabled_ids())
+                } else {
+                    None
+                };
                 let workspace = (action == "workspace.inspect")
                     .then(|| string(&args, "workspaceId"))
                     .transpose()?;
@@ -270,9 +275,10 @@ impl Host {
                     .context("host read capacity reached")?;
                 tokio::task::spawn_blocking(move || {
                     let _permit = permit;
-                    Store::read_snapshot(&path, |db| match workspace {
-                        Some(id) => db.automation_workspace(&id, &attention),
-                        None => db.automation_workspaces(&args, &attention),
+                    Store::read_snapshot(&path, |db| match (providers, workspace) {
+                        (Some(enabled), _) => db.automation_agents(&args, &attention, &enabled),
+                        (None, Some(id)) => db.automation_workspace(&id, &attention),
+                        (None, None) => db.automation_workspaces(&args, &attention),
                     })
                 })
                 .await?

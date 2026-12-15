@@ -6267,9 +6267,12 @@
     "capability": "list_agents",
     "source": "paseo/packages/server/src/server/agent/tools/paseo-tools.ts",
     "target": "mcp",
-    "status": "inventoried",
+    "status": "verified",
     "test": "MCP list, scoped call and denied call",
-    "evidence": []
+    "evidence": [
+      "tests/mcp_workspace_journey.py",
+      "crates/storage/src/automation_directory.rs"
+    ]
   },
   {
     "id": "TOOL-8D52AE35C912",

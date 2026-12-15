@@ -171,7 +171,8 @@ impl Server {
                 let modern = script_tool
                     || provider_tool
                     || (tools::workspace_tool(name)
-                        && !(name == "list_workspaces" && args.get("archived").is_some()));
+                        && !(matches!(name, "list_workspaces" | "list_agents")
+                            && args.get("archived").is_some()));
                 let prepared = if script_tool {
                     scripts::prepare(name, args)
                 } else if provider_tool {

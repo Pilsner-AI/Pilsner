@@ -94,11 +94,21 @@ fn ordering(
 
 impl Store {
     pub fn history(&self, request: &Value) -> Result<HistoryPage> {
-        self.directory_query(request, &[], false, None)
+        self.directory_query(request, &[], false, None, None)
     }
 
     pub fn agent_directory(&self, request: &Value, attention: &[String]) -> Result<HistoryPage> {
-        self.directory_query(request, attention, true, None)
+        self.directory_query(request, attention, true, None, None)
+    }
+
+    pub(super) fn counted_agent_directory(
+        &self,
+        request: &Value,
+        attention: &[String],
+    ) -> Result<(HistoryPage, usize)> {
+        let mut total = 0;
+        let page = self.directory_query(request, attention, true, None, Some(&mut total))?;
+        Ok((page, total))
     }
 
     pub fn agent_directory_member(
@@ -109,7 +119,7 @@ impl Store {
     ) -> Result<Option<HistoryRow>> {
         let attention = attention.then(|| id.to_owned());
         Ok(self
-            .directory_query(request, attention.as_slice(), true, Some(id))?
+            .directory_query(request, attention.as_slice(), true, Some(id), None)?
             .entries
             .pop())
     }
@@ -142,6 +152,7 @@ impl Store {
         attention: &[String],
         directory: bool,
         member: Option<&str>,
+        total: Option<&mut usize>,
     ) -> Result<HistoryPage> {
         let mut filter = request["filter"].clone();
         if directory {
@@ -201,6 +212,11 @@ impl Store {
         }
         let mut after = String::from("[]");
         let mut filters = vec!["a.internal=0".to_owned(), "w.archived=0".to_owned()];
+        if total.is_some() {
+            filters.push(
+                "a.provider IN (SELECT value FROM json_each(?1,'$.enabledProviders'))".into(),
+            );
+        }
         let mut search_after = None;
         if let Some(raw) = request["page"]["cursor"]
             .as_str()
@@ -292,16 +308,18 @@ impl Store {
                 "(instr(lower(a.title),lower(?3))>0 OR instr(lower(w.name),lower(?3))>0 OR instr(lower(coalesce(p.custom_name,p.name)),lower(?3))>0 OR instr(lower(json_extract(w.metadata,'$.branch')),lower(?3))>0)"
             }.into());
         }
+        let sources = format!(
+            "{DIRECTORY_FROM} WHERE {} AND ?5 IS NOT NULL AND (?6 IS NULL OR a.id=?6)",
+            filters.join(" AND ")
+        );
         let sql = format!(
             "SELECT {DIRECTORY_COLUMNS}, json_array({}) AS sort_values
-             {DIRECTORY_FROM} WHERE {} AND ?5 IS NOT NULL AND (?6 IS NULL OR a.id=?6)
-             ORDER BY {} LIMIT ?4",
+             {sources} ORDER BY {} LIMIT ?4",
             columns.join(","),
-            filters.join(" AND "),
             clauses.join(",")
         );
         let mut statement = self.0.prepare(&sql)?;
-        let mut rows = statement.query(params![
+        let bindings = params![
             filter.to_string(),
             after,
             query,
@@ -312,7 +330,19 @@ impl Store {
             },
             serde_json::to_string(attention)?,
             member,
-        ])?;
+        ];
+        // MCP needs an exact count. Keep ordinary page reads and subscriptions
+        // on the original short path, and count ranked matches while scanning.
+        let mut count = if total.is_some() && !search {
+            usize::try_from(self.0.query_row(
+                &format!("SELECT count(*) {sources}"),
+                bindings,
+                |r| r.get::<_, i64>(0),
+            )?)?
+        } else {
+            0
+        };
+        let mut rows = statement.query(bindings)?;
         let mut entries = Vec::new();
         let mut last = String::new();
         let mut next = None;
@@ -328,6 +358,7 @@ impl Store {
                 let Some(rank) = match_query(&tokens, &entry) else {
                     continue;
                 };
+                count += 1;
                 rank
             } else {
                 0
@@ -370,6 +401,9 @@ impl Store {
                 last = key;
                 entries.push(entry);
             }
+        }
+        if let Some(total) = total {
+            *total = count;
         }
         Ok(HistoryPage { entries, next })
     }

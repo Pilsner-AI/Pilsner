@@ -5,6 +5,92 @@ use serde_json::{Map, Value, json};
 use std::path::{Component, PathBuf};
 
 impl Store {
+    /// Count and rank within one WAL snapshot. Only summaries leave the host;
+    /// native handles, user metadata and per-client tab state stay private.
+    pub fn automation_agents(
+        &self,
+        request: &Value,
+        attention: &[String],
+        providers: &[String],
+    ) -> Result<Value> {
+        let input = request.as_object().context("expected agent filters")?;
+        let query = optional_text(input, "query")?.unwrap_or_default();
+        ensure!(
+            query.len() <= 1024 && query.split(js_space).filter(|s| !s.is_empty()).count() <= 64,
+            "agent query is too long"
+        );
+        let limit = input
+            .get("limit")
+            .map(|v| {
+                v.as_u64()
+                    .filter(|n| (1..=100).contains(n))
+                    .context("limit must be between 1 and 100")
+            })
+            .transpose()?
+            .unwrap_or(20);
+        let mut filter = json!({"enabledProviders":providers});
+        for (key, value) in input {
+            match key.as_str() {
+                "query" | "limit" => continue,
+                "cwd" => {
+                    let cwd = optional_text(input, key)?.context("missing agent directory")?;
+                    ensure!(!cwd.is_empty(), "empty agent directory");
+                    filter[key] = json!(normalize_path(cwd)?);
+                }
+                "workspaceId" if value.as_str().is_some_and(|s| !s.trim().is_empty()) => {
+                    filter[key] = value.clone()
+                }
+                "includeBackground" | "includeArchived" if value.is_boolean() => {
+                    filter[key] = value.clone()
+                }
+                "labels"
+                    if value
+                        .as_object()
+                        .is_some_and(|m| m.len() <= 64 && m.values().all(Value::is_string)) =>
+                {
+                    filter[key] = value.clone()
+                }
+                "statuses"
+                    if value.as_array().is_some_and(|v| {
+                        v.len() <= 5
+                            && v.iter().all(|s| {
+                                matches!(
+                                    s.as_str(),
+                                    Some("initializing" | "idle" | "running" | "error" | "closed")
+                                )
+                            })
+                    }) =>
+                {
+                    filter[key] = value.clone()
+                }
+                _ => anyhow::bail!("invalid agent filter"),
+            }
+        }
+        let (page, total) = self.counted_agent_directory(
+            &json!({"filter":filter,"search":query,"order":"attention","page":{"limit":limit}}),
+            attention,
+        )?;
+        let agents = page.entries.into_iter().map(|row| {
+            let mut a = row.agent;
+            let provider = match a.model.as_deref().filter(|s| !s.is_empty()) {
+                Some(model) => format!("{}/{model}", a.provider),
+                None => a.provider,
+            };
+            let mut item = json!({"agentId":a.id,"title":a.title,"status":a.status,"provider":provider,
+                "workspaceId":a.workspace_id,"cwd":row.workspace.cwd,"updatedAt":a.updated});
+            if attention.contains(&a.id) {
+                item["requiresAttention"] = json!(true);
+                item["attentionReason"] = json!("permission");
+            }
+            if a.background { item["background"] = json!(true); }
+            if let Some(at) = a.archived_at { item["archivedAt"] = json!(at); }
+            a.labels.retain(|key, _| !key.starts_with("paseo.open-agent-tab."));
+            if !a.labels.is_empty() { item["labels"] = json!(a.labels); }
+            item
+        }).collect::<Vec<_>>();
+        Ok(json!({"hasMore":agents.len()<total,"totalCount":total,"agents":agents}))
+    }
+
     /// List MCP workspace summaries from the caller's read snapshot.
     pub fn automation_workspaces(&self, request: &Value, attention: &[String]) -> Result<Value> {
         let request = request
@@ -413,6 +499,43 @@ mod tests {
                    ('machine',1,'user_message','{}','2026-10-01T00:00:00Z');"#,
         )?;
         Ok((temp, store))
+    }
+
+    #[test]
+    fn agent_discovery_counts_matches_before_limiting_and_filters_before_ranking() -> Result<()> {
+        let (_temp, store) = fixture()?;
+        store.0.execute_batch(r#"
+            UPDATE agents SET model='model-a',labels='{"stage":"review","paseo.open-agent-tab.client":"true"}'
+            WHERE id='current';
+            INSERT INTO agents(id,workspace_id,provider,title,status,background,archived) VALUES
+                ('waiting','recent','codex','Agent audit','idle',0,0),
+                ('outside','other','codex','Agent elsewhere','idle',0,0),
+                ('disabled','recent','hidden','Agent disabled','idle',0,0),
+                ('invisible','hidden','codex','Agent hidden','idle',0,0),
+                ('retired','archived','codex','Agent archived workspace','idle',0,0);
+        "#)?;
+        let list = |args| store.automation_agents(&args, &["waiting".into()], &["codex".into()]);
+        let first = list(json!({"cwd":"/work/./","limit":1}))?;
+        assert_eq!(first["agents"][0]["agentId"], "waiting");
+        assert_eq!(first["agents"][0]["requiresAttention"], true);
+        assert_eq!(first["totalCount"], 2);
+        assert_eq!(first["hasMore"], true);
+        let ranked = list(json!({"query":"agent payments","limit":1,
+            "includeArchived":true,"includeBackground":true}))?;
+        assert_eq!(ranked["totalCount"], 5);
+        assert_eq!(ranked["agents"].as_array().unwrap().len(), 1);
+        assert_eq!(ranked["hasMore"], true);
+        let selected = list(
+            json!({"query":"codex/model-a feature/a","statuses":["running"],
+            "labels":{"stage":"review"},"workspaceId":"word"}),
+        )?;
+        assert_eq!(selected["totalCount"], 1);
+        assert_eq!(selected["agents"][0]["provider"], "codex/model-a");
+        assert_eq!(selected["agents"][0]["labels"], json!({"stage":"review"}));
+        assert_eq!(selected["hasMore"], false);
+        assert_eq!(list(json!({"labels":{"stage":"other"}}))?["totalCount"], 0);
+        assert!(list(json!({"enabledProviders":["hidden"]})).is_err());
+        Ok(())
     }
 
     #[test]

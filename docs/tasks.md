@@ -8,15 +8,17 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
 | M8.09 Domain | External | Owner / coordinator | Two five-minute Wrangler device codes expired. Request another only when the owner is present. Verify the pilsner.app zone read-only; no DNS or deployment changes yet. |
-| M2.18 Agent settings | Integration | Coordinator | Combined edits, clear and self-mode checks passed across restarts. Confirm effective policy refusal and transaction rollback in the Rust suite. |
 | M2.18 Terminals | Active | Terminal worker | Verify scoped terminal creation, listing, key handling, capture and shutdown with an isolated PTY. |
-| M2.18 Agent discovery | Active | Coordinator | Compact summaries with scope, hidden-label handling, ranking and exact counts from one read snapshot. |
 | M2.18 Schedules | Active | Schedule worker | New-agent schedule list, history, lifecycle and run-once must reject heartbeat targets. |
 | M2.18 Activity and mode | Active | Activity worker | Check bounded activity summaries, retirement and self-mode limits with scoped agent IDs. |
 | M0.08 GitHub administration | External | Owner | Current development uses direct main pushes. Organization migration, GitHub App and PR workflow follow the core build. |
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
+
+- M2.18 Agent discovery: exact counts, attention order, ranked search, disabled providers, workspace boundaries, private tab labels and legacy listing. See tests/mcp_workspace_journey.py and the storage automation_directory tests.
+
+- M2.18 `7896518` (pushed): 257 Community tests and six managed-host tests passed, including policy denial of a resolved model alias and atomic rollback with concurrent label edits.
 
 - M9.10 `582f321`: standalone export 13, 27 local manifests, 255 Rust tests, 13 CLI journeys and 6,432 checksums. Five PostgreSQL tests need a separate database.
 - M2.18 `d26df22`: provider summaries, selected model probes, draft controls and failure redaction. Script tools verified trust, restart, isolated workspaces, removed definitions and exit reporting.

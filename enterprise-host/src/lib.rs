@@ -489,6 +489,7 @@ fn classify(method: &str) -> Option<Action> {
         | "workspace.get"
         | "workspace.inspect"
         | "workspace.discover"
+        | "agent.discover"
         | "agent.status"
         | "agent.list"
         | "agent.get"
@@ -597,7 +598,12 @@ mod tests {
 
     #[test]
     fn automation_workspace_tools_inherit_the_existing_read_and_write_policy() {
-        for method in ["workspace.discover", "workspace.inspect", "agent.status"] {
+        for method in [
+            "workspace.discover",
+            "workspace.inspect",
+            "agent.status",
+            "agent.discover",
+        ] {
             assert_eq!(classify(method), Some(Action::WorkspaceOpen), "{method}");
         }
         for method in ["workspace.update", "agent.update"] {

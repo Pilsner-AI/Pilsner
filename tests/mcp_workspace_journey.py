@@ -11,6 +11,7 @@ import time
 
 
 TOOLS = {
+    "list_agents",
     "list_workspaces",
     "inspect_workspace",
     "rename_workspace",
@@ -232,6 +233,20 @@ def exercise(binary: Path, root: Path) -> None:
         assert updated["labels"] == {"phase": "done", "keep": "yes"}
         assert updated["currentModeId"] == "review" and updated["model"] == "options-fixture"
         assert updated["thinkingOptionId"] == "medium" and updated["options"] == settings["features"]
+        page = tool("list_agents", cwd="~/Shared directory", limit=1)
+        assert page["totalCount"] == 2 and page["hasMore"] and len(page["agents"]) == 1, page
+        hits = tool("list_agents", query="renamed codex/options", statuses=["idle"],
+                    labels={"phase": "done"}, workspaceId=first)
+        assert hits["totalCount"] == 1 and not hits["hasMore"], hits
+        hit = hits["agents"][0]
+        assert hit["agentId"] == first_agent and hit["provider"] == "codex/options-fixture"
+        assert hit["labels"] == updated["labels"] and "sessionId" not in hit and "metadata" not in hit
+        assert tool("list_agents", statuses=["running"])["agents"] == []
+        for bad in ({"statuses": ["unknown"]}, {"labels": {"x": 3}}, {"limit": 101},
+                    {"archived": True, "query": "renamed"}, {"includeArchived": "yes"}):
+            tool("list_agents", **bad, fail=True)
+        legacy = rpc("tools/call", {"name": "list_agents", "arguments": {"archived": False}})
+        assert len(legacy["result"]["structuredContent"]["result"]) == 2
         tool("update_agent", agentId=first_agent, caller=first_agent,
              settings={"features": {"plan_mode": None}}, name="Refused plan exit", fail=True)
         assert agent_status(first_agent, first) == updated

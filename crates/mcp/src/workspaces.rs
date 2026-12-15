@@ -9,6 +9,7 @@ const MAX_KEY: usize = 128;
 const MAX_LABEL_VALUE: usize = 256;
 const MAX_METADATA_BYTES: usize = 16 * 1024;
 const MAX_METADATA_DEPTH: usize = 12;
+const AGENT_STATUSES: [&str; 5] = ["initializing", "idle", "running", "error", "closed"];
 
 pub(super) fn definitions() -> Vec<Value> {
     let text = |max| json!({"type":"string","maxLength":max,"minLength":1});
@@ -27,6 +28,24 @@ pub(super) fn definitions() -> Vec<Value> {
                 "query":{"type":"string","maxLength":MAX_QUERY},
                 "projectId":text(MAX_ID),
                 "cwd":text(MAX_PATH),
+                "includeBackground":{"type":"boolean","default":false},
+                "limit":{"type":"integer","minimum":1,"maximum":100,"default":20}
+            }),
+            &[],
+            &[],
+            true,
+        ),
+        definition(
+            "list_agents",
+            "Find recent agent summaries by search terms, workspace, directory, lifecycle or exact labels.",
+            json!({
+                "query":{"type":"string","maxLength":MAX_QUERY},
+                "workspaceId":text(MAX_ID),
+                "cwd":text(MAX_PATH),
+                "statuses":{"type":"array","maxItems":AGENT_STATUSES.len(),"items":{"enum":AGENT_STATUSES}},
+                "labels":{"type":"object","maxProperties":MAX_ENTRIES,
+                          "additionalProperties":{"type":"string","maxLength":MAX_LABEL_VALUE}},
+                "includeArchived":{"type":"boolean","default":false},
                 "includeBackground":{"type":"boolean","default":false},
                 "limit":{"type":"integer","minimum":1,"maximum":100,"default":20}
             }),
@@ -125,6 +144,19 @@ pub(super) fn prepare(name: &str, mut args: Value) -> Result<(&'static str, Valu
             "workspace.discover",
             &["query", "projectId", "cwd", "includeBackground", "limit"],
         ),
+        "list_agents" => (
+            "agent.discover",
+            &[
+                "query",
+                "workspaceId",
+                "cwd",
+                "statuses",
+                "labels",
+                "includeArchived",
+                "includeBackground",
+                "limit",
+            ],
+        ),
         "inspect_workspace" => ("workspace.inspect", &["workspaceId"]),
         "rename_workspace" => ("workspace.update", &["workspaceId", "title"]),
         "update_workspace" => ("workspace.update", &["workspaceId", "title", "metadata"]),
@@ -147,7 +179,7 @@ pub(super) fn prepare(name: &str, mut args: Value) -> Result<(&'static str, Valu
         false,
     )?;
     match name {
-        "list_workspaces" => {
+        "list_workspaces" | "list_agents" => {
             normalize_text(object, "query", MAX_QUERY, false, true)?;
             normalize_text(object, "projectId", MAX_ID, false, false)?;
             normalize_text(object, "cwd", MAX_PATH, false, false)?;
@@ -165,6 +197,25 @@ pub(super) fn prepare(name: &str, mut args: Value) -> Result<(&'static str, Valu
             }
             object.entry("includeBackground").or_insert(json!(false));
             object.entry("limit").or_insert(json!(20));
+            if name == "list_agents" {
+                if object
+                    .get("includeArchived")
+                    .is_some_and(|v| !v.is_boolean())
+                {
+                    return Err("includeArchived must be a boolean");
+                }
+                if let Some(statuses) = object.get("statuses") {
+                    let statuses = statuses.as_array().ok_or("invalid agent statuses")?;
+                    if statuses.len() > AGENT_STATUSES.len()
+                        || statuses
+                            .iter()
+                            .any(|v| !v.as_str().is_some_and(|s| AGENT_STATUSES.contains(&s)))
+                    {
+                        return Err("invalid agent statuses");
+                    }
+                }
+                object.entry("includeArchived").or_insert(json!(false));
+            }
         }
         "rename_workspace" => normalize_text(object, "title", MAX_TITLE, true, false)?,
         "update_workspace" => {
@@ -194,23 +245,23 @@ pub(super) fn prepare(name: &str, mut args: Value) -> Result<(&'static str, Valu
                 return Err("specify an agent name, labels or settings");
             }
             normalize_text(object, "name", MAX_TITLE, false, false)?;
-            if let Some(labels) = object.get("labels") {
-                let labels = labels
-                    .as_object()
-                    .ok_or("labels must be a map of strings")?;
-                if labels.len() > MAX_ENTRIES
-                    || labels.iter().any(|(key, value)| {
-                        !valid_key(key)
-                            || !value
-                                .as_str()
-                                .is_some_and(|s| safe_text(s, MAX_LABEL_VALUE))
-                    })
-                {
-                    return Err("invalid agent labels");
-                }
-            }
         }
         _ => {}
+    }
+    if let Some(labels) = object.get("labels") {
+        let labels = labels
+            .as_object()
+            .ok_or("labels must be a map of strings")?;
+        if labels.len() > MAX_ENTRIES
+            || labels.iter().any(|(key, value)| {
+                !valid_key(key)
+                    || !value
+                        .as_str()
+                        .is_some_and(|s| safe_text(s, MAX_LABEL_VALUE))
+            })
+        {
+            return Err("invalid agent labels");
+        }
     }
     Ok((rpc, args))
 }
@@ -415,7 +466,7 @@ mod tests {
     #[test]
     fn definitions_allow_nullable_settings_without_caller_selected_rpc() {
         let tools = definitions();
-        assert_eq!(tools.len(), 6);
+        assert_eq!(tools.len(), 7);
         let update = tools
             .iter()
             .find(|tool| tool["name"] == "update_agent")

@@ -7,6 +7,7 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 | Revision | Observation | Reproduction |
 | --- | --- | --- |
+| 7896518 | The d26df22 build and final fixture passed all four local journeys. 257 Community and six managed-host tests passed, including policy refusal after alias resolution and a stale settings edit racing a label change. Both strict Clippy checks passed. Five PostgreSQL tests require their own fixture. | tests/mcp_workspace_journey.py, tests/mcp_provider_journey.py, tests/mcp_scripts_journey.py, tests/service_journey.py |
 | 582f321 | 255 Community tests passed. Five PostgreSQL tests require the separate isolated database fixture. All six managed-host tests, formatting and both strict Clippy checks passed. | cargo test --locked --workspace; cargo test --locked --manifest-path enterprise-host/Cargo.toml |
 | 3e84b4b | Probe fallback, invalid reload, receipt replay, restart, resumed agent and PTY, MCP and schedule invocation in isolated Linux homes | tests/host_journey.py |
 | ec95e1b | Production Expo bundle in Chromium: direct login, creation, streaming, mid-turn disconnect, canonical replay, follow-up; exactly two persisted user prompts | apps/workspace/scripts/smoke-host.mjs |

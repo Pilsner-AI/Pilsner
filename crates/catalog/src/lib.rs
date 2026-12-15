@@ -228,6 +228,15 @@ impl Catalog {
         self.enabled_adapter(provider).is_some()
     }
 
+    /// Directory filtering must not launch a provider or probe its executable.
+    pub fn enabled_ids(&self) -> Vec<String> {
+        self.profiles
+            .iter()
+            .filter(|(_, entry)| entry.profile.enabled)
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
     pub fn is_codex(&self, provider: &str) -> bool {
         self.enabled_adapter(provider) == Some(Adapter::Codex)
     }
