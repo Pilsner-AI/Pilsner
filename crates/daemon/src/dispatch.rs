@@ -713,6 +713,7 @@ impl Host {
                 self.rewind(&principal, action, &args, &key).await
             }
             "agent.send" => self.prompt_action(principal, action, &args, key).await,
+            "agent.send.scoped" => self.send_scoped(&principal, args, key).await,
             "permission.list" => {
                 let id = string(&args, "id")?;
                 Ok(json!(self.pending_permissions(&id).await))

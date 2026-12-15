@@ -170,7 +170,7 @@ fn directory(path: &Path, remote: bool) -> Result<PathBuf> {
     Ok(normalized)
 }
 
-fn full_id(id: &str) -> bool {
+pub(super) fn full_id(id: &str) -> bool {
     id.strip_prefix("agt_")
         .is_some_and(|s| s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit()))
         || (id.len() == 36 && uuid::Uuid::parse_str(id).is_ok())

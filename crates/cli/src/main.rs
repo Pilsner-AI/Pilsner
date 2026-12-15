@@ -4,6 +4,7 @@ mod agent_lifecycle;
 mod agent_list;
 mod agent_logs;
 mod agent_mode;
+mod agent_send;
 mod agent_update;
 mod directory;
 mod launch_scope;
@@ -55,7 +56,13 @@ struct Cli {
     #[arg(long, global = true)]
     json: bool,
     /// Output format for supported views and actions.
-    #[arg(short = 'o', long = "format", global = true, value_enum)]
+    #[arg(
+        short = 'o',
+        long = "format",
+        visible_alias = "output",
+        global = true,
+        value_enum
+    )]
     output_format: Option<output::Output>,
     /// Print only IDs for commands that support structured output.
     #[arg(short = 'q', long, global = true)]
@@ -141,7 +148,7 @@ enum Command {
     Attach {
         id: String,
     },
-    Send(SendPrompt),
+    Send(agent_send::SendPrompt),
     Stop(agent_lifecycle::Stop),
     Logs(agent_logs::Logs),
     Wait(wait::Wait),
@@ -233,41 +240,6 @@ enum Workspace {
         id: String,
     },
 }
-#[derive(Args)]
-struct SendPrompt {
-    id: String,
-    #[command(flatten)]
-    input: PromptInput,
-    /// Attribute a message to another agent on this host.
-    #[arg(long, env = "PILSNER_AGENT_ID")]
-    from_agent: Option<String>,
-    #[arg(long, alias="behavior", value_parser=["queue","steer","interrupt"])]
-    active_turn_behavior: Option<String>,
-}
-
-impl SendPrompt {
-    fn request(self) -> Result<Value> {
-        let (prompt, images) = self.input.resolve()?;
-        let mut value = json!({"id":self.id,"prompt":prompt,"images":images});
-        let default_behavior = if let Some(source) = self.from_agent {
-            ensure!(!source.trim().is_empty(), "empty source agent ID");
-            value["sourceAgentId"] = json!(source);
-            if let Ok(host) = std::env::var("PILSNER_AGENT_SERVER_ID") {
-                value["sourceAgentServerId"] = json!(host);
-            }
-            "steer"
-        } else {
-            "queue"
-        };
-        value["activeTurnBehavior"] = json!(
-            self.active_turn_behavior
-                .as_deref()
-                .unwrap_or(default_behavior)
-        );
-        Ok(value)
-    }
-}
-
 #[derive(Args)]
 struct Run {
     #[arg(long, default_value = "codex")]
@@ -363,7 +335,7 @@ enum Agent {
     Restore {
         id: String,
     },
-    Send(SendPrompt),
+    Send(agent_send::SendPrompt),
     Logs(agent_logs::Logs),
     Wait(wait::Wait),
     Attach {
@@ -604,6 +576,7 @@ async fn execute(mut cli: Cli) -> Result<()> {
                 | Command::Ls(_)
                 | Command::Stop(_)
                 | Command::Logs(_)
+                | Command::Send(_)
                 | Command::Wait(_)
                 | Command::Agent(
                     Agent::Ls(_)
@@ -612,6 +585,7 @@ async fn execute(mut cli: Cli) -> Result<()> {
                         | Agent::Stop(_)
                         | Agent::Archive(_)
                         | Agent::Logs(_)
+                        | Agent::Send(_)
                         | Agent::Wait(_)
                 )
         ) || (!cli.quiet && cli.output_format.is_none()),
@@ -974,7 +948,7 @@ async fn connected(
                     json!({"id":id,"requestId":request_id}),
                 ),
             },
-            Agent::Send(send) => ("agent.send", send.request()?),
+            Agent::Send(send) => return send.execute(client, &cli).await,
             Agent::Attach { id } => {
                 return stream::follow(client, home, cli.host.as_deref(), &id, cli.json).await;
             }

@@ -261,6 +261,10 @@ async fn automation_policy_uses_the_resolved_agent_id_before_editing() -> Result
     );
     for (action, args) in [
         (
+            "agent.send.scoped",
+            json!({"id":prefix,"prompt":"Must not be queued","activeTurnBehavior":"interrupt"}),
+        ),
+        (
             "mcp.agent.send",
             json!({"agentId":prefix,"prompt":"Must not be queued"}),
         ),

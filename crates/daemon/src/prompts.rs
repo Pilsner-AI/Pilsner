@@ -5,6 +5,21 @@ use pilsner_runtime::SendBehavior;
 use pilsner_storage::{PromptParts, SteerResult};
 use std::sync::atomic::Ordering;
 
+#[derive(Clone, Copy)]
+pub(super) enum Receipt {
+    Legacy,
+    Mcp,
+    Scoped,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScopedSend {
+    agent: Option<String>,
+    workspace: Option<String>,
+    args: Value,
+}
+
 // Bound the expensive work independently of the database actor and network tasks.
 pub(super) static DECODERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
@@ -64,6 +79,66 @@ pub(super) fn check_adapter(catalog: &pilsner_catalog::Catalog, provider: &str) 
 }
 
 impl Host {
+    pub(super) async fn send_scoped(
+        self: &Arc<Self>,
+        actor: &Principal,
+        request: Value,
+        key: String,
+    ) -> Result<Value> {
+        let ScopedSend {
+            agent,
+            workspace,
+            mut args,
+        } = serde_json::from_value(request)?;
+        let fields = args.as_object_mut().context("invalid send request")?;
+        let legacy = match fields.remove("legacyReceipt") {
+            None => false,
+            Some(Value::Bool(flag)) => flag,
+            _ => anyhow::bail!("invalid receipt mode"),
+        };
+        ensure!(
+            fields.keys().all(|k| matches!(
+                k.as_str(),
+                "id" | "prompt"
+                    | "images"
+                    | "activeTurnBehavior"
+                    | "sourceAgentId"
+                    | "sourceAgentServerId"
+            )),
+            "unknown send argument"
+        );
+        let sender = agent_sender::parse(&args)?;
+        ensure!(
+            sender.as_ref().map(|s| &s.agent_id) == agent.as_ref(),
+            "source agent does not match launch scope"
+        );
+        ensure!(
+            matches!(
+                args["activeTurnBehavior"].as_str(),
+                Some("queue" | "steer" | "interrupt")
+            ),
+            "invalid send behavior"
+        );
+        let target = string(&args, "id")?;
+        let (id, _) = self
+            .resolve_agent_action(actor, "agent.send", target, workspace, agent)
+            .await?;
+        args["id"] = json!(id);
+        if key.starts_with("automation-") {
+            actor.check(self.policy.as_ref(), "schedule/run-once", &args)?;
+        }
+        let mode = if legacy {
+            Receipt::Legacy
+        } else {
+            Receipt::Scoped
+        };
+        let mut receipt = self
+            .prompt_action_with_receipt(actor.clone(), "agent.send", &args, key, mode, None)
+            .await?;
+        receipt["agentId"] = json!(id);
+        Ok(receipt)
+    }
+
     pub(super) fn queue_changed(&self, agent: &str) {
         let _ = self.events.send(json!({"queueChanged":agent}));
     }
@@ -75,7 +150,7 @@ impl Host {
         args: &Value,
         key: String,
     ) -> Result<Value> {
-        self.prompt_action_with_receipt(principal, action, args, key, false, None)
+        self.prompt_action_with_receipt(principal, action, args, key, Receipt::Legacy, None)
             .await
     }
 
@@ -85,9 +160,10 @@ impl Host {
         action: &str,
         args: &Value,
         key: String,
-        detailed: bool,
+        mode: Receipt,
         notify: Option<agent_completion::Request>,
     ) -> Result<Value> {
+        let detailed = !matches!(mode, Receipt::Legacy);
         let id = string(args, "id")?;
         let mut parts = if action == "agent.send" {
             ensure!(args["prompt"].is_string(), "missing prompt");
@@ -189,7 +265,9 @@ impl Host {
                 }
                 let running = record.status == "running";
                 // Bind the requested action, not a fallback selected from transient queue state.
-                let intent = (detailed && key.starts_with("mcp-v1-")).then_some(match behavior {
+                let bind_intent = matches!(mode, Receipt::Scoped)
+                    || (matches!(mode, Receipt::Mcp) && key.starts_with("mcp-v1-"));
+                let intent = bind_intent.then_some(match behavior {
                     SendBehavior::Queue => "queue",
                     SendBehavior::Steer => "steer",
                     SendBehavior::Interrupt => "interrupt",

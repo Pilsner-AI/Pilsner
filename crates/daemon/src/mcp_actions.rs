@@ -77,6 +77,63 @@ async fn observed_start(
 }
 
 impl Host {
+    // Resolve the caller and target in a single database job. CLI and MCP
+    // must authorize the same canonical resource, including prefix lookups.
+    pub(super) async fn resolve_agent_action(
+        &self,
+        principal: &Principal,
+        method: &'static str,
+        target: String,
+        workspace: Option<String>,
+        agent: Option<String>,
+    ) -> Result<(String, Option<agent_completion::Request>)> {
+        ensure!(
+            workspace.as_deref().is_none_or(valid_context)
+                && agent.as_deref().is_none_or(valid_context),
+            "invalid agent action launch context"
+        );
+        let actor = principal.clone();
+        let policy = self.policy.clone();
+        self.db
+            .call(move |db| {
+                let caller = agent
+                    .map(|id| {
+                        // A launch context names the exact caller, never a prefix.
+                        let caller = db.agent(&id).context("unknown launch agent")?;
+                        ensure!(
+                            db.resolve_tool_agent(&id, Some(&caller.workspace_id))? == id,
+                            "invalid launch agent"
+                        );
+                        ensure!(!caller.archived, "launch agent is archived");
+                        ensure!(
+                            workspace.as_ref().is_none_or(|w| w == &caller.workspace_id),
+                            "launch agent is outside the launch workspace"
+                        );
+                        actor.check(policy.as_ref(), "agent.get", &agent_scope(&caller))?;
+                        Ok(caller)
+                    })
+                    .transpose()?;
+                let workspace = caller
+                    .as_ref()
+                    .map(|a| a.workspace_id.as_str())
+                    .or(workspace.as_deref());
+                if let Some(workspace) = workspace {
+                    ensure!(
+                        !db.workspace(workspace)?.archived,
+                        "launch workspace is archived"
+                    );
+                }
+                let id = db.resolve_tool_agent(&target, workspace)?;
+                let recipient = db.agent(&id)?;
+                actor.check(policy.as_ref(), method, &agent_scope(&recipient))?;
+                Ok((
+                    id,
+                    caller.map(|caller| agent_completion::Request::from_agent(&caller)),
+                ))
+            })
+            .await
+    }
+
     pub(super) async fn mcp_agent_action(
         self: &Arc<Self>,
         principal: &Principal,
@@ -133,51 +190,8 @@ impl Host {
             }
             _ => anyhow::bail!("unknown agent action"),
         };
-        ensure!(
-            workspace.as_deref().is_none_or(valid_context)
-                && agent.as_deref().is_none_or(valid_context),
-            "invalid agent action launch context"
-        );
-        let actor = principal.clone();
-        let policy = self.policy.clone();
         let (id, sender) = self
-            .db
-            .call(move |db| {
-                let caller = agent
-                    .map(|id| {
-                        // A launch context names the exact caller, never a prefix.
-                        let caller = db.agent(&id).context("unknown launch agent")?;
-                        ensure!(
-                            db.resolve_tool_agent(&id, Some(&caller.workspace_id))? == id,
-                            "invalid launch agent"
-                        );
-                        ensure!(!caller.archived, "launch agent is archived");
-                        ensure!(
-                            workspace.as_ref().is_none_or(|w| w == &caller.workspace_id),
-                            "launch agent is outside the launch workspace"
-                        );
-                        actor.check(policy.as_ref(), "agent.get", &agent_scope(&caller))?;
-                        Ok(caller)
-                    })
-                    .transpose()?;
-                let workspace = caller
-                    .as_ref()
-                    .map(|a| a.workspace_id.as_str())
-                    .or(workspace.as_deref());
-                if let Some(workspace) = workspace {
-                    ensure!(
-                        !db.workspace(workspace)?.archived,
-                        "launch workspace is archived"
-                    );
-                }
-                let id = db.resolve_tool_agent(&target, workspace)?;
-                let recipient = db.agent(&id)?;
-                actor.check(policy.as_ref(), method, &agent_scope(&recipient))?;
-                Ok((
-                    id,
-                    caller.map(|caller| agent_completion::Request::from_agent(&caller)),
-                ))
-            })
+            .resolve_agent_action(principal, method, target, workspace, agent)
             .await?;
 
         if let Some(prompt) = prompt {
@@ -206,7 +220,7 @@ impl Host {
                     method,
                     &args,
                     key,
-                    true,
+                    prompts::Receipt::Mcp,
                     sender.filter(|_| notifying),
                 )
                 .await?;

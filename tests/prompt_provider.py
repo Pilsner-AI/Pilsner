@@ -67,6 +67,10 @@ for line in sys.stdin:
         event("turn/started", turn={"id": active})
         if prompt == "Hold for CLI timeout":
             event("item/agentMessage/delta", turnId=active, delta="Fixture is holding")
+        elif prompt == "Fail privately":
+            event("turn/completed", turn={"id": active, "status": "failed",
+                  "error": {"message": "private synthetic provider details"}})
+            active = None
         elif prompt == "Ask for fixture permission":
             emit(id=101, method="item/commandExecution/requestApproval", params={
                 "threadId": thread, "turnId": active, "itemId": "fixture-item",
