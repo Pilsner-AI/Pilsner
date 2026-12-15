@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 
 from mcp_fixture import FixtureHost
@@ -28,7 +29,10 @@ def exercise(binary, root):
     provider = Path(__file__).resolve().parents[1] / "crates/providers/tests/provider_fixture.py"
     (home / "config.json").write_text(json.dumps({
         "listen": "127.0.0.1:0",
-        "providers": {"codex": {"command": sys.executable, "args": [str(provider), "codex"]}},
+        "providers": {
+            "codex": {"command": sys.executable, "args": [str(provider), "codex"]},
+            **{name: {"disabled": True} for name in ("claude", "copilot", "opencode", "pi", "omp")},
+        },
     }))
     env = {
         "PATH": os.defpath,
@@ -96,11 +100,37 @@ def exercise(binary, root):
         assert json.loads(result["content"][0]["text"]) == data, result
         return data
 
-    def assert_prompt(run_receipt, expected):
+    def assert_run(run_receipt, expected, *, archived):
+        assert run_receipt["status"] == "succeeded", run_receipt
         aid = "agt_" + uuid.UUID(run_receipt["agentId"]).hex
-        assert cli("wait", aid)["status"] == "idle", run_receipt
+        wid = run_receipt["workspaceId"]
+        assert isinstance(wid, str) and wid and wid != workspace, run_receipt
+        if not archived:
+            assert cli("wait", aid)["status"] == "idle", run_receipt
+        deadline = time.monotonic() + 20
+        while True:
+            agent = cli("agent", "inspect", aid)
+            run_workspace = cli("workspace", "inspect", wid)
+            assert agent["workspaceId"] == wid and run_workspace["cwd"] == str(cwd), (
+                agent, run_workspace
+            )
+            if agent["archived"] is archived and run_workspace["archived"] is archived:
+                break
+            assert archived and time.monotonic() < deadline, (agent, run_workspace)
+            time.sleep(0.1)
+
         messages = [row for row in cli("logs", aid) if row["kind"] == "user_message"]
         assert len(messages) == 1 and expected in json.dumps(messages[0]), messages
+        return aid, wid
+
+    def ids(kind):
+        return {row["id"] for option in ((), ("--archived",)) for row in cli(kind, "list", *option)}
+
+    def assert_source_active():
+        assert cli("workspace", "inspect", workspace)["archived"] is False
+        original_agent = cli("agent", "inspect", caller)
+        assert original_agent["archived"] is False and original_agent["workspaceId"] == workspace
+        assert cwd.is_dir()
 
     with FixtureHost(binary, home, env) as daemon:
         daemon.start()
@@ -121,6 +151,11 @@ def exercise(binary, root):
         assert advertised.keys() == TOOLS
         assert advertised["list_schedules"]["annotations"]["readOnlyHint"]
         assert advertised["delete_schedule"]["annotations"]["destructiveHint"]
+        for name in ("create_schedule", "update_schedule"):
+            schema = advertised[name]["inputSchema"]
+            flag = schema["properties"]["archiveOnFinish"]
+            assert flag["type"] == "boolean" and "const" not in flag
+            assert ("archiveOnFinish" in schema["required"]) == (name == "create_schedule")
         assert call("list_schedules")["schedules"][0]["id"] == interval
         assert call("inspect_schedule", id=interval)["cadence"]["type"] == "every"
         for name in TOOLS - {"list_schedules", "create_schedule"}:
@@ -136,7 +171,8 @@ def exercise(binary, root):
         call("create_schedule", workspace=workspace, caller=caller, fail=True, **common)
         common["archiveOnFinish"] = False
         for bad in (
-            {"isolation": "worktree"}, {"archiveOnFinish": True}, {"timezone": "Fixture/Missing"},
+            {"isolation": "worktree", "archiveOnFinish": True}, {"archiveOnFinish": None},
+            {"archiveOnFinish": "true"}, {"archiveOnFinish": 1}, {"timezone": "Fixture/Missing"},
             {"cwd": str(unrelated)}, {"provider": "codex/"}, {"maxRuns": 0},
             {"expiresIn": "gibberish"}, {"target": {"type": "agent", "agentId": caller}},
         ):
@@ -154,6 +190,7 @@ def exercise(binary, root):
         assert "runs" not in job and "error" not in job and job["status"] == "active"
         assert job["target"]["type"] == "new-agent" and job["expiresAt"]
         assert job["target"]["config"]["model"] == "fixture/base"
+        assert job["target"]["config"]["archiveOnFinish"] is False
         assert call("inspect_schedule", id=job_id) == {**job, "runs": []}
         assert call("schedule_logs", id=job_id) == {"runs": []}
 
@@ -170,7 +207,8 @@ def exercise(binary, root):
             {"workspace": workspace, "caller": caller, "cwd": str(other)},
             {"cwd": str(unrelated)}, {"provider": "codex/x", "model": None},
             {"provider": "codex/x", "model": "y"}, {"provider": "unknown"},
-            {"archiveOnFinish": True}, {"mode": "invalid-unconfigured-mode"},
+            {"archiveOnFinish": None}, {"archiveOnFinish": "false"}, {"archiveOnFinish": 0},
+            {"mode": "invalid-unconfigured-mode"},
             {"maxRuns": 0}, {"expiresIn": "1h", "clearExpires": True},
             {"expiresIn": "0"}, {"every": "7m"}, {"every": "1h", "cron": FUTURE_CRON},
         ):
@@ -180,7 +218,7 @@ def exercise(binary, root):
         limits = call(
             "update_schedule", id=job_id, workspace=workspace, caller=caller,
             name=None, prompt="updated while active", maxRuns=None, clearExpires=True,
-            provider="codex/fixture/edited", model="fixture/edited", mode=None,
+            provider="codex/fixture/edited", model="fixture/edited", mode=None, archiveOnFinish=False,
         )
         assert limits["status"] == "active" and limits["nextRunAt"] == job["nextRunAt"]
         assert limits["name"] is None and limits["expiresAt"] is None and limits["maxRuns"] is None
@@ -203,12 +241,21 @@ def exercise(binary, root):
         assert updated["cadence"]["timezone"] == "America/New_York"
         assert updated["prompt"] == "manual dispatch" and updated["maxRuns"] == 2
 
+        original_agents = ids("agent")
+        original_workspaces = ids("workspace")
         manual = call("run_schedule_once", id=job_id, idempotencyKey="manual-run")
         assert call("run_schedule_once", id=job_id, idempotencyKey="manual-run") == manual
         assert manual["status"] == "paused" and manual["nextRunAt"] is None
         assert manual["cadence"] == updated["cadence"]
         assert len(manual["runs"]) == 1 and manual["runs"][0]["status"] == "succeeded"
-        assert_prompt(manual["runs"][0], "manual dispatch")
+        retained = assert_run(manual["runs"][0], "manual dispatch", archived=False)
+        assert_source_active()
+        archive_edit = {"id": job_id, "archiveOnFinish": True, "idempotencyKey": "archive-edit"}
+        archive_enabled = call("update_schedule", **archive_edit)
+        assert archive_enabled["target"]["config"]["archiveOnFinish"] is True
+        assert archive_enabled["runs"] == manual["runs"]
+        assert call("update_schedule", **archive_edit) == archive_enabled
+        call("update_schedule", fail=True, **{**archive_edit, "archiveOnFinish": False})
         assert call("resume_schedule", id=job_id) == {"success": True}
         active = call("inspect_schedule", id=job_id)
         assert active["status"] == "active" and active["nextRunAt"] is not None
@@ -219,7 +266,12 @@ def exercise(binary, root):
         assert done["status"] == "completed" and len(done["runs"]) == 2
         assert done["runs"][0] == manual["runs"][0]
         assert done["runs"][0]["id"] != done["runs"][1]["id"]
-        assert_prompt(done["runs"][1], "manual dispatch")
+        archived = assert_run(done["runs"][1], "manual dispatch", archived=True)
+        assert archived[0] != retained[0] and archived[1] != retained[1]
+        assert_source_active()
+        assert assert_run(done["runs"][0], "manual dispatch", archived=False) == retained
+        assert ids("agent") == original_agents | {retained[0], archived[0]}
+        assert ids("workspace") == original_workspaces | {retained[1], archived[1]}
         create_args = ("--key", "same-create-request", "rpc", "schedule.tools.create")
         expiry_args = {**common, "provider": "codex", "cwd": str(cwd), "expiresIn": "2h"}
         expiring = cli(*create_args, json.dumps(expiry_args))
@@ -230,7 +282,26 @@ def exercise(binary, root):
         assert edited["expiresAt"] > retried["expiresAt"]
         assert edited["nextRunAt"] == retried["nextRunAt"]
 
+        archive_args = {
+            **common, "archiveOnFinish": True, "provider": "codex", "cwd": str(cwd),
+            "prompt": "archive from creation", "idempotencyKey": "archive-create", "maxRuns": 1,
+        }
+        archive_job = call("create_schedule", **archive_args)
+        assert archive_job["target"]["config"]["archiveOnFinish"] is True
+        archive_run_args = {"id": archive_job["id"], "idempotencyKey": "archive-run"}
+        archive_run = call("run_schedule_once", **archive_run_args)
+        assert len(archive_run["runs"]) == 1
+        archived_from_creation = assert_run(archive_run["runs"][0], "archive from creation", archived=True)
+
         daemon.restart()
+        assert call("run_schedule_once", **archive_run_args) == archive_run
+        assert assert_run(archive_run["runs"][0], "archive from creation", archived=True) == archived_from_creation
+        assert assert_run(done["runs"][0], "manual dispatch", archived=False) == retained
+        assert assert_run(done["runs"][1], "manual dispatch", archived=True) == archived
+        assert_source_active()
+        assert ids("agent") == original_agents | {retained[0], archived[0], archived_from_creation[0]}
+        assert ids("workspace") == original_workspaces | {retained[1], archived[1], archived_from_creation[1]}
+        assert call("delete_schedule", id=archive_job["id"]) == {"success": True}
         assert call("update_schedule", **edit_args) == edited
         call("update_schedule", fail=True, **{**edit_args, "expiresIn": "4h"})
         assert call("inspect_schedule", id=retried["id"]) == edited
@@ -267,7 +338,7 @@ def exercise(binary, root):
         assert legacy_interval["cadence"]["expression"] == "0 */2 * * *"
         assert [s["id"] for s in call("list_schedules")["schedules"]] == [interval]
         assert automation("inspect", heartbeat)["run_count"] == 0
-        print("PASS: schedule MCP scope, active edits and removals, durable receipts, and manual runs")
+        print("PASS: schedule MCP scope, edits, durable receipts, and isolated run archival")
 
 
 if __name__ == "__main__":

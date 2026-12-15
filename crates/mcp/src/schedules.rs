@@ -49,7 +49,7 @@ const TOOLS: &[(&str, &str, &str)] = &[
     ),
     (
         "create_schedule",
-        "Create a cron schedule that starts an agent in a registered local workspace. Set archiveOnFinish to false to keep the run.",
+        "Create a cron schedule whose runs start agents in separate workspaces sharing the registered local directory.",
         "schedule.tools.create",
     ),
     (
@@ -65,6 +65,11 @@ pub(super) fn handles(name: &str) -> bool {
 
 fn text(max: usize) -> Value {
     json!({"type":"string","minLength":1,"maxLength":max})
+}
+
+fn archive_on_finish_schema() -> Value {
+    json!({"type":"boolean",
+        "description":"Archive the run's workspace and agent when the run finishes. Leaves the source workspace active."})
 }
 
 fn schema(name: &str) -> (Value, Vec<&'static str>) {
@@ -96,7 +101,7 @@ fn schema(name: &str) -> (Value, Vec<&'static str>) {
         fields["cwd"] = json!({"type":"string","minLength":1,"maxLength":4096,
             "description":"Registered working directory. Required without a launch workspace."});
         fields["isolation"] = json!({"type":"string","enum":["local"]});
-        fields["archiveOnFinish"] = json!({"type":"boolean","const":false});
+        fields["archiveOnFinish"] = archive_on_finish_schema();
         required.push("archiveOnFinish");
     }
     if name == "update_schedule" {
@@ -104,7 +109,7 @@ fn schema(name: &str) -> (Value, Vec<&'static str>) {
         fields["model"] = json!({"type":["string","null"],"minLength":1,"maxLength":256});
         fields["mode"] = fields["model"].clone();
         fields["cwd"] = text(4096);
-        fields["archiveOnFinish"] = json!({"type":"boolean","const":false});
+        fields["archiveOnFinish"] = archive_on_finish_schema();
         fields["maxRuns"] = json!({"type":["integer","null"],"minimum":1,"maximum":1000000,
             "description":"Run limit, or null to clear it."});
         fields["expiresIn"] = json!({"type":"string","minLength":1,"maxLength":64,
@@ -168,8 +173,7 @@ pub(super) fn prepare(name: &str, mut args: Value) -> Result<(&'static str, Valu
             *value = json!(input.trim());
         } else {
             let valid = match key.as_str() {
-                "archiveOnFinish" => *value == false,
-                "clearExpires" => value.is_boolean(),
+                "archiveOnFinish" | "clearExpires" => value.is_boolean(),
                 "isolation" => *value == "local",
                 "maxRuns" => value.as_u64().is_some_and(|n| (1..=1_000_000).contains(&n)),
                 _ => false,
