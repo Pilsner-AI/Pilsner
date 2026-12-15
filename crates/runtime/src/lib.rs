@@ -1,0 +1,431 @@
+//! Per-agent execution ownership. Persistence and network observation are caller-owned.
+use pilsner_providers::{
+    LaunchRequest, ProviderControl, ProviderError, ProviderEvent, ProviderRun, launch,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
+use tokio::sync::{broadcast, mpsc, oneshot};
+
+const QUEUE_LIMIT: usize = 128;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SendBehavior {
+    Queue,
+    Steer,
+    Interrupt,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingPrompt {
+    pub id: u64,
+    pub prompt: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuntimeSnapshot {
+    pub active_turn: Option<u64>,
+    pub session_id: Option<String>,
+    pub held: bool,
+    pub queue: Vec<PendingPrompt>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum RuntimeEvent {
+    Queued { id: u64 },
+    TurnStarted { id: u64 },
+    Steered { id: u64, turn_id: u64 },
+    QueueHeld,
+    QueueReleased,
+    Provider { id: u64, event: ProviderEvent },
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum RuntimeError {
+    #[error("agent runtime has shut down")]
+    Closed,
+    #[error("another turn-control operation is in progress")]
+    Busy,
+    #[error("agent queue is full")]
+    QueueFull,
+    #[error(transparent)]
+    Provider(#[from] ProviderError),
+}
+
+#[derive(Clone)]
+pub struct AgentRuntime {
+    commands: mpsc::Sender<Command>,
+    events: broadcast::Sender<RuntimeEvent>,
+}
+
+enum Command {
+    Send {
+        prompt: String,
+        behavior: SendBehavior,
+        reply: oneshot::Sender<Result<u64, RuntimeError>>,
+    },
+    Stop(oneshot::Sender<Result<bool, RuntimeError>>),
+    Snapshot(oneshot::Sender<RuntimeSnapshot>),
+    Shutdown(oneshot::Sender<()>),
+}
+
+enum InFlight {
+    Steer {
+        item: PendingPrompt,
+        reply: oneshot::Sender<Result<u64, RuntimeError>>,
+    },
+    Replace {
+        item: PendingPrompt,
+        reply: oneshot::Sender<Result<u64, RuntimeError>>,
+    },
+    Stop {
+        reply: oneshot::Sender<Result<bool, RuntimeError>>,
+    },
+}
+
+struct Active {
+    id: u64,
+    control: ProviderControl,
+    events: mpsc::Receiver<ProviderEvent>,
+    action: Option<InFlight>,
+    terminal: Option<ProviderEvent>,
+}
+
+struct Actor {
+    template: LaunchRequest,
+    active: Option<Active>,
+    queue: VecDeque<PendingPrompt>,
+    replacement: Option<PendingPrompt>,
+    held: bool,
+    next_id: u64,
+    events: broadcast::Sender<RuntimeEvent>,
+}
+
+impl AgentRuntime {
+    pub fn spawn(template: LaunchRequest) -> Self {
+        let (commands, command_rx) = mpsc::channel(64);
+        let (events, _) = broadcast::channel(512);
+        let actor = Actor {
+            template,
+            active: None,
+            queue: VecDeque::new(),
+            replacement: None,
+            held: false,
+            next_id: 1,
+            events: events.clone(),
+        };
+        tokio::spawn(actor.run(command_rx));
+        Self { commands, events }
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<RuntimeEvent> {
+        self.events.subscribe()
+    }
+
+    pub async fn send(&self, prompt: String, behavior: SendBehavior) -> Result<u64, RuntimeError> {
+        let (reply, result) = oneshot::channel();
+        self.commands
+            .send(Command::Send {
+                prompt,
+                behavior,
+                reply,
+            })
+            .await
+            .map_err(|_| RuntimeError::Closed)?;
+        result.await.map_err(|_| RuntimeError::Closed)?
+    }
+
+    pub async fn stop(&self) -> Result<bool, RuntimeError> {
+        let (reply, result) = oneshot::channel();
+        self.commands
+            .send(Command::Stop(reply))
+            .await
+            .map_err(|_| RuntimeError::Closed)?;
+        result.await.map_err(|_| RuntimeError::Closed)?
+    }
+
+    pub async fn snapshot(&self) -> Result<RuntimeSnapshot, RuntimeError> {
+        let (reply, result) = oneshot::channel();
+        self.commands
+            .send(Command::Snapshot(reply))
+            .await
+            .map_err(|_| RuntimeError::Closed)?;
+        result.await.map_err(|_| RuntimeError::Closed)
+    }
+
+    pub async fn shutdown(&self) -> Result<(), RuntimeError> {
+        let (reply, result) = oneshot::channel();
+        self.commands
+            .send(Command::Shutdown(reply))
+            .await
+            .map_err(|_| RuntimeError::Closed)?;
+        result.await.map_err(|_| RuntimeError::Closed)
+    }
+}
+
+impl Actor {
+    fn emit(&self, event: RuntimeEvent) {
+        let _ = self.events.send(event);
+    }
+
+    fn set_held(&mut self, held: bool) {
+        if self.held != held {
+            self.held = held;
+            self.emit(if held {
+                RuntimeEvent::QueueHeld
+            } else {
+                RuntimeEvent::QueueReleased
+            });
+        }
+    }
+
+    fn enqueue(&mut self, item: PendingPrompt) -> Result<u64, RuntimeError> {
+        if self.queue.len() >= QUEUE_LIMIT {
+            return Err(RuntimeError::QueueFull);
+        }
+        let id = item.id;
+        self.queue.push_back(item);
+        self.emit(RuntimeEvent::Queued { id });
+        Ok(id)
+    }
+
+    fn snapshot(&self) -> RuntimeSnapshot {
+        RuntimeSnapshot {
+            active_turn: self.active.as_ref().map(|active| active.id),
+            session_id: self.template.session_id.clone(),
+            held: self.held,
+            queue: self.queue.iter().cloned().collect(),
+        }
+    }
+
+    async fn start(&mut self, item: PendingPrompt) -> Result<(), ProviderError> {
+        let mut request = self.template.clone();
+        request.prompt = item.prompt;
+        match launch(request).await {
+            Ok(ProviderRun { events, control }) => {
+                self.active = Some(Active {
+                    id: item.id,
+                    control,
+                    events,
+                    action: None,
+                    terminal: None,
+                });
+                self.emit(RuntimeEvent::TurnStarted { id: item.id });
+                Ok(())
+            }
+            Err(err) => {
+                self.emit(RuntimeEvent::Provider {
+                    id: item.id,
+                    event: ProviderEvent::Failed {
+                        message: err.to_string(),
+                    },
+                });
+                self.set_held(true);
+                Err(err)
+            }
+        }
+    }
+
+    async fn run(mut self, mut commands: mpsc::Receiver<Command>) {
+        let (done, mut results) = mpsc::channel(4);
+        loop {
+            if self.active.is_none() {
+                if let Some(item) = self.replacement.take().or_else(|| {
+                    if self.held {
+                        None
+                    } else {
+                        self.queue.pop_front()
+                    }
+                }) {
+                    let _ = self.start(item).await;
+                }
+            }
+            tokio::select! {
+                command = commands.recv() => match command {
+                    Some(Command::Send { prompt, behavior, reply }) => self.send(prompt, behavior, reply, &done).await,
+                    Some(Command::Stop(reply)) => self.stop(reply, &done),
+                    Some(Command::Snapshot(reply)) => { let _ = reply.send(self.snapshot()); }
+                    Some(Command::Shutdown(reply)) => {
+                        self.close().await;
+                        let _ = reply.send(());
+                        return;
+                    }
+                    None => { self.close().await; return; }
+                },
+                result = results.recv() => if let Some((id, result)) = result { self.on_control(id, result); },
+                event = async { self.active.as_mut().expect("guarded").events.recv().await }, if self.active.as_ref().is_some_and(|turn| turn.terminal.is_none()) => {
+                    self.on_event(event.unwrap_or_else(|| ProviderEvent::Failed { message: "provider event stream closed before a terminal event".into() }));
+                },
+            }
+        }
+    }
+
+    async fn send(
+        &mut self,
+        prompt: String,
+        behavior: SendBehavior,
+        reply: oneshot::Sender<Result<u64, RuntimeError>>,
+        done: &mpsc::Sender<(u64, Result<(), ProviderError>)>,
+    ) {
+        let id = self.next_id;
+        self.next_id += 1;
+        let item = PendingPrompt { id, prompt };
+        if behavior == SendBehavior::Queue {
+            let result = self.enqueue(item);
+            if result.is_ok() {
+                self.set_held(false);
+            }
+            let _ = reply.send(result);
+            return;
+        }
+        let Some(active) = self.active.as_mut() else {
+            let result = self
+                .start(item)
+                .await
+                .map(|()| id)
+                .map_err(RuntimeError::from);
+            if result.is_ok() {
+                self.set_held(false);
+            }
+            let _ = reply.send(result);
+            return;
+        };
+        if active.action.is_some() {
+            let _ = reply.send(Err(RuntimeError::Busy));
+            return;
+        }
+        let control = active.control.clone();
+        let turn_id = active.id;
+        let done = done.clone();
+        let steer = if behavior == SendBehavior::Steer {
+            Some(item.prompt.clone())
+        } else {
+            None
+        };
+        active.action = Some(if behavior == SendBehavior::Steer {
+            InFlight::Steer { item, reply }
+        } else {
+            InFlight::Replace { item, reply }
+        });
+        tokio::spawn(async move {
+            let result = match steer {
+                Some(prompt) => control.steer(prompt).await,
+                None => control.cancel().await,
+            };
+            let _ = done.send((turn_id, result)).await;
+        });
+    }
+
+    fn stop(
+        &mut self,
+        reply: oneshot::Sender<Result<bool, RuntimeError>>,
+        done: &mpsc::Sender<(u64, Result<(), ProviderError>)>,
+    ) {
+        let Some(active) = self.active.as_mut() else {
+            let _ = reply.send(Ok(false));
+            return;
+        };
+        if active.action.is_some() {
+            let _ = reply.send(Err(RuntimeError::Busy));
+            return;
+        }
+        active.action = Some(InFlight::Stop { reply });
+        let control = active.control.clone();
+        let id = active.id;
+        let done = done.clone();
+        self.set_held(true);
+        tokio::spawn(async move {
+            let _ = done.send((id, control.cancel().await)).await;
+        });
+    }
+
+    fn on_control(&mut self, turn_id: u64, result: Result<(), ProviderError>) {
+        let Some(active) = self.active.as_mut().filter(|active| active.id == turn_id) else {
+            return;
+        };
+        let terminal = active.terminal.take();
+        let Some(action) = active.action.take() else {
+            return;
+        };
+        match action {
+            InFlight::Steer { item, reply } => {
+                let response = if result.is_ok() {
+                    self.emit(RuntimeEvent::Steered {
+                        id: item.id,
+                        turn_id,
+                    });
+                    Ok(item.id)
+                } else {
+                    self.enqueue(item)
+                };
+                if response.is_ok() {
+                    self.set_held(false);
+                }
+                let _ = reply.send(response);
+            }
+            InFlight::Replace { item, reply } => {
+                let result = if terminal.is_some() { Ok(()) } else { result };
+                let response = result
+                    .map(|()| {
+                        let id = item.id;
+                        self.replacement = Some(item);
+                        self.set_held(false);
+                        id
+                    })
+                    .map_err(RuntimeError::from);
+                let _ = reply.send(response);
+            }
+            InFlight::Stop { reply } => {
+                let response = if let Some(event) = &terminal {
+                    Ok(matches!(event, ProviderEvent::Cancelled))
+                } else {
+                    result.map(|()| true).map_err(RuntimeError::from)
+                };
+                let _ = reply.send(response);
+            }
+        }
+        if let Some(event) = terminal {
+            self.finish_active(turn_id, event);
+        }
+    }
+
+    fn on_event(&mut self, event: ProviderEvent) {
+        let Some(active) = self.active.as_mut() else {
+            return;
+        };
+        let id = active.id;
+        if let ProviderEvent::SessionStarted { session_id } = &event {
+            self.template.session_id = Some(session_id.clone());
+        }
+        if event.is_terminal() {
+            // A successful steer must not be requeued if its reply and the
+            // terminal event become runnable in the same actor iteration.
+            if active.action.is_some() {
+                active.terminal = Some(event);
+            } else {
+                self.finish_active(id, event);
+            }
+        } else {
+            self.emit(RuntimeEvent::Provider { id, event });
+        }
+    }
+
+    fn finish_active(&mut self, id: u64, event: ProviderEvent) {
+        self.active = None;
+        self.emit(RuntimeEvent::Provider { id, event });
+    }
+
+    async fn close(mut self) {
+        if let Some(mut active) = self.active.take() {
+            let stop = active.control.cancel();
+            tokio::pin!(stop);
+            loop {
+                tokio::select! {
+                    _ = &mut stop => return,
+                    event = active.events.recv() => if event.is_none_or(|e| e.is_terminal()) { return; },
+                }
+            }
+        }
+    }
+}

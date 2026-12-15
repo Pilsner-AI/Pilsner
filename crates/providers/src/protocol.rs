@@ -126,7 +126,16 @@ impl Session {
 
     pub fn expire_controls(&mut self) {
         let now = Instant::now();
-        self.pending.retain(|_, (until, _)| *until > now);
+        let expired: Vec<u64> = self
+            .pending
+            .iter()
+            .filter_map(|(id, (until, _))| (*until <= now).then_some(*id))
+            .collect();
+        for id in expired {
+            if let Some((_, reply)) = self.pending.remove(&id) {
+                let _ = reply.send(Err(ProviderError::Timeout));
+            }
+        }
     }
 
     pub fn cancel(&self) -> Option<Value> {
