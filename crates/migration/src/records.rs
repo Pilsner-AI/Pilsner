@@ -18,6 +18,12 @@ struct Project {
     root_path: String,
     kind: String,
     display_name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ProjectName {
+    project_id: String,
     custom_name: Option<String>,
 }
 
@@ -150,10 +156,10 @@ pub fn import(
             "Paseo has multiple project IDs for one root; Pilsner cannot represent them without losing an ID"
         );
         tx.execute(
-            "INSERT INTO projects VALUES (?1,?2,?3,?4)",
+            "INSERT INTO projects(id,name,root,kind) VALUES (?1,?2,?3,?4)",
             params![
                 project.project_id,
-                name(project.custom_name.as_deref(), &project.display_name),
+                project.display_name,
                 project.root_path,
                 kind
             ],
@@ -247,7 +253,7 @@ pub fn import(
             } else {
                 let project = stable_id("prj_paseo", &agent.cwd);
                 tx.execute(
-                    "INSERT INTO projects VALUES (?1,?2,?2,'directory')",
+                    "INSERT INTO projects(id,name,root,kind) VALUES (?1,?2,?2,'directory')",
                     params![project, agent.cwd],
                 )?;
                 roots.insert(agent.cwd.clone(), project.clone());
@@ -336,6 +342,23 @@ pub fn import(
         report.warnings.push(format!(
             "Skipped {skipped_parents} missing, external or invalid agent parent links"
         ));
+    }
+    Ok(())
+}
+
+pub(super) fn import_project_names(snapshot: &Snapshot, tx: &Transaction<'_>) -> Result<()> {
+    for project in registry::<ProjectName>(snapshot, "projects/projects.json")? {
+        let custom_name = project
+            .custom_name
+            .as_deref()
+            .map(|name| {
+                name.trim_matches(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}')
+            })
+            .filter(|name| !name.is_empty());
+        tx.execute(
+            "UPDATE projects SET custom_name=?2 WHERE id=?1",
+            params![project.project_id, custom_name],
+        )?;
     }
     Ok(())
 }

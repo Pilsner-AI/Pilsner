@@ -659,3 +659,69 @@ fn refuses_workspace_annotation_snapshot_with_unresolved_transaction() {
     );
     assert!(!opts.destination.exists());
 }
+
+#[test]
+fn imports_project_rename_overrides_separately_from_reset_names() {
+    let root = TempDir::new().unwrap();
+    let opts = fixture(root.path());
+    write(
+        &opts.source_home,
+        "projects/projects.json",
+        json!([
+            {
+                "projectId": "prj_source", "rootPath": "/some/repo", "kind": "git",
+                "displayName": "organization/repo", "customName": "  Sprint review  ",
+            },
+            {
+                "projectId": "prj_reset", "rootPath": "/some/reset", "kind": "non_git",
+                "displayName": "Reset fallback", "customName": null,
+            },
+            {
+                "projectId": "prj_legacy", "rootPath": "/some/legacy", "kind": "non_git",
+                "displayName": "Legacy fallback",
+            },
+            {
+                "projectId": "prj_whitespace", "rootPath": "/some/whitespace", "kind": "non_git",
+                "displayName": "Whitespace fallback", "customName": "\t \u{feff}",
+            },
+        ]),
+    );
+    migrate(&opts).unwrap();
+    let db = Connection::open(&opts.destination).unwrap();
+    let project = |id: &str| -> (String, Option<String>) {
+        db.query_row(
+            "SELECT name,custom_name FROM projects WHERE id=?1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        project("prj_source"),
+        ("organization/repo".into(), Some("Sprint review".into()))
+    );
+    assert_eq!(project("prj_reset"), ("Reset fallback".into(), None));
+    assert_eq!(project("prj_legacy"), ("Legacy fallback".into(), None));
+    assert_eq!(
+        project("prj_whitespace"),
+        ("Whitespace fallback".into(), None)
+    );
+
+    db.execute(
+        "UPDATE projects SET custom_name=NULL WHERE id='prj_source'",
+        [],
+    )
+    .unwrap();
+    assert_eq!(project("prj_source"), ("organization/repo".into(), None));
+    drop(db);
+    assert!(migrate(&opts).unwrap().already_imported);
+    let db = Connection::open(&opts.destination).unwrap();
+    let names = db
+        .query_row(
+            "SELECT name,custom_name FROM projects WHERE id='prj_source'",
+            [],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+        )
+        .unwrap();
+    assert_eq!(names, ("organization/repo".into(), None));
+}
