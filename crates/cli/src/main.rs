@@ -1,4 +1,5 @@
 //! Pilsner host supervisor and command line client.
+mod agent_list;
 mod agent_mode;
 mod launch_scope;
 mod links;
@@ -46,10 +47,10 @@ struct Cli {
     host: Option<String>,
     #[arg(long, global = true)]
     json: bool,
-    /// Output format for project, terminal and usage commands.
+    /// Output format for agent listings, projects, terminals and account usage.
     #[arg(short = 'o', long = "format", global = true, value_enum)]
     output_format: Option<output::Output>,
-    /// Print only IDs for project, terminal or usage reports.
+    /// Print only IDs for commands that support structured output.
     #[arg(short = 'q', long, global = true)]
     quiet: bool,
     #[arg(long, global = true)]
@@ -120,8 +121,10 @@ enum Command {
     #[command(subcommand)]
     Permission(Permission),
     Run(Run),
-    #[command(alias = "list")]
-    Ls {
+    /// List agents in the host directory.
+    Ls(agent_list::List),
+    #[command(hide = true)]
+    List {
         #[arg(long)]
         archived: bool,
     },
@@ -319,11 +322,13 @@ fn run_thinking(raw: &str) -> Result<String, String> {
 
 #[derive(Subcommand)]
 enum Agent {
-    #[command(alias = "ls")]
+    /// Return the legacy raw agent list.
     List {
         #[arg(long)]
         archived: bool,
     },
+    /// List agents in the host directory.
+    Ls(agent_list::List),
     Run(Run),
     /// List or change an agent's mode.
     Mode(agent_mode::Mode),
@@ -592,9 +597,13 @@ async fn execute(mut cli: Cli) -> Result<()> {
     ensure!(
         matches!(
             &command,
-            Command::Project(_) | Command::Terminal(_) | Command::Usage(_)
+            Command::Project(_)
+                | Command::Terminal(_)
+                | Command::Usage(_)
+                | Command::Ls(_)
+                | Command::Agent(Agent::Ls(_))
         ) || (!cli.quiet && cli.output_format.is_none()),
-        "--format and --quiet apply to project, terminal and usage commands only"
+        "--format and --quiet apply to agent listings, project, terminal and usage commands only"
     );
     match command {
         Command::Project(op) => {
@@ -607,6 +616,16 @@ async fn execute(mut cli: Cli) -> Result<()> {
                 output,
                 cli.quiet,
                 cli.json && cli.output_format.is_none(),
+            )
+            .await;
+        }
+        Command::Ls(options) | Command::Agent(Agent::Ls(options)) if !options.archived => {
+            return agent_list::execute(
+                &home,
+                cli.host.as_deref(),
+                options,
+                cli.output(),
+                cli.quiet,
             )
             .await;
         }
@@ -736,7 +755,10 @@ async fn execute(mut cli: Cli) -> Result<()> {
 
     command = match command {
         Command::Run(r) => Command::Agent(Agent::Run(r)),
-        Command::Ls { archived } => Command::Agent(Agent::List { archived }),
+        Command::List { archived } => Command::Agent(Agent::List { archived }),
+        Command::Ls(_) | Command::Agent(Agent::Ls(_)) => {
+            Command::Agent(Agent::List { archived: true })
+        }
         Command::Attach { id } => Command::Agent(Agent::Attach { id }),
         Command::Wait(options) => Command::Agent(Agent::Wait(options)),
         Command::Send(send) => Command::Agent(Agent::Send(send)),
@@ -830,6 +852,7 @@ async fn connected(
         },
         Command::Agent(a) => match a {
             Agent::List { archived } => ("agent.list", json!({"archived":archived})),
+            Agent::Ls(_) => unreachable!(),
             Agent::Inspect { id } => ("agent.get", json!({"id":id})),
             Agent::Mode(options) => {
                 return agent_mode::execute(client, options, cli.json, cli.key.as_deref()).await;
