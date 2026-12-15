@@ -14,6 +14,9 @@ use std::{
 use subtle::ConstantTimeEq;
 use uuid::Uuid;
 
+mod events;
+pub(crate) use events::provider_source;
+
 pub type Result<T> = std::result::Result<T, Fault>;
 type ExistingLease = (
     String,
@@ -25,7 +28,7 @@ type ExistingLease = (
     bool,
 );
 pub const LEASE_MS: i64 = 30_000;
-const VERSION: i64 = 4;
+const VERSION: i64 = 5;
 const WEBHOOK_LIMIT: i64 = 60;
 const SCOPES: [&str; 4] = ["configure", "dispatch", "workers", "activity"];
 
@@ -161,7 +164,10 @@ impl Store {
             }
             if version < 4 {
                 migration.batch(include_str!("reply_outbox.sql"))?;
-                migration.batch("PRAGMA user_version = 4")?;
+            }
+            if version < 5 {
+                migration.batch(include_str!("event_replays.sql"))?;
+                migration.batch("PRAGMA user_version = 5")?;
             }
         } else {
             migration.batch(
@@ -176,20 +182,23 @@ impl Store {
                     |row| row.get(0),
                 )
                 .optional()?;
-            match version {
-                None | Some(3) => {
-                    if version.is_none() {
-                        migration.batch(include_str!("schema_postgres.sql"))?;
-                    }
-                    migration.batch(include_str!("reply_outbox.sql"))?;
-                    migration.batch(
-                        "UPDATE pilsner_hub_schema_version SET version=4 WHERE singleton=TRUE",
-                    )?;
-                }
-                Some(VERSION) => (),
-                Some(version) => {
-                    anyhow::bail!("unsupported Hub PostgreSQL database version {version}")
-                }
+            if version.is_none() {
+                migration.batch(include_str!("schema_postgres.sql"))?;
+            }
+            let version = version.unwrap_or(3);
+            anyhow::ensure!(
+                (3..=VERSION).contains(&version),
+                "unsupported Hub PostgreSQL database version {version}"
+            );
+            if version < 4 {
+                migration.batch(include_str!("reply_outbox.sql"))?;
+            }
+            if version < 5 {
+                migration.batch(include_str!("event_replays.sql"))?;
+                migration.execute(
+                    "UPDATE pilsner_hub_schema_version SET version=?1 WHERE singleton=TRUE",
+                    params![VERSION],
+                )?;
             }
         }
         migration.commit()?;
@@ -215,16 +224,32 @@ impl Store {
         if self.require_admin(auth).is_ok() {
             return Ok(());
         }
+        let conn = self.lock()?;
+        self.require_scopes(&conn, org, auth, &[scope])
+    }
+
+    fn require_scopes(
+        &self,
+        conn: &Connection,
+        org: &str,
+        auth: &str,
+        required: &[&str],
+    ) -> Result<()> {
+        if self.require_admin(auth).is_ok() {
+            return Ok(());
+        }
         if auth.len() != 64 {
             return Err(Fault::Unauthorized);
         }
-        let conn = self.lock()?;
         let scopes: String = conn.query_row(
             "SELECT scopes FROM organization_keys WHERE org=?1 AND verifier=?2 AND revoked_ms IS NULL",
             params![org, digest(auth).as_slice()], |r| r.get(0)
         ).optional()?.ok_or(Fault::Unauthorized)?;
         let scopes: Vec<String> = serde_json::from_str(&scopes)?;
-        if scopes.iter().any(|s| s == scope) {
+        if required
+            .iter()
+            .all(|scope| scopes.iter().any(|s| s == scope))
+        {
             Ok(())
         } else {
             Err(Fault::Forbidden)
@@ -764,11 +789,14 @@ impl Store {
             "attempts":row.get::<i64>(8)?,"details":row.get::<Option<String>>(9)?,"source":row.get::<String>(10)?,
             "reply_state":row.get::<Option<String>>(11)?,"reply_attempts":row.get::<Option<i64>>(12)?
         })))?;
-        let unmatched = conn.query("SELECT id,source,received_ms,disposition FROM receipts WHERE org=?1 AND disposition IS NOT NULL ORDER BY received_ms DESC,id LIMIT ?2 OFFSET ?3",
+        let unmatched = conn.query("SELECT r.id,r.source,r.received_ms,r.disposition,p.replay FROM receipts r
+            LEFT JOIN event_replays p ON p.original=r.id
+            WHERE r.org=?1 AND r.disposition IS NOT NULL ORDER BY r.received_ms DESC,r.id LIMIT ?2 OFFSET ?3",
             params![org, limit, offset], |row| {
                 Ok(serde_json::json!({
                     "receipt_id":row.get::<String>(0)?,"source":row.get::<String>(1)?,
-                    "received_ms":row.get::<i64>(2)?,"reason":row.get::<Option<String>>(3)?
+                    "received_ms":row.get::<i64>(2)?,"reason":row.get::<Option<String>>(3)?,
+                    "replay_receipt_id":row.get::<Option<String>>(4)?
                 }))
             })?;
         Ok(Activity { runs, unmatched })

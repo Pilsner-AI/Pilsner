@@ -66,6 +66,14 @@ pub fn router_with_integrations(state: AppState, native: NativeIngress) -> Route
         )
         .route("/v1/organizations/{org}/events", post(provider_event))
         .route("/v1/organizations/{org}/activity", get(activity))
+        .route(
+            "/v1/organizations/{org}/activity/unmatched/{receipt}",
+            get(unmatched_event),
+        )
+        .route(
+            "/v1/organizations/{org}/activity/unmatched/{receipt}/replay",
+            post(replay_event),
+        )
         .route("/v1/workers/{id}/claim", post(worker_claim))
         .route("/v1/workers/{id}/runs/{run}", post(worker_report))
         .route("/hooks/{org}/{name}", post(webhook))
@@ -335,10 +343,7 @@ async fn provider_event(
 ) -> Result<impl IntoResponse, Fault> {
     background(move || {
         s.store.require(&org, bearer(&h)?, "dispatch")?;
-        if !["github.", "linear.", "slack.", "discord."]
-            .iter()
-            .any(|p| input.event.source.starts_with(p))
-        {
+        if !store::provider_source(&input.event.source) {
             return Err(Fault::Invalid(
                 "provider events must be GitHub, Linear, Slack, or Discord".into(),
             ));
@@ -458,6 +463,40 @@ async fn activity(
             query.offset.unwrap_or(0).max(0),
             query.status.as_deref(),
         )?))
+    })
+    .await
+}
+
+async fn unmatched_event(
+    State(s): State<AppState>,
+    Path((org, receipt)): Path<(String, String)>,
+    h: HeaderMap,
+) -> Result<impl IntoResponse, Fault> {
+    background(move || {
+        Ok(Json(s.store.unmatched_event(
+            &org,
+            bearer(&h)?,
+            &receipt,
+        )?))
+    })
+    .await
+}
+
+async fn replay_event(
+    State(s): State<AppState>,
+    Path((org, receipt)): Path<(String, String)>,
+    h: HeaderMap,
+) -> Result<impl IntoResponse, Fault> {
+    background(move || {
+        let replay = s.store.replay_event(&org, bearer(&h)?, &receipt)?;
+        Ok((
+            if replay.duplicate {
+                StatusCode::OK
+            } else {
+                StatusCode::ACCEPTED
+            },
+            Json(replay),
+        ))
     })
     .await
 }

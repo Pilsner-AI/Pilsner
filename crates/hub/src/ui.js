@@ -4,6 +4,8 @@ const text = (id, message) => { field(id).textContent = message; };
 const initialYaml = field("yaml").value;
 let editingRevision = 0;
 let entries = [];
+let reviewVersion = 0;
+let selectedEvent = null;
 const org = () => encodeURIComponent(field("org").value.trim());
 const name = () => encodeURIComponent(field("name").value.trim());
 
@@ -41,7 +43,7 @@ async function listTriggers() {
   }
 }
 
-function fillTable(id, rows, columns) {
+function fillTable(id, rows, columns, action) {
   const elements = rows.map((row) => {
     const tr = document.createElement("tr");
     for (const column of columns) {
@@ -50,15 +52,75 @@ function fillTable(id, rows, columns) {
       td.textContent = column.endsWith("_ms") ? new Date(value).toLocaleString() : value ?? "";
       tr.append(td);
     }
+    if (action) {
+      const td = document.createElement("td");
+      td.append(action(row));
+      tr.append(td);
+    }
     return tr;
   });
   field(id).replaceChildren(...elements);
 }
+
+const reasons = {
+  no_trigger_for_source: ["No trigger for this source", "Enable a trigger that accepts this event source."],
+  trigger_filters_rejected: ["Did not pass trigger filters", "Check the source, connection, and filters in the trigger YAML."],
+};
+const explain = (reason) => reasons[reason] ?? ["Unmatched event", "Check trigger configuration."];
+const receiptPath = (receipt) => withinOrg("/activity/unmatched/" + encodeURIComponent(receipt));
+
+function reviewButton(row) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "quiet";
+  button.textContent = row.replay_receipt_id ? "Review replay" : "Review";
+  button.setAttribute("aria-label", button.textContent + " " + row.source + " receipt " + row.receipt_id);
+  button.dataset.receipt = row.receipt_id;
+  button.addEventListener("click", async () => {
+    closeEvent();
+    const version = reviewVersion;
+    try {
+      const detail = await request(receiptPath(row.receipt_id));
+      if (version !== reviewVersion) return;
+      showEvent(detail);
+      field("event-detail-title").focus();
+    } catch (error) {
+      if (version === reviewVersion) text("activity-status", error.message);
+    }
+  });
+  return button;
+}
+
+function closeEvent() {
+  reviewVersion++;
+  selectedEvent = null;
+  field("event-detail").hidden = true;
+}
+
+function showEvent(detail) {
+  selectedEvent = detail;
+  text("event-receipt", detail.receipt_id);
+  text("event-source", detail.source);
+  text("event-connection", detail.connection ?? "None");
+  text("event-received", new Date(detail.received_ms).toLocaleString());
+  text("event-reason", explain(detail.reason).join(". "));
+  text("event-status", detail.replay_receipt_id ? "Replay receipt: " + detail.replay_receipt_id : "");
+  field("replay-guidance").hidden = !detail.can_replay;
+  field("replay-event").hidden = !detail.can_replay;
+  field("replay-event").disabled = false;
+  field("event-detail").hidden = false;
+}
+
 async function refreshActivity() {
+  const requestedOrg = org();
+  const requestedKey = field("token").value;
   const status = encodeURIComponent(field("filter").value);
-  const activity = await request(withinOrg("/activity?status=" + status).replace(/=$/, ""));
+  const activity = await request(withinOrg("/activity" + (status ? "?status=" + status : "")));
+  if (org() !== requestedOrg || field("token").value !== requestedKey) return;
   fillTable("runs", activity.runs, ["trigger", "source", "workspace", "status", "created_ms"]);
-  fillTable("unmatched", activity.unmatched, ["source", "reason", "received_ms"]);
+  fillTable("unmatched", activity.unmatched.map((row) => ({
+    ...row, reason: explain(row.reason)[0],
+  })), ["source", "reason", "received_ms"], reviewButton);
   text("activity-status", activity.runs.length ? "" : "No runs match the current filter.");
 }
 async function open() {
@@ -96,3 +158,37 @@ handle("rotate","click",async () => {
 },"editor-status");
 handle("refresh-activity","click",refreshActivity,"activity-status");
 handle("filter","change",refreshActivity,"activity-status");
+function clearActivity() {
+  closeEvent();
+  field("runs").replaceChildren();
+  field("unmatched").replaceChildren();
+  text("activity-status", "");
+}
+field("org").addEventListener("input", clearActivity);
+field("token").addEventListener("input", clearActivity);
+handle("close-event","click",async () => {
+  const receipt = selectedEvent?.receipt_id;
+  closeEvent();
+  const control = [...field("unmatched").querySelectorAll("button")].find((button) => button.dataset.receipt === receipt);
+  (control ?? field("refresh-activity")).focus();
+},"event-status");
+handle("replay-event","click",async () => {
+  const detail = selectedEvent;
+  if (!detail?.can_replay || field("replay-event").disabled) return;
+  const version = reviewVersion;
+  field("replay-event").disabled = true;
+  try {
+    const result = await request(receiptPath(detail.receipt_id) + "/replay", { method: "POST" });
+    if (version !== reviewVersion) return;
+    showEvent({ ...detail, can_replay: false, replay_receipt_id: result.receipt_id });
+    text("event-status", "Replay receipt: " + result.receipt_id + ". Runs recorded: " + result.run_ids.length + ".");
+    field("event-detail-title").focus();
+    await refreshActivity().catch(error => {
+      if (version === reviewVersion) text("activity-status", error.message);
+    });
+  } catch (error) {
+    if (version === reviewVersion) text("event-status", error.message);
+  } finally {
+    if (version === reviewVersion) field("replay-event").disabled = false;
+  }
+},"event-status");

@@ -45,7 +45,15 @@ run:
 <label>Status<select id="filter"><option value="">All runs</option><option>queued</option><option>leased</option><option>running</option><option>succeeded</option><option>failed</option><option>interrupted</option><option>timed_out</option><option>rejected</option></select></label>
 <div class="scroller"><table><thead><tr><th>Trigger</th><th>Event</th><th>Workspace</th><th>Status</th><th>Created</th></tr></thead><tbody id="runs"></tbody></table></div>
 <h3>Unmatched events</h3>
-<div class="scroller"><table><thead><tr><th>Event</th><th>Reason</th><th>Received</th></tr></thead><tbody id="unmatched"></tbody></table></div>
+<div class="scroller"><table><thead><tr><th>Event</th><th>Reason</th><th>Received</th><th>Review</th></tr></thead><tbody id="unmatched"></tbody></table></div>
+<section id="event-detail" class="event-detail" hidden aria-labelledby="event-detail-title">
+<div class="bar"><h3 id="event-detail-title" tabindex="-1">Event details</h3><button type="button" class="quiet" id="close-event">Close</button></div>
+<dl><dt>Receipt</dt><dd id="event-receipt"></dd><dt>Source</dt><dd id="event-source"></dd><dt>Connection</dt><dd id="event-connection"></dd><dt>Received</dt><dd id="event-received"></dd></dl>
+<p id="event-reason"></p>
+<p id="replay-guidance" hidden>This sends the saved event through the organization's current triggers. It can queue new runs.</p>
+<button type="button" id="replay-event" hidden>Dispatch again</button>
+<p id="event-status" class="status" aria-live="polite"></p>
+</section>
 <p id="activity-status" class="status" aria-live="polite"></p>
 </section>
 </main>
