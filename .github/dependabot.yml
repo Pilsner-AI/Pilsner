@@ -9,6 +9,28 @@ updates:
       day: monday
     open-pull-requests-limit: 5
     groups:
+      # Keep Expo's runtime and native peers out of editor/tooling updates.
+      mobile-runtime:
+        applies-to: version-updates
+        patterns:
+          - "react"
+          - "react-dom"
+          - "react-native*"
+          - "@react-native/*"
+          - "@react-navigation/*"
+          - "@types/react*"
+          - "@shopify/react-native-*"
+          - "expo*"
+          - "@expo/*"
+        update-types: [minor, patch]
+      editor:
+        applies-to: version-updates
+        patterns: ["@codemirror/*", "@lezer/*", "lezer-*", "@replit/codemirror-*"]
+        update-types: [minor, patch]
+      browser-tooling:
+        applies-to: version-updates
+        patterns: ["playwright", "@playwright/*", "vitest", "@vitest/*", "vite", "esbuild"]
+        update-types: [minor, patch]
       npm-compatible:
         applies-to: version-updates
         update-types: [minor, patch]
