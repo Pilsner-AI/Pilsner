@@ -9,8 +9,8 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | --- | --- | --- | --- |
 | M0.09 Dependency remediation | Active | Coordinator / nested_updates | At c8ad964: 62 open alerts (0 critical, 30 high, 27 medium, 5 low), down from 369 at intake. Review 15 open updates, check remaining graphical transitives and refresh after the Electron and EAS updates. |
 | M1.13, M4.14 Worktree recovery | Pending | Coordinator | Automatic relocation remains unsupported. Qualify explicit rebinding and moved repositories on native platforms before allowing it. |
-| M3.08 Draft recovery | Active | opencode_variants | Recover from an unreadable primary checkpoint; retain tombstones across interruption and stale writes. |
-| M1.09, M4.10 Rust transport | Active | Coordinator | Preserve binary frame order alongside JSON session events, verify PTY delivery and report load measurements. |
+| M3.08 Draft recovery | Pending | Coordinator | Qualify platform storage faults and cross-window recovery in packaged native and mobile clients. |
+| M1.09, M4.10 Rust transport | Active | Coordinator | Qualify binary delivery together with desktop rendering and concurrent agent streams. SSH v1 remains JSON-only. |
 | M2.17 Agent update and logs | Pending | Coordinator | Add permission and tool activity to projected logs, qualify native thinking changes and confirm follow behavior across reconnection. |
 | M2.17 Agent lifecycle | Pending | Coordinator | Verify names and real provider interruption. Additional requests racing an archive must remain recoverable. |
 | M2.02, M2.17 Worktree commands | Pending | Coordinator | Live forge qualification and recovery after interrupted project setup. Archive keeps dirty files; forced removal is unavailable. |
@@ -24,6 +24,9 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
+
+- M3.08 `b2b3868`: five draft suites and 33 tests passed with Rust WASM. See evidence/draft-recovery-b2b3868-01.log.
+- M1.09, M4.10 `f3b730d`: all 11 client tests, strict Clippy and 3,000 multiplexed PTY replies passed. See evidence/client-binary-01.log and [performance](performance.md).
 
 - M1.13, M4.14 `4789c0a` plus streaming verification: 69 storage tests and three recovery/worktree journeys passed, including 1,100 registrations. See evidence/managed-recovery-scale-01.log.
 

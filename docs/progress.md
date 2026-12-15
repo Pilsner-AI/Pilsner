@@ -5,6 +5,13 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+At f3b730d the Rust SDK preserved interleaved direct binary and JSON frames.
+All 11 client tests and a ten-terminal release measurement passed. All 3,000
+measured replies were complete. See [performance](performance.md).
+At b2b3868, 33 draft tests passed with the Rust WASM engine, including
+interrupted clears, malformed checkpoints, stale updates and future-version
+refusal. See evidence/draft-recovery-b2b3868-01.log and [drafts](drafts.md).
+
 Managed checkout preflight now streams published worktrees on startup and
 staged restore. With 1,100 registrations, a conflicting final path prevented
 publication. Correcting it permitted recovery and produced a bounded missing

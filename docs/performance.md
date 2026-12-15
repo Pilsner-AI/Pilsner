@@ -96,6 +96,26 @@ PILSNER_PROFILE_WORKSPACE_WASM=1 when running the app workspace's
 src/runtime/workspace-engine.test.ts suite. The file index benchmark is
 cargo bench -p pilsner-indexer --bench indexer. Neither proves full app targets.
 
+## Multiplexed terminal delivery
+
+At f3b730d, the optimized Linux host, worker and Rust client exchanged binary
+frames on one loopback socket. Ten shell PTYs each completed 100 measured
+rounds at each size after three warmups. All 3,000 replies matched the slot,
+sequence and exact byte content. Times are milliseconds from sending input
+through receipt of the complete reply, including concurrent traffic.
+
+| Padding per PTY | Median | p95 | p99 | Maximum |
+| --- | ---: | ---: | ---: | ---: |
+| 1 byte | 0.508 | 0.775 | 0.823 | 0.932 |
+| 4 KiB | 0.844 | 1.170 | 1.997 | 2.401 |
+| 64 KiB | 2.171 | 5.167 | 5.965 | 10.891 |
+
+The [procedure](../benchmarks/README.md) rotates send order. Raw sample
+matrix: evidence/terminal-load-f3b730d-01.json, SHA-256
+`ed75cfb52aef7147c753f409aedf22808f510a761bebb6410894f04c18537387`.
+This is an SDK transport measurement without model traffic or rendering.
+It does not establish the end-to-end keystroke or soak targets.
+
 ## Release gates
 
 Measure cold desktop startup (40% faster) and idle daemon memory (50% less)
