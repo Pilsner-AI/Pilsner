@@ -7,6 +7,9 @@ job=${3:?expected job name}
 root=(Cargo.toml Cargo.lock LICENSE LICENSE-APACHE NOTICE rust-toolchain.toml crates)
 inputs=(scripts/ci/rust.sh)
 case "$job" in
+    dependencies)
+        inputs=("${root[@]}" enterprise enterprise-host commercial/billing commercial/issuer scripts/cargo_snapshot.py)
+        ;;
     core) inputs+=("${root[@]}" tests apps/workspace/scripts/test-support/options-provider.py) ;;
     managed-host) inputs+=("${root[@]}" enterprise enterprise-host) ;;
     enterprise) inputs+=(enterprise) ;;
