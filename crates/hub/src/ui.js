@@ -8,9 +8,10 @@ let reviewVersion = 0;
 let selectedEvent = null;
 let runDetailVersion = 0;
 let selectedRunEntry = null;
-let runEntryCounter = 0;
-const runEntries = new Map();
-const runHistorySession = [...crypto.getRandomValues(new Uint32Array(4))].join("-");
+let activityEntryCounter = 0;
+let activityHistoryVersion = 0;
+const activityEntries = new Map();
+const activityHistorySession = [...crypto.getRandomValues(new Uint32Array(4))].join("-");
 let scheduleVersion = 0;
 let scheduleDraft = null;
 let accessVersion = 0;
@@ -142,7 +143,7 @@ function reviewButton(row) {
   button.setAttribute("aria-label", button.textContent + " " + row.source + " receipt " + row.receipt_id);
   button.dataset.receipt = row.receipt_id;
   button.addEventListener("click", async () => {
-    clearRunNavigation();
+    clearActivityNavigation();
     closeEvent();
     const version = reviewVersion;
     try {
@@ -202,21 +203,38 @@ function hideRunDetail(restoreFocus = false) {
   if (restoreFocus && entry) (runControl(entry.id) ?? field("refresh-activity")).focus();
 }
 
-function clearRunNavigation() {
-  runEntries.clear();
+function saveActivityHistory(kind, entry = {}, replace = false) {
+  // Keep row IDs and cursors in this tab's memory, never in the URL or history state.
+  const key = activityHistorySession + ":" + ++activityEntryCounter;
+  const pages = Object.fromEntries(Object.entries(activityPages).map(([view, page]) => [
+    view, { index: page.index, cursors: page.cursors.slice() },
+  ]));
+  const saved = { ...entry, url: location.href, pages };
+  activityEntries.set(key, saved);
+  history[replace ? "replaceState" : "pushState"]({ [kind]: key }, "");
+  return saved;
+}
+
+function rememberActivityPage() {
+  if (!activityEntries.has(history.state?.runEntry ?? history.state?.activityPage)) {
+    saveActivityHistory("activityPage", {}, true);
+  }
+}
+
+function clearActivityNavigation() {
+  activityEntries.clear();
+  activityHistoryVersion++;
   hideRunDetail();
-  if (history.state?.runEntry) history.replaceState(null, "");
+  if (history.state?.runEntry || history.state?.activityPage) history.replaceState(null, "");
 }
 
 function openRunDetail(id) {
   if (selectedRunEntry?.id === id) return;
   closeEvent();
-  // Browser history stores only a tab-local lookup key. Reloads and shared links
-  // cannot resolve it, and filter or access changes discard the lookup table.
-  const key = runHistorySession + ":" + ++runEntryCounter;
-  const entry = { id, url: location.href, depth: (selectedRunEntry?.depth ?? 0) + 1 };
-  runEntries.set(key, entry);
-  history.pushState({ runEntry: key }, "");
+  rememberActivityPage();
+  const entry = saveActivityHistory("runEntry", {
+    id, opener: selectedRunEntry?.opener ?? id, depth: (selectedRunEntry?.depth ?? 0) + 1,
+  });
   loadRunDetail(entry);
 }
 
@@ -226,10 +244,40 @@ function runNeighbour(id, shift) {
   return index < 0 ? undefined : rows[index + shift]?.dataset.run;
 }
 
+function runNeighbourPage(id, shift) {
+  const page = activityPages.runs;
+  if (!runControl(id)) return null;
+  if (shift < 0 && page.index > 0) return { index: page.index - 1, cursor: page.cursors[page.index - 1] };
+  if (shift > 0 && page.next) return { index: page.index + 1, cursor: page.next };
+  return null;
+}
+
 function paintRunDetailNavigation() {
   const id = selectedRunEntry?.id;
-  field("run-detail-prev").disabled = !id || !runNeighbour(id, -1);
-  field("run-detail-next").disabled = !id || !runNeighbour(id, 1);
+  for (const [direction, shift] of [["prev", -1], ["next", 1]]) {
+    field("run-detail-" + direction).disabled = activityPages.runs.busy || !id
+      || !(runNeighbour(id, shift) || runNeighbourPage(id, shift));
+  }
+}
+
+async function moveRunDetail(shift) {
+  const origin = selectedRunEntry;
+  if (!origin || activityPages.runs.busy) return;
+  const id = runNeighbour(origin.id, shift);
+  if (id) return openRunDetail(id);
+  const target = runNeighbourPage(origin.id, shift);
+  if (!target) return;
+  const version = ++activityHistoryVersion;
+  if (!await loadActivityPage("runs", target.index, target.cursor) || version !== activityHistoryVersion) return;
+  const controls = runRowControls();
+  const adjacent = controls.at(shift < 0 ? -1 : 0);
+  if (adjacent) {
+    openRunDetail(adjacent.dataset.run);
+  } else {
+    const page = origin.pages.runs;
+    await loadActivityPage("runs", page.index, page.cursors[page.index], page.cursors);
+    if (version === activityHistoryVersion) text("run-detail-status", "No adjacent run is available.");
+  }
 }
 
 function formatRunDuration(ms) {
@@ -286,18 +334,26 @@ async function loadRunDetail(entry) {
   }
 }
 
-function navigateRunHistory() {
-  const entry = runEntries.get(history.state?.runEntry);
-  if (entry?.url === location.href) {
-    closeEvent();
-    loadRunDetail(entry);
-    return true;
-  }
-  if (selectedRunEntry?.url === location.href && !history.state?.runEntry) {
-    hideRunDetail(true);
-    return true;
-  }
-  return false;
+function navigateActivityHistory() {
+  const entry = activityEntries.get(history.state?.runEntry ?? history.state?.activityPage);
+  if (entry?.url !== location.href) return false;
+  const opener = selectedRunEntry?.opener;
+  const version = ++activityHistoryVersion;
+  closeEvent();
+  hideRunDetail();
+  Promise.allSettled(visibleViews().map(view => {
+    const current = activityPages[view];
+    const target = entry.pages[view];
+    if (!current.busy && current.loaded && current.index === target.index
+        && current.cursors[current.index] === target.cursors[target.index]) return true;
+    return loadActivityPage(view, target.index, target.cursors[target.index], target.cursors);
+  })).then(results => {
+    if (version !== activityHistoryVersion) return;
+    const runs = results[visibleViews().indexOf("runs")];
+    if (entry.id && runs?.status === "fulfilled" && runs.value) loadRunDetail(entry);
+    else if (opener) (runControl(opener) ?? field("refresh-activity")).focus();
+  });
+  return true;
 }
 
 function showPageControls(view) {
@@ -305,6 +361,7 @@ function showPageControls(view) {
   field(view + "-prev").disabled = page.busy || page.index === 0;
   field(view + "-next").disabled = page.busy || !page.next;
   text(view + "-page", page.loaded ? "Page " + (page.index + 1) : "");
+  if (view === "runs") paintRunDetailNavigation();
 }
 
 function pageQuery(view, cursor) {
@@ -323,7 +380,7 @@ function pageQuery(view, cursor) {
   return "/activity?" + query;
 }
 
-async function loadActivityPage(view, index = activityPages[view].index, cursor = activityPages[view].cursors[index]) {
+async function loadActivityPage(view, index = activityPages[view].index, cursor = activityPages[view].cursors[index], cursors = activityPages[view].cursors) {
   const page = activityPages[view];
   const version = ++page.version;
   page.busy = true;
@@ -331,23 +388,23 @@ async function loadActivityPage(view, index = activityPages[view].index, cursor 
   text(view + "-status", "Loading activity...");
   try {
     const activity = await request(withinOrg(pageQuery(view, cursor)));
-    if (version !== page.version) return;
+    if (version !== page.version) return false;
+    page.cursors = cursors.slice(0, index + 1);
     page.index = index;
     page.cursors[index] = cursor;
-    page.cursors.length = index + 1;
     page.next = activity.next_cursor;
     page.loaded = true;
     const rows = activity[view];
     if (view === "runs") {
       fillTable("runs", rows, ["trigger", "source", "workspace", row => row.worker ?? "Unassigned", "status", completionReply, row => formatRunDuration(row.duration_ms), "created_ms"], runReviewButton);
-      paintRunDetailNavigation();
     } else {
       fillTable("unmatched", rows.map(row => ({ ...row, reason: explain(row.reason)[0] })),
         ["source", "reason", "received_ms"], reviewButton);
     }
     text(view + "-status", rows.length ? "" : "No " + (view === "runs" ? "runs" : "unmatched events") + " on this page.");
+    return true;
   } catch (error) {
-    if (version !== page.version) return;
+    if (version !== page.version) return false;
     text(view + "-status", error.message);
     throw error;
   } finally {
@@ -473,7 +530,7 @@ function resetActivityPage(view) {
 }
 function filterActivity(views) {
   closeEvent();
-  if (views.includes("runs")) clearRunNavigation();
+  clearActivityNavigation();
   for (const view of views) {
     resetActivityPage(view);
     if (visibleViews().includes(view)) {
@@ -537,7 +594,7 @@ function restoreActivityLink(navigated = false) {
   paintViews();
   if (navigated) {
     clearPrivateActivityFilters();
-    clearRunNavigation();
+    clearActivityNavigation();
     closeEvent();
     for (const view of Object.keys(activityPages)) resetActivityPage(view);
     if (field("token").value && field("org").value) refreshActivity().catch(() => {});
@@ -548,9 +605,9 @@ function clearPrivateActivityFilters() {
   for (const id of ["activity-search", "activity-trigger", "activity-worker"]) field(id).value = "";
 }
 restoreActivityLink();
-clearRunNavigation();
+clearActivityNavigation();
 window.addEventListener("popstate", () => {
-  if (!navigateRunHistory()) restoreActivityLink(true);
+  if (!navigateActivityHistory()) restoreActivityLink(true);
 });
 handle("activity-search-form", "submit", async () => {
   activitySearch = field("activity-search").value.trim();
@@ -558,7 +615,7 @@ handle("activity-search-form", "submit", async () => {
 }, "activity-status");
 function changeActivityFilter(id, views) {
   if (linkFields.some(([, fieldId]) => fieldId === id)) {
-    clearRunNavigation();
+    clearActivityNavigation();
     writeActivityLink();
   }
   paintViews();
@@ -589,24 +646,26 @@ field("filter-failures").addEventListener("click", () => {
 });
 for (const view of ["runs", "unmatched"]) {
   for (const direction of ["prev", "next"]) {
-    field(view + "-" + direction).addEventListener("click", () => {
+    handle(view + "-" + direction, "click", async () => {
       const page = activityPages[view];
       if (page.busy) return;
+      const index = page.index + (direction === "prev" ? -1 : 1);
+      const cursor = direction === "prev" ? page.cursors[index] : page.next;
+      if (index < 0 || (direction === "next" && !cursor)) return;
+      rememberActivityPage();
+      const version = ++activityHistoryVersion;
       if (view === "unmatched") closeEvent();
-      else clearRunNavigation();
-      if (direction === "prev" && page.index > 0) {
-        loadActivityPage(view, page.index - 1).catch(() => {});
-      }
-      if (direction === "next" && page.next) {
-        loadActivityPage(view, page.index + 1, page.next).catch(() => {});
-      }
-    });
+      const loaded = await loadActivityPage(view, index, cursor);
+      if (!loaded || version !== activityHistoryVersion) return;
+      hideRunDetail();
+      saveActivityHistory("activityPage");
+    }, view + "-status");
   }
 }
 function clearActivity() {
   accessVersion++;
   clearPrivateActivityFilters();
-  clearRunNavigation();
+  clearActivityNavigation();
   closeEvent();
   for (const view of Object.keys(activityPages)) resetActivityPage(view);
   text("activity-status", "");
@@ -621,10 +680,7 @@ handle("retry-run-detail", "click", () => {
   if (selectedRunEntry) return loadRunDetail(selectedRunEntry);
 }, "run-detail-status");
 for (const [direction, shift] of [["prev", -1], ["next", 1]]) {
-  handle("run-detail-" + direction, "click", () => {
-    const id = runNeighbour(selectedRunEntry?.id, shift);
-    if (id) openRunDetail(id);
-  }, "run-detail-status");
+  handle("run-detail-" + direction, "click", () => moveRunDetail(shift), "run-detail-status");
 }
 handle("close-event","click",async () => {
   const receipt = selectedEvent?.receipt_id;
