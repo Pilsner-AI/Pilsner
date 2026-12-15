@@ -87,8 +87,7 @@ export function nextWorkspaceModelId(): number {
   return ++nextId;
 }
 
-function subscribe(listener: () => void) {
-  listeners.add(listener);
+function loadWebEngine() {
   if (
     !read() &&
     !loaded &&
@@ -111,6 +110,16 @@ function subscribe(listener: () => void) {
       }
     })();
   }
+}
+
+export function readWorkspaceEngine(): WorkspaceEngine | undefined {
+  loadWebEngine();
+  return read();
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  loadWebEngine();
   return () => {
     listeners.delete(listener);
   };

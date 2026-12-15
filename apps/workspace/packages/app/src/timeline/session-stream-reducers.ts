@@ -1,5 +1,13 @@
+// Modified for Pilsner: live sequencing and page retirements use the shared Rust engine.
 import type { AgentMetric, AgentTimelineItem } from "@getpaseo/protocol/agent-types";
 import type { AgentStreamEventPayload } from "@getpaseo/protocol/messages";
+import {
+  planTimelineBatch,
+  planTimelineRetirements,
+  type TimelineBatchAction,
+  type TimelineBatchPosition,
+} from "@/runtime/timeline-engine";
+import { readWorkspaceEngine, type WorkspaceEngine } from "@/runtime/workspace-engine";
 import { selectAgentTimelineState, useSessionStore } from "@/stores/session-store";
 import {
   advanceTimelinePosition,
@@ -64,16 +72,6 @@ export interface AgentStreamReducerSideEffect {
 type TimelineDirection = "tail" | "before" | "after";
 type InitRequestDirection = "tail" | "after";
 
-type SessionTimelineSeqCursor =
-  | {
-      epoch: string;
-      endSeq: number;
-    }
-  | null
-  | undefined;
-
-type SessionTimelineSeqDecision = "accept" | "drop_stale" | "drop_epoch" | "gap" | "init";
-
 interface TimelineSeqRange {
   startSeq: number;
   endSeq: number;
@@ -97,20 +95,16 @@ export interface TimelineRewindEvent {
  * rewound prompt stays, and a row that started after the retirement stays. Items without a
  * timeline position are local sends the daemon has not echoed and stay.
  */
-function retireRewoundStreamItems(input: {
+function retireStreamItems(input: {
   tail: StreamItem[];
   head: StreamItem[];
   epoch: string;
-  retirement: TimelineRetirement;
+  containsAnchor: (anchor: number) => boolean;
 }): { tail: StreamItem[]; head: StreamItem[] } {
-  const { tail, head, epoch, retirement } = input;
+  const { tail, head, epoch, containsAnchor } = input;
   const isRetired = (item: StreamItem) => {
     const position = item.timelineCursor;
-    return (
-      position?.epoch === epoch &&
-      position.anchorSeq >= retirement.retireFromSeq &&
-      position.anchorSeq < retirement.seq
-    );
+    return position?.epoch === epoch && containsAnchor(position.anchorSeq);
   };
   const nextTail = tail.filter((item) => !isRetired(item));
   const nextHead = head.filter((item) => !isRetired(item));
@@ -128,11 +122,22 @@ function retireForPage(input: {
   payload: ProcessTimelineResponseInput["payload"];
   tail: StreamItem[];
   head: StreamItem[];
+  engine?: WorkspaceEngine;
 }): { tail: StreamItem[]; head: StreamItem[] } {
   const { payload } = input;
   let held = { tail: input.tail, head: input.head };
-  for (const retirement of payload.retirements ?? []) {
-    held = retireRewoundStreamItems({ ...held, epoch: payload.epoch, retirement });
+  const retirements = payload.retirements;
+  if (!retirements?.length) return held;
+  const engine = input.engine ?? readWorkspaceEngine();
+  const containsAnchor = engine && planTimelineRetirements(engine, retirements);
+  if (containsAnchor) return retireStreamItems({ ...held, epoch: payload.epoch, containsAnchor });
+
+  for (const { retireFromSeq, seq } of retirements) {
+    held = retireStreamItems({
+      ...held,
+      epoch: payload.epoch,
+      containsAnchor: (anchor) => anchor >= retireFromSeq && anchor < seq,
+    });
   }
   return held;
 }
@@ -352,31 +357,36 @@ function reconcilePromptWindowItems(input: {
   return { page, tail, head, acknowledgedClientMessageIds };
 }
 
-function classifySessionTimelineSeq({
+function planTimelineEvent({
   cursor,
   epoch,
   seq,
+  rewind,
+  authoritative,
 }: {
-  cursor: SessionTimelineSeqCursor;
+  cursor: TimelineCursor | undefined;
   epoch: string;
   seq: number;
-}): SessionTimelineSeqDecision {
+  rewind: boolean;
+  authoritative: boolean;
+}): TimelineBatchAction {
+  if (!authoritative) return "overlay";
   if (!cursor) {
     // A synced chat without coverage was empty when it last caught up. Only an epoch's
     // first row can start coverage; a later row means rows before it were missed, for
     // example while offline, and a cursor started there would hide them from catch-up.
-    return seq === 1 ? "init" : "gap";
+    return seq === 1 ? "start" : rewind ? "drop" : "recover";
   }
   if (cursor.epoch !== epoch) {
-    return "drop_epoch";
+    return rewind ? "drop" : seq === 1 ? "reset" : "recover";
   }
   if (seq <= cursor.endSeq) {
-    return "drop_stale";
+    return "drop";
   }
   if (seq === cursor.endSeq + 1) {
-    return "accept";
+    return "append";
   }
-  return "gap";
+  return "recover";
 }
 
 function deriveBootstrapTailTimelinePolicy({
@@ -1392,6 +1402,7 @@ function advanceLiveActiveSegmentCursor(input: {
 
 export function processTimelineResponse(
   input: ProcessTimelineResponseInput,
+  engine?: WorkspaceEngine,
 ): ProcessTimelineResponseOutput {
   const {
     payload,
@@ -1426,6 +1437,7 @@ export function processTimelineResponse(
     payload,
     tail: input.currentTail,
     head: input.currentHead,
+    engine,
   });
 
   // ------------------------------------------------------------------
@@ -1670,8 +1682,9 @@ function processTimelineSequencingGate(input: {
   epoch: string | undefined;
   currentCursor: TimelineCursor | undefined;
   hasAuthoritativeBaseline: boolean;
+  planned?: TimelineBatchAction;
 }): TimelineSequencingGateResult {
-  const { event, seq, epoch, currentCursor, hasAuthoritativeBaseline } = input;
+  const { event, seq, epoch, currentCursor, hasAuthoritativeBaseline, planned } = input;
   const base: TimelineSequencingGateResult = {
     shouldApplyStreamEvent: true,
     nextTimelineCursor: null,
@@ -1682,24 +1695,25 @@ function processTimelineSequencingGate(input: {
   if (event.type !== "timeline" || typeof seq !== "number" || typeof epoch !== "string") {
     return base;
   }
-  if (!hasAuthoritativeBaseline) {
-    return base;
-  }
+  const decision =
+    planned ??
+    planTimelineEvent({
+      cursor: currentCursor,
+      epoch,
+      seq,
+      rewind: false,
+      authoritative: hasAuthoritativeBaseline,
+    });
+  if (decision === "overlay") return base;
 
-  const decision = classifySessionTimelineSeq({
-    cursor: currentCursor ? { epoch: currentCursor.epoch, endSeq: currentCursor.endSeq } : null,
-    epoch,
-    seq,
-  });
-
-  if (decision === "init") {
+  if (decision === "start") {
     return {
       ...base,
       nextTimelineCursor: { epoch, startSeq: seq, endSeq: seq },
       cursorChanged: true,
     };
   }
-  if (decision === "accept") {
+  if (decision === "append") {
     return {
       ...base,
       nextTimelineCursor: {
@@ -1710,7 +1724,7 @@ function processTimelineSequencingGate(input: {
       cursorChanged: true,
     };
   }
-  if (decision === "drop_epoch" && seq === 1) {
+  if (decision === "reset") {
     return {
       ...base,
       nextTimelineCursor: { epoch, startSeq: seq, endSeq: seq },
@@ -1723,7 +1737,7 @@ function processTimelineSequencingGate(input: {
   // invalidation; the daemon answers an `after` request carrying the stale epoch with a
   // reset tail, which installs current history. Dropping those rows would leave the chat
   // on pre-rewind history while the new epoch streams.
-  if (decision === "gap" || decision === "drop_epoch") {
+  if (decision === "recover") {
     return {
       ...base,
       shouldApplyStreamEvent: false,
@@ -1749,6 +1763,7 @@ function processTimelineSequencingGate(input: {
  */
 function processTimelineRewind(
   input: ProcessAgentStreamEventInput & { event: TimelineRewindEvent },
+  planned?: TimelineBatchAction,
 ): ProcessAgentStreamEventOutput {
   const { event, seq, epoch, currentTail, currentHead, currentCursor } = input;
   const unchanged: ProcessAgentStreamEventOutput = {
@@ -1763,16 +1778,15 @@ function processTimelineRewind(
   };
   if (seq === undefined || epoch === undefined) return unchanged;
   const decision =
-    input.hasAuthoritativeBaseline === false
-      ? "overlay"
-      : classifySessionTimelineSeq({
-          cursor: currentCursor
-            ? { epoch: currentCursor.epoch, endSeq: currentCursor.endSeq }
-            : null,
-          epoch,
-          seq,
-        });
-  if (decision === "gap" && currentCursor) {
+    planned ??
+    planTimelineEvent({
+      cursor: currentCursor,
+      epoch,
+      seq,
+      rewind: true,
+      authoritative: input.hasAuthoritativeBaseline !== false,
+    });
+  if (decision === "recover" && currentCursor) {
     return {
       ...unchanged,
       sideEffects: [
@@ -1780,16 +1794,16 @@ function processTimelineRewind(
       ],
     };
   }
-  if (decision !== "accept" && decision !== "init" && decision !== "overlay") return unchanged;
-  const retired = retireRewoundStreamItems({
+  if (decision !== "append" && decision !== "start" && decision !== "overlay") return unchanged;
+  const retired = retireStreamItems({
     tail: currentTail,
     head: currentHead,
     epoch,
-    retirement: { seq, retireFromSeq: event.retireFromSeq },
+    containsAnchor: (anchor) => anchor >= event.retireFromSeq && anchor < seq,
   });
   let cursor: TimelineCursor | null = null;
-  if (decision === "accept" && currentCursor) cursor = { ...currentCursor, endSeq: seq };
-  if (decision === "init") cursor = { epoch, startSeq: seq, endSeq: seq };
+  if (decision === "append" && currentCursor) cursor = { ...currentCursor, endSeq: seq };
+  if (decision === "start") cursor = { epoch, startSeq: seq, endSeq: seq };
   return {
     ...unchanged,
     tail: retired.tail,
@@ -1804,8 +1818,15 @@ function processTimelineRewind(
 export function processAgentStreamEvent(
   input: ProcessAgentStreamEventInput,
 ): ProcessAgentStreamEventOutput {
+  return applyPlannedAgentStreamEvent(input);
+}
+
+function applyPlannedAgentStreamEvent(
+  input: ProcessAgentStreamEventInput,
+  planned?: TimelineBatchAction,
+): ProcessAgentStreamEventOutput {
   const event = input.event;
-  if (event.type === "rewind") return processTimelineRewind({ ...input, event });
+  if (event.type === "rewind") return processTimelineRewind({ ...input, event }, planned);
   const {
     seq,
     epoch,
@@ -1822,6 +1843,7 @@ export function processAgentStreamEvent(
     epoch,
     currentCursor,
     hasAuthoritativeBaseline,
+    planned,
   });
   const timelineCursor =
     event.type === "timeline" && seq !== undefined && epoch !== undefined
@@ -1899,8 +1921,20 @@ export function processAgentStreamEvent(
   };
 }
 
+function liveTimelinePosition({
+  event,
+  epoch,
+  seq,
+}: AgentStreamReducerEvent): TimelineBatchPosition | null {
+  if (typeof epoch !== "string" || typeof seq !== "number") return null;
+  if (event.type === "rewind") return { kind: "rewind", epoch, seq };
+  if (event.type !== "timeline") return null;
+  return { kind: "timeline", epoch, seq };
+}
+
 export function processAgentStreamEvents(
   input: ProcessAgentStreamEventsInput,
+  engine?: WorkspaceEngine,
 ): ProcessAgentStreamEventOutput {
   if (input.isDetached) {
     return {
@@ -1923,18 +1957,30 @@ export function processAgentStreamEvents(
   let taskSnapshot: TodoEntry[] | undefined;
   const acknowledgedClientMessageIds = new Set<string>();
   const sideEffects: AgentStreamReducerSideEffect[] = [];
+  const projection = engine ?? readWorkspaceEngine();
+  const plan =
+    projection &&
+    planTimelineBatch(
+      projection,
+      input.currentCursor,
+      input.hasAuthoritativeBaseline !== false,
+      input.events.map(liveTimelinePosition),
+    );
 
-  for (const reducerEvent of input.events) {
-    const result = processAgentStreamEvent({
-      event: reducerEvent.event,
-      seq: reducerEvent.seq,
-      epoch: reducerEvent.epoch,
-      currentTail: tail,
-      currentHead: head,
-      currentCursor: cursor,
-      hasAuthoritativeBaseline: input.hasAuthoritativeBaseline,
-      timestamp: reducerEvent.timestamp,
-    });
+  for (const [index, reducerEvent] of input.events.entries()) {
+    const result = applyPlannedAgentStreamEvent(
+      {
+        event: reducerEvent.event,
+        seq: reducerEvent.seq,
+        epoch: reducerEvent.epoch,
+        currentTail: tail,
+        currentHead: head,
+        currentCursor: cursor,
+        hasAuthoritativeBaseline: input.hasAuthoritativeBaseline,
+        timestamp: reducerEvent.timestamp,
+      },
+      plan?.[index] ?? undefined,
+    );
 
     tail = result.tail;
     head = result.head;

@@ -4,6 +4,13 @@ import { buildSidebarWorkspaceGroups } from "@/components/sidebar/sidebar-projec
 import { RustSidebarProjection } from "@/components/sidebar/rust-sidebar-projection";
 import { filterWorkspacesByLabels } from "@/components/sidebar/sidebar-labels";
 import { createWorkspaceRanker } from "@/command-center/workspace-search";
+import {
+  processAgentStreamEvents,
+  processTimelineResponse,
+  type AgentStreamReducerEvent,
+  type ProcessTimelineResponseInput,
+} from "@/timeline/session-stream-reducers";
+import type { StreamItem } from "@/types/stream";
 import type { CommandCenterWorkspaceResult } from "@/command-center/results";
 import {
   rememberSidebarEntryChanges,
@@ -38,6 +45,99 @@ function sidebarRow(
 }
 
 describe.runIf(Boolean(wasm))("Rust workspace projections", () => {
+  it("uses one live recovery plan and applies overlapping canonical rewinds by anchor", async () => {
+    const call = await rust();
+    const requests: object[] = [];
+    const engine: typeof call = <Result>(request: object) => {
+      requests.push(request);
+      const plan = call<Result>(request);
+      expect(plan).toBeDefined();
+      return plan;
+    };
+    const positioned = (id: string, anchorSeq: number, seq = anchorSeq): StreamItem => ({
+      id,
+      kind: "assistant_message",
+      text: id,
+      timestamp: new Date(0),
+      timelineCursor: { epoch: "one", anchorSeq, seq },
+    });
+    const stable = positioned("retained root", 1, 5);
+    const retired = positioned("retired row", 2);
+    const boundary = positioned("outside retirement", 7);
+    const makeEvent = (
+      seq: number,
+      epoch = "one",
+      event: AgentStreamReducerEvent["event"] = {
+        type: "timeline",
+        provider: "claude",
+        item: { type: "assistant_message", text: "live", messageId: "stream" },
+      },
+    ): AgentStreamReducerEvent => ({ seq, epoch, event, timestamp: new Date(seq) });
+    const live = {
+      events: [
+        makeEvent(6),
+        makeEvent(5, "two", { type: "rewind", retireFromSeq: 1 }),
+        makeEvent(5, "one", { type: "rewind", retireFromSeq: 2 }),
+        makeEvent(5),
+      ],
+      currentTail: [stable, retired],
+      currentHead: [],
+      currentCursor: { epoch: "one", startSeq: 1, endSeq: 4 },
+    };
+    const applied = processAgentStreamEvents(live, engine);
+    expect(applied).toEqual(processAgentStreamEvents(live, () => undefined));
+    expect(applied.tail).toEqual([stable]);
+    expect(applied.tail[0]).toBe(stable);
+    expect(applied.sideEffects).toEqual([{ type: "catch_up", cursor: { epoch: "one", endSeq: 4 } }]);
+    expect(applied.cursor?.endSeq).toBe(5);
+
+    const switched = {
+      ...live,
+      currentTail: applied.tail,
+      currentCursor: applied.cursor!,
+      events: [makeEvent(2, "two"), makeEvent(1, "two"), makeEvent(2, "two")],
+    };
+    const reset = processAgentStreamEvents(switched, engine);
+    expect(reset).toEqual(processAgentStreamEvents(switched, () => undefined));
+    expect(reset.cursor).toEqual({ epoch: "two", startSeq: 1, endSeq: 2 });
+    expect(reset.tail).not.toContain(stable);
+
+    const page: ProcessTimelineResponseInput = {
+      payload: {
+        agentId: "fixture",
+        direction: "tail",
+        projection: "projected",
+        reset: false,
+        epoch: "one",
+        window: { minSeq: 1, maxSeq: 7, nextSeq: 8 },
+        startCursor: null,
+        endCursor: null,
+        entries: [],
+        error: null,
+        hasNewer: false,
+        hasOlder: false,
+        retirements: [{ seq: 7, retireFromSeq: 4 }, { seq: 5, retireFromSeq: 2 }],
+      },
+      currentTail: [stable, retired, positioned("overlap", 4), boundary],
+      currentHead: [],
+      currentCursor: { epoch: "one", startSeq: 1, endSeq: 7 },
+      isInitializing: false,
+      hasActiveInitDeferred: false,
+      initRequestDirection: "tail",
+      sendingClientMessageIds: [],
+    };
+    const recovered = processTimelineResponse(page, engine);
+    expect(recovered).toEqual(processTimelineResponse(page, () => undefined));
+    expect(recovered.tail).toEqual([stable, boundary]);
+    expect(recovered.tail[0]).toBe(stable);
+    expect(recovered.tail[1]).toBe(boundary);
+    expect(requests).toMatchObject([
+      { kind: "timeline_batch" },
+      { kind: "timeline_batch" },
+      { kind: "timeline_retirements", ranges: [[4, 7], [2, 5]] },
+    ]);
+  });
+
   it("keeps locale order, visible row order, groups and unpinned activity across a delta", async () => {
     const call = await rust();
     const requests: object[] = [];

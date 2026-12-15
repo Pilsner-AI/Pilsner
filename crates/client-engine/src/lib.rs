@@ -2,6 +2,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 mod engine;
+mod timeline;
 pub mod workspace;
 pub use engine::{ClientEngine, MAX_INPUT_BYTES};
 
