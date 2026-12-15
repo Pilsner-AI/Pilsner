@@ -1,4 +1,5 @@
 //! Recurring schedules over the authenticated graphical session protocol.
+pub(super) mod heartbeat;
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Args, Subcommand};
 use pilsner_client::Client;

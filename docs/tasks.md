@@ -7,11 +7,15 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
-| M4.02 Heartbeat CLI | Active | Coordinator | Support create, cadence editing and owner-scoped deletion for an existing agent. Test rejected ownership and durable replay. |
+| M2.19 Workspace scripts | Active | CLI and fixture workers / coordinator | Expose script ls, start and stop in Rust. Verify shared-root selection, trust, service isolation and host compatibility. |
+| M2.17 Permission commands | Active | Runtime worker / coordinator | Compare the pending permission API with the pinned permit commands and identify unsupported provider actions. |
+| M0.09 Cargo updates | Blocked | Coordinator | Job 152695052728 lost the updater image after pulling it. GitHub declined a rerun of this dynamic workflow. Confirm the next Cargo job resolves all configured roots. |
 | M0.08 GitHub Actions | Active | Coordinator | Verify the revised browser archive contract and full integration on the transferred repository. |
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
+
+- M4.02 Heartbeat creation, owner-scoped cadence edits and deletion passed the CLI and MCP journeys. Restart, held schedules, policy denial and replay were exercised. Four daemon tests, formatting, locked build and strict Clippy passed. See evidence/heartbeat-cli-integration-01.log.
 
 - M1.07 The CLI rejected a host lacking relative expiry support before sending a schedule request. The supported-host CLI journey, pinned client contract, workspace formatting and strict Clippy passed. See evidence/schedule-expiry-negotiation-01.log.
 - M2.17, M4.01 `0f28ebf`: 338 Rust tests, all three schedule journeys, formatting and strict Clippy passed. Five PostgreSQL cases separate. See evidence/schedule-cli-integrated-02.log.
@@ -24,7 +28,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 - M4.01 `8ea507c`: four daemon and six storage cases, plus schedule, heartbeat and workspace journeys passed with a real disposable Git repository. See evidence/worktree-scheduled-build-01.log and evidence/schedule-git-stack-02.log.
 - M3.04 `0c79756`: Chromium reopened the subscribed archive head and resumed the same synthetic provider thread. See evidence/browser-archive-head-01.log.
 - M4.01 `7fea230`: both scheduled prompt actions use stdin and preserve the invocation key. All 18 automation tests and strict Clippy passed.
-- M0.09 `0a3ab58`: jobs 152643607931 and 152643599073 used the dedicated Dependabot runner. Docker succeeded. The Cargo job exposed generated GPUI paths; the corrected configuration passes local root checks (evidence/dependabot-roots-01.log). A new GitHub updater run is pending.
+- M0.09 `0a3ab58`: jobs 152643607931 and 152643599073 used the dedicated Dependabot runner. Docker succeeded. The Cargo job exposed generated GPUI paths; the corrected configuration passes local root checks (evidence/dependabot-roots-01.log).
 - M4.01 `1f8b96a`, `6ff9256`, `bdfba3f`: six storage tests including Git reservation, atomic publication and replay, ten MCP tests, two daemon cadence checks and 18 automation tests passed in their respective workspaces. The scheduler wrapper and host integration are tracked separately.
 - M0.10 `6b787c7`: 439 Cargo packages in the local detector output, package fixture tests and export lint passed. See evidence/github-move-graph-01.log. The pinned provider snapshot suite passed all nine tests; see evidence/protocol-provider-collection-01.log.
 - M0.02, M0.08, M0.09: the private Pilsner-AI app pushed `9846279` and read back the same SHA. The original labeled runner is online, Actions and Dependabot alerts are enabled and automatic security fixes are enabled and unpaused. The workstation requests tokens for Pilsner-Private only. See [workstation](workstation.md).

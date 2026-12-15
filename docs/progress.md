@@ -5,6 +5,23 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+The CLI and MCP heartbeat journeys passed alongside the schedule CLI,
+four daemon schedule tests, workspace formatting, locked build and strict
+Clippy. The fixture checked caller and workspace mismatches, rejection of
+a non-heartbeat, paused edits, preserving a timezone, replacing a timezone,
+expiry, conflicting keys and replay after restart without sending a prompt.
+The policy test rejected both a denied edit and denied prompt delivery
+before allowing the same key. See evidence/heartbeat-cli-integration-01.log.
+The pinned inventory now includes required CLI flags. The heartbeat command
+and its five flags have fixture evidence. Remote sessions, actual vendor
+accounts and exact human output comparisons remain separate checks.
+
+Dependabot job 152695052728 fetched the Cargo updater on the organization
+runner but Docker reported the image missing before the updater started.
+GitHub declined the dynamic workflow rerun. This run did not evaluate
+the updated manifests. The Docker, Rust toolchain, Actions and npm update
+runs 49587406182, 49587405608, 49587405622 and 49587405381 succeeded.
+
 The relative-expiry compatibility test used a disposable older host with
 no feature bit. The CLI returned an explicit error before sending a
 schedule request. The supported host completed the CLI journey and pinned

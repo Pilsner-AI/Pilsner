@@ -487,6 +487,7 @@ pub(super) fn mcp_resolves_resource(action: &str) -> bool {
     matches!(
         action,
         "schedule.tools.create-heartbeat"
+            | "schedule.tools.update-heartbeat"
             | "schedule.tools.delete-heartbeat"
             | "schedule.tools.update"
             | "schedule.tools.delete"
@@ -505,6 +506,7 @@ pub(super) fn mcp_kind(action: &str) -> Option<&'static str> {
         "schedule.tools.create" => "schedule/create",
         "schedule.tools.update" => "schedule/update",
         "schedule.tools.create-heartbeat" => "heartbeat/create",
+        "schedule.tools.update-heartbeat" => "heartbeat/update",
         "schedule.tools.delete-heartbeat" => "heartbeat/delete",
         _ => return None,
     })
@@ -543,6 +545,13 @@ pub(super) async fn mcp(
             "expiresIn",
             "workspaceId",
             "callerAgentId",
+        ][..],
+        "heartbeat/update" => &[
+            "scheduleId",
+            "workspaceId",
+            "callerAgentId",
+            "cron",
+            "timezone",
         ][..],
         "heartbeat/delete" => &["scheduleId", "workspaceId", "callerAgentId"][..],
         "schedule/create" => &[
@@ -639,7 +648,10 @@ pub(super) async fn mcp(
             "timezone can only be used with cron"
         );
     }
-    if matches!(kind, "heartbeat/create" | "heartbeat/delete") {
+    if matches!(
+        kind,
+        "heartbeat/create" | "heartbeat/update" | "heartbeat/delete"
+    ) {
         return heartbeat(h, principal, kind, args, key).await;
     }
     if matches!(kind, "schedule/update" | "schedule/delete") {
@@ -1046,6 +1058,38 @@ async fn heartbeat(
     }
     // Confirm the exact stored caller can be represented on the schedule wire.
     guid(&caller)?;
+    if kind == "heartbeat/update" {
+        let id = string(args, "scheduleId")?;
+        let trigger = mcp_cron(args)?;
+        let mut authorization = args.clone();
+        authorization["agentId"] = json!(caller);
+        authorization["target"] = json!({"type":"agent","agentId":caller});
+        principal.check(h.policy.as_ref(), "schedule/update", &authorization)?;
+        let actor = principal.clone();
+        let policy = h.policy.clone();
+        return tokio::task::spawn_blocking(move || {
+            let mut store = Schedules::open(&home)?;
+            let original = store.get(&id)?;
+            ensure!(
+                matches!(&original.spec.target, Target::Agent {id} if id == &caller),
+                "unknown heartbeat ID"
+            );
+            let mut delivery = scope;
+            delivery["prompt"] = json!(original.spec.prompt);
+            actor.check(policy.as_ref(), "agent.send", &delivery)?;
+            let now = Utc::now().timestamp();
+            let schedule = store.edit_heartbeat_cadence(
+                &id,
+                &caller,
+                trigger,
+                now,
+                &key,
+                &original.spec.prompt,
+            )?;
+            heartbeat_summary(&store, schedule, now)
+        })
+        .await?;
+    }
     let spec = Spec {
         name: args["name"].as_str().unwrap_or_default().into(),
         trigger: mcp_cron(args)?,
@@ -1065,14 +1109,18 @@ async fn heartbeat(
         let now = Utc::now().timestamp();
         let mut store = Schedules::open(&home)?;
         let schedule = store.create_heartbeat(spec, now, max_runs, expires_after, &key)?;
-        let has_timezone = matches!(schedule.spec.trigger, Trigger::ZonedCron { .. });
-        let mut summary = project(&store, schedule, &HashMap::new(), false, now, true)?;
-        if !has_timezone && let Some(cadence) = summary["cadence"].as_object_mut() {
-            cadence.remove("timezone");
-        }
-        Ok(summary)
+        heartbeat_summary(&store, schedule, now)
     })
     .await?
+}
+
+fn heartbeat_summary(store: &Schedules, schedule: Schedule, now: i64) -> Result<Value> {
+    let has_timezone = matches!(schedule.spec.trigger, Trigger::ZonedCron { .. });
+    let mut summary = project(store, schedule, &HashMap::new(), false, now, true)?;
+    if !has_timezone && let Some(cadence) = summary["cadence"].as_object_mut() {
+        cadence.remove("timezone");
+    }
+    Ok(summary)
 }
 
 fn mcp_cron(input: &Value) -> Result<Trigger> {
@@ -1257,6 +1305,7 @@ mod tests {
 
     struct HeartbeatPolicy {
         deny_send: AtomicBool,
+        deny_update: AtomicBool,
         deny_delete: AtomicBool,
     }
 
@@ -1266,7 +1315,10 @@ mod tests {
                 !method.starts_with("schedule.tools."),
                 "unmapped schedule alias"
             );
-            if matches!(method, "schedule/create" | "schedule/delete" | "agent.send") {
+            if matches!(
+                method,
+                "schedule/create" | "schedule/update" | "schedule/delete" | "agent.send"
+            ) {
                 ensure!(
                     args["agentId"]
                         .as_str()
@@ -1276,6 +1328,9 @@ mod tests {
                 );
             }
             match method {
+                "schedule/update" if self.deny_update.load(Ordering::SeqCst) => {
+                    anyhow::bail!("heartbeat edit denied");
+                }
                 "agent.send" if self.deny_send.load(Ordering::SeqCst) => {
                     anyhow::bail!("heartbeat prompt delivery denied");
                 }
@@ -1299,6 +1354,7 @@ mod tests {
         )?;
         let policy = Arc::new(HeartbeatPolicy {
             deny_send: AtomicBool::new(true),
+            deny_update: AtomicBool::new(true),
             deny_delete: AtomicBool::new(true),
         });
         let daemon = DaemonFixture::start(
@@ -1349,6 +1405,38 @@ mod tests {
             .context("create allowed heartbeat")?;
         let delete = json!({"workspaceId":workspace["id"],"callerAgentId":agent["id"],
             "scheduleId":job["id"]});
+        let mut update = delete.clone();
+        update["cron"] = json!("30 9 * * MON");
+        let edit = "schedule.tools.update-heartbeat";
+        let denied = client
+            .request_keyed(edit, update.clone(), "edit")
+            .await
+            .unwrap_err();
+        assert!(
+            denied.to_string().contains("heartbeat edit denied"),
+            "{denied}"
+        );
+        policy.deny_update.store(false, Ordering::SeqCst);
+        policy.deny_send.store(true, Ordering::SeqCst);
+        let denied = client
+            .request_keyed(edit, update.clone(), "edit")
+            .await
+            .unwrap_err();
+        assert!(
+            denied
+                .to_string()
+                .contains("heartbeat prompt delivery denied"),
+            "{denied}"
+        );
+        assert_eq!(
+            Schedules::open(&home)?.list()?[0].spec.trigger,
+            Trigger::Cron {
+                expression: "0 0 1 1 *".into()
+            }
+        );
+        policy.deny_send.store(false, Ordering::SeqCst);
+        let updated = client.request_keyed(edit, update, "edit").await?;
+        assert_eq!(updated["cadence"]["expression"], "30 9 * * MON");
         let rejected = client
             .request("schedule.tools.delete-heartbeat", delete.clone())
             .await

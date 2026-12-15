@@ -81,6 +81,9 @@ enum Command {
     /// Manage recurring agent schedules on the selected host.
     #[command(subcommand)]
     Schedule(schedule::Schedule),
+    /// Manage recurring prompts for the current Pilsner agent.
+    #[command(subcommand)]
+    Heartbeat(schedule::heartbeat::Heartbeat),
     /// Search workspace content, paths or agent conversations using the host index.
     Search {
         workspace: String,
@@ -740,6 +743,9 @@ async fn connected(
     let (action, args) = match command {
         Command::Schedule(op) => {
             return schedule::execute(client, op, remote, cli.key, cli.json).await;
+        }
+        Command::Heartbeat(op) => {
+            return schedule::heartbeat::execute(client, op, cli.key, cli.json).await;
         }
         Command::Daemon(Daemon::Status) => ("status", json!({})),
         Command::Daemon(Daemon::Diagnostics) => ("daemon.diagnostics", json!({})),

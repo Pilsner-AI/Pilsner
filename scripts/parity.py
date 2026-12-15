@@ -76,7 +76,7 @@ def discover(base, previous):
             excluded = "plugin" in name.lower() and "builtin" not in name.lower()
             add(kind, name, path, test, target, excluded)
             if kind == "CLI":
-                for option in re.findall(r'(?:\.option|new Option)\(\s*"([^"]+)"', path.read_text()):
+                for option in re.findall(r'(?:\.option|\.requiredOption|new Option)\(\s*"([^"]+)"', path.read_text()):
                     add("FLAG", name + ": " + option, path, test, target, excluded)
     return [rows[k] for k in sorted(rows)]
 

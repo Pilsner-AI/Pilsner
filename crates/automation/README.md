@@ -26,7 +26,19 @@ Pass `--json` for structured output. Listing shows new-agent jobs by default;
 next recurring time. Reuse its original key after losing the reply. The
 host resolves relative expiry at the first successful write.
 
-Examples:
+From an agent running on the host, manage recurring prompts for that
+agent using the launcher's PILSNER_AGENT_ID and PILSNER_WORKSPACE_ID.
+The host checks that the stored agent, workspace and heartbeat match.
+An update changes the cadence only. Omitting the timezone keeps the
+current zone. Paused and completed heartbeats stay inactive.
+
+```shell
+pilsner heartbeat create 'Check build status' --cron '0 9 * * MON' --timezone Europe/London --name Builds --max-runs 4 --expires-in 30d
+pilsner --key change-build-time heartbeat update HEARTBEAT_ID --cron '30 9 * * MON'
+pilsner heartbeat delete HEARTBEAT_ID
+```
+
+Standalone scheduler examples:
 
 ```shell
 pilsner-automation --home PATH cron --name 'Weekly review' --agent AGENT_ID \
@@ -43,8 +55,8 @@ pilsner-automation --home PATH edit SCHEDULE_ID --seconds 1800
 pilsner-automation --home PATH remove SCHEDULE_ID
 ```
 
-Five-field cron expressions use UTC. Heartbeats submit a prompt at a fixed
-interval, measured from the last eligible tick or the time of resume. An agent
+Five-field cron expressions default to UTC. Standalone interval heartbeats
+submit a prompt at a fixed interval, measured from the last eligible tick or the time of resume. An agent
 target receives a new prompt. A workspace target gets a new background agent
 on each accepted invocation. By default the agent starts in the existing
 workspace. Pass `--archive-on-finish true` or `false` to create a separate run
