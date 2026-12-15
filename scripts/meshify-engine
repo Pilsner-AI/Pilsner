@@ -42,3 +42,13 @@ start_service docker /usr/bin/dockerd --config-file="$dir/daemon.json" \
     --ip6tables=false --ip-masq=false \
     --containerd-namespace=pilsner --containerd-plugins-namespace=pilsner-plugins
 wait_socket "$dir/run/docker.sock"
+# The listener appears before the engine finishes restoring its image store.
+deadline=$((SECONDS + 90))
+until curl -q --silent --fail --max-time 2 --noproxy '*' \
+    --unix-socket "$dir/run/docker.sock" --output /dev/null http://localhost/_ping; do
+    if (( SECONDS >= deadline )) || ! systemctl is-active --quiet pilsner-build-docker; then
+        echo "Pilsner engine did not become ready; inspect $dir/logs" >&2
+        exit 1
+    fi
+    sleep 0.25
+done

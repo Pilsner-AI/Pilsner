@@ -170,6 +170,9 @@ impl Store {
                 migration.batch("PRAGMA user_version = 5")?;
             }
         } else {
+            // Schema installation can flush many new relations. Keep the
+            // regular query and lock budgets for all subsequent requests.
+            migration.batch("SET LOCAL statement_timeout = '90s'")?;
             migration.batch(
                 "CREATE TABLE IF NOT EXISTS pilsner_hub_schema_version (
                 singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK(singleton), version BIGINT NOT NULL

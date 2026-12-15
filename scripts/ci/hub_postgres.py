@@ -19,8 +19,8 @@ CASES = {
 }
 
 
-def docker(*args, required=True):
-    return subprocess.run(["docker", *args], text=True, capture_output=True, timeout=60, check=required)
+def docker(*args, required=True, timeout=60):
+    return subprocess.run(["docker", *args], text=True, capture_output=True, timeout=timeout, check=required)
 
 
 def run(base):
@@ -31,11 +31,11 @@ def run(base):
     sock.chmod(0o777)
     ident = "pilsner-hub-pg-" + uuid.uuid4().hex[:12]
     mount = f"type=bind,src={sock},dst=/var/run/postgresql"
-    docker("run", "-d", "--pull=never", "--name", ident, "--network=none",
-           "--user", "postgres", "--mount", mount, "-e", "POSTGRES_HOST_AUTH_METHOD=trust",
-           "-e", "POSTGRES_INITDB_ARGS=--no-sync", IMAGE, "-c", "listen_addresses=",
-           "-c", "unix_socket_directories=/var/run/postgresql")
     try:
+        docker("run", "-d", "--pull=never", "--name", ident, "--network=none",
+               "--user", "postgres", "--mount", mount, "-e", "POSTGRES_HOST_AUTH_METHOD=trust",
+               "-e", "POSTGRES_INITDB_ARGS=--no-sync", IMAGE, "-c", "listen_addresses=",
+               "-c", "unix_socket_directories=/var/run/postgresql", timeout=180)
         for attempt in range(300):
             if attempt % 10 == 0 and docker("inspect", "--format", "{{.State.Status}}", ident).stdout.strip() != "running":
                 raise RuntimeError(docker("logs", "--tail", "12", ident).stderr)
@@ -56,8 +56,15 @@ def run(base):
                 raise RuntimeError(f"Missing passing test for {case}: {result.stdout[-2500:]}")
             print(f"PASS: {case}", flush=True)
     finally:
-        docker("stop", "--time", "15", ident, required=False)
-        docker("rm", "-v", ident)
+        # Limit cleanup to this fixture even if a busy engine misses the stop
+        # deadline. Always request removal of its anonymous database volume.
+        try:
+            docker("stop", "--time", "15", ident, required=False)
+        except subprocess.TimeoutExpired:
+            pass
+        removed = docker("rm", "--force", "-v", ident, required=False, timeout=180)
+        if removed.returncode and "No such container" not in removed.stderr:
+            raise RuntimeError(f"Could not remove {ident}: {removed.stderr}")
 
 
 if __name__ == "__main__":
