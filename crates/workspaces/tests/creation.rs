@@ -11,8 +11,8 @@ const FIRST: &str = "wks_1111111111111111";
 const SECOND: &str = "wks_2222222222222222";
 const THIRD: &str = "wks_3333333333333333";
 
-fn git(path: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
+fn git_output(path: &Path, args: &[&str]) -> std::process::Output {
+    Command::new("git")
         .current_dir(path)
         .args([
             "-c",
@@ -24,7 +24,11 @@ fn git(path: &Path, args: &[&str]) -> String {
         ])
         .args(args)
         .output()
-        .unwrap();
+        .unwrap()
+}
+
+fn git(path: &Path, args: &[&str]) -> String {
+    let out = git_output(path, args);
     assert!(
         out.status.success(),
         "{args:?}: {}",
@@ -307,4 +311,144 @@ async fn setup_status_does_not_duplicate_or_remove_an_interrupted_or_failed_chec
         matches!(worktree_setup(&trees, THIRD).await.unwrap().unwrap().setup, SetupState::Failed { error } if error.contains("interrupted"))
     );
     assert!(interrupted.join("setup-started").exists());
+}
+
+#[tokio::test]
+async fn change_request_checkout_is_exact_detached_and_never_runs_setup() {
+    let (dir, repo, trees) = fixture(Some(
+        json!({"trusted":true,"worktree":{"setup":"touch setup-ran"}}),
+    ));
+    fs::write(repo.join(".gitignore"), "private.env\n").unwrap();
+    fs::write(repo.join(".worktreeinclude"), "private.env\n").unwrap();
+    git(&repo, &["add", ".gitignore", ".worktreeinclude"]);
+    git(&repo, &["commit", "-m", "Configure private local include"]);
+    fs::write(repo.join("private.env"), "synthetic private data").unwrap();
+
+    let root = dir.path().canonicalize().unwrap();
+    let origin = root.join("origin.git");
+    git(&root, &["init", "--bare", origin.to_str().unwrap()]);
+    git(
+        &repo,
+        &["remote", "add", "origin", origin.to_str().unwrap()],
+    );
+    git(&repo, &["push", "origin", "HEAD:refs/heads/main"]);
+    let author = root.join("author");
+    git(
+        &root,
+        &[
+            "clone",
+            "--branch",
+            "main",
+            origin.to_str().unwrap(),
+            author.to_str().unwrap(),
+        ],
+    );
+    fs::write(author.join("tracked.txt"), "change request head\n").unwrap();
+    git(&author, &["commit", "-am", "Change request edit"]);
+    let sha = git(&author, &["rev-parse", "HEAD"]);
+
+    git(
+        &author,
+        &[
+            "push",
+            "origin",
+            "HEAD:refs/merge-requests/7/head",
+            "HEAD:refs/pull/8/head",
+        ],
+    );
+    assert!(
+        !git_output(&repo, &["cat-file", "-e", &sha])
+            .status
+            .success()
+    );
+    git(
+        &repo,
+        &[
+            "config",
+            "remote.origin.fetch",
+            "+refs/merge-requests/*:refs/heads/unwanted/*",
+        ],
+    );
+    git(&repo, &["config", "remote.origin.prune", "true"]);
+    git(&repo, &["config", "remote.origin.tagOpt", "--tags"]);
+    fs::write(repo.join(".git/FETCH_HEAD"), "keep this FETCH_HEAD").unwrap();
+    let refs = git(&repo, &["show-ref"]);
+    fs::write(repo.join("tracked.txt"), "keep local edit").unwrap();
+
+    let request = source(json!({
+        "action":"checkout","checkoutSource":{"kind":"change_request","forge":"gitlab","number":7},
+        "worktreeSlug":"review",
+    }));
+    assert!(request.is_change_request());
+    let checked = prepare_worktree(&repo, &trees, FIRST, &request, true)
+        .await
+        .unwrap();
+    assert_eq!(checked.base_ref, sha);
+    assert_eq!(checked.branch, "HEAD");
+    assert!(matches!(checked.setup, SetupState::Blocked { .. }));
+    assert_eq!(git(&checked.path, &["rev-parse", "HEAD"]), sha);
+    assert_eq!(git(&checked.path, &["branch", "--show-current"]), "");
+    assert_eq!(
+        fs::read_to_string(checked.path.join("tracked.txt")).unwrap(),
+        "change request head\n"
+    );
+    assert!(!checked.path.join("setup-ran").exists());
+    assert!(!checked.path.join("private.env").exists());
+    assert_eq!(
+        worktree_setup(&trees, FIRST).await.unwrap(),
+        Some(checked.clone())
+    );
+
+    // The remote head can move and the user can change the worktree in the
+    // meantime. Retrying returns the original result and keeps both edits.
+    fs::write(author.join("tracked.txt"), "advanced remote\n").unwrap();
+    git(&author, &["commit", "-am", "Advance change request"]);
+    git(
+        &author,
+        &["push", "origin", "HEAD:refs/merge-requests/7/head"],
+    );
+    fs::write(checked.path.join("tracked.txt"), "keep review edit").unwrap();
+    let retry = prepare_worktree(&repo, &trees, FIRST, &request, true)
+        .await
+        .unwrap();
+    assert_eq!(retry, checked);
+    assert_eq!(
+        fs::read_to_string(checked.path.join("tracked.txt")).unwrap(),
+        "keep review edit"
+    );
+
+    let legacy = source(json!({"githubPrNumber":8}));
+    assert!(legacy.is_change_request());
+    let second = prepare_worktree(&repo, &trees, SECOND, &legacy, false)
+        .await
+        .unwrap();
+    assert_eq!(git(&second.path, &["rev-parse", "HEAD"]), sha);
+
+    for request in [
+        json!({"action":"checkout","checkoutSource":{"kind":"change_request","forge":"gitlab","number":0}}),
+        json!({"action":"checkout","checkoutSource":{"kind":"change_request","forge":"gitlab","number":9_007_199_254_740_992_u64}}),
+        json!({"action":"checkout","checkoutSource":{"kind":"change_request","forge":"gitlab","number":7,"projectPath":"other/project"}}),
+        json!({"action":"checkout","checkoutSource":{"kind":"change_request","number":7}}),
+        json!({"action":"checkout","checkoutSource":{"kind":"change_request","forge":"gitlab","number":88}}),
+        json!({"action":"checkout","githubPrNumber":8,"refName":"refs/heads/main"}),
+    ] {
+        assert!(
+            prepare_worktree(&repo, &trees, THIRD, &source(request), true)
+                .await
+                .is_err()
+        );
+    }
+    assert!(serde_json::from_value::<WorktreeSource>(json!({
+        "kind":"worktree","action":"checkout",
+        "checkoutSource":{"kind":"change_request","forge":"gitlab","number":7,"url":"https://example.invalid"},
+    })).is_err());
+    assert_eq!(git(&repo, &["show-ref"]), refs);
+    assert_eq!(
+        fs::read_to_string(repo.join(".git/FETCH_HEAD")).unwrap(),
+        "keep this FETCH_HEAD"
+    );
+    assert_eq!(
+        fs::read_to_string(repo.join("tracked.txt")).unwrap(),
+        "keep local edit"
+    );
 }

@@ -1,6 +1,7 @@
 //! Transport-independent workspace commands. Callers own request authorization
 //! and the trust decision for running workspace scripts and copying local files.
 pub mod branches;
+mod change_request;
 pub mod config;
 pub mod creation;
 mod files;

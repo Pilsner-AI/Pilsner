@@ -1,6 +1,7 @@
 //! Local Git worktree creation. The host owns repository authorization and workspace records.
 
 use crate::{
+    change_request::{ChangeRequest, CheckoutSource},
     config::{self, AutomationTrust},
     git,
 };
@@ -30,8 +31,23 @@ pub struct WorktreeSource {
     pub base_branch: Option<String>,
     pub branch_name: Option<String>,
     pub worktree_slug: Option<String>,
-    checkout_source: Option<Value>,
+    checkout_source: Option<CheckoutSource>,
     github_pr_number: Option<u64>,
+}
+
+impl WorktreeSource {
+    pub fn is_change_request(&self) -> bool {
+        self.checkout_source.is_some() || self.github_pr_number.is_some()
+    }
+
+    fn change_request(&self) -> Result<Option<ChangeRequest<'_>>> {
+        match (&self.checkout_source, self.github_pr_number) {
+            (None, None) => Ok(None),
+            (Some(source), None) => Ok(Some(source.request()?)),
+            (None, Some(number)) => Ok(Some(ChangeRequest::legacy_github(number)?)),
+            (Some(_), Some(_)) => bail!("Use only one change request checkout source"),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -85,6 +101,7 @@ pub async fn prepare_worktree(
     trusted: bool,
 ) -> Result<PreparedWorktree> {
     validate_source(source)?;
+    let change_request = source.change_request()?;
     let repo = verified_dir(repo_root).await?;
     let parent = verified_dir(worktrees_dir).await?;
     ensure!(
@@ -112,7 +129,10 @@ pub async fn prepare_worktree(
         return existing(&parent, &file, record).await;
     }
     git::reject_external_filters(&repo).await?;
-    let (worktree, target, create_branch) = plan(&repo, &parent, source).await?;
+    let (worktree, target, create_branch) = match change_request {
+        Some(request) => plan_change_request(&repo, &parent, source, request).await?,
+        None => plan(&repo, &parent, source).await?,
+    };
     let mut record = Record {
         repo: repo.clone(),
         source: source.clone(),
@@ -131,7 +151,7 @@ pub async fn prepare_worktree(
             &record.worktree.path,
             create_branch.then_some(record.worktree.branch.as_str()),
             Some(&target),
-            false,
+            source.is_change_request(),
             true,
         )
         .await?;
@@ -145,6 +165,10 @@ pub async fn prepare_worktree(
         return Err(error.context("Create Git worktree"));
     }
     record.checkout_ready = true;
+    if source.is_change_request() {
+        save(&file, &record).await?;
+        return Ok(record.worktree);
+    }
     let _active = ActiveSetup::new(&file);
     save(&file, &record).await?;
     drop(lock);
@@ -239,10 +263,19 @@ async fn common_dir(root: &Path) -> Result<String> {
 }
 
 fn validate_source(source: &WorktreeSource) -> Result<()> {
-    ensure!(
-        source.checkout_source.is_none() && source.github_pr_number.is_none(),
-        "Remote change request checkout is not available"
-    );
+    if source.is_change_request() {
+        ensure!(
+            source.action == Some(WorktreeAction::Checkout)
+                || (source.github_pr_number.is_some() && source.action.is_none()),
+            "A change request requires checkout"
+        );
+        ensure!(
+            source.ref_name.is_none()
+                && source.base_branch.is_none()
+                && source.branch_name.is_none(),
+            "A change request cannot be combined with a Git branch or reference"
+        );
+    }
     for value in [&source.ref_name, &source.branch_name, &source.base_branch]
         .into_iter()
         .flatten()
@@ -296,6 +329,36 @@ fn derived_slug(name: &str) -> String {
     } else {
         "worktree".into()
     }
+}
+
+async fn plan_change_request(
+    repo: &Path,
+    parent: &Path,
+    source: &WorktreeSource,
+    request: ChangeRequest<'_>,
+) -> Result<(PreparedWorktree, String, bool)> {
+    let rows = git::list(repo).await?;
+    let rows = rows["worktrees"]
+        .as_array()
+        .context("Invalid Git worktree list")?;
+    let slug = match &source.worktree_slug {
+        Some(slug) => slug.clone(),
+        None => format!("change-{}", request.number),
+    };
+    let path = free_path(parent, &slug, rows).await?;
+    let commit = request.fetch(repo).await?;
+    Ok((
+        PreparedWorktree {
+            path,
+            branch: "HEAD".into(),
+            base_ref: commit.clone(),
+            setup: SetupState::Blocked {
+                reason: "Automatic setup is disabled for change request checkouts".into(),
+            },
+        },
+        commit,
+        false,
+    ))
 }
 
 async fn plan(

@@ -455,6 +455,90 @@ pub(crate) async fn git_text(root: &Path, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8(mutate(root, args).await?.stdout)?)
 }
 
+pub(crate) async fn origin_url(root: &Path) -> Result<String> {
+    let origin = git_text(root, &["remote", "get-url", "--all", "origin"])
+        .await
+        .map_err(|_| anyhow::anyhow!("The registered repository needs an origin"))?;
+    let origin = origin.strip_suffix('\n').unwrap_or(&origin);
+    let origin = origin.strip_suffix('\r').unwrap_or(origin);
+    ensure!(
+        !origin.is_empty() && !origin.chars().any(char::is_control),
+        "The registered repository must have exactly one origin URL"
+    );
+    Ok(origin.into())
+}
+
+pub(crate) async fn fetch_change_head(
+    root: &Path,
+    protocol: &str,
+    reference: &str,
+) -> Result<String> {
+    // Identify the exact advertised head. Fetch by object ID so a change
+    // between discovery and fetch cannot resolve to a different commit.
+    let listed = run_git(
+        root,
+        [
+            "ls-remote",
+            "--exit-code",
+            "--refs",
+            "--upload-pack=git-upload-pack",
+            "--",
+            "origin",
+            reference,
+        ],
+        None,
+        Some(protocol),
+    )
+    .await
+    .map_err(|_| anyhow::anyhow!("Could not read the change request head from origin"))?;
+    ensure!(
+        listed.status.success(),
+        "Could not read the change request head from origin"
+    );
+    let (commit, remote_ref) = std::str::from_utf8(&listed.stdout)?
+        .trim_end_matches(['\r', '\n'])
+        .split_once('\t')
+        .context("Origin did not return the requested change request head")?;
+    ensure!(
+        remote_ref == reference
+            && matches!(commit.len(), 40 | 64)
+            && commit.bytes().all(|byte| byte.is_ascii_hexdigit()),
+        "Origin did not return the requested change request head"
+    );
+
+    // Ignore the configured fetch refmap; no local ref or FETCH_HEAD is needed.
+    let fetched = run_git(
+        root,
+        [
+            "fetch",
+            "--no-write-fetch-head",
+            "--no-tags",
+            "--no-prune",
+            "--no-recurse-submodules",
+            "--no-auto-maintenance",
+            "--no-write-commit-graph",
+            "--upload-pack=git-upload-pack",
+            "--refmap=",
+            "--",
+            "origin",
+            commit,
+        ],
+        None,
+        Some(protocol),
+    )
+    .await
+    .map_err(|_| anyhow::anyhow!("Could not fetch the exact change request head from origin"))?;
+    ensure!(
+        fetched.status.success(),
+        "Could not fetch the exact change request head from origin"
+    );
+    ensure!(
+        git_text(root, &["cat-file", "-t", commit]).await?.trim() == "commit",
+        "Change request head is not a commit"
+    );
+    Ok(commit.into())
+}
+
 pub(crate) async fn list(root: &Path) -> Result<Value> {
     let output = mutate(root, ["worktree", "list", "--porcelain", "-z"]).await?;
     let mut worktrees = Vec::new();
@@ -608,7 +692,7 @@ async fn run(
     args: impl IntoIterator<Item = impl AsRef<OsStr>>,
     stdin: Option<Vec<u8>>,
 ) -> Result<Output> {
-    run_git(root, args, stdin, false).await
+    run_git(root, args, stdin, None).await
 }
 
 async fn mutate(root: &Path, args: impl IntoIterator<Item = impl AsRef<OsStr>>) -> Result<Output> {
@@ -619,17 +703,17 @@ async fn mutation(
     root: &Path,
     args: impl IntoIterator<Item = impl AsRef<OsStr>>,
 ) -> Result<Output> {
-    run_git(root, args, None, true).await
+    run_git(root, args, None, Some("")).await
 }
 
 async fn run_git(
     root: &Path,
     args: impl IntoIterator<Item = impl AsRef<OsStr>>,
     stdin: Option<Vec<u8>>,
-    guarded: bool,
+    protocols: Option<&str>,
 ) -> Result<Output> {
     let mut command = Command::new("git");
-    if guarded {
+    if let Some(protocols) = protocols {
         for (name, _) in std::env::vars_os() {
             if name.to_string_lossy().starts_with("GIT_") {
                 command.env_remove(name);
@@ -649,7 +733,20 @@ async fn run_git(
             ])
             .env("LC_ALL", "C")
             .env("GIT_NO_LAZY_FETCH", "1")
-            .env("GIT_ALLOW_PROTOCOL", "");
+            .env("GIT_NO_REPLACE_OBJECTS", "1")
+            .env("GIT_ALLOW_PROTOCOL", protocols);
+        if !protocols.is_empty() {
+            command.args([
+                "-c",
+                "http.followRedirects=false",
+                "-c",
+                "core.sshCommand=ssh -oBatchMode=yes",
+                "-c",
+                "core.askPass=",
+                "-c",
+                "credential.interactive=false",
+            ]);
+        }
     }
     command
         .args([
