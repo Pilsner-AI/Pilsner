@@ -61,12 +61,17 @@ impl Store {
             AND a.session_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM queue WHERE agent_id=a.id AND dispatch!='imported')
             AND NOT EXISTS(SELECT 1 FROM rewinds WHERE agent_id=a.id AND status IN ('pending','unknown'))",
             [agent],|r|r.get(0)).context("rewind needs an idle Codex agent, a native session and an empty queue without an unresolved rewind")?;
+        let segment = crate::provider_switch::active_segment(&tx, agent)?;
+        ensure!(
+            target > segment,
+            "prompt belongs to an earlier provider segment"
+        );
         let (head,before,remove,completed,found):(i64,u32,u32,u32,bool)=tx.query_row(
             "SELECT coalesce(max(seq),0),count(*) FILTER(WHERE kind='user_message' AND json_extract(data,'$.steered') IS NOT 1),
              count(*) FILTER(WHERE kind='user_message' AND json_extract(data,'$.steered') IS NOT 1 AND seq>=?2),
              count(*) FILTER(WHERE kind='completed'),
              count(*) FILTER(WHERE kind='user_message' AND json_extract(data,'$.steered') IS NOT 1 AND seq=?2)>0
-             FROM timeline WHERE agent_id=?1 AND retired_by IS NULL",params![agent,target],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)))?;
+             FROM timeline WHERE agent_id=?1 AND retired_by IS NULL AND seq>?3",params![agent,target,segment],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)))?;
         ensure!(found, "prompt is not an active turn boundary");
         ensure!(
             before == completed,
@@ -134,6 +139,11 @@ impl Store {
                         && before.checked_sub(op.remove) == Some(after),
                     "unexpected provider rewind evidence"
                 );
+                let segment = crate::provider_switch::active_segment(&tx, &op.agent)?;
+                ensure!(
+                    op.target > segment,
+                    "rewind crosses a provider segment boundary"
+                );
                 let event = turns::append(
                     &tx,
                     &op.agent,
@@ -145,10 +155,10 @@ impl Store {
                 tx.execute(
                     "UPDATE agents SET session_id=?1, last_usage=(
                         SELECT json_extract(data,'$.usage') FROM timeline
-                        WHERE agent_id=?2 AND kind='usage_updated' AND retired_by IS NULL
+                        WHERE agent_id=?2 AND kind='usage_updated' AND retired_by IS NULL AND seq>?3
                         ORDER BY seq DESC LIMIT 1
                     ) WHERE id=?2",
-                    params![session, op.agent],
+                    params![session, op.agent, segment],
                 )?;
                 marker = Some(event);
                 replacement = Some(session);
