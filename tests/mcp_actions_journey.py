@@ -12,7 +12,7 @@ import time
 from mcp_fixture import FixtureHost
 
 
-def provider(root):
+def provider(root, mode=None):
     agent = os.environ["PILSNER_AGENT_ID"]
     pid = os.getpid()
     thread, turn = f"thread-{agent}", f"turn-{pid}"
@@ -36,7 +36,10 @@ def provider(root):
             elif method in ("thread/start", "thread/resume"):
                 if method == "thread/resume":
                     assert params["threadId"] == thread
-                print(json.dumps({"method": method, "pid": pid}), file=log, flush=True)
+                launch = {"method": method, "pid": pid}
+                if mode is not None:
+                    launch["mode"] = mode
+                print(json.dumps(launch), file=log, flush=True)
                 result = {"thread": {"id": thread}}
             elif method == "turn/start":
                 prompt = params["input"][0]["text"]
@@ -75,11 +78,19 @@ def exercise(binary, root):
     cwd = root / "workspace"
     home.mkdir(mode=0o700)
     cwd.mkdir()
+    codex = {"command": sys.executable, "probe": False,
+             "args": ["-B", str(Path(__file__).resolve()), "--provider", str(root)]}
+    mode_profile = {
+        **codex, "adapter": "codex", "defaultModeId": "write",
+        "modes": [{"id": mode, "label": mode.title(), "args": ["--fixture-mode", mode]}
+                  for mode in ("write", "review", "audit")],
+        "agentModeTransitions": {"write": ["review"]},
+    }
     (home / "config.json").write_text(json.dumps({
         "listen": "127.0.0.1:0",
         "providers": {
-            "codex": {"command": sys.executable, "probe": False,
-                      "args": ["-B", str(Path(__file__).resolve()), "--provider", str(root)]},
+            "codex": codex,
+            "codex-mode-fixture": mode_profile,
             **{name: {"disabled": True} for name in
                ("claude", "copilot", "opencode", "pi", "omp")},
         },
@@ -150,8 +161,9 @@ def exercise(binary, root):
     def send(agent, prompt, **options):
         return tool("send_agent_prompt", agentId=agent, prompt=prompt, **options)
 
-    def create(workspace, title):
-        return rpc("agent.create", workspaceId=workspace, provider="codex", title=title)["id"]
+    def create(workspace, title, provider="codex", **settings):
+        return rpc("agent.create", workspaceId=workspace, provider=provider,
+                   title=title, **settings)["id"]
 
     def logs(agent):
         return rpc("agent.logs", id=agent)
@@ -190,7 +202,8 @@ def exercise(binary, root):
         send(target, "bad launch", caller=caller, workspace=second, fail="host")
         send(target, "fake caller", caller=caller[:16], fail="host")
         send(target, "spoof", sourceAgentId=caller, fail="invalid")
-        send(target, "mode", sessionMode="plan", fail="unsupported")
+        for bad_mode in (None, "", " review ", "re\x7fview", "x" * 513):
+            send(target, "invalid mode", sessionMode=bad_mode, fail="invalid")
         send(target, "notify", notifyOnFinish=True, fail="require a launch agent")
         send(target, "invalid", activeTurnBehavior="bad", fail="invalid")
         send(target, "mode", notifyOnFinish=None, fail="invalid")
@@ -306,8 +319,65 @@ def exercise(binary, root):
         assert tool("kill_agent", agentId=closing) == {"success": True}
         assert tool("kill_agent", agentId=closing) == {"success": True}
 
+        mode_target = create(first, "Operator mode delivery", provider="codex-mode-fixture",
+                             modeId="write")
+        mode_log = root / f"{mode_target}.jsonl"
+
+        def mode_launches():
+            return [entry for line in mode_log.read_text().splitlines()
+                    if (entry := json.loads(line)).get("mode")]
+
+        send(mode_target, "unknown mode", sessionMode="missing", workspace=first, fail="host")
+        send(mode_target, "undeclared transition", sessionMode="audit", caller=caller, fail="host")
+        assert rpc("agent.get", id=mode_target)["modeId"] == "write"
+        assert not mode_log.exists(), "a rejected mode request launched a provider"
+
+        approved = create(first, "Approved peer transition", provider="codex-mode-fixture",
+                          modeId="write")
+        send(approved, "approved transition", sessionMode="review", caller=caller,
+             notifyOnFinish=False)
+        until(lambda: saw(approved, "completed"))
+        assert rpc("agent.get", id=approved)["modeId"] == "review"
+
+        mode_request = {"workspace": first, "idempotencyKey": "prompt-with-mode"}
+        changed = send(mode_target, "hold: operator mode", sessionMode="review", **mode_request)
+        until(lambda: saw(mode_target, "text_delta", "seen hold: operator mode"))
+        assert rpc("agent.get", id=mode_target)["modeId"] == "review"
+        assert [(item["method"], item["mode"]) for item in mode_launches()] == [
+            ("thread/start", "review"),
+        ]
+        replay = send(mode_target, "hold: operator mode", sessionMode="review", **mode_request)
+        assert replay["messageId"] == changed["messageId"]
+        send(mode_target, "hold: operator mode", sessionMode="audit", **mode_request, fail="host")
+        assert rpc("agent.get", id=mode_target)["modeId"] == "review"
+        assert len(mode_launches()) == 1
+
+        queued_mode = send(mode_target, "mode after promotion", sessionMode="audit",
+                           activeTurnBehavior="queue", workspace=first)
+        assert queued_mode["deliveryStatus"] == "queued"
+        assert rpc("agent.get", id=mode_target)["modeId"] == "review"
+        assert not saw(mode_target, "user_message", "mode after promotion")
+        assert tool("cancel_agent", agentId=mode_target) == {"success": True}
+        until(lambda: saw(mode_target, "cancelled"))
+        assert [row["id"] for row in rpc("queue.list", id=mode_target) if row["held"]] == [
+            queued_mode["messageId"],
+        ]
+
         restarted = daemon.restart()
         assert restarted["serverId"] == host["serverId"]
+        assert rpc("agent.get", id=mode_target)["modeId"] == "review"
+        assert len(mode_launches()) == 1
+        rpc("queue.promote", id=mode_target, messageId=queued_mode["messageId"])
+        until(lambda: saw(mode_target, "text_delta", "seen mode after promotion"))
+        until(lambda: saw(mode_target, "completed"))
+        assert rpc("agent.get", id=mode_target)["modeId"] == "audit"
+        assert [(item["method"], item["mode"]) for item in mode_launches()] == [
+            ("thread/start", "review"), ("thread/resume", "audit"),
+        ]
+        send(mode_target, "persisted mode without override")
+        until(lambda: saw(mode_target, "text_delta", "seen persisted mode without override"))
+        assert mode_launches()[-1]["mode"] == "audit"
+
         assert tool("get_agent_status", agentId=closing)["status"] == "closed"
         assert saw(closing, "text_delta", "last output before close")
         rows = rpc("queue.list", id=closing)
@@ -331,9 +401,12 @@ def exercise(binary, root):
 
 if __name__ == "__main__":
     if sys.argv[1] == "--provider":
-        assert sys.argv[3:] == ["app-server"]
-        provider(Path(sys.argv[2]))
+        args = sys.argv[3:]
+        assert args == ["app-server"] or (len(args) == 3 and args[0] == "--fixture-mode"
+                                           and args[1] in ("write", "review", "audit")
+                                           and args[2] == "app-server"), args
+        provider(Path(sys.argv[2]), args[1] if len(args) == 3 else None)
     else:
         with tempfile.TemporaryDirectory(prefix="pilsner-mcp-actions-") as directory:
             exercise(Path(sys.argv[1]).resolve(strict=True), Path(directory))
-        print("PASS MCP agent actions: scoped delivery, steering, cancellation, runtime close and durable archive")
+        print("PASS MCP agent actions: scoped delivery, durable modes, steering, cancellation, close and archive")

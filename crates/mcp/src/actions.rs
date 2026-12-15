@@ -1,6 +1,7 @@
 use serde_json::{Value, json};
 
 const ID_LIMIT: usize = 256;
+const MODE_ID_LIMIT: usize = 512;
 const PROMPT_LIMIT: usize = 32 * 1024;
 const BEHAVIORS: &[&str] = &["queue", "steer", "interrupt"];
 
@@ -51,7 +52,7 @@ pub(super) fn definitions() -> Vec<Value> {
                     json!({
                         "prompt":{"type":"string","minLength":1,"maxLength":PROMPT_LIMIT},
                         "activeTurnBehavior":{"enum":BEHAVIORS,"description":"While a turn runs: queue to wait, steer to deliver now (falling back to queue if the provider declines), interrupt to stop the turn first. Defaults to steer from an agent and interrupt from the host. An agent interrupt may be refused when earlier agent messages are waiting."},
-                        "sessionMode":{"type":"string","description":"Changing session mode with a prompt is currently unsupported."},
+                        "sessionMode":{"type":"string","minLength":1,"maxLength":MODE_ID_LIMIT,"description":"Mode ID to apply when the prompt starts. Calls from an agent can request the recipient's current mode or a transition the owner has allowed."},
                         "notifyOnFinish":{"type":"boolean","description":"Queue a completion notice for the calling agent. Defaults to true when called by an agent. Requires an agent launch context."}
                     }).as_object().unwrap().clone(),
                 );
@@ -101,9 +102,14 @@ pub(super) fn prepare(
                     }) => {}
             "activeTurnBehavior"
                 if send && value.as_str().is_some_and(|b| BEHAVIORS.contains(&b)) => {}
-            "sessionMode" if send => {
-                return Err("sessionMode with send_agent_prompt is unsupported");
-            }
+            "sessionMode"
+                if send
+                    && value.as_str().is_some_and(|mode| {
+                        !mode.is_empty()
+                            && mode.trim() == mode
+                            && mode.len() <= MODE_ID_LIMIT
+                            && !mode.chars().any(char::is_control)
+                    }) => {}
             "notifyOnFinish" if send && value.is_boolean() => {
                 if value == true && agent.is_none() {
                     return Err("completion notifications require a launch agent");
@@ -132,4 +138,34 @@ pub(super) fn prepare(
 
 fn valid_id(id: &str) -> bool {
     !id.trim().is_empty() && id.len() <= ID_LIMIT && !id.chars().any(char::is_control)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn send_accepts_only_trimmed_nonempty_mode_ids_within_the_byte_limit() {
+        let action = |mode| {
+            prepare(
+                "send_agent_prompt",
+                json!({"agentId":"target","prompt":"hello","sessionMode":mode}),
+                None,
+                None,
+            )
+        };
+        let mode = "x".repeat(MODE_ID_LIMIT);
+        assert_eq!(action(json!(mode)).unwrap().1["args"]["sessionMode"], mode);
+        for value in [
+            Value::Null,
+            json!(42),
+            json!(""),
+            json!(" review"),
+            json!("review "),
+            json!("re\u{7f}view"),
+            json!("\u{e9}".repeat(257)),
+        ] {
+            assert!(action(value).is_err());
+        }
+    }
 }
