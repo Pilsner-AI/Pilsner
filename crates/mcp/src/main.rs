@@ -29,12 +29,15 @@ struct Options {
     cli: PathBuf,
     #[arg(long, env = "PILSNER_WORKSPACE_ID")]
     workspace_id: Option<String>,
+    #[arg(long, env = "PILSNER_AGENT_ID")]
+    agent_id: Option<String>,
 }
 
 struct Server {
     initialized: bool,
     structured: bool,
     workspace_id: Option<String>,
+    agent_id: Option<String>,
     cli: LocalCli,
 }
 
@@ -46,6 +49,7 @@ async fn main() -> Result<()> {
         initialized: false,
         structured: false,
         workspace_id: options.workspace_id,
+        agent_id: options.agent_id,
         cli: LocalCli::new(options.cli, home, Duration::from_secs(10))?,
     };
     let mut input = BufReader::new(io::stdin().lock());
@@ -189,6 +193,12 @@ impl Server {
                         ));
                     };
                     args["workspaceId"] = json!(workspace);
+                }
+                if rpc == "agent.update"
+                    && args.get("settings").is_some()
+                    && let Some(caller) = &self.agent_id
+                {
+                    args["callerAgentId"] = json!(caller);
                 }
                 let key = format!("mcp-{}", Uuid::new_v4().simple());
                 let reply = self.cli.request(rpc, &args, &key).await.and_then(|result| {

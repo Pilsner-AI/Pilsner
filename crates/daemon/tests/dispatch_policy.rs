@@ -136,7 +136,21 @@ impl AccessPolicy for ResolvedPolicy {
                 "requires resolved agent ID"
             );
             ensure!(input["id"] == input["agentId"], "inconsistent agent IDs");
-            ensure!(method != "agent.update", "automation edits denied");
+            ensure!(
+                method != "agent.update" || input.get("settings").is_some(),
+                "automation edits denied"
+            );
+        }
+        if method == "agent.configure.effective" {
+            let expected = self.0.lock().unwrap();
+            ensure!(input["id"].as_str() == expected.as_deref(), "wrong target");
+            ensure!(
+                input["provider"] == "codex"
+                    && input["model"] == "restricted-model"
+                    && input["thinkingOptionId"] == "medium",
+                "expected resolved launch settings"
+            );
+            anyhow::bail!("effective model denied");
         }
         Ok(())
     }
@@ -147,7 +161,13 @@ async fn automation_policy_uses_the_resolved_agent_id_before_editing() -> Result
     let dir = tempfile::tempdir()?;
     let home = dir.path().join("home");
     pilsner_daemon::init_home(&home)?;
-    fs::write(home.join("config.json"), r#"{"listen":"127.0.0.1:0"}"#)?;
+    fs::write(
+        home.join("config.json"),
+        serde_json::to_vec(&json!({
+            "listen":"127.0.0.1:0",
+            "providers":{"codex":{"models":[{"id":"restricted-model","aliases":["alias"]}]}}
+        }))?,
+    )?;
     let policy = Arc::new(ResolvedPolicy(std::sync::Mutex::new(None)));
     let server = tokio::spawn(serve_with_policy(home.clone(), None, None, policy.clone()));
     let endpoint = timeout(Duration::from_secs(5), async {
@@ -188,8 +208,23 @@ async fn automation_policy_uses_the_resolved_agent_id_before_editing() -> Result
         rejected.to_string().contains("automation edits denied"),
         "{rejected:#}"
     );
+    let rejected = client
+        .request(
+            "agent.update",
+            json!({"agentId":prefix,"name":"Partial","labels":{"state":"unexpected"},
+                "settings":{"model":"alias","thinkingOptionId":"medium"}}),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        rejected.to_string().contains("effective model denied"),
+        "{rejected:#}"
+    );
     let record = client.request("agent.get", json!({"id":id})).await?;
     assert_eq!(record["title"], "Original agent");
+    assert!(record["model"].is_null());
+    assert!(record["thinkingOptionId"].is_null());
+    assert!(record["labels"].is_null());
     client.request("daemon.stop", json!({})).await?;
     timeout(Duration::from_secs(5), server).await???;
     Ok(())

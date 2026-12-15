@@ -343,6 +343,45 @@ fn configuration_does_not_race_a_claim_or_another_edit() -> anyhow::Result<()> {
 }
 
 #[test]
+fn settings_and_annotations_commit_together_without_losing_concurrent_labels() -> anyhow::Result<()>
+{
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("host.db");
+    let mut db = Store::open(&file)?;
+    let original = prepare(&mut db)?;
+    let mut next = original.clone();
+    next.model = Some("new-model".into());
+    let edits = json!({"name":"Reviewed","labels":{"phase":"done"}});
+    assert!(
+        db.configure_agent_with_annotations(&original, &next, Some(&edits))
+            .is_err()
+    );
+    assert_eq!(db.agent(&original.id)?, original);
+    db.claim(&original.id)?;
+    db.record(&original.id, "completed", json!({}))?;
+    db.update_agent(&original.id, &json!({"labels":{"other":"preserved"}}))?;
+    let current = db.agent(&original.id)?;
+    let invalid = json!({"name":"Partial","labels":{"invalid":true}});
+    assert!(
+        db.configure_agent_with_annotations(&original, &next, Some(&invalid))
+            .is_err()
+    );
+    assert_eq!(db.agent(&original.id)?, current);
+    let saved = db.configure_agent_with_annotations(&original, &next, Some(&edits))?;
+    assert_eq!(saved.title, "Reviewed");
+    assert_eq!(saved.model, next.model);
+    assert_eq!(saved.labels["other"], "preserved");
+    assert_eq!(saved.labels["phase"], "done");
+    assert!(
+        db.configure_agent_with_annotations(&original, &original, Some(&json!({"name":"Stale"})))
+            .is_err()
+    );
+    drop(db);
+    assert_eq!(Store::open(&file)?.agent(&original.id)?, saved);
+    Ok(())
+}
+
+#[test]
 fn provider_options_are_durable_and_part_of_create_and_edit_identity() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     let file = dir.path().join("host.db");

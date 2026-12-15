@@ -27,9 +27,17 @@ def exercise(binary: Path, root: Path) -> None:
     workspace_dir = root / "Shared directory"
     home.mkdir(mode=0o700)
     workspace_dir.mkdir()
-    (home / "config.json").write_text(
-        json.dumps({"listen": "127.0.0.1:0"}), encoding="utf-8"
-    )
+    fixture = Path(__file__).resolve().parents[1] / "apps/workspace/scripts/test-support/options-provider.py"
+    (home / "config.json").write_text(json.dumps({
+        "listen": "127.0.0.1:0",
+        "providers": {
+            "codex": {
+                "command": sys.executable, "args": ["-B", str(fixture), str(root)],
+                "probe": True, "modes": [{"id": "review", "label": "Review", "args": []}],
+            },
+            **{name: {"disabled": True} for name in ("claude", "copilot", "opencode", "pi", "omp")},
+        },
+    }), encoding="utf-8")
     env = {
         key: value
         for key, value in os.environ.items()
@@ -48,7 +56,7 @@ def exercise(binary: Path, root: Path) -> None:
         assert result.returncode == 0, (args, result.stderr)
         return json.loads(result.stdout)
 
-    def rpc(method, params, workspace_context=None):
+    def rpc(method, params, workspace_context=None, caller=None):
         requests = [
             {
                 "id": 1,
@@ -69,7 +77,7 @@ def exercise(binary: Path, root: Path) -> None:
             [mcp, "--home", home, "--cli", binary]
             + (["--workspace-id", workspace_context] if workspace_context else []),
             input=batch,
-            env=env,
+            env={**env, "PILSNER_AGENT_ID": caller} if caller else env,
             capture_output=True,
             text=True,
             timeout=25,
@@ -81,8 +89,8 @@ def exercise(binary: Path, root: Path) -> None:
         assert replies[0]["result"]["protocolVersion"] == "2025-06-18", replies[0]
         return replies[1]
 
-    def tool(name, /, *, fail=False, workspace_context=None, **arguments):
-        reply = rpc("tools/call", {"name": name, "arguments": arguments}, workspace_context)
+    def tool(name, /, *, fail=False, workspace_context=None, caller=None, **arguments):
+        reply = rpc("tools/call", {"name": name, "arguments": arguments}, workspace_context, caller)
         if fail:
             assert "error" in reply or reply.get("result", {}).get("isError") is True, (
                 name,
@@ -197,18 +205,30 @@ def exercise(binary: Path, root: Path) -> None:
         tool("update_agent", agentId="First agent", name="Refused fallback", fail=True)
         tool("update_agent", agentId=first_agent, name="Refused reserved label",
              labels={" Paseo.parent-agent-id ": second_agent}, fail=True)
-        tool("update_agent", agentId=first_agent, name="Refused runtime settings",
-             settings={"model": "unsupported"}, fail=True)
+        for invalid in ({"thinkingOptionId": "unsupported"}, {"modeId": "unknown"},
+                        {"model": "options-fixture", "features": {"service_tier": "unknown"}},
+                        {"features": {"untrusted": True}}, {"command": "invalid"}):
+            tool("update_agent", agentId=first_agent, name="Refused runtime settings",
+                 labels={"unexpected": "partial"}, settings=invalid, fail=True)
+        tool("update_agent", agentId=first_agent[:16], name="Refused self-mode",
+             caller=first_agent, settings={"modeId": "review"}, fail=True)
         assert agent_status(first_agent, first)["title"] == "First agent"
+        assert not agent_status(first_agent, first)["labels"]
         assert tool("update_agent", agentId=first_agent, labels={"phase": "draft", "keep": "yes"}) == {
             "success": True
         }
-        assert tool("update_agent", agentId=first_agent, name="Agent renamed", labels={"phase": "done"}) == {
-            "success": True
-        }
+        settings = {"modeId": "review", "model": "options-fixture", "thinkingOptionId": "medium",
+                    "features": {"plan_mode": True, "service_tier": "priority"}}
+        assert tool("update_agent", agentId=first_agent[:16], name="Agent renamed",
+                    labels={"phase": "done"}, settings=settings) == {"success": True}
         updated = agent_status(first_agent, first)
         assert updated["title"] == "Agent renamed"
         assert updated["labels"] == {"phase": "done", "keep": "yes"}
+        assert updated["currentModeId"] == "review" and updated["model"] == "options-fixture"
+        assert updated["thinkingOptionId"] == "medium" and updated["options"] == settings["features"]
+        tool("update_agent", agentId=first_agent, caller=first_agent,
+             settings={"features": {"plan_mode": None}}, name="Refused plan exit", fail=True)
+        assert agent_status(first_agent, first) == updated
         tool("update_agent", agentId=first_agent, labels={"phase": 42}, fail=True)
         tool("get_agent_status", agentId=first, fail=True)
         tool("update_agent", agentId=first, name="Wrong target", fail=True)
@@ -218,8 +238,15 @@ def exercise(binary: Path, root: Path) -> None:
         assert cli("daemon", "restart")["serverId"] == host["serverId"]
         assert inspect(first)["metadata"]["summary"] == "Orchardmarker work"
         assert inspect(first)["title"] == "Delivery notes"
-        assert agent_status(first_agent, first)["title"] == "Agent renamed"
-        assert agent_status(first_agent, first)["labels"] == updated["labels"]
+        assert agent_status(first_agent, first) == updated
+        assert tool("update_agent", agentId=first_agent, settings={
+            "model": None, "thinkingOptionId": None,
+            "features": {"plan_mode": None, "service_tier": None},
+        }) == {"success": True}
+        cleared = agent_status(first_agent, first)
+        assert cleared["model"] is None and cleared["thinkingOptionId"] is None
+        assert cleared["options"] == {} and cleared["currentModeId"] == "review"
+        assert cleared["title"] == updated["title"] and cleared["labels"] == updated["labels"]
 
         reset = tool(
             "update_workspace",
@@ -237,6 +264,7 @@ def exercise(binary: Path, root: Path) -> None:
         assert inspect(second) == untouched
 
         cli("daemon", "restart")
+        assert agent_status(first_agent, first) == cleared
         assert inspect(first)["metadata"]["notes"] == {"replace": 2}
         assert inspect(first)["title"] is None
         assert "removeMe" not in inspect(first)["metadata"]

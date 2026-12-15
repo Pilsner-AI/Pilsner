@@ -66,6 +66,36 @@ pub fn normalized_title(value: &Value) -> Result<Option<String>> {
     Ok((!title.is_empty()).then(|| title.to_owned()))
 }
 
+/// Read the current labels under the writer transaction. A provider preflight
+/// may have taken long enough for another client to edit unrelated labels.
+pub(super) fn annotation_values(
+    tx: &Transaction<'_>,
+    id: &str,
+    request: &Value,
+    active_only: bool,
+) -> Result<(Option<String>, String)> {
+    let name = normalized_title(&request["name"])?;
+    let labels = agent_labels(&request["labels"])?;
+    ensure!(
+        name.is_some() || !labels.is_empty(),
+        "Nothing to update (provide name and/or labels)"
+    );
+    let raw: String = tx
+        .query_row(
+            "SELECT labels FROM agents WHERE id=?1 AND internal=0 AND
+             (NOT ?2 OR (archived=0 AND EXISTS(SELECT 1 FROM workspaces w WHERE w.id=agents.workspace_id AND w.archived=0)))",
+            params![id, active_only],
+            |row| row.get(0),
+        )
+        .optional()?
+        .context("Agent not found")?;
+    let mut merged: BTreeMap<String, String> = serde_json::from_str(&raw)?;
+    merged.extend(labels);
+    let merged = serde_json::to_string(&merged)?;
+    ensure!(merged.len() <= MAX_METADATA, "labels exceed 64 KiB");
+    Ok((name, merged))
+}
+
 impl Store {
     pub fn rename_project(&mut self, id: &str, name: &Value) -> Result<Project> {
         let name = normalized_title(name)?;
@@ -97,28 +127,10 @@ impl Store {
     }
 
     fn update_agent_fields(&mut self, id: &str, request: &Value, active_only: bool) -> Result<()> {
-        let name = normalized_title(&request["name"])?;
-        let labels = agent_labels(&request["labels"])?;
-        ensure!(
-            name.is_some() || !labels.is_empty(),
-            "Nothing to update (provide name and/or labels)"
-        );
         let tx = self
             .0
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let raw: String = tx
-            .query_row(
-                "SELECT labels FROM agents WHERE id=?1 AND internal=0 AND
-                 (NOT ?2 OR (archived=0 AND EXISTS(SELECT 1 FROM workspaces w WHERE w.id=agents.workspace_id AND w.archived=0)))",
-                params![id, active_only],
-                |row| row.get(0),
-            )
-            .optional()?
-            .context("Agent not found")?;
-        let mut merged: BTreeMap<String, String> = serde_json::from_str(&raw)?;
-        merged.extend(labels);
-        let merged = serde_json::to_string(&merged)?;
-        ensure!(merged.len() <= MAX_METADATA, "labels exceed 64 KiB");
+        let (name, merged) = annotation_values(&tx, id, request, active_only)?;
         tx.execute("UPDATE agents SET title=coalesce(?2,title),labels=?3,updated=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?1",
             params![id,name,merged])?;
         tx.commit()?;

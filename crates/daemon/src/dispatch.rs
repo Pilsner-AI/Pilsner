@@ -307,9 +307,11 @@ impl Host {
                     Ok(json!({"status":status,"snapshot":snapshot}))
                 } else {
                     ensure!(
-                        args.as_object().is_some_and(|object| object
-                            .keys()
-                            .all(|field| matches!(field.as_str(), "agentId" | "name" | "labels"))),
+                        args.as_object()
+                            .is_some_and(|object| object.keys().all(|field| matches!(
+                                field.as_str(),
+                                "agentId" | "name" | "labels" | "settings" | "callerAgentId"
+                            ))),
                         "unsupported agent update fields"
                     );
                     ensure!(
@@ -318,13 +320,18 @@ impl Host {
                             .all(|key| !key.trim().to_ascii_lowercase().starts_with("paseo."))),
                         "reserved agent labels cannot be changed"
                     );
-                    let agent = id.clone();
-                    self.db
-                        .call(move |db| db.update_agent_for_automation(&agent, &args))
-                        .await?;
-                    let _ = self
-                        .events
-                        .send(json!({"agentId":id,"kind":"agent_configured"}));
+                    if args.get("settings").is_some() {
+                        self.configure_automation_agent(&principal, &id, args)
+                            .await?;
+                    } else {
+                        let agent = id.clone();
+                        self.db
+                            .call(move |db| db.update_agent_for_automation(&agent, &args))
+                            .await?;
+                        let _ = self
+                            .events
+                            .send(json!({"agentId":id,"kind":"agent_configured"}));
+                    }
                     Ok(json!({"success":true}))
                 }
             }

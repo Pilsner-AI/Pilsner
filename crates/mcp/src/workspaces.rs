@@ -72,15 +72,22 @@ pub(super) fn definitions() -> Vec<Value> {
         ),
         definition(
             "update_agent",
-            "Change an agent's name or string labels. Runtime settings are not supported by this tool.",
+            "Update an agent's name, labels and runtime settings together. Change settings between turns; null clears a model or thinking override.",
             json!({
                 "agentId":text(MAX_ID),
                 "name":text(MAX_TITLE),
                 "labels":{"type":"object","maxProperties":MAX_ENTRIES,
-                          "additionalProperties":{"type":"string","maxLength":MAX_LABEL_VALUE}}
+                          "additionalProperties":{"type":"string","maxLength":MAX_LABEL_VALUE}},
+                "settings":{"type":"object","additionalProperties":false,"minProperties":1,
+                    "properties":{
+                        "modeId":text(512),
+                        "model":{"anyOf":[text(512),{"type":"null"}]},
+                        "thinkingOptionId":{"anyOf":[text(512),{"type":"null"}]},
+                        "features":{"type":"object","maxProperties":MAX_ENTRIES,"additionalProperties":true}
+                    }}
             }),
             &["agentId"],
-            &["name", "labels"],
+            &["name", "labels", "settings"],
             false,
         ),
     ]
@@ -122,12 +129,9 @@ pub(super) fn prepare(name: &str, mut args: Value) -> Result<(&'static str, Valu
         "rename_workspace" => ("workspace.update", &["workspaceId", "title"]),
         "update_workspace" => ("workspace.update", &["workspaceId", "title", "metadata"]),
         "get_agent_status" => ("agent.status", &["agentId"]),
-        "update_agent" => ("agent.update", &["agentId", "name", "labels"]),
+        "update_agent" => ("agent.update", &["agentId", "name", "labels", "settings"]),
         _ => return Err("unknown tool"),
     };
-    if name == "update_agent" && object.contains_key("settings") {
-        return Err("agent runtime settings are unsupported");
-    }
     if object
         .keys()
         .any(|field| !allowed.contains(&field.as_str()))
@@ -184,8 +188,10 @@ pub(super) fn prepare(name: &str, mut args: Value) -> Result<(&'static str, Valu
             }
         }
         "update_agent" => {
-            if !object.contains_key("name") && !object.contains_key("labels") {
-                return Err("specify an agent name or label update");
+            if let Some(settings) = object.get("settings") {
+                validate_settings(settings)?;
+            } else if !object.contains_key("name") && !object.contains_key("labels") {
+                return Err("specify an agent name, labels or settings");
             }
             normalize_text(object, "name", MAX_TITLE, false, false)?;
             if let Some(labels) = object.get("labels") {
@@ -207,6 +213,32 @@ pub(super) fn prepare(name: &str, mut args: Value) -> Result<(&'static str, Valu
         _ => {}
     }
     Ok((rpc, args))
+}
+
+fn validate_settings(settings: &Value) -> Result<(), &'static str> {
+    let fields = settings
+        .as_object()
+        .filter(|m| !m.is_empty())
+        .ok_or("expected agent settings")?;
+    for (key, value) in fields {
+        match key.as_str() {
+            "model" | "thinkingOptionId" if value.is_null() => {}
+            "model" | "modeId" | "thinkingOptionId"
+                if value.as_str().is_some_and(|s| {
+                    !s.is_empty()
+                        && s.len() <= 512
+                        && s.trim() == s
+                        && !s.chars().any(char::is_control)
+                }) => {}
+            "features"
+                if value.is_object()
+                    && valid_metadata(value, 0, &mut { MAX_METADATA_BYTES })
+                    && serde_json::to_vec(value)
+                        .is_ok_and(|bytes| bytes.len() <= MAX_METADATA_BYTES) => {}
+            _ => return Err("invalid or unknown agent setting"),
+        }
+    }
+    Ok(())
 }
 
 fn normalize_text(
@@ -341,7 +373,24 @@ mod tests {
             ("update_workspace", json!({"metadata":{"notes":"\0"}})),
             (
                 "update_agent",
-                json!({"agentId":"agt_1","name":"Accepted otherwise","settings":{"modeId":"unsafe"}}),
+                json!({"agentId":"agt_1","name":"Accepted otherwise","settings":{"modeId":null}}),
+            ),
+            (
+                "update_agent",
+                json!({"agentId":"agt_1","settings":{"provider":"pi"}}),
+            ),
+            (
+                "update_agent",
+                json!({"agentId":"agt_1","settings":{"features":[]}}),
+            ),
+            (
+                "update_agent",
+                json!({"agentId":"agt_1","settings":{"model":"  "}}),
+            ),
+            ("update_agent", json!({"agentId":"agt_1","settings":{}})),
+            (
+                "update_agent",
+                json!({"agentId":"agt_1","callerAgentId":"other","settings":{"model":null}}),
             ),
             (
                 "update_agent",
@@ -364,7 +413,7 @@ mod tests {
     }
 
     #[test]
-    fn definitions_do_not_offer_unsupported_settings_or_caller_selected_rpc() {
+    fn definitions_allow_nullable_settings_without_caller_selected_rpc() {
         let tools = definitions();
         assert_eq!(tools.len(), 6);
         let update = tools
@@ -373,10 +422,12 @@ mod tests {
             .unwrap();
         assert_eq!(update["inputSchema"]["required"], json!(["agentId"]));
         assert_eq!(update["inputSchema"]["additionalProperties"], false);
-        assert!(
-            update["inputSchema"]["properties"]
-                .get("settings")
-                .is_none()
+        let schema = &update["inputSchema"]["properties"]["settings"];
+        assert_eq!(schema["additionalProperties"], false);
+        let clear = json!({"agentId":"agt_1","settings":{"model":null,"thinkingOptionId":null,"features":{"plan_mode":null}}});
+        assert_eq!(
+            prepare("update_agent", clear.clone()),
+            Ok(("agent.update", clear))
         );
         assert!(update["inputSchema"]["properties"].get("rpc").is_none());
     }

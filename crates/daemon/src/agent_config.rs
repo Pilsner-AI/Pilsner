@@ -20,6 +20,41 @@ pub(super) fn choice(value: &Value) -> Result<Option<String>> {
 
 impl Host {
     pub(super) async fn configure_agent(&self, actor: &Principal, args: &Value) -> Result<Value> {
+        self.apply_configuration(actor, args, None).await
+    }
+
+    pub(super) async fn configure_automation_agent(
+        &self,
+        actor: &Principal,
+        id: &str,
+        args: Value,
+    ) -> Result<()> {
+        let settings = args["settings"]
+            .as_object()
+            .context("expected agent settings")?;
+        let mut config = json!({});
+        for (key, value) in settings {
+            let field = match key.as_str() {
+                "modeId" | "thinkingOptionId" => key.as_str(),
+                "model" => "modelId",
+                "features" => "featureValues",
+                _ => anyhow::bail!("unsupported agent setting"),
+            };
+            config[field] = value.clone();
+        }
+        let request = json!({"agentId":id,"config":config});
+        actor.check(self.policy.as_ref(), "agent.configure", &request)?;
+        self.apply_configuration(actor, &request, Some(args))
+            .await?;
+        Ok(())
+    }
+
+    async fn apply_configuration(
+        &self,
+        actor: &Principal,
+        args: &Value,
+        automation: Option<Value>,
+    ) -> Result<Value> {
         let id = dispatch::string(args, "agentId")?;
         let patch = match args["type"].as_str() {
             Some("set_agent_mode_request") => json!({"modeId":args["modeId"]}),
@@ -74,6 +109,25 @@ impl Host {
                 provider_options::apply(&mut next.provider_options, value)?;
             }
         }
+        if let Some(caller) = automation.as_ref().and_then(|a| a.get("callerAgentId")) {
+            let caller = caller
+                .as_str()
+                .filter(|v| !v.is_empty())
+                .context("invalid agent caller")?;
+            if caller == id {
+                // Custom modes can map to arbitrary provider arguments. Without
+                // a proven privilege ordering, only the owner may switch them.
+                ensure!(
+                    next.mode_id == original.mode_id,
+                    "agent cannot change its own mode"
+                );
+                ensure!(
+                    original.provider_options.get("plan_mode") != Some(&Value::Bool(true))
+                        || next.provider_options.get("plan_mode") == Some(&Value::Bool(true)),
+                    "agent cannot leave its own planning mode"
+                );
+            }
+        }
         if next.provider_options != original.provider_options || next.model != original.model {
             self.validate_options(
                 actor,
@@ -87,9 +141,16 @@ impl Host {
         let launch = self.launch_spec(&next).await?;
         let scope = agent_switch::scope(&next, &launch);
         actor.check(self.policy.as_ref(), "agent.configure.effective", &scope)?;
+        let annotations = automation.filter(|a| {
+            a.get("name").is_some()
+                || a.get("labels")
+                    .is_some_and(|v| !v.as_object().is_some_and(|m| m.is_empty()))
+        });
         let updated = self
             .db
-            .call(move |db| db.configure_agent(&original, &next))
+            .call(move |db| {
+                db.configure_agent_with_annotations(&original, &next, annotations.as_ref())
+            })
             .await?;
         if let Some(worker) = &worker {
             worker.retired.store(true, Ordering::Release);

@@ -115,13 +115,29 @@ impl Store {
     /// Compare the exact settings checked by policy. A concurrent edit,
     /// dispatch or unresolved rewind must not inherit the proposed launch.
     pub fn configure_agent(&mut self, before: &Agent, next: &Agent) -> Result<Agent> {
+        self.configure_agent_with_annotations(before, next, None)
+    }
+
+    pub fn configure_agent_with_annotations(
+        &mut self,
+        before: &Agent,
+        next: &Agent,
+        annotations: Option<&Value>,
+    ) -> Result<Agent> {
         let tx = self
             .0
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let (title, labels) = if let Some(request) = annotations {
+            let (title, labels) = annotations::annotation_values(&tx, &before.id, request, true)?;
+            (title, Some(labels))
+        } else {
+            (None, None)
+        };
         let updated = tx.query_row(
             "UPDATE agents SET model=?1, mode_id=?2, thinking_option_id=?3, provider_options=?10,
+             title=coalesce(?12,title),labels=coalesce(?13,labels),
              updated=strftime('%Y-%m-%dT%H:%M:%fZ','now')
-             WHERE id=?4 AND provider=?5 AND model IS ?6 AND mode_id IS ?7
+             WHERE id=?4 AND internal=0 AND provider=?5 AND model IS ?6 AND mode_id IS ?7
              AND thinking_option_id IS ?8 AND session_id IS ?9 AND archived=0
              AND provider_options=?11
              AND status IN ('idle','error')
@@ -131,7 +147,8 @@ impl Store {
              RETURNING *",
             params![next.model, next.mode_id, next.thinking_option_id, before.id, before.provider,
                 before.model, before.mode_id, before.thinking_option_id, before.session_id,
-                serde_json::to_string(&next.provider_options)?,serde_json::to_string(&before.provider_options)?],
+                serde_json::to_string(&next.provider_options)?,serde_json::to_string(&before.provider_options)?,
+                title, labels],
             records::agent,
         ).optional()?.context("agent is busy, archived, queued, under review or has changed settings")?;
         tx.commit()?;
