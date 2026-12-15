@@ -7,8 +7,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
-| M0.09 Dependency remediation | Active | Coordinator | Reconcile updated PRs, GitHub checks and alert counts after the combined dependency push. At 0abb35f: 344 open alerts, 4 critical, down from 369 and 5 at intake. |
-| Operations: Microsoft 365 | Awaiting owner | Coordinator / owner | Domain, six mailbox addresses, routing and DNS verified. DKIM is enabled and valid. Await fresh Microsoft sign-in for the Email services field and confirmation of two external delivery tests. See [business mail](business-mail.md). |
+| M0.09 Dependency remediation | Active | Coordinator | At 1d91456: 183 open alerts, 2 critical in package fixtures, down from 369 and 5 at intake. Verify the patched benchmark track, Expo XML, Wrangler and remaining nested copies. |
 | Operations: Hermes | Deferred | Owner | Provision bot access on a separate machine when requested. No agent or Send As grant is currently required. |
 | M8.09 Website | Ready for preview | Coordinator | Public export and embedded site checked. Use the private repo and a separate deployable static artifact. Production launch remains a release task. |
 | M2.17 Permission options | Pending | Coordinator | Verify provider-specific input changes, denial messages and same-turn interrupt before offering those options. |
@@ -17,6 +16,9 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
+
+- Operations: Graph reports Email on the verified nondefault domain. Exchange trace confirmed one delivery each for the support alias and an unused address, with the scoped rule redirecting the latter. See [business mail](business-mail.md).
+- M0.09 PR #7 merged. Closed superseded Dependabot PRs #10, #12, #13, #14, #15, #17, #18 and #24 after matching their targets in main. Twenty PRs remained at review time.
 
 - M2.11 `ffbdbc5`: 349 workspace tests passed, five PostgreSQL fixtures separate. Six managed-host tests, strict Clippy in both workspaces and the v0.21.3 installation protocol passed. See evidence/provider-installation-checks-01.log, evidence/provider-installation-wire-01.log and evidence/managed-installation-02.log.
 - M0.08 `0abb35f`: all ten jobs in Actions run 49596791437 passed. Independent Community job 152729457864 passed 35 offline journeys and validated 6,525 files.

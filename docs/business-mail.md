@@ -10,6 +10,14 @@ and webmaster are SMTP aliases. An explicit FullAccess grant lets the
 designated user open the mailbox. Sending as the mailbox is separate.
 Hermes access is deferred to the owner's other machine.
 
+On 2026-12-15 Microsoft Graph confirmed the domain was verified, Email was
+enabled and the tenant default was unchanged. Exchange confirmed DKIM was
+enabled and valid. The external test to the support alias and the separate
+test to a previously unused address each matched one Delivered record on
+the shared mailbox. The second trace included the scoped transport rule.
+An original recipient's redirect or drop is not a delivery result; match
+the destination record using the same message identifier.
+
 ## Routing
 
 The Exchange rule "Pilsner - route unrecognized recipients to shared inbox"

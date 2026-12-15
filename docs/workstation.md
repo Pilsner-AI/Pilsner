@@ -50,6 +50,12 @@ is not required. The App launcher reads the local registration on the SSD,
 requests an installation token scoped to this repository and keeps Git
 credentials out of the checkout, command arguments and ordinary build jobs.
 
+For shell-only tooling construct the complete command from literal arguments
+with an argument quoting library such as Python's `shlex.join`. Treat a whole
+script as one argument to a shell **inside** the launcher. Outer-shell
+substitution runs before the mount guard, even when the command it generates
+would have used the launcher. Use argv-based directory and process queries.
+
     bash /srv/meshify/.meshify-work/private/pilsner/github-app/run status
     bash /srv/meshify/.meshify-work/private/pilsner/github-app/run git fetch origin main
     bash /srv/meshify/.meshify-work/private/pilsner/github-app/run git push origin main

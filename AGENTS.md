@@ -12,6 +12,10 @@ Set PILSNER_OFFLINE=1 before the launcher for loopback-only qualification.
 Use a distinct slot for each worker. Run the launcher from inside its worktree;
 use CARGO_TARGET_DIR from that invocation to locate binaries. Never use the
 system Docker socket.
+Pass an argument array to the launcher. If a tool requires a shell string,
+single-quote every argument, including the full body of any inline script.
+Never let the outer shell expand substitutions, redirects or pipelines;
+run the entire script inside the storage sandbox.
 See docs/workstation.md. Use login:false and /bin/bash for tool shells.
 
 Read docs/tasks.md, docs/progress.md, docs/backlog.md and docs/decisions.md.

@@ -5,6 +5,21 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Microsoft Graph confirmed Email on the verified nondefault domain.
+Exchange trace showed exactly one delivery per externally sent test,
+including the scoped redirect for an unregistered address. See business-mail.md.
+On Meshify all 20 guarded storage checks passed. An accidental unguarded npm
+usage error during worker diagnostics wrote a 4,191-byte log to the real
+profile. It was matched to this invocation, transferred to the SSD cache,
+compared byte for byte, and removed from the boot volume. Commands now use
+literal arguments so shell substitution cannot run outside the launcher.
+
+At 1d91456 GitHub reported 183 open alerts, including two critical issues
+in the benchmark dependency graphs. The new benchmark track retains the
+original sources and historical comparison. Both fresh script-free
+installs resolved the SDK's cross-spawn to 7.1.2. See performance.md for
+the separate smoke results and the earlier interrupted run.
+
 All jobs in Actions run 49596791437 passed for 0abb35f. This is the
 baseline before the subsequent dependency batch.
 
