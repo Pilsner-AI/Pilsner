@@ -33,7 +33,12 @@ async fn wait_for_close(closing: &mut watch::Receiver<bool>) {
 impl Host {
     pub(super) async fn launch_spec(&self, a: &Agent) -> Result<LaunchRequest> {
         let wid = a.workspace_id.clone();
-        let ws = self.db.call(move |db| db.workspace(&wid)).await?;
+        let id = a.id.clone();
+        let provider = a.provider.clone();
+        let (ws, instructions) = self
+            .db
+            .call(move |db| Ok((db.workspace(&wid)?, db.agent_instructions(&id, &provider)?)))
+            .await?;
         ensure!(!ws.archived && !a.archived, "archived session");
         let config = self.config.read().await;
         let timeout = config
@@ -52,6 +57,13 @@ impl Host {
                 timeout,
             },
         )?;
+        if instructions.is_some() {
+            ensure!(
+                request.provider == pilsner_providers::Provider::Codex,
+                "system prompts are supported only by Codex"
+            );
+            request.system_prompt = instructions;
+        }
         request.select_thinking(a.thinking_option_id.clone())?;
         // CLI commands launched by a provider must address this exact host and
         // conversation, even if the daemon was started from another agent.

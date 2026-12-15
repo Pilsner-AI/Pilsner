@@ -118,6 +118,7 @@ impl Host {
         };
         let mut mode = None;
         let mut thinking = None;
+        let mut instructions = None;
         let mut options = Default::default();
         if let Some(settings) = args.get("settings") {
             let settings = settings
@@ -130,7 +131,7 @@ impl Host {
                         thinking = choice(Some(value), "thinkingOptionId", 512)?;
                     }
                     "features" => provider_options::apply(&mut options, value)?,
-                    "systemPrompt" => anyhow::bail!("create_agent system prompts are unavailable"),
+                    "systemPrompt" => instructions = Some(dispatch::system_prompt(value)?),
                     _ => anyhow::bail!("unknown create_agent setting"),
                 }
             }
@@ -196,6 +197,12 @@ impl Host {
         }
         let config = self.config.read().await;
         let catalog = config.catalog.clone();
+        if instructions.is_some() {
+            ensure!(
+                catalog.enabled_adapter(&provider) == Some(pilsner_catalog::Adapter::Codex),
+                "system prompts are supported only by Codex"
+            );
+        }
         let configured_mode = |provider: &str| {
             config
                 .providers
@@ -256,12 +263,15 @@ impl Host {
 
         let background =
             background.unwrap_or_else(|| parent.as_ref().is_some_and(|a| a.background));
-        let request = json!({
+        let mut request = json!({
             "provider":provider,"model":launch.model,"modeId":mode,
             "thinkingOptionId":thinking,"providerOptions":options,"title":title,
             "workspaceId":workspace,"cwd":path,"background":background,
             "parentId":parent.as_ref().map(|a| &a.id),"labels":labels,"prompt":prompt
         });
+        if let Some(text) = instructions {
+            request["systemPrompt"] = json!(text);
+        }
         actor.check(self.policy.as_ref(), "agent.create", &request)?;
         if workspace.is_none() {
             actor.check(self.policy.as_ref(), "workspace.create", &request)?;
@@ -370,6 +380,21 @@ mod tests {
             "title":"Policy fixture","initialPrompt":"Never run",
             "provider":"synthetic/friendly","background":true
         }});
+        // Stdin RPC deliberately suppresses host diagnostics. Check the
+        // actual adapter rejection here at the authenticated wire boundary.
+        let mut unsupported = request.clone();
+        unsupported["args"]["provider"] = json!("pi/fixture");
+        unsupported["args"]["settings"] = json!({"systemPrompt":"private fixture"});
+        let rejection = owner
+            .request("mcp.agent.create", unsupported)
+            .await
+            .unwrap_err();
+        assert!(
+            rejection
+                .to_string()
+                .contains("system prompts are supported only by Codex")
+        );
+        assert!(!rejection.to_string().contains("private fixture"));
         let rejected = owner
             .request("mcp.agent.create", request.clone())
             .await

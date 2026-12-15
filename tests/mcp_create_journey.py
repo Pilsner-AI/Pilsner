@@ -235,7 +235,7 @@ def exercise(binary: Path, root: Path) -> None:
         tool("create_agent", unsupported, workspace=first, denied=True)
         rejected = cli("rpc", "mcp.agent.create", "-", denied=True,
                        stdin=json.dumps({"workspace": first, "args": unsupported}))
-        assert "systemprompt" in rejected.lower().replace(" ", "") and "support" in rejected.lower()
+        assert "private RPC request failed" in rejected, "Private stdin exposed a daemon diagnostic"
         assert cli("agent", "list") == [] and not turns()
         assert len(cli("workspace", "list")) == 2
 

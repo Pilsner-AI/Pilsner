@@ -24,6 +24,16 @@ fn name(path: &str) -> String {
         .unwrap_or(path)
         .to_owned()
 }
+
+pub(super) fn system_prompt(value: &Value) -> Result<&str> {
+    value
+        .as_str()
+        .filter(|s| s.len() <= 32 * 1024 && !s.contains('\0'))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .context("invalid system prompt")
+}
+
 fn register_project(
     db: &mut Store,
     events: &broadcast::Sender<Value>,
@@ -499,6 +509,18 @@ impl Host {
             }
             "agent.create" => {
                 let provider = string(&args, "provider")?;
+                let instructions = args
+                    .get("systemPrompt")
+                    .map(system_prompt)
+                    .transpose()?
+                    .map(str::to_owned);
+                if instructions.is_some() {
+                    ensure!(
+                        self.config.read().await.catalog.enabled_adapter(&provider)
+                            == Some(pilsner_catalog::Adapter::Codex),
+                        "system prompts are supported only by Codex"
+                    );
+                }
                 let parts = prompts::prepare(self, &principal, &args).await?;
                 if !parts.images.is_empty() {
                     prompts::check_adapter(&self.config.read().await.catalog, &provider)?;
@@ -579,7 +601,7 @@ impl Host {
                         } else {
                             None
                         };
-                        let (agent, created) = db.create_agent_with_parts(
+                        let (agent, created) = db.create_agent_with_instructions(
                             &key,
                             Agent {
                                 id: String::new(),
@@ -605,6 +627,7 @@ impl Host {
                             prompt.as_deref(),
                             client_id.as_deref(),
                             &parts,
+                            instructions.as_deref(),
                         )?;
                         if start && created {
                             let msg = db

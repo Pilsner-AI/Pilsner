@@ -156,11 +156,14 @@ pub(super) async fn create(
         !req["internal"].as_bool().unwrap_or_default(),
         "private helpers cannot be created remotely"
     );
-    let args = json!({"provider":c["provider"],"model":c["model"],"modeId":c["modeId"],"thinkingOptionId":c["thinkingOptionId"],"title":c["title"],"cwd":c["cwd"],
+    let mut args = json!({"provider":c["provider"],"model":c["model"],"modeId":c["modeId"],"thinkingOptionId":c["thinkingOptionId"],"title":c["title"],"cwd":c["cwd"],
         "featureValues":c["featureValues"],"providerOptions":c["providerOptions"],
         "metadata":req["metadata"],"labels":req["labels"],
         "attachments":req["attachments"],"images":req["images"],
         "workspaceId":workspace,"prompt":req["initialPrompt"],"clientMessageId":req["clientMessageId"],"background":req["background"]});
+    if let Some(text) = c.get("systemPrompt").filter(|text| !text.is_null()) {
+        args["systemPrompt"] = text.clone();
+    }
     let result = h
         .dispatch(principal, "agent.create", args, key.to_owned())
         .await?;
