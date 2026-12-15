@@ -37,6 +37,8 @@ pub struct Config {
     pub trusted_workspaces: Vec<String>,
     #[serde(skip_serializing)]
     pub forge: pilsner_forge::ForgeConfig,
+    #[serde(skip_serializing)]
+    pub(crate) voice: Option<super::voice::Command>,
     pub providers: BTreeMap<String, ProviderConfig>,
     #[serde(default, skip_serializing)]
     pub(crate) agent_profiles: Vec<super::profiles::AgentProfile>,
@@ -50,6 +52,7 @@ impl Default for Config {
             relay_url: None,
             trusted_workspaces: Vec::new(),
             forge: Default::default(),
+            voice: None,
             providers: BTreeMap::new(),
             agent_profiles: Vec::new(),
             password_file: None,
@@ -66,6 +69,9 @@ impl Config {
             serde_json::from_slice(&fs::read(&file)?).context("invalid Pilsner config.json")?;
         let _: std::net::SocketAddr = config.listen.parse()?;
         super::profiles::validate(&config.agent_profiles)?;
+        if let Some(command) = &config.voice {
+            command.validate()?;
+        }
         if config.allow_remote {
             ensure!(
                 config.password_file.is_some(),

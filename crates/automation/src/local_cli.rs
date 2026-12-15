@@ -5,7 +5,11 @@ use std::{
     process::Stdio,
     time::Duration,
 };
-use tokio::{io::AsyncReadExt, process::Command};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    process::Command,
+    time::{Instant, timeout_at},
+};
 
 const MAX_REPLY: u64 = 512 * 1024;
 
@@ -28,38 +32,78 @@ impl LocalCli {
     }
 
     pub async fn request(&self, method: &str, args: &Value, key: &str) -> Result<Value> {
-        let mut child = Command::new(&self.binary)
+        self.call(method, args, key, false).await
+    }
+
+    /// Pass JSON parameters on stdin so they do not appear in process arguments.
+    pub async fn request_private(&self, method: &str, args: &Value, key: &str) -> Result<Value> {
+        self.call(method, args, key, true).await
+    }
+
+    async fn call(&self, method: &str, args: &Value, key: &str, private: bool) -> Result<Value> {
+        let mut command = Command::new(&self.binary);
+        command
             .arg("--home")
             .arg(&self.home)
-            .args(["--json", "--key", key, "rpc", method, &args.to_string()])
+            .args(["--json", "--key", key, "rpc", method])
             .env_remove("PILSNER_HOST")
             .env_remove("PILSNER_PASSWORD")
-            .stdin(Stdio::null())
             .stderr(Stdio::null())
             .stdout(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .context("start local Pilsner command")?;
-        let mut stdout = child
-            .stdout
-            .take()
-            .context("missing command stdout")?
-            .take(MAX_REPLY + 1);
+            .kill_on_drop(true);
+        let input = if private {
+            command.arg("-").stdin(Stdio::piped());
+            Some(
+                serde_json::to_vec(args)
+                    .map_err(|_| anyhow::anyhow!("could not encode local Pilsner request"))?,
+            )
+        } else {
+            command.arg(args.to_string()).stdin(Stdio::null());
+            None
+        };
+        let deadline = Instant::now() + self.timeout;
+        let mut child = command.spawn().context("start local Pilsner command")?;
         let pending = async {
-            let mut output = Vec::new();
-            stdout.read_to_end(&mut output).await?;
-            ensure!(
-                output.len() as u64 <= MAX_REPLY,
-                "local Pilsner response too large"
-            );
+            let stdin = child.stdin.take();
+            let mut stdout = child
+                .stdout
+                .take()
+                .context("missing command stdout")?
+                .take(MAX_REPLY + 1);
+            let write = async move {
+                if let Some(input) = input {
+                    let mut stdin = stdin.context("missing command stdin")?;
+                    stdin
+                        .write_all(&input)
+                        .await
+                        .context("could not write local Pilsner request")?;
+                }
+                Ok::<(), anyhow::Error>(())
+            };
+            let read = async move {
+                let mut output = Vec::new();
+                stdout.read_to_end(&mut output).await?;
+                ensure!(
+                    output.len() as u64 <= MAX_REPLY,
+                    "local Pilsner response too large"
+                );
+                Ok(output)
+            };
+            let (_, output) = tokio::try_join!(write, read)?;
             let status = child.wait().await?;
             ensure!(status.success(), "local Pilsner command failed ({status})");
             serde_json::from_slice(&output)
                 .map_err(|_| anyhow::anyhow!("invalid local Pilsner JSON response"))
         };
-        tokio::time::timeout(self.timeout, pending)
+        let result = timeout_at(deadline, pending)
             .await
-            .context("local Pilsner command timed out")?
+            .context("local Pilsner command timed out")
+            .and_then(|result| result);
+        if result.is_err() {
+            let _ = child.start_kill();
+            let _ = child.wait().await;
+        }
+        result
     }
 }
 

@@ -279,3 +279,36 @@ See the terminal-bridge, workspace-bridge, indexer and host-links crate READMEs
 for binary, directory and relay contracts. The Hub HTTP API is documented in
 crates/hub/README.md. The compatibility ledger records individual frame tests;
 passing one codec case does not qualify every client or the entire workflow.
+
+## Voice output
+
+Speech is opt-in. Configure the executable in the owner's home config.json,
+never in a project's configuration. One example for a locally installed
+eSpeak NG is:
+
+    { "voice": { "executable": "/usr/bin/espeak-ng", "args": ["--stdout", "--stdin"] } }
+
+The host starts the executable directly and writes the trimmed text on stdin.
+It expects one mono, signed 16-bit PCM WAV on stdout within 15 seconds,
+at most 12 MiB. Command arguments are fixed by the owner. The command
+receives the text, so choose a trusted synthesizer. Omitting the stanza
+disables synthesis. The host announces `features.pilsnerVoiceOutput`;
+this flag does not advertise microphone input or transcription.
+
+Send `set_voice_mode` with `enabled: true`, an active `agentId` and a
+`requestId`. Check `accepted` and `error` on `set_voice_mode_response`.
+The connection can select one agent at a time. A second physical socket,
+even one using the same logical client ID, cannot take over that agent.
+Send `enabled: false` to release the binding.
+
+An opted-in `pilsner-mcp --voice-tools` companion with a matching workspace
+and agent exposes `speak`. It accepts one `text` field from 1 to 4,000 UTF-16
+units after trimming. The companion uses `pilsner rpc voice.speak -` with
+JSON on stdin, sends progress every ten seconds when a token is supplied,
+and waits for the result. There is one outstanding utterance per listener
+and a five-minute overall host deadline. The host delivers an `audio_output`
+with a fresh `id`, base64 WAV bytes, `format: "wav"` and `isVoiceMode: true`
+only to the selected connection. Reply with `audio_played` and the same ID
+when playback is complete. A reply proves client acknowledgment, not that
+a human heard the audio. Abort with `abort_request` to retain the binding.
+A disconnect, disable or agent change cancels the pending utterance.

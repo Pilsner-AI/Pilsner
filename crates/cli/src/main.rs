@@ -1,6 +1,7 @@
 //! Pilsner host supervisor and command line client.
 mod links;
 mod prompt_input;
+mod rpc_input;
 mod wait;
 use prompt_input::PromptInput;
 mod ssh;
@@ -110,6 +111,7 @@ enum Command {
     /// Execute a host operation with JSON parameters.
     Rpc {
         action: String,
+        /// JSON parameters, or - to read up to 8 MiB of JSON from stdin.
         #[arg(default_value = "{}")]
         params: String,
     },
@@ -698,6 +700,13 @@ async fn execute(cli: Cli) -> Result<()> {
         Command::Logs { id, after } => Command::Agent(Agent::Logs { id, after }),
         cmd => cmd,
     };
+    let stdin_rpc = match &command {
+        Command::Rpc { params, .. } if params == "-" => {
+            Some(rpc_input::read(std::io::stdin().lock())?)
+        }
+        _ => None,
+    };
+    let private_rpc = stdin_rpc.is_some();
     let mut client = connect(&home, cli.host.as_deref()).await?;
     let mut follow = false;
     let (action, args) = match command {
@@ -921,11 +930,22 @@ async fn execute(cli: Cli) -> Result<()> {
             action.as_str(),
             json!({"workspaceId":workspace,"params":serde_json::from_str::<Value>(&params)?}),
         ),
-        Command::Rpc { ref action, params } => (action.as_str(), serde_json::from_str(&params)?),
+        Command::Rpc { ref action, params } => (
+            action.as_str(),
+            match stdin_rpc {
+                Some(args) => args,
+                None => serde_json::from_str(&params)?,
+            },
+        ),
         _ => unreachable!(),
     };
     let key = cli.key.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-    let result = client.request_keyed(action, args, &key).await?;
+    let result = client.request_keyed(action, args, &key).await;
+    let result = if private_rpc {
+        result.map_err(|_| anyhow::anyhow!("private RPC request failed"))?
+    } else {
+        result?
+    };
     if follow {
         let id = result["id"].as_str().context("missing agent id")?;
         if !cli.json {

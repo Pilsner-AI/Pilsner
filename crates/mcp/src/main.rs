@@ -11,6 +11,7 @@ mod schedules;
 mod scripts;
 mod terminals;
 mod tools;
+mod voice;
 mod workspace_actions;
 mod workspaces;
 
@@ -41,6 +42,9 @@ struct Options {
     workspace_id: Option<String>,
     #[arg(long, env = "PILSNER_AGENT_ID")]
     agent_id: Option<String>,
+    /// Enable speak in a workspace- and agent-scoped tool session.
+    #[arg(long, env = "PILSNER_VOICE_TOOLS")]
+    voice_tools: bool,
 }
 
 struct Server {
@@ -49,6 +53,7 @@ struct Server {
     workspace_id: Option<String>,
     agent_id: Option<String>,
     cli: LocalCli,
+    speech: Option<LocalCli>,
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -56,6 +61,11 @@ async fn main() -> Result<()> {
     let options = Options::parse();
     let home = options.home.map_or_else(default_home, Ok)?;
     let mut server = Server {
+        speech: (options.voice_tools
+            && options.workspace_id.is_some()
+            && options.agent_id.is_some())
+        .then(|| LocalCli::new(options.cli.clone(), &home, Duration::from_secs(330)))
+        .transpose()?,
         initialized: false,
         structured: false,
         workspace_id: options.workspace_id,
@@ -75,7 +85,7 @@ async fn main() -> Result<()> {
             Some(error(Value::Null, -32600, "request exceeds 128 KiB"))
         } else {
             match serde_json::from_slice::<Value>(&line) {
-                Ok(request) => server.handle(request).await,
+                Ok(request) => server.handle(request, &mut output).await,
                 Err(_) => Some(error(Value::Null, -32700, "invalid JSON")),
             }
         };
@@ -122,7 +132,7 @@ fn read_frame(input: &mut impl BufRead, line: &mut Vec<u8>) -> io::Result<Frame>
 }
 
 impl Server {
-    async fn handle(&mut self, request: Value) -> Option<Value> {
+    async fn handle(&mut self, request: Value, output: &mut impl Write) -> Option<Value> {
         let method = request["method"].as_str();
         let Some(method) = method.filter(|_| request["jsonrpc"] == "2.0") else {
             return Some(error(Value::Null, -32600, "invalid JSON-RPC request"));
@@ -167,7 +177,12 @@ impl Server {
                 ));
             }
             "tools/list" => {
-                tools::definitions(self.agent_id.is_some() && self.workspace_id.is_some())
+                let mut listing =
+                    tools::definitions(self.agent_id.is_some() && self.workspace_id.is_some());
+                if self.speech.is_some() {
+                    listing["tools"].as_array_mut()?.push(voice::definition());
+                }
+                listing
             }
             "tools/call" => {
                 let Some(name) = params["name"].as_str() else {
@@ -177,6 +192,17 @@ impl Server {
                     .get("arguments")
                     .cloned()
                     .unwrap_or_else(|| json!({}));
+                if name == "speak" {
+                    return Some(
+                        match self
+                            .speak(&args, &params["_meta"]["progressToken"], output)
+                            .await
+                        {
+                            Ok(result) => json!({"jsonrpc":"2.0","id":id,"result":result}),
+                            Err(message) => error(id.clone(), -32602, message),
+                        },
+                    );
+                }
                 let call = match call::Call::prepare(
                     name,
                     args,
