@@ -35,6 +35,7 @@ a persistent service or change the system daemon. Stop it after the job.
 
     scripts/meshify-engine start
     scripts/meshify-run core python3 -B scripts/ci/check_storage.py
+    PILSNER_OFFLINE=1 scripts/meshify-run core python3 -B scripts/ci/hub_postgres.py
     scripts/meshify-run core bash scripts/ci/export.sh
     scripts/meshify-engine stop
 
@@ -46,3 +47,8 @@ engine with trusted workloads. Do not run customer or provider code there.
 The local CI check rejects a missing engine, a different socket, temporary
 storage on the boot drive, or an unexpected Docker data root. Other machines
 use their own runner configuration.
+
+The PostgreSQL fixture expects postgres:16.16-alpine in the private engine.
+It disables container networking, uses a private Unix socket, and creates a
+fresh database for each isolated test. Check for four PASS lines and a zero
+exit status, including cleanup, before recording qualification.

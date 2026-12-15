@@ -24,6 +24,9 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 | dd8e3a2 | Two physical connections, queue deltas, stop/hold, restart, cursor loss, promotion, rejected and uncertain steer | apps/workspace/scripts/test-support/queue-contract.mjs, crates/storage/tests/host.rs and crates/runtime/tests/lifecycle.rs |
 | 713f0d3 | Rust live page and retirement planning, real WASM and fallback tests | docs/client-engine.md |
 | 50a3816 | Nested calendar rules, DST and exactly one stored catch-up receipt after concurrent admission/restart on SQLite and isolated PostgreSQL 16.16 | crates/hub/tests/scheduling.rs |
+| 77013e3 | Graphical Git creation, retry, file access, commit, checkout and setup state with a disposable repository | apps/workspace/scripts/contract-host.mjs |
+| c6e499f | Rust chat Find index; 168 app tests passed with one skip, including fallback, plus seven engine tests | docs/client-engine.md |
+| 144a889 | 106 Community tests passed and four external PostgreSQL tests passed separately. Five managed-host tests passed. Unmatched-event review and replay were exercised in Chromium with synthetic events. | scripts/ci/hub_postgres.py and crates/hub/tests/events-browser.mjs |
 
 The Rust tests and WebSocket contract run against synthetic providers, temporary
 worktrees and loopback services. The SSH fixture does not contact a real SSH server.
