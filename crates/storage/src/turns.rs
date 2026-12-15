@@ -37,6 +37,13 @@ pub(super) fn append(tx: &Transaction<'_>, agent: &str, kind: &str, data: &Value
 }
 
 impl Store {
+    pub fn is_scheduled_turn(&self, workspace: &str, agent: &str, message: &str) -> Result<bool> {
+        Ok(self.0.prepare_cached(
+            "SELECT 1 FROM scheduled_workspaces
+             WHERE workspace_id=?1 AND agent_id=?2 AND message_id=?3 AND settled=0 AND archive_on_finish=1"
+        )?.exists(params![workspace,agent,message])?)
+    }
+
     pub fn has_message_receipt(&self, key: &str) -> Result<bool> {
         Ok(self
             .0
@@ -251,7 +258,15 @@ impl Store {
                 )?;
             }
             if let Some(text) = initial {
-                parts.insert(&tx, &pilsner_domain::id("msg"), &id, text, client_id)?;
+                let message = pilsner_domain::id("msg");
+                parts.insert(&tx, &message, &id, text, client_id)?;
+                if key.starts_with("automation-") {
+                    tx.execute(
+                        "UPDATE scheduled_workspaces SET agent_id=?1,message_id=?2
+                         WHERE workspace_id=?3 AND run_key=?4 AND agent_id IS NULL AND settled=0",
+                        params![id, message, agent.workspace_id, key],
+                    )?;
+                }
                 tx.execute("UPDATE agents SET status='initializing' WHERE id=?1", [&id])?;
             }
             tx.execute(

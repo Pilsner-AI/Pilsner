@@ -27,6 +27,7 @@ The host and migration crates share the following numbered schema transitions:
 | 14 | Agent metadata, host label catalog and 256-event workspace label journal. Minimum reader 14. |
 | 15 | Optional project name override and archive revision invalidation. Minimum reader 15. |
 | 16 | Provider-bound private agent instructions saved atomically with creation. Minimum reader 16. |
+| 17 | Scheduled run workspaces, source ownership, initial message identity and archive settlement. Minimum reader 17. |
 
 Project registration keeps the original name and lexical root. A rename
 sets only `custom_name`; a reset clears that column. Fresh Paseo imports

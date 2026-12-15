@@ -22,6 +22,7 @@ pub use history::{HistoryPage, HistoryRow};
 pub use prompt_parts::{ClaimedPrompt, PromptParts};
 mod records;
 mod rewind;
+mod scheduled_runs;
 pub use rewind::{Rewind, RewindOutcome};
 mod search;
 pub use search::{IndexCursor, IndexReplay, IndexText};
@@ -40,7 +41,7 @@ use std::{path::Path, time::Duration};
 pub use turns::{DispatchHead, SteerResult, TimelineHead, Window};
 
 pub struct Store(Connection);
-const SCHEMA_VERSION: i64 = 16;
+const SCHEMA_VERSION: i64 = 17;
 
 /// A caller supplies the same key and body when retrying a lost response.
 fn receipt(
@@ -186,6 +187,9 @@ impl Store {
             }
             if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 15 {
                 tx.execute_batch(include_str!("016-agent-instructions.sql"))?;
+            }
+            if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 16 {
+                tx.execute_batch(include_str!("017-scheduled-workspaces.sql"))?;
             }
             ensure!(
                 tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?
