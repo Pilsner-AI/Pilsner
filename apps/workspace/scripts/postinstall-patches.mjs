@@ -158,6 +158,11 @@ const patchedPackages = [
     patchPrefix: "mermaid+",
   },
   {
+    nodeModulesPath: "packages/app/node_modules/mermaid",
+    cwd: "packages/app",
+    patchPrefix: "mermaid+",
+  },
+  {
     nodeModulesPath: "packages/server/node_modules/@opencode-ai/sdk",
     patchPrefix: "@opencode-ai+sdk+",
     cwd: "packages/server",
