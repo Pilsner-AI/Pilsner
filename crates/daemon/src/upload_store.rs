@@ -20,6 +20,17 @@ pub(crate) fn resolve(home: &Path, owner: &str, descriptor: &Value) -> Result<Ve
     platform::resolve(home, owner, descriptor)
 }
 
+pub(crate) struct Preview {
+    pub bytes: Vec<u8>,
+    pub mime: String,
+    pub modified: String,
+    pub revision: String,
+}
+
+pub(crate) fn preview(home: &Path, owner: &str, path: &str, max_bytes: u64) -> Result<Preview> {
+    platform::preview(home, owner, path, max_bytes)
+}
+
 #[cfg(not(unix))]
 mod platform {
     use super::*;
@@ -31,12 +42,17 @@ mod platform {
     pub(super) fn resolve(_: &Path, _: &str, _: &Value) -> Result<Vec<u8>> {
         anyhow::bail!("private image uploads are unavailable on this platform")
     }
+
+    pub(super) fn preview(_: &Path, _: &str, _: &str, _: u64) -> Result<Preview> {
+        anyhow::bail!("private image uploads are unavailable on this platform")
+    }
 }
 
 #[cfg(unix)]
 mod unix {
     use super::*;
     use anyhow::{Context, ensure};
+    use chrono::{DateTime, SecondsFormat, Utc};
     use rustix::{
         fd::OwnedFd,
         fs::{self, AtFlags, Dir, Mode, OFlags},
@@ -50,6 +66,7 @@ mod unix {
         io::{Read, Write},
         os::unix::fs::MetadataExt,
         path::Component,
+        time::SystemTime,
     };
     use uuid::Uuid;
 
@@ -154,13 +171,7 @@ mod unix {
         );
         let id = descriptor["id"].as_str().context("invalid upload ID")?;
         ensure!(valid_id(id), "invalid upload ID");
-        let home_fd = open_home(home)?;
-        let uploads = private_dir(&home_fd, "uploads")?;
-        let dir = private_dir(&uploads, id)?;
-        let metadata = read_private_file(&dir, META, MAX_METADATA)?;
-        let receipt: Receipt = serde_json::from_slice(&metadata)
-            .map_err(|_| anyhow::anyhow!("invalid upload metadata"))?;
-        ensure!(receipt.owner == owner, "uploaded image is unavailable");
+        let (dir, receipt) = read_receipt(home, owner, id)?;
         let expected = receipt
             .descriptor
             .as_object()
@@ -173,30 +184,80 @@ mod unix {
                     .all(|(key, value)| supplied.get(key) == Some(value)),
             "uploaded image metadata does not match"
         );
+        Ok(read_payload(home, id, &dir, receipt, MAX_FILE)?.bytes)
+    }
+
+    pub(super) fn preview(home: &Path, owner: &str, path: &str, max_bytes: u64) -> Result<Preview> {
+        validate_owner(owner)?;
+        ensure!(path.len() <= 4096, "invalid upload path");
+        let prefix = home.join("uploads");
+        let relative = path
+            .strip_prefix(prefix.to_str().context("invalid upload home")?)
+            .and_then(|suffix| suffix.strip_prefix('/'))
+            .context("invalid upload path")?;
+        let (id, name) = relative.split_once('/').context("invalid upload path")?;
+        ensure!(valid_id(id), "invalid upload ID");
+        validate_file_name(name)?;
+        let (dir, receipt) = read_receipt(home, owner, id)?;
+        ensure!(
+            receipt.descriptor["path"].as_str() == Some(path),
+            "uploaded image is unavailable"
+        );
+        read_payload(home, id, &dir, receipt, max_bytes.min(MAX_FILE))
+    }
+
+    fn read_receipt(home: &Path, owner: &str, id: &str) -> Result<(OwnedFd, Receipt)> {
+        let home_fd = open_home(home)?;
+        let uploads = private_dir(&home_fd, "uploads")?;
+        let dir = private_dir(&uploads, id)?;
+        let (metadata, _) = read_private_file(&dir, META, MAX_METADATA)?;
+        let receipt: Receipt = serde_json::from_slice(&metadata)
+            .map_err(|_| anyhow::anyhow!("invalid upload metadata"))?;
+        ensure!(receipt.owner == owner, "uploaded image is unavailable");
+        Ok((dir, receipt))
+    }
+
+    fn read_payload(
+        home: &Path,
+        id: &str,
+        dir: &OwnedFd,
+        receipt: Receipt,
+        limit: u64,
+    ) -> Result<Preview> {
         let name = receipt.descriptor["fileName"]
             .as_str()
             .context("invalid upload metadata")?;
         validate_file_name(name)?;
         let path = home.join("uploads").join(id).join(name);
+        let mime = receipt.descriptor["mimeType"]
+            .as_str()
+            .filter(|m| matches!(*m, "image/png" | "image/jpeg" | "image/gif" | "image/webp"))
+            .context("invalid upload metadata")?;
         ensure!(
             receipt.descriptor["type"] == "uploaded_file"
-                && receipt.descriptor["path"].as_str() == path.to_str()
-                && matches!(
-                    receipt.descriptor["mimeType"].as_str(),
-                    Some("image/png" | "image/jpeg" | "image/gif" | "image/webp")
-                ),
+                && receipt.descriptor["id"].as_str() == Some(id)
+                && receipt.descriptor["path"].as_str()
+                    == Some(path.to_str().context("invalid upload path")?),
             "invalid upload metadata"
         );
         let size = receipt.descriptor["size"]
             .as_u64()
             .filter(|s| *s > 0 && *s <= MAX_FILE)
             .context("invalid upload metadata")?;
-        let bytes = read_private_file(&dir, name, size)?;
+        ensure!(size <= limit, "upload file exceeds its byte limit");
+        let (bytes, modified) = read_private_file(dir, name, size)?;
+        let revision = digest(&bytes);
         ensure!(
-            bytes.len() as u64 == size && digest(&bytes) == receipt.sha256,
+            bytes.len() as u64 == size && revision == receipt.sha256,
             "uploaded image integrity check failed"
         );
-        Ok(bytes)
+        let modified: DateTime<Utc> = modified.into();
+        Ok(Preview {
+            bytes,
+            mime: mime.to_owned(),
+            modified: modified.to_rfc3339_opts(SecondsFormat::AutoSi, true),
+            revision,
+        })
     }
 
     fn validate_owner(owner: &str) -> Result<()> {
@@ -299,7 +360,7 @@ mod unix {
         u64::try_from(stat.st_size).context("invalid upload file size")
     }
 
-    fn read_private_file(dir: &OwnedFd, name: &str, limit: u64) -> Result<Vec<u8>> {
+    fn read_private_file(dir: &OwnedFd, name: &str, limit: u64) -> Result<(Vec<u8>, SystemTime)> {
         let size = regular_file_size(dir, name)?;
         ensure!(size <= limit, "upload file exceeds its byte limit");
         let file = File::from(
@@ -316,6 +377,9 @@ mod unix {
             meta.is_file() && meta.nlink() == 1 && meta.mode() & 0o077 == 0 && meta.len() == size,
             "upload file changed before reading"
         );
+        let modified = meta
+            .modified()
+            .context("could not read upload modification time")?;
         let mut bytes = Vec::with_capacity(size as usize);
         file.take(limit + 1)
             .read_to_end(&mut bytes)
@@ -324,7 +388,7 @@ mod unix {
             bytes.len() as u64 == size,
             "upload file changed while reading"
         );
-        Ok(bytes)
+        Ok((bytes, modified))
     }
 
     fn check_quota(root: &OwnedFd, incoming: u64) -> Result<()> {
@@ -567,6 +631,73 @@ mod tests {
                 .to_string()
                 .contains("host upload count limit")
         );
+    }
+
+    #[test]
+    fn preview_reports_open_file_metadata_and_stable_revision() {
+        let (_temp, home) = home();
+        let saved = store(&home);
+        let file_path = path(&saved);
+        let modified = fs::metadata(file_path).unwrap().modified().unwrap();
+        let data = preview(
+            &home,
+            OWNER,
+            file_path.to_str().unwrap(),
+            IMAGE.len() as u64,
+        )
+        .unwrap();
+        assert_eq!(data.bytes, IMAGE);
+        assert_eq!(data.mime, "image/png");
+        assert_eq!(
+            chrono::DateTime::parse_from_rfc3339(&data.modified).unwrap(),
+            chrono::DateTime::<chrono::Utc>::from(modified)
+        );
+        assert_eq!(
+            data.revision,
+            "84aa9d75fbe65a47c04a3bc92644bdada6f88a12390d181f0d9c5f503c4b2384"
+        );
+        assert!(
+            preview(
+                &home,
+                OWNER,
+                file_path.to_str().unwrap(),
+                IMAGE.len() as u64 - 1
+            )
+            .is_err()
+        );
+        fs::write(file_path, vec![b'x'; IMAGE.len()]).unwrap();
+        assert!(preview(&home, OWNER, file_path.to_str().unwrap(), u64::MAX).is_err());
+    }
+
+    #[test]
+    fn preview_requires_the_exact_saved_path_and_owner() {
+        let (_temp, home) = home();
+        let saved = store(&home);
+        let exact = saved["path"].as_str().unwrap();
+        let dir = path(&saved).parent().unwrap().to_str().unwrap();
+        assert!(preview(&home, "wrong-owner", exact, u64::MAX).is_err());
+        for alternate in [
+            format!("{dir}//sample.png"),
+            format!("{dir}/./sample.png"),
+            format!("{dir}/../{}/sample.png", saved["id"].as_str().unwrap()),
+            format!("{dir}/.upload.json"),
+            format!("{dir}/elsewhere.png"),
+            format!("{exact}/"),
+            path(&saved)
+                .strip_prefix(&home)
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .to_owned(),
+        ] {
+            assert!(preview(&home, OWNER, &alternate, u64::MAX).is_err());
+        }
+        let private = home.join("private.png");
+        fs::write(&private, IMAGE).unwrap();
+        assert!(preview(&home, OWNER, private.to_str().unwrap(), u64::MAX).is_err());
+        fs::remove_file(exact).unwrap();
+        symlink(private, exact).unwrap();
+        assert!(preview(&home, OWNER, exact, u64::MAX).is_err());
     }
 
     fn private_dir(path: &Path) {
