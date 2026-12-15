@@ -127,8 +127,13 @@ impl Store {
         db.execute_batch(
             "PRAGMA journal_mode = WAL;
              PRAGMA synchronous = FULL;
-             PRAGMA foreign_keys = ON;
-             CREATE TABLE IF NOT EXISTS licenses (
+             PRAGMA foreign_keys = ON;",
+        )?;
+        // Schema creation and legacy cursor migration must succeed together.
+        // Keep FULL durability without a separate commit for every table.
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS licenses (
                 organization_id TEXT PRIMARY KEY NOT NULL,
                 signed TEXT NOT NULL
              ) STRICT;
@@ -247,7 +252,6 @@ impl Store {
                 PRIMARY KEY (org,provider,state_hash)
              ) STRICT;",
         )?;
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let legacy: bool = tx.query_row("SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='audit_checkpoints')", [], |row| row.get(0))?;
         if legacy {
             tx.execute_batch("INSERT OR IGNORE INTO audit_offsets SELECT organization_id,sink,sequence FROM audit_checkpoints;

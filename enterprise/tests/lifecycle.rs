@@ -43,6 +43,37 @@ fn store(path: &Path) -> Store {
     Store::open(path, license, policy).unwrap()
 }
 
+#[test]
+fn failed_cursor_upgrade_rolls_back_schema_creation_and_preserves_legacy_data() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("enterprise.db");
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    // An unsupported legacy shape fails only after creating the new schema.
+    conn.execute_batch(
+        "CREATE TABLE audit_checkpoints(organization_id TEXT, sink TEXT, old_sequence INTEGER);
+         INSERT INTO audit_checkpoints VALUES ('alpha','fixture',37);",
+    )
+    .unwrap();
+    let (license, policy) = verifiers();
+    assert!(Store::open(&path, license, policy).is_err());
+    assert_eq!(
+        conn.query_row("SELECT count(*) FROM sqlite_master WHERE type='table' AND name!='audit_checkpoints' AND name NOT LIKE 'sqlite_%'", [], |r| r.get::<_, i64>(0)).unwrap(),
+        0
+    );
+    conn.execute_batch("ALTER TABLE audit_checkpoints RENAME COLUMN old_sequence TO sequence;")
+        .unwrap();
+    let _db = store(&path);
+    assert_eq!(
+        conn.query_row(
+            "SELECT sequence FROM audit_offsets WHERE organization_id='alpha' AND sink='fixture'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        37
+    );
+}
+
 fn terms() -> LicenseTerms {
     LicenseTerms {
         schema: 1,
