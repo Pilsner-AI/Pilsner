@@ -1,4 +1,5 @@
 //! Pilsner host supervisor and command line client.
+mod agent_inspect;
 mod agent_list;
 mod agent_mode;
 mod launch_scope;
@@ -47,7 +48,7 @@ struct Cli {
     host: Option<String>,
     #[arg(long, global = true)]
     json: bool,
-    /// Output format for agent listings, projects, terminals and account usage.
+    /// Output format for agent views, projects, terminals and account usage.
     #[arg(short = 'o', long = "format", global = true, value_enum)]
     output_format: Option<output::Output>,
     /// Print only IDs for commands that support structured output.
@@ -350,9 +351,8 @@ enum Agent {
     /// Rewind a Codex conversation without changing workspace files.
     #[command(subcommand)]
     Rewind(Rewind),
-    Inspect {
-        id: String,
-    },
+    /// Show detailed information about an agent.
+    Inspect(agent_inspect::Inspect),
     Stop {
         id: String,
     },
@@ -601,11 +601,25 @@ async fn execute(mut cli: Cli) -> Result<()> {
                 | Command::Terminal(_)
                 | Command::Usage(_)
                 | Command::Ls(_)
-                | Command::Agent(Agent::Ls(_))
+                | Command::Agent(Agent::Ls(_) | Agent::Inspect(_))
         ) || (!cli.quiet && cli.output_format.is_none()),
-        "--format and --quiet apply to agent listings, project, terminal and usage commands only"
+        "--format and --quiet apply to agent views, project, terminal and usage commands only"
     );
     match command {
+        Command::Agent(Agent::Inspect(options)) => {
+            return agent_inspect::execute(
+                &home,
+                cli.host.as_deref(),
+                options,
+                agent_inspect::Format {
+                    output: cli.output(),
+                    quiet: cli.quiet,
+                    raw_json: cli.json && cli.output_format.is_none(),
+                },
+                cli.key.as_deref(),
+            )
+            .await;
+        }
         Command::Project(op) => {
             let output = cli.output();
             return project::execute(
@@ -853,7 +867,7 @@ async fn connected(
         Command::Agent(a) => match a {
             Agent::List { archived } => ("agent.list", json!({"archived":archived})),
             Agent::Ls(_) => unreachable!(),
-            Agent::Inspect { id } => ("agent.get", json!({"id":id})),
+            Agent::Inspect(_) => unreachable!(),
             Agent::Mode(options) => {
                 return agent_mode::execute(client, options, cli.json, cli.key.as_deref()).await;
             }
