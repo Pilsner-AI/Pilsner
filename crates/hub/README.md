@@ -181,6 +181,10 @@ follow redirects or use environment proxies.
 
 The run and its outbox entry are written atomically. Activity exposes
 `reply_state` and `reply_attempts`; no target or token is returned there.
+The Hub console shows both in the Completion reply column. Expand a status
+to see the attempt count and whether Hub can retry. The console requests
+`GET /v1/organizations/{org}/activity?summary=true`, which omits worker
+output and uses the same `activity` scope.
 A definitive connection failure or rate limit retries with bounded exponential
 backoff (six attempts total); any numeric Retry-After value is capped at five
 minutes. A timeout, server error, malformed acknowledgement, or interrupted

@@ -311,6 +311,73 @@ async fn scoped_api_and_native_github_signature_gate() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(activity["runs"][0]["status"], "queued");
     assert_eq!(activity["runs"][0]["reply_state"], "waiting");
+    let worker = store
+        .enroll("demo", "fixture", [WORKSPACE.into()].into())
+        .unwrap();
+    let job = store
+        .claim(&worker.id, &worker.token, now_ms())
+        .unwrap()
+        .unwrap();
+    assert_eq!(receipt["run_ids"][0], job.run_id);
+    let private = "PRIVATE-WORKER-ERROR";
+    store
+        .report(
+            &worker.id,
+            &job.run_id,
+            &worker.token,
+            Report {
+                lease_token: job.lease_token.clone(),
+                status: "failed".into(),
+                output: Some(json!({"error":private})),
+                agent_id: None,
+                session_available: false,
+            },
+            now_ms(),
+        )
+        .unwrap();
+    let summary = "/v1/organizations/demo/activity?summary=true&status=failed";
+    let wrong_scope = store.issue_key("demo", vec!["dispatch".into()]).unwrap();
+    let foreign = store.issue_key("other", vec!["activity".into()]).unwrap();
+    for (token, expected) in [
+        (&key.token, StatusCode::OK),
+        (&wrong_scope.token, StatusCode::FORBIDDEN),
+        (&foreign.token, StatusCode::UNAUTHORIZED),
+    ] {
+        let (status, body) =
+            send(&app, Method::GET, summary, Some(token), String::new(), &[]).await;
+        assert_eq!(status, expected, "{body}");
+        if status == StatusCode::OK {
+            let run = &body["runs"][0];
+            assert_eq!(run["run_id"], job.run_id);
+            assert_eq!(run["reply_state"], "ready");
+            assert_eq!(run["reply_attempts"], 0);
+            assert!(run.get("details").is_none());
+            for marker in [
+                private,
+                "example/repo",
+                "Inspect the event.",
+                &job.lease_token,
+                &worker.token,
+            ] {
+                assert!(!body.to_string().contains(marker));
+            }
+        }
+    }
+    let (_, legacy) = send(
+        &app,
+        Method::GET,
+        "/v1/organizations/demo/activity",
+        Some(&key.token),
+        String::new(),
+        &[],
+    )
+    .await;
+    assert!(
+        legacy["runs"][0]["details"]
+            .as_str()
+            .unwrap()
+            .contains(private)
+    );
     store.revoke_key("demo", &key.id).unwrap();
     assert!(matches!(
         store.require("demo", &key.token, "activity"),

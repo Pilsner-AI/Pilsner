@@ -458,6 +458,8 @@ struct ActivityQuery {
     limit: Option<i64>,
     offset: Option<i64>,
     status: Option<String>,
+    #[serde(default)]
+    summary: bool,
 }
 async fn activity(
     State(s): State<AppState>,
@@ -467,11 +469,12 @@ async fn activity(
 ) -> Result<impl IntoResponse, Fault> {
     background(move || {
         s.store.require(&org, bearer(&h)?, "activity")?;
-        Ok(Json(s.store.activity(
+        Ok(Json(s.store.activity_view(
             &org,
             query.limit.unwrap_or(25).clamp(1, 100),
             query.offset.unwrap_or(0).max(0),
             query.status.as_deref(),
+            query.summary,
         )?))
     })
     .await

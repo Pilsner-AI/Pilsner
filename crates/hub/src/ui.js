@@ -51,8 +51,12 @@ function fillTable(id, rows, columns, action) {
     const tr = document.createElement("tr");
     for (const column of columns) {
       const td = document.createElement("td");
-      const value = row[column];
-      td.textContent = column.endsWith("_ms") ? new Date(value).toLocaleString() : value ?? "";
+      if (typeof column === "function") {
+        td.append(column(row));
+      } else {
+        const value = row[column];
+        td.textContent = column.endsWith("_ms") ? new Date(value).toLocaleString() : value ?? "";
+      }
       tr.append(td);
     }
     if (action) {
@@ -63,6 +67,42 @@ function fillTable(id, rows, columns, action) {
     return tr;
   });
   field(id).replaceChildren(...elements);
+}
+
+const replyStates = new Map([
+  ["waiting", ["Waiting for run", "Hub queues the reply when the run finishes."]],
+  ["ready", ["Ready to send", "The reply is queued for delivery."]],
+  ["sending", ["Sending", "Hub is attempting delivery."]],
+  ["sent", ["Sent", "The receiving service confirmed delivery."]],
+  ["failed", ["Failed", "Delivery failed. Hub will not retry it."]],
+  ["uncertain", ["Delivery unconfirmed", "The service may have received the reply. Hub will not retry it."]],
+]);
+
+function completionReply(row) {
+  if (row.reply_state == null) return "No reply queued";
+  const state = replyStates.get(row.reply_state);
+  if (!state) return "Status unavailable";
+  const [label, explanation] = state;
+  const detail = document.createElement("details");
+  detail.className = "reply-detail";
+  const summary = document.createElement("summary");
+  const attempts = row.reply_attempts;
+  const retry = row.reply_state === "ready" && Number.isSafeInteger(attempts) && attempts > 0;
+  summary.textContent = retry ? "Retry queued" : label;
+  const message = document.createElement("p");
+  message.textContent = retry ? "Hub queued another attempt after a definite delivery failure." : explanation;
+  detail.append(summary, message);
+  if (Number.isSafeInteger(attempts) && attempts >= 0) {
+    const count = document.createElement("p");
+    count.textContent = "Send attempts: " + attempts;
+    detail.append(count);
+  }
+  if (row.reply_state === "uncertain") {
+    const reference = document.createElement("p");
+    reference.textContent = "Check the original thread for run " + row.run_id + ".";
+    detail.append(reference);
+  }
+  return detail;
 }
 
 const reasons = {
@@ -118,9 +158,9 @@ async function refreshActivity() {
   const requestedOrg = org();
   const requestedKey = field("token").value;
   const status = encodeURIComponent(field("filter").value);
-  const activity = await request(withinOrg("/activity" + (status ? "?status=" + status : "")));
+  const activity = await request(withinOrg("/activity?summary=true" + (status ? "&status=" + status : "")));
   if (org() !== requestedOrg || field("token").value !== requestedKey) return;
-  fillTable("runs", activity.runs, ["trigger", "source", "workspace", "status", "created_ms"]);
+  fillTable("runs", activity.runs, ["trigger", "source", "workspace", "status", completionReply, "created_ms"]);
   fillTable("unmatched", activity.unmatched.map((row) => ({
     ...row, reason: explain(row.reason)[0],
   })), ["source", "reason", "received_ms"], reviewButton);

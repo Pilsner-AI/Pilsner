@@ -784,20 +784,39 @@ impl Store {
         offset: i64,
         status: Option<&str>,
     ) -> Result<Activity> {
+        self.activity_view(org, limit, offset, status, false)
+    }
+
+    pub(crate) fn activity_view(
+        &self,
+        org: &str,
+        limit: i64,
+        offset: i64,
+        status: Option<&str>,
+        summary: bool,
+    ) -> Result<Activity> {
         let conn = self.lock()?;
         require_org(&conn, org)?;
         let runs = conn.query(
             "SELECT r.id,r.trigger_name,r.trigger_revision,r.workspace,r.state,
-            r.created_ms,r.deadline_ms,r.status_changed_ms,r.attempts,r.details,e.source,o.state,o.attempts FROM runs r
-            JOIN receipts e ON r.receipt=e.id LEFT JOIN reply_outbox o ON o.run_id=r.id WHERE r.org=?1 AND (CAST(?4 AS TEXT) IS NULL OR r.state=?4)
+            r.created_ms,r.deadline_ms,r.status_changed_ms,r.attempts,
+            CASE WHEN ?5 THEN NULL ELSE r.details END,e.source,o.state,o.attempts FROM runs r
+            JOIN receipts e ON r.receipt=e.id LEFT JOIN reply_outbox o ON o.run_id=r.id AND o.org=r.org
+            WHERE r.org=?1 AND (CAST(?4 AS TEXT) IS NULL OR r.state=?4)
             ORDER BY r.created_ms DESC,r.id LIMIT ?2 OFFSET ?3",
-            params![org,limit,offset,status], |row| Ok(serde_json::json!({
-            "run_id":row.get::<String>(0)?, "trigger":row.get::<String>(1)?,"revision":row.get::<i64>(2)?,
-            "workspace":row.get::<String>(3)?,"status":row.get::<String>(4)?,"created_ms":row.get::<i64>(5)?,
-            "deadline_ms":row.get::<i64>(6)?,"status_changed_ms":row.get::<i64>(7)?,
-            "attempts":row.get::<i64>(8)?,"details":row.get::<Option<String>>(9)?,"source":row.get::<String>(10)?,
-            "reply_state":row.get::<Option<String>>(11)?,"reply_attempts":row.get::<Option<i64>>(12)?
-        })))?;
+            params![org,limit,offset,status,summary], |row| {
+                let mut run = serde_json::json!({
+                    "run_id":row.get::<String>(0)?, "trigger":row.get::<String>(1)?,"revision":row.get::<i64>(2)?,
+                    "workspace":row.get::<String>(3)?,"status":row.get::<String>(4)?,"created_ms":row.get::<i64>(5)?,
+                    "deadline_ms":row.get::<i64>(6)?,"status_changed_ms":row.get::<i64>(7)?,
+                    "attempts":row.get::<i64>(8)?,"source":row.get::<String>(10)?,
+                    "reply_state":row.get::<Option<String>>(11)?,"reply_attempts":row.get::<Option<i64>>(12)?
+                });
+                if !summary {
+                    run["details"] = serde_json::json!(row.get::<Option<String>>(9)?);
+                }
+                Ok(run)
+            })?;
         let unmatched = conn.query("SELECT r.id,r.source,r.received_ms,r.disposition,p.replay FROM receipts r
             LEFT JOIN event_replays p ON p.original=r.id
             WHERE r.org=?1 AND r.disposition IS NOT NULL ORDER BY r.received_ms DESC,r.id LIMIT ?2 OFFSET ?3",

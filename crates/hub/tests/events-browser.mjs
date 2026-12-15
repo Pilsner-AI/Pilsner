@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { createHmac } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,9 +12,11 @@ const { chromium } = createRequire(import.meta.url)(process.env.PILSNER_PLAYWRIG
 const [binary, executablePath] = process.argv.slice(2);
 const temp = await mkdtemp(join(tmpdir(), "hub-events-"));
 const admin = "synthetic-browser-bootstrap-token";
+const signing = "synthetic-browser-github-signing-key";
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("PILSNER_HUB_")));
 const hub = spawn(binary, ["--bind", "127.0.0.1:0", "--database", join(temp, "hub.sqlite")], {
-  env: { ...env, PILSNER_HUB_BOOTSTRAP_TOKEN: admin },
+  env: { ...env, PILSNER_HUB_BOOTSTRAP_TOKEN: admin,
+    PILSNER_HUB_GITHUB_ORG: "browser", PILSNER_HUB_GITHUB_SECRET: signing },
   stdio: ["ignore", "ignore", "pipe"],
 });
 
@@ -85,6 +88,64 @@ run:
     await page.getByRole("button", { name: "Close", exact: true }).click();
     assert.equal(await reviewed.evaluate(el => el === document.activeElement), true);
 
+    await post(prefix + "/triggers/reply", `name: reply
+on:
+  github.issue_created:
+    filters: { repo: private-target/private-fixture, from_users: ["*"] }
+run:
+  target: { workspace: reply-fixture }
+  agent: { provider: fixture }
+  prompt: PRIVATE-REPLY-PROMPT
+  reply: true
+`, admin, "PUT");
+    const inbound = JSON.stringify({
+      action: "opened", sender: { login: "synthetic-sender" },
+      repository: { full_name: "private-target/private-fixture" },
+      issue: { title: "PRIVATE-REPLY-TITLE", number: 204, body: "PRIVATE-REPLY-BODY" },
+    });
+    const admitted = await fetch(base + "/integrations/github/events", {
+      method: "POST", body: inbound, headers: {
+        "x-github-event": "issues", "x-github-delivery": "browser-signed-1",
+        "x-hub-signature-256": "sha256=" + createHmac("sha256", signing).update(inbound).digest("hex"),
+      },
+    });
+    assert.ok(admitted.ok, await admitted.text());
+    await access.fill(reviewer);
+    await open.click();
+    const replyRow = page.locator("#runs tr").filter({ has: page.getByRole("cell", { name: "reply", exact: true }) });
+    const replyStatus = replyRow.locator("summary");
+    await replyRow.getByText("Waiting for run", { exact: true }).waitFor();
+    await replyStatus.focus();
+    await replyStatus.press("Enter");
+    await replyRow.getByText("Send attempts: 0", { exact: true }).waitFor();
+    await page.locator("#runs").getByText("No reply queued", { exact: true }).first().waitFor();
+    const worker = await post(prefix + "/workers", { name: "synthetic-worker", workspaces: ["reply-fixture"] });
+    const { job } = await post("/v1/workers/" + worker.id + "/claim", {}, worker.token);
+    assert.equal(job.prompt, "PRIVATE-REPLY-PROMPT");
+    await post("/v1/workers/" + worker.id + "/runs/" + job.run_id, {
+      lease_token: job.lease_token, status: "failed", output: { error: "PRIVATE-REPLY-ERROR" },
+    }, worker.token);
+    const [summaryResponse] = await Promise.all([
+      page.waitForResponse(response => {
+        const url = new URL(response.url());
+        return url.pathname === prefix + "/activity" && url.searchParams.get("summary") === "true";
+      }),
+      page.locator("#refresh-activity").click(),
+    ]);
+    const summary = await summaryResponse.json();
+    await replyRow.getByText("Ready to send", { exact: true }).waitFor();
+    await replyStatus.click();
+    await replyRow.getByText("The reply is queued for delivery.", { exact: true }).waitFor();
+    const visible = await page.locator("#runs").innerText();
+    assert.ok(!summary.runs.some(row => Object.hasOwn(row, "details")));
+    for (const secret of ["PRIVATE-REPLY", "private-target", job.lease_token, worker.token]) {
+      assert.ok(!visible.includes(secret) && !JSON.stringify(summary).includes(secret));
+    }
+    assert.equal(await replyRow.getByRole("button").count(), 0);
+    await page.setViewportSize({ width: 1100, height: 900 });
+    await page.getByRole("columnheader", { name: "Completion reply" }).waitFor();
+    await page.setViewportSize({ width: 420, height: 900 });
+
     await access.fill(admin);
     await open.click();
     await page.getByText("Organization open.", { exact: true }).waitFor();
@@ -147,7 +208,7 @@ try {
   const address = message.match(/^Pilsner Hub listening on (127\.0\.0\.1:\d+)$/)?.[1];
   assert.ok(address, message);
   await exercise("http://" + address);
-  console.log("Hub unmatched event and schedule preset browser journeys passed");
+  console.log("Hub unmatched event, completion reply and schedule preset browser journeys passed");
 } finally {
   lines.close();
   if (hub.exitCode === null && hub.signalCode === null) {

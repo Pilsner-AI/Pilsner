@@ -30,6 +30,9 @@ button:disabled{cursor:wait;opacity:.7}
 table{border-collapse:collapse;width:100%;min-width:26rem}
 td,th{border-bottom:1px solid var(--line);padding:.55rem .7rem;text-align:left}
 td{font-size:.91rem}
+.reply-detail{min-width:9rem}
+.reply-detail summary{color:var(--accent);cursor:pointer}
+.reply-detail p{margin:.35rem 0 0;color:var(--muted);overflow-wrap:anywhere}
 .event-detail{margin-top:1rem;padding:1rem;border:1px solid var(--line);border-radius:5px;overflow-wrap:anywhere}
 .event-detail h3{margin:0}
 .event-detail dl{display:grid;grid-template-columns:max-content 1fr;gap:.25rem 1rem}
