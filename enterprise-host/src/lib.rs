@@ -3,6 +3,7 @@ use anyhow::{Context, Result, bail, ensure};
 use pilsner_daemon::access::{AccessPolicy, Origin};
 use pilsner_enterprise::{
     gate::{Access, Action, Gate, ManagedRequest},
+    hooks::{HookContext, HookEvent, HookOutcome, HookRequirement, HookRuntime, HookTrust},
     http::{hex32, utc_seconds},
     license::{LicenseReason, LicenseVerifier},
     policy::PolicyVerifier,
@@ -29,11 +30,58 @@ struct Binding {
     local_groups: BTreeSet<String>,
     license_keys: BTreeMap<String, String>,
     policy_keys: BTreeMap<String, String>,
+    #[serde(default)]
+    hook_keys: BTreeMap<String, String>,
+    #[serde(default)]
+    required_hooks: BTreeMap<HookEvent, Vec<HookRequirement>>,
     max_lease_seconds: Option<i64>,
 }
 pub struct Deployment {
     store: Store,
     binding: Binding,
+    hooks: Option<Hooks>,
+}
+
+struct Hooks {
+    runtime: HookRuntime,
+    trust: HookTrust,
+}
+
+impl Hooks {
+    fn configure(binding: &Binding) -> Result<Option<Self>> {
+        if binding.required_hooks.is_empty() && binding.hook_keys.is_empty() {
+            return Ok(None);
+        }
+        ensure!(
+            binding.required_hooks.is_empty()
+                || binding.repository.as_deref().is_some_and(resource_id),
+            "required hooks need a trusted repository binding"
+        );
+        for requirements in binding.required_hooks.values() {
+            let mut ids = BTreeSet::new();
+            ensure!(
+                !requirements.is_empty() && requirements.len() <= 64,
+                "invalid required hook count"
+            );
+            ensure!(
+                requirements
+                    .iter()
+                    .all(|hook| hook.is_valid() && ids.insert(&hook.hook_id)),
+                "invalid or duplicate required hook"
+            );
+        }
+        Ok(Some(Self {
+            runtime: HookRuntime::new()?,
+            trust: HookTrust::new(decode(&binding.hook_keys)?)?,
+        }))
+    }
+
+    fn context(&self) -> HookContext<'_> {
+        HookContext {
+            runtime: &self.runtime,
+            trust: &self.trust,
+        }
+    }
 }
 fn decode(keys: &BTreeMap<String, String>) -> Result<BTreeMap<String, [u8; 32]>> {
     keys.iter()
@@ -47,12 +95,17 @@ impl Deployment {
             binding.database.is_absolute() && binding.database.is_file(),
             "preconfigure an absolute management database path"
         );
+        let hooks = Hooks::configure(&binding)?;
         let store = Store::open(
             &binding.database,
             LicenseVerifier::new(decode(&binding.license_keys)?)?,
             PolicyVerifier::new(decode(&binding.policy_keys)?, binding.max_lease_seconds)?,
         )?;
-        Ok(Self { store, binding })
+        Ok(Self {
+            store,
+            binding,
+            hooks,
+        })
     }
 
     fn check(
@@ -116,13 +169,22 @@ impl Deployment {
             );
             return Ok(());
         }
-        let action = classify(method).context("operation not classified for enterprise policy")?;
-        let gate = Gate::new(&self.store, &b.organization, &b.machine);
-        let resource = if let Some(repo) = &b.repository {
-            format!("repo/{repo}/{}", action.as_str())
-        } else {
-            format!("machine/{}/{}", b.machine, action.as_str())
+        let permission = permission_callback(method, args)?;
+        let action = match &permission {
+            Some(reply) if reply.grants => Action::PermissionGrant,
+            Some(_) => Action::ToolResult,
+            None => classify(method).context("operation not classified for enterprise policy")?,
         };
+        let gate = Gate::new(&self.store, &b.organization, &b.machine);
+        let scope = if let Some(repo) = &b.repository {
+            format!("repo/{repo}")
+        } else {
+            format!("machine/{}", b.machine)
+        };
+        let mut resource = format!("{scope}/{}", action.as_str());
+        if let Some(reply) = &permission {
+            resource.push_str(&format!("/{}/{}", reply.agent, reply.request));
+        }
         let check = |action: Action, target: &str, approval: Option<&str>| -> Result<()> {
             let request = ManagedRequest {
                 subject: &subject,
@@ -169,7 +231,37 @@ impl Deployment {
                 )?;
             }
         }
-        check(action, &resource, args["approval"].as_str())
+        let approval = permission
+            .as_ref()
+            .is_none_or(|reply| reply.grants)
+            .then(|| args["approval"].as_str())
+            .flatten();
+        check(action, &resource, approval)?;
+        if let Some(event) = hook_event(method)
+            && let Some(required) = b.required_hooks.get(&event)
+        {
+            let hooks = self
+                .hooks
+                .as_ref()
+                .context("required hook runtime is not configured")?;
+            let request = ManagedRequest {
+                subject: &subject,
+                groups: &groups,
+                repository: b.repository.as_deref(),
+                action,
+                resource: &resource,
+            };
+            for hook in required {
+                let outcome = gate
+                    .run_required_hook(hooks.context(), &request, hook, event, now)
+                    .context("required managed hook could not run")?;
+                ensure!(
+                    outcome == HookOutcome::Passed,
+                    "required managed hook blocked the operation"
+                );
+            }
+        }
+        Ok(())
     }
 }
 impl AccessPolicy for Deployment {
@@ -198,6 +290,78 @@ impl AccessPolicy for Deployment {
         self.check(utc_seconds(), origin, session, method, input)
     }
 }
+fn resource_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && !matches!(id, "." | "..")
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-_.:@".contains(&byte))
+}
+
+fn hook_event(method: &str) -> Option<HookEvent> {
+    Some(match method {
+        "agent.turn" => HookEvent::BeforeAgentTurn,
+        "script.run" | "service.start" => HookEvent::WorkspaceSetup,
+        "worktree.create" | "worktree.copy_include" => HookEvent::WorktreeSetup,
+        _ => return None,
+    })
+}
+
+struct PermissionCallback<'a> {
+    agent: &'a str,
+    request: uuid::Uuid,
+    grants: bool,
+}
+
+fn permission_callback<'a>(
+    method: &str,
+    args: &'a Value,
+) -> Result<Option<PermissionCallback<'a>>> {
+    let (agent, grants) = match method {
+        "permission.resolve" => (
+            &args["id"],
+            match args["choice"].as_str() {
+                Some("allow_once") => true,
+                Some("deny" | "cancel") => false,
+                _ => bail!("unsupported permission choice"),
+            },
+        ),
+        "agent_permission_response" => {
+            let reply = &args["response"];
+            ensure!(
+                reply.get("updatedInput").is_none() && reply.get("updatedPermissions").is_none(),
+                "permission changes are not supported"
+            );
+            (
+                &args["agentId"],
+                match (
+                    reply["behavior"].as_str(),
+                    reply["selectedActionId"].as_str(),
+                ) {
+                    (Some("allow"), None | Some("allow_once")) => true,
+                    (Some("deny"), None | Some("deny" | "cancel")) => false,
+                    _ => bail!("unsupported permission response"),
+                },
+            )
+        }
+        _ => return Ok(None),
+    };
+    let agent = agent
+        .as_str()
+        .filter(|id| resource_id(id))
+        .context("valid agent ID required")?;
+    let request = args["requestId"]
+        .as_str()
+        .context("permission request ID required")?
+        .parse()?;
+    Ok(Some(PermissionCallback {
+        agent,
+        request,
+        grants,
+    }))
+}
+
 fn classify(method: &str) -> Option<Action> {
     Some(match method {
         "agent.create" | "agent.create.request" | "create_agent_request" => Action::AgentCreate,
@@ -222,7 +386,6 @@ fn classify(method: &str) -> Option<Action> {
         | "terminal.rename.request" => Action::TerminalInput,
         "git.stage" | "git.unstage" | "git.switch" | "git.commit" | "forge.edit"
         | "forge.close" | "forge.reopen" => Action::GitChange,
-        "permission.resolve" | "agent_permission_response" => Action::PermissionGrant,
         "permission.list"
         | "forge.list"
         | "forge.current"
@@ -373,8 +536,11 @@ mod tests {
                 database: dir.path().join("policies.sqlite"),
                 license_keys: BTreeMap::new(),
                 policy_keys: BTreeMap::new(),
+                hook_keys: BTreeMap::new(),
+                required_hooks: BTreeMap::new(),
                 max_lease_seconds: None,
             },
+            hooks: None,
         };
         for method in ["agent.send", "send_agent_message_request"] {
             app.check(99, Origin::Local, None, method, &Value::Null)?;
@@ -424,3 +590,6 @@ mod tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod managed_tests;

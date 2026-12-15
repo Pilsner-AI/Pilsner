@@ -177,6 +177,29 @@ pub struct HookContext<'a> {
     pub trust: &'a HookTrust,
 }
 
+/// A repository hook revision pinned in the host operator's deployment.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HookRequirement {
+    pub hook_id: String,
+    pub revision: u64,
+    pub expires_at: Option<i64>,
+}
+
+impl HookRequirement {
+    pub fn is_valid(&self) -> bool {
+        valid_id(&self.hook_id)
+            && !matches!(self.hook_id.as_str(), "." | "..")
+            && (1..=i64::MAX as u64).contains(&self.revision)
+            && self.expires_at.is_none_or(|expiry| expiry > 0)
+    }
+}
+
+enum HookBinding<'a> {
+    Resource(&'a str),
+    Required(&'a HookRequirement),
+}
+
 impl Gate<'_> {
     /// Only call with identity and current groups previously verified by the daemon.
     pub fn install_hook(
@@ -261,10 +284,59 @@ impl Gate<'_> {
         approval: Option<&str>,
         now: i64,
     ) -> Result<HookOutcome, StoreError> {
-        let HookContext { runtime, trust } = context;
         if actor.action != Action::HookExecute || !valid_id(hook_id) {
             return Err(StoreError::WrongScope);
         }
+        self.run_scoped_hook(
+            context,
+            actor,
+            (hook_id, event, HookBinding::Resource(actor.resource)),
+            approval,
+            now,
+        )
+    }
+
+    /// After authorizing the dispatch itself, resolve its required hook from trusted deployment scope.
+    /// The installed document supplies the HookExecute resource after its signature is rechecked.
+    pub fn run_required_hook(
+        &self,
+        context: HookContext<'_>,
+        actor: &ManagedRequest<'_>,
+        required: &HookRequirement,
+        event: HookEvent,
+        now: i64,
+    ) -> Result<HookOutcome, StoreError> {
+        let matching_action = match event {
+            HookEvent::WorkspaceSetup => actor.action == Action::WorkspaceSetup,
+            HookEvent::WorktreeSetup => {
+                matches!(actor.action, Action::WorktreeCreate | Action::WorktreeSetup)
+            }
+            HookEvent::BeforeAgentTurn => actor.action == Action::AgentTurn,
+        };
+        if !matching_action {
+            return Err(StoreError::WrongScope);
+        }
+        if !required.is_valid() || required.expires_at.is_some_and(|expiry| now >= expiry) {
+            return Err(StoreError::InvalidHook);
+        }
+        self.run_scoped_hook(
+            context,
+            actor,
+            (&required.hook_id, event, HookBinding::Required(required)),
+            None,
+            now,
+        )
+    }
+
+    fn run_scoped_hook(
+        &self,
+        context: HookContext<'_>,
+        actor: &ManagedRequest<'_>,
+        (hook_id, event, binding): (&str, HookEvent, HookBinding<'_>),
+        approval: Option<&str>,
+        now: i64,
+    ) -> Result<HookOutcome, StoreError> {
+        let HookContext { runtime, trust } = context;
         let repository = actor
             .repository
             .filter(|repo| valid_id(repo))
@@ -273,26 +345,42 @@ impl Gate<'_> {
             .execution
             .lock()
             .map_err(|_| StoreError::StoreUnavailable)?;
-        let (signed, wasm): (String, Vec<u8>) = self.store.conn()?.query_row(
-            "SELECT signed,wasm FROM managed_hooks WHERE org=?1 AND machine=?2 AND repository=?3 AND id=?4",
-            params![self.organization,self.machine,repository,hook_id], |row| Ok((row.get(0)?,row.get(1)?))
+        let (revision, signed, wasm): (i64, String, Vec<u8>) = self.store.conn()?.query_row(
+            "SELECT revision,signed,wasm FROM managed_hooks WHERE org=?1 AND machine=?2 AND repository=?3 AND id=?4",
+            params![self.organization,self.machine,repository,hook_id], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?))
         ).optional()?.ok_or(StoreError::InvalidHook)?;
         let manifest = trust.verify(&signed, &wasm)?;
+        let resource = manifest.resource();
         if manifest.organization_id != self.organization
             || manifest.repository_id != repository
             || manifest.hook_id != hook_id
-            || actor.resource != manifest.resource()
             || !manifest.events.contains(&event)
+            || manifest.revision as i64 != revision
         {
             return Err(StoreError::WrongScope);
         }
-        let module = runtime.compile(&wasm)?;
+        match binding {
+            HookBinding::Resource(expected) if expected != resource => {
+                return Err(StoreError::WrongScope);
+            }
+            HookBinding::Required(expected) if manifest.revision != expected.revision => {
+                return Err(StoreError::RevisionConflict);
+            }
+            _ => {}
+        }
+        let hook_actor = ManagedRequest {
+            subject: actor.subject,
+            groups: actor.groups,
+            repository: actor.repository,
+            action: Action::HookExecute,
+            resource: &resource,
+        };
         {
             let mut db = self.store.conn()?;
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let current: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM managed_hooks WHERE org=?1 AND machine=?2 AND repository=?3 AND id=?4 AND signed=?5)",
-                params![self.organization,self.machine,repository,hook_id,signed], |row| row.get(0)
+                "SELECT EXISTS(SELECT 1 FROM managed_hooks WHERE org=?1 AND machine=?2 AND repository=?3 AND id=?4 AND signed=?5 AND revision=?6 AND wasm=?7)",
+                params![self.organization,self.machine,repository,hook_id,signed,revision,wasm], |row| row.get(0)
             )?;
             if !current {
                 return Err(StoreError::InvalidHook);
@@ -301,7 +389,7 @@ impl Gate<'_> {
                 &tx,
                 self.organization,
                 self.machine,
-                actor,
+                &hook_actor,
                 approval,
                 now,
             )? != Decision::Allow
@@ -311,7 +399,9 @@ impl Gate<'_> {
             }
             tx.commit()?;
         }
-        let result = runtime.execute(&module, event);
+        let result = runtime
+            .compile(&wasm)
+            .and_then(|module| runtime.execute(&module, event));
         let mut db = self.store.conn()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let kind = match &result {

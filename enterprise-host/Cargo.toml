@@ -12,13 +12,15 @@ publish=false
 anyhow="1"
 clap={version="4",features=["derive"]}
 pilsner-daemon={path="../crates/daemon"}
-pilsner-enterprise={path="../enterprise"}
+pilsner-enterprise={path="../enterprise",features=["managed-hooks"]}
 serde={version="1",features=["derive"]}
 serde_json="1"
 sha2="0.10"
 tokio={version="1",features=["rt-multi-thread","macros"]}
+uuid="1"
 
 [dev-dependencies]
 tempfile="3"
 ed25519-dalek="2"
 base64="0.22"
+wat="1"

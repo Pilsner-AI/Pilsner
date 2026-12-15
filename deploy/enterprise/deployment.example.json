@@ -6,5 +6,7 @@
   "repository": "YOUR_POLICY_REPOSITORY_ID",
   "local_groups": [],
   "license_keys": { "YOUR_LICENSE_KEY_ID": "REPLACE_WITH_32_BYTE_ED25519_PUBLIC_KEY_HEX" },
-  "policy_keys": { "YOUR_POLICY_KEY_ID": "REPLACE_WITH_32_BYTE_ED25519_PUBLIC_KEY_HEX" }
+  "policy_keys": { "YOUR_POLICY_KEY_ID": "REPLACE_WITH_32_BYTE_ED25519_PUBLIC_KEY_HEX" },
+  "hook_keys": {},
+  "required_hooks": {}
 }
