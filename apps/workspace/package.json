@@ -50,8 +50,8 @@
     "ws": "8.23.2"
   },
   "overrides": {
-    "@codemirror/language": "6.12.4",
-    "@codemirror/view": "6.43.6",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/view": "6.44.3",
     "@electron/get@^5": {
       "undici": "7.30.1"
     },
