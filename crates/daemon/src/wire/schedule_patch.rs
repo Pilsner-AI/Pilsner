@@ -3,7 +3,18 @@ use super::*;
 
 pub(super) fn graphical(input: &Value) -> Result<Value> {
     let mut patch = json!({"scheduleId":string(input, "scheduleId")?});
-    for key in ["name", "prompt", "cadence", "maxRuns", "expiresAt"] {
+    ensure!(
+        input.get("expiresAt").is_none() || input.get("expiresIn").is_none(),
+        "only one expiry may be supplied"
+    );
+    for key in [
+        "name",
+        "prompt",
+        "cadence",
+        "maxRuns",
+        "expiresAt",
+        "expiresIn",
+    ] {
         if let Some(value) = input.get(key) {
             let valid = match key {
                 "name" | "expiresAt" => value.is_null() || value.is_string(),

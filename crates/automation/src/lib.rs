@@ -1,8 +1,10 @@
 //! Local persisted schedules executed through the host's authenticated CLI.
+mod cadence;
 mod edits;
 mod history;
 pub mod imports;
 pub mod local_cli;
+pub use cadence::interval_cron;
 pub use edits::NewAgentEdit;
 pub use history::{Invocation, Limits, Run};
 

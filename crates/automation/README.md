@@ -5,6 +5,27 @@ It makes authenticated requests through the Pilsner CLI. The service does
 not start the daemon or connect to a remote host. Override the executable
 with `--cli PATH` or `PILSNER_CLI` when it is outside PATH.
 
+Use the primary CLI to manage schedules through the authenticated host.
+Run these examples in a registered Git workspace. For a remote host, pass
+`--host` and an explicit `--cwd` on that host.
+
+```shell
+pilsner schedule create 'Review dependency updates' --provider codex --every 1d --isolation worktree --no-archive-on-finish
+pilsner schedule ls
+pilsner schedule inspect SCHEDULE_ID
+pilsner schedule pause SCHEDULE_ID
+pilsner schedule update SCHEDULE_ID --cron '0 9 * * MON' --timezone America/New_York --expires-in 30d
+pilsner --key one-manual-review schedule run-once SCHEDULE_ID
+pilsner schedule logs SCHEDULE_ID
+pilsner schedule resume SCHEDULE_ID
+pilsner schedule delete SCHEDULE_ID
+```
+
+Pass `--json` for structured output. Listing shows new-agent jobs by default;
+`ls --all` also includes existing-agent targets. A manual run keeps the
+next recurring time. Reuse its original key after losing the reply. The
+host resolves relative expiry at the first successful write.
+
 Examples:
 
 ```shell
@@ -33,7 +54,8 @@ Git-backed source workspace. Archiving a run keeps its checkout on disk.
 Use `--thinking-option-id` to select a thinking option for new workspace agents.
 A paused schedule can still run manually; `run-once` does not change the next
 recurring time.
-Pause a schedule before using `edit` or `remove`. Edit accepts `--name`,
+Pause a schedule before using standalone `pilsner-automation edit` or
+`pilsner-automation remove`. Edit accepts `--name`,
 `--prompt`, and either `--seconds` or `--expression`.
 
 Paseo import preserves schedules as disabled records. To bring one into the
@@ -81,8 +103,10 @@ returns the stored job without submitting a second prompt.
 Graphical creation accepts new-agent jobs and existing agent targets,
 five-field cron with an IANA timezone, and whole-second intervals. The
 optional run limit and absolute expiry are checked before dispatch. Pause
-before editing or deleting. Changing the target, expiry or run limit requires
-a new job. Advanced provider settings are refused.
+before editing a legacy existing-agent target. For new-agent jobs, graphical
+edits may change target settings, expiry and run limits in place. Host deletion
+is atomic even while a schedule is active. Already accepted work continues.
+Advanced provider settings outside the supported fields are refused.
 Recurring dispatch requires the local service described above. On a managed
 host only the local execution identity may create, edit or resume recurring
 work. Manual requests retain the current caller's authorization.

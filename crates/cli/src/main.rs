@@ -2,6 +2,7 @@
 mod links;
 mod prompt_input;
 mod rpc_input;
+mod schedule;
 mod wait;
 use prompt_input::PromptInput;
 mod ssh;
@@ -77,6 +78,9 @@ enum Command {
     Queue(Queue),
     #[command(subcommand)]
     Provider(Provider),
+    /// Manage recurring agent schedules on the selected host.
+    #[command(subcommand)]
+    Schedule(schedule::Schedule),
     /// Search workspace content, paths or agent conversations using the host index.
     Search {
         workspace: String,
@@ -734,6 +738,9 @@ async fn connected(
     let private_rpc = stdin_rpc.is_some();
     let mut follow = false;
     let (action, args) = match command {
+        Command::Schedule(op) => {
+            return schedule::execute(client, op, remote, cli.key, cli.json).await;
+        }
         Command::Daemon(Daemon::Status) => ("status", json!({})),
         Command::Daemon(Daemon::Diagnostics) => ("daemon.diagnostics", json!({})),
         Command::Daemon(Daemon::Stop) => ("daemon.stop", json!({})),

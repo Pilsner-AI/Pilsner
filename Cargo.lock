@@ -2305,6 +2305,7 @@ dependencies = [
  "clap",
  "fs2",
  "futures-util",
+ "pilsner-automation",
  "pilsner-client",
  "pilsner-daemon",
  "pilsner-host-links",

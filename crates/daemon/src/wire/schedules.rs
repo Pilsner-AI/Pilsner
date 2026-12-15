@@ -3,7 +3,7 @@ use super::*;
 use crate::dispatch::string;
 use chrono::{DateTime, SecondsFormat, Utc};
 use pilsner_automation::{
-    Limits, NewAgentEdit, Run, Schedule, Spec, Store as Schedules, Target, Trigger,
+    Limits, NewAgentEdit, Run, Schedule, Spec, Store as Schedules, Target, Trigger, interval_cron,
 };
 use uuid::Uuid;
 
@@ -193,7 +193,7 @@ async fn perform(
     let mut id = m["scheduleId"].as_str().unwrap_or_default().to_owned();
     if !new_agent_only
         && kind == "schedule/update"
-        && ["newAgentConfig", "maxRuns", "expiresAt"]
+        && ["newAgentConfig", "maxRuns", "expiresAt", "expiresIn"]
             .iter()
             .any(|k| m.get(k).is_some())
     {
@@ -220,10 +220,13 @@ async fn perform(
             .get("maxRuns")
             .map(|v| serde_json::from_value(v.clone()))
             .transpose()?;
-        let expires_after = m["expiresIn"]
-            .as_str()
-            .filter(|_| new_agent_only)
-            .map(expiry_seconds)
+        ensure!(
+            m.get("expiresAt").is_none() || m.get("expiresIn").is_none(),
+            "only one expiry may be supplied"
+        );
+        let expires_after = m
+            .get("expiresIn")
+            .map(|v| expiry_seconds(v.as_str().context("invalid relative expiry")?))
             .transpose()?;
         let expires_at = m["expiresAt"]
             .as_str()
@@ -270,6 +273,8 @@ async fn perform(
     let home = h.home.clone();
     let input = m.clone();
     let action = kind.to_owned();
+    let actor = principal.clone();
+    let policy = h.policy.clone();
     tokio::task::spawn_blocking(move || {
         let mut store = Schedules::open(&home)?;
         // Schedule IDs are never reused; editing cannot change a target's variant.
@@ -304,7 +309,22 @@ async fn perform(
                 store.enable(&id, action == "schedule/resume", now)?
             }
             "schedule/delete" => {
-                store.remove(&id)?;
+                // Delete under the dispatch lock without pausing first. A failed
+                // authorization or competing edit must leave recurring work intact.
+                let spec = store.get(&id)?.spec;
+                match &spec.target {
+                    Target::Agent { id: agent } => {
+                        actor.check(policy.as_ref(), &action, &json!({"scheduleId":id,"agentId":agent}))?;
+                        store.remove_heartbeat(&id, agent)?;
+                    }
+                    Target::Workspace { id: workspace, .. }
+                    | Target::WorkspaceAgent { id: workspace, .. } => {
+                        actor.check(policy.as_ref(), &action, &json!({
+                            "scheduleId":id,"workspaceId":workspace,"cwd":dirs.get(workspace)
+                        }))?;
+                        store.remove_new_agent(&id, &spec)?;
+                    }
+                }
                 return Ok(json!({"scheduleId":id,"error":null}));
             }
             "schedule/update" => {
@@ -950,40 +970,6 @@ fn mcp_cadence_update(args: &Value, current: &Trigger) -> Result<Option<Trigger>
 #[path = "schedule_intervals_tests.rs"]
 mod schedule_intervals_tests;
 
-fn interval_cron(interval: &str) -> Result<String> {
-    let number = |digits: &str| digits.parse::<u64>().unwrap_or(u64::MAX);
-    // Paseo v0.21.3's legacy parser scans for digit/unit pairs and skips separators.
-    let seconds = if interval.bytes().all(|b| b.is_ascii_digit()) {
-        number(interval)
-    } else {
-        interval
-            .split_inclusive(|c: char| !c.is_ascii_digit())
-            .filter_map(|part| {
-                let multiplier = match part.as_bytes().last()? {
-                    b's' => 1,
-                    b'm' => 60,
-                    b'h' => 3600,
-                    _ => return None,
-                };
-                let digits = &part[..part.len() - 1];
-                (!digits.is_empty()).then(|| number(digits).saturating_mul(multiplier))
-            })
-            .reduce(u64::saturating_add)
-            .with_context(|| {
-                format!("Invalid duration format: {interval}. Use formats like: 5m, 30s, 1h, 2h30m")
-            })?
-    };
-    let minutes = seconds / 60;
-    let hours = minutes / 60;
-    Ok(match (seconds % 60, minutes) {
-        (0, 1..=59) if 60 % minutes == 0 => format!("*/{minutes} * * * *"),
-        (0, 60) => "0 * * * *".into(),
-        (0, 61..=1439) if minutes % 60 == 0 && 24 % hours == 0 => format!("0 */{hours} * * *"),
-        (0, 1440) => "0 0 * * *".into(),
-        _ => anyhow::bail!("{interval} cannot be represented faithfully by five-field cron"),
-    })
-}
-
 fn update_provider_model(
     args: &Value,
     old_provider: &str,
@@ -1187,6 +1173,7 @@ async fn create_mcp_spec(h: &Host, input: &Value) -> Result<Spec> {
 }
 
 fn expiry_seconds(mut input: &str) -> Result<i64> {
+    ensure!(input.len() <= 64, "expiry duration too long");
     let mut seconds = 0_i64;
     let bare_seconds = input.bytes().all(|byte| byte.is_ascii_digit());
     while !input.is_empty() {
@@ -1198,7 +1185,8 @@ fn expiry_seconds(mut input: &str) -> Result<i64> {
             None if bare_seconds => 1,
             Some(b'm') => 60,
             Some(b'h') => 3600,
-            _ => anyhow::bail!("invalid expiry duration; use seconds, s, m or h"),
+            Some(b'd') => 86400,
+            _ => anyhow::bail!("invalid expiry duration; use seconds, s, m, h or d"),
         };
         seconds = number
             .checked_mul(multiplier)

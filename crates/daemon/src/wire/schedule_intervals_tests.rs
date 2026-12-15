@@ -8,6 +8,7 @@ fn legacy_mcp_interval_uses_only_exact_five_field_cron() -> Result<()> {
         ("1h", "0 * * * *"),
         ("1h 60m", "0 */2 * * *"),
         ("24h", "0 0 * * *"),
+        ("1d", "0 0 * * *"),
     ] {
         assert_eq!(interval_cron(interval)?, expression);
     }
@@ -18,6 +19,7 @@ fn legacy_mcp_interval_uses_only_exact_five_field_cron() -> Result<()> {
         "90m",
         "5h",
         "25h",
+        "2d",
         "99999999999999999999999h",
     ] {
         assert_eq!(
