@@ -343,3 +343,38 @@ reordering. Idle input expires after two minutes. On disconnect, the client
 must start a new stream and replay buffered audio from sequence zero. The
 host never routes results by logical client ID. Partial transcripts and
 hands-free voice turns are separate from this final-transcript protocol.
+
+## Hands-free conversation
+
+Set `voiceInput: true` in the daemon configuration alongside both the
+`voice` synthesizer and `dictation` transcriber. The default is off.
+Check `capabilities.voice.voice.enabled` and wait for a successful
+`set_voice_mode_response` selecting the intended agent. Unlike composer
+dictation, **a nonempty transcript becomes a prompt**. Only the socket
+which selected the agent receives input state and transcripts.
+
+Send `voice_audio_chunk` with `format: "audio/pcm;rate=16000;bits=16"`,
+base64 `audio` (mono little-endian signed PCM, up to 256 KiB decoded)
+and boolean `isLast`. Do not include an agent ID. The daemon analyzes
+20 ms windows. A voiced window has RMS of at least 500 and at least 40
+samples of magnitude 400 or greater. Four consecutive voiced windows
+start speech, retaining up to 200 ms including onset. A run of 660 ms of
+quiet or an explicit last chunk finishes the utterance. Unconfirmed speech
+is discarded. A recording exceeding 90 seconds is rejected, never truncated.
+
+The daemon emits `voice_input_state` with `isSpeaking` at each boundary.
+Speech onset cancels playback and requests interruption of the selected
+agent's active turn. If stopping is denied, the recording is discarded.
+At most two utterances are pending per binding. They share the process-wide
+transcriber limit with composer dictation, and results are processed in
+recording order. Before delivery the host checks the current command,
+scope and authority again. It queues the recognized text through the normal
+prompt path and sends `transcription_result` with `text` and `requestId`.
+The prompt follows ordinary history retention. Audio stays in memory and
+is passed to the configured transcriber, never included in error responses.
+
+`abort_request` cancels pending recognition and playback and requests a stop
+on the agent when input is enabled. Disabling voice, switching targets or
+disconnecting discards outstanding input. After changing the transcriber,
+enable the same agent again to refresh its binding. A new connection must
+select an agent explicitly. Recordings do not replay across connections.

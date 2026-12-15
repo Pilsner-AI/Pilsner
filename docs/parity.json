@@ -12129,9 +12129,12 @@
     "capability": "transcription_result",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/live_voice_journey.py",
+      "apps/workspace/scripts/test-support/live-voice-frames.mjs"
+    ]
   },
   {
     "id": "WIRE-6FBD75548BE5",
@@ -12326,9 +12329,12 @@
     "capability": "voice_input_state",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/live_voice_journey.py",
+      "apps/workspace/scripts/test-support/live-voice-frames.mjs"
+    ]
   },
   {
     "id": "WIRE-79AF0B0FC894",
@@ -14776,9 +14782,12 @@
     "capability": "voice_audio_chunk",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/live_voice_journey.py",
+      "apps/workspace/scripts/test-support/live-voice-frames.mjs"
+    ]
   },
   {
     "id": "WIRE-EB7B7D117D5F",

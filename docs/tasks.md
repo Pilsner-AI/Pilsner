@@ -7,13 +7,19 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
-| M8.09 Domain | External | Owner / coordinator | Two five-minute Wrangler device codes expired. Request another only when the owner is present. Verify the pilsner.app zone read-only; no DNS or deployment changes yet. |
-| M4.08 Voice input | Active | Coordinator | Verify hands-free segmentation, canceled turns and explicit voice-to-agent delivery independently of composer dictation. |
-| M9.10 Community export | Retest | Coordinator | b52616b hit two unreaped SSH children after 24 journeys. Repeat all 28 journeys from a9f28a2 with source read-only and network disabled after dependency fetch. |
+| M2.18 Launch instructions | Active | Coordinator / provider and MCP workers | Preserve configured Codex instructions, private launch settings, creation receipts, restart and policy. Exercise real adapter wire paths with a synthetic peer. |
+| M4.08 Partial dictation | Active | Coordinator / PCM and wire workers | Verify optional interim transcripts from contiguous PCM, socket ownership, cancellation and a single authoritative final result. |
+| M4.04 Host directory | Integrating | Coordinator | Worker 731799b passed seven host-link tests. Verify label, current observations, restart, removal and redaction via CLI and MCP. |
+| M9.10 Community export | Pending | Coordinator | Repeat the independent build after integrating live voice. Require 29 journeys and a matching source manifest. |
 | M0.08 GitHub administration | External | Owner | Current development uses direct main pushes. Organization migration, GitHub App and PR workflow follow the core build. |
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
+
+- M4.08 `f8bb4ed`: 13 Rust voice tests, scoped policy regression, three authenticated journeys and pinned codecs passed. Denied speech cannot be revived, and selecting the same agent picks up a reloaded transcriber. See evidence/live-voice-bindings-03.log.
+
+- M8.09: the read-only Cloudflare zone lookup on 2026-12-15 returned one active, unpaused full zone for pilsner.app. No DNS or deployment change. See evidence/pilsner-app-zone-01.json. Use the prefilled Wrangler verification URL for future device requests.
+- M9.10 `a9f28a2`: 296 Rust tests, 28 offline journeys including SSH teardown, and exact checksums for all 6,493 files passed in the standalone build. Five PostgreSQL tests run separately. No remaining containers or volumes; private engine stopped. See evidence/export-ci-a9f28a2.log.
 
 - M4.05 `d980fa3`: ten connection and framing tests, SSH child cleanup including failures, pairing and tunnels passed. See evidence/ssh-reap-01.log and evidence/ssh-reap-regression-01.log.
 - M4.08 `dac20fd`: 12 dictation tests, six managed-host tests and two pinned codec journeys passed, including same-ID socket isolation, replay, cancellation and reaping. No microphone or live speech model. See evidence/dictation-codec-01.log.

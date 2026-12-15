@@ -5,6 +5,29 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+At f8bb4ed the Rust host passed formatting, strict Clippy, 13 voice
+unit tests and the scoped live speech policy test. Synthetic PCM over two
+sockets exercised speech onset, quiet and explicit endings, authorized
+interruption, abort, agent switching, disable, disconnect and child cleanup.
+A refused onset could not be finished after access returned; on reload the
+same target picked up the new command. Revoking send during recognition
+left no transcript or new prompt on either agent. The pinned v0.21.3
+WebSocket codecs accepted all three journeys (conversation, playback and
+composer dictation). See evidence/live-voice-bindings-03.log. This did not
+test a microphone, native playback or a vendor speech model.
+
+On 2026-12-15, the read-only Cloudflare check returned a single active,
+unpaused full zone for pilsner.app. The local evidence contains just the
+zone name, type, status, pause flag and verification time. See
+evidence/pilsner-app-zone-01.json. No DNS or deployment changes were made.
+
+The independent Community export of a9f28a2 passed 296 Rust tests and
+all 28 offline journeys, including the SSH child cleanup regression.
+The exported tree contained 27 manifest roots and all 6,493 file checksums
+matched after the run. Five PostgreSQL tests remain separate. The dedicated
+engine had no containers or volumes left and was stopped. See
+evidence/export-ci-a9f28a2.log.
+
 The integrated b52616b run passed 284 Rust tests, skipping five separate
 PostgreSQL cases. All six managed-host tests and both strict Clippy checks
 passed. Its independent export verified 6,488 files, 27 manifests, the

@@ -31,7 +31,7 @@ def select(paths):
                 enable("packages")
         elif path.startswith("tests/"):
             enable("core", "export")
-            if path in {"tests/index_journey.py", "tests/rewind_provider.py", "tests/mcp_voice_journey.py", "tests/dictation_journey.py", "tests/mcp_fixture.py"}:
+            if path in {"tests/index_journey.py", "tests/rewind_provider.py", "tests/mcp_voice_journey.py", "tests/dictation_journey.py", "tests/live_voice_journey.py", "tests/mcp_fixture.py"}:
                 enable("web")
         elif path.startswith(("apps/", "sdk/")):
             enable("web", "export")
