@@ -51,6 +51,8 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 | 660a5c3 | Read-only policy simulation through the CLI and scoped HTTP API. 22 Enterprise tests and five managed-host tests passed. | docs/policy-simulation.md |
 | Agent archive | Chromium archived via /exit, located the read-only transcript from a fresh profile, and resumed the same native session. Storage pagination survived removal of the previous page boundary. | apps/workspace/scripts/smoke-agent-archive.mjs and crates/storage/tests/host.rs |
 | Catalog negotiation | Full and compact sockets, both cache validators, home scope and subscription-scoped reference updates were decoded by the pinned protocol client. | apps/workspace/scripts/test-support/queue-contract.mjs and crates/catalog/tests/compact.rs |
+| 5f58315 | 24 Enterprise tests passed, including admin-only draft preview, installed restrictions and no approval consumption. | docs/policy-simulation.md |
+| Service health | A live synthetic loopback service retained its PID, port and terminal after daemon restart. Closing and reopening the listener changed health without changing lifecycle. Natural exit reported code 7. A separate subscriber received script start and exit. | tests/service_journey.py and apps/workspace/scripts/test-support/scripts-contract.mjs |
 
 The Rust tests and WebSocket contract run against synthetic providers, temporary
 worktrees and loopback services. The SSH fixture does not contact a real SSH server.

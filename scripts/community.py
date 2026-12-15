@@ -14,6 +14,7 @@ ALLOW = [
     "crates", "apps/workspace", "apps/mobile", "apps/desktop",
     "tests/host_journey.py", "tests/index_journey.py", "tests/ssh_journey.py",
     "tests/backup_journey.py",
+    "tests/service_journey.py", "tests/service_fixture.py",
     "tests/rewind_journey.py", "tests/rewind_provider.py", "docs/codex-rollback.md",
     "docs/provider-usage.md", "docs/provider-snapshots.md",
     "docs/acp-discovery.md", "docs/provider-thinking.md",

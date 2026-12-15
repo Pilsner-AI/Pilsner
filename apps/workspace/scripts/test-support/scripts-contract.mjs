@@ -3,7 +3,16 @@ import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
-export async function scriptsContract({ rpc, cli, home, cwd, workspaceId }) {
+export async function scriptsContract({ rpc, cli, home, cwd, workspaceId, observer }) {
+  const { subscriptionId } = await observer.rpc("session.events.set_subscription.request", {
+    events: ["script_status_update"],
+  });
+  const change = (name, lifecycle) => observer.take(({ message }) =>
+    message?.type === "script_status_update" &&
+    message.payload.workspaceId === workspaceId &&
+    message.payload.subscriptionId === subscriptionId &&
+    message.payload.scripts.some(row => row.scriptName === name &&
+      row.lifecycle === lifecycle && row.terminalId));
   const host = join(home, "config.json");
   const settings = JSON.parse(readFileSync(host, "utf8"));
   const primary = join(cwd, "pilsner.json");
@@ -37,6 +46,9 @@ export async function scriptsContract({ rpc, cli, home, cwd, workspaceId }) {
   assert.equal(running.script.lifecycle, "running");
   assert.ok(running.script.terminalId);
   assert.ok(running.script.port > 0);
+  const pushed = await change("web", "running");
+  assert.equal(pushed.payload.scripts.find(row => row.scriptName === "web").terminalId,
+    running.script.terminalId);
   for (let attempt = 0; attempt < 100 && !existsSync(ready); attempt++) await delay(20);
   const [port, legacy, peer, hostAddress] = readFileSync(ready, "utf8").trim().split(":");
   assert.equal(port, legacy);
@@ -57,6 +69,9 @@ export async function scriptsContract({ rpc, cli, home, cwd, workspaceId }) {
   }
   assert.ok(rows.every(s => s.lifecycle === "stopped"));
   assert.equal(rows.find(s => s.scriptName === "check").exitCode, 0);
+  const exit = await change("check", "stopped");
+  assert.equal(exit.payload.scripts.find(row => row.scriptName === "check").exitCode, 0);
+  await observer.rpc("subscription.release.request", { subscriptionId });
   assert.equal(rows.find(s => s.scriptName === "web").terminalId, running.script.terminalId);
   writeFileSync(host, JSON.stringify(settings));
   cli("daemon", "reload");

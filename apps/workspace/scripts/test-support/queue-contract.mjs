@@ -5,7 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { WebSocket } from "ws";
 import { WSInboundMessageSchema, WSOutboundMessageSchema } from "../../packages/protocol/dist/messages.js";
 
-async function connection(listen, hello, capabilities = {}) {
+export async function connection(listen, hello, capabilities = {}) {
   const ws = new WebSocket("ws://" + listen + "/ws");
   const inbox = [];
   ws.on("message", data => inbox.push(JSON.parse(data)));
@@ -18,7 +18,7 @@ async function connection(listen, hello, capabilities = {}) {
       if (index >= 0) return WSOutboundMessageSchema.parse(inbox.splice(index, 1)[0]).message;
       await delay(5);
     }
-    throw new Error("Queue fixture timed out: " + inbox.map(x => x.message?.type).join(", "));
+    throw new Error("Host fixture timed out: " + inbox.map(x => x.message?.type).join(", "));
   };
   send({ ...hello, capabilities: { owned_subscriptions: true, explicit_event_subscriptions: true, ...capabilities } });
   assert.equal((await take(x => x.message?.type === "status")).payload.features.agentMessageQueue, true);

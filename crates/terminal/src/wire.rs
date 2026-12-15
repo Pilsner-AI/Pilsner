@@ -406,6 +406,11 @@ impl TerminalClient {
     }
 
     /// List script records in this worker, grouped by their registered workspace IDs.
+    pub fn supports_script_inventory(&self) -> bool {
+        self.script_inventory
+    }
+
+    /// Return the latest runs without walking the host's project directories.
     pub async fn script_inventory(
         &self,
     ) -> Result<BTreeMap<String, Vec<ScriptInfo>>, TerminalError> {

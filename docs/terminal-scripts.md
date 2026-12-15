@@ -25,3 +25,20 @@ workspace ID in one request. The daemon can reconcile them after reconnect
 without enumerating workspace directories. The daemon still controls which
 workspace IDs a client can see. An older worker may support `list_scripts`
 without supporting grouped inventory; that call returns `ScriptUnavailable`.
+
+The Rust daemon reads one inventory on startup, then polls every three
+seconds while scripts run. Starting or stopping a script wakes the monitor.
+For running services only, it checks the worker-assigned loopback port after
+a five-second startup period. Pending and stopped services have null health.
+One successful TCP connection marks a service healthy; two consecutive
+failures mark it unhealthy. Health measures whether a listener accepts a
+connection, not the contents of an application response. Each check has a
+500 ms budget, with at most 16 active checks per host. A new terminal ID
+starts over, even if it uses the previous port.
+
+Use `pilsner exec WORKSPACE script.list` to inspect status. Native actions
+`script.start` and `script.stop` take `workspaceId` and `scriptName`.
+Starts require a trusted workspace and applicable execution permissions.
+Clients subscribed to `script_status_update` receive lifecycle and health
+changes. Restarting the daemon reconnects to a surviving worker without
+launching a second copy of the service.

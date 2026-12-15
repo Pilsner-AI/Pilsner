@@ -132,6 +132,18 @@ impl Host {
         let bool_opt = |key: &str| args[key].as_bool().unwrap_or_default();
         match action {
             "script.list" => self.script_inventory(string(&args, "workspaceId")?).await,
+            "script.start" | "script.stop" => {
+                let method = if action == "script.start" {
+                    "workspace.script.start.request"
+                } else {
+                    "workspace.script.stop.request"
+                };
+                let mut request = args.clone();
+                if let Some(params) = args.get("params") {
+                    request["scriptName"] = params["scriptName"].clone();
+                }
+                self.script_action(&principal, method, &request).await
+            }
             "provider.usage" => self.usage_reports(args).await,
             "status" => Ok(
                 json!({"status":"running","serverId":self.server_id,"version":env!("CARGO_PKG_VERSION"),"pid":std::process::id()}),

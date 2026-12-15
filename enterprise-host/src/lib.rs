@@ -431,6 +431,8 @@ fn classify(method: &str) -> Option<Action> {
         | "checkout.forge.get_check_details.request"
         | "checkout.github.get_check_details.request" => Action::WorkspaceOpen,
         "script.run"
+        | "script.start"
+        | "script.stop"
         | "service.start"
         | "service.stop"
         | "workspace.script.start.request"

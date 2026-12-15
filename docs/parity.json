@@ -13737,9 +13737,11 @@
     "capability": "script_status_update",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/test-support/scripts-contract.mjs"
+    ]
   },
   {
     "id": "WIRE-C7F7956D3AC2",

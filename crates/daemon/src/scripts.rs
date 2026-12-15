@@ -118,9 +118,12 @@ impl Host {
             let w = self.db.call(move |db| db.workspace(&key)).await?;
             ensure!(!w.archived, "workspace is archived");
             let ctx = json!({"workspaceId":id,"scriptName":name,"cwd":w.cwd});
+            let monitor_supported;
             if method == "workspace.script.stop.request" {
                 principal.check(self.policy.as_ref(), "terminal.close", &ctx)?;
-                self.terminal().await?.stop_script(&id, &name).await?;
+                let terminal = self.terminal().await?;
+                monitor_supported = terminal.supports_script_inventory();
+                terminal.stop_script(&id, &name).await?;
             } else {
                 let settings = self.config.read().await;
                 ensure!(
@@ -148,6 +151,7 @@ impl Host {
                 principal.check(self.policy.as_ref(), operation, &ctx)?;
                 principal.check(self.policy.as_ref(), "terminal.create", &ctx)?;
                 let terminal = self.terminal().await?;
+                monitor_supported = terminal.supports_script_inventory();
                 let live = terminal.list_scripts(&id).await?;
                 ensure!(
                     !live.iter().any(|r| r.name == name && r.running),
@@ -177,7 +181,11 @@ impl Host {
                 result["terminalId"] = json!(info.terminal_id);
             }
             result["scriptName"] = json!(name);
-            let _ = self.events.send(json!({"scriptChanged":id}));
+            if monitor_supported {
+                self.health.wake.notify_one();
+            } else {
+                let _ = self.events.send(json!({"scriptChanged":id}));
+            }
         }
         let inventory = self.script_inventory(id).await?;
         result["scripts"] = inventory["scripts"].clone();
@@ -222,11 +230,10 @@ impl Host {
             row["lifecycle"] = json!(if run.running { "running" } else { "stopped" });
             row["terminalId"] = json!(run.terminal_id);
             row["exitCode"] = json!(run.exit_code);
-            row["port"] = if run.running {
-                json!(run.port)
-            } else {
-                Value::Null
-            };
+            row["health"] = json!(self.health.health(&w.id, &run).await);
+            if run.running {
+                row["port"] = json!(run.port);
+            }
         }
         Ok(result)
     }
