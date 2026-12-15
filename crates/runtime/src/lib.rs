@@ -100,10 +100,20 @@ struct Actor {
     held: bool,
     next_id: u64,
     events: broadcast::Sender<RuntimeEvent>,
+    sink: Option<mpsc::Sender<RuntimeEvent>>,
 }
 
 impl AgentRuntime {
     pub fn spawn(template: LaunchRequest) -> Self {
+        Self::start_actor(template, None)
+    }
+
+    /// Process events in order and wait for the durable consumer to accept each event.
+    pub fn spawn_durable(template: LaunchRequest, sink: mpsc::Sender<RuntimeEvent>) -> Self {
+        Self::start_actor(template, Some(sink))
+    }
+
+    fn start_actor(template: LaunchRequest, sink: Option<mpsc::Sender<RuntimeEvent>>) -> Self {
         let (commands, command_rx) = mpsc::channel(64);
         let (events, _) = broadcast::channel(512);
         let actor = Actor {
@@ -114,6 +124,7 @@ impl AgentRuntime {
             held: false,
             next_id: 1,
             events: events.clone(),
+            sink,
         };
         tokio::spawn(actor.run(command_rx));
         Self { commands, events }
@@ -165,28 +176,34 @@ impl AgentRuntime {
 }
 
 impl Actor {
-    fn emit(&self, event: RuntimeEvent) {
+    async fn emit(&self, event: RuntimeEvent) {
+        if let Some(sink) = &self.sink {
+            if sink.send(event.clone()).await.is_err() {
+                return;
+            }
+        }
         let _ = self.events.send(event);
     }
 
-    fn set_held(&mut self, held: bool) {
+    async fn set_held(&mut self, held: bool) {
         if self.held != held {
             self.held = held;
             self.emit(if held {
                 RuntimeEvent::QueueHeld
             } else {
                 RuntimeEvent::QueueReleased
-            });
+            })
+            .await;
         }
     }
 
-    fn enqueue(&mut self, item: PendingPrompt) -> Result<u64, RuntimeError> {
+    async fn enqueue(&mut self, item: PendingPrompt) -> Result<u64, RuntimeError> {
         if self.queue.len() >= QUEUE_LIMIT {
             return Err(RuntimeError::QueueFull);
         }
         let id = item.id;
         self.queue.push_back(item);
-        self.emit(RuntimeEvent::Queued { id });
+        self.emit(RuntimeEvent::Queued { id }).await;
         Ok(id)
     }
 
@@ -211,7 +228,7 @@ impl Actor {
                     action: None,
                     terminal: None,
                 });
-                self.emit(RuntimeEvent::TurnStarted { id: item.id });
+                self.emit(RuntimeEvent::TurnStarted { id: item.id }).await;
                 Ok(())
             }
             Err(err) => {
@@ -220,8 +237,9 @@ impl Actor {
                     event: ProviderEvent::Failed {
                         message: err.to_string(),
                     },
-                });
-                self.set_held(true);
+                })
+                .await;
+                self.set_held(true).await;
                 Err(err)
             }
         }
@@ -230,6 +248,10 @@ impl Actor {
     async fn run(mut self, mut commands: mpsc::Receiver<Command>) {
         let (done, mut results) = mpsc::channel(4);
         loop {
+            if self.sink.as_ref().is_some_and(mpsc::Sender::is_closed) {
+                self.close().await;
+                return;
+            }
             if self.active.is_none() {
                 if let Some(item) = self.replacement.take().or_else(|| {
                     if self.held {
@@ -244,7 +266,7 @@ impl Actor {
             tokio::select! {
                 command = commands.recv() => match command {
                     Some(Command::Send { prompt, behavior, reply }) => self.send(prompt, behavior, reply, &done).await,
-                    Some(Command::Stop(reply)) => self.stop(reply, &done),
+                    Some(Command::Stop(reply)) => self.stop(reply, &done).await,
                     Some(Command::Snapshot(reply)) => { let _ = reply.send(self.snapshot()); }
                     Some(Command::Shutdown(reply)) => {
                         self.close().await;
@@ -253,9 +275,9 @@ impl Actor {
                     }
                     None => { self.close().await; return; }
                 },
-                result = results.recv() => if let Some((id, result)) = result { self.on_control(id, result); },
+                result = results.recv() => if let Some((id, result)) = result { self.on_control(id, result).await; },
                 event = async { self.active.as_mut().expect("guarded").events.recv().await }, if self.active.as_ref().is_some_and(|turn| turn.terminal.is_none()) => {
-                    self.on_event(event.unwrap_or_else(|| ProviderEvent::Failed { message: "provider event stream closed before a terminal event".into() }));
+                    self.on_event(event.unwrap_or_else(|| ProviderEvent::Failed { message: "provider event stream closed before a terminal event".into() })).await;
                 },
             }
         }
@@ -272,9 +294,9 @@ impl Actor {
         self.next_id += 1;
         let item = PendingPrompt { id, prompt };
         if behavior == SendBehavior::Queue {
-            let result = self.enqueue(item);
+            let result = self.enqueue(item).await;
             if result.is_ok() {
-                self.set_held(false);
+                self.set_held(false).await;
             }
             let _ = reply.send(result);
             return;
@@ -286,7 +308,7 @@ impl Actor {
                 .map(|()| id)
                 .map_err(RuntimeError::from);
             if result.is_ok() {
-                self.set_held(false);
+                self.set_held(false).await;
             }
             let _ = reply.send(result);
             return;
@@ -317,7 +339,7 @@ impl Actor {
         });
     }
 
-    fn stop(
+    async fn stop(
         &mut self,
         reply: oneshot::Sender<Result<bool, RuntimeError>>,
         done: &mpsc::Sender<(u64, Result<(), ProviderError>)>,
@@ -334,13 +356,13 @@ impl Actor {
         let control = active.control.clone();
         let id = active.id;
         let done = done.clone();
-        self.set_held(true);
+        self.set_held(true).await;
         tokio::spawn(async move {
             let _ = done.send((id, control.cancel().await)).await;
         });
     }
 
-    fn on_control(&mut self, turn_id: u64, result: Result<(), ProviderError>) {
+    async fn on_control(&mut self, turn_id: u64, result: Result<(), ProviderError>) {
         let Some(active) = self.active.as_mut().filter(|active| active.id == turn_id) else {
             return;
         };
@@ -354,26 +376,28 @@ impl Actor {
                     self.emit(RuntimeEvent::Steered {
                         id: item.id,
                         turn_id,
-                    });
+                    })
+                    .await;
                     Ok(item.id)
                 } else {
-                    self.enqueue(item)
+                    self.enqueue(item).await
                 };
                 if response.is_ok() {
-                    self.set_held(false);
+                    self.set_held(false).await;
                 }
                 let _ = reply.send(response);
             }
             InFlight::Replace { item, reply } => {
                 let result = if terminal.is_some() { Ok(()) } else { result };
-                let response = result
-                    .map(|()| {
+                let response = match result {
+                    Ok(()) => {
                         let id = item.id;
                         self.replacement = Some(item);
-                        self.set_held(false);
-                        id
-                    })
-                    .map_err(RuntimeError::from);
+                        self.set_held(false).await;
+                        Ok(id)
+                    }
+                    Err(err) => Err(RuntimeError::from(err)),
+                };
                 let _ = reply.send(response);
             }
             InFlight::Stop { reply } => {
@@ -386,11 +410,11 @@ impl Actor {
             }
         }
         if let Some(event) = terminal {
-            self.finish_active(turn_id, event);
+            self.finish_active(turn_id, event).await;
         }
     }
 
-    fn on_event(&mut self, event: ProviderEvent) {
+    async fn on_event(&mut self, event: ProviderEvent) {
         let Some(active) = self.active.as_mut() else {
             return;
         };
@@ -404,16 +428,16 @@ impl Actor {
             if active.action.is_some() {
                 active.terminal = Some(event);
             } else {
-                self.finish_active(id, event);
+                self.finish_active(id, event).await;
             }
         } else {
-            self.emit(RuntimeEvent::Provider { id, event });
+            self.emit(RuntimeEvent::Provider { id, event }).await;
         }
     }
 
-    fn finish_active(&mut self, id: u64, event: ProviderEvent) {
+    async fn finish_active(&mut self, id: u64, event: ProviderEvent) {
         self.active = None;
-        self.emit(RuntimeEvent::Provider { id, event });
+        self.emit(RuntimeEvent::Provider { id, event }).await;
     }
 
     async fn close(mut self) {
