@@ -302,7 +302,7 @@ fn postgres_reply_claim_is_durable_and_exclusive() {
     let report = Report {
         lease_token: job.lease_token,
         status: "succeeded".into(),
-        output: None,
+        output: Some(json!({"text":"private output fixture"})),
         agent_id: None,
         session_available: false,
     };
@@ -335,8 +335,18 @@ fn postgres_reply_claim_is_durable_and_exclusive() {
             .unwrap()
             .is_none()
     );
-    assert_eq!(
-        first.activity(&org, 1, 0, None).unwrap().runs[0]["reply_state"],
-        "sent"
+    let full = first.activity(&org, 1, 0, None).unwrap();
+    assert_eq!(full.runs[0]["reply_state"], "sent");
+    assert!(
+        full.runs[0]["details"]
+            .as_str()
+            .unwrap()
+            .contains("private output fixture")
     );
+    let summary = second
+        .activity_view(&org, 1, 0, Some("succeeded"), true)
+        .unwrap();
+    assert_eq!(summary.runs[0]["reply_state"], "sent");
+    assert_eq!(summary.runs[0]["reply_attempts"], 1);
+    assert!(summary.runs[0].get("details").is_none());
 }

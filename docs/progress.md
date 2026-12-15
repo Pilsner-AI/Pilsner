@@ -5,6 +5,12 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+The five isolated PostgreSQL 16.16 checks passed after dd44799. A worker
+reported synthetic private output twice with the same lease. Two claimers
+produced one reply delivery. The full activity view retained that output;
+the filtered summary on the other connection reported one attempt and sent
+status without a details field. See evidence/hub-reply-pg-01.log.
+
 At dd44799, agent inspection resolved prefixes within the active workspace.
 Formatted output omitted native permission details, while plain --json
 retained the original script interface. Inspection, mode, list and OpenCode

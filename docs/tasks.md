@@ -9,6 +9,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | --- | --- | --- | --- |
 | M0.09 Dependency remediation | Active | Coordinator / nested_updates | At c8ad964: 62 open alerts (0 critical, 30 high, 27 medium, 5 low), down from 369 at intake. Review 15 open updates, check remaining graphical transitives and refresh after the Electron and EAS updates. |
 | M2.17 CLI integration | Active | Coordinator | Verify 42 journeys in an independent Community build, including scoped agent inspection. |
+| M2.02, M2.17 Worktree commands | Active | Coordinator | Connect Rust CLI creation, scoped listing and recoverable archive to the existing host journal. Check local refs, checkout and retry with disposable repositories. |
 | M5.15 Hub activity | Active | Coordinator / opencode_variants | Exercise the reply summary on PostgreSQL. Add scoped filters and pagination with a browser journey. |
 | M4.13 Client import | Blocked | Coordinator | Neither pinned release exposes a supported draft or layout export. Keep both stores intact and define a verified export path before import. |
 | Operations: Hermes | Deferred | Owner | Provision bot access on a separate machine when requested. No agent or Send As grant is currently required. |
@@ -19,6 +20,8 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
+
+- M5.15: five PostgreSQL 16.16 checks passed including full and summary activity from separate connections, reply status, attempt count and private output exclusion. Fixture cleanup passed; the private engine was stopped. See evidence/hub-reply-pg-01.log.
 
 - M2.17 `befd6ad`, M5.15 `dd44799`: scoped agent inspection, modes, list and OpenCode journeys, strict Clippy, 21 Hub tests and the Chrome activity journey passed. PostgreSQL runs separately. See evidence/inspect-replies-01.log.
 - M0.09 `6a58e8e`, `1c519ac`: 155 desktop tests, clean npm resolution, archive round trip and updater metadata checks passed. See evidence/desktop-deps-01.log, evidence/desktop-updater-02.log and evidence/desktop-deps-smoke-01.log.
