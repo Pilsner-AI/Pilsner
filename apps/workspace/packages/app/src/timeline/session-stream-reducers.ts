@@ -753,10 +753,35 @@ function mergePrependedCanonicalTail(olderTail: StreamItem[], currentTail: Strea
     return olderTail;
   }
 
+  // Most historical prompts are disjoint from the retained page. Rule out impossible
+  // matches once; keep the full reconciliation policy for identities that might overlap.
+  const clientIds = new Set<string>();
+  const messageIds = new Set<string>();
+  const legacyText = new Set<string>();
+  const legacyClientIds = new Set<string>();
+  if (olderTail.some((item) => item.kind === "user_message")) {
+    for (const item of currentTail) {
+      if (item.kind !== "user_message") continue;
+      if (item.clientMessageId !== undefined) clientIds.add(item.clientMessageId);
+      if (item.messageId !== undefined) messageIds.add(item.messageId);
+      else if (item.clientMessageId !== undefined) {
+        legacyClientIds.add(item.clientMessageId);
+        legacyText.add(item.text);
+      }
+    }
+  }
+
   const remainingOlder: StreamItem[] = [];
   let reconciledCurrent = currentTail;
   for (const item of olderTail) {
-    if (item.kind !== "user_message") {
+    if (
+      item.kind !== "user_message" ||
+      !(
+        (item.clientMessageId !== undefined && clientIds.has(item.clientMessageId)) ||
+        (item.messageId !== undefined &&
+          (messageIds.has(item.messageId) || legacyClientIds.has(item.messageId) || legacyText.has(item.text)))
+      )
+    ) {
       remainingOlder.push(item);
       continue;
     }
@@ -764,7 +789,7 @@ function mergePrependedCanonicalTail(olderTail: StreamItem[], currentTail: Strea
       tail: reconciledCurrent,
       head: [],
       message: item,
-      insert: "prepend-tail",
+      insert: "none",
       presentation: "existing",
     });
     if (result.location?.matched) {
