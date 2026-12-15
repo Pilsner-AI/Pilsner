@@ -1,0 +1,264 @@
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use pilsner_host_links::{
+    Operation, Owner, Registry, RelayEndpoint, RelayHost, RequestContext, Scope,
+};
+use serde_json::{Value, json};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
+use tempfile::TempDir;
+use tokio::{net::TcpListener, sync::oneshot, task::JoinHandle, time::timeout};
+
+struct Running {
+    stop: oneshot::Sender<()>,
+    task: JoinHandle<anyhow::Result<()>>,
+}
+
+impl Running {
+    fn start(owner: Owner, endpoint: RelayEndpoint, count: Arc<AtomicUsize>) -> Self {
+        let (stop, signal) = oneshot::channel();
+        let host = RelayHost::new(owner, endpoint);
+        let task = tokio::spawn(async move {
+            host.serve(
+                async {
+                    let _ = signal.await;
+                },
+                move |context: RequestContext, op: Operation| {
+                    let count = count.clone();
+                    async move {
+                        count.fetch_add(1, Ordering::SeqCst);
+                        let (method, args) = op.rpc();
+                        Ok(json!({"host":context.host_id,"device":context.device_id,
+                        "method":method,"args":args,"key":context.key}))
+                    }
+                },
+            )
+            .await
+        });
+        Self { stop, task }
+    }
+
+    async fn stop(self) {
+        let _ = self.stop.send(());
+        timeout(Duration::from_secs(5), self.task)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+    }
+}
+
+async fn relay() -> (RelayEndpoint, JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let task = tokio::spawn(async move {
+        axum::serve(listener, pilsner_relay::relay()).await.unwrap();
+    });
+    (RelayEndpoint::parse(&format!("ws://{addr}")).unwrap(), task)
+}
+
+#[tokio::test]
+async fn invitations_are_one_use_and_devices_reconnect_and_revoke_across_restart() {
+    let root = TempDir::new().unwrap();
+    let (endpoint, relay) = relay().await;
+    let owner_path = root.path().join("owner");
+    let registry_path = root.path().join("registry");
+    let owner = Owner::open(&owner_path, "srv_one").unwrap();
+    let count = Arc::new(AtomicUsize::new(0));
+    let first = Running::start(owner.clone(), endpoint.clone(), count.clone());
+    let token = owner
+        .invite(&endpoint, Scope::Interact, Duration::from_secs(600))
+        .unwrap();
+    let registry = Registry::open(&registry_path).unwrap();
+    let challenger = Registry::open(&root.path().join("other-registry")).unwrap();
+    let (a, b) = tokio::join!(
+        registry.pair(&token, "fixture"),
+        challenger.pair(&token, "another-fixture")
+    );
+    assert_ne!(a.is_ok(), b.is_ok(), "exactly one redemption succeeds");
+    let winner = if a.is_ok() {
+        &registry_path
+    } else {
+        &root.path().join("other-registry")
+    };
+    let grant = a.or(b).unwrap();
+    assert!(registry.pair(&token, "replay").await.is_err());
+    let mut client = Registry::open(winner)
+        .unwrap()
+        .connect("srv_one")
+        .await
+        .unwrap();
+    let status = client.request(Operation::Status).await.unwrap();
+    assert_eq!(status["host"], "srv_one");
+    assert_eq!(status["device"], grant.device_id);
+    let sent = client
+        .request(Operation::SendPrompt {
+            id: "agt_fake".into(),
+            prompt: "Synthetic test".into(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(sent["method"], "agent.send");
+    assert_eq!(sent["args"]["prompt"], "Synthetic test");
+    assert_ne!(status["key"], sent["key"]);
+    client.close().await.unwrap();
+    first.stop().await;
+    drop(owner);
+
+    let owner = Owner::open(&owner_path, "srv_one").unwrap();
+    assert_eq!(owner.devices().unwrap().len(), 1);
+    let second = Running::start(owner.clone(), endpoint.clone(), count.clone());
+    let persisted = Registry::open(winner).unwrap();
+    assert_eq!(persisted.hosts().unwrap(), vec![grant.clone()]);
+    let mut active = persisted.connect("srv_one").await.unwrap();
+    assert!(owner.revoke(&grant.device_id).unwrap());
+    assert!(!owner.revoke(&grant.device_id).unwrap());
+    assert!(active.request(Operation::Projects).await.is_err());
+    assert!(persisted.connect("srv_one").await.is_err());
+    assert_eq!(
+        count.load(Ordering::SeqCst),
+        2,
+        "revoked request cannot reach host callback"
+    );
+    assert!(owner.devices().unwrap()[0].revoked_at.is_some());
+    second.stop().await;
+    relay.abort();
+}
+
+#[tokio::test]
+async fn one_registry_connects_to_both_pinned_hosts_and_scope_limits_work() {
+    let root = TempDir::new().unwrap();
+    let (endpoint, relay) = relay().await;
+    let first_owner = Owner::open(&root.path().join("one"), "srv_one").unwrap();
+    let other_owner = Owner::open(&root.path().join("two"), "srv_two").unwrap();
+    let count = Arc::new(AtomicUsize::new(0));
+    let first = Running::start(first_owner.clone(), endpoint.clone(), count.clone());
+    let second = Running::start(other_owner.clone(), endpoint.clone(), count.clone());
+    let registry = Registry::open(&root.path().join("registry")).unwrap();
+    let first_token = first_owner
+        .invite(&endpoint, Scope::Observe, Duration::from_secs(600))
+        .unwrap();
+    let second_token = other_owner
+        .invite(&endpoint, Scope::Interact, Duration::from_secs(600))
+        .unwrap();
+    registry.pair(&first_token, "desktop").await.unwrap();
+    registry.pair(&second_token, "desktop").await.unwrap();
+    assert_eq!(registry.hosts().unwrap().len(), 2);
+    let mut read = registry.connect("srv_one").await.unwrap();
+    let mut write = registry.connect("srv_two").await.unwrap();
+    assert!(
+        read.request(Operation::SendPrompt {
+            id: "agent".into(),
+            prompt: "this cannot run".into()
+        })
+        .await
+        .is_err()
+    );
+    assert_eq!(count.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        read.request(Operation::Workspaces).await.unwrap()["host"],
+        "srv_one"
+    );
+    assert_eq!(
+        write.request(Operation::Agents).await.unwrap()["host"],
+        "srv_two"
+    );
+
+    let counterfeit = Owner::open(&root.path().join("counterfeit"), "srv_one").unwrap();
+    let untrusted = counterfeit
+        .invite(&endpoint, Scope::Interact, Duration::from_secs(600))
+        .unwrap();
+    assert!(
+        registry
+            .pair(&untrusted, "attempt")
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("key changed")
+    );
+    assert!(registry.remove("srv_two").unwrap());
+    assert!(registry.connect("srv_two").await.is_err());
+    first.stop().await;
+    second.stop().await;
+    relay.abort();
+}
+
+#[tokio::test]
+async fn host_enforces_invite_expiry_and_pinned_noise_key() {
+    let root = TempDir::new().unwrap();
+    let (endpoint, relay) = relay().await;
+    let owner = Owner::open(&root.path().join("owner"), "srv_fixture").unwrap();
+    let registry = Registry::open(&root.path().join("registry")).unwrap();
+    let count = Arc::new(AtomicUsize::new(0));
+    let server = Running::start(owner.clone(), endpoint.clone(), count);
+    let token = owner
+        .invite(&endpoint, Scope::Observe, Duration::from_secs(1))
+        .unwrap();
+    let prefix = "pilsner-invite-v1.";
+    let bytes = URL_SAFE_NO_PAD
+        .decode(token.strip_prefix(prefix).unwrap())
+        .unwrap();
+    let mut fields: Value = serde_json::from_slice(&bytes).unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    // Altering the client-side expiration cannot extend the source DB grant.
+    fields["expires"] = json!(4_000_000_000_i64);
+    let invalid = format!(
+        "{prefix}{}",
+        URL_SAFE_NO_PAD.encode(serde_json::to_vec(&fields).unwrap())
+    );
+    assert!(registry.pair(&invalid, "fixture").await.is_err());
+    assert!(owner.devices().unwrap().is_empty());
+
+    let token = owner
+        .invite(&endpoint, Scope::Observe, Duration::from_secs(600))
+        .unwrap();
+    let bytes = URL_SAFE_NO_PAD
+        .decode(token.strip_prefix(prefix).unwrap())
+        .unwrap();
+    let mut fields: Value = serde_json::from_slice(&bytes).unwrap();
+    let wrong = Owner::open(&root.path().join("wrong"), "srv_other")
+        .unwrap()
+        .invite(&endpoint, Scope::Observe, Duration::from_secs(600))
+        .unwrap();
+    let wrong: Value = serde_json::from_slice(
+        &URL_SAFE_NO_PAD
+            .decode(wrong.strip_prefix(prefix).unwrap())
+            .unwrap(),
+    )
+    .unwrap();
+    fields["key"] = wrong["key"].clone();
+    let invalid = format!(
+        "{prefix}{}",
+        URL_SAFE_NO_PAD.encode(serde_json::to_vec(&fields).unwrap())
+    );
+    assert!(registry.pair(&invalid, "fixture").await.is_err());
+    assert!(owner.devices().unwrap().is_empty());
+    assert!(registry.pair(&token, "fixture").await.is_ok());
+    server.stop().await;
+    relay.abort();
+}
+
+#[test]
+fn accepts_only_explicit_tls_or_literal_loopback_endpoints() {
+    for invalid in [
+        "ws://example.test/ws",
+        "ws://localhost/ws",
+        "https://example.test/ws",
+        "wss://user:pass@example.test/ws",
+        "wss://example.test/ws?role=server",
+        "wss://example.test/ws#value",
+    ] {
+        assert!(RelayEndpoint::parse(invalid).is_err(), "{invalid}");
+    }
+    assert_eq!(
+        RelayEndpoint::parse("wss://example.test")
+            .unwrap()
+            .to_string(),
+        "wss://example.test/ws"
+    );
+    assert!(RelayEndpoint::parse("ws://[::1]:9876/ws").is_ok());
+}

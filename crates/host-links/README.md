@@ -1,0 +1,58 @@
+# Pilsner host links
+
+The host-link library connects paired devices to Pilsner hosts over the v2
+relay transport. It adds no listener to the daemon and makes no network
+connection until an operator configures a relay and the caller starts
+`RelayHost::serve`.
+
+- On a host, open `Owner::open(private_directory, server_id)` with its stable
+  Pilsner server ID. Parse the chosen relay using `RelayEndpoint::parse` and
+  run `RelayHost::new(owner.clone(), relay.clone()).serve(shutdown, handler)`.
+  The async handler receives a `RequestContext` and validated `Operation`.
+  `Operation::rpc()` supplies the fixed host method and its JSON parameters.
+  Forward `RequestContext::key` to the host's operation receipt path.
+- The local owner calls `owner.invite(&relay, scope, ttl)` and privately
+  sends the returned token. It carries the relay route, expiry, host key
+  and one-use secret. No remote operation creates invitations or grants.
+  `owner.devices()` lists grants without secrets; `owner.revoke(device_id)`
+  revokes one.
+- On a device, open `Registry::open(private_directory)`, then call
+  `registry.pair(&token, "device label").await`. `registry.hosts()` lists
+  saved hosts. `registry.connect(host_id).await` opens a fresh authenticated
+  connection for `client.request(operation).await`. A registry can store
+  multiple hosts, and a pinned host key cannot change through re-pairing.
+  `registry.remove(host_id)` forgets that local entry; use owner revocation
+  to invalidate the device at the host.
+
+An invitation expires after its configured lifetime (one second to seven days,
+at second resolution). Redeeming it consumes it and inserts the device grant
+in one transaction. If the network drops after consumption, ask the owner
+for a fresh token. Grant secrets are random bearer values; the host database
+stores only their digests. The device registry stores the credential it needs
+to reconnect. On Unix both stores require private directories and databases;
+on Windows place them under the operator's ACL-protected profile. They are
+not encrypted at rest by this library. Keep the owner database to preserve the
+host key and grants across restarts.
+
+Observe grants can read status, projects, workspaces, agents, and agent
+timelines. Interact grants can also send prompts to existing agents. These are
+host-wide scopes, so pair only devices allowed to read the host's work and,
+for Interact, to direct its agents. The daemon handler controls the actual data
+it returns. There is no generic RPC, shell, terminal, settings, credential
+management, or host administration operation. Revocation is checked at every
+request and closes idle connections on their next check. It does not cancel
+work the host has already admitted. A disconnect or timeout never retries a
+prompt automatically.
+
+Application records use the relay's protected Noise NK transport with a
+pinned host public key, followed by device authentication inside that channel.
+TLS is required for non-loopback relays. The relay can see routing IDs, sizes
+and timing, and can disrupt service, but does not receive the invitation
+secret, the device grant, or request plaintext. This is a Pilsner device
+protocol over the Paseo-compatible relay; it is not a replacement for Paseo's
+pairing UI or an implementation of its daemon operation wire schema.
+
+Integration tests start the actual relay on loopback and exercise two owners,
+scope checks, concurrent redemption, expiry, wrong host keys, reconnect after
+restart, and revocation; they use a synthetic host callback and no real device
+or provider.
