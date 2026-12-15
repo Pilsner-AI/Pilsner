@@ -7,6 +7,7 @@ mod agent_logs;
 mod agent_mode;
 mod agent_send;
 mod agent_update;
+mod daemon_config;
 mod daemon_status;
 mod directory;
 mod launch_scope;
@@ -203,6 +204,9 @@ enum Daemon {
     /// Show aggregate queue, recovery, storage and process statistics.
     Diagnostics,
     Reload,
+    /// Read or edit the selected local home's persisted configuration.
+    #[command(subcommand)]
+    Config(daemon_config::Operation),
 }
 #[derive(Subcommand)]
 enum Workspace {
@@ -584,7 +588,7 @@ async fn execute(mut cli: Cli) -> Result<()> {
                     Workspace::Ls { .. } | Workspace::Create(_) | Workspace::Archive(_)
                 )
                 | Command::Terminal(_)
-                | Command::Daemon(Daemon::Status)
+                | Command::Daemon(Daemon::Status | Daemon::Config(_))
                 | Command::Usage(_)
                 | Command::Ls(_)
                 | Command::Stop(_)
@@ -612,6 +616,9 @@ async fn execute(mut cli: Cli) -> Result<()> {
         raw_json: cli.json && cli.output_format.is_none(),
     };
     match command {
+        Command::Daemon(Daemon::Config(op)) => {
+            return daemon_config::execute(&home, remote, op, cli.output(), cli.quiet).await;
+        }
         Command::Daemon(Daemon::Status)
             if !cli.json || cli.output_format.is_some() || cli.quiet =>
         {

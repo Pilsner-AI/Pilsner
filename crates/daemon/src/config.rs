@@ -120,8 +120,15 @@ impl Config {
         if !file.try_exists()? {
             return Ok(Self::default());
         }
-        let config: Self =
-            serde_json::from_slice(&fs::read(&file)?).context("invalid Pilsner config.json")?;
+        let config = Self::parse(&fs::read(&file)?)?;
+        if config.password_file.is_some() {
+            config.password()?;
+        }
+        Ok(config)
+    }
+
+    fn parse(bytes: &[u8]) -> Result<Self> {
+        let config: Self = serde_json::from_slice(bytes).context("invalid Pilsner config.json")?;
         let _: std::net::SocketAddr = config.listen.parse()?;
         super::profiles::validate(&config.agent_profiles)?;
         if let Some(command) = &config.voice {
@@ -148,9 +155,6 @@ impl Config {
                 config.password_file.is_some(),
                 "configure passwordFile for remote access"
             );
-        }
-        if config.password_file.is_some() {
-            config.password()?;
         }
         Ok(config)
     }
@@ -276,8 +280,23 @@ impl std::ops::Deref for Settings {
 impl Settings {
     pub fn read(home: &Path) -> Result<Self> {
         let config = Config::read(home)?;
+        let catalog = config.catalog()?;
+        let forge = pilsner_forge::ForgeBridge::new(config.forge.clone())?;
+        let tunnels = pilsner_tunnels::TunnelManager::load(home)?;
+        Ok(Self {
+            config,
+            launch_revision: Arc::new(()),
+            catalog,
+            forge,
+            tunnels,
+        })
+    }
+}
+
+impl Config {
+    fn catalog(&self) -> Result<Catalog> {
         let mut profiles = BTreeMap::new();
-        for (id, item) in &config.providers {
+        for (id, item) in &self.providers {
             let adapter = item.adapter.as_deref().unwrap_or(id);
             let (native, command, args) = match adapter {
                 "antigravity" => (Adapter::Acp, "agy", vec!["acp"]),
@@ -318,18 +337,29 @@ impl Settings {
             profile.probe_args.clone_from(&item.probe_args);
             profiles.insert(id.clone(), profile);
         }
-        let catalog = Catalog::new(CatalogConfig {
+        Catalog::new(CatalogConfig {
             profiles,
             ..Default::default()
-        })?;
-        let forge = pilsner_forge::ForgeBridge::new(config.forge.clone())?;
-        let tunnels = pilsner_tunnels::TunnelManager::load(home)?;
-        Ok(Self {
-            config,
-            launch_revision: Arc::new(()),
-            catalog,
-            forge,
-            tunnels,
         })
     }
+}
+
+/// Validate a proposed document without starting providers, opening the database, or contacting a relay.
+#[cfg(unix)]
+pub(crate) fn validate_edit(bytes: &[u8]) -> Result<()> {
+    let config = Config::parse(bytes)?;
+    let listen: std::net::SocketAddr = config.listen.parse()?;
+    ensure!(
+        listen.ip().is_loopback() || config.allow_remote,
+        "remote bind requires allowRemote"
+    );
+    if let Some(url) = &config.relay_url {
+        pilsner_host_links::RelayEndpoint::parse(url)?;
+    }
+    if let Some(path) = &config.password_file {
+        super::config_home::validate_password_file(path)?;
+    }
+    config.catalog()?;
+    pilsner_forge::ForgeBridge::new(config.forge)?;
+    Ok(())
 }

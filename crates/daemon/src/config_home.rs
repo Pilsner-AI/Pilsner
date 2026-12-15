@@ -1,0 +1,209 @@
+//! The local config editor uses directory descriptors to avoid following symlinks.
+use anyhow::{Context, Result, bail, ensure};
+use rustix::{
+    fs::{self, AtFlags, Mode, OFlags},
+    io::Errno,
+};
+use std::{
+    fs::{File, TryLockError},
+    io::{Read, Write},
+    os::{fd::OwnedFd, unix::fs::MetadataExt},
+    path::{Component, Path},
+};
+
+const CONFIG: &str = "config.json";
+const MAX_CONFIG: u64 = 1024 * 1024;
+const MAX_RUNTIME: u64 = 8192;
+const READ: OFlags = OFlags::RDONLY
+    .union(OFlags::NOFOLLOW)
+    .union(OFlags::CLOEXEC)
+    .union(OFlags::NONBLOCK);
+const DIRECTORY: OFlags = READ.union(OFlags::DIRECTORY);
+
+pub struct Home(OwnedFd);
+
+impl Home {
+    pub fn open(path: &Path) -> Result<Option<Self>> {
+        ensure!(
+            path.parent().is_some() && !path.ends_with(".paseo"),
+            "invalid Pilsner home"
+        );
+        Ok(open_directory(path)?.map(Self))
+    }
+
+    pub fn lock(&self) -> Result<File> {
+        ensure_private(&self.0)?;
+        let lock = File::from(fs::openat(
+            &self.0,
+            "config.lock",
+            OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK | OFlags::CREATE,
+            Mode::RUSR | Mode::WUSR,
+        )?);
+        let meta = lock.metadata()?;
+        ensure!(
+            meta.is_file()
+                && meta.nlink() == 1
+                && meta.mode() & 0o077 == 0
+                && meta.uid() == File::from(self.0.try_clone()?).metadata()?.uid(),
+            "invalid configuration lock file"
+        );
+        match lock.try_lock() {
+            Ok(()) => Ok(lock),
+            Err(TryLockError::WouldBlock) => {
+                bail!("Another process is editing this configuration.")
+            }
+            Err(TryLockError::Error(error)) => Err(error.into()),
+        }
+    }
+
+    pub fn read(&self) -> Result<Option<Vec<u8>>> {
+        read(&self.0, CONFIG, MAX_CONFIG, false)
+    }
+
+    /// Called under the config lock, after any user input has been parsed.
+    pub fn replace(&self, bytes: &[u8]) -> Result<()> {
+        ensure!(
+            bytes.len() as u64 <= MAX_CONFIG,
+            "configuration exceeds the size limit"
+        );
+        super::config::validate_edit(bytes)
+            .map_err(|_| anyhow::anyhow!("The resulting config.json is invalid."))?;
+        let name = format!(".config-{}.tmp", uuid::Uuid::new_v4());
+        let mut file = File::from(fs::openat(
+            &self.0,
+            name.as_str(),
+            OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::CREATE | OFlags::EXCL,
+            Mode::RUSR | Mode::WUSR,
+        )?);
+        let staged = (|| -> Result<()> {
+            fs::fchmod(&file, Mode::RUSR | Mode::WUSR)?;
+            file.write_all(bytes)?;
+            file.sync_all()?;
+            fs::renameat(&self.0, name.as_str(), &self.0, CONFIG)?;
+            Ok(())
+        })();
+        if staged.is_err() {
+            let _ = fs::unlinkat(&self.0, name.as_str(), AtFlags::empty());
+        }
+        staged?;
+        File::from(self.0.try_clone()?)
+            .sync_all()
+            .context("Configuration was saved, but could not be synced to disk.")
+    }
+
+    pub fn runtime(&self) -> Result<Option<Runtime>> {
+        let dir = match fs::openat(&self.0, "runtime", DIRECTORY, Mode::empty()) {
+            Ok(dir) => dir,
+            Err(Errno::NOENT) => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        ensure_private(&dir)?;
+        Ok(Some(Runtime(dir)))
+    }
+}
+
+pub struct Runtime(OwnedFd);
+
+impl Runtime {
+    pub fn is_owned(&self) -> Result<bool> {
+        let Some(lock) = regular_file(&self.0, "host.lock", false)? else {
+            return Ok(false);
+        };
+        // An unlocked file may be left behind by a stopped daemon.
+        match lock.try_lock_shared() {
+            Ok(()) => Ok(false),
+            Err(TryLockError::WouldBlock) => Ok(true),
+            Err(TryLockError::Error(error)) => Err(error.into()),
+        }
+    }
+
+    pub fn endpoint(&self) -> Result<Option<super::Endpoint>> {
+        read(&self.0, "endpoint.json", MAX_RUNTIME, true)?
+            .map(|bytes| serde_json::from_slice(&bytes).map_err(Into::into))
+            .transpose()
+    }
+
+    pub fn credential(&self) -> Result<String> {
+        let bytes = read(&self.0, "local-credential", MAX_RUNTIME, true)?
+            .context("missing local credential")?;
+        Ok(String::from_utf8(bytes)?)
+    }
+}
+
+fn open_directory(path: &Path) -> Result<Option<OwnedFd>> {
+    ensure!(path.is_absolute(), "directory must have an absolute path");
+    let mut dir = fs::open("/", DIRECTORY, Mode::empty())?;
+    for part in path.components() {
+        match part {
+            Component::Normal(part) => match fs::openat(&dir, part, DIRECTORY, Mode::empty()) {
+                Ok(next) => dir = next,
+                Err(Errno::NOENT) => return Ok(None),
+                Err(error) => return Err(error.into()),
+            },
+            Component::RootDir => (),
+            _ => bail!("invalid directory path"),
+        }
+    }
+    Ok(Some(dir))
+}
+
+fn ensure_private(dir: &OwnedFd) -> Result<()> {
+    ensure!(
+        fs::fstat(dir)?.st_mode & 0o077 == 0,
+        "The selected directory must be private (0700)."
+    );
+    Ok(())
+}
+
+fn regular_file(
+    dir: &OwnedFd,
+    name: impl AsRef<std::ffi::OsStr>,
+    private: bool,
+) -> Result<Option<File>> {
+    let file = match fs::openat(dir, name.as_ref(), READ, Mode::empty()) {
+        Ok(fd) => File::from(fd),
+        Err(Errno::NOENT) => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let meta = file.metadata()?;
+    ensure!(
+        meta.is_file() && (!private || (meta.nlink() == 1 && meta.mode() & 0o077 == 0)),
+        "expected a regular file with the required permissions"
+    );
+    Ok(Some(file))
+}
+
+fn read(
+    dir: &OwnedFd,
+    name: impl AsRef<std::ffi::OsStr>,
+    limit: u64,
+    private: bool,
+) -> Result<Option<Vec<u8>>> {
+    let Some(file) = regular_file(dir, name, private)? else {
+        return Ok(None);
+    };
+    let mut bytes = Vec::new();
+    file.take(limit + 1).read_to_end(&mut bytes)?;
+    ensure!(
+        bytes.len() as u64 <= limit,
+        "configuration file exceeds the size limit"
+    );
+    Ok(Some(bytes))
+}
+
+pub(super) fn validate_password_file(path: &Path) -> Result<()> {
+    let dir = open_directory(path.parent().context("passwordFile must be absolute")?)?
+        .context("passwordFile directory does not exist")?;
+    let bytes = read(
+        &dir,
+        path.file_name().context("invalid passwordFile")?,
+        MAX_RUNTIME,
+        false,
+    )?
+    .context("passwordFile does not exist")?;
+    ensure!(
+        (12..=256).contains(&std::str::from_utf8(&bytes)?.trim_end().len()),
+        "passwordFile must contain 12 to 256 bytes"
+    );
+    Ok(())
+}

@@ -9,6 +9,9 @@ mod agent_switch;
 mod attachments;
 mod change_request_watches;
 mod config;
+#[cfg(unix)]
+#[doc(hidden)]
+pub mod config_home;
 mod diagnostics;
 mod dictation;
 mod dispatch;
