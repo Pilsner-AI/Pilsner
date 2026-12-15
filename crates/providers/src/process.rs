@@ -19,6 +19,7 @@ const STOP_GRACE: Duration = Duration::from_secs(3);
 const CONTROL_GRACE: Duration = Duration::from_secs(10);
 const WRITE_GRACE: Duration = Duration::from_secs(10);
 const EVENT_GRACE: Duration = Duration::from_secs(5);
+const STATS_GRACE: Duration = Duration::from_millis(500);
 
 pub enum Operation {
     Cancel,
@@ -244,6 +245,7 @@ async fn drive(
     permission_listener: Option<PermissionListener>,
 ) -> Result<ProviderEvent, ProviderError> {
     let deadline = request.timeout.map(|duration| Instant::now() + duration);
+    let has_pi_stats = matches!(request.provider, Provider::Pi | Provider::Omp);
     let mut session = Session::new(request, permission_listener);
     let mut line = Vec::new();
     let mut stop: Option<(Instant, oneshot::Sender<Result<(), ProviderError>>)> = None;
@@ -352,11 +354,62 @@ async fn drive(
                         let _ = reply.send(Ok(()));
                         return Ok(ProviderEvent::Cancelled);
                     }
+                    if has_pi_stats && terminal == ProviderEvent::Completed {
+                        let grace = deadline.map_or(STATS_GRACE, |until| until.saturating_duration_since(Instant::now()).min(STATS_GRACE));
+                        let stats = timeout(grace, pi_final_stats(&mut input, &mut output)).await.unwrap_or(Value::Null);
+                        for event in session.final_pi_usage(&stats) {
+                            timeout(EVENT_GRACE, events.send(event)).await.map_err(|_| ProviderError::Timeout)?
+                                .map_err(|_| ProviderError::Closed)?;
+                        }
+                    }
                     return Ok(terminal);
                 }
             }
         }
     }
+}
+
+async fn pi_final_stats(input: &mut ChildStdin, output: &mut (impl AsyncBufRead + Unpin)) -> Value {
+    let Some(stats) = pi_usage_response(input, output, "get_session_stats", "usage-stats").await
+    else {
+        return Value::Null;
+    };
+    if stats["tokens"].is_object() || stats["contextUsage"].is_object() || stats["cost"].is_number()
+    {
+        return stats;
+    }
+    pi_usage_response(input, output, "get_state", "usage-state")
+        .await
+        .unwrap_or(Value::Null)
+}
+
+async fn pi_usage_response(
+    input: &mut ChildStdin,
+    output: &mut (impl AsyncBufRead + Unpin),
+    command: &str,
+    id: &str,
+) -> Option<Value> {
+    write_json(input, &json!({"type":command,"id":id}))
+        .await
+        .ok()?;
+    let mut line = Vec::new();
+    for _ in 0..64 {
+        line.clear();
+        if read_line(output, &mut line).await.ok()? == 0 {
+            return None;
+        }
+        let Ok(mut frame) = serde_json::from_slice::<Value>(&line) else {
+            continue;
+        };
+        if frame["type"] == "response" && frame["id"] == id && frame["command"] == command {
+            return Some(if frame["success"] == true {
+                frame["data"].take()
+            } else {
+                Value::Null
+            });
+        }
+    }
+    None
 }
 
 async fn send_settlements(

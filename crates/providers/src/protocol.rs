@@ -1,9 +1,12 @@
 use super::{LaunchRequest, PermissionListener, Provider, ProviderError, ProviderEvent};
 use crate::permission::Permissions;
 use crate::process::text_input;
-use crate::{PROVIDER_USAGE_EVENT, ProviderUsage, usage};
+use crate::{PROVIDER_USAGE_EVENT, ProviderUsage, TokenUsage, usage};
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+    collections::{BTreeMap, HashSet},
+    time::Duration,
+};
 use tokio::{sync::oneshot, time::Instant};
 
 type Reply = oneshot::Sender<Result<(), ProviderError>>;
@@ -25,6 +28,10 @@ pub struct Session {
     has_delta: bool,
     saw_done: bool,
     latest_usage: Option<ProviderUsage>,
+    pi_last_usage: Option<TokenUsage>,
+    opencode_parts: HashSet<String>,
+    opencode_cost: Option<f64>,
+    opencode_cost_complete: bool,
 }
 
 fn rpc(id: u64, method: &str, params: Value) -> Value {
@@ -88,6 +95,10 @@ impl Session {
             has_delta: false,
             saw_done: false,
             latest_usage: None,
+            pi_last_usage: None,
+            opencode_parts: HashSet::new(),
+            opencode_cost: None,
+            opencode_cost_complete: true,
         }
     }
 
@@ -249,6 +260,18 @@ impl Session {
             });
             self.latest_usage = Some(sample);
         }
+    }
+
+    pub fn final_pi_usage(&mut self, stats: &Value) -> Vec<ProviderEvent> {
+        let sample = usage::pi(
+            self.request.provider,
+            self.session_id.as_deref(),
+            stats,
+            self.pi_last_usage.take(),
+        );
+        let mut step = Step::default();
+        self.emit_usage(sample, &mut step);
+        step.events
     }
 
     fn jsonrpc(&mut self, frame: &Value, next: &mut Step) -> Result<Option<String>, ProviderError> {
@@ -614,6 +637,8 @@ impl Session {
                                 .rev()
                                 .find(|item| str_at(item, &["/role"]) == Some("assistant"))
                         });
+                self.pi_last_usage =
+                    last_model_message.and_then(|item| usage::pi_tokens(&item["usage"]));
                 next.terminal = Some(
                     match last_model_message.and_then(|item| str_at(item, &["/stopReason"])) {
                         Some("aborted") => ProviderEvent::Cancelled,
@@ -634,6 +659,13 @@ impl Session {
     fn opencode(&mut self, frame: &Value, next: &mut Step) -> Option<String> {
         let kind = str_at(frame, &["/type"]).unwrap_or("unknown");
         if let Some(id) = str_at(frame, &["/sessionID", "/sessionId", "/part/sessionID"]) {
+            if self
+                .session_id
+                .as_deref()
+                .is_some_and(|existing| existing != id)
+            {
+                return Some(kind.into());
+            }
             self.update_session(id, next);
         }
         match kind {
@@ -651,7 +683,34 @@ impl Session {
             }
             "error" => next.terminal = Some(failure(message(frame, "OpenCode failed"))),
             // A multi-step turn can finish multiple tool steps; successful EOF is the turn boundary.
-            "step_finish" => self.saw_done = true,
+            "step_finish" => {
+                self.saw_done = true;
+                let part = &frame["part"];
+                if !part["tokens"].is_object() && usage::opencode_cost(part).is_none() {
+                    return Some(kind.into());
+                }
+                let id = part["id"]
+                    .as_str()
+                    .filter(|id| !id.is_empty() && id.len() <= 512);
+                if id.is_some_and(|id| self.opencode_parts.contains(id)) {
+                    return Some(kind.into());
+                }
+                if let Some(id) = id
+                    && self.opencode_parts.len() < 4096
+                {
+                    self.opencode_parts.insert(id.into());
+                    if let Some(cost) = usage::opencode_cost(part) {
+                        self.opencode_cost = Some(self.opencode_cost.unwrap_or(0.0) + cost)
+                            .filter(|sum| sum.is_finite());
+                    }
+                } else if usage::opencode_cost(part).is_some() {
+                    // No stable ID or no room to retain it: avoid claiming a complete sum.
+                    self.opencode_cost_complete = false;
+                }
+                let cost = self.opencode_cost.filter(|_| self.opencode_cost_complete);
+                let sample = usage::opencode(part, self.session_id.as_deref(), cost);
+                self.emit_usage(sample, next);
+            }
             _ => {}
         }
         Some(kind.into())

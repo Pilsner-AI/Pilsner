@@ -106,10 +106,29 @@ elif provider in ("pi", "omp"):
     assert req["type"] == "prompt" and req["message"] == "hello"
     out({"type": "response", "id": req["id"], "command": "prompt", "success": True})
     out({"type": "message_update", "assistantMessageEvent": {"type": "text_delta", "delta": "hello"}})
-    out({"type": "agent_end", "messages": [{"role": "assistant", "stopReason": "stop"}]})
+    message = {"role": "assistant", "stopReason": "stop"}
+    if os.environ.get("FIXTURE_USAGE"):
+        message["usage"] = {"input": 100, "output": 20, "cacheRead": 30, "cacheWrite": 5, "totalTokens": 155}
+    out({"type": "agent_end", "messages": [message]})
+    if os.environ.get("FIXTURE_USAGE"):
+        req = read()
+        assert req["type"] == "get_session_stats"
+        if provider == "omp":
+            out({"type": "response", "id": req["id"], "command": "get_session_stats", "success": False})
+            req = read()
+            assert req["type"] == "get_state"
+            out({"type": "response", "id": req["id"], "command": "get_state", "success": True, "data": {"contextUsage": {"tokens": 34, "contextWindow": 100000}}})
+        else:
+            out({"type": "response", "id": req["id"], "command": "get_session_stats", "success": True,
+                 "data": {"tokens": {"input": 300, "output": 120, "cacheRead": 120, "total": 540}, "cost": 0.02, "contextUsage": {"tokens": 77, "contextWindow": 200000}}})
 elif provider == "opencode":
     assert argv == ["run", "--format", "json", "--", "hello"]
     out({"type": "step_start", "sessionID": "oc123"})
+    if os.environ.get("FIXTURE_USAGE"):
+        part = {"id": "s1", "cost": 0.01, "tokens": {"input": 20, "output": 3, "reasoning": 2, "cache": {"read": 50, "write": 1}}}
+        for session in ["oc123", "oc123", "foreign"]:
+            out({"type": "step_finish", "sessionID": session, "part": part})
+        out({"type": "step_finish", "sessionID": "oc123", "part": {"id": "s2", "cost": 0.02, "tokens": {"input": 7, "output": 3}}})
     out({"type": "step_finish", "sessionID": "oc123"})
     out({"type": "text", "sessionID": "oc123", "part": {"text": "hello"}})
     out({"type": "step_finish", "sessionID": "oc123"})

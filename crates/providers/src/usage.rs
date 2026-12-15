@@ -67,6 +67,104 @@ fn count(value: &Value, keys: &[&str]) -> Option<u64> {
         .find_map(|key| value[*key].as_u64().filter(|n| *n <= MAX_SAFE_TOKENS))
 }
 
+fn cost(value: &Value) -> Option<f64> {
+    value
+        .as_f64()
+        .filter(|cost| cost.is_finite() && *cost >= 0.0)
+}
+
+pub(crate) fn pi_tokens(value: &Value) -> Option<TokenUsage> {
+    let usage = TokenUsage {
+        input_tokens: count(value, &["input"]),
+        cached_input_tokens: count(value, &["cacheRead"]),
+        cache_write_input_tokens: count(value, &["cacheWrite"]),
+        output_tokens: count(value, &["output"]),
+        total_tokens: count(value, &["totalTokens", "total"]),
+        ..TokenUsage::default()
+    };
+    (usage != TokenUsage::default()).then_some(usage)
+}
+
+pub(crate) fn pi(
+    provider: Provider,
+    session: Option<&str>,
+    stats: &Value,
+    last: Option<TokenUsage>,
+) -> Option<ProviderUsage> {
+    let total = pi_tokens(&stats["tokens"]);
+    let capacity = count(&stats["contextUsage"], &["contextWindow"]).filter(|n| *n > 0);
+    let used = count(&stats["contextUsage"], &["tokens"]);
+    let total_cost_usd = cost(&stats["cost"]);
+    if total.is_none()
+        && last.is_none()
+        && capacity.is_none()
+        && used.is_none()
+        && total_cost_usd.is_none()
+    {
+        return None;
+    }
+    Some(ProviderUsage {
+        provider,
+        session_id: session.map(str::to_owned),
+        turn_id: None,
+        last,
+        total,
+        total_scope: UsageScope::Thread,
+        context_window_max_tokens: capacity,
+        context_window_used_tokens: used,
+        total_cost_usd,
+    })
+}
+
+pub(crate) fn opencode(
+    part: &Value,
+    session: Option<&str>,
+    run_cost: Option<f64>,
+) -> Option<ProviderUsage> {
+    let tokens = &part["tokens"];
+    let mut last = TokenUsage {
+        input_tokens: count(tokens, &["input"]),
+        cached_input_tokens: count(&tokens["cache"], &["read"]),
+        cache_write_input_tokens: count(&tokens["cache"], &["write"]),
+        output_tokens: count(tokens, &["output"]),
+        reasoning_output_tokens: count(tokens, &["reasoning"]),
+        total_tokens: None,
+    };
+    let context_window_used_tokens = [
+        last.input_tokens,
+        last.output_tokens,
+        last.reasoning_output_tokens,
+        last.cached_input_tokens,
+        last.cache_write_input_tokens,
+    ]
+    .into_iter()
+    .flatten()
+    .sum::<u64>();
+    let context_window_used_tokens = (context_window_used_tokens > 0
+        && context_window_used_tokens <= MAX_SAFE_TOKENS)
+        .then_some(context_window_used_tokens);
+    last.total_tokens = count(tokens, &["total"]).or(context_window_used_tokens);
+    let last = (last != TokenUsage::default()).then_some(last);
+    if last.is_none() && run_cost.is_none() {
+        return None;
+    }
+    Some(ProviderUsage {
+        provider: Provider::OpenCode,
+        session_id: session.map(str::to_owned),
+        turn_id: None,
+        last,
+        total: None,
+        total_scope: UsageScope::Run,
+        context_window_max_tokens: None,
+        context_window_used_tokens,
+        total_cost_usd: run_cost,
+    })
+}
+
+pub(crate) fn opencode_cost(part: &Value) -> Option<f64> {
+    cost(&part["cost"])
+}
+
 fn codex_tokens(value: &Value) -> Option<TokenUsage> {
     let usage = TokenUsage {
         input_tokens: count(value, &["inputTokens", "input_tokens"]),

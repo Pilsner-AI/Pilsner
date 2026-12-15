@@ -177,6 +177,50 @@ async fn deadline_reports_failure_and_bounded_stderr_is_diagnostic() {
     }
 }
 
+#[tokio::test]
+async fn native_pi_stats_and_opencode_steps_have_distinct_usage_scopes() {
+    let cwd = TempDir::new().unwrap();
+    for provider in [Provider::Pi, Provider::Omp, Provider::OpenCode] {
+        let mut request = request(provider, cwd.path(), "hello");
+        request
+            .env
+            .insert("FIXTURE_USAGE".into(), provider.id().into());
+        let mut run = launch(request).await.unwrap();
+        let mut samples = Vec::new();
+        while let Some(event) = timeout(Duration::from_secs(6), run.events.recv())
+            .await
+            .unwrap()
+        {
+            if let Some(usage) = event.usage() {
+                samples.push(usage);
+            }
+            if event.is_terminal() {
+                assert_eq!(event, ProviderEvent::Completed);
+                break;
+            }
+        }
+        if provider == Provider::OpenCode {
+            assert_eq!(samples.len(), 2);
+            assert_eq!(samples[0].context_window_used_tokens, Some(76));
+            assert_eq!(samples[1].last.as_ref().unwrap().input_tokens, Some(7));
+            assert_eq!(samples[1].total_cost_usd, Some(0.03));
+            assert_eq!(samples[1].total_scope, UsageScope::Run);
+            assert!(samples[1].total.is_none());
+        } else {
+            assert_eq!(samples.len(), 1);
+            assert_eq!(samples[0].total_scope, UsageScope::Thread);
+            assert_eq!(samples[0].last.as_ref().unwrap().total_tokens, Some(155));
+            if provider == Provider::Pi {
+                assert_eq!(samples[0].total.as_ref().unwrap().total_tokens, Some(540));
+                assert_eq!(samples[0].context_window_used_tokens, Some(77));
+            } else {
+                assert!(samples[0].total.is_none());
+                assert_eq!(samples[0].context_window_used_tokens, Some(34));
+            }
+        }
+    }
+}
+
 #[test]
 fn discovery_checks_files_and_executable_permissions_without_running_them() {
     use std::os::unix::fs::PermissionsExt;
