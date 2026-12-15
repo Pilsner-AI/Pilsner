@@ -21,7 +21,7 @@ use pilsner_terminal_bridge::{Frame, TerminalBridge};
 use std::collections::HashSet;
 use subtle::ConstantTimeEq;
 
-fn session_frame(kind: &str, payload: Value) -> Value {
+pub(super) fn session_frame(kind: &str, payload: Value) -> Value {
     json!({"type":"session","message":{"type":kind,"payload":payload}})
 }
 fn catalog_frame(
@@ -957,6 +957,26 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                                 let response=speaker.mode(&h,&principal,m).await;
                                 if m["requestId"].is_string()
                                     && send(&mut ws,session_frame("set_voice_mode_response",response)).await.is_err(){break;}
+                                continue;
+                            }
+                            Some("daemon.get_status.request") => {
+                                if text.len() > 4096 {
+                                    let reply = daemon_status::error(m, "invalid_request", "Daemon status request is too large");
+                                    if send(&mut ws, reply).await.is_err() { break; }
+                                } else if m["includeProviders"] == false {
+                                    let reply = daemon_status::reply(&h, &principal, m).await;
+                                    if send(&mut ws, reply).await.is_err() { break; }
+                                } else if probes.len() >= 2 {
+                                    let reply = daemon_status::error(m, "busy", "The daemon status catalog is busy");
+                                    if send(&mut ws, reply).await.is_err() { break; }
+                                } else {
+                                    let host = h.clone();
+                                    let principal = principal.clone();
+                                    let request = m.clone();
+                                    probes.spawn(async move {
+                                        daemon_status::reply(&host, &principal, &request).await
+                                    });
+                                }
                                 continue;
                             }
                             Some("daemon.config.reload.request") => {

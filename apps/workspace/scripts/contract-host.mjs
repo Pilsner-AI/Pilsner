@@ -103,6 +103,29 @@ try{
     writeFileSync(configFile,original);
   }
   console.log("PASS: pinned daemon reload and correlated private configuration failure.");
+  const statusWithoutProviders=await rpc("daemon.get_status.request",{includeProviders:false,forceRefresh:true});
+  const legacyStatus=cli("daemon","status");
+  assert.equal(statusWithoutProviders.serverId,serverInfo.serverId);
+  assert.equal(statusWithoutProviders.pid,legacyStatus.pid);
+  assert.equal(statusWithoutProviders.version,legacyStatus.version);
+  assert.equal(statusWithoutProviders.listen,listen);
+  assert.equal(statusWithoutProviders.nodePath,"");
+  assert.ok(Number.isFinite(Date.parse(statusWithoutProviders.startedAt)));
+  assert.equal(statusWithoutProviders.passwordConfigured,false);
+  assert.deepEqual(statusWithoutProviders.providers,[]);
+  const daemonStatus=await rpc("daemon.get_status.request");
+  assert.equal(daemonStatus.startedAt,statusWithoutProviders.startedAt);
+  assert.deepEqual(daemonStatus.providers.find(p=>p.provider==="installcheck"),
+    {provider:"installcheck",available:false,error:"Provider is disabled."});
+  assert.ok(daemonStatus.providers.some(p=>p.provider==="codex" && p.available));
+  const statusEncoded=JSON.stringify(daemonStatus);
+  for(const privateText of [home,fixture,hello.auth.token,"PILSNER_PERMISSION_FIXTURE"]){
+    assert.ok(!statusEncoded.includes(privateText));
+  }
+  for(const field of ["relay","tailscale","extraListeners","terminalCleanupUnconfirmed","terminalsUnavailable"]){
+    assert.ok(!(field in daemonStatus));
+  }
+  console.log("PASS: pinned daemon status identity, actual bound listener, and redacted provider availability.");
   await rpc("get_daemon_config_request");
   const { diagnostic } = await rpc("diagnostics.request");
   const summary = JSON.parse(diagnostic);

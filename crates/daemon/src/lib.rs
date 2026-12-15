@@ -12,6 +12,7 @@ mod config;
 #[cfg(unix)]
 #[doc(hidden)]
 pub mod config_home;
+mod daemon_status;
 mod diagnostics;
 mod dictation;
 mod dispatch;
@@ -97,6 +98,8 @@ impl Database {
 
 struct Host {
     started: std::time::Instant,
+    started_at: chrono::DateTime<chrono::Utc>,
+    listen: std::net::SocketAddr,
     archive_epoch: String,
     label_generation: String,
     directories: wire::directory_sync::Indexes,
@@ -186,6 +189,7 @@ pub async fn serve_with_policy(
         );
     }
     let listener = tokio::net::TcpListener::bind(addr).await?;
+    let bound = listener.local_addr()?;
     let server_id = store.server_id()?;
     let count = store.recover()?;
     if count > 0 {
@@ -196,6 +200,8 @@ pub async fn serve_with_policy(
     let (completion, completion_calls) = agent_completion::Registrations::new();
     let host = Arc::new(Host {
         started: std::time::Instant::now(),
+        started_at: chrono::Utc::now(),
+        listen: bound,
         archive_epoch: pilsner_domain::id("archive"),
         label_generation: pilsner_domain::id("labels"),
         directories: Default::default(),
@@ -276,7 +282,7 @@ pub async fn serve_with_policy(
             .fallback_service(ServeDir::new(&dir).fallback(ServeFile::new(dir.join("index.html"))));
     }
     let ep = Endpoint {
-        listen: listener.local_addr()?.to_string(),
+        listen: bound.to_string(),
         pid: std::process::id(),
         server_id,
     };
