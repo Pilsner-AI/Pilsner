@@ -6,7 +6,7 @@ use chrono::{
 use chrono_tz::Tz;
 use rrule::{Frequency, RRule, RRuleSet};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::{borrow::Cow, collections::BTreeMap};
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Schedule {
@@ -111,6 +111,13 @@ impl Recurrence {
         if legacy && zone.from_local_datetime(&anchor).earliest().is_none() {
             return Err("schedule.start does not exist in this time zone".into());
         }
+        // Older documents passed rule names and values through rrule's
+        // case-insensitive parser.
+        let rule = if legacy {
+            Cow::Owned(rule.to_ascii_uppercase())
+        } else {
+            Cow::Borrowed(rule)
+        };
         let mut parts = BTreeMap::new();
         for term in rule.split(';') {
             let (key, value) = term.split_once('=').ok_or("invalid RRULE term")?;
@@ -149,29 +156,29 @@ impl Recurrence {
         if count.is_some() && until_ms.is_some() {
             return Err("RRULE must not specify both COUNT and UNTIL".into());
         }
-        if !legacy
-            && let Some(interval) = parts.get("INTERVAL")
+        let max_interval = if legacy { u16::MAX } else { 10_000 };
+        if let Some(interval) = parts.get("INTERVAL")
             && !interval
                 .parse::<u16>()
-                .is_ok_and(|n| (1..=10_000).contains(&n))
+                .is_ok_and(|n| (1..=max_interval).contains(&n))
         {
-            return Err("RRULE INTERVAL must be between 1 and 10000".into());
+            return Err(format!(
+                "RRULE INTERVAL must be between 1 and {max_interval}"
+            ));
         }
         match parts.get("FREQ").copied() {
             Some("SECONDLY") => return Err("RRULE does not support secondly schedules".into()),
-            Some(freq @ ("HOURLY" | "MINUTELY")) => {
+            Some(freq @ ("HOURLY" | "MINUTELY"))
                 if parts.keys().any(|key| {
                     !matches!(
                         *key,
                         "FREQ" | "INTERVAL" | "BYMINUTE" | "BYSECOND" | "BYSETPOS"
                     )
-                }) || (freq == "MINUTELY" && parts.contains_key("BYMINUTE"))
-                {
-                    return Err(
-                        "subdaily schedules support intervals, finer time fields, and BYSETPOS"
-                            .into(),
-                    );
-                }
+                }) || (freq == "MINUTELY" && parts.contains_key("BYMINUTE")) =>
+            {
+                return Err(
+                    "subdaily schedules support intervals, finer time fields, and BYSETPOS".into(),
+                );
             }
             _ => {}
         }
@@ -370,7 +377,7 @@ mod tests {
     #[test]
     fn follows_local_time_and_skips_a_nonexistent_occurrence() {
         let schedule = Schedule::parse(&EventRule {
-            rrule: Some("FREQ=DAILY;COUNT=3".into()),
+            rrule: Some("freq=daily;COUNT=3".into()),
             timezone: Some("America/New_York".into()),
             start: Some("20260307T023000".into()),
             ..Default::default()
@@ -466,6 +473,7 @@ mod tests {
     fn rejects_unreachable_rules_and_ambiguous_input() {
         for rule in [
             "FREQ=DAILY;COUNT=10001",
+            "FREQ=DAILY;INTERVAL=0",
             "FREQ=DAILY;INTERVAL=10001",
             "FREQ=DAILY;FREQ=HOURLY",
             "FREQ=DAILY;COUNT=1;UNTIL=20270301T000000Z",
