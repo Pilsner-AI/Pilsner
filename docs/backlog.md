@@ -31,8 +31,9 @@ by provider; model-specific accounts and vendor qualification remain open.
 MCP watches: qualify live forges, verify activity under sustained churn
 and decide how to handle histories beyond the bounded page budget. Test closing a worker during loss of
 its provider and ensure already closed sessions retain their native thread.
-M4.08: finish playback interoperability, microphone capture, transcription,
-dictation and native device qualification.
+M4.08: verify hands-free utterance detection, real microphone capture,
+partial transcripts, vendor transcription and native device playback.
+Final dictation and output playback have local wire evidence.
 
 MCP scheduling: finish automatic archival and worktree targets. Verify
 non-cron intervals and scheduled launches with vendor accounts. MCP terminal coverage is Linux only. Recheck native key modes

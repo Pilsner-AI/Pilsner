@@ -8,12 +8,16 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
 | M8.09 Domain | External | Owner / coordinator | Two five-minute Wrangler device codes expired. Request another only when the owner is present. Verify the pilsner.app zone read-only; no DNS or deployment changes yet. |
-| M2.18 Integrated host | Active | Coordinator | Run the full Rust workspace and managed host with voice, owner-declared modes, forge pagination and completion notices. |
-| M9.10 Community export | Retest | Coordinator | The 770f800 fixture checks passed on the host. Verify 27 journeys in a fresh independent export with read-only source and no network during tests. |
+| M4.08 Voice input | Active | Coordinator | Verify hands-free segmentation, canceled turns and explicit voice-to-agent delivery independently of composer dictation. |
+| M9.10 Community export | Retest | Coordinator | b52616b hit two unreaped SSH children after 24 journeys. Repeat all 28 journeys from a9f28a2 with source read-only and network disabled after dependency fetch. |
 | M0.08 GitHub administration | External | Owner | Current development uses direct main pushes. Organization migration, GitHub App and PR workflow follow the core build. |
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
+
+- M4.05 `d980fa3`: ten connection and framing tests, SSH child cleanup including failures, pairing and tunnels passed. See evidence/ssh-reap-01.log and evidence/ssh-reap-regression-01.log.
+- M4.08 `dac20fd`: 12 dictation tests, six managed-host tests and two pinned codec journeys passed, including same-ID socket isolation, replay, cancellation and reaping. No microphone or live speech model. See evidence/dictation-codec-01.log.
+- M2.18 `b52616b`: 284 Community tests passed, five PostgreSQL tests run separately. Six managed tests, builds, formatting and strict Clippy passed. See evidence/combined-voice-notify-01.log and evidence/managed-voice-modes-01.log.
 
 - M2.18, M4.08 `c2191b6`: seven offline MCP journeys passed including the separate corrected notification rerun. The forge simulation read page two, reported a stale snapshot beyond the cap, redacted check names and deduplicated notices. See evidence/combined-voice-notify-journeys-01.log and evidence/mcp-notify-dispatch-02.log.
 

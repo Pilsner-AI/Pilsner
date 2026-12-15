@@ -5,6 +5,28 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+The integrated b52616b run passed 284 Rust tests, skipping five separate
+PostgreSQL cases. All six managed-host tests and both strict Clippy checks
+passed. Its independent export verified 6,488 files, 27 manifests, the
+Rust suite and 24 journeys, then caught two SSH children left by rejected
+commands. The shutdown fixture also timed out awaiting endpoint removal.
+
+At d980fa3 the CLI awaited SSH shutdown on rejected requests, bad arguments
+and failed negotiation, and retired replaced transports. The Linux fixture
+adopts orphaned children so a host init service cannot hide this failure.
+It now waits for its own foreground daemon to finish. All ten connection
+and framing tests passed, along with SSH replay and cleanup, pairing and
+tunnels. See evidence/ssh-reap-01.log and evidence/ssh-reap-regression-01.log.
+
+At dac20fd, 12 Rust dictation and six managed-host tests passed. The
+two-socket journey used a synthetic WAV reader. The pinned codec accepted
+the start, acknowledgment, chunk, finish, finish acceptance, cancel, error and
+final transcript frames and both capability states. Cancellation reaped
+the held child. No raw audio or transcript was found in daemon output.
+The output-only voice journey passed with the same host and protocol.
+See evidence/dictation-integration-02.log, evidence/managed-dictation-01.log
+and evidence/dictation-codec-01.log.
+
 The combined build at c2191b6 passed six of seven MCP journeys on its first
 run. One synthetic sender tried to steer around another agent's queued
 prompt. The host preserved the queue; the fixture now uses the standalone
