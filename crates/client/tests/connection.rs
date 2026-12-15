@@ -1,5 +1,5 @@
 use futures_util::{SinkExt, StreamExt};
-use pilsner_client::{Auth, Client, ConnectionError};
+use pilsner_client::{Auth, Client, ConnectionError, Incoming};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio_tungstenite::{
@@ -22,6 +22,55 @@ async fn listener() -> (TcpListener, String) {
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let url = format!("ws://{}/ws", listener.local_addr().unwrap());
     (listener, url)
+}
+
+#[tokio::test]
+async fn direct_frames_preserve_binary_order_and_legacy_json_reads() {
+    let (listener, url) = listener().await;
+    let server = tokio::spawn(async move {
+        let (socket, _) = listener.accept().await.unwrap();
+        let mut ws = accept_async(socket).await.unwrap();
+        let _hello = ws.next().await.unwrap().unwrap();
+        ws.send(info(1, "0.21.3")).await.unwrap();
+        assert_eq!(
+            ws.next().await.unwrap().unwrap(),
+            Message::Binary(vec![2, 9, 0, 255].into())
+        );
+        ws.send(Message::Binary(vec![1, 9, 0, 255].into()))
+            .await
+            .unwrap();
+        ws.send(Message::Ping(vec![7].into())).await.unwrap();
+        ws.send(Message::Text(json!({"revision": 2}).to_string().into()))
+            .await
+            .unwrap();
+        ws.send(Message::Binary(vec![1, 3, 0, 1].into()))
+            .await
+            .unwrap();
+        ws.send(Message::Binary(vec![1, 4, 2, 3].into()))
+            .await
+            .unwrap();
+        ws.send(Message::Text(json!({"revision": 3}).to_string().into()))
+            .await
+            .unwrap();
+        ws.close(None).await.unwrap();
+    });
+    let mut client = Client::connect(&url, Auth::None).await.unwrap();
+    client.send_binary(vec![2, 9, 0, 255]).await.unwrap();
+    assert_eq!(
+        client.recv_frame().await.unwrap(),
+        Incoming::Binary(vec![1, 9, 0, 255].into())
+    );
+    assert_eq!(
+        client.recv_frame().await.unwrap(),
+        Incoming::Json(json!({"revision": 2}))
+    );
+    assert_eq!(
+        client.recv_frame().await.unwrap(),
+        Incoming::Binary(vec![1, 3, 0, 1].into())
+    );
+    assert_eq!(client.recv().await.unwrap(), json!({"revision": 3}));
+    assert!(client.recv_frame().await.is_err());
+    server.await.unwrap();
 }
 
 #[tokio::test]

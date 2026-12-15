@@ -1,5 +1,19 @@
 # Linux host benchmark
 
+For concurrent Pilsner PTY measurements, use an isolated build directory.
+Build the CLI and its matching worker first, then the SDK example:
+
+    cargo build --locked --release -p pilsner-cli -p pilsner-terminal-worker
+    cargo build --locked --release -p pilsner-client --example terminal_load
+    python3 -B benchmarks/terminal_load.py /path/to/release /path/to/new-report.json --samples 100
+
+The launcher creates a fresh home and uses ten shell PTYs on one physical
+connection. Each round rotates the first sender. The probe checks all bytes
+in all ten replies, including per-slot sequence markers. Three warmups per
+burst size are discarded. The report includes raw microseconds, binary
+digests and nearest-rank quantiles. The measurement stops at SDK receipt;
+it excludes rendering and does not qualify desktop keystroke latency.
+
 This measures local daemon readiness, authenticated reconnect, idle process-tree
 memory, and PTY round trip. The benchmark uses the existing Pilsner release
 binary and its matching `pilsner-terminal-worker`, and the published Paseo CLI

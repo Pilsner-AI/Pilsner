@@ -18,6 +18,15 @@ The separately framed SSH protocol keeps its 4 MiB limit. Use `send_session`
 and `recv` for an upstream session message; `request` and `request_keyed`
 remain Pilsner RPC methods. There is no automatic authentication retry.
 
+For terminal and transfer streams, use a dedicated direct connection.
+`recv_frame` returns `Incoming::Json` or `Incoming::Binary` in wire order.
+`send_binary` accepts a complete protocol frame; the 100 MiB message bound
+also applies to binary data. Terminal input starts with byte 2 and the slot
+from that connection's subscribe reply. Output starts with byte 1 and the
+same slot. Do not reuse a slot across reconnects. The original `recv` and
+JSON RPC helpers skip intervening binary frames. SSH v1 carries JSON only
+and refuses binary sends.
+
 `Client::wait_for_finish(agent, timeout)` waits on either transport. Supply
 `None` for an unbounded wait or a positive duration of at most 2,147,483,647
 milliseconds. A finite wait allows five extra seconds for the host's reply.

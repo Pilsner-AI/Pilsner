@@ -7,6 +7,7 @@ pub use finish::{FinishReply, FinishStatus};
 pub use hello::ConnectionError;
 pub use ssh::{SshTarget, serve_ssh_stdio};
 pub use stream::AgentStreamDisconnected;
+pub use tokio_tungstenite::tungstenite::Bytes;
 
 use anyhow::{Context, Result, ensure};
 use futures_util::{SinkExt, StreamExt};
@@ -34,6 +35,14 @@ pub enum Auth {
     Local(String),
     Password(String),
 }
+
+/// One complete application message. WebSocket control frames are handled by the transport.
+#[derive(Debug, PartialEq)]
+pub enum Incoming {
+    Json(Value),
+    Binary(Bytes),
+}
+
 impl Client {
     pub async fn connect(url: &str, auth: Auth) -> Result<Self> {
         let (ws, info) = hello::connect(url, auth).await?;
@@ -106,21 +115,49 @@ impl Client {
         );
         self.send(json!({"type":"session","message":message})).await
     }
-    pub async fn recv(&mut self) -> Result<Value> {
+    /// Send a complete binary protocol message over a direct connection.
+    pub async fn send_binary(&mut self, frame: impl Into<Bytes>) -> Result<()> {
+        let Transport::Direct(ws) = &mut self.transport else {
+            anyhow::bail!("SSH protocol v1 does not carry binary frames");
+        };
+        let frame = frame.into();
+        ensure!(
+            frame.len() <= hello::MAX_MESSAGE_SIZE,
+            "binary message exceeds the 100 MiB WebSocket limit"
+        );
+        ws.send(Message::Binary(frame))
+            .await
+            .map_err(hello::transport_error)?;
+        Ok(())
+    }
+
+    /// Read JSON and binary messages in wire order without copying binary payloads.
+    /// Use a dedicated connection for streams: JSON-only RPC helpers consume intervening frames.
+    pub async fn recv_frame(&mut self) -> Result<Incoming> {
         let Transport::Direct(ws) = &mut self.transport else {
             if let Transport::Ssh(channel) = &mut self.transport {
-                return channel.receive().await;
+                return channel.receive().await.map(Incoming::Json);
             }
             unreachable!()
         };
         while let Some(m) = ws.next().await {
             match m.map_err(hello::transport_error)? {
-                Message::Text(t) => return Ok(serde_json::from_str(&t)?),
+                Message::Text(t) => return Ok(Incoming::Json(serde_json::from_str(&t)?)),
+                Message::Binary(bytes) => return Ok(Incoming::Binary(bytes)),
                 Message::Close(_) => break,
                 _ => {}
             }
         }
         anyhow::bail!("host disconnected")
+    }
+
+    /// Read the next JSON message, discarding binary payloads for legacy callers.
+    pub async fn recv(&mut self) -> Result<Value> {
+        loop {
+            if let Incoming::Json(value) = self.recv_frame().await? {
+                return Ok(value);
+            }
+        }
     }
     pub async fn request(&mut self, action: &str, args: Value) -> Result<Value> {
         self.request_keyed(action, args, &Uuid::new_v4().to_string())
