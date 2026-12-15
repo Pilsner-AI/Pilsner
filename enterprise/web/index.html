@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fleet ledger | Pilsner</title>
+<link rel="stylesheet" href="/console/site.css">
+<script type="module" src="/console/app.js"></script>
+</head>
+<body>
+<header class="masthead">
+  <a class="brand" href="/console"><span class="seal" aria-hidden="true">P</span> Pilsner <small>Enterprise</small></a>
+  <nav aria-label="Console sections"><a href="#license">License</a><a href="#directory">Directory</a><a href="#audit">Audit</a></nav>
+</header>
+<main>
+<section class="intro">
+  <p class="eyebrow">Workspace administration</p>
+  <h1>Fleet ledger<span>.</span></h1>
+  <p>Inspect machine access, install signed policies, and follow changes across your organization.</p>
+</section>
+<form id="scope" class="scope">
+  <label>Organization<input name="organization" autocomplete="organization" required placeholder="Organization ID"></label>
+  <label>Machine<input name="machine" required placeholder="Machine ID"></label>
+  <label>Management token<input name="token" type="password" autocomplete="off" required placeholder="Bearer token"></label>
+  <button type="submit">Connect</button>
+</form>
+<p class="notice" id="notice" role="status">Enter your organization, machine, and management token to begin.</p>
+
+<div class="panels">
+  <section id="license" class="panel">
+    <p class="eyebrow">01 / Entitlements</p>
+    <h2>Machine access</h2>
+    <dl class="facts"><div><dt>Edition</dt><dd id="edition">Pending</dd></div><div><dt>Reason</dt><dd id="reason">-</dd></div><div><dt>Expiration</dt><dd id="expiration">-</dd></div><div><dt>Revision</dt><dd id="revision">-</dd></div></dl>
+    <form id="install">
+      <label>Document type<select name="kind"><option value="license">License revision</option><option value="policy">Policy lease</option></select></label>
+      <label>Signed document<input name="document" type="file" accept="application/json,.json" required></label>
+      <button type="submit" class="secondary">Install document</button>
+    </form>
+  </section>
+
+  <section id="directory" class="panel">
+    <p class="eyebrow">02 / Identity</p>
+    <h2>Directory</h2>
+    <p>Look up users and groups, or revoke a user's current sessions by directory ID.</p>
+    <div class="actions"><button type="button" class="secondary" id="users">Load users</button><button type="button" class="secondary" id="groups">Load groups</button></div>
+    <ul id="directory-list" class="directory" aria-label="Directory results"></ul>
+    <form id="revoke">
+      <label>User ID<input name="user" required placeholder="Directory user ID"></label>
+      <button type="submit" class="secondary">Revoke sessions</button>
+    </form>
+    <form id="sso">
+      <label>Organization<input name="organization" required placeholder="Organization ID"></label>
+      <label>SSO provider<input name="provider" required placeholder="Provider ID"></label>
+      <button type="submit" class="secondary">Sign in with SSO</button>
+    </form>
+  </section>
+
+  <section id="audit" class="panel audit">
+    <p class="eyebrow">03 / Activity</p>
+    <h2>Audit trail</h2>
+    <div class="audit-wrap"><table><thead><tr><th scope="col">Sequence</th><th scope="col">Time (UTC)</th><th scope="col">Event</th><th scope="col">Object</th></tr></thead><tbody id="audit-rows"></tbody></table></div>
+    <button type="button" class="secondary" id="more">Load audit events</button>
+  </section>
+</div>
+</main>
+</body>
+</html>

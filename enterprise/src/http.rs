@@ -31,6 +31,7 @@ pub struct Management {
 pub enum Role {
     Reader,
     Administrator,
+    Provisioner,
 }
 
 #[derive(Clone)]
@@ -112,6 +113,7 @@ impl Management {
     }
 
     pub fn router(self) -> Router {
+        let scim = crate::scim::router(self.clone());
         Router::new()
             .route("/v1/organizations/{org}/license", put(install_license))
             .route(
@@ -128,6 +130,14 @@ impl Management {
             )
             .route("/v1/organizations/{org}/audit", get(audit))
             .route(
+                "/v1/organizations/{org}/identity-links",
+                post(link_identity),
+            )
+            .route(
+                "/v1/organizations/{org}/users/{user}/sessions",
+                axum::routing::delete(revoke_sessions),
+            )
+            .route(
                 "/v1/organizations/{org}/machines/{machine}/enrollment",
                 post(mint_enrollment)
                     .put(complete_enrollment)
@@ -139,9 +149,34 @@ impl Management {
             )
             .layer(DefaultBodyLimit::max(384 * 1024))
             .with_state(self)
+            .merge(scim)
+            .merge(crate::console::router())
     }
 
     fn authorize(&self, headers: &HeaderMap, org: &str, write: bool) -> Result<(), ApiError> {
+        self.authorize_for(headers, org, |role| match role {
+            Role::Reader => !write,
+            Role::Administrator => true,
+            Role::Provisioner => false,
+        })
+    }
+
+    pub(crate) fn authorize_provisioning(
+        &self,
+        headers: &HeaderMap,
+        org: &str,
+    ) -> Result<(), ApiError> {
+        self.authorize_for(headers, org, |role| {
+            matches!(role, Role::Provisioner | Role::Administrator)
+        })
+    }
+
+    fn authorize_for(
+        &self,
+        headers: &HeaderMap,
+        org: &str,
+        allowed_role: impl Fn(Role) -> bool,
+    ) -> Result<(), ApiError> {
         let token = headers
             .get(AUTHORIZATION)
             .and_then(|h| h.to_str().ok())
@@ -160,8 +195,7 @@ impl Management {
             (Choice::from(0), Choice::from(0)),
             |(known, allowed), credential| {
                 let matches = credential.token_hash.ct_eq(&digest);
-                let scope = credential.organization_id == org
-                    && (!write || credential.role == Role::Administrator);
+                let scope = credential.organization_id == org && allowed_role(credential.role);
                 (
                     known | matches,
                     allowed | (matches & Choice::from(scope as u8)),
@@ -177,7 +211,7 @@ impl Management {
         }
     }
 
-    async fn db<F, R>(&self, func: F) -> Result<Json<R>, ApiError>
+    pub(crate) async fn db<F, R>(&self, func: F) -> Result<Json<R>, ApiError>
     where
         F: FnOnce(Arc<Store>, i64) -> Result<R, StoreError> + Send + 'static,
         R: Send + 'static,
@@ -193,7 +227,7 @@ impl Management {
 }
 
 #[derive(Debug)]
-enum ApiError {
+pub(crate) enum ApiError {
     Unauthorized,
     Forbidden,
     Unavailable,
@@ -206,11 +240,15 @@ impl IntoResponse for ApiError {
             Self::Unauthorized => (StatusCode::UNAUTHORIZED, "unauthorized"),
             Self::Forbidden => (StatusCode::FORBIDDEN, "forbidden"),
             Self::Store(StoreError::WrongScope) => (StatusCode::FORBIDDEN, "wrong_scope"),
+            Self::Store(StoreError::IdentityNotFound) => {
+                (StatusCode::NOT_FOUND, "identity_not_found")
+            }
             Self::Store(
                 StoreError::RevisionConflict
                 | StoreError::LicenseIdentityChanged
                 | StoreError::Revoked
-                | StoreError::MachineAlreadyEnrolled,
+                | StoreError::MachineAlreadyEnrolled
+                | StoreError::IdentityConflict,
             ) => (StatusCode::CONFLICT, "license_or_policy_conflict"),
             Self::Store(StoreError::EnterpriseInactive | StoreError::LeaseOutOfBounds) => (
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -219,7 +257,8 @@ impl IntoResponse for ApiError {
             Self::Store(
                 StoreError::Signature(_)
                 | StoreError::InvalidPaging
-                | StoreError::InvalidEnrollment,
+                | StoreError::InvalidEnrollment
+                | StoreError::InvalidIdentity,
             ) => (StatusCode::BAD_REQUEST, "invalid_request"),
             Self::Unavailable | Self::Store(_) => (StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
         };
@@ -366,5 +405,41 @@ async fn reset_enrollment(
     state.authorize(&headers, &org, true)?;
     state
         .db(move |store, now| store.reset_enrollment(&org, &machine, now))
+        .await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct IdentityLink {
+    provider: String,
+    subject: String,
+    user_id: String,
+}
+
+async fn link_identity(
+    State(state): State<Management>,
+    Path(org): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<IdentityLink>,
+) -> Result<impl IntoResponse, ApiError> {
+    state.authorize(&headers, &org, true)?;
+    state
+        .db(move |store, now| {
+            store.link_identity(&org, &body.provider, &body.subject, &body.user_id, now)?;
+            Ok(serde_json::json!({"linked": true}))
+        })
+        .await
+}
+
+async fn revoke_sessions(
+    State(state): State<Management>,
+    Path((org, user)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, ApiError> {
+    state.authorize(&headers, &org, true)?;
+    state
+        .db(move |store, now| {
+            Ok(serde_json::json!({"revoked": store.revoke_sessions(&org, &user, now)?}))
+        })
         .await
 }

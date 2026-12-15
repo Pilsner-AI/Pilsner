@@ -66,6 +66,8 @@ enum Command {
         machine: String,
         #[arg(long)]
         rules: PathBuf,
+        #[arg(long)]
+        restrictions: Option<PathBuf>,
         #[arg(long, default_value_t = DEFAULT_MAX_LEASE_SECONDS)]
         seconds: i64,
     },
@@ -186,6 +188,7 @@ fn main() -> Result<()> {
             organization,
             machine,
             rules,
+            restrictions,
             seconds,
         } => {
             let license = read_terms(&tx, &organization)?.context("organization has no license")?;
@@ -211,6 +214,11 @@ fn main() -> Result<()> {
                 .checked_add(1)
                 .context("lease revision exhausted")?;
             let resolved_rules = serde_json::from_slice(&fs::read(rules)?)?;
+            let restrictions = if let Some(path) = restrictions {
+                serde_json::from_slice(&fs::read(path)?)?
+            } else {
+                Vec::new()
+            };
             let lease = PolicyLease {
                 schema: 1,
                 organization_id: organization,
@@ -221,6 +229,7 @@ fn main() -> Result<()> {
                 issued_at: now,
                 expires_at: now.saturating_add(seconds).min(license.expires_at),
                 rules: resolved_rules,
+                restrictions,
             };
             lease.validate(DEFAULT_MAX_LEASE_SECONDS)?;
             let signed = sign(&cli.key_id, &key, Domain::PolicyLease, &lease)?;

@@ -1,5 +1,6 @@
 use crate::{
     LicenseError,
+    gate::ManagedRequest,
     license::{LicenseReason, LicenseStatus, LicenseTerms, LicenseVerifier},
     policy::{Decision, PolicyLease, PolicyVerifier},
     valid_id,
@@ -15,6 +16,7 @@ use thiserror::Error;
 
 pub struct Store {
     db: Mutex<Connection>,
+    directory_writes: Mutex<()>,
     license: LicenseVerifier,
     policy: PolicyVerifier,
 }
@@ -45,6 +47,12 @@ pub enum StoreError {
     InvalidEnrollment,
     #[error("machine already enrolled")]
     MachineAlreadyEnrolled,
+    #[error("invalid identity data or challenge")]
+    InvalidIdentity,
+    #[error("identity resource not found")]
+    IdentityNotFound,
+    #[error("identity resource conflict")]
+    IdentityConflict,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -55,6 +63,7 @@ pub struct AuditEvent {
     pub machine_id: Option<String>,
     pub kind: String,
     pub revision: u64,
+    pub object_id: Option<String>,
 }
 
 impl Store {
@@ -68,6 +77,7 @@ impl Store {
         db.execute_batch(
             "PRAGMA journal_mode = WAL;
              PRAGMA synchronous = FULL;
+             PRAGMA foreign_keys = ON;
              CREATE TABLE IF NOT EXISTS licenses (
                 organization_id TEXT PRIMARY KEY NOT NULL,
                 signed TEXT NOT NULL
@@ -100,10 +110,47 @@ impl Store {
                 kind TEXT NOT NULL,
                 revision INTEGER NOT NULL CHECK (revision >= 0)
              ) STRICT;
-             CREATE INDEX IF NOT EXISTS audit_by_org ON audit (organization_id, sequence);",
+             CREATE INDEX IF NOT EXISTS audit_by_org ON audit (organization_id, sequence);
+             CREATE TABLE IF NOT EXISTS audit_targets (
+                sequence INTEGER PRIMARY KEY REFERENCES audit(sequence),
+                object_id TEXT NOT NULL
+             ) STRICT;
+             CREATE TABLE IF NOT EXISTS directory_users (
+                org TEXT NOT NULL, id TEXT NOT NULL, user_name TEXT NOT NULL COLLATE NOCASE,
+                display_name TEXT, external_id TEXT, active INTEGER NOT NULL CHECK (active IN (0,1)),
+                PRIMARY KEY (org,id), UNIQUE (org,user_name), UNIQUE (org,external_id)
+             ) STRICT;
+             CREATE TABLE IF NOT EXISTS directory_groups (
+                org TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL COLLATE NOCASE, external_id TEXT,
+                PRIMARY KEY (org,id), UNIQUE (org,name), UNIQUE (org,external_id)
+             ) STRICT;
+             CREATE TABLE IF NOT EXISTS directory_members (
+                org TEXT NOT NULL, group_id TEXT NOT NULL, user_id TEXT NOT NULL,
+                PRIMARY KEY (org,group_id,user_id),
+                FOREIGN KEY (org,group_id) REFERENCES directory_groups(org,id) ON DELETE CASCADE,
+                FOREIGN KEY (org,user_id) REFERENCES directory_users(org,id) ON DELETE CASCADE
+             ) STRICT;
+             CREATE INDEX IF NOT EXISTS members_by_user ON directory_members (org,user_id);
+             CREATE TABLE IF NOT EXISTS identity_links (
+                org TEXT NOT NULL, provider TEXT NOT NULL, subject TEXT NOT NULL, user_id TEXT NOT NULL,
+                PRIMARY KEY (org,provider,subject), UNIQUE (org,provider,user_id),
+                FOREIGN KEY (org,user_id) REFERENCES directory_users(org,id) ON DELETE CASCADE
+             ) STRICT;
+             CREATE TABLE IF NOT EXISTS identity_sessions (
+                org TEXT NOT NULL, user_id TEXT NOT NULL, token_hash BLOB NOT NULL, expires_at INTEGER NOT NULL,
+                PRIMARY KEY (org,token_hash),
+                FOREIGN KEY (org,user_id) REFERENCES directory_users(org,id) ON DELETE CASCADE
+             ) STRICT;
+             CREATE INDEX IF NOT EXISTS sessions_by_user ON identity_sessions (org,user_id);
+             CREATE TABLE IF NOT EXISTS identity_challenges (
+                org TEXT NOT NULL, provider TEXT NOT NULL, state_hash BLOB NOT NULL, nonce TEXT NOT NULL,
+                code_verifier TEXT NOT NULL, expires_at INTEGER NOT NULL,
+                PRIMARY KEY (org,provider,state_hash)
+             ) STRICT;",
         )?;
         Ok(Self {
             db: Mutex::new(db),
+            directory_writes: Mutex::new(()),
             license,
             policy,
         })
@@ -111,6 +158,17 @@ impl Store {
 
     pub(crate) fn conn(&self) -> Result<MutexGuard<'_, Connection>, StoreError> {
         self.db.lock().map_err(|_| StoreError::StoreUnavailable)
+    }
+
+    pub(crate) fn identity_write<T>(
+        &self,
+        update: impl FnOnce(&Self) -> Result<T, StoreError>,
+    ) -> Result<T, StoreError> {
+        let _guard = self
+            .directory_writes
+            .lock()
+            .map_err(|_| StoreError::StoreUnavailable)?;
+        update(self)
     }
 
     pub(crate) fn read_license(
@@ -185,6 +243,10 @@ impl Store {
             }
             if current.revoked && !incoming.revoked {
                 return Err(StoreError::Revoked);
+            }
+            if incoming.revoked || current.expires_at <= now {
+                tx.execute("DELETE FROM identity_sessions WHERE org = ?1", [org_id])?;
+                tx.execute("DELETE FROM identity_challenges WHERE org = ?1", [org_id])?;
             }
             for removed in current.machine_ids.difference(&incoming.machine_ids) {
                 tx.execute(
@@ -302,6 +364,30 @@ impl Store {
         resource: &str,
         now: i64,
     ) -> Result<Decision, StoreError> {
+        self.with_policy(org_id, machine_id, now, |lease| {
+            lease.decision(subject, action, resource)
+        })
+    }
+
+    pub fn evaluate_managed(
+        &self,
+        org_id: &str,
+        machine_id: &str,
+        request: &ManagedRequest<'_>,
+        now: i64,
+    ) -> Result<Decision, StoreError> {
+        self.with_policy(org_id, machine_id, now, |lease| {
+            lease.managed_decision(request)
+        })
+    }
+
+    fn with_policy(
+        &self,
+        org_id: &str,
+        machine_id: &str,
+        now: i64,
+        evaluate: impl FnOnce(&PolicyLease) -> Decision,
+    ) -> Result<Decision, StoreError> {
         let mut conn = self.conn()?;
         let tx = conn.transaction()?;
         let Some(license) = self.read_license(&tx, org_id)? else {
@@ -325,7 +411,7 @@ impl Store {
         {
             return Ok(Decision::LeaseUnavailable);
         }
-        Ok(lease.decision(subject, action, resource))
+        Ok(evaluate(&lease))
     }
 
     pub(crate) fn audit(
@@ -344,6 +430,24 @@ impl Store {
         Ok(())
     }
 
+    pub(crate) fn audit_identity(
+        tx: &Transaction<'_>,
+        now: i64,
+        org: &str,
+        kind: &str,
+        object_id: Option<&str>,
+        revision: u64,
+    ) -> Result<(), StoreError> {
+        Self::audit(tx, now, org, None, kind, revision)?;
+        if let Some(object_id) = object_id {
+            tx.execute(
+                "INSERT INTO audit_targets (sequence, object_id) VALUES (?1, ?2)",
+                params![tx.last_insert_rowid(), object_id],
+            )?;
+        }
+        Ok(())
+    }
+
     pub fn audit_events(
         &self,
         org_id: &str,
@@ -355,9 +459,10 @@ impl Store {
         }
         let conn = self.conn()?;
         let mut stmt = conn.prepare(
-            "SELECT sequence, at, organization_id, machine_id, kind, revision
-             FROM audit WHERE organization_id = ?1 AND sequence > ?2
-             ORDER BY sequence LIMIT ?3",
+            "SELECT a.sequence, a.at, a.organization_id, a.machine_id, a.kind, a.revision, t.object_id
+             FROM audit a LEFT JOIN audit_targets t ON t.sequence = a.sequence
+             WHERE a.organization_id = ?1 AND a.sequence > ?2
+             ORDER BY a.sequence LIMIT ?3",
         )?;
         let items = stmt.query_map(params![org_id, after, limit], |row| {
             Ok(AuditEvent {
@@ -367,6 +472,7 @@ impl Store {
                 machine_id: row.get(3)?,
                 kind: row.get(4)?,
                 revision: row.get::<_, i64>(5)? as u64,
+                object_id: row.get(6)?,
             })
         })?;
         Ok(items.collect::<Result<_, _>>()?)
