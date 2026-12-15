@@ -232,6 +232,17 @@ pub(crate) fn combine(
     machine: &str,
     request: &ManagedRequest<'_>,
 ) -> PolicyExplanation {
+    combine_layers(legacy, restrictions, machine, request, true)
+}
+
+/// A retained floor can narrow a draft but cannot grant it authority.
+pub(crate) fn combine_layers(
+    legacy: &[Rule],
+    restrictions: &[Restriction],
+    machine: &str,
+    request: &ManagedRequest<'_>,
+    require_org_grant: bool,
+) -> PolicyExplanation {
     let action = request.action.as_str();
     if !valid_id(request.subject)
         || !valid_resource(request.resource)
@@ -305,7 +316,7 @@ pub(crate) fn combine(
         }
         if let Some(reference) = accepted {
             grant = Some((scope, reference));
-        } else if scope == Scope::Organization || candidate.is_some() {
+        } else if (scope == Scope::Organization && require_org_grant) || candidate.is_some() {
             let reason = if scope == Scope::Organization && candidate.is_none() {
                 PolicyReason::OrganizationGrantMissing
             } else {
@@ -314,14 +325,13 @@ pub(crate) fn combine(
             return explain(Decision::Deny, reason, Some(scope), candidate);
         }
     }
-    let (scope, reference) =
-        grant.expect("a decision without an organization grant already returned");
+    let (scope, reference) = grant.unzip();
     if request.action.intrinsically_live() {
         return explain(
             Decision::LiveApprovalRequired,
             PolicyReason::IntrinsicApproval,
-            Some(scope),
-            Some(reference),
+            scope,
+            reference,
         );
     }
     if let Some((scope, reference)) = approval {
@@ -335,7 +345,7 @@ pub(crate) fn combine(
     explain(
         Decision::Allow,
         PolicyReason::MatchingGrants,
-        Some(scope),
-        Some(reference),
+        scope,
+        reference,
     )
 }

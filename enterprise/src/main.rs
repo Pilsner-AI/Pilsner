@@ -75,6 +75,12 @@ enum Command {
         #[arg(long)]
         example_file: PathBuf,
     },
+    SimulateDraftPolicy {
+        organization: String,
+        machine: String,
+        #[arg(long)]
+        draft_file: PathBuf,
+    },
     Audit {
         organization: String,
         #[arg(long, default_value_t = 0)]
@@ -196,6 +202,23 @@ fn read_private(path: &PathBuf) -> Result<Zeroizing<String>> {
     Ok(Zeroizing::new(read(path)?))
 }
 
+fn simulation_input<T: serde::de::DeserializeOwned>(file: PathBuf, limit: usize) -> Result<T> {
+    use std::io::Read as _;
+    ensure!(
+        fs::metadata(&file)?.is_file(),
+        "input must be a regular JSON file"
+    );
+    let mut bytes = Vec::new();
+    fs::File::open(file)?
+        .take((limit + 1) as u64)
+        .read_to_end(&mut bytes)?;
+    ensure!(
+        bytes.len() <= limit,
+        "policy simulation input exceeds {limit} bytes"
+    );
+    serde_json::from_slice(&bytes).context("invalid policy simulation input")
+}
+
 fn machine_key(path: &PathBuf) -> Result<SigningKey> {
     let seed = read_private(path)?;
     let bytes = Zeroizing::new(hex32(seed.trim())?);
@@ -304,7 +327,10 @@ async fn main() -> Result<()> {
     let database = cli.db.context("--db is required")?;
     let license = LicenseVerifier::new(keys(trust.license_keys)?)?;
     let policy = PolicyVerifier::new(keys(trust.policy_keys)?, trust.max_lease_seconds)?;
-    let store = if matches!(&cli.command, Command::SimulatePolicy { .. }) {
+    let store = if matches!(
+        &cli.command,
+        Command::SimulatePolicy { .. } | Command::SimulateDraftPolicy { .. }
+    ) {
         Store::open_read_only(&database, license, policy)?
     } else {
         Store::open(&database, license, policy)?
@@ -378,18 +404,16 @@ async fn main() -> Result<()> {
             machine,
             example_file,
         } => {
-            use std::io::Read as _;
-            ensure!(
-                fs::metadata(&example_file)?.is_file(),
-                "example must be a regular JSON file"
-            );
-            let mut bytes = Vec::new();
-            fs::File::open(example_file)?
-                .take(12 * 1024 + 1)
-                .read_to_end(&mut bytes)?;
-            ensure!(bytes.len() <= 12 * 1024, "policy example exceeds 12 KiB");
-            let input = serde_json::from_slice(&bytes).context("invalid policy example")?;
+            let input = simulation_input(example_file, 12 * 1024)?;
             print(store.simulate_policy(&organization, &machine, &input, now)?)
+        }
+        Command::SimulateDraftPolicy {
+            organization,
+            machine,
+            draft_file,
+        } => {
+            let input = simulation_input(draft_file, 64 * 1024)?;
+            print(store.simulate_draft_policy(&organization, &machine, &input, now)?)
         }
         Command::Audit {
             organization,

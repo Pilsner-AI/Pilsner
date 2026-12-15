@@ -91,6 +91,8 @@ pub enum StoreError {
     PolicyDenied,
     #[error("invalid policy simulation context")]
     InvalidSimulation,
+    #[error("draft simulation requires an enrolled machine with an active signed policy")]
+    DraftTargetUnavailable,
     #[error("managed hook is invalid or unavailable")]
     InvalidHook,
 }
