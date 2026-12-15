@@ -9,12 +9,11 @@ use std::path::{Path, PathBuf};
 
 pub(super) fn handles(action: &str) -> bool {
     matches!(
-        action,
-        "mcp.terminal.list"
-            | "mcp.terminal.create"
-            | "mcp.terminal.kill"
-            | "mcp.terminal.capture"
-            | "mcp.terminal.keys"
+        action.split_once(".terminal."),
+        Some((
+            "mcp" | "cli",
+            "list" | "create" | "kill" | "capture" | "keys"
+        ))
     )
 }
 
@@ -62,12 +61,16 @@ fn workspace_by_cwd<'a>(workspaces: &'a [Workspace], cwd: &Path) -> Option<&'a W
     Some(first)
 }
 
-fn summary(info: &TerminalInfo, name: Option<&str>) -> Value {
+fn summary(info: &TerminalInfo, name: Option<&str>, workspace: Option<&str>) -> Value {
     let name = name
         .or(info.name.as_deref())
         .or_else(|| info.program.file_name()?.to_str())
         .unwrap_or("Terminal");
-    json!({"id": info.id, "cwd": info.cwd, "name": name})
+    let mut row = json!({"id": info.id, "cwd": info.cwd, "name": name});
+    if let Some(workspace) = workspace {
+        row["workspaceId"] = json!(workspace);
+    }
+    row
 }
 
 fn index(args: &Value, field: &str) -> Result<Option<i64>> {
@@ -94,30 +97,36 @@ impl Host {
         action: &str,
         request: Value,
     ) -> Result<Value> {
-        ensure!(
-            matches!(
-                principal.origin,
-                Origin::Local | Origin::ManagedLocal | Origin::RecoveryLocal
-            ),
-            "local terminal tool session required"
+        let (surface, action) = action
+            .split_once(".terminal.")
+            .context("invalid terminal method")?;
+        let cli = surface == "cli";
+        let local = matches!(
+            principal.origin,
+            Origin::Local | Origin::ManagedLocal | Origin::RecoveryLocal
         );
+        ensure!(cli || local, "local terminal tool session required");
         let Request {
             workspace,
             agent,
             args,
         } = serde_json::from_value(request)?;
+        ensure!(
+            local || agent.is_none(),
+            "remote terminal requests cannot supply a launch agent"
+        );
         let object = args
             .as_object()
             .context("terminal arguments must be an object")?;
         let (method, allowed): (_, &[&str]) = match action {
-            "mcp.terminal.list" => ("terminal.list", &["cwd", "all"]),
-            "mcp.terminal.create" => ("terminal.create", &["cwd", "name"]),
-            "mcp.terminal.kill" => ("terminal.close", &["terminalId"]),
-            "mcp.terminal.capture" => (
+            "list" => ("terminal.list", &["cwd", "all"]),
+            "create" => ("terminal.create", &["cwd", "name"]),
+            "kill" => ("terminal.close", &["terminalId"]),
+            "capture" => (
                 "terminal.capture",
                 &["terminalId", "start", "end", "scrollback", "stripAnsi"],
             ),
-            "mcp.terminal.keys" => ("terminal.input", &["terminalId", "keys", "literal"]),
+            "keys" => ("terminal.input", &["terminalId", "keys", "literal"]),
             _ => bail!("unknown terminal tool"),
         };
         ensure!(
@@ -155,8 +164,12 @@ impl Host {
         let scope = launch.as_ref().map(|(ws, _)| ws);
         let scope_root = scope.map(|ws| Path::new(&ws.cwd));
         let base = launch.as_ref().map(|(_, cwd)| cwd.as_path());
-        let all = action == "mcp.terminal.list" && boolean(&args, "all", false)?;
-        let cwd = if !all && matches!(action, "mcp.terminal.list" | "mcp.terminal.create") {
+        let all = action == "list" && boolean(&args, "all", false)?;
+        ensure!(
+            !cli || !all || !object.contains_key("cwd"),
+            "cannot combine all with cwd"
+        );
+        let cwd = if !all && matches!(action, "list" | "create") {
             let specified = object
                 .get("cwd")
                 .map(|v| v.as_str().context("invalid cwd"))
@@ -175,7 +188,7 @@ impl Host {
         } else {
             None
         };
-        if action == "mcp.terminal.create" {
+        if action == "create" {
             let cwd = cwd.context("terminal directory missing")?;
             let workspace = scope
                 .or_else(|| workspace_by_cwd(&workspaces, &cwd))
@@ -221,10 +234,10 @@ impl Host {
                     name,
                 )
                 .await?;
-            return Ok(summary(&info, None));
+            return Ok(summary(&info, None, cli.then_some(&workspace.id)));
         }
 
-        if action == "mcp.terminal.list" {
+        if action == "list" {
             let workspace = scope.or_else(|| {
                 cwd.as_deref()
                     .and_then(|cwd| workspace_by_cwd(&workspaces, cwd))
@@ -235,7 +248,7 @@ impl Host {
                 &json!({"workspaceId":workspace.map(|w| &w.id),"cwd":cwd}),
             )?;
         }
-        let id = if action == "mcp.terminal.list" {
+        let id = if action == "list" {
             None
         } else {
             let id = args["terminalId"]
@@ -265,6 +278,9 @@ impl Host {
             let workspace = info.workspace.as_ref().or(cached_workspace.as_ref());
             let bound = if let Some(workspace) = workspace {
                 workspaces.iter().find(|ws| &ws.id == workspace)
+            } else if cli {
+                // A shared directory is not proof of terminal ownership.
+                None
             } else {
                 workspace_by_cwd(&workspaces, &info.cwd)
             };
@@ -281,17 +297,21 @@ impl Host {
                     .check(self.policy.as_ref(), method, &target)
                     .is_ok()
                 {
-                    list.push(summary(info, cached_name.as_deref()));
+                    list.push(summary(
+                        info,
+                        cached_name.as_deref(),
+                        cli.then_some(&bound.id),
+                    ));
                 }
                 continue;
             }
             principal.check(self.policy.as_ref(), method, &target)?;
             return match action {
-                "mcp.terminal.kill" => {
+                "kill" => {
                     client.close(&info.id).await?;
                     Ok(json!({"success":true}))
                 }
-                "mcp.terminal.capture" => {
+                "capture" => {
                     let start = index(&args, "start")?;
                     let capture = client
                         .capture_lines(
@@ -311,7 +331,7 @@ impl Host {
                         json!({"terminalId":info.id,"lines":capture.lines,"totalLines":capture.total_lines}),
                     )
                 }
-                "mcp.terminal.keys" => {
+                "keys" => {
                     let keys = args["keys"]
                         .as_str()
                         .filter(|s| s.len() <= 16 * 1024)
