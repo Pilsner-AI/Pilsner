@@ -288,3 +288,62 @@ async fn postgres_trigger_exports_are_scoped_and_bounded() {
         std::env::var("PILSNER_TEST_POSTGRES_URL").expect("set an isolated test database URL");
     assert_contract(Store::open_postgres(&dsn, BOOTSTRAP).unwrap()).await;
 }
+
+#[test]
+#[ignore = "requires a fresh PostgreSQL database and PILSNER_TEST_POSTGRES_URL"]
+fn postgres_v5_preserves_trigger_revisions_across_backfill_pages() {
+    let dsn = std::env::var("PILSNER_TEST_POSTGRES_URL").unwrap();
+    let mut db = postgres::Client::connect(&dsn, postgres::NoTls).unwrap();
+    let mut seed = db.transaction().unwrap();
+    seed.batch_execute(
+        "CREATE TABLE pilsner_hub_schema_version (
+        singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK(singleton), version BIGINT NOT NULL
+    )",
+    )
+    .unwrap();
+    for schema in [
+        include_str!("../src/schema_postgres.sql"),
+        include_str!("../src/reply_outbox.sql"),
+        include_str!("../src/event_replays.sql"),
+    ] {
+        seed.batch_execute(schema).unwrap();
+    }
+    seed.batch_execute(
+        "UPDATE pilsner_hub_schema_version SET version=5;
+         INSERT INTO organizations VALUES ('north','North',0),('south','South',0);
+         INSERT INTO triggers(org,name,active_revision,enabled)
+             SELECT id,'rule-' || i,2,TRUE FROM organizations CROSS JOIN generate_series(1,130) i;
+         INSERT INTO trigger_revisions
+             SELECT org,name,n,'authored-' || n,'{}',0 FROM triggers CROSS JOIN generate_series(1,2) n;"
+    ).unwrap();
+    seed.commit().unwrap();
+
+    let mut identity = None;
+    for _ in 0..2 {
+        drop(Store::open_postgres(&dsn, BOOTSTRAP).unwrap());
+        let rows = db.query(
+            "SELECT t.org,t.name,t.public_id,r.authored FROM triggers t
+             JOIN trigger_revisions r ON t.org=r.org AND t.name=r.name AND t.active_revision=r.version
+             ORDER BY t.org,t.name", &[],
+        ).unwrap();
+        assert_eq!(rows.len(), 260);
+        let ids: Vec<uuid::Uuid> = rows
+            .iter()
+            .map(|r| {
+                assert_eq!(r.get::<_, String>(3), "authored-2");
+                uuid::Uuid::parse_str(r.get(2)).unwrap()
+            })
+            .collect();
+        assert_eq!(
+            ids.iter().collect::<std::collections::HashSet<_>>().len(),
+            260
+        );
+        assert_eq!(identity.get_or_insert_with(|| ids.clone()), &ids);
+        let totals = db.query_one(
+            "SELECT version, (SELECT count(*) FROM trigger_revisions) FROM pilsner_hub_schema_version",
+            &[],
+        ).unwrap();
+        assert_eq!(totals.get::<_, i64>(0), 6);
+        assert_eq!(totals.get::<_, i64>(1), 520);
+    }
+}

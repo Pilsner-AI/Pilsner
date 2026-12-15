@@ -18,6 +18,8 @@ CASES = {
     "leases": ("postgres", "postgres_keeps_receipts_runs_and_worker_leases_across_connections"),
     "events": ("events", "postgres_review_and_replay_is_scoped_private_and_durable"),
     "association": ("github_filters", "postgres_signed_association_filters_survive_restart"),
+    "public_triggers": ("public_triggers", "postgres_trigger_exports_are_scoped_and_bounded"),
+    "trigger_upgrade": ("public_triggers", "postgres_v5_preserves_trigger_revisions_across_backfill_pages"),
 }
 
 

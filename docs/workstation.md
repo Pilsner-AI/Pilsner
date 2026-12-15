@@ -94,5 +94,5 @@ use their own runner configuration.
 
 The PostgreSQL fixture expects postgres:16.16-alpine in the private engine.
 It disables container networking, uses a private Unix socket, and creates a
-fresh database for each isolated test. Check for five PASS lines and a zero
+fresh database for each isolated test. Check for seven PASS lines and a zero
 exit status, including cleanup, before recording qualification.
