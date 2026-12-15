@@ -14,6 +14,7 @@ ALLOW = [
     "crates", "apps/workspace", "apps/mobile", "apps/desktop",
     "tests/host_journey.py", "tests/index_journey.py", "tests/ssh_journey.py",
     "tests/backup_journey.py",
+    "tests/prompt_journey.py", "tests/prompt_provider.py",
     "tests/home_recovery_journey.py", "tests/home_recovery_wire.mjs",
     "tests/crash_journey.py", "tests/crash_provider.py", "docs/client-connection.md",
     "tests/service_journey.py", "tests/service_fixture.py",

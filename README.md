@@ -53,6 +53,18 @@ The host sets `PILSNER_AGENT_ID`, `PILSNER_AGENT_SERVER_ID` and `PILSNER_HOME`
 on provider processes, so a CLI started by an agent inherits its attribution.
 Use `--active-turn-behavior queue` to wait until the recipient finishes its turn.
 
+Both `run` and `send` take a positional prompt, `--prompt TEXT` or
+`--prompt-file PATH`. Use `--prompt-file -` to read UTF-8 from stdin.
+Repeat `--image PATH` to attach up to eight local images. An image can
+also be sent without text. For example:
+
+    pilsner send AGENT_ID --prompt-file review.txt --image screenshot.png
+    pilsner --json wait AGENT_ID --timeout 2m30s
+
+Wait accepts an exact title or unique ID prefix. A timeout leaves the turn
+running. The JSON result includes `status` and `lastMessage`. When status
+is `permission`, inspect `pendingPermissions` before resolving the request.
+
 Each key under `providers` in config.json describes a launch profile. For example:
 
     {"providers":{"team":{"adapter":"acp","command":"/opt/team/agent",

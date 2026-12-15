@@ -17,3 +17,12 @@ Direct WebSockets permit frames and messages up to the pinned 100 MiB limit.
 The separately framed SSH protocol keeps its 4 MiB limit. Use `send_session`
 and `recv` for an upstream session message; `request` and `request_keyed`
 remain Pilsner RPC methods. There is no automatic authentication retry.
+
+`Client::wait_for_finish(agent, timeout)` waits on either transport. Supply
+`None` for an unbounded wait or a positive duration of at most 2,147,483,647
+milliseconds. A finite wait allows five extra seconds for the host's reply.
+`FinishStatus::Timeout` is the host's observation; it does not interrupt
+work. Transport errors are reported separately. Pilsner hosts advertising
+`pilsnerFinishRecord` can include the original agent record in the final
+snapshot, subject to an additional agent read check. This preserves CLI
+session fields without fetching a potentially newer turn.

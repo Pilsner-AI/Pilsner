@@ -49,7 +49,7 @@ def exercise(binary, root):
     }))
     env = {"HOME": str(home), "PATH": os.defpath, "TMPDIR": tempfile.gettempdir()}
 
-    def run(*args, data=None, fail=False, result_status=False):
+    def run(*args, data=None, fail=False):
         request = subprocess.run(
             [binary, "--home", home, "--json", *args],
             input=data, env=env, capture_output=True, timeout=20,
@@ -57,8 +57,7 @@ def exercise(binary, root):
         if fail:
             assert request.returncode != 0, args
             return request.stderr.decode()
-        if not result_status:
-            assert request.returncode == 0, (args, request.stderr.decode())
+        assert request.returncode == 0, (args, request.stderr.decode())
         return json.loads(request.stdout)
 
     def turns():
@@ -117,6 +116,10 @@ def exercise(binary, root):
         idle(agent_id, agent_id)
         check_turn(stdin_text)
 
+        run("agent", "send", agent_id, "--prompt", "Named follow-up", "--behavior", "queue")
+        idle(agent_id, agent_id)
+        check_turn("Named follow-up")
+
         assert run("send", agent_id, "--prompt-file", "-", "--prompt", "conflict",
                    data=b"stdin", fail=True)
         assert run("agent", "send", agent_id, "--image", invalid, "invalid follow-up", fail=True)
@@ -129,8 +132,10 @@ def exercise(binary, root):
         run("send", agent_id, "Hold for CLI timeout")
         eventually(lambda: any(row["data"].get("text") == "Fixture is holding"
                                for row in run("logs", agent_id)), "Held turn never started")
-        timeout = run("wait", agent_id, "--timeout", "1", result_status=True)
+        timeout = run("wait", agent_id, "--timeout", "1")
         assert timeout["id"] == agent_id and timeout["status"] == "timeout", timeout
+        assert timeout["lastMessage"] is None
+        assert run("agent", "inspect", agent_id)["status"] == "running"
         run("agent", "stop", agent_id)
         stopped = run("agent", "wait", agent_id)
         assert stopped["id"] == agent_id and stopped["status"] == "idle", stopped
@@ -138,10 +143,11 @@ def exercise(binary, root):
         check_turn("Hold for CLI timeout")
 
         run("send", agent_id, "Ask for fixture permission")
-        waiting = run("wait", agent_id, "--timeout", "5", result_status=True)
+        waiting = run("wait", agent_id, "--timeout", "5s")
         assert waiting["id"] == agent_id and waiting["status"] == "permission", waiting
         pending = run("permission", "list", agent_id)
         assert len(pending) == 1
+        assert waiting["pendingPermissions"][0]["id"] == pending[0]["id"]
         assert run("permission", "resolve", agent_id, pending[0]["id"], "deny")["resolved"]
         idle(agent_id, agent_id, expected="Fixture permission denied")
         check_turn("Ask for fixture permission")

@@ -9,6 +9,7 @@ pub(super) struct Waits(HashMap<String, Wait>);
 struct Wait {
     agent: String,
     deadline: Option<Instant>,
+    record: bool,
 }
 
 fn error(id: &Value, message: &str) -> Value {
@@ -77,6 +78,10 @@ impl Waits {
                 .db
                 .call(move |db| db.resolve_agent_id(&identifier))
                 .await?;
+            let record = m["pilsnerRecord"] == true;
+            if record {
+                actor.check(host.policy.as_ref(), "agent.get", &json!({"id":agent}))?;
+            }
             actor.check(
                 host.policy.as_ref(),
                 "wait_for_finish_request",
@@ -87,6 +92,7 @@ impl Waits {
                 Wait {
                     agent: agent.clone(),
                     deadline,
+                    record,
                 },
             );
             Ok(agent)
@@ -156,14 +162,24 @@ impl Waits {
             .map(|(key, _)| key.clone())
             .collect();
         for key in ready {
-            self.0.remove(&key);
+            let Some(wait) = self.0.remove(&key) else {
+                continue;
+            };
+            let mut agent = final_state.clone();
+            if wait.record {
+                if let Err(e) = actor.check(host.policy.as_ref(), "agent.get", &json!({"id":id})) {
+                    send(ws, error(&json!(key), &e.to_string())).await?;
+                    continue;
+                }
+                agent["pilsnerRecord"] = json!(state.agent);
+            }
             let request = json!({"agentId":id,"requestId":key});
             let reply = match actor.check(host.policy.as_ref(), "wait_for_finish_request", &request)
             {
                 Ok(()) => session_frame(
                     "wait_for_finish_response",
                     json!({"requestId":key,
-                    "status":status.unwrap_or("timeout"),"final":final_state,"error":state.error,
+                    "status":status.unwrap_or("timeout"),"final":agent,"error":state.error,
                     "lastMessage":if status.is_some(){state.last_message.as_ref()}else{None}}),
                 ),
                 Err(e) => error(&json!(key), &e.to_string()),

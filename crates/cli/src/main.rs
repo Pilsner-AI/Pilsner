@@ -1,5 +1,8 @@
 //! Pilsner host supervisor and command line client.
 mod links;
+mod prompt_input;
+mod wait;
+use prompt_input::PromptInput;
 mod ssh;
 use anyhow::{Context, Result, ensure};
 use clap::{Args, Parser, Subcommand};
@@ -102,9 +105,7 @@ enum Command {
         #[arg(long, default_value_t = 0)]
         after: i64,
     },
-    Wait {
-        id: String,
-    },
+    Wait(wait::Wait),
     /// Execute a host operation with JSON parameters.
     Rpc {
         action: String,
@@ -184,7 +185,8 @@ enum Workspace {
 #[derive(Args)]
 struct SendPrompt {
     id: String,
-    prompt: String,
+    #[command(flatten)]
+    input: PromptInput,
     /// Attribute a message to another agent on this host.
     #[arg(long, env = "PILSNER_AGENT_ID")]
     from_agent: Option<String>,
@@ -194,7 +196,8 @@ struct SendPrompt {
 
 impl SendPrompt {
     fn request(self) -> Result<Value> {
-        let mut value = json!({"id":self.id,"prompt":self.prompt});
+        let (prompt, images) = self.input.resolve()?;
+        let mut value = json!({"id":self.id,"prompt":prompt,"images":images});
         let default_behavior = if let Some(source) = self.from_agent {
             ensure!(!source.trim().is_empty(), "empty source agent ID");
             value["sourceAgentId"] = json!(source);
@@ -236,7 +239,8 @@ struct Run {
     no_wait: bool,
     #[arg(long)]
     background: bool,
-    prompt: String,
+    #[command(flatten)]
+    input: PromptInput,
 }
 
 #[derive(Args)]
@@ -305,9 +309,7 @@ enum Agent {
         #[arg(long, default_value_t = 0)]
         after: i64,
     },
-    Wait {
-        id: String,
-    },
+    Wait(wait::Wait),
     Attach {
         id: String,
     },
@@ -702,7 +704,7 @@ async fn execute(cli: Cli) -> Result<()> {
         Command::Run(r) => Command::Agent(Agent::Run(r)),
         Command::Ls { archived } => Command::Agent(Agent::List { archived }),
         Command::Attach { id } => Command::Agent(Agent::Attach { id }),
-        Command::Wait { id } => Command::Agent(Agent::Wait { id }),
+        Command::Wait(options) => Command::Agent(Agent::Wait(options)),
         Command::Send(send) => Command::Agent(Agent::Send(send)),
         Command::Stop { id } => Command::Agent(Agent::Stop { id }),
         Command::Logs { id, after } => Command::Agent(Agent::Logs { id, after }),
@@ -783,12 +785,15 @@ async fn execute(cli: Cli) -> Result<()> {
                 wait(&mut client, &id, true, cli.json).await?;
                 return Ok(());
             }
-            Agent::Wait { id } => {
-                print_result(&wait(&mut client, &id, false, cli.json).await?, cli.json);
+            Agent::Wait(options) => {
+                let result = wait::settle(&mut client, &options.id, options.timeout).await?;
+                print_result(&result, cli.json);
+                client.close().await?;
                 return Ok(());
             }
             Agent::Run(r) => {
                 follow = !r.no_wait;
+                let (prompt, images) = r.input.resolve()?;
                 let cwd = if r.workspace.is_some() {
                     None
                 } else {
@@ -801,7 +806,7 @@ async fn execute(cli: Cli) -> Result<()> {
                     .unwrap_or((&r.provider, None));
                 (
                     "agent.create",
-                    json!({"provider":provider,"model":r.model.as_deref().or(model),"modeId":r.mode,"thinkingOptionId":r.thinking,"prompt":r.prompt,"workspaceId":r.workspace,"cwd":cwd,"title":r.title,"background":r.background,"providerOptions":r.options.patch()}),
+                    json!({"provider":provider,"model":r.model.as_deref().or(model),"modeId":r.mode,"thinkingOptionId":r.thinking,"prompt":prompt,"images":images,"workspaceId":r.workspace,"cwd":cwd,"title":r.title,"background":r.background,"providerOptions":r.options.patch()}),
                 )
             }
         },
@@ -915,7 +920,16 @@ async fn execute(cli: Cli) -> Result<()> {
         if !cli.json {
             eprintln!("agent: {id}");
         }
-        let state = wait(&mut client, id, !cli.json, cli.json).await?;
+        let state = if cli.json {
+            let result = wait::settle(&mut client, id, None).await?;
+            ensure!(
+                result["status"] != "error",
+                "agent {id} failed; inspect its logs"
+            );
+            result
+        } else {
+            wait(&mut client, id, true, false).await?
+        };
         if cli.json {
             print_result(&state, true);
         }

@@ -67,10 +67,18 @@ with tempfile.TemporaryDirectory(prefix="pilsner-ssh-") as path:
         same = execute("--key", "remote-fixture", "workspace", "create", checkout, remote=True)
         assert same["id"] == ws["id"]
         assert execute("workspace", "inspect", ws["id"])["id"] == ws["id"]
+        # Create an idle record only. No provider command is started.
+        agent = execute("rpc", "agent.create", json.dumps({
+            "workspaceId": ws["id"], "provider": "codex", "title": "SSH wait fixture",
+        }))
+        waited = execute("wait", "SSH wait fixture", "--timeout", "1m30s", remote=True)
+        assert waited["id"] == agent["id"] and waited["workspaceId"] == ws["id"]
+        assert waited["status"] == "idle" and waited["lastMessage"] is None
+        assert execute("wait", "unknown agent", remote=True, fail=True)
         assert execute("rpc", "workspace.get", json.dumps({"id": "absent"}), remote=True, fail=True)
         assert not caller_home.exists()
         child_pids = {int(line) for line in (root / "calls").read_text().splitlines()}
-        assert len(child_pids) >= 4
+        assert len(child_pids) >= 6
         deadline = time.monotonic() + 5
         while child_pids:
             for pid in set(child_pids):
@@ -80,7 +88,7 @@ with tempfile.TemporaryDirectory(prefix="pilsner-ssh-") as path:
                     child_pids.remove(pid)
             assert time.monotonic() < deadline, child_pids
             time.sleep(0.025)
-        print("PASS: authenticated SSH RPC to disposable daemon, fixed command, receipt retry and child cleanup")
+        print("PASS: authenticated SSH RPC and waits, fixed command, receipt retry and child cleanup")
     finally:
         if started:
             execute("daemon", "stop")

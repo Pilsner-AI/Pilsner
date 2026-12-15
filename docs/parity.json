@@ -3575,9 +3575,11 @@
     "capability": "agent/run.ts: --image <path>",
     "source": "paseo/packages/cli/src/commands/agent/run.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/prompt_journey.py"
+    ]
   },
   {
     "id": "FLAG-30C67FCDF044",
@@ -3746,9 +3748,11 @@
     "capability": "agent/send.ts: --prompt-file <path>",
     "source": "paseo/packages/cli/src/commands/agent/send.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/prompt_journey.py"
+    ]
   },
   {
     "id": "FLAG-52BB4F5E45F5",
@@ -4520,9 +4524,11 @@
     "capability": "agent/send.ts: --image <path>",
     "source": "paseo/packages/cli/src/commands/agent/send.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/prompt_journey.py"
+    ]
   },
   {
     "id": "FLAG-DCCCEEF426BB",
@@ -4691,9 +4697,11 @@
     "capability": "agent/send.ts: --prompt <text>",
     "source": "paseo/packages/cli/src/commands/agent/send.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/prompt_journey.py"
+    ]
   },
   {
     "id": "FLAG-F443C4902815",
@@ -4727,9 +4735,11 @@
     "capability": "agent/wait.ts: --timeout <seconds>",
     "source": "paseo/packages/cli/src/commands/agent/wait.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/prompt_journey.py"
+    ]
   },
   {
     "id": "FLAG-F58884882366",
