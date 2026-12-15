@@ -8,6 +8,7 @@ mod agent_mode;
 mod agent_send;
 mod agent_update;
 mod daemon_config;
+mod daemon_reload;
 mod daemon_status;
 mod directory;
 mod launch_scope;
@@ -588,7 +589,7 @@ async fn execute(mut cli: Cli) -> Result<()> {
                     Workspace::Ls { .. } | Workspace::Create(_) | Workspace::Archive(_)
                 )
                 | Command::Terminal(_)
-                | Command::Daemon(Daemon::Status | Daemon::Config(_))
+                | Command::Daemon(Daemon::Status | Daemon::Config(_) | Daemon::Reload)
                 | Command::Usage(_)
                 | Command::Ls(_)
                 | Command::Stop(_)
@@ -618,6 +619,15 @@ async fn execute(mut cli: Cli) -> Result<()> {
     match command {
         Command::Daemon(Daemon::Config(op)) => {
             return daemon_config::execute(&home, remote, op, cli.output(), cli.quiet).await;
+        }
+        Command::Daemon(Daemon::Reload) => {
+            return daemon_reload::execute(
+                &home,
+                cli.host.as_deref(),
+                cli.key.as_deref(),
+                lifecycle_format,
+            )
+            .await;
         }
         Command::Daemon(Daemon::Status)
             if !cli.json || cli.output_format.is_some() || cli.quiet =>
@@ -903,7 +913,6 @@ async fn connected(
         Command::Daemon(Daemon::Status) => ("status", json!({})),
         Command::Daemon(Daemon::Diagnostics) => ("daemon.diagnostics", json!({})),
         Command::Daemon(Daemon::Stop) => ("daemon.stop", json!({})),
-        Command::Daemon(Daemon::Reload) => ("reload", json!({})),
         Command::Workspace(w) => match w {
             Workspace::Ls {
                 background,
