@@ -336,6 +336,17 @@ the server waits up to 60 seconds for gaps and transcription. A retry does
 not extend the deadline. Silent audio yields an empty final transcript.
 Use `dictation_stream_cancel` to discard an unfinished recording.
 
+Set `dictationPartials: true` alongside `dictation` to opt in to previews.
+The transcriber may receive multiple snapshots of the same recording.
+After two more seconds of contiguous audio, an available worker can read
+the entire ordered prefix (up to 30 seconds) and return a
+`dictation_stream_partial` containing the dictationId and replacement text.
+Never append previews together. Silence, busy workers and failed previews
+can all suppress interim results. Finish cancels any pending preview,
+including while waiting for a gap, and transcribes the complete recording.
+Only the final reply is authoritative. The 30-second preview limit does
+not shorten the final recording.
+
 The daemon permits two streams per connection, eight recordings and two
 transcriptions per process. Audio is limited to 8-48 kHz, 256 KiB per
 decoded chunk, 16 MiB and 16,384 chunks per stream, and 256 positions of

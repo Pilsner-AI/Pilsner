@@ -16,6 +16,8 @@ const IDLE: Duration = Duration::from_secs(120);
 const FINISH: Duration = Duration::from_secs(60);
 static RECORDINGS: Semaphore = Semaphore::const_new(8);
 static PROCESSES: Semaphore = Semaphore::const_new(2);
+// A preview may use one idle worker, never both transcription slots.
+static PREVIEWS: Semaphore = Semaphore::const_new(1);
 
 pub(super) async fn recognize(command: &Command, rate: u32, pcm: Vec<u8>) -> Result<String> {
     let _permit = PROCESSES.try_acquire().context("transcriber busy")?;
@@ -24,6 +26,7 @@ pub(super) async fn recognize(command: &Command, rate: u32, pcm: Vec<u8>) -> Res
 
 struct Stream {
     command: Command,
+    partials: bool,
     buffer: Option<Buffer>,
     task: Option<AbortHandle>,
     deadline: Instant,
@@ -48,6 +51,7 @@ pub(super) struct Session {
 pub(super) struct Outcome {
     id: String,
     command: Command,
+    partial: bool,
     result: Result<String>,
 }
 
@@ -84,7 +88,7 @@ fn authorize(host: &Host, actor: &Principal) -> Result<()> {
 impl Session {
     pub(super) async fn receive(
         &mut self,
-        host: &Host,
+        host: &Arc<Host>,
         actor: &Principal,
         message: &Value,
     ) -> Option<Value> {
@@ -101,7 +105,10 @@ impl Session {
         }
         if kind == "dictation_stream_start" {
             self.streams.remove(id);
-            let command = host.config.read().await.dictation.clone();
+            let (command, partials) = {
+                let config = host.config.read().await;
+                (config.dictation.clone(), config.dictation_partials)
+            };
             let Some(command) = command.filter(|_| authorize(host, actor).is_ok()) else {
                 return Some(error(id, "Dictation is unavailable", false));
             };
@@ -118,6 +125,7 @@ impl Session {
                 id.to_owned(),
                 Stream {
                     command,
+                    partials,
                     buffer: Some(buffer),
                     task: None,
                     deadline: Instant::now() + IDLE,
@@ -164,7 +172,19 @@ impl Session {
                         None=>continue,
                     };
                     // Match the task, not an ID a client may reuse after cancel.
-                    let Some((id,_))=self.streams.iter().find(|(_,s)|s.task.as_ref().is_some_and(|t|t.id()==job)) else {continue};
+                    let Some((id,stream))=self.streams.iter_mut().find(|(_,s)|s.task.as_ref().is_some_and(|t|t.id()==job)) else {continue};
+                    // An interim job borrows a snapshot; only the final job
+                    // takes the recording. A failed preview is disposable.
+                    if stream.buffer.is_some() {
+                        stream.task = None;
+                        if !matches!(&result, Ok(text) if !text.is_empty()) {
+                            continue;
+                        }
+                        return Outcome {
+                            id: id.clone(), command: stream.command.clone(),
+                            partial: true, result,
+                        };
+                    }
                     (id.clone(),result)
                 }
             };
@@ -172,6 +192,7 @@ impl Session {
                 return Outcome {
                     id,
                     command: stream.command.clone(),
+                    partial: false,
                     result,
                 };
             }
@@ -180,19 +201,25 @@ impl Session {
 }
 
 impl Outcome {
-    pub(super) async fn response(self, host: &Host, actor: &Principal) -> Value {
-        if authorize(host, actor).is_err()
-            || host.config.read().await.dictation.as_ref() != Some(&self.command)
-        {
-            return error(&self.id, "Dictation is unavailable", false);
+    pub(super) async fn response(self, host: &Host, actor: &Principal) -> Option<Value> {
+        let config = host.config.read().await;
+        if authorize(host, actor).is_err() || config.dictation.as_ref() != Some(&self.command) {
+            return (!self.partial).then(|| error(&self.id, "Dictation is unavailable", false));
         }
-        match self.result {
+        if self.partial && !config.dictation_partials {
+            return None;
+        }
+        Some(match self.result {
             Ok(text) => frame(
-                "dictation_stream_final",
+                if self.partial {
+                    "dictation_stream_partial"
+                } else {
+                    "dictation_stream_final"
+                },
                 json!({"dictationId":self.id,"text":text}),
             ),
             Err(_) => error(&self.id, "Dictation could not be completed", true),
-        }
+        })
     }
 }
 
@@ -202,7 +229,7 @@ impl Stream {
     async fn accept(
         &mut self,
         jobs: &mut JoinSet<Result<String>>,
-        host: &Host,
+        host: &Arc<Host>,
         actor: &Principal,
         id: &str,
         message: &Value,
@@ -256,6 +283,11 @@ impl Stream {
                 .finish(last)
                 .map_err(|_| ("Missing or inconsistent dictation audio", true))?;
             if self.final_seq.is_none() {
+                // Invalidate the task identity immediately, even when finish
+                // is still waiting for a missing segment.
+                if let Some(preview) = self.task.take() {
+                    preview.abort();
+                }
                 self.final_seq = Some(last);
                 self.deadline = now + FINISH;
             }
@@ -275,16 +307,43 @@ impl Stream {
                 .take()
                 .ok_or(("Missing dictation audio", true))?;
             let command = self.command.clone();
+            let host = host.clone();
+            let actor = actor.clone();
+            let deadline = self.deadline;
             self.task = Some(jobs.spawn(async move {
-                let permit = PROCESSES.try_acquire().context("dictation worker busy")?;
+                // An aborted preview may still be releasing its process slot.
+                let permit = tokio::time::timeout_at(deadline, PROCESSES.acquire()).await??;
                 let (_permit, audio) =
                     tokio::task::spawn_blocking(move || (permit, audio.into_pcm())).await?;
                 let (rate, pcm) = audio?;
                 if pcm.is_empty() {
                     return Ok(String::new());
                 }
+                authorize(&host, &actor)?;
+                ensure!(
+                    host.config.read().await.dictation.as_ref() == Some(&command),
+                    "dictation command changed"
+                );
                 transcribe::transcribe(&command.executable, &command.args, rate, pcm).await
             }));
+        } else if self.partials
+            && self.task.is_none()
+            && jobs.len() < 8
+            && let Some((rate, pcm)) = buffer.partial()
+            && let Ok(preview) = PREVIEWS.try_acquire()
+            && let Ok(worker) = PROCESSES.try_acquire()
+        {
+            let config = host.config.read().await;
+            if config.dictation_partials
+                && config.dictation.as_ref() == Some(&self.command)
+                && authorize(host, actor).is_ok()
+            {
+                let command = self.command.clone();
+                self.task = Some(jobs.spawn(async move {
+                    let _permits = (preview, worker);
+                    transcribe::transcribe(&command.executable, &command.args, rate, pcm).await
+                }));
+            }
         }
         Ok(reply)
     }

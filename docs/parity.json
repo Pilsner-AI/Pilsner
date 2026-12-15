@@ -13779,9 +13779,12 @@
     "capability": "dictation_stream_partial",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/dictation_journey.py",
+      "apps/workspace/scripts/test-support/dictation-frames.mjs"
+    ]
   },
   {
     "id": "WIRE-B775BF67DD19",

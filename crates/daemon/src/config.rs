@@ -89,6 +89,7 @@ pub struct Config {
     pub(crate) voice: Option<super::voice::Command>,
     #[serde(skip_serializing)]
     pub(crate) dictation: Option<super::voice::Command>,
+    pub dictation_partials: bool,
     pub voice_input: bool,
     pub providers: BTreeMap<String, ProviderConfig>,
     #[serde(default, skip_serializing)]
@@ -105,6 +106,7 @@ impl Default for Config {
             forge: Default::default(),
             voice: None,
             dictation: None,
+            dictation_partials: false,
             voice_input: false,
             providers: BTreeMap::new(),
             agent_profiles: Vec::new(),
@@ -128,6 +130,10 @@ impl Config {
         if let Some(command) = &config.dictation {
             command.validate().context("invalid dictation command")?;
         }
+        ensure!(
+            !config.dictation_partials || config.dictation.is_some(),
+            "dictationPartials requires a dictation command"
+        );
         ensure!(
             !config.voice_input || (config.voice.is_some() && config.dictation.is_some()),
             "voiceInput requires both voice and dictation commands"

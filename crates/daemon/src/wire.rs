@@ -706,8 +706,8 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
         tokio::select! {
             _=stop.changed()=>break,
             transcript=dictation.next()=>{
-                let reply=transcript.response(&h,&principal).await;
-                if send(&mut ws,reply).await.is_err(){break;}
+                if let Some(reply)=transcript.response(&h,&principal).await
+                    && send(&mut ws,reply).await.is_err(){break;}
             }
             arrival=speaker.incoming()=>{
                 let frame = match arrival {
