@@ -81,7 +81,7 @@
     "expo": "57.0.30",
     "expo-router": "57.0.28",
     "fflate@^0.8": "0.8.3",
-    "follow-redirects@^1": "1.16.2",
+    "follow-redirects@^1": "1.16.3",
     "form-data@^4": "4.0.6",
     "jks-js": {
       "node-forge": "1.4.4"
