@@ -6060,12 +6060,14 @@
     "capability": "update_agent",
     "source": "paseo/packages/server/src/server/agent/tools/paseo-tools.ts",
     "target": "mcp",
-    "status": "inventoried",
+    "status": "verified",
     "test": "MCP list, scoped call and denied call",
     "evidence": [
       "tests/mcp_workspace_journey.py",
       "crates/mcp/src/workspaces.rs",
-      "crates/daemon/tests/dispatch_policy.rs"
+      "crates/daemon/tests/dispatch_policy.rs",
+      "crates/storage/tests/host.rs",
+      "crates/daemon/src/agent_config.rs"
     ]
   },
   {
@@ -6142,9 +6144,12 @@
     "capability": "list_providers",
     "source": "paseo/packages/server/src/server/agent/tools/paseo-tools.ts",
     "target": "mcp",
-    "status": "inventoried",
+    "status": "verified",
     "test": "MCP list, scoped call and denied call",
-    "evidence": []
+    "evidence": [
+      "tests/mcp_provider_journey.py",
+      "crates/daemon/src/provider_tools.rs"
+    ]
   },
   {
     "id": "TOOL-3F5B5372F348",
@@ -6187,9 +6192,12 @@
     "capability": "stop_workspace_script",
     "source": "paseo/packages/server/src/server/agent/tools/paseo-tools.ts",
     "target": "mcp",
-    "status": "inventoried",
+    "status": "verified",
     "test": "MCP list, scoped call and denied call",
-    "evidence": []
+    "evidence": [
+      "tests/mcp_scripts_journey.py",
+      "crates/daemon/src/scripts.rs"
+    ]
   },
   {
     "id": "TOOL-6023F8128021",
@@ -6304,9 +6312,12 @@
     "capability": "list_models",
     "source": "paseo/packages/server/src/server/agent/tools/paseo-tools.ts",
     "target": "mcp",
-    "status": "inventoried",
+    "status": "verified",
     "test": "MCP list, scoped call and denied call",
-    "evidence": []
+    "evidence": [
+      "tests/mcp_provider_journey.py",
+      "crates/daemon/src/provider_tools.rs"
+    ]
   },
   {
     "id": "TOOL-C08C9C4357DC",
@@ -6361,9 +6372,12 @@
     "capability": "list_workspace_scripts",
     "source": "paseo/packages/server/src/server/agent/tools/paseo-tools.ts",
     "target": "mcp",
-    "status": "inventoried",
+    "status": "verified",
     "test": "MCP list, scoped call and denied call",
-    "evidence": []
+    "evidence": [
+      "tests/mcp_scripts_journey.py",
+      "crates/daemon/src/scripts.rs"
+    ]
   },
   {
     "id": "TOOL-E09977171EAA",
@@ -6397,9 +6411,12 @@
     "capability": "inspect_provider",
     "source": "paseo/packages/server/src/server/agent/tools/paseo-tools.ts",
     "target": "mcp",
-    "status": "inventoried",
+    "status": "verified",
     "test": "MCP list, scoped call and denied call",
-    "evidence": []
+    "evidence": [
+      "tests/mcp_provider_journey.py",
+      "crates/daemon/src/provider_tools.rs"
+    ]
   },
   {
     "id": "TOOL-E592F95F475F",
@@ -6424,9 +6441,12 @@
     "capability": "start_workspace_script",
     "source": "paseo/packages/server/src/server/agent/tools/paseo-tools.ts",
     "target": "mcp",
-    "status": "inventoried",
+    "status": "verified",
     "test": "MCP list, scoped call and denied call",
-    "evidence": []
+    "evidence": [
+      "tests/mcp_scripts_journey.py",
+      "crates/daemon/src/scripts.rs"
+    ]
   },
   {
     "id": "TOOL-F5CEE0860653",

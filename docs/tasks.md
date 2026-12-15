@@ -8,12 +8,18 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
 | M8.09 Domain | External | Owner / coordinator | Two five-minute Wrangler device codes expired. Request another only when the owner is present. Verify the pilsner.app zone read-only; no DNS or deployment changes yet. |
-| M9.10 Community export | Active | Coordinator | Build from allowlisted sources and verify checksums and standalone CLI journeys after integration. |
-| M2.18 MCP compatibility | Next | Coordinator | Complete runtime settings, provider discovery, and other scoped tools. See the TOOL rows of parity.json. |
+| M2.18 Agent settings | Integration | Coordinator | Combined edits, clear and self-mode checks passed across restarts. Confirm effective policy refusal and transaction rollback in the Rust suite. |
+| M2.18 Terminals | Active | Terminal worker | Verify scoped terminal creation, listing, key handling, capture and shutdown with an isolated PTY. |
+| M2.18 Agent discovery | Active | Coordinator | Compact summaries with scope, hidden-label handling, ranking and exact counts from one read snapshot. |
+| M2.18 Schedules | Active | Schedule worker | New-agent schedule list, history, lifecycle and run-once must reject heartbeat targets. |
+| M2.18 Activity and mode | Active | Activity worker | Check bounded activity summaries, retirement and self-mode limits with scoped agent IDs. |
 | M0.08 GitHub administration | External | Owner | Current development uses direct main pushes. Organization migration, GitHub App and PR workflow follow the core build. |
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
+
+- M9.10 `582f321`: standalone export 13, 27 local manifests, 255 Rust tests, 13 CLI journeys and 6,432 checksums. Five PostgreSQL tests need a separate database.
+- M2.18 `d26df22`: provider summaries, selected model probes, draft controls and failure redaction. Script tools verified trust, restart, isolated workspaces, removed definitions and exit reporting.
 
 - `5069cc3`: workspace labels, pins, agent metadata, replay and browser restart.
 - `cf2386b`: project name overrides, migration and two-browser synchronization.

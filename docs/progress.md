@@ -7,6 +7,7 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 | Revision | Observation | Reproduction |
 | --- | --- | --- |
+| 582f321 | 255 Community tests passed. Five PostgreSQL tests require the separate isolated database fixture. All six managed-host tests, formatting and both strict Clippy checks passed. | cargo test --locked --workspace; cargo test --locked --manifest-path enterprise-host/Cargo.toml |
 | 3e84b4b | Probe fallback, invalid reload, receipt replay, restart, resumed agent and PTY, MCP and schedule invocation in isolated Linux homes | tests/host_journey.py |
 | ec95e1b | Production Expo bundle in Chromium: direct login, creation, streaming, mid-turn disconnect, canonical replay, follow-up; exactly two persisted user prompts | apps/workspace/scripts/smoke-host.mjs |
 | c40307c | Client permission denial, one-use native approval, wrong agent and replay refused | apps/workspace/scripts/contract-host.mjs and tests/host_journey.py |
@@ -109,10 +110,27 @@ directory and verifies filtering, explicit launch context, archival,
 metadata patches, prefix handling and persistence across two restarts.
 Run tests/mcp_workspace_journey.py with an absolute path to the CLI and
 the companion alongside it. The provider handoff in contract-senders.mjs
-also checks the host, agent and workspace identifiers. Five new TOOL rows
-have evidence; update_agent still lacks the runtime settings path.
+also checks the host, agent and workspace identifiers. At d26df22, the
+settings journey set and cleared a synthetic Codex model, thinking option
+and features, preserved unrelated labels, and refused mode changes by the
+target agent. Two workspaces shared cached controls but not saved settings.
+The script journey preserved the final terminal ID and exit code when
+stopping a removed definition. The provider journey covered scoped draft
+controls and error redaction. One worker probe initially missed readiness;
+three worker reruns and the integrated run passed. No live account was used.
 Linux worker tests cover idle registration loss, replacement and a live
 PTY. The integrated host and reconnect journeys passed with this worker.
+
+## Standalone Community evidence
+
+Export 13 at 582f321 contained 6,432 checked files, 27 local Cargo manifests
+and no private workspaces or Git history. The independent offline build and
+255 tests passed, with the five isolated PostgreSQL checks skipped. All 13
+journeys passed: host, workspace annotations, MCP workspace tools, prompts,
+crash, home recovery, index, rewind, backup, services, SSH, pairing and
+tunnels. All SOURCE.sha256 entries still matched after testing. See the
+local build evidence in evidence/community-13.log. Later commits need a
+fresh export before release qualification.
 
 ## Site and storage
 

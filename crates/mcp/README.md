@@ -4,8 +4,9 @@ Configure an MCP client to run `pilsner-mcp --home PATH` over standard I/O.
 If the Pilsner CLI is outside PATH, pass `--cli FULL_PATH` or set
 `PILSNER_CLI`. Start the local Pilsner daemon with the same home first.
 
-The server advertises tools for host status, project and workspace discovery,
-agent inspection and timelines, and starting, prompting or stopping agents.
+The server advertises tools for host status, provider and workspace discovery,
+supervised scripts, agent inspection and timelines, and starting, prompting
+or stopping agents.
 Those tools use the same local credentials and host operations as the Pilsner
 CLI. The selected home is fixed for the session. Tools cannot run arbitrary
 RPC methods, execute a shell command, or override the host.
@@ -23,9 +24,25 @@ workspace implicitly. Title and metadata changes commit together; a null
 title restores the derived name and a null metadata value removes that key.
 
 `get_agent_status` and `update_agent` take an exact agent ID or unique
-prefix. Update accepts a name and string labels. Runtime settings and
-reserved parent labels cannot be changed with this tool. These local MCP
-tools return their structured fields at the top level on recent clients.
+prefix. Update accepts a name, string labels and a settings object. Set
+modeId, model, thinkingOptionId and features between turns. A null model,
+thinking option or feature clears that override. The host checks the
+effective launch and commits annotations and settings together. Reserved
+labels cannot be edited. An agent-scoped companion inherits PILSNER_AGENT_ID;
+it cannot switch its own mode or disable its active planning restriction.
+These tools return their fields at the top level on recent clients.
+
+Use `list_providers` and `list_models` to discover enabled catalogs.
+`inspect_provider` accepts a provider ID or provider/model, plus optional
+draft settings. Choose a registered cwd or use the launch workspace.
+Supplying both requires matching directories. Probes never return provider
+environment variables or raw stderr. Codex plan_mode and service_tier
+must be available for the selected model.
+
+`list_workspace_scripts`, `start_workspace_script` and `stop_workspace_script`
+require an explicit workspaceId. Start and stop also require a scriptName.
+Only named commands in a trusted workspace can start. Removing trust or
+the script definition does not prevent stopping a running script.
 
 The connection speaks newline-delimited JSON-RPC and negotiates an MCP
 protocol version on initialize. Incoming messages are limited to 128 KiB,

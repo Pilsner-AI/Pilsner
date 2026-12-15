@@ -128,6 +128,11 @@ def exercise(binary: Path, root: Path) -> None:
         assert snapshot["workspaceId"] == workspace_id
         return snapshot
 
+    def stored_projection(snapshot):
+        # These capabilities are populated by directory-scoped discovery and
+        # start cold after a restart. The agent's selected options are durable.
+        return {k: v for k, v in snapshot.items() if k not in {"features", "controls"}}
+
     endpoint = home / "runtime/endpoint.json"
     started = False
     try:
@@ -200,6 +205,7 @@ def exercise(binary: Path, root: Path) -> None:
         assert inspect(second) == untouched
 
         original_agent = agent_status(second_agent, second)
+        original_record = cli("rpc", "agent.get", json.dumps({"id": second_agent}))
         assert tool("get_agent_status", agentId=first_agent[:16])["snapshot"]["id"] == first_agent
         tool("get_agent_status", agentId="First agent", fail=True)
         tool("update_agent", agentId="First agent", name="Refused fallback", fail=True)
@@ -233,12 +239,15 @@ def exercise(binary: Path, root: Path) -> None:
         tool("get_agent_status", agentId=first, fail=True)
         tool("update_agent", agentId=first, name="Wrong target", fail=True)
         assert agent_status(first_agent, first)["labels"] == updated["labels"]
-        assert agent_status(second_agent, second) == original_agent
+        other = agent_status(second_agent, second)
+        assert stored_projection(other) == stored_projection(original_agent), (other, original_agent)
+        assert other["controls"] == updated["controls"] and other["options"] == {}
+        assert cli("rpc", "agent.get", json.dumps({"id": second_agent})) == original_record
 
         assert cli("daemon", "restart")["serverId"] == host["serverId"]
         assert inspect(first)["metadata"]["summary"] == "Orchardmarker work"
         assert inspect(first)["title"] == "Delivery notes"
-        assert agent_status(first_agent, first) == updated
+        assert stored_projection(agent_status(first_agent, first)) == stored_projection(updated)
         assert tool("update_agent", agentId=first_agent, settings={
             "model": None, "thinkingOptionId": None,
             "features": {"plan_mode": None, "service_tier": None},

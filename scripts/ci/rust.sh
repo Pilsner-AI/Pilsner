@@ -24,7 +24,11 @@ case "$mode" in
     fi
     if [[ "$workspace" != core ]]; then cp -a /source/enterprise .; fi
     case "$workspace" in
-      core) cp -a /source/tests . ;;
+      core)
+        cp -a /source/tests .
+        mkdir -p apps/workspace/scripts/test-support
+        cp /source/apps/workspace/scripts/test-support/options-provider.py apps/workspace/scripts/test-support/
+        ;;
       managed-host) cp -a /source/enterprise-host . ;;
       issuer|billing)
         mkdir -p commercial
@@ -45,6 +49,8 @@ case "$mode" in
         python3 -B tests/prompt_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/workspace_annotations.py "$PWD/target/debug/pilsner"
         python3 -B tests/mcp_workspace_journey.py "$PWD/target/debug/pilsner"
+        python3 -B tests/mcp_provider_journey.py "$PWD/target/debug/pilsner"
+        python3 -B tests/mcp_scripts_journey.py "$PWD/target/debug/pilsner"
         python3 tests/backup_journey.py target/debug/pilsner
         python3 tests/crash_journey.py "$PWD/target/debug/pilsner"
         python3 tests/service_journey.py "$PWD/target/debug/pilsner"
