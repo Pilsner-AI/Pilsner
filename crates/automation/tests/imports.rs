@@ -200,7 +200,9 @@ fn utc_workspace_schedule_preserves_mode_model_and_title_and_rejects_unsupported
         r#"#!/bin/sh
 set -eu
 test "$7" = agent.create
-printf '%s\n' "$8" > "$2/accepted"
+test "$#" -eq 8
+test "$8" = -
+cat > "$2/accepted"
 printf '{"accepted":true}\n'
 "#,
     )

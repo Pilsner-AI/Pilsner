@@ -683,7 +683,7 @@ impl Store {
 
     async fn dispatch(&mut self, cli: &LocalCli, job: Schedule, key: String) -> Result<Receipt> {
         let (method, params) = job.spec.request();
-        let result = cli.request(method, &params, &key).await;
+        let result = cli.request_private(method, &params, &key).await;
         let status = if result.is_ok() {
             "accepted"
         } else {

@@ -17,9 +17,12 @@ test "$1" = --home
 test "$3" = --json
 test "$4" = --key
 test "$6" = rpc
+test "$#" -eq 8
+test "$8" = -
 test -z "${PILSNER_HOST-}"
 test -z "${PILSNER_PASSWORD-}"
-printf '%s\t%s\t%s\n' "$5" "$7" "$8" >> "$2/calls"
+payload=$(cat)
+printf '%s\t%s\t%s\n' "$5" "$7" "$payload" >> "$2/calls"
 if test -f "$2/crash"; then exit 1; fi
 if test -f "$2/result"; then cat "$2/result"; else printf '{"accepted":true}\n'; fi
 "#,
@@ -367,7 +370,8 @@ async fn records_attempt_before_dispatch_and_does_not_replay_on_restart() {
     let output = fs::read_to_string(root.path().join("calls")).unwrap();
     let rows: Vec<_> = output.lines().collect();
     assert_eq!(rows.len(), 3);
-    assert!(rows[0].contains("\tagent.send\t"));
+    assert!(rows[0].starts_with(&format!("{}\tagent.send\t", receipt.key)));
+    assert!(rows[1].starts_with(&format!("{}\tagent.send\t", once.key)));
     assert!(rows[0].ends_with(r#"{"id":"agt_fixture","prompt":"-literal; printf danger"}"#));
 }
 
@@ -613,6 +617,7 @@ async fn isolated_run_receipts_use_the_workspace_returned_by_the_daemon() -> any
         };
 
         let calls = fs::read_to_string(root.path().join("calls"))?;
+        assert_eq!(calls.lines().count(), if archive { 2 } else { 1 });
         let parts: Vec<_> = calls.lines().last().unwrap().split('\t').collect();
         assert_eq!(parts[0], receipt.key);
         assert_eq!(parts[1], "agent.create");
