@@ -33,11 +33,12 @@ impl Subscriptions {
             h.db.call(move |db| {
                 let w = db.workspace(&key)?;
                 let p = db.project(&w.project_id)?;
-                let fields = if w.kind == "worktree" {
-                    db.worktree_descriptors()?.remove(&key)
-                } else {
-                    None
-                };
+                let fields =
+                    if matches!(w.kind.as_str(), "worktree" | "local_checkout" | "checkout") {
+                        db.worktree_descriptors()?.remove(&key)
+                    } else {
+                        None
+                    };
                 Ok((w, p, fields))
             })
             .await?;

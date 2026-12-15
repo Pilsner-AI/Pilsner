@@ -2,6 +2,14 @@
 use super::*;
 
 impl Store {
+    /// A checkout may have several workspace descriptors sharing its branch.
+    pub fn update_checkout_branch(&mut self, cwd: &str, branch: &str) -> Result<Vec<String>> {
+        let tx = self.0.transaction()?;
+        let ids=tx.prepare("UPDATE workspaces SET metadata=json_set(metadata,'$.branch',?2), name=CASE WHEN kind='worktree' AND json_extract(metadata,'$.title') IS NULL THEN ?2 ELSE name END WHERE cwd=?1 AND archived=0 AND kind IN ('worktree','local_checkout','checkout') RETURNING id")?
+            .query_map(params![cwd,branch],|row|row.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        tx.commit()?;
+        Ok(ids)
+    }
     pub fn reserve_worktree(
         &mut self,
         key: &str,
@@ -69,7 +77,7 @@ impl Store {
     pub fn worktree_descriptors(&self) -> Result<std::collections::HashMap<String, Value>> {
         let mut query = self
             .0
-            .prepare("SELECT id,metadata FROM workspaces WHERE kind='worktree' AND archived=0")?;
+            .prepare("SELECT id,metadata FROM workspaces WHERE kind IN ('worktree','local_checkout','checkout') AND archived=0 AND metadata!='{}'")?;
         query
             .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
             .map(|row| {

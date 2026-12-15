@@ -393,6 +393,7 @@ fn classify(method: &str) -> Option<Action> {
         | "git.switch"
         | "git.commit"
         | "checkout_commit_request"
+        | "checkout_switch_branch_request"
         | "forge.edit"
         | "forge.close"
         | "forge.reopen" => Action::GitChange,
@@ -455,6 +456,9 @@ fn classify(method: &str) -> Option<Action> {
         | "agent.timeline.search.request"
         | "agent.timeline.list_prompts.request"
         | "checkout_status_request"
+        | "branch_suggestions_request"
+        | "validate_branch_request"
+        | "checkout.worktrees.list.request"
         | "workspace_setup_status_request"
         | "workspace.setup.subscribe.request"
         | "get_providers_snapshot_request"

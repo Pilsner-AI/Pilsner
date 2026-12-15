@@ -201,6 +201,23 @@ try{
   assert.equal(clean.isPaseoOwnedWorktree,true);
   assert.equal(clean.mainRepoRoot,repo);
   assert.equal(clean.baseRef,"main");
+  git(tree,"branch","review-ready");
+  const suggestions=await rpc("branch_suggestions_request",{cwd:tree,query:"review",limit:4});
+  assert.equal(suggestions.error,null);
+  assert.ok(suggestions.branches.includes("review-ready"));
+  const validated=await rpc("validate_branch_request",{cwd:tree,branchName:"review-ready"});
+  assert.equal(validated.exists,true);
+  assert.equal(validated.isRemote,false);
+  const trees=await rpc("checkout.worktrees.list.request",{cwd:tree});
+  assert.equal(trees.error,null);
+  assert.deepEqual(trees.worktrees.filter(w=>w.containsCwd).map(w=>w.path),[tree]);
+  const occupied=await rpc("checkout_switch_branch_request",{cwd:tree,branch:"main"});
+  assert.equal(occupied.success,false);
+  assert.equal(git(tree,"branch","--show-current"),"orchard/fruit");
+  const switched=await rpc("checkout_switch_branch_request",{cwd:tree,branch:"review-ready"});
+  assert.equal(switched.success,true,JSON.stringify(switched.error));
+  assert.equal((await rpc("checkout_status_request",{cwd:tree})).currentBranch,"review-ready");
+  assert.equal((await rpc("fetch_workspace_request",{workspaceId:branch.workspaceId})).workspace.branch,"review-ready");
   for(const method of ["workspace_setup_status_request","workspace.setup.subscribe.request"]){
     const {snapshot}=await rpc(method,{workspaceId:branch.workspaceId});
     assert.equal(snapshot.status,"completed");

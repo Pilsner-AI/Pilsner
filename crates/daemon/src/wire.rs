@@ -484,6 +484,14 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
             },
             next=updates.recv()=>{
                 let Ok(ev)=next else{break};
+                if let Some(status)=ev.get("checkoutChanged"){
+                    if authorized("checkout_status_request",status).is_ok(){
+                        for sub in subs.listeners("checkout_status_update"){
+                            if subscriptions::deliver(&mut ws,session_frame("checkout_status_update",status.clone()),sub).await.is_err(){return;}
+                        }
+                    }
+                    continue;
+                }
                 if let Some(id)=ev["workspaceChanged"].as_str(){
                     if subs.workspace(&h,&principal,&mut ws,id).await.is_err(){break;}
                     continue;
@@ -575,17 +583,26 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                                 files.release(id);managed_files.release(id);
                             }
                         }
-                        if kind.starts_with("fs.")||kind.starts_with("diff.")||kind.contains("checkout_diff")||matches!(kind,"file_explorer_request"|"checkout.diff.get.request"|"checkout_commit_request"){
+                        if kind.starts_with("fs.")||kind.starts_with("diff.")||kind.contains("checkout_diff")||matches!(kind,"file_explorer_request"|"checkout.diff.get.request"|"checkout_commit_request"|"branch_suggestions_request"|"validate_branch_request"|"checkout.worktrees.list.request"|"checkout_switch_branch_request"){
                             let Ok((roots,managed))=file_roots(&h).await else {break;};
                             let (session,roots,blocked)=if m["cwd"].as_str().is_some_and(|s|managed.contains(&PathBuf::from(s))){
                                 (&mut managed_files,&managed,&[] as &[PathBuf])
                             }else{(&mut files,&roots,std::slice::from_ref(&h.home))};
                             if let Some(frames)=h.files.handle(session,roots,blocked,m,capabilities["binary_chunking_v1"]==true).await{
-                                let committed=kind=="checkout_commit_request" && matches!(frames.first(),Some(pilsner_workspace_bridge::Frame::Json(v)) if v["message"]["payload"]["success"]==true);
+                                let changed=matches!(kind,"checkout_commit_request"|"checkout_switch_branch_request") && matches!(frames.first(),Some(pilsner_workspace_bridge::Frame::Json(v)) if v["message"]["payload"]["success"]==true);
                                 if file_frames(&mut ws,frames).await.is_err(){break;}
-                                if committed && authorized("checkout_status_request",m).is_ok()
-                                    && let Ok(status)=directory::checkout(&h,m).await
-                                    && send(&mut ws,session_frame("checkout_status_update",status)).await.is_err(){break;}
+                                if changed && authorized("checkout_status_request",m).is_ok()
+                                    && let Ok(status)=directory::checkout(&h,m).await{
+                                    if kind=="checkout_switch_branch_request" && let Some(branch)=status["currentBranch"].as_str(){
+                                        let cwd=status["cwd"].as_str().unwrap_or_default().to_owned();
+                                        let branch=branch.to_owned();
+                                        if let Ok(ids)=h.db.call(move|db|db.update_checkout_branch(&cwd,&branch)).await{
+                                            for id in ids{let _=h.events.send(json!({"workspaceChanged":id}));}
+                                        }
+                                    }
+                                    let _=h.events.send(json!({"checkoutChanged":status}));
+                                    if !subs.owned && send(&mut ws,session_frame("checkout_status_update",status)).await.is_err(){break;}
+                                }
                                 continue;
                             }
                         }
