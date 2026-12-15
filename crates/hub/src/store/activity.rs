@@ -29,7 +29,9 @@ pub(crate) enum Direction {
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Order(pub Sort, pub Direction);
 
-const STATUS_RANK: &str = "CASE r.state WHEN 'succeeded' THEN 0 WHEN 'rejected' THEN 1 WHEN 'interrupted' THEN 2 WHEN 'timed_out' THEN 3 WHEN 'failed' THEN 4 WHEN 'running' THEN 5 WHEN 'leased' THEN 6 WHEN 'queued' THEN 7 ELSE 8 END";
+// PostgreSQL infers the cursor parameter type from its first comparison.
+// Keep both the seek expression and the selected rank aligned with Rust i64.
+const STATUS_RANK: &str = "CAST(CASE r.state WHEN 'succeeded' THEN 0 WHEN 'rejected' THEN 1 WHEN 'interrupted' THEN 2 WHEN 'timed_out' THEN 3 WHEN 'failed' THEN 4 WHEN 'running' THEN 5 WHEN 'leased' THEN 6 WHEN 'queued' THEN 7 ELSE 8 END AS BIGINT)";
 
 impl Order {
     fn prefix(self) -> &'static str {
@@ -182,7 +184,7 @@ impl Window {
             &format!("SELECT r.id,r.trigger_name,r.trigger_revision,r.workspace,r.state,
             r.created_ms,r.deadline_ms,r.status_changed_ms,r.attempts,
             CASE WHEN ?5 THEN NULL ELSE r.details END,e.source,o.state,o.attempts,w.name,
-            CAST({STATUS_RANK} AS BIGINT) FROM runs r
+            {STATUS_RANK} FROM runs r
             JOIN receipts e ON r.receipt=e.id LEFT JOIN reply_outbox o ON o.run_id=r.id AND o.org=r.org
             LEFT JOIN workers w ON ?14 AND w.id=r.worker AND w.org=r.org
             WHERE r.org=?1 AND (CAST(?4 AS TEXT) IS NULL OR r.state=?4)

@@ -5,6 +5,26 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+The first PostgreSQL status-sort check after 921cd91 returned an internal
+error: the first comparison inferred a 32-bit rank for the 64-bit cursor.
+Casting the rank expression at its source fixed both initial and continuation
+requests. All five PostgreSQL checks, 21 SQLite and other Rust Hub checks
+and Chrome passed. See evidence/hub-activity-sort-02.log.
+
+At af83c4f a fresh graphical installation from the export added 2,449
+packages with the same lock digest. All 80 localization, 155 desktop update
+and 1,210 protocol tests passed. The browser build produced an Expo export
+with the Rust WebAssembly engine. See evidence/web-af83c4f-prepare-01.log
+and evidence/web-af83c4f-qualified-01.log.
+
+At af83c4f, the integrated Rust build, formatting, strict Clippy, four CLI
+and MCP journeys and 23 Hub tests passed. The Codex fixture exercised
+scoped public questions, private stdin input, legacy peer refusal, denied
+and protected requests, and interruption. Hub search and paging passed in
+Chrome and all five PostgreSQL cases passed with cleanup. See
+evidence/worktree-permit-activity-03.log and evidence/hub-activity-pg-02.log.
+External vendor and database service deployments remain unqualified.
+
 An independent export at cbba4a0 passed 361 Rust tests (five external
 PostgreSQL cases separate), all 42 offline journeys, 27 internal workspace
 manifests and 6,544 checksums before and after execution. No private

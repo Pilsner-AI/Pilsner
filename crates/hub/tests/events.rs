@@ -232,6 +232,12 @@ async fn replay_journey(open: impl Fn() -> Store, upgrade: impl FnOnce()) {
     let (status, matched) = request(&restarted, Method::GET, &ranked, &reviewer.token).await;
     assert_eq!(status, StatusCode::OK, "{matched}");
     assert_eq!(matched["runs"][0]["run_id"], job.run_id);
+    assert!(matched["runs"][0].get("cursor_rank").is_none());
+    let stamp = matched["runs"][0]["created_ms"].as_i64().unwrap();
+    let tail = format!("{ranked}&cursor=sa:6:{stamp}:{}", job.run_id);
+    let (status, remaining) = request(&restarted, Method::GET, &tail, &reviewer.token).await;
+    assert_eq!(status, StatusCode::OK, "{remaining}");
+    assert_eq!(remaining["runs"], json!([]));
     let private = format!("{activity}?view=unmatched&q=private-event-body");
     let (status, absent) = request(&restarted, Method::GET, &private, &reviewer.token).await;
     assert_eq!(status, StatusCode::OK, "{absent}");

@@ -9,17 +9,25 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | --- | --- | --- | --- |
 | M0.09 Dependency remediation | Active | Coordinator / nested_updates | At c8ad964: 62 open alerts (0 critical, 30 high, 27 medium, 5 low), down from 369 at intake. Review 15 open updates, check remaining graphical transitives and refresh after the Electron and EAS updates. |
 | M2.17 CLI integration | Active | Coordinator | Run the next export with all 43 journeys, including managed worktree commands. |
-| M2.02, M2.17 Worktree commands | Active | Coordinator | Check named archive ambiguity, launch binding and live provider/forge qualification. Recovery retains the working files. |
-| M5.15 Hub activity | Active | Coordinator / opencode_variants | Exercise the reply summary on PostgreSQL. Add scoped filters and pagination with a browser journey. |
+| M2.17 Workspace commands | Active | Coordinator | Add scoped workspace ls with background and projected output. Verify bounded directory pagination and retain raw list for scripting. |
+| M2.17 Agent lifecycle | Active | model_usage | Resolve stop and archive targets on the host, check launch scope, approval, queue hold and legacy commands. |
+| M2.02, M2.17 Worktree commands | Pending | Coordinator | Live forge qualification and recovery after interrupted project setup. Archive keeps dirty files; forced removal is unavailable. |
+| M5.15 Hub activity | Pending | Coordinator | Multi-select and activity detail navigation. Status and date sorts, shared views and sanitized history have browser and database evidence. |
 | M4.13 Client import | Blocked | Coordinator | Neither pinned release exposes a supported draft or layout export. Keep both stores intact and define a verified export path before import. |
 | Operations: Hermes | Deferred | Owner | Provision bot access on a separate machine when requested. No agent or Send As grant is currently required. |
 | M8.09 Website | Ready for preview | Coordinator | Public export and embedded site checked. Use the private repo and a separate deployable static artifact. Production launch remains a release task. |
-| M2.13, M2.17 Permission options | Active | model_usage | Check Codex user input and denial messages, legacy peer handling and unsupported provider behavior. |
+| M2.13, M2.17 Permission options | Pending | Coordinator | Qualify live vendors and additional providers. Protect secret entries; Claude interactive permission support is separate. |
 | M0.09 Cargo updates | Blocked | Coordinator | Job 152695052728 lost the updater image after pulling it. GitHub declined a rerun of this dynamic workflow. Confirm the next Cargo job resolves all configured roots. |
 | M0.08 GitHub Actions | Active | Coordinator | Qualify the next integrated Rust commands, export, browser, package and dependency changes against the transferred repository. |
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
+
+- M5.15 `921cd91` plus the rank fix: all five PostgreSQL cases, 21 Rust Hub tests and Chrome passed. See evidence/hub-activity-sort-02.log.
+- M0.09 `af83c4f`: clean app install, 1,445 graphical tests and the web export passed. See evidence/web-af83c4f-qualified-01.log.
+
+- M2.13, M2.17 `a0d1cfc`, M5.15 `1028d20`: 23 Rust Hub tests, four CLI and MCP journeys, Chrome and five isolated PostgreSQL tests passed. See evidence/worktree-permit-activity-03.log and evidence/hub-activity-pg-02.log.
+- M2.02 `c008109`: checked live branches, launch scope and ambiguous directory/branch matches. See evidence/worktree-cli-binding-02.log.
 
 - M9.10 `cbba4a0`: independent Community build passed 361 Rust tests and 42 journeys; 27 manifests and 6,544 checksums verified. See evidence/community-14-cbba4a0.log.
 - M2.02, M2.17: strict Clippy, build and all three Git, MCP and project journeys passed. See evidence/worktree-cli-recovery-01.log.
