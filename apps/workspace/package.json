@@ -37,14 +37,15 @@
     "serve:web": "node scripts/serve-web.mjs"
   },
   "devDependencies": {
-    "@types/ws": "8.18.1",
+    "@playwright/test": "1.66.0",
+    "@types/ws": "8.18.2",
     "@typescript/native-preview": "7.0.0-dev.20260423.1",
     "concurrently": "9.2.1",
     "cross-env": "10.1.0",
     "electron-builder": "26.18.0",
     "expo-module-scripts": "5.0.8",
     "patch-package": "8.0.1",
-    "playwright": "1.58.2",
+    "playwright": "1.66.0",
     "react-dom": "19.2.3",
     "typescript": "5.9.3",
     "ws": "8.23.2"
