@@ -27,6 +27,32 @@ fn check_new_agent(schedule: &Schedule, expected: &Spec) -> Result<()> {
     Ok(())
 }
 
+fn validate_edit_key(key: &str) -> Result<()> {
+    ensure!(
+        !key.is_empty() && key.len() <= 512,
+        "invalid schedule edit key"
+    );
+    Ok(())
+}
+
+fn is_edit_replay(db: &Connection, key: &str, digest: &[u8]) -> Result<bool> {
+    let previous: Option<Vec<u8>> = db
+        .query_row(
+            "SELECT digest FROM schedule_edit_receipts WHERE request_key=?1",
+            [key],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if let Some(previous) = previous {
+        ensure!(
+            previous == digest,
+            "schedule edit key already used for different input"
+        );
+        return Ok(true);
+    }
+    Ok(false)
+}
+
 impl Store {
     pub fn edit_new_agent(
         &mut self,
@@ -35,10 +61,7 @@ impl Store {
         now: i64,
         key: &str,
     ) -> Result<Schedule> {
-        ensure!(
-            !key.is_empty() && key.len() <= 512,
-            "invalid schedule edit key"
-        );
+        validate_edit_key(key)?;
         let digest = Sha256::digest(serde_json::to_vec(&(id, &patch.request))?).to_vec();
         let _dispatch = self.lock("dispatch.lock")?;
         let tx = self
@@ -47,18 +70,7 @@ impl Store {
         let schedule = get(&tx, id)?;
         check_new_agent(&schedule, &patch.original)?;
 
-        let previous: Option<Vec<u8>> = tx
-            .query_row(
-                "SELECT digest FROM schedule_edit_receipts WHERE request_key=?1",
-                [key],
-                |row| row.get(0),
-            )
-            .optional()?;
-        if let Some(previous) = previous {
-            ensure!(
-                previous == digest,
-                "schedule edit key already used for different input"
-            );
+        if is_edit_replay(&tx, key, &digest)? {
             return Ok(schedule);
         }
 
@@ -112,6 +124,84 @@ impl Store {
         tx.execute(
             "INSERT INTO schedule_edit_receipts VALUES (?1,?2)",
             params![key, digest],
+        )?;
+        let schedule = get(&tx, id)?;
+        tx.commit()?;
+        Ok(schedule)
+    }
+
+    /// Update an agent's existing heartbeat without starting or reactivating it.
+    pub fn edit_heartbeat_cadence(
+        &mut self,
+        id: &str,
+        caller: &str,
+        trigger: Trigger,
+        now: i64,
+        request_key: &str,
+        expected_prompt: &str,
+    ) -> Result<Schedule> {
+        validate_edit_key(request_key)?;
+        // Hash the requested cadence before inheriting a stored timezone.
+        let digest = Sha256::digest(serde_json::to_vec(&(
+            "heartbeat-cadence",
+            id,
+            caller,
+            &trigger,
+            expected_prompt,
+        ))?);
+        let _dispatch = self.lock("dispatch.lock")?;
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut schedule = get(&tx, id).context("unknown heartbeat ID")?;
+        ensure!(
+            matches!(&schedule.spec.target, Target::Agent { id } if id == caller),
+            "unknown heartbeat ID"
+        );
+        ensure!(
+            schedule.spec.prompt == expected_prompt,
+            "heartbeat prompt changed during authorization; retry"
+        );
+        if is_edit_replay(&tx, request_key, &digest)? {
+            return Ok(schedule);
+        }
+
+        ensure!(
+            matches!(trigger, Trigger::Cron { .. } | Trigger::ZonedCron { .. }),
+            "heartbeats require a cron cadence"
+        );
+        let trigger = match (trigger, &schedule.spec.trigger) {
+            (Trigger::Cron { expression }, Trigger::ZonedCron { timezone, .. }) => {
+                Trigger::ZonedCron {
+                    expression,
+                    timezone: timezone.clone(),
+                }
+            }
+            (trigger, _) => trigger,
+        };
+        let next = trigger.next(now)?;
+        let enabled = schedule.enabled && !schedule.completed(now);
+        let next_at = if !enabled {
+            None
+        } else if trigger == schedule.spec.trigger {
+            schedule.next_at
+        } else {
+            Some(next)
+        };
+        schedule.spec.trigger = trigger;
+        tx.execute(
+            "UPDATE schedules SET spec=?1,enabled=?2,next_at=?3,updated_at=?4 WHERE id=?5",
+            params![
+                serde_json::to_string(&schedule.spec)?,
+                enabled,
+                next_at,
+                now,
+                id
+            ],
+        )?;
+        tx.execute(
+            "INSERT INTO schedule_edit_receipts VALUES (?1,?2)",
+            params![request_key, digest.as_slice()],
         )?;
         let schedule = get(&tx, id)?;
         tx.commit()?;
