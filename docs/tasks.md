@@ -8,13 +8,17 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
 | M2.18 Launch instructions | Integrating | Coordinator | Integrated synthetic Codex start, resume, metadata privacy, receipts and scope checks passed. Finish workspace and export builds. |
-| M2.02 Change request worktrees | Active | Coordinator / Git and MCP workers | Fetch a pinned change head only from the registered origin, isolate untrusted checkout contents, exercise policy denial and replay after the remote moves. |
-| M2.12 Prompt mode | Active | Coordinator / MCP worker | Bind the mode to one queue receipt, apply at dispatch, and prevent stale or unauthorized mode changes. |
-| M9.10 Community export | Pending | Coordinator | Repeat the independent build after integrating live voice. Require 29 journeys and a matching source manifest. |
+| M9.10 Community export | Running | Coordinator | Independent snapshot deda5a7: 6,502 source files and 27 manifests checked. Require 29 offline journeys and exact post-run checksums. |
+| M2.02, M2.12, M5.07 Integration | Running | Coordinator | Check fd4c312 across the full Rust workspace and managed host, including the repaired Hub report timeout. |
+| M4.01 Schedule retention | Active | Coordinator / automation, storage and MCP workers | Allocate a distinct local workspace for every new scheduled run. Bind archival to the initial dispatch, preserve manual work and existing jobs, and verify true/false, edits and restart. |
 | M0.08 GitHub administration | External | Owner | Current development uses direct main pushes. Organization migration, GitHub App and PR workflow follow the core build. |
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
+
+- M2.12 `fd4c312`: the pinned send-message client rejected an unknown mode, applied a valid mode and replayed the request without another prompt. See evidence/wire-mode-integrated-01.log.
+- M5.07 `218fdc1`: an identical retry after a lost status acknowledgment kept one execution attempt. Stale leases remained invalid. See evidence/hub-retry-01.log.
+- M2.02 `4b0a301`, M2.12 `9cc16e3`: five authorization tests and four synthetic MCP journeys passed. See evidence/mode-and-change-01.log.
 
 - M4.14 `ed80cbf`: the recovery fixture now owns the daemon through both shutdowns. The full archive, restore, held queue and cleanup passed. Worktree creation has its own test deadline consistent with Git. See evidence/restore-owned-daemon-02.log.
 

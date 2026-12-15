@@ -280,6 +280,29 @@ for binary, directory and relay contracts. The Hub HTTP API is documented in
 crates/hub/README.md. The compatibility ledger records individual frame tests;
 passing one codec case does not qualify every client or the entire workflow.
 
+## Change-request worktrees
+
+For MCP `create_workspace`, set `isolation: "worktree"`, `mode: "checkout-pr"`
+and a positive `prNumber`. Omit branch options. Set `forge` for a self-hosted
+origin. Valid names are github, gitlab, gitea, forgejo and codeberg. A
+WebSocket client can send a worktree source with `action: "checkout"`
+and `checkoutSource: { kind: "change_request", number: 12, forge: "github" }`.
+The registered repository must have a single origin. The host authorizes
+worktree creation and fetch, then checks out the exact advertised commit
+with detached HEAD. A replay uses the saved checkout even if the change
+head subsequently moves. Setup and copying ignored files are blocked for
+change requests, including from a trusted source repository.
+
+## Prompt modes
+
+Pass `sessionMode` to MCP `send_agent_prompt` or WebSocket
+`send_agent_message_request`. A queued mode takes effect when the prompt
+is claimed and stays in effect for following turns. It cannot steer a
+running turn into another mode or move a queued setting to another
+provider. Delegated changes must follow the recipient profile's explicit
+`agentModeTransitions`. The host checks current authority at dispatch;
+denial leaves the prompt held and the previous mode intact.
+
 ## Private launch instructions
 
 Supply `settings.systemPrompt` on the MCP `create_agent` tool,

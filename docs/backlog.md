@@ -21,9 +21,10 @@ are not a percent-complete estimate.
 Directory follow-up: measure large snapshots and concurrent reconnects on
 reference hardware. Verify native clients and very large paginated fallbacks.
 
-MCP lifecycle: qualify live provider launches, durable cross-host completion observation, creation
-system prompts and session mode changes. Cover remote PR checkout, worktree
-setup, teardown and recovery. Archive currently keeps the directory and
+MCP lifecycle: qualify live provider launches, durable cross-host completion
+observation, Codex instructions and mode changes with real vendor accounts.
+Qualify GitHub, GitLab and Gitea-family checkouts against live forges and
+complete trusted worktree setup, teardown and recovery. Archive keeps the directory and
 refuses active scripts and agents. Registered destinations have local labels
 and a last-attempt result; qualify long-lived availability with remote peers.
 Profile usage matches configured host accounts

@@ -5,6 +5,24 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+The workspace run for the instruction changes recorded 316 passes, five
+separate PostgreSQL cases and one Hub report timeout. At 218fdc1 the
+connector retried a lost report under the same lease without resubmitting
+the local work. A synthetic gateway withheld a committed acknowledgment.
+The job finished in one attempt. The stale-lease test and strict Clippy
+passed too. See evidence/hub-retry-01.log.
+
+The integrated changes through 9cc16e3 passed five authorization checks
+and the workspace, agent actions, activity and notification MCP journeys.
+The temporary bare origin supplied GitHub and GitLab change refs. Both
+checkouts preserved existing branches, skipped untrusted setup and did
+not copy ignored local data. Replay after a ref moved returned the original
+checkout. Denied fetch left no destination. A queued mode survived restart
+and took effect at promotion; revocation preserved the original mode.
+At fd4c312 the pinned WebSocket client exercised the same mode selection
+and deduplication. See evidence/mode-and-change-01.log and
+evidence/wire-mode-integrated-01.log. No live forge or provider was used.
+
 The restored-home rerun at ed80cbf passed both process exits and endpoint
 removals, private home restoration, paired viewer access, workspace trust,
 uncommitted files, paused schedules and replay of held work. The recovery
