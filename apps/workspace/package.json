@@ -79,7 +79,9 @@
     "cross-spawn": "7.1.2",
     "dompurify@^3": "3.5.1",
     "eas-cli@28.4.0": {
-      "ws": "$ws"
+      "ws": "$ws",
+      "node-forge": "1.4.4",
+      "tar": "7.5.24"
     },
     "expo": "57.0.30",
     "expo-router": "57.0.28",
