@@ -46,6 +46,29 @@ fn guid(id: &str) -> Result<String> {
         .to_string())
 }
 
+fn worktree_option(config: &Value, default: bool) -> Result<bool> {
+    match config.get("isolation") {
+        None => Ok(default),
+        Some(value) if value == "local" => Ok(false),
+        Some(value) if value == "worktree" => Ok(true),
+        _ => anyhow::bail!("isolation must be local or worktree"),
+    }
+}
+
+fn validate_source(db: &Store, source: &Workspace, worktree: bool) -> Result<()> {
+    ensure!(!source.archived, "target workspace is archived");
+    if worktree {
+        ensure!(
+            matches!(
+                source.kind.as_str(),
+                "worktree" | "checkout" | "local_checkout"
+            ) && db.project(&source.project_id)?.kind == "git",
+            "worktree isolation requires a registered Git checkout"
+        );
+    }
+    Ok(())
+}
+
 async fn target(h: &Host, input: &Value) -> Result<Target> {
     match input["type"].as_str() {
         Some("agent" | "self") => {
@@ -64,13 +87,18 @@ async fn target(h: &Host, input: &Value) -> Result<Target> {
         }
         Some("new-agent") => {
             let c = &input["config"];
-            ensure!(c.get("archiveOnFinish").is_none_or(Value::is_boolean) && c["isolation"].as_str().is_none_or(|v|v=="local")
+            let worktree = worktree_option(c, false)?;
+            ensure!(c.get("archiveOnFinish").is_none_or(Value::is_boolean)
                 && ["thinkingOptionId","systemPrompt","mcpServers","featureValues","providerOptions"].iter().all(|key|c[key].is_null() || c[key].as_object().is_some_and(|o|o.is_empty())),
                 "unsupported scheduled-agent settings");
             let cwd = string(c, "cwd")?;
             let id =
-                h.db.call(move |db| Ok(db.schedule_source(&cwd)?.id))
-                    .await?;
+                h.db.call(move |db| {
+                    let source = db.schedule_source(&cwd)?;
+                    validate_source(db, &source, worktree)?;
+                    Ok(source.id)
+                })
+                .await?;
             let opt = |k: &str| c[k].as_str().map(str::to_owned);
             Ok(Target::WorkspaceAgent {
                 id,
@@ -78,6 +106,7 @@ async fn target(h: &Host, input: &Value) -> Result<Target> {
                 model: opt("model"),
                 mode_id: opt("modeId"),
                 title: opt("title"),
+                worktree,
                 archive_on_finish: Some(c["archiveOnFinish"].as_bool().unwrap_or(true)),
             })
         }
@@ -108,8 +137,8 @@ async fn invoke(
     let (method, params) = invocation.schedule.spec.request();
     let outcome = async {
         principal.check(h.policy.as_ref(), method, &params)?;
-        h.dispatch(principal, method, params, invocation.key.clone())
-            .await
+        // A manual schedule nests another dispatch under the current socket handler.
+        Box::pin(h.dispatch(principal, method, params, invocation.key.clone())).await
     }
     .await;
     tokio::task::spawn_blocking(move || -> Result<()> {
@@ -365,9 +394,13 @@ fn project(
                 mode_id,
                 title,
                 archive_on_finish,
+                worktree,
                 ..
             } = &s.spec.target
             {
+                if *worktree {
+                    config["isolation"] = json!("worktree");
+                }
                 if let Some(archive) = archive_on_finish {
                     config["archiveOnFinish"] = json!(archive);
                 }
@@ -491,6 +524,7 @@ pub(super) async fn mcp(
             "model",
             "mode",
             "cwd",
+            "isolation",
             "archiveOnFinish",
             "maxRuns",
             "expiresIn",
@@ -529,7 +563,7 @@ pub(super) async fn mcp(
                 continue;
             }
             "isolation" => {
-                ensure!(*value == "local", "worktree isolation is unsupported");
+                worktree_option(args, false)?;
                 continue;
             }
             "maxRuns" => {
@@ -599,13 +633,13 @@ async fn change_new_agent(
         .await??
     };
 
-    let (source_id, provider, model, mode_id, title, archive_on_finish) =
+    let (source_id, provider, model, mode_id, title, archive_on_finish, worktree) =
         match &schedule.spec.target {
             Target::Workspace {
                 id,
                 provider,
                 model,
-            } => (id, provider, model, None, None, None),
+            } => (id, provider, model, None, None, None, false),
             Target::WorkspaceAgent {
                 id,
                 provider,
@@ -613,6 +647,7 @@ async fn change_new_agent(
                 mode_id,
                 title,
                 archive_on_finish,
+                worktree,
             } => (
                 id,
                 provider,
@@ -620,10 +655,13 @@ async fn change_new_agent(
                 mode_id.clone(),
                 title.clone(),
                 *archive_on_finish,
+                *worktree,
             ),
             Target::Agent { .. } => unreachable!("checked schedule target"),
         };
     let source_id = source_id.clone();
+    let worktree = worktree_option(args, worktree)?;
+    let deleting = kind == "schedule/delete";
     let caller_id = args["callerAgentId"].as_str().map(str::to_owned);
     let launch_id = args["workspaceId"].as_str().map(str::to_owned);
     let cwd = args["cwd"].as_str().map(str::to_owned);
@@ -651,6 +689,9 @@ async fn change_new_agent(
                     db.schedule_source(&cwd)?
                 }
             };
+            if !deleting {
+                validate_source(db, &destination, worktree)?;
+            }
             Ok((source, destination, caller))
         })
         .await?;
@@ -673,7 +714,6 @@ async fn change_new_agent(
         .await?;
     }
 
-    ensure!(!destination.archived, "target workspace is archived");
     let mut spec = schedule.spec.clone();
     if let Some(name) = args.get("name") {
         spec.name = name.as_str().unwrap_or_default().into();
@@ -707,6 +747,7 @@ async fn change_new_agent(
                 "model",
                 "mode",
                 "cwd",
+                "isolation",
                 "archiveOnFinish"
             ]
             .iter()
@@ -720,7 +761,7 @@ async fn change_new_agent(
         .map(|value| value.as_str().map(str::to_owned))
         .unwrap_or(mode_id);
     if destination.id != source.id
-        || ["provider", "model", "mode", "archiveOnFinish"]
+        || ["provider", "model", "mode", "archiveOnFinish", "isolation"]
             .iter()
             .any(|key| args.get(*key).is_some())
     {
@@ -730,7 +771,11 @@ async fn change_new_agent(
             model: model.clone(),
             mode_id: mode_id.clone(),
             title,
-            archive_on_finish: args["archiveOnFinish"].as_bool().or(archive_on_finish),
+            worktree,
+            archive_on_finish: args["archiveOnFinish"]
+                .as_bool()
+                .or(archive_on_finish)
+                .or_else(|| args.get("isolation").map(|_| false)),
         };
     }
 
@@ -1000,6 +1045,7 @@ fn mcp_cron(input: &Value) -> Result<Trigger> {
 }
 
 async fn create_mcp_spec(h: &Host, input: &Value) -> Result<Spec> {
+    let worktree = worktree_option(input, false)?;
     let archive_on_finish = input["archiveOnFinish"]
         .as_bool()
         .context("archiveOnFinish must be a boolean")?;
@@ -1037,6 +1083,7 @@ async fn create_mcp_spec(h: &Host, input: &Value) -> Result<Spec> {
                 (Some(cwd), Some(w)) if cwd == w.cwd => w,
                 (Some(cwd), _) => db.schedule_source(&cwd)?,
             };
+            validate_source(db, &workspace, worktree)?;
             Ok((workspace.id, caller))
         })
         .await?;
@@ -1076,6 +1123,7 @@ async fn create_mcp_spec(h: &Host, input: &Value) -> Result<Spec> {
             model,
             mode_id,
             title: None,
+            worktree,
             archive_on_finish: Some(archive_on_finish),
         },
         prompt,

@@ -197,7 +197,8 @@ impl Host {
             principal.check(self.policy.as_ref(), "schedule/run-once", &args)?;
         }
         let args = if action == "agent.create" && args.get("scheduleRun").is_some() {
-            self.schedule_workspace(principal, args, &key).await?
+            // Keep the Git preparation future out of every dispatch frame.
+            Box::pin(self.schedule_workspace(principal, args, &key)).await?
         } else {
             args
         };

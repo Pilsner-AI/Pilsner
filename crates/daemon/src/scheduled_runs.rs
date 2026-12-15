@@ -1,6 +1,25 @@
 //! Keep a scheduled run separate from the workspace that authorized it.
 use super::*;
-use crate::{access::Principal, dispatch::string};
+use crate::{access::Principal, dispatch::string, wire::managed};
+use pilsner_storage::{Project, Workspace};
+use pilsner_workspaces::creation::{SetupState, WorktreeSource};
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RunOptions {
+    archive_on_finish: bool,
+    #[serde(default)]
+    isolation: Isolation,
+}
+
+#[derive(Default, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum Isolation {
+    #[default]
+    Local,
+    Worktree,
+}
 
 impl Host {
     pub(super) async fn schedule_workspace(
@@ -9,36 +28,42 @@ impl Host {
         mut args: Value,
         key: &str,
     ) -> Result<Value> {
-        let run = &args["scheduleRun"];
+        let run: RunOptions = serde_json::from_value(args["scheduleRun"].clone())
+            .context("invalid schedule run options")?;
         ensure!(
             key.starts_with("automation-")
                 && args["background"] == true
                 && args["prompt"]
                     .as_str()
-                    .is_some_and(|s| !s.trim().is_empty())
-                && run.as_object().is_some_and(|obj| obj.len() == 1),
+                    .is_some_and(|s| !s.trim().is_empty()),
             "invalid schedule invocation"
         );
-        let archive = run["archiveOnFinish"]
-            .as_bool()
-            .context("invalid schedule retention")?;
+        let archive = run.archive_on_finish;
         let source = string(&args, "workspaceId")?;
         let name = pilsner_storage::normalized_title(&args["title"])?
             .unwrap_or_else(|| "Scheduled task".into());
-        let creator = actor.clone();
-        let policy = self.policy.clone();
-        let key = key.to_owned();
-        let (workspace, new) = self
+        let (parent, project) = self
             .db
             .call(move |db| {
                 let parent = db.workspace(&source)?;
-                let scope = json!({"workspaceId":parent.id,"projectId":parent.project_id,
-                "cwd":parent.cwd,"background":true,"isolation":"local"});
-                creator.check(policy.as_ref(), "workspace.inspect", &scope)?;
-                creator.check(policy.as_ref(), "workspace.create", &scope)?;
-                db.create_scheduled_workspace(&key, &source, &name, archive)
+                let project = db.project(&parent.project_id)?;
+                Ok((parent, project))
             })
             .await?;
+        let worktree = run.isolation == Isolation::Worktree;
+        let scope = json!({"workspaceId":parent.id,"projectId":parent.project_id,
+            "cwd":parent.cwd,"background":true,"isolation":if worktree {"worktree"} else {"local"}});
+        actor.check(self.policy.as_ref(), "workspace.inspect", &scope)?;
+        actor.check(self.policy.as_ref(), "workspace.create", &scope)?;
+        let (workspace, new) = if worktree {
+            self.scheduled_checkout(actor, parent, project, key, name, archive)
+                .await?
+        } else {
+            let key = key.to_owned();
+            self.db
+                .call(move |db| db.create_scheduled_workspace(&key, &parent.id, &name, archive))
+                .await?
+        };
         if new {
             let _ = self.events.send(json!({"workspaceChanged":workspace.id}));
         }
@@ -47,6 +72,51 @@ impl Host {
         args.as_object_mut().unwrap().remove("scheduleRun");
         actor.check(self.policy.as_ref(), "agent.create", &args)?;
         Ok(args)
+    }
+
+    async fn scheduled_checkout(
+        &self,
+        actor: &Principal,
+        parent: Workspace,
+        project: Project,
+        key: &str,
+        name: String,
+        archive: bool,
+    ) -> Result<(Workspace, bool)> {
+        let identity = managed::operation_key(key)?;
+        let source: WorktreeSource = serde_json::from_value(json!({
+            "kind":"worktree","action":"branch-off","projectId":project.id,
+            "cwd":parent.cwd,"worktreeSlug":format!("schedule-{}", &identity[4..20])
+        }))?;
+        managed::authorize_checkout(self, actor, &project, &source)?;
+        let (key, source_id, name) = (key.to_owned(), parent.id, name);
+        let (id, key, source_id, name) = self
+            .db
+            .call(move |db| {
+                let id = db.reserve_scheduled_worktree(&key, &source_id, &name, archive)?;
+                Ok((id, key, source_id, name))
+            })
+            .await?;
+        // A scheduled launch does not grant permission to copy ignored files or run setup.
+        let (ready, fields) =
+            managed::prepare_checkout(self, &project, &id, &source, false).await?;
+        if let SetupState::Failed { error } = ready.setup {
+            anyhow::bail!("scheduled checkout setup failed: {error}");
+        }
+        let workspace = Workspace {
+            id,
+            project_id: project.id,
+            name,
+            cwd: ready.path.to_str().context("invalid worktree path")?.into(),
+            kind: "worktree".into(),
+            archived: false,
+            background: true,
+        };
+        self.db
+            .call(move |db| {
+                db.publish_scheduled_worktree(&key, &source_id, workspace, &fields, archive)
+            })
+            .await
     }
 
     pub(super) async fn settle_schedule(

@@ -283,9 +283,12 @@ passing one codec case does not qualify every client or the entire workflow.
 ## Scheduled run workspaces
 
 MCP `create_schedule` requires a boolean `archiveOnFinish`.
-`update_schedule` can change that choice for later runs. A new local
-run has its own workspace and agent IDs but uses the same directory as
-the source. This is not filesystem isolation. The schedule history
+`update_schedule` can change this and `isolation` for later runs.
+The default, `local`, creates a separate workspace and agent sharing the
+source directory. With `worktree`, a registered Git project gets a new
+branch and checkout under the daemon home for each run. The daemon uses
+the usual local worktree base selection, without fetching, invoking setup
+commands or copying ignored files. The schedule history
 records the IDs returned by the daemon. A successful dispatch means the
 host accepted the work; inspect the agent to determine its outcome.
 
@@ -294,10 +297,17 @@ terminal result for the scheduled message can archive the run workspace
 and agent together. The daemon checks both archive permissions again
 and keeps the workspace if scripts, other user agents, queued work or an
 unresolved rewind require attention. It never deletes the directory.
+Pilsner retains the checkout and branch for recovery, including after
+automatic archive. This differs from the pinned worktree removal case.
 Restoring an archived workspace does not arm automatic archival again.
 Schedules saved without this option before the migration keep their
 previous target behavior. Existing-agent heartbeats do not create or
 archive workspaces.
+
+The legacy MCP `every` update is accepted only when the interval maps
+exactly to five-field cron. A blank `every` or `cron` counts as omitted.
+Editing the cadence preserves the previous IANA time zone unless the caller
+explicitly supplies a new one with a cron expression.
 
 ## Change-request worktrees
 

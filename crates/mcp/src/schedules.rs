@@ -49,7 +49,7 @@ const TOOLS: &[(&str, &str, &str)] = &[
     ),
     (
         "create_schedule",
-        "Create a cron schedule whose runs start agents in separate workspaces sharing the registered local directory.",
+        "Start each scheduled agent in a separate workspace sharing the local directory or using a new Git worktree.",
         "schedule.tools.create",
     ),
     (
@@ -104,9 +104,12 @@ fn schema(name: &str) -> (Value, Vec<&'static str>) {
             "description":"Provider or provider/model. Required without a launch agent."});
         fields["cwd"] = json!({"type":"string","minLength":1,"maxLength":4096,
             "description":"Registered working directory. Required without a launch workspace."});
-        fields["isolation"] = json!({"type":"string","enum":["local"]});
         fields["archiveOnFinish"] = archive_on_finish_schema();
         required.push("archiveOnFinish");
+    }
+    if matches!(name, "create_schedule" | "update_schedule") {
+        fields["isolation"] = json!({"type":"string","enum":["local","worktree"],
+            "description":"Share the registered directory or create a fresh Git checkout for each future run."});
     }
     if name == "update_schedule" {
         fields["provider"] = text(513);
@@ -180,7 +183,7 @@ pub(super) fn prepare(name: &str, mut args: Value) -> Result<(&'static str, Valu
         } else {
             let valid = match key.as_str() {
                 "archiveOnFinish" | "clearExpires" => value.is_boolean(),
-                "isolation" => *value == "local",
+                "isolation" => *value == "local" || *value == "worktree",
                 "maxRuns" => value.as_u64().is_some_and(|n| (1..=1_000_000).contains(&n)),
                 _ => false,
             };

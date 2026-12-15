@@ -120,6 +120,39 @@ async fn workspace_aliases_authorize_resolved_paths_before_side_effects() -> Res
         std::fs::read_dir(home.join("worktrees"))?.next().is_none(),
         "denied checkout left a worktree reservation"
     );
+    *policy.forbidden.lock().unwrap() = Some("worktree.create");
+    let scheduled = json!({
+        "workspaceId":id,"background":true,"provider":"codex",
+        "scheduleRun":{"archiveOnFinish":false,"isolation":"worktree"},
+        "prompt":"scheduled review","title":"Review"
+    });
+    let refusal = client
+        .request_keyed("agent.create", scheduled, "automation-denied-checkout")
+        .await
+        .unwrap_err();
+    ensure!(
+        refusal.to_string().contains("workspace operation denied"),
+        "wrong schedule refusal: {refusal}"
+    );
+    ensure!(
+        policy
+            .calls
+            .lock()
+            .unwrap()
+            .last()
+            .is_some_and(|(method, args)| {
+                method == "worktree.create"
+                    && args["cwd"] == json!(directory)
+                    && args["projectId"] == w["projectId"]
+                    && args["source"]["cwd"] == json!(directory)
+                    && args["source"]["action"] == "branch-off"
+            }),
+        "scheduled checkout was not authorized on the registered project"
+    );
+    ensure!(
+        std::fs::read_dir(home.join("worktrees"))?.next().is_none(),
+        "denied scheduled checkout reached Git"
+    );
     let archive = json!({"args":{"workspaceId":id}});
     *policy.forbidden.lock().unwrap() = Some("workspace.archive");
     ensure!(

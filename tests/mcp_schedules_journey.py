@@ -100,7 +100,7 @@ def exercise(binary, root):
         assert json.loads(result["content"][0]["text"]) == data, result
         return data
 
-    def assert_run(run_receipt, expected, *, archived):
+    def assert_run(run_receipt, expected, *, archived, git_source=None):
         assert run_receipt["status"] == "succeeded", run_receipt
         aid = "agt_" + uuid.UUID(run_receipt["agentId"]).hex
         wid = run_receipt["workspaceId"]
@@ -111,9 +111,16 @@ def exercise(binary, root):
         while True:
             agent = cli("agent", "inspect", aid)
             run_workspace = cli("workspace", "inspect", wid)
-            assert agent["workspaceId"] == wid and run_workspace["cwd"] == str(cwd), (
-                agent, run_workspace
-            )
+            assert agent["workspaceId"] == wid, (agent, run_workspace)
+            if git_source is None:
+                assert run_workspace["cwd"] == str(cwd), run_workspace
+            else:
+                path = Path(run_workspace["cwd"])
+                assert path.is_relative_to(home / "worktrees") and path != git_source
+                assert run_workspace["kind"] == "worktree" and run_workspace["background"]
+                assert (path / "tracked").read_text() == "committed\n"
+                assert not (path / "fixture.local").exists()
+                assert not (path / "setup-ran").exists()
             if agent["archived"] is archived and run_workspace["archived"] is archived:
                 break
             assert archived and time.monotonic() < deadline, (agent, run_workspace)
@@ -156,6 +163,7 @@ def exercise(binary, root):
             flag = schema["properties"]["archiveOnFinish"]
             assert flag["type"] == "boolean" and "const" not in flag
             assert ("archiveOnFinish" in schema["required"]) == (name == "create_schedule")
+            assert schema["properties"]["isolation"]["enum"] == ["local", "worktree"]
         assert call("list_schedules")["schedules"][0]["id"] == interval
         assert call("inspect_schedule", id=interval)["cadence"]["type"] == "every"
         for name in TOOLS - {"list_schedules", "create_schedule"}:
@@ -204,6 +212,7 @@ def exercise(binary, root):
         call("delete_schedule", id=job_id, workspace=other_id, fail=True)
         for bad in (
             {"workspace": other_id, "prompt": "wrong scope"},
+            {"isolation": "worktree"}, {"isolation": "container"}, {"isolation": None},
             {"workspace": workspace, "caller": caller, "cwd": str(other)},
             {"cwd": str(unrelated)}, {"provider": "codex/x", "model": None},
             {"provider": "codex/x", "model": "y"}, {"provider": "unknown"},
@@ -232,7 +241,13 @@ def exercise(binary, root):
         assert new_deadline["cadence"]["timezone"] == "America/New_York"
         assert "model" not in new_deadline["target"]["config"]
         assert call("pause_schedule", id=job_id) == {"success": True}
+        converted = call("update_schedule", id=job_id, every="10m", cron="   ")
+        assert converted["cadence"] == {
+            "type": "cron", "expression": "*/10 * * * *", "timezone": "America/New_York",
+        }
+        call("update_schedule", id=job_id, every="7m", fail=True)
         paused = call("inspect_schedule", id=job_id)
+        assert paused == converted
         assert paused["status"] == "paused" and paused["nextRunAt"] is None
         assert call("pause_schedule", id=job_id) == {"success": True}
         call("update_schedule", id=job_id, timezone="UTC", fail=True)
@@ -333,12 +348,59 @@ def exercise(binary, root):
         assert len(call("schedule_logs", id=job_id)["runs"]) == 2
         assert call("delete_schedule", id=job_id) == {"success": True}
         call("inspect_schedule", id=job_id, fail=True)
-        legacy_interval = call("update_schedule", id=interval, every="2h")
+        legacy_interval = call("update_schedule", id=interval, every="2h", cron=" ")
         assert legacy_interval["status"] == "paused"
         assert legacy_interval["cadence"]["expression"] == "0 */2 * * *"
         assert [s["id"] for s in call("list_schedules")["schedules"]] == [interval]
         assert automation("inspect", heartbeat)["run_count"] == 0
-        print("PASS: schedule MCP scope, edits, durable receipts, and isolated run archival")
+        repo = root / "git-source"
+        repo.mkdir()
+        def git(*args, path=repo):
+            return subprocess.check_output(["git", "-C", path, *args], env=env,
+                                           text=True, timeout=30).strip()
+
+        git("init", "-b", "main")
+        (repo / "tracked").write_text("committed\n")
+        (repo / "paseo.json").write_text(json.dumps({"worktree": {"setup": "touch setup-ran"}}))
+        (repo / ".gitignore").write_text("/fixture.local\n")
+        (repo / ".worktreeinclude").write_text("fixture.local\n")
+        git("add", ".")
+        git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+            "commit", "-m", "base")
+        (repo / "tracked").write_text("uncommitted edit\n")
+        (repo / "fixture.local").write_text("source only\n")
+        parent = cli("workspace", "create", repo)
+        source_id = parent["id"]
+        isolated = call("create_schedule", provider="codex", workspace=source_id,
+                        isolation="worktree", **common)
+        assert isolated["target"]["config"]["isolation"] == "worktree"
+        isolated_id = isolated["id"]
+        first = call("run_schedule_once", id=isolated_id, idempotencyKey="git-retain")
+        _, kept = assert_run(first["runs"][0], common["prompt"], archived=False, git_source=repo)
+        kept_path = Path(cli("workspace", "inspect", kept)["cwd"])
+        (kept_path / "retained").write_text("user changes")
+        update = call("update_schedule", id=isolated_id, isolation="local")
+        assert update["target"]["config"]["isolation"] == "local"
+        call("update_schedule", id=isolated_id, isolation="worktree", archiveOnFinish=True)
+        second = automation("run-once", isolated_id)
+        assert second["status"] == "accepted"
+        latest = call("schedule_logs", id=isolated_id)["runs"]
+        assert len(latest) == 2 and latest[0] == first["runs"][0]
+        _, archived_id = assert_run(latest[1], common["prompt"], archived=True, git_source=repo)
+        archived_path = Path(cli("workspace", "inspect", archived_id)["cwd"])
+        assert archived_id != kept and archived_path != kept_path
+        branches = git("branch", "--list", "schedule-*").splitlines()
+        assert len(branches) == 2 and git("branch", "--show-current") == "main"
+        daemon.restart()
+        replayed = call("run_schedule_once", id=isolated_id, idempotencyKey="git-retain")
+        assert replayed["runs"] == latest
+        assert git("branch", "--list", "schedule-*").splitlines() == branches
+        assert (kept_path / "retained").read_text() == "user changes"
+        assert (repo / "tracked").read_text() == "uncommitted edit\n"
+        assert (archived_path / "tracked").read_text() == "committed\n"
+        assert not cli("workspace", "inspect", source_id)["archived"]
+        assert call("delete_schedule", id=isolated_id) == {"success": True}
+        print("PASS: schedule MCP scope, edits, durable receipts, local and Git checkout archival")
 
 
 if __name__ == "__main__":

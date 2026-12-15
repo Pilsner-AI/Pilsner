@@ -112,3 +112,11 @@ host-only journal under worktrees records the checkout and setup outcome.
 Retry with the same key to reconcile; do not delete the checkout on error.
 Only the registered checkout is a file and index root. The parent journal
 and sibling directories are private.
+
+For scheduled Git runs, the invocation key binds source workspace, name,
+isolation and retention before Git starts. A local run cannot reuse a Git
+reservation. The Git journal and the SQLite operation share a workspace ID.
+Successful publication creates the descriptor and its scheduled ownership
+row in one transaction. Replaying a published reservation validates the
+checkout identity and leaves later title, archive and settlement changes
+intact. An interrupted Git action is not silently restarted.

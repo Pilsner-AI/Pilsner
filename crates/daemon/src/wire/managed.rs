@@ -1,6 +1,8 @@
 //! Worktree operations use a reserved workspace ID and a host-owned journal.
 use super::*;
-use pilsner_workspaces::creation::{SetupState, WorktreeSource, prepare_worktree};
+use pilsner_workspaces::creation::{
+    PreparedWorktree, SetupState, WorktreeSource, prepare_worktree,
+};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
@@ -67,6 +69,50 @@ pub(crate) fn operation_key(key: &str) -> Result<String> {
     Ok(format!("git-{:x}", Sha256::digest(key.as_bytes())))
 }
 
+pub(crate) fn authorize_checkout(
+    h: &Host,
+    principal: &access::Principal,
+    project: &Project,
+    source: &WorktreeSource,
+) -> Result<Value> {
+    let root = Path::new(&project.root);
+    ensure!(project.kind == "git", "project is not a Git repository");
+    ensure!(
+        !root.starts_with(&h.home) && !h.home.starts_with(root),
+        "repository overlaps private host state"
+    );
+    let context = json!({"projectId":project.id,"cwd":project.root,"source":source});
+    principal.check(h.policy.as_ref(), "worktree.create", &context)?;
+    if source.is_change_request() {
+        principal.check(h.policy.as_ref(), "git.fetch", &context)?;
+    }
+    Ok(context)
+}
+
+pub(crate) async fn prepare_checkout(
+    h: &Host,
+    project: &Project,
+    id: &str,
+    source: &WorktreeSource,
+    trusted: bool,
+) -> Result<(PreparedWorktree, Value)> {
+    let parent = h.home.join("worktrees").join(bucket(&project.id));
+    match tokio::fs::create_dir(&parent).await {
+        Ok(()) => (),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
+        Err(e) => return Err(e.into()),
+    }
+    let ready = prepare_worktree(Path::new(&project.root), &parent, id, source, trusted).await?;
+    ensure!(
+        ready.setup != SetupState::Running,
+        "worktree setup is still in progress; retry this request"
+    );
+    let fields = json!({"branch":ready.branch,"baseBranch":ready.base_ref,
+        "setupStatus":json!(ready.setup)["status"],
+        "worktreeSlug":ready.path.file_name().and_then(|s|s.to_str())});
+    Ok((ready, fields))
+}
+
 pub(crate) async fn create(
     h: &Arc<Host>,
     principal: &access::Principal,
@@ -99,7 +145,6 @@ pub(crate) async fn create(
                         .context("unregistered repository")?
                 }
             };
-            ensure!(project.kind == "git", "project is not a Git repository");
             Ok((project, workspaces))
         })
         .await?;
@@ -113,16 +158,8 @@ pub(crate) async fn create(
             "checkout is not registered to this project"
         );
     }
-    ensure!(
-        !root.starts_with(&h.home) && !h.home.starts_with(root),
-        "repository overlaps private host state"
-    );
-    let context = json!({"projectId":project.id,"cwd":project.root,"source":source});
-    principal.check(h.policy.as_ref(), "worktree.create", &context)?;
+    let context = authorize_checkout(h, principal, &project, &source)?;
     let remote = source.is_change_request();
-    if remote {
-        principal.check(h.policy.as_ref(), "git.fetch", &context)?;
-    }
     let trusted = if allow_setup && !remote {
         let config = h.config.read().await;
         workspaces.iter().any(|w| {
@@ -149,19 +186,8 @@ pub(crate) async fn create(
     let id =
         h.db.call(move |db| db.reserve_worktree(&reservation, &body, requested.as_deref()))
             .await?;
-    let parent = h.home.join("worktrees").join(bucket(&project.id));
-    match tokio::fs::create_dir(&parent).await {
-        Ok(()) => (),
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
-        Err(e) => return Err(e.into()),
-    }
-    let ready = prepare_worktree(root, &parent, &id, &source, trusted).await?;
-    ensure!(
-        ready.setup != SetupState::Running,
-        "worktree setup is still in progress; retry this request"
-    );
-    let setup = json!(ready.setup);
-    let mut fields = json!({"branch":ready.branch,"baseBranch":ready.base_ref,"setupStatus":setup["status"],"worktreeSlug":ready.path.file_name().and_then(|s|s.to_str()),"title":title});
+    let (ready, mut fields) = prepare_checkout(h, &project, &id, &source, trusted).await?;
+    fields["title"] = json!(title);
     if !metadata.is_empty() {
         fields["metadata"] = json!(metadata);
     }
