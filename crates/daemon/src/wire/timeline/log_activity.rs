@@ -31,8 +31,7 @@ pub(super) fn item(event: &Event, provider: &str) -> Option<Value> {
             json!({"type":"permission_resolved","requestId":request_id()?,"choice":choice,"reason":reason})
         }
         "native" => {
-            let (id, name, status) =
-                native_tool(provider, data["kind"].as_str()?, &data["payload"])?;
+            let (id, name, status) = native_tool(data["kind"].as_str()?, &data["payload"])?;
             tool(provider, id, name, status)?
         }
         _ => return None,
@@ -73,13 +72,11 @@ fn tool(provider: &str, id: &str, name: &str, state: &str) -> Option<Value> {
     )
 }
 
-fn native_tool<'a>(
-    provider: &str,
-    kind: &str,
-    frame: &'a Value,
-) -> Option<(&'a str, &'a str, &'a str)> {
-    let (id, name, status) = match (provider, kind) {
-        ("codex", event @ ("item/started" | "item/completed")) => {
+fn native_tool<'a>(kind: &str, frame: &'a Value) -> Option<(&'a str, &'a str, &'a str)> {
+    // The saved provider is a configurable profile name. Distinguish native
+    // protocols by their RPC method or tagged event, independently of aliases.
+    let (id, name, status) = match kind {
+        event @ ("item/started" | "item/completed") if frame["method"] == event => {
             let item = frame.pointer("/params/item")?;
             let name = match item["type"].as_str()? {
                 "commandExecution" => "Bash",
@@ -100,14 +97,14 @@ fn native_tool<'a>(
                 item["status"].as_str().unwrap_or(fallback),
             )
         }
-        ("acp", "session/update") => {
+        "session/update" if frame["method"] == kind => {
             let item = frame.pointer("/params/update")?;
-            if !matches!(
-                item["sessionUpdate"].as_str(),
-                Some("tool_call" | "tool_call_update")
-            ) {
-                return None;
-            }
+            let status = match item["sessionUpdate"].as_str()? {
+                "tool_call" => item["status"].as_str().unwrap_or("pending"),
+                // An update carrying title, content, or output need not change status.
+                "tool_call_update" => item["status"].as_str()?,
+                _ => return None,
+            };
             let name = match item["kind"].as_str() {
                 Some("execute") => "Bash",
                 Some("read") => "Read",
@@ -118,13 +115,9 @@ fn native_tool<'a>(
                 Some("fetch") => "Fetch",
                 _ => "Tool",
             };
-            (
-                item["toolCallId"].as_str()?,
-                name,
-                item["status"].as_str().unwrap_or("running"),
-            )
+            (item["toolCallId"].as_str()?, name, status)
         }
-        ("pi" | "omp", event @ ("tool_execution_start" | "tool_execution_end")) => {
+        event @ ("tool_execution_start" | "tool_execution_end") if frame["type"] == event => {
             let status = if event == "tool_execution_start" {
                 "running"
             } else if frame["isError"] == true {
@@ -138,20 +131,44 @@ fn native_tool<'a>(
                 status,
             )
         }
-        ("opencode", "tool_use") => {
+        "tool_use" if frame["type"] == kind => {
             let item = &frame["part"];
+            if item["type"] != "tool" {
+                return None;
+            }
             (
                 item["callID"].as_str()?,
                 item["tool"].as_str()?,
                 item["state"]["status"].as_str()?,
             )
         }
-        ("claude", "stream_event") if frame["event"]["type"] == "content_block_start" => {
+        "stream_event"
+            if frame["type"] == kind && frame["event"]["type"] == "content_block_start" =>
+        {
             let item = &frame["event"]["content_block"];
             if item["type"] != "tool_use" {
                 return None;
             }
             (item["id"].as_str()?, item["name"].as_str()?, "running")
+        }
+        "user" if frame["type"] == kind && frame["message"]["role"] == "user" => {
+            let mut results = frame
+                .pointer("/message/content")?
+                .as_array()?
+                .iter()
+                .filter(|item| item["type"] == "tool_result");
+            let result = results.next()?;
+            // A source sequence identifies one log item. Do not misattribute a
+            // batched result to one of several calls.
+            if results.next().is_some() {
+                return None;
+            }
+            let status = if result["is_error"] == true {
+                "failed"
+            } else {
+                "completed"
+            };
+            (result["tool_use_id"].as_str()?, "Tool", status)
         }
         _ => return None,
     };
