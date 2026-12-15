@@ -177,10 +177,10 @@ impl AgentRuntime {
 
 impl Actor {
     async fn emit(&self, event: RuntimeEvent) {
-        if let Some(sink) = &self.sink {
-            if sink.send(event.clone()).await.is_err() {
-                return;
-            }
+        if let Some(sink) = &self.sink
+            && sink.send(event.clone()).await.is_err()
+        {
+            return;
         }
         let _ = self.events.send(event);
     }
@@ -252,16 +252,16 @@ impl Actor {
                 self.close().await;
                 return;
             }
-            if self.active.is_none() {
-                if let Some(item) = self.replacement.take().or_else(|| {
+            if self.active.is_none()
+                && let Some(item) = self.replacement.take().or_else(|| {
                     if self.held {
                         None
                     } else {
                         self.queue.pop_front()
                     }
-                }) {
-                    let _ = self.start(item).await;
-                }
+                })
+            {
+                let _ = self.start(item).await;
             }
             tokio::select! {
                 command = commands.recv() => match command {
