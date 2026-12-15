@@ -19,7 +19,7 @@ TOOLS = {
 }
 
 
-def exercise(cli, mcp, root, *, skip_removed_definition):
+def exercise(cli, mcp, root):
     home = root / "home"
     project = root / "shared workspace"
     home.mkdir(mode=0o700)
@@ -189,25 +189,22 @@ def exercise(cli, mcp, root, *, skip_removed_definition):
                             lambda row: row["lifecycle"] == "stopped")
         assert exited["exitCode"] == 7 and exited["terminalId"] == finished["terminalId"], exited
         assert listing(second) == before
-        if not skip_removed_definition:
-            relaunched = tool("start_workspace_script", workspaceId=first, scriptName="web")["script"]
-            assert relaunched["lifecycle"] == "running"
-            del scripts["web"]
-            write_scripts()
-            still_running = listing(first)["web"]
-            assert still_running["lifecycle"] == "running"
-            assert still_running["terminalId"] == relaunched["terminalId"]
-            removed = tool("stop_workspace_script", workspaceId=first, scriptName="web")["script"]
-            assert removed["scriptName"] == "web" and removed["type"] == "service", removed
-            assert removed["lifecycle"] == "stopped", removed
-            assert removed["terminalId"] == still_running["terminalId"], removed
-            assert isinstance(removed["exitCode"], int), removed
-            rows = tool("list_workspace_scripts", workspaceId=first)["scripts"]
-            assert [row["scriptName"] for row in rows] == ["finish"], rows
+        relaunched = tool("start_workspace_script", workspaceId=first, scriptName="web")["script"]
+        assert relaunched["lifecycle"] == "running"
+        del scripts["web"]
+        write_scripts()
+        still_running = listing(first)["web"]
+        assert still_running["lifecycle"] == "running"
+        assert still_running["terminalId"] == relaunched["terminalId"]
+        removed = tool("stop_workspace_script", workspaceId=first, scriptName="web")["script"]
+        assert removed["scriptName"] == "web" and removed["type"] == "service", removed
+        assert removed["lifecycle"] == "stopped", removed
+        assert removed["terminalId"] == still_running["terminalId"], removed
+        assert isinstance(removed["exitCode"], int), removed
+        rows = tool("list_workspace_scripts", workspaceId=first)["scripts"]
+        assert [row["scriptName"] for row in rows] == ["finish"], rows
 
         print("PASS: MCP script inventory, trust, workspace isolation, supervised start/stop, and exit")
-        if skip_removed_definition:
-            print("SKIP: stop after script definition removal (pre-fix daemon)")
     finally:
         try:
             if active or endpoint.exists():
@@ -226,8 +223,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("cli", type=Path)
     parser.add_argument("mcp", type=Path, nargs="?")
-    parser.add_argument("--skip-removed-definition", action="store_true",
-                        help="use only when testing with a daemon built before the removal fix")
     args = parser.parse_args()
     if not args.cli.is_absolute() or (args.mcp and not args.mcp.is_absolute()):
         parser.error("binary paths must be absolute")
@@ -235,4 +230,4 @@ if __name__ == "__main__":
     companion = args.mcp.resolve(strict=True) if args.mcp else binary.with_name("pilsner-mcp")
     assert companion.is_file(), "Build pilsner-mcp before running this fixture"
     with tempfile.TemporaryDirectory(prefix="pilsner-mcp-scripts-") as directory:
-        exercise(binary, companion, Path(directory), skip_removed_definition=args.skip_removed_definition)
+        exercise(binary, companion, Path(directory))

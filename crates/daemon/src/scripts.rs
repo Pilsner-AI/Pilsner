@@ -111,7 +111,7 @@ impl Host {
     ) -> Result<Value> {
         let id = string(m, "workspaceId")?;
         let mut result = json!({"workspaceId":id,"requestId":m["requestId"],"error":null});
-        if method != "workspace.script.list.request" {
+        let inventory = if method != "workspace.script.list.request" {
             let name = string(m, "scriptName")?;
             let mut ports = self.script_ports.lock().await;
             let key = id.clone();
@@ -186,17 +186,16 @@ impl Host {
             } else {
                 let _ = self.events.send(json!({"scriptChanged":id}));
             }
-        }
-        let inventory = self.script_inventory(id).await?;
+            // Capture the exact outcome before another launch can replace the
+            // terminal registered for this name.
+            let (inventory, outcome) = self.script_inventory_for(&id, Some(&name)).await?;
+            result["script"] = outcome;
+            inventory
+        } else {
+            self.script_inventory(id).await?
+        };
         result["scripts"] = inventory["scripts"].clone();
         result["error"] = inventory["config"]["error"].clone();
-        if let Some(name) = result["scriptName"].as_str() {
-            result["script"] = inventory["scripts"]
-                .as_array()
-                .and_then(|rows| rows.iter().find(|r| r["scriptName"] == name))
-                .cloned()
-                .unwrap_or(Value::Null);
-        }
         Ok(result)
     }
 
@@ -208,6 +207,15 @@ impl Host {
     }
 
     pub(super) async fn script_inventory(&self, id: String) -> Result<Value> {
+        Ok(self.script_inventory_for(&id, None).await?.0)
+    }
+
+    async fn script_inventory_for(
+        &self,
+        id: &str,
+        requested: Option<&str>,
+    ) -> Result<(Value, Value)> {
+        let id = id.to_owned();
         let w = self.db.call(move |db| db.workspace(&id)).await?;
         ensure!(!w.archived, "workspace is archived");
         let mut result =
@@ -216,16 +224,24 @@ impl Host {
         let rows = result["scripts"]
             .as_array_mut()
             .context("script inventory unavailable")?;
+        let mut outcome = Value::Null;
         for run in live {
+            let mut removed;
             let row = if let Some(row) = rows.iter_mut().find(|row| row["scriptName"] == run.name) {
                 row
             } else {
-                // Keep removed definitions inspectable and stoppable until exit.
-                if !run.running {
+                // A removed script disappears from listings on exit, but its
+                // stop reply still describes the worker's final record.
+                if !run.running && requested != Some(&run.name) {
                     continue;
                 }
-                rows.push(json!({"scriptName":run.name,"type":if run.port.is_some(){"service"}else{"script"},"hostname":"127.0.0.1","health":null}));
-                rows.last_mut().unwrap()
+                removed = json!({"scriptName":run.name,"type":if run.port.is_some(){"service"}else{"script"},"hostname":"127.0.0.1","health":null,"port":null});
+                if run.running {
+                    rows.push(removed);
+                    rows.last_mut().unwrap()
+                } else {
+                    &mut removed
+                }
             };
             row["lifecycle"] = json!(if run.running { "running" } else { "stopped" });
             row["terminalId"] = json!(run.terminal_id);
@@ -234,7 +250,10 @@ impl Host {
             if run.running {
                 row["port"] = json!(run.port);
             }
+            if requested == Some(&run.name) {
+                outcome = row.clone();
+            }
         }
-        Ok(result)
+        Ok((result, outcome))
     }
 }
