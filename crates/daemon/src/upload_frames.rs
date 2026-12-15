@@ -14,7 +14,9 @@ const MAX_ACTIVE: usize = 4;
 const MAX_TOTAL: usize = 16 * 1024 * 1024;
 const MAX_FILE: usize = 5 * 1024 * 1024;
 const MAX_CHUNK: usize = 256 * 1024;
-const LIFETIME: Duration = Duration::from_secs(60);
+const LIFETIME: Duration = Duration::from_secs(600);
+// Bound total reservations across sockets, including incomplete transfers.
+static HOST_BYTES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(64 * 1024 * 1024);
 
 #[derive(Default)]
 pub(super) struct Uploads {
@@ -30,6 +32,7 @@ pub(super) struct Finished {
 }
 
 struct Active {
+    _reservation: tokio::sync::SemaphorePermit<'static>,
     file_name: String,
     mime_type: String,
     modified_at: Option<i64>,
@@ -104,6 +107,10 @@ pub(super) fn decode_id(bytes: &[u8]) -> Result<Option<&str>> {
 }
 
 impl Uploads {
+    pub(super) fn contains(&self, id: &str) -> bool {
+        self.active.contains_key(id)
+    }
+
     pub(super) fn cancel(&mut self, id: &str) {
         self.active.remove(id);
     }
@@ -161,6 +168,9 @@ impl Uploads {
         self.active.insert(
             id.into(),
             Active {
+                _reservation: HOST_BYTES
+                    .try_acquire_many(size as u32)
+                    .map_err(|_| anyhow::anyhow!("host upload reservation limit reached"))?,
                 file_name: file_name.into(),
                 mime_type: mime_type.into(),
                 modified_at,
@@ -237,6 +247,7 @@ impl Uploads {
             }
             _ => unreachable!("file frame opcode"),
         }
+        slot.started = Instant::now();
         self.active.insert(id.into(), slot);
         Ok(None)
     }

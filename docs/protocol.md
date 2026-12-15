@@ -151,6 +151,22 @@ private temporary files; Claude, Pi, Oh My Pi and image-capable ACP peers
 receive native blocks. OpenCode image turns are unavailable. Invalid sends
 return send_agent_message_response with accepted=false and a bounded reason.
 
+Unix hosts advertise uploadedImageAttachments. Send file.upload.request, then
+FileBegin, FileChunk and FileEnd on the same authenticated socket and request
+ID. Each socket accepts four concurrent uploads totalling 16 MiB; host
+reservations stop at 64 MiB. Chunks are at most 256 KiB. An idle transfer
+expires after ten minutes. The session ping/pong pair echoes the request ID
+and optional client time so unpaced clients can wait between chunk windows.
+
+The host currently accepts only the supported image types and size limits
+above. Use the full file.upload.response receipt with role=image for an
+agent request. The queue exposes the descriptor, while native delivery uses
+a private snapshot taken on admission. An uploaded timeline image can be
+read with file_explorer_request, mode=file and the exact receipt path.
+For binary_chunking_v1 with acceptBinary=true, FileEnd completes the read;
+there is no second JSON success response. Other platforms retain inline
+image transport.
+
 A live permission uses agent_permission_request and a matching
 agent_permission_response. Requests are scoped to a running provider and an
 agent. Supported decisions are allow once, deny and cancel. A resolved ID cannot

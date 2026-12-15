@@ -448,9 +448,12 @@ fn classify(method: &str) -> Option<Action> {
         | "workspace.script.stop.request"
         | "start_workspace_script_request" => Action::WorkspaceSetup,
         "reload" => Action::PolicyChange,
-        "fs.file.write.request" | "file.write" | "file.mkdir" | "file.remove" | "file.rename" => {
-            Action::ToolRequest
-        }
+        "file.upload.request"
+        | "fs.file.write.request"
+        | "file.write"
+        | "file.mkdir"
+        | "file.remove"
+        | "file.rename" => Action::ToolRequest,
         "fs.entry.create.request"
         | "fs.entry.rename.request"
         | "fs.entry.duplicate.request"

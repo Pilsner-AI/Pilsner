@@ -177,7 +177,9 @@ impl Host {
             let _ = self
                 .events
                 .send(json!({"workspaceChanged":worker.launch["workspaceId"]}));
-            let prompt = attachments::render(&claim.text, &claim.parts.attachments)?;
+            let mut context = claim.parts.attachments;
+            context.retain(|part| part["type"] != "uploaded_file");
+            let prompt = attachments::render(&claim.text, &context)?;
             let images = claim
                 .parts
                 .images

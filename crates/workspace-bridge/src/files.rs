@@ -148,19 +148,7 @@ pub(crate) async fn handle(
         "file_explorer_request" => {
             let mode = if m["mode"] == "list" { "list" } else { "file" };
             let mut payload = json!({"requestId":request,"cwd":cwd,"path":path,"mode":mode,"directory":null,"file":null,"error":null});
-            match explorer(
-                roots,
-                blocked,
-                m,
-                cwd,
-                path,
-                mode,
-                request,
-                binary,
-                &mut payload,
-            )
-            .await
-            {
+            match explorer(roots, blocked, m, cwd, path, mode, binary, &mut payload).await {
                 Ok(Some(frames)) => frames,
                 Ok(None) => one("file_explorer_response", payload),
                 Err(e) => {
@@ -251,7 +239,6 @@ async fn explorer(
     cwd: &str,
     path: &str,
     mode: &str,
-    request: &str,
     binary: bool,
     payload: &mut Value,
 ) -> Result<Option<Vec<Frame>>> {
@@ -292,8 +279,45 @@ async fn explorer(
     let max = m["maxBytes"].as_u64().unwrap_or(MAX_BYTES).min(MAX_BYTES);
     ensure!(max > 0, "Invalid file size limit");
     let data = read(&root, &path, max).await?;
+    file_response(m, binary, &display, data, payload)
+}
+
+/// Encode bytes which the host has already authorized and verified. This
+/// path grants no workspace root or directory capability to the recipient.
+pub fn image_preview(
+    m: &Value,
+    binary: bool,
+    bytes: Vec<u8>,
+    mime: String,
+    modified: String,
+    revision: String,
+) -> Result<Vec<Frame>> {
+    let path = string(m, "path")?;
+    let mut payload = json!({"requestId":m["requestId"],"cwd":m["cwd"],"path":path,"mode":"file",
+        "directory":null,"file":null,"error":null});
+    let data = Data {
+        bytes,
+        text: false,
+        mime,
+        kind: "image",
+        revision,
+        modified,
+    };
+    Ok(file_response(m, binary, path, data, &mut payload)?
+        .unwrap_or_else(|| vec![json_frame("file_explorer_response", payload)]))
+}
+
+fn file_response(
+    m: &Value,
+    binary: bool,
+    display: &str,
+    data: Data,
+    payload: &mut Value,
+) -> Result<Option<Vec<Frame>>> {
+    let cwd = m["cwd"].as_str().unwrap_or("");
+    let request = m["requestId"].as_str().unwrap_or("");
     if m["ifRevision"].as_str() == Some(&data.revision) {
-        for (name, item) in version(cwd, &display, &data).as_object().unwrap() {
+        for (name, item) in version(cwd, display, &data).as_object().unwrap() {
             if name != "status" {
                 payload[name] = item.clone();
             }
@@ -303,10 +327,16 @@ async fn explorer(
     }
     if binary && m["acceptBinary"] == true && !request.is_empty() && request.len() <= 255 {
         let encoding = if data.text { "utf-8" } else { "binary" };
-        let metadata = serde_json::to_vec(
-            &json!({"mime":data.mime,"size":data.bytes.len(),"encoding":encoding,
-            "modifiedAt":data.modified,"revision":data.revision}),
-        )?;
+        let mut metadata = json!({"mime":data.mime,"size":data.bytes.len(),"encoding":encoding,
+            "modifiedAt":data.modified,"revision":data.revision});
+        if let Some(name) = Path::new(display).file_name().and_then(|s| s.to_str()) {
+            metadata["fileName"] = json!(name);
+        }
+        let metadata = serde_json::to_vec(&metadata)?;
+        ensure!(
+            metadata.len() <= u16::MAX as usize,
+            "File metadata exceeds frame limit"
+        );
         let mut begin = chunk(0x10, request, &(metadata.len() as u16).to_be_bytes());
         begin.extend(metadata);
         let mut frames = vec![Frame::Binary(begin)];

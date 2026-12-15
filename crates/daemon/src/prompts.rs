@@ -6,30 +6,35 @@ use pilsner_storage::{PromptParts, SteerResult};
 use std::sync::atomic::Ordering;
 
 // Bound the expensive work independently of the database actor and network tasks.
-static DECODERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+pub(super) static DECODERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
-pub(super) async fn prepare(args: &Value) -> Result<PromptParts> {
+pub(super) async fn prepare(host: &Host, actor: &Principal, args: &Value) -> Result<PromptParts> {
     let text = match &args["prompt"] {
         Value::Null => None,
         Value::String(s) => Some(s),
         _ => anyhow::bail!("prompt must be a string"),
     };
-    let attachments = attachments::normalize(&args["attachments"])?;
-    let images = if args["images"].is_null() || args["images"].as_array().is_some_and(Vec::is_empty)
+    let raw = &args["attachments"];
+    let (mut attachments, uploaded) = if let Some(items) = raw.as_array()
+        && items.iter().any(|v| v["type"] == "uploaded_file")
     {
-        vec![]
+        ensure!(items.len() <= 32, "too many attachments");
+        let (files, context): (Vec<_>, Vec<_>) = items
+            .iter()
+            .cloned()
+            .partition(|v| v["type"] == "uploaded_file");
+        ensure!(
+            files.len() <= inline_images::MAX_IMAGES,
+            "too many uploaded images"
+        );
+        (attachments::normalize(&Value::Array(context))?, files)
     } else {
-        let slot = DECODERS
-            .try_acquire()
-            .context("image decoders busy; retry later")?;
-        let raw = args["images"].clone();
-        tokio::task::spawn_blocking(move || {
-            let _slot = slot;
-            inline_images::normalize(&raw)
-        })
-        .await
-        .context("image validation unavailable")??
+        (attachments::normalize(raw)?, vec![])
     };
+    let images = uploads::resolve(host, actor, &args["images"], uploaded.clone()).await?;
+    // Retain only receipts validated by the private store. The bytes in
+    // queue_images remain sufficient to dispatch after a cold restore.
+    attachments.extend(uploaded);
     if images.is_empty()
         && text.is_none_or(|s| s.trim().is_empty())
         && (text.is_some() || !attachments.is_empty())
@@ -71,7 +76,7 @@ impl Host {
         let id = string(args, "id")?;
         let parts = if action == "agent.send" {
             ensure!(args["prompt"].is_string(), "missing prompt");
-            prepare(args).await?
+            prepare(self, &principal, args).await?
         } else {
             PromptParts::default()
         };

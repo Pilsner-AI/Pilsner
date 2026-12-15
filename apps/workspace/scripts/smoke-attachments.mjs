@@ -208,6 +208,26 @@ function turns() {
   return nativeLog().filter(({ method }) => method === "turn/start");
 }
 
+function checkUpload(message, index) {
+  assert.ok(message);
+  if (process.platform === "win32") {
+    assert.deepEqual(message.images, [{ data: png, mimeType: "image/png" }]);
+    return;
+  }
+  const request = sent.filter((frame) => frame.type === "file.upload.request")[index];
+  assert.ok(request);
+  const receipt = received.find(
+    ({ type, payload }) =>
+      type === "file.upload.response" && payload.requestId === request.requestId,
+  )?.payload;
+  assert.equal(receipt?.error, null);
+  assert.equal(receipt.file.mimeType, "image/png");
+  assert.equal(receipt.file.size, Buffer.from(png, "base64").length);
+  assert.deepEqual(message.attachments, [{ ...receipt.file, role: "image" }]);
+  assert.equal(message.images?.length ?? 0, 0);
+  assert.equal(JSON.stringify(message).includes(png), false);
+}
+
 async function submit(prompt, expectedTurnCount) {
   await composer(page).fill(prompt);
   await composer(page).press("Enter");
@@ -288,7 +308,7 @@ try {
       frame.type === "agent.create.request" ||
       frame.type === "create_agent_request",
   );
-  assert.deepEqual(creation?.images, [{ data: png, mimeType: "image/png" }]);
+  checkUpload(creation, 0);
   await checkImage(turns()[0], pasted);
   await expect(page.getByTestId("composer-image-attachment-pill")).toHaveCount(
     0,
@@ -301,7 +321,7 @@ try {
     (frame) =>
       frame.type === "send_agent_message_request" && frame.text === dropped,
   );
-  assert.deepEqual(follow?.images, [{ data: png, mimeType: "image/png" }]);
+  checkUpload(follow, 1);
   await checkImage(turns()[1], dropped);
 
   const plain = "An unrelated follow-up without an image";

@@ -13,11 +13,18 @@ requires an empty data directory and never overwrites existing files. Use a
 new private home and check that the returned server ID matches the expected
 host. An older supported database upgrades at its next start. Inspect the
 restored projects and held operations before resuming work. The snapshot
-excludes worktrees, runtime credentials, identities, configuration, Hub,
+excludes worktrees, original upload files, runtime credentials, identities, configuration, Hub,
 pairings and the separate automation database. Restore those from a complete
 backup as applicable.
 
 ## Full home backup
+
+Keep the private `uploads/` tree, including each hidden receipt, with the
+host. Restore it under the same absolute home path and preserve ownership
+and permissions. A database snapshot alone preserves the bytes of waiting
+prompts but cannot regenerate historical thumbnails. A missing preview does
+not prevent reading the transcript. Never substitute a file of the same name:
+the host checks the original upload digest.
 
 A cold copy keeps the host database, host identity and pairings (including
 `identities/links/owner.db`), configuration, automation database

@@ -2382,6 +2382,7 @@ dependencies = [
  "pilsner-usage",
  "pilsner-workspace-bridge",
  "pilsner-workspaces",
+ "rustix",
  "serde",
  "serde_json",
  "sha2 0.10.9",

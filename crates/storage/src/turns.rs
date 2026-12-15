@@ -342,7 +342,19 @@ impl Store {
         tx.execute("UPDATE agents SET status='running' WHERE id=?1", [agent])?;
         let mut data = json!({"text":text,"clientMessageId":client_id});
         if !parts.is_empty() {
-            data["attachmentCount"] = json!(parts.attachments.len());
+            let previews: Vec<_> = parts
+                .attachments
+                .iter()
+                .filter(|a| a["type"] == "uploaded_file" && a["role"] == "image")
+                .map(|a| {
+                    json!({"id":a["id"],"fileName":a["fileName"],"mimeType":a["mimeType"],
+                    "size":a["size"],"path":a["path"]})
+                })
+                .collect();
+            data["attachmentCount"] = json!(parts.attachments.len() - previews.len());
+            if !previews.is_empty() {
+                data["images"] = Value::Array(previews);
+            }
             data["imageCount"] = json!(parts.images.len());
         }
         let event = append(&tx, agent, "user_message", &data)?;

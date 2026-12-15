@@ -131,7 +131,7 @@ async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<(Value, Origin,
     }
     send(ws,session_frame("status",json!({"status":"server_info","protocolVersion":1,"serverId":host.server_id,
        "hostname":"Pilsner","version":env!("CARGO_PKG_VERSION"),"localCredentialAuth":local,"passwordConfigured":pass.is_some(),
-       "features":{"providerOptionControls":true,"agentConfigApply":true,"archiveHeads":true,"workspaceArchiveList":true,"workspaceRecovery":true,"workspaceArchiveUndo":true,
+       "features":{"uploadedImageAttachments":cfg!(unix),"providerOptionControls":true,"agentConfigApply":true,"archiveHeads":true,"workspaceArchiveList":true,"workspaceRecovery":true,"workspaceArchiveUndo":true,
        "archivedAgentsFilter":true,"agentHistorySearch":true,"rewind":true,"timelineRewindOperations":hello["capabilities"]["timeline_rewind_operations"]==true,"ownedSubscriptions":true,"explicitEventSubscriptions":true,"agentMessageQueue":true,"nonAgentMessageQueue":true,"providerUsageList":true,"selectiveAgentTimeline":true,"workspaceMultiplicity":true,"projectList":true,"pilsnerProjection":true,"providersSnapshot":true,"terminalCollection":true,"terminal-restore-modes":true}}))).await?;
     Ok((hello["capabilities"].clone(), origin, session))
 }
@@ -529,6 +529,7 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
     let mut files = pilsner_workspace_bridge::Session::default();
     let mut managed_files = pilsner_workspace_bridge::Session::default();
     let mut queues = queue::Queues::default();
+    let mut incoming = upload_frames::Uploads::default();
     let mut archives = archive::Archives::default();
     let mut refresh = tokio::time::interval(Duration::from_secs(2));
     refresh.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -572,7 +573,10 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                     }
                 } else if send(&mut ws,frame).await.is_err(){break;}
             },
-            _=revalidate.tick()=>if authorized("connect",&Value::Null).is_err(){break;},
+            _=revalidate.tick()=>{
+                incoming.expire();
+                if authorized("connect",&Value::Null).is_err(){break;}
+            },
             _=refresh.tick(),if !files.is_idle() || !managed_files.is_idle()=>{
                 let Ok((roots,managed))=file_roots(&h).await else {break;};
                 let mut reports=h.files.refresh(&mut files,&roots,std::slice::from_ref(&h.home)).await;
@@ -632,7 +636,28 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                         if v["type"]!="session"{continue;}
                         let m=&v["message"];
                         if m["type"]=="client_heartbeat"{continue;}
+                        if m["type"]=="ping" {
+                            // Unpaced mobile senders wait for a correlated pong before
+                            // sending their next window of file chunks.
+                            let received=chrono::Utc::now().timestamp_millis();
+                            let Some(id)=m["requestId"].as_str().filter(|s|s.len()<=1024) else {break;};
+                            if authorized("connect",&Value::Null).is_err(){break;}
+                            let mut response=json!({"requestId":id,"serverReceivedAt":received,
+                                "serverSentAt":chrono::Utc::now().timestamp_millis().max(received)});
+                            if let Some(sent)=m["clientSentAt"].as_i64(){response["clientSentAt"]=json!(sent);}
+                            if send(&mut ws,session_frame("pong",response)).await.is_err(){break;}
+                            continue;
+                        }
                         let (method,input)=if m["type"]=="pilsner.request"{(m["action"].as_str().unwrap_or(""),&m["args"])}else{(m["type"].as_str().unwrap_or(""),m)};
+                        if m["type"]=="file.upload.request" {
+                            let result=authorized(method,input).and_then(|_|uploads::announce(&mut incoming,m));
+                            if let Err(e)=result {
+                                let id=m["requestId"].as_str().unwrap_or_default();
+                                incoming.cancel(id);
+                                if send(&mut ws,upload_reply(id,Err(e))).await.is_err(){break;}
+                            }
+                            continue;
+                        }
                         if let Err(e)=authorized(method,input){
                             if send(&mut ws,protocol_error(&m["requestId"],&e.to_string())).await.is_err(){break;}
                             continue;
@@ -727,6 +752,15 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                                 files.release(id);managed_files.release(id);
                             }
                         }
+                        if kind=="file_explorer_request" && m["path"].as_str().is_some_and(|path|
+                            std::path::Path::new(path).starts_with(h.home.join("uploads"))) {
+                            let frames=uploads::preview(&h,&principal,m,capabilities["binary_chunking_v1"]==true).await
+                                .unwrap_or_else(|_|vec![pilsner_workspace_bridge::Frame::Json(session_frame("file_explorer_response",
+                                    json!({"requestId":m["requestId"],"cwd":m["cwd"],"path":m["path"],"mode":m["mode"],
+                                        "directory":null,"file":null,"error":"Uploaded image unavailable"})))]);
+                            if file_frames(&mut ws,frames).await.is_err(){break;}
+                            continue;
+                        }
                         if kind.starts_with("fs.")||kind.starts_with("diff.")||kind.contains("checkout_diff")||matches!(kind,"file_explorer_request"|"checkout.diff.get.request"|"checkout_commit_request"|"branch_suggestions_request"|"validate_branch_request"|"checkout.worktrees.list.request"|"checkout_switch_branch_request"){
                             let Ok((roots,managed))=file_roots(&h).await else {break;};
                             let (session,roots,blocked)=if m["cwd"].as_str().is_some_and(|s|managed.contains(&PathBuf::from(s))){
@@ -785,6 +819,17 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                         if !ok{break}
                     },
                     Message::Binary(bytes)=>{
+                        let Ok(id)=upload_frames::decode_id(&bytes) else{break;};
+                        if let Some(id)=id {
+                            if !incoming.contains(id){continue;}
+                            let result=match incoming.receive(&bytes){
+                                Ok(None)=>continue,
+                                Ok(Some(file))=>uploads::publish(&h,&principal,file).await,
+                                Err(e)=>Err(e),
+                            };
+                            if send(&mut ws,upload_reply(id,result)).await.is_err(){break;}
+                            continue;
+                        }
                         if authorized("terminal.input",&Value::Null).is_err(){break;}
                         if TerminalBridge::binary_access(&bytes).is_some() && let Some(bridge)=&mut terminals
                             && bridge.handle_binary(&bytes).await.is_err(){break}
@@ -797,6 +842,14 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
         }
     }
 }
+fn upload_reply(id: &str, result: Result<Value>) -> Value {
+    let body = match result {
+        Ok(file) => json!({"requestId":id,"file":file,"error":null}),
+        Err(e) => json!({"requestId":id,"file":null,"error":e.to_string()}),
+    };
+    session_frame("file.upload.response", body)
+}
+
 async fn output(ws: &mut WebSocket, frame: Frame) -> Result<()> {
     match frame {
         Frame::Json(v) => send(ws, v).await,

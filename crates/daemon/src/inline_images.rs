@@ -8,18 +8,23 @@ use image::{
 use serde_json::{Value, json};
 use std::io::Cursor;
 
-const MAX_IMAGES: usize = 8;
+pub(super) const MAX_IMAGES: usize = 8;
 const MAX_IMAGE_BYTES: usize = 5 * 1024 * 1024;
-const MAX_TOTAL_BYTES: usize = 10 * 1024 * 1024;
+pub(super) const MAX_TOTAL_BYTES: usize = 10 * 1024 * 1024;
 const MAX_SIDE: u32 = 4096;
 const MAX_PIXELS: u64 = 8 * 1024 * 1024;
 const MAX_DECODE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_FRAME_PIXELS: u64 = 32 * 1024 * 1024;
 const MAX_FRAMES: u64 = 128;
 
-pub(crate) fn normalize(raw: &Value) -> Result<Vec<Value>> {
+#[cfg(test)]
+fn normalize(raw: &Value) -> Result<Vec<Value>> {
+    normalize_with_budget(raw).map(|(images, _)| images)
+}
+
+pub(super) fn normalize_with_budget(raw: &Value) -> Result<(Vec<Value>, usize)> {
     if raw.is_null() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), MAX_TOTAL_BYTES));
     }
     let images = raw.as_array().context("images must be an array")?;
     ensure!(images.len() <= MAX_IMAGES, "too many images (maximum 8)");
@@ -62,7 +67,7 @@ pub(crate) fn normalize(raw: &Value) -> Result<Vec<Value>> {
         parsed.push((data, mime, format));
     }
 
-    parsed
+    let images = parsed
         .into_iter()
         .map(|(data, mime, format)| {
             // STANDARD rejects missing/excessive padding, nonzero trailing bits,
@@ -77,7 +82,24 @@ pub(crate) fn normalize(raw: &Value) -> Result<Vec<Value>> {
             validate(&bytes, format)?;
             Ok(json!({"data":data,"mimeType":mime}))
         })
-        .collect()
+        .collect::<Result<Vec<_>>>()?;
+    Ok((images, remaining))
+}
+
+pub(super) fn validate_bytes(bytes: &[u8], mime: &str) -> Result<()> {
+    ensure!(
+        !bytes.is_empty() && bytes.len() <= MAX_IMAGE_BYTES,
+        "image byte limit exceeded"
+    );
+    let format = image::guess_format(bytes).context("invalid uploaded image")?;
+    ensure!(
+        matches!(
+            format,
+            ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::Gif | ImageFormat::WebP
+        ) && format.to_mime_type() == mime,
+        "image MIME type does not match its data"
+    );
+    validate(bytes, format)
 }
 
 fn validate(bytes: &[u8], format: ImageFormat) -> Result<()> {

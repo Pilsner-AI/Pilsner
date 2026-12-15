@@ -225,6 +225,13 @@ async function uploadPng(owner, other) {
     await other.rpc("fetch_workspaces_request", {});
   }
   chunk(owner, upload.id, bytes.subarray(0, 8));
+  const clientSentAt = Date.now();
+  const pingId = randomUUID();
+  owner.request("ping", { clientSentAt }, pingId);
+  const pong = await owner.reply("pong", pingId);
+  assert.equal(pong.clientSentAt, clientSentAt);
+  assert.ok(pong.serverReceivedAt >= clientSentAt);
+  assert.ok(pong.serverSentAt >= pong.serverReceivedAt);
   chunk(owner, upload.id, bytes.subarray(8));
   end(owner, upload.id);
   const result = await receipt(owner, upload.id);

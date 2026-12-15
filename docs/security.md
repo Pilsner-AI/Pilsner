@@ -8,6 +8,20 @@ creation and agent execution. Only grant it to users trusted with that host.
 Direct production connections need TLS at a reverse proxy or a private network.
 Do not expose the loopback endpoint directly to the Internet.
 
+Uploads are private to the host and authentication authority. Local-owner
+and shared-password connections are distinct authorities. Organization
+uploads also bind to the authenticated session; the receipt stores only
+a derived owner digest. An in-progress transfer belongs to its physical
+socket. Preview and attachment requests check the saved receipt, regular
+file, permissions and SHA-256 without following links. Sharing a password
+shares that authority. A device with unrestricted filesystem access is
+outside this boundary.
+
+Keep the Unix upload store private (0700 directories, 0600 files). It stops
+accepting new receipts at 1,024 uploads or 256 MiB of payloads, including
+staging directories left by interrupted publication. There is no automatic
+eviction. Existing image reads and queued work remain available at the limit.
+
 A worktree isolates Git state; it does not isolate processes, files outside the
 checkout or the network. The daemon controls workspace tool trust using its own
 trustedWorkspaces list. Third-party application plugin installation is unsupported.

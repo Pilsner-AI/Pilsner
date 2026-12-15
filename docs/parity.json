@@ -4833,9 +4833,13 @@
     "capability": "file-transfer-wire.ts",
     "source": "paseo/packages/protocol/src/binary-frames/file-transfer-wire.ts",
     "target": "transport",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Golden frames and malformed input",
-    "evidence": []
+    "evidence": [
+      "crates/daemon/src/upload_frames.rs",
+      "apps/workspace/scripts/contract-uploads.mjs",
+      "apps/workspace/scripts/contract-upload-preview.mjs"
+    ]
   },
   {
     "id": "FRAME-108BD465E31D",
@@ -4896,9 +4900,13 @@
     "capability": "file-transfer.ts",
     "source": "paseo/packages/protocol/src/binary-frames/file-transfer.ts",
     "target": "transport",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Golden frames and malformed input",
-    "evidence": []
+    "evidence": [
+      "crates/daemon/src/upload_frames.rs",
+      "apps/workspace/scripts/contract-uploads.mjs",
+      "apps/workspace/scripts/contract-upload-preview.mjs"
+    ]
   },
   {
     "id": "FRAME-E3736820B85B",
@@ -9878,7 +9886,8 @@
     "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
-      "apps/workspace/scripts/contract-host.mjs"
+      "apps/workspace/scripts/contract-host.mjs",
+      "apps/workspace/scripts/contract-upload-preview.mjs"
     ]
   },
   {
@@ -10148,7 +10157,8 @@
     "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
-      "apps/workspace/scripts/contract-host.mjs"
+      "apps/workspace/scripts/contract-host.mjs",
+      "apps/workspace/scripts/contract-upload-preview.mjs"
     ]
   },
   {
@@ -10648,7 +10658,8 @@
     "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
-      "apps/workspace/scripts/contract-host.mjs"
+      "apps/workspace/scripts/contract-host.mjs",
+      "apps/workspace/scripts/contract-upload-preview.mjs"
     ]
   },
   {
@@ -11838,9 +11849,11 @@
     "capability": "ping",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-uploads.mjs"
+    ]
   },
   {
     "id": "WIRE-6D347B266695",
@@ -12334,9 +12347,11 @@
     "capability": "pong",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-uploads.mjs"
+    ]
   },
   {
     "id": "WIRE-86CEF7B53D61",
@@ -13472,9 +13487,11 @@
     "capability": "file.upload.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-uploads.mjs"
+    ]
   },
   {
     "id": "WIRE-B6B1A6F24E6C",
@@ -13973,7 +13990,8 @@
     "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
-      "apps/workspace/scripts/contract-host.mjs"
+      "apps/workspace/scripts/contract-host.mjs",
+      "apps/workspace/scripts/contract-upload-preview.mjs"
     ]
   },
   {
@@ -14673,9 +14691,11 @@
     "capability": "file.upload.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-uploads.mjs"
+    ]
   },
   {
     "id": "WIRE-F5158DB234F1",

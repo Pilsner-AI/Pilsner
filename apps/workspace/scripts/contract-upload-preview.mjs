@@ -226,12 +226,12 @@ async function read(wire, path, allowed) {
   const id = randomUUID();
   wire.request(
     "file_explorer_request",
-    { cwd, path, mode: "file", acceptBinary: true, maxBytes: bytes.length },
+    { cwd: "/", path, mode: "file", acceptBinary: true, maxBytes: bytes.length },
     id,
   );
-  const result = await wire.reply("file_explorer_response", id);
-  assert.equal(result.mode, "file");
   if (!allowed) {
+    const result = await wire.reply("file_explorer_response", id);
+    assert.equal(result.mode, "file");
     assert.ok(result.error, "Unexpected file read for " + path);
     assert.equal(result.file, null);
     // A second round trip drains frames sent before the denial.
@@ -239,12 +239,7 @@ async function read(wire, path, allowed) {
     assert.deepEqual(wire.framesFor(id), []);
     return;
   }
-  assert.equal(result.error, null, JSON.stringify(result));
-  assert.equal(
-    result.file,
-    null,
-    "Binary transfer must not duplicate image in JSON",
-  );
+  // The pinned client completes the RPC locally when FileEnd arrives.
   const [header, ...rest] = await until(() => {
     const frames = wire.framesFor(id);
     return frames.at(-1)?.opcode === FileTransferOpcode.FileEnd

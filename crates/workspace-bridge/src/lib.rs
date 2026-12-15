@@ -1,6 +1,7 @@
 //! Workspace file and Git messages for the Paseo v0.21.3 session protocol.
 mod diff;
 mod files;
+pub use files::image_preview;
 mod git;
 
 use anyhow::{Context, Result, ensure};

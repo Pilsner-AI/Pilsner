@@ -307,7 +307,7 @@ impl Host {
             }
             "agent.create" => {
                 let provider = string(&args, "provider")?;
-                let parts = prompts::prepare(&args).await?;
+                let parts = prompts::prepare(self, &principal, &args).await?;
                 if !parts.images.is_empty() {
                     prompts::check_adapter(&self.config.read().await.catalog, &provider)?;
                 }
