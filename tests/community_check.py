@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+"""Qualify one exported tree offline with all Cargo output outside the tree."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+
+ROOT = Path(__file__).resolve().parents[1]
+JOURNEYS = (
+    "host_journey", "workspace_annotations", "mcp_workspace_journey",
+    "mcp_scripts_journey", "mcp_provider_journey", "mcp_activity_journey",
+    "mcp_schedules_journey", "mcp_terminal_journey", "prompt_journey",
+    "crash_journey", "home_recovery_journey", "index_journey", "rewind_journey",
+    "backup_journey", "service_journey", "ssh_journey", "pairing", "tunnel_journey",
+)
+
+
+def verify_files(manifest):
+    expected = []
+    for path in ROOT.rglob("*"):
+        if path.is_symlink() or not (path.is_file() or path.is_dir()):
+            raise SystemExit(f"Unexpected file type: {path.relative_to(ROOT)}")
+        if path.is_file() and path != ROOT / "SOURCE.sha256":
+            expected.append(path.relative_to(ROOT).as_posix())
+    lines = []
+    for relative in sorted(expected):
+        digest = hashlib.sha256((ROOT / relative).read_bytes()).hexdigest()
+        lines.append(f"{digest}  {relative}\n")
+    if "".join(lines) != manifest or (ROOT / "SOURCE.sha256").read_text() != manifest:
+        raise SystemExit("Export file set or contents differ from SOURCE.sha256")
+    print(f"PASS: {len(lines)} source checksums and exact file set", flush=True)
+
+
+def main():
+    if any((ROOT / name).exists() for name in (".git", "enterprise", "enterprise-host", "commercial")):
+        raise SystemExit("Expected an independent Community export")
+    target = os.environ.get("CARGO_TARGET_DIR", "")
+    if not Path(target).is_absolute() or Path(target).resolve().is_relative_to(ROOT):
+        raise SystemExit("Use an absolute CARGO_TARGET_DIR outside the exported tree")
+    manifest = (ROOT / "SOURCE.sha256").read_text()
+    verify_files(manifest)
+    flags = ["--locked", "--offline"]
+    graph = json.loads(subprocess.check_output(
+        ["cargo", "metadata", "--format-version=1", "--no-deps", *flags], cwd=ROOT
+    ))
+    if not graph["packages"] or any(
+        not Path(package["manifest_path"]).resolve().is_relative_to(ROOT)
+        for package in graph["packages"]
+    ):
+        raise SystemExit("Workspace manifest outside the export")
+    print(f"PASS: {len(graph['packages'])} independent manifests", flush=True)
+    for action in ("build", "test"):
+        subprocess.run(["cargo", action, "--workspace", *flags], cwd=ROOT, check=True)
+    binary = Path(target) / "debug/pilsner"
+    for journey in JOURNEYS:
+        print(f"Running {journey}", flush=True)
+        subprocess.run([sys.executable, "-B", ROOT / "tests" / f"{journey}.py", binary],
+                       cwd=ROOT, check=True, timeout=240)
+    verify_files(manifest)
+    print(f"PASS: {len(JOURNEYS)} offline Community journeys", flush=True)
+
+
+if __name__ == "__main__":
+    main()

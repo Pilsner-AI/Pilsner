@@ -8,9 +8,10 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
 | M8.09 Domain | External | Owner / coordinator | Two five-minute Wrangler device codes expired. Request another only when the owner is present. Verify the pilsner.app zone read-only; no DNS or deployment changes yet. |
-| M2.18 Terminals | Active | Terminal worker | Verify scoped terminal creation, listing, key handling, capture and shutdown with an isolated PTY. |
-| M2.18 Schedules | Active | Schedule worker | New-agent schedule list, history, lifecycle and run-once must reject heartbeat targets. |
-| M2.18 Activity and mode | Active | Activity worker | Check bounded activity summaries, retirement and self-mode limits with scoped agent IDs. |
+| M2.18 Terminals | Integration | Coordinator | 8ecc20b: scope, raw keys, capture, worker restart and managed access in the combined build. |
+| M2.18 Schedules | Integration | Coordinator | f4cdb99: reject heartbeat targets and retain relative-expiry receipts over restart. |
+| M2.18 Activity and mode | Integration | Coordinator | 24095fb: check bounded activity summaries, retirement, error redaction and self-mode limits. |
+| M9.10 Community export | Next | Coordinator | Rebuild from a fresh allowlist with the six MCP journeys, primary CLI workflows and final checksums. |
 | M0.08 GitHub administration | External | Owner | Current development uses direct main pushes. Organization migration, GitHub App and PR workflow follow the core build. |
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 

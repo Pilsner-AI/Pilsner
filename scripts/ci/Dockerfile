@@ -3,6 +3,10 @@ FROM rust-base AS rust-checks
 RUN rustup component add --toolchain 1.97.1 rustfmt clippy
 
 FROM node:22.23.3-bookworm AS node
+FROM rust-base AS community-checks
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+RUN python3 --version && git --version && node --version
+
 FROM rust-base AS web
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm

@@ -94,12 +94,12 @@ jobs:
     needs: route
     if: needs.route.outputs.export == 'true'
     runs-on: [self-hosted, Linux, X64, local-docker]
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Build the independent Community export with networking disabled
+      - name: Build and exercise the read-only Community export offline
         run: bash scripts/ci/export.sh
 
   packages:
