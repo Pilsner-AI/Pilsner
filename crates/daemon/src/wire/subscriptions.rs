@@ -7,13 +7,93 @@ pub(super) struct Subscriptions {
     pub owned: bool,
     pub rewind: bool,
     pub provider_switches: bool,
+    pub setup_observation: bool,
+    pub setup_blocked: bool,
+    pub(super) setups: HashMap<String, SetupSubscription>,
     pub labels: HashMap<String, i64>,
     pub(super) provider_updates: HashMap<String, String>,
     pub timelines: HashMap<String, HashMap<String, TimelineHead>>,
     pub directories: directory_live::Directories,
     pub events: HashMap<String, HashSet<String>>,
 }
+pub(super) struct SetupSubscription {
+    workspace: String,
+    stage: Option<SetupStage>,
+}
+
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+enum SetupStage {
+    Blocked,
+    Running,
+    Finished,
+}
+
+impl SetupStage {
+    fn read(snapshot: &Value) -> Option<Self> {
+        match snapshot["status"].as_str()? {
+            "blocked" => Some(Self::Blocked),
+            "running" => Some(Self::Running),
+            "completed" | "failed" => Some(Self::Finished),
+            _ => None,
+        }
+    }
+}
+
 impl Subscriptions {
+    pub fn setup_updates(
+        &mut self,
+        workspace: &str,
+        snapshot: &Value,
+        authorize: impl FnOnce(&Value) -> bool,
+    ) -> Vec<(String, Value)> {
+        let Some(stage) = SetupStage::read(snapshot) else {
+            return Vec::new();
+        };
+        let current =
+            |sub: &SetupSubscription| sub.workspace == workspace && sub.stage < Some(stage);
+        let global =
+            !self.setup_observation && self.listeners("workspace_setup_progress").next().is_some();
+        if !(global || self.setups.values().any(current))
+            || !authorize(&json!({"workspaceId":workspace}))
+        {
+            return Vec::new();
+        }
+        let mut payload = json!({"workspaceId":workspace});
+        for key in ["status", "detail", "error", "blockedSource"] {
+            if let Some(value) = snapshot.get(key) {
+                payload[key] = value.clone();
+            }
+        }
+        if !self.setup_blocked && stage == SetupStage::Blocked {
+            payload["status"] = json!("failed");
+            payload["error"] = json!(
+                "Workspace setup is blocked pending approval of code from a fork pull request. Update the client to review and run setup."
+            );
+            payload
+                .as_object_mut()
+                .expect("object payload")
+                .remove("blockedSource");
+        }
+        let frame = session_frame("workspace_setup_progress", payload);
+        if global {
+            return self
+                .listeners("workspace_setup_progress")
+                .map(|sub| (sub.to_owned(), frame.clone()))
+                .collect();
+        }
+        // The host broadcast can hold a transition older than the reply snapshot.
+        self.setups
+            .iter_mut()
+            .filter_map(|(sub, setup)| {
+                if !current(setup) {
+                    return None;
+                }
+                setup.stage = Some(stage);
+                Some((sub.to_owned(), frame.clone()))
+            })
+            .collect()
+    }
+
     pub async fn project_changed(
         &mut self,
         h: &Host,
@@ -362,6 +442,7 @@ impl Subscriptions {
         self.timelines.remove(id);
         self.directories.release(id);
         self.events.remove(id);
+        self.setups.remove(id);
     }
 
     pub fn full(&self) -> bool {
@@ -370,6 +451,7 @@ impl Subscriptions {
             + self.events.len()
             + self.labels.len()
             + self.provider_updates.len()
+            + self.setups.len()
             >= 64
     }
 
@@ -404,7 +486,25 @@ impl Subscriptions {
                 }
             }
             "workspace.setup.subscribe.request" => {
-                payload["subscriptionId"] = json!(pilsner_domain::id("sub"))
+                ensure!(
+                    self.owned && self.setup_observation,
+                    "workspace setup observation requires owned subscriptions"
+                );
+                ensure!(!self.full(), "subscription limit reached");
+                let workspace = m["workspaceId"].as_str().context("missing workspace ID")?;
+                ensure!(
+                    payload["workspaceId"] == workspace,
+                    "workspace subscription response mismatch"
+                );
+                let id = pilsner_domain::id("sub");
+                self.setups.insert(
+                    id.clone(),
+                    SetupSubscription {
+                        workspace: workspace.to_owned(),
+                        stage: SetupStage::read(&payload["snapshot"]),
+                    },
+                );
+                payload["subscriptionId"] = json!(id);
             }
             _ => (),
         }
@@ -424,4 +524,177 @@ pub(super) async fn deliver(ws: &mut WebSocket, mut frame: Value, id: &str) -> R
         frame["message"]["payload"]["subscriptionId"] = json!(id);
     }
     send(ws, frame).await
+}
+
+#[cfg(test)]
+mod setup_subscriptions {
+    use super::*;
+
+    const EVENT_KIND: &str = "workspace_setup_progress";
+
+    fn modern() -> Subscriptions {
+        Subscriptions {
+            owned: true,
+            setup_observation: true,
+            setup_blocked: true,
+            ..Default::default()
+        }
+    }
+
+    fn snapshot(status: &str) -> Value {
+        json!({
+            "status": status,
+            "detail": {"type":"worktree_setup","worktreePath":"/fixture","branchName":"test","log":"","commands":[]},
+            "error": null,
+            "unused": "internal"
+        })
+    }
+
+    fn subscribe(subs: &mut Subscriptions, workspace: &str, status: Option<&str>) -> String {
+        let mut response = session_frame(
+            "workspace.setup.subscribe.response",
+            json!({"workspaceId":workspace,"snapshot":status.map(snapshot)}),
+        );
+        subs.register(
+            &json!({"type":"workspace.setup.subscribe.request","workspaceId":workspace}),
+            &mut response,
+        )
+        .unwrap();
+        response["message"]["payload"]["subscriptionId"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    fn observe_events(subs: &mut Subscriptions) {
+        let mut response = session_frame(
+            "session.events.set_subscription.response",
+            json!({"subscriptionId":"event-sub"}),
+        );
+        subs.register(
+            &json!({"type":"session.events.set_subscription.request","events":[EVENT_KIND]}),
+            &mut response,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn routes_only_to_current_subscribers_and_rechecks_the_workspace() {
+        let mut owner = modern();
+        let mut other_socket = modern();
+        let first = subscribe(&mut owner, "one", Some("blocked"));
+        let second = subscribe(&mut owner, "one", None);
+        subscribe(&mut owner, "different", None);
+        subscribe(&mut other_socket, "different", None);
+        // Modern clients receive one update per workspace owner even if they also requested global events.
+        observe_events(&mut owner);
+        assert!(
+            other_socket
+                .setup_updates("one", &snapshot("running"), |_| {
+                    panic!("must not authorize an event without a matching subscription")
+                })
+                .is_empty()
+        );
+        assert!(
+            owner
+                .setup_updates("one", &snapshot("running"), |request| {
+                    assert_eq!(request, &json!({"workspaceId":"one"}));
+                    false
+                })
+                .is_empty()
+        );
+        let updates = owner.setup_updates("one", &snapshot("running"), |_| true);
+        assert_eq!(updates.len(), 2);
+        for (id, frame) in updates {
+            assert!(id == first || id == second);
+            assert_eq!(frame["message"]["type"], EVENT_KIND);
+            let payload = &frame["message"]["payload"];
+            assert_eq!(payload["workspaceId"], "one");
+            assert_eq!(payload["status"], "running");
+            assert!(payload.get("unused").is_none());
+        }
+        owner.release(&first);
+        let updates = owner.setup_updates("one", &snapshot("completed"), |_| true);
+        assert_eq!(updates.len(), 1);
+        assert_eq!(updates[0].0, second);
+        assert!(
+            owner
+                .setup_updates("one", &snapshot("running"), |_| true)
+                .is_empty()
+        );
+        assert!(
+            owner
+                .setup_updates("one", &snapshot("failed"), |_| true)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn counts_workspace_owners_towards_the_socket_limit_and_seeds_the_reply_state() {
+        let mut subs = modern();
+        let first = subscribe(&mut subs, "one", Some("completed"));
+        assert!(
+            subs.setup_updates("one", &snapshot("running"), |_| true)
+                .is_empty()
+        );
+        for _ in 1..63 {
+            subscribe(&mut subs, "one", None);
+        }
+        assert!(!subs.full());
+        observe_events(&mut subs);
+        assert!(subs.full());
+        let mut response = session_frame(
+            "workspace.setup.subscribe.response",
+            json!({"workspaceId":"one","snapshot":null}),
+        );
+        assert!(
+            subs.register(
+                &json!({"type":"workspace.setup.subscribe.request","workspaceId":"one"}),
+                &mut response
+            )
+            .is_err()
+        );
+        subs.release(&first);
+        assert!(!subs.full());
+    }
+
+    #[test]
+    fn legacy_sockets_receive_only_explicit_events_with_compatible_status() {
+        let mut legacy = Subscriptions::default();
+        let mut response = session_frame(
+            "workspace.setup.subscribe.response",
+            json!({"workspaceId":"one","snapshot":null}),
+        );
+        assert!(
+            legacy
+                .register(
+                    &json!({"type":"workspace.setup.subscribe.request"}),
+                    &mut response
+                )
+                .is_err()
+        );
+        assert!(
+            legacy
+                .setup_updates("one", &snapshot("running"), |_| true)
+                .is_empty()
+        );
+        observe_events(&mut legacy);
+        let mut blocked = snapshot("blocked");
+        blocked["blockedSource"] = json!({"kind":"change_request","forge":"fixture","number":2,"headRepository":"fixture/fork"});
+        let events = legacy.setup_updates("one", &blocked, |_| true);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].0, "event-sub");
+        assert_eq!(events[0].1["message"]["payload"]["status"], "failed");
+        assert!(
+            events[0].1["message"]["payload"]
+                .get("blockedSource")
+                .is_none()
+        );
+        legacy.release("event-sub");
+        assert!(
+            legacy
+                .setup_updates("one", &snapshot("running"), |_| true)
+                .is_empty()
+        );
+    }
 }

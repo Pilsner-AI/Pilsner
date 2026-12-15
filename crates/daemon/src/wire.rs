@@ -226,6 +226,7 @@ async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<(Value, Origin,
         "agentHistorySearch",
         "rewind",
         "ownedSubscriptions",
+        "workspaceSetupObservation",
         "explicitEventSubscriptions",
         "agentMessageQueue",
         "nonAgentMessageQueue",
@@ -801,6 +802,8 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
         owned: capabilities["owned_subscriptions"] == true,
         rewind: capabilities["timeline_rewind_operations"] == true,
         provider_switches: capabilities["timeline_provider_switches"] == true,
+        setup_observation: capabilities["workspace_setup_observation"] == true,
+        setup_blocked: capabilities["workspace_setup_blocked"] == true,
         ..Default::default()
     };
     loop {
@@ -904,6 +907,15 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                     if ev["archiveChanged"]=="workspaces" && subs.directories.workspace_members(&h,&principal,&mut ws,id,subs.owned).await.is_err(){break;}
                     if let Some(scope)=ev["archiveChanged"].as_str()
                         && archives.update(&h,&principal,&mut ws,(scope=="agents").then_some(id)).await.is_err(){break;}
+                    continue;
+                }
+                if let Some(id)=ev["setupChanged"].as_str(){
+                    let updates = subs.setup_updates(id,&ev["snapshot"],|input| {
+                        authorized("workspace.setup.subscribe.request",input).is_ok()
+                    });
+                    for (sub,frame) in updates {
+                        if subscriptions::deliver(&mut ws,frame,&sub).await.is_err(){return;}
+                    }
                     continue;
                 }
                 if let Some(id)=ev["scriptChanged"].as_str(){
@@ -1199,7 +1211,11 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                             for frame in frames{if output(&mut ws,frame).await.is_err(){return;}}
                             continue;
                         }
-                        if subs.full() && (matches!(kind,"agent.timeline.set_subscription.request"|"session.events.set_subscription.request"|"provider.installation.update.subscribe.request") || m["subscribe"].is_object()){
+                        if kind=="workspace.setup.subscribe.request" && !(subs.owned && subs.setup_observation) {
+                            if send(&mut ws,protocol_error(&m["requestId"],"workspace setup observation requires owned subscriptions")).await.is_err(){break;}
+                            continue;
+                        }
+                        if subs.full() && (matches!(kind,"agent.timeline.set_subscription.request"|"session.events.set_subscription.request"|"provider.installation.update.subscribe.request"|"workspace.setup.subscribe.request") || m["subscribe"].is_object()){
                             if send(&mut ws,protocol_error(&m["requestId"],"subscription limit reached")).await.is_err(){break;}
                             continue;
                         }
@@ -1227,6 +1243,10 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                             Ok(v)=>v,
                             Err(e)=>protocol_error(&m["requestId"],&e.to_string())
                         };
+                        if kind=="workspace.setup.subscribe.request" && let Err(e)=authorized(kind,m) {
+                            if send(&mut ws,protocol_error(&m["requestId"],&e.to_string())).await.is_err(){break;}
+                            continue;
+                        }
                         if !subs.rewind && kind=="fetch_agent_timeline_request" && let Some(payload)=reply["message"]["payload"].as_object_mut(){payload.remove("retirements");}
                         if !matches!(reply["message"]["type"].as_str(),Some("error"|"rpc_error"))
                             && subs.register(m,&mut reply).is_err(){break;}
