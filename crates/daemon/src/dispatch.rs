@@ -156,6 +156,9 @@ impl Host {
         if super::index::handles_rpc(action) {
             return self.index_rpc(action, &args).await;
         }
+        if mcp_create::handles(action) {
+            return self.mcp_create(principal, args, key).await;
+        }
         if terminals::handles(action) {
             return self.terminal_tool(principal, action, args).await;
         }

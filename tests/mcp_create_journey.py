@@ -1,0 +1,302 @@
+#!/usr/bin/env python3
+"""Check create_agent through real local MCP stdio and a synthetic Codex peer."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+
+
+PEER = r"""
+import json
+import os
+from pathlib import Path
+import sys
+
+def emit(**frame):
+    print(json.dumps({"jsonrpc": "2.0", **frame}), flush=True)
+
+thread = "synthetic-" + str(os.getpid())
+for line in sys.stdin:
+    request = json.loads(line)
+    method = request["method"]
+    if method == "initialized":
+        continue
+    params = request.get("params", {})
+    if method == "initialize":
+        result = {"userAgent": "codex/0.159.0"}
+    elif method == "model/list":
+        result = {"data": [{"id": "vendor/main", "displayName": "Synthetic model",
+                             "isDefault": True,
+                             "supportedReasoningEfforts": [{"reasoningEffort": "high"}],
+                             "serviceTiers": [{"id": "fast", "name": "Fast",
+                                               "description": "Synthetic speed"}]}]}
+    elif method == "collaborationMode/list":
+        result = {"data": [{"mode": "default"}, {"mode": "plan"}]}
+    elif method == "thread/start":
+        result = {"thread": {"id": thread}}
+        model = params["model"]
+        cwd = params["cwd"]
+    elif method == "turn/start":
+        assert params["threadId"] == thread
+        with Path(os.environ["FIXTURE_JOURNAL"]).open("a") as journal:
+            print(json.dumps({
+                "agent": os.environ["PILSNER_AGENT_ID"],
+                "workspace": os.environ["PILSNER_WORKSPACE_ID"],
+                "home": os.environ["PILSNER_HOME"],
+                "server": os.environ["PILSNER_AGENT_SERVER_ID"],
+                "cwd": cwd, "model": model, "input": params["input"],
+                "options": params.get("collaborationMode", {}),
+                "tier": params.get("serviceTier"),
+                "args": sys.argv[1:],
+            }), file=journal)
+        emit(id=request["id"], result={"turn": {"id": "synthetic-turn"}})
+        emit(method="item/agentMessage/delta", params={
+            "threadId": thread, "turnId": "synthetic-turn", "delta": "Fixture completed",
+        })
+        emit(method="turn/completed", params={
+            "threadId": thread, "turn": {"id": "synthetic-turn", "status": "completed"},
+        })
+        continue
+    else:
+        raise AssertionError(method)
+    emit(id=request["id"], result=result)
+"""
+
+
+def exercise(binary: Path, root: Path) -> None:
+    mcp = binary.with_name("pilsner-mcp")
+    home, cwd, new_cwd = (root / name for name in ("home", "workspace", "new workspace"))
+    for path in (home, cwd, new_cwd):
+        path.mkdir(mode=0o700)
+    fixture, journal = root / "peer.py", root / "turns.jsonl"
+    fixture.write_text(PEER)
+    profile = {
+        "adapter": "codex", "command": sys.executable, "args": ["-B", str(fixture)],
+        "probe": True,
+        "env": {"FIXTURE_JOURNAL": str(journal)},
+        "models": [{"id": "vendor/main", "label": "Synthetic model", "aliases": ["alias"]}],
+        "modes": [
+            {"id": "review", "label": "Review", "args": ["synthetic-review"]},
+            {"id": "write", "label": "Write", "args": ["synthetic-write"]},
+        ],
+    }
+    (home / "config.json").write_text(json.dumps({
+        "listen": "127.0.0.1:0",
+        "providers": {
+            **{name: {"disabled": True}
+               for name in ("codex", "claude", "copilot", "opencode", "pi", "omp")},
+            "fixture": profile,
+            "disabled-fixture": {**profile, "disabled": True},
+            "absent-fixture": {**profile, "command": str(root / "missing-provider")},
+        },
+    }))
+    env = {"HOME": str(root), "PATH": os.defpath, "LANG": "C.UTF-8",
+           "TMPDIR": tempfile.gettempdir(), "GIT_CONFIG_NOSYSTEM": "1",
+           "GIT_CONFIG_GLOBAL": os.devnull, "TOKIO_WORKER_THREADS": "2"}
+
+    def cli(*args, denied=False):
+        reply = subprocess.run([binary, "--home", home, "--json", *args], env=env,
+                               capture_output=True, text=True, timeout=20)
+        if denied:
+            assert reply.returncode != 0, (args, reply.stdout)
+            return reply.stderr
+        assert reply.returncode == 0, (args, reply.stderr)
+        return json.loads(reply.stdout)
+
+    def mcp_requests(calls, *, workspace=None, caller=None, protocol="2025-06-18"):
+        requests = [("initialize", {
+            "protocolVersion": protocol, "capabilities": {},
+            "clientInfo": {"name": "create-fixture", "version": "1"},
+        }), *calls]
+        data = "".join(json.dumps({
+            "jsonrpc": "2.0", "id": i, "method": method, "params": params,
+        }) + "\n" for i, (method, params) in enumerate(requests, start=1))
+        launch = [mcp, "--home", home, "--cli", binary]
+        scoped = env.copy()
+        if workspace:
+            scoped["PILSNER_WORKSPACE_ID"] = workspace
+        if caller:
+            scoped["PILSNER_AGENT_ID"] = caller
+        process = subprocess.run(launch, input=data, text=True, capture_output=True,
+                                 env=scoped, cwd=new_cwd, timeout=30)
+        assert process.returncode == 0, process.stderr
+        replies = [json.loads(line) for line in process.stdout.splitlines()]
+        assert [reply["id"] for reply in replies] == list(range(1, len(requests) + 1)), replies
+        assert replies[0]["result"]["protocolVersion"] == protocol
+        return replies[1:]
+
+    def tool_request(name, arguments):
+        return ("tools/call", {"name": name, "arguments": arguments})
+
+    def tool(name, arguments, *, denied=False, **context):
+        (reply,) = mcp_requests([tool_request(name, arguments)], **context)
+        if denied:
+            assert "error" in reply or reply.get("result", {}).get("isError"), (arguments, reply)
+            return
+        output = reply["result"]
+        assert not output["isError"], (name, arguments, reply)
+        result = json.loads(output["content"][0]["text"])
+        if context.get("protocol") == "2024-11-05":
+            assert "structuredContent" not in output
+        else:
+            assert result == output["structuredContent"]
+        return result
+
+    def turns():
+        return [json.loads(line) for line in journal.read_text().splitlines()] if journal.exists() else []
+
+    def finished(agent):
+        result = cli("wait", agent, "--timeout", "8s")
+        assert result["status"] == "idle" and result["lastMessage"] == "Fixture completed", result
+
+    daemon = None
+    endpoint = home / "runtime/endpoint.json"
+    daemon_log = root / "daemon.log"
+
+    def start():
+        nonlocal daemon
+        with daemon_log.open("ab") as log:
+            daemon = subprocess.Popen([binary, "--home", home, "daemon", "run"],
+                                      env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+        deadline = time.monotonic() + 120
+        while True:
+            assert daemon.poll() is None, daemon_log.read_text()
+            try:
+                if json.loads(endpoint.read_text())["pid"] == daemon.pid:
+                    break
+            except (FileNotFoundError, json.JSONDecodeError):
+                pass
+            assert time.monotonic() < deadline, (
+                "Fixture daemon did not publish its endpoint", daemon_log.read_text(),
+                sorted(path.name for path in home.iterdir()),
+            )
+            time.sleep(0.03)
+        assert cli("daemon", "status")["pid"] == daemon.pid
+
+    def stop():
+        nonlocal daemon
+        if daemon is None:
+            return
+        try:
+            if daemon.poll() is None and endpoint.exists():
+                cli("daemon", "stop")
+                assert daemon.wait(timeout=15) == 0
+        finally:
+            if daemon.poll() is None:
+                daemon.terminate()
+                daemon.wait(timeout=15)
+            daemon = None
+
+    try:
+        start()
+        first = cli("workspace", "create", cwd)["id"]
+        second = cli("workspace", "create", cwd)["id"]
+        archived = cli("workspace", "create", cwd)["id"]
+        cli("workspace", "archive", archived)
+        (listing,) = mcp_requests([("tools/list", {})])
+        tools = {tool["name"]: tool for tool in listing["result"]["tools"]}
+        assert "start_agent" in tools
+        create = tools["create_agent"]
+        assert set(create["inputSchema"]["required"]) == {"title", "provider", "initialPrompt"}
+        assert not create["annotations"]["readOnlyHint"]
+        assert set(create["outputSchema"]["required"]) == {
+            "agentId", "type", "status", "cwd", "currentModeId", "availableModes",
+        }
+
+        values = {"title": "  Fixture parent  ", "provider": "fixture/alias",
+                  "initialPrompt": "  First synthetic turn\n", "labels": {"topic": "creation"},
+                  "background": True, "settings": {
+                      "modeId": "review", "thinkingOptionId": "high",
+                      "features": {"plan_mode": True, "service_tier": "fast"},
+                  }}
+        for bad in (
+            {"provider": "fixture"}, {"provider": "fixture/"}, {"provider": "unknown/model"},
+            {"provider": "disabled-fixture/model"}, {"provider": "absent-fixture/model"},
+            {"title": " "}, {"initialPrompt": "\n "}, {"workspaceId": archived},
+            {"workspaceId": second}, {"worktreeName": "unsafe"},
+            {"parentId": "forged"}, {"labels": {"paseo.parent-agent-id": "forged"}},
+            {"labels": {"paseo.parent-server-id": "forged"}},
+            {"settings": {"systemPrompt": "ignored?"}}, {"settings": {"modeId": "missing"}},
+            {"settings": {"thinkingOptionId": "unknown"}},
+            {"settings": {"features": {"fake": True}}}, {"notifyOnFinish": True},
+        ):
+            tool("create_agent", {**values, **bad}, workspace=first, denied=True)
+        assert cli("agent", "list") == [] and not turns()
+        assert len(cli("workspace", "list")) == 2
+
+        parent = tool("create_agent", values, workspace=first)
+        assert parent["type"] == "fixture" and parent["workspaceId"] == first
+        assert parent["cwd"] == str(cwd) and parent["currentModeId"] == "review"
+        assert {mode["id"] for mode in parent["availableModes"]} == {"review", "write"}
+        assert "get_agent_status" in parent["guidance"]
+        parent_id = parent["agentId"]
+        finished(parent_id)
+        saved = cli("agent", "inspect", parent_id)
+        assert saved["title"] == "Fixture parent" and saved["labels"] == {"topic": "creation"}
+        assert saved["background"] and saved["parentId"] is None
+        (turn,) = turns()
+        assert turn["input"][0]["text"] == "First synthetic turn"
+        assert turn["agent"] == parent_id and turn["workspace"] == first and turn["home"] == str(home)
+        assert turn["server"] and turn["model"] == "vendor/main" and turn["cwd"] == str(cwd)
+        assert turn["args"] == ["synthetic-review", "app-server"]
+        assert turn["options"]["mode"] == "plan"
+        assert turn["options"]["settings"]["reasoning_effort"] == "high" and turn["tier"] == "fast"
+
+        child = {"title": "Fixture child", "provider": "fixture/vendor/main",
+                 "initialPrompt": "Second synthetic turn", "notifyOnFinish": False}
+        tool("create_agent", child, workspace=second, caller=parent_id, denied=True)
+        tool("create_agent", {**child, "workspaceId": second}, caller=parent_id, denied=True)
+        tool("create_agent", {**child, "settings": {"modeId": "write"}}, caller=parent_id, denied=True)
+        tool("create_agent", {**child, "settings": {"features": {"plan_mode": False}}},
+             caller=parent_id, denied=True)
+        assert len(turns()) == 1
+        result = tool("create_agent", child, caller=parent_id)
+        assert result["workspaceId"] == first and result["currentModeId"] == "review"
+        child_id = result["agentId"]
+        finished(child_id)
+        saved = cli("agent", "inspect", child_id)
+        assert saved["parentId"] == parent_id and saved["background"] is True
+        assert turns()[1]["options"]["mode"] == "plan"
+
+        adopted = tool("create_agent", {**child, "workspaceId": second, "background": False},
+                       protocol="2024-11-05")
+        assert adopted["workspaceId"] == second
+        finished(adopted["agentId"])
+        detached = tool("create_agent", child)
+        assert detached["workspaceId"] not in (first, second) and detached["cwd"] == str(new_cwd)
+        finished(detached["agentId"])
+        assert not cli("agent", "inspect", detached["agentId"])["background"]
+
+        legacy = tool("start_agent", {"workspaceId": second, "provider": "fixture",
+                                      "model": "vendor/main", "prompt": "Legacy fixture"})["result"]
+        finished(legacy["id"])
+
+        receipt = {"workspace": first, "args": {**child, "initialPrompt": "Keyed fixture"}}
+        def keyed(request, denied=False):
+            return cli("--key", "create-fixture-replay", "rpc", "mcp.agent.create",
+                       json.dumps(request), denied=denied)
+
+        keyed_agent = keyed(receipt)["agentId"]
+        finished(keyed_agent)
+        seen = turns()
+        assert len(seen) == 6
+        stop()
+        start()
+        assert keyed(receipt)["agentId"] == keyed_agent
+        keyed({**receipt, "args": {**child, "initialPrompt": "Conflicting replay"}}, denied=True)
+        assert turns() == seen
+        print("PASS: create_agent stdio, provider settings, scoped parentage and denials, legacy and restart receipts")
+    finally:
+        stop()
+
+
+if __name__ == "__main__":
+    if not __debug__ or len(sys.argv) != 2 or not Path(sys.argv[1]).is_absolute():
+        raise SystemExit("usage: python3 -B tests/mcp_create_journey.py /absolute/path/to/pilsner")
+    os.umask(0o077)
+    with tempfile.TemporaryDirectory(prefix="pilsner-mcp-create-") as directory:
+        exercise(Path(sys.argv[1]).resolve(strict=True), Path(directory).resolve())

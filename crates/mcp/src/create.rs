@@ -1,0 +1,138 @@
+use serde_json::{Value, json};
+
+const RPC: &str = "mcp.agent.create";
+const ID_LIMIT: usize = 256;
+const CHOICE_LIMIT: usize = 512;
+const PROMPT_LIMIT: usize = 32 * 1024;
+
+pub(super) fn handles(name: &str) -> bool {
+    name == "create_agent"
+}
+
+fn object(properties: Value, required: &[&str]) -> Value {
+    json!({"type":"object","properties":properties,"required":required,"additionalProperties":false})
+}
+
+pub(super) fn definitions() -> Vec<Value> {
+    let choice = json!({"type":"string","minLength":1,"maxLength":CHOICE_LIMIT});
+    let text = json!({"type":"string"});
+    let modes = object(
+        json!({"id":text,"label":text,"description":text}),
+        &["id", "label"],
+    );
+    let settings = object(
+        json!({
+            "modeId":choice,
+            "thinkingOptionId":choice,
+            "features":{"type":"object","description":"Native feature values advertised by inspect_provider."}
+        }),
+        &[],
+    );
+    vec![json!({
+        "name":"create_agent","title":"Create agent",
+        "description":"Create a local agent and start its first prompt. Agent sessions create a child in their launch workspace. Without a launch workspace, omit workspaceId to create a workspace at the current directory. Use list_models and inspect_provider for supported provider/model pairs and settings. Use get_agent_status or get_agent_activity to observe completion.",
+        "inputSchema":object(json!({
+            "workspaceId":{"type":"string","minLength":1,"maxLength":ID_LIMIT},
+            "title":{"type":"string","minLength":1,"maxLength":60},
+            "provider":{"type":"string","minLength":3,"maxLength":CHOICE_LIMIT * 2 + 1,
+                "description":"Provider/model pair, for example codex/gpt-5.4."},
+            "initialPrompt":{"type":"string","minLength":1,"maxLength":PROMPT_LIMIT},
+            "labels":{"type":"object","additionalProperties":{"type":"string"}},
+            "settings":settings,
+            "background":{"type":"boolean","description":"Defaults to the caller agent's visibility."},
+            "notifyOnFinish":{"type":"boolean","const":false,"default":false,
+                "description":"Completion callbacks are unavailable on this local host."}
+        }), &["title","provider","initialPrompt"]),
+        "outputSchema":object(json!({
+            "agentId":text,"type":text,
+            "status":{"enum":["initializing","idle","running","error","closed"]},
+            "cwd":text,"workspaceId":text,"currentModeId":{"type":["string","null"]},
+            "availableModes":{"type":"array","items":modes},"guidance":text
+        }), &["agentId","type","status","cwd","currentModeId","availableModes"]),
+        "annotations":{"readOnlyHint":false,"destructiveHint":false,
+            "idempotentHint":false,"openWorldHint":true}
+    })]
+}
+
+pub(super) fn prepare(
+    args: Value,
+    workspace: Option<&str>,
+    agent: Option<&str>,
+) -> Result<(&'static str, Value), &'static str> {
+    let fields = args.as_object().ok_or("arguments must be an object")?;
+    for (field, value) in fields {
+        let valid = match field.as_str() {
+            "title" => value.as_str().is_some_and(|v| {
+                !v.trim().is_empty() && v.trim().encode_utf16().count() <= 60 && !v.contains('\0')
+            }),
+            "provider" => value
+                .as_str()
+                .and_then(|v| v.trim().split_once('/'))
+                .is_some_and(|(id, model)| {
+                    bounded(id.trim(), CHOICE_LIMIT) && bounded(model.trim(), CHOICE_LIMIT)
+                }),
+            "initialPrompt" => value.as_str().is_some_and(|v| {
+                !v.trim().is_empty() && v.len() <= PROMPT_LIMIT && !v.contains('\0')
+            }),
+            "workspaceId" => value.as_str().is_some_and(|v| bounded(v, ID_LIMIT)),
+            "settings" => value.as_object().is_some_and(|settings| {
+                settings.iter().all(|(field, value)| match field.as_str() {
+                    "modeId" | "thinkingOptionId" => {
+                        value.as_str().is_some_and(|v| bounded(v, CHOICE_LIMIT))
+                    }
+                    "features" => value.is_object(),
+                    _ => false,
+                })
+            }),
+            "labels" => value
+                .as_object()
+                .is_some_and(|labels| labels.values().all(Value::is_string)),
+            "background" => value.is_boolean(),
+            "notifyOnFinish" => *value == false,
+            "worktreeName" | "branchName" | "baseBranch" | "refName" | "githubPrNumber" => {
+                return Err("create_agent worktree placement is unsupported; use workspaceId");
+            }
+            _ => return Err("unknown create_agent argument"),
+        };
+        if !valid {
+            return Err(match field.as_str() {
+                "notifyOnFinish" => "create_agent completion callbacks are unavailable",
+                "settings" if value.get("systemPrompt").is_some() => {
+                    "create_agent system prompts are unavailable"
+                }
+                _ => "invalid create_agent argument",
+            });
+        }
+    }
+    if !["title", "provider", "initialPrompt"]
+        .iter()
+        .all(|field| fields.contains_key(*field))
+    {
+        return Err("title, provider/model, and initialPrompt are required");
+    }
+    let mut request = json!({"args":args});
+    for (field, id) in [("workspace", workspace), ("agent", agent)] {
+        if let Some(id) = id {
+            if !bounded(id, ID_LIMIT) {
+                return Err("invalid create_agent launch context");
+            }
+            request[field] = json!(id);
+        }
+    }
+    if workspace.is_none() && agent.is_none() && !request["args"]["workspaceId"].is_string() {
+        let cwd = std::env::current_dir().map_err(|_| "could not resolve MCP working directory")?;
+        let cwd = cwd.to_str().ok_or("invalid MCP working directory")?;
+        if cwd.len() > 4096 {
+            return Err("invalid MCP working directory");
+        }
+        request["cwd"] = json!(cwd);
+    }
+    Ok((RPC, request))
+}
+
+fn bounded(value: &str, limit: usize) -> bool {
+    !value.is_empty()
+        && value.trim() == value
+        && value.len() <= limit
+        && !value.chars().any(char::is_control)
+}

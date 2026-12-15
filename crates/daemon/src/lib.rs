@@ -12,6 +12,7 @@ mod execution;
 mod health;
 mod index;
 mod inline_images;
+mod mcp_create;
 mod permissions;
 mod prompts;
 mod provider_options;

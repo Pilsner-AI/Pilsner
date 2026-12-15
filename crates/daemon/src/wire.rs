@@ -788,7 +788,7 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                         // These RPCs authorize the resolved resource in dispatch.
                         let rpc = m["type"] == "pilsner.request";
                         let resolves_resource = rpc && (matches!(method, "agent.status" | "agent.update" | "agent.activity")
-                            || terminals::handles(method));
+                            || terminals::handles(method) || mcp_create::handles(method));
                         // MCP schedule aliases use the same checks as graphical requests.
                         let policy_method = if rpc { schedules::mcp_kind(method).unwrap_or(method) } else { method };
                         if !resolves_resource && let Err(e)=authorized(policy_method,input){
