@@ -1,5 +1,6 @@
 use crate::{
-    CreateTerminal, TerminalError, TerminalInfo, TerminalManager, TerminalOutput, TerminalReplay,
+    CreateTerminal, ScriptInfo, TerminalError, TerminalInfo, TerminalManager, TerminalOutput,
+    TerminalReplay,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -87,6 +88,12 @@ impl std::fmt::Debug for WorkerDescriptor {
 struct Hello {
     version: u32,
     token: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    script_capability: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
 }
 
 #[derive(Serialize, Deserialize)]
@@ -115,17 +122,56 @@ enum Request {
     Close {
         id: String,
     },
+    StartScript {
+        workspace: String,
+        name: String,
+        port: Option<u16>,
+        options: CreateTerminal,
+    },
+    ListScripts {
+        workspace: String,
+    },
+    StopScript {
+        workspace: String,
+        name: String,
+    },
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Response {
-    Authenticated,
-    Error { message: String },
-    Created { terminal: TerminalInfo },
-    Listed { terminals: Vec<TerminalInfo> },
-    Replay { replay: TerminalReplay },
-    Output { output: TerminalOutput },
+    Authenticated {
+        #[serde(default, skip_serializing_if = "is_false")]
+        scripts: bool,
+    },
+    Error {
+        message: String,
+    },
+    Created {
+        terminal: TerminalInfo,
+    },
+    Listed {
+        terminals: Vec<TerminalInfo>,
+    },
+    Replay {
+        replay: TerminalReplay,
+    },
+    Output {
+        output: TerminalOutput,
+    },
+    ScriptStarted {
+        script: ScriptInfo,
+    },
+    ScriptsListed {
+        scripts: Vec<ScriptInfo>,
+    },
+    ScriptAlreadyRunning {
+        name: String,
+    },
+    ScriptNotFound {
+        name: String,
+    },
+    InvalidScriptRegistration,
     Ok,
 }
 
@@ -166,6 +212,7 @@ async fn read_frame<T: DeserializeOwned>(
 #[derive(Clone, Debug)]
 pub struct TerminalClient {
     descriptor: WorkerDescriptor,
+    scripts: bool,
 }
 
 impl TerminalClient {
@@ -225,12 +272,20 @@ impl TerminalClient {
     /// Verify the local worker immediately. Subsequent requests establish
     /// independent authenticated connections so observation cannot starve input.
     pub async fn connect(descriptor: WorkerDescriptor) -> Result<Self, TerminalError> {
-        let client = Self { descriptor };
-        client.open().await?;
+        let mut client = Self {
+            descriptor,
+            scripts: false,
+        };
+        let (_, scripts) = client.authenticate(true).await?;
+        client.scripts = scripts;
         Ok(client)
     }
 
     async fn open(&self) -> Result<Stream, TerminalError> {
+        Ok(self.authenticate(false).await?.0)
+    }
+
+    async fn authenticate(&self, script_capability: bool) -> Result<(Stream, bool), TerminalError> {
         #[cfg(unix)]
         let connection = Stream::connect(&self.descriptor.endpoint);
         #[cfg(windows)]
@@ -250,6 +305,7 @@ impl TerminalClient {
             &Hello {
                 version: self.descriptor.version,
                 token: self.descriptor.token.clone(),
+                script_capability,
             },
         )
         .await?;
@@ -257,7 +313,7 @@ impl TerminalClient {
             .await
             .map_err(protocol)?
         {
-            Ok(Response::Authenticated) => Ok(stream),
+            Ok(Response::Authenticated { scripts }) => Ok((stream, scripts)),
             _ => Err(TerminalError::Authentication),
         }
     }
@@ -270,6 +326,11 @@ impl TerminalClient {
             .map_err(protocol)??
         {
             Response::Error { message } => Err(protocol(message)),
+            Response::ScriptAlreadyRunning { name } => {
+                Err(TerminalError::ScriptAlreadyRunning(name))
+            }
+            Response::ScriptNotFound { name } => Err(TerminalError::ScriptNotFound(name)),
+            Response::InvalidScriptRegistration => Err(TerminalError::ScriptRegistration),
             response => Ok(response),
         }
     }
@@ -285,6 +346,61 @@ impl TerminalClient {
         match self.request(Request::List).await? {
             Response::Listed { terminals } => Ok(terminals),
             _ => Err(protocol("invalid list reply")),
+        }
+    }
+
+    /// Start one named script inside an existing, authorized workspace.
+    pub async fn start_script(
+        &self,
+        workspace: &str,
+        name: &str,
+        port: Option<u16>,
+        options: CreateTerminal,
+    ) -> Result<ScriptInfo, TerminalError> {
+        self.script_capability()?;
+        match self
+            .request(Request::StartScript {
+                workspace: workspace.into(),
+                name: name.into(),
+                port,
+                options,
+            })
+            .await?
+        {
+            Response::ScriptStarted { script } => Ok(script),
+            _ => Err(protocol("invalid script start reply")),
+        }
+    }
+
+    /// List the latest run for each name, including exits, from the surviving worker.
+    pub async fn list_scripts(&self, workspace: &str) -> Result<Vec<ScriptInfo>, TerminalError> {
+        self.script_capability()?;
+        match self
+            .request(Request::ListScripts {
+                workspace: workspace.into(),
+            })
+            .await?
+        {
+            Response::ScriptsListed { scripts } => Ok(scripts),
+            _ => Err(protocol("invalid script list reply")),
+        }
+    }
+
+    /// Stop the identified run, retaining its terminal output and exit status.
+    pub async fn stop_script(&self, workspace: &str, name: &str) -> Result<(), TerminalError> {
+        self.script_capability()?;
+        self.mutation(Request::StopScript {
+            workspace: workspace.into(),
+            name: name.into(),
+        })
+        .await
+    }
+
+    fn script_capability(&self) -> Result<(), TerminalError> {
+        if self.scripts {
+            Ok(())
+        } else {
+            Err(TerminalError::ScriptUnavailable)
         }
     }
 
@@ -381,7 +497,13 @@ async fn handle(
     if hello.version != VERSION || !token_matches(token, &hello.token) {
         return Err(TerminalError::Authentication);
     }
-    send_frame(&mut stream, &Response::Authenticated).await?;
+    send_frame(
+        &mut stream,
+        &Response::Authenticated {
+            scripts: hello.script_capability,
+        },
+    )
+    .await?;
     let request: Request = timeout(NETWORK_DEADLINE, read_frame(&mut stream))
         .await
         .map_err(protocol)??;
@@ -420,11 +542,32 @@ async fn handle(
             .await
             .map(|replay| Response::Replay { replay }),
         Request::Close { id } => terminals.close(&id).await.map(|()| Response::Ok),
+        Request::StartScript {
+            workspace,
+            name,
+            port,
+            options,
+        } => terminals
+            .start_script(workspace, name, port, options)
+            .await
+            .map(|script| Response::ScriptStarted { script }),
+        Request::ListScripts { workspace } => terminals
+            .list_scripts(&workspace)
+            .map(|scripts| Response::ScriptsListed { scripts }),
+        Request::StopScript { workspace, name } => terminals
+            .stop_script(workspace, name)
+            .await
+            .map(|()| Response::Ok),
     };
     send_frame(
         &mut stream,
-        &result.unwrap_or_else(|error| Response::Error {
-            message: error.to_string(),
+        &result.unwrap_or_else(|error| match error {
+            TerminalError::ScriptAlreadyRunning(name) => Response::ScriptAlreadyRunning { name },
+            TerminalError::ScriptNotFound(name) => Response::ScriptNotFound { name },
+            TerminalError::ScriptRegistration => Response::InvalidScriptRegistration,
+            _ => Response::Error {
+                message: error.to_string(),
+            },
         }),
     )
     .await
@@ -569,4 +712,60 @@ pub async fn serve_worker(
         let _ = manager.close(&session.id).await;
     }
     Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    #[tokio::test]
+    async fn new_client_preserves_legacy_terminal_access_without_sending_script_commands() {
+        #[derive(Deserialize)]
+        struct LegacyHello {
+            version: u32,
+            token: String,
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let endpoint = dir.path().join("old-worker.sock");
+        let listener = Listener::bind(&endpoint).unwrap();
+        let worker = tokio::spawn(async move {
+            for i in 0..2 {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let greeting: LegacyHello = read_frame(&mut stream).await.unwrap();
+                assert_eq!(greeting.version, 1);
+                assert_eq!(greeting.token, "fixture");
+                send_frame(&mut stream, &json!({"type":"authenticated"}))
+                    .await
+                    .unwrap();
+                if i == 0 {
+                    assert_eq!(stream.read(&mut [0]).await.unwrap(), 0);
+                } else {
+                    let request: Value = read_frame(&mut stream).await.unwrap();
+                    assert_eq!(request, json!({"type":"list"}));
+                    send_frame(&mut stream, &json!({"type":"listed","terminals":[]}))
+                        .await
+                        .unwrap();
+                }
+            }
+        });
+        let client = TerminalClient::connect(WorkerDescriptor {
+            version: VERSION,
+            endpoint: endpoint.to_str().unwrap().to_owned(),
+            pid: 0,
+            token: "fixture".into(),
+        })
+        .await
+        .unwrap();
+        assert!(matches!(
+            client.list_scripts("workspace").await,
+            Err(TerminalError::ScriptUnavailable)
+        ));
+        assert!(matches!(
+            client.stop_script("workspace", "script").await,
+            Err(TerminalError::ScriptUnavailable)
+        ));
+        assert!(client.list().await.unwrap().is_empty());
+        worker.await.unwrap();
+    }
 }

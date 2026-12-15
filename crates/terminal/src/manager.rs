@@ -1,12 +1,13 @@
-use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
+use portable_pty::{Child, ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap},
     io::{Read, Write},
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, Weak, mpsc},
+    time::Duration,
 };
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, oneshot};
 
 const HISTORY_ROWS: usize = 10_000;
 const MAX_REPLAY_BYTES: usize = 4 * 1024 * 1024;
@@ -31,6 +32,14 @@ pub enum TerminalError {
     Protocol(String),
     #[error("terminal worker authentication failed")]
     Authentication,
+    #[error("the running terminal worker does not support workspace scripts")]
+    ScriptUnavailable,
+    #[error("workspace script is already running: {0}")]
+    ScriptAlreadyRunning(String),
+    #[error("workspace script was not found: {0}")]
+    ScriptNotFound(String),
+    #[error("invalid workspace script registration")]
+    ScriptRegistration,
     #[error("terminal worker I/O: {0}")]
     Io(#[from] std::io::Error),
 }
@@ -54,6 +63,15 @@ pub struct TerminalInfo {
     pub cols: u16,
     pub pid: Option<u32>,
     pub exit_code: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScriptInfo {
+    pub name: String,
+    pub terminal_id: String,
+    pub port: Option<u16>,
+    pub running: bool,
+    pub exit_code: Option<i32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -126,12 +144,30 @@ struct Terminal {
     state: Mutex<Screen>,
     master: Mutex<Box<dyn MasterPty + Send>>,
     writer: Mutex<Box<dyn Write + Send>>,
-    killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
+    control: Control,
     output: broadcast::Sender<TerminalOutput>,
 }
 
+type StopReply = oneshot::Sender<std::io::Result<()>>;
+
+enum Control {
+    Interactive(Mutex<Box<dyn ChildKiller + Send + Sync>>),
+    Script(mpsc::SyncSender<StopReply>),
+}
+
+struct Script {
+    terminal_id: String,
+    port: Option<u16>,
+}
+
+#[derive(Default)]
+struct State {
+    terminals: HashMap<String, Arc<Terminal>>,
+    scripts: HashMap<(String, String), Script>,
+}
+
 #[derive(Clone, Default)]
-pub struct TerminalManager(Arc<Mutex<HashMap<String, Arc<Terminal>>>>);
+pub struct TerminalManager(Arc<Mutex<State>>);
 
 fn pty(err: impl std::fmt::Display) -> TerminalError {
     TerminalError::Pty(err.to_string())
@@ -166,11 +202,20 @@ impl TerminalManager {
     }
 
     fn open(&self, options: CreateTerminal) -> Result<TerminalInfo, TerminalError> {
-        let size = dimensions(options.rows, options.cols)?;
-        let mut terminals = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if terminals.len() >= MAX_ACTIVE {
+        let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if state.terminals.len() >= MAX_ACTIVE {
             return Err(TerminalError::Capacity);
         }
+        let (info, terminal) = Self::open_terminal(options, false)?;
+        state.terminals.insert(info.id.clone(), terminal);
+        Ok(info)
+    }
+
+    fn open_terminal(
+        options: CreateTerminal,
+        script: bool,
+    ) -> Result<(TerminalInfo, Arc<Terminal>), TerminalError> {
+        let size = dimensions(options.rows, options.cols)?;
         let pair = native_pty_system().openpty(size).map_err(pty)?;
         let mut reader = pair.master.try_clone_reader().map_err(pty)?;
         let writer = pair.master.take_writer().map_err(pty)?;
@@ -194,6 +239,12 @@ impl TerminalManager {
             exit_code: None,
         };
         let (output, _) = broadcast::channel(256);
+        let (control, stop) = if script {
+            let (send, recv) = mpsc::sync_channel(1);
+            (Control::Script(send), Some(recv))
+        } else {
+            (Control::Interactive(Mutex::new(child.clone_killer())), None)
+        };
         let terminal = Arc::new(Terminal {
             state: Mutex::new(Screen {
                 info: info.clone(),
@@ -202,10 +253,9 @@ impl TerminalManager {
             }),
             master: Mutex::new(pair.master),
             writer: Mutex::new(writer),
-            killer: Mutex::new(child.clone_killer()),
+            control,
             output,
         });
-        terminals.insert(id, terminal.clone());
         let reader_owner = Arc::downgrade(&terminal);
         std::thread::spawn(move || {
             let mut buffer = [0; 16 * 1024];
@@ -230,27 +280,23 @@ impl TerminalManager {
         });
         let owner = Arc::downgrade(&terminal);
         std::thread::spawn(move || {
-            let code = child
-                .wait()
-                .ok()
-                .map(|status| status.exit_code())
-                .unwrap_or(1);
-            if let Some(terminal) = owner.upgrade() {
-                terminal
-                    .state
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .info
-                    .exit_code = Some(code);
+            if let Some(stop) = stop {
+                wait_script(child, stop, owner);
+            } else {
+                record_exit(
+                    &owner,
+                    child.wait().map(|status| status.exit_code()).unwrap_or(1),
+                );
             }
         });
-        Ok(info)
+        Ok((info, terminal))
     }
 
     fn get(&self, id: &str) -> Result<Arc<Terminal>, TerminalError> {
         self.0
             .lock()
             .unwrap_or_else(|e| e.into_inner())
+            .terminals
             .get(id)
             .cloned()
             .ok_or_else(|| TerminalError::NotFound(id.to_owned()))
@@ -261,6 +307,7 @@ impl TerminalManager {
             .0
             .lock()
             .unwrap_or_else(|e| e.into_inner())
+            .terminals
             .values()
             .cloned()
             .collect();
@@ -350,20 +397,196 @@ impl TerminalManager {
 
     pub async fn close(&self, id: &str) -> Result<(), TerminalError> {
         let terminal = self.get(id)?;
+        stop_terminal(terminal).await?;
+        let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        state.terminals.remove(id);
+        state.scripts.retain(|_, script| script.terminal_id != id);
+        Ok(())
+    }
+
+    pub(crate) async fn start_script(
+        &self,
+        workspace: String,
+        name: String,
+        port: Option<u16>,
+        options: CreateTerminal,
+    ) -> Result<ScriptInfo, TerminalError> {
+        validate_script_key(&workspace, Some(&name))?;
+        if port == Some(0) {
+            return Err(TerminalError::ScriptRegistration);
+        }
+        let state = self.clone();
         tokio::task::spawn_blocking(move || {
-            let state = terminal.state.lock().unwrap_or_else(|e| e.into_inner());
-            if state.info.exit_code.is_none() {
-                terminal
-                    .killer
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .kill()?;
+            let mut state = state.0.lock().unwrap_or_else(|e| e.into_inner());
+            let key = (workspace, name);
+            let previous = state.scripts.get(&key);
+            if let Some(script) = previous
+                && let Some(terminal) = state.terminals.get(&script.terminal_id)
+                && exit_code(terminal).is_none()
+            {
+                return Err(TerminalError::ScriptAlreadyRunning(key.1));
             }
-            Ok::<_, TerminalError>(())
+            if previous.is_none() && state.terminals.len() >= MAX_ACTIVE {
+                return Err(TerminalError::Capacity);
+            }
+            let (info, terminal) = Self::open_terminal(options, true)?;
+            let script = Script {
+                terminal_id: info.id.clone(),
+                port,
+            };
+            let view = script_info(&key.1, &script, &terminal);
+            if let Some(old) = state.scripts.insert(key, script) {
+                state.terminals.remove(&old.terminal_id);
+            }
+            state.terminals.insert(info.id, terminal);
+            Ok(view)
         })
         .await
-        .map_err(blocking_result)??;
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
+        .map_err(blocking_result)?
+    }
+
+    pub(crate) fn list_scripts(&self, workspace: &str) -> Result<Vec<ScriptInfo>, TerminalError> {
+        validate_script_key(workspace, None)?;
+        let state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut scripts: Vec<_> = state
+            .scripts
+            .iter()
+            .filter_map(|((scope, name), script)| {
+                (scope == workspace)
+                    .then(|| {
+                        state
+                            .terminals
+                            .get(&script.terminal_id)
+                            .map(|terminal| script_info(name, script, terminal))
+                    })
+                    .flatten()
+            })
+            .collect();
+        scripts.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(scripts)
+    }
+
+    pub(crate) async fn stop_script(
+        &self,
+        workspace: String,
+        name: String,
+    ) -> Result<(), TerminalError> {
+        validate_script_key(&workspace, Some(&name))?;
+        let terminal = {
+            let state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            let key = (workspace, name);
+            state
+                .scripts
+                .get(&key)
+                .and_then(|script| state.terminals.get(&script.terminal_id))
+                .cloned()
+                .ok_or(TerminalError::ScriptNotFound(key.1))?
+        };
+        stop_terminal(terminal).await
+    }
+}
+
+fn validate_script_key(workspace: &str, name: Option<&str>) -> Result<(), TerminalError> {
+    fn valid(value: &str, limit: usize) -> bool {
+        !value.trim().is_empty() && value.len() <= limit && !value.chars().any(char::is_control)
+    }
+    if valid(workspace, 256) && name.is_none_or(|name| valid(name, 128)) {
         Ok(())
+    } else {
+        Err(TerminalError::ScriptRegistration)
+    }
+}
+
+fn exit_code(terminal: &Terminal) -> Option<u32> {
+    terminal
+        .state
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .info
+        .exit_code
+}
+
+fn record_exit(terminal: &Weak<Terminal>, code: u32) {
+    if let Some(terminal) = terminal.upgrade() {
+        terminal
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .info
+            .exit_code = Some(code);
+    }
+}
+
+fn script_info(name: &str, script: &Script, terminal: &Terminal) -> ScriptInfo {
+    let exit_code = exit_code(terminal).map(|code| code as i32);
+    ScriptInfo {
+        name: name.into(),
+        terminal_id: script.terminal_id.clone(),
+        port: script.port,
+        running: exit_code.is_none(),
+        exit_code,
+    }
+}
+
+async fn stop_terminal(terminal: Arc<Terminal>) -> Result<(), TerminalError> {
+    if let Control::Script(stop) = &terminal.control {
+        let (send, receive) = oneshot::channel();
+        // Only one pending stop is necessary. A closed listener means the child exited.
+        if stop.try_send(send).is_ok()
+            && let Ok(result) = receive.await
+        {
+            result?;
+        }
+        return Ok(());
+    }
+    tokio::task::spawn_blocking(move || {
+        let state = terminal.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.info.exit_code.is_none()
+            && let Control::Interactive(killer) = &terminal.control
+        {
+            killer.lock().unwrap_or_else(|e| e.into_inner()).kill()?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(blocking_result)?
+}
+
+fn wait_script(
+    mut child: Box<dyn Child + Send + Sync>,
+    stop: mpsc::Receiver<StopReply>,
+    owner: Weak<Terminal>,
+) {
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                record_exit(&owner, status.exit_code());
+                return;
+            }
+            Ok(None) => (),
+            Err(_) => {
+                record_exit(&owner, 1);
+                return;
+            }
+        }
+        match stop.recv_timeout(Duration::from_millis(50)) {
+            Ok(reply) => match child.kill() {
+                Ok(()) => {
+                    let code = child.wait().map(|status| status.exit_code()).unwrap_or(1);
+                    record_exit(&owner, code);
+                    let _ = reply.send(Ok(()));
+                    return;
+                }
+                Err(error) => {
+                    let _ = reply.send(Err(error));
+                }
+            },
+            Err(mpsc::RecvTimeoutError::Timeout) => (),
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return;
+            }
+        }
     }
 }
