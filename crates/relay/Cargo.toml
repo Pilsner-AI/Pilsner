@@ -8,7 +8,7 @@ publish.workspace = true
 
 [dependencies]
 axum.workspace = true
-base64 = "0.22"
+base64 = "0.23.1"
 serde.workspace = true
 serde_json.workspace = true
 snow = "0.10"

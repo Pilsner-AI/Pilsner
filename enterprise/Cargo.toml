@@ -25,9 +25,9 @@ required-features = ["sso"]
 [dependencies]
 anyhow = "1"
 axum = "0.8"
-base64 = "0.22"
+base64 = "0.23.1"
 clap = { version = "4", features = ["derive"] }
-ed25519-dalek = "2.2"
+ed25519-dalek = "3.0.0"
 getrandom = "0.4"
 rusqlite = { version = "0.44", default-features = false, features = ["bundled", "cache"] }
 serde = { version = "1", features = ["derive"] }

@@ -24,7 +24,7 @@ hmac = "0.13.0"
 rrule = "0.14"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 chrono-tz = "0.10"
-ed25519-dalek = "2.2"
+ed25519-dalek = "3.0.0"
 postgres = "0.19"
 postgres-native-tls = "0.5"
 native-tls = "0.2"
