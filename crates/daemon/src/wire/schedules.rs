@@ -503,10 +503,13 @@ pub(super) async fn mcp(
         if key == "name" && kind == "schedule/update" && value.is_null() {
             continue;
         }
+        // The caller has already authorized these exact arguments. Do not
+        // rewrite a resource ID or destination after the policy check.
         ensure!(
             value.as_str().is_some_and(|s| s.len() <= max
                 && !s.contains('\0')
-                && (key == "name" || !s.trim().is_empty())),
+                && s == s.trim()
+                && (key == "name" || !s.is_empty())),
             "invalid schedule text argument"
         );
     }
@@ -515,15 +518,6 @@ pub(super) async fn mcp(
         "timezone requires cron"
     );
     let mut input = args.clone();
-    for value in input
-        .as_object_mut()
-        .expect("validated object")
-        .values_mut()
-    {
-        if let Some(s) = value.as_str() {
-            *value = json!(s.trim());
-        }
-    }
     input["requestId"] = json!(key);
     if !matches!(kind, "schedule/list" | "schedule/create") {
         string(&input, "scheduleId")?;
@@ -769,6 +763,17 @@ mod tests {
         assert!(Schedules::open(&home)?.runs(&schedule.id)?.is_empty());
 
         policy.0.store(true, Ordering::SeqCst);
+        let untrimmed = json!({"scheduleId":format!(" {} ", schedule.id)});
+        assert!(
+            client
+                .request_keyed(rpc, untrimmed, "fixture")
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("invalid schedule text argument")
+        );
+        assert!(Schedules::open(&home)?.runs(&schedule.id)?.is_empty());
+
         let blocked = client
             .request_keyed(rpc, args.clone(), "fixture")
             .await
