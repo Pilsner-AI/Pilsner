@@ -144,22 +144,8 @@ async function frameWhere(predicate, after = 0) {
   return frames.slice(after).find(predicate);
 }
 
-try {
-  cli("daemon", "start", "--web", www);
-  started = true;
-  const workspace = cli(
-    "workspace",
-    "create",
-    project,
-    "--name",
-    "Rewind fixture"
-  );
-  const { listen } = json("runtime/endpoint.json");
+async function connectWorkspace(page, listen) {
   const base = "http://" + listen;
-  browser = await chromium.launch({ channel: "chrome", headless: true });
-  const context = await browser.newContext({ viewport, locale: "en-US" });
-  page = await openFixturePage(context, listen);
-
   await page.goto(base);
   await page.getByText("Direct connection", { exact: true }).first().click();
   await page.locator('input[type="url"]').fill("127.0.0.1");
@@ -171,6 +157,24 @@ try {
     .filter({ hasText: "Rewind fixture", visible: true })
     .first()
     .click();
+}
+
+try {
+  cli("daemon", "start", "--web", www);
+  started = true;
+  const workspace = cli(
+    "workspace",
+    "create",
+    project,
+    "--name",
+    "Rewind fixture"
+  );
+  const { listen } = json("runtime/endpoint.json");
+  browser = await chromium.launch({ channel: "chrome", headless: true });
+  const context = await browser.newContext({ viewport, locale: "en-US" });
+  page = await openFixturePage(context, listen);
+
+  await connectWorkspace(page, listen);
   assert.ok(page.url().includes(workspace.id));
   await page
     .getByTestId("workspace-new-tab-button")
@@ -290,17 +294,12 @@ try {
     ]
   );
 
-  // Preserve connection and tab state while giving Chromium a new replica database.
-  const replay = await browser.newContext({
-    viewport,
-    locale: "en-US",
-    storageState: await context.storageState(),
-  });
-  const url = page.url();
+  // Reconnect from a clean browser profile to replay the workspace's only agent.
+  const replay = await browser.newContext({ viewport, locale: "en-US" });
   await context.close();
   const replayFrom = frames.length;
   page = await openFixturePage(replay, listen);
-  await page.goto(url);
+  await connectWorkspace(page, listen);
   const canonical = await frameWhere(
     ({ type, payload }) =>
       type === "fetch_agent_timeline_response" &&
@@ -378,6 +377,23 @@ try {
     frames.filter(
       ({ type }) => type.includes("rewind") || type.includes("replacement")
     )
+  );
+  console.error(
+    "Timeline requests:",
+    requests.filter(({ type }) => type.includes("timeline")).slice(-8)
+  );
+  console.error(
+    "Timeline responses:",
+    frames
+      .filter(({ type }) => type === "fetch_agent_timeline_response")
+      .slice(-8)
+      .map(({ payload }) => ({
+        agentId: payload.agentId,
+        projection: payload.projection,
+        direction: payload.direction,
+        error: payload.error,
+        texts: payload.entries?.map(({ item }) => item.text),
+      }))
   );
   console.error("Native events:", messages("native-events.jsonl"));
   if (page && !page.isClosed())
