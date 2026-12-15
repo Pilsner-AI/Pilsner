@@ -370,8 +370,38 @@ struct LabelDefinition {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum LabelTransactionPhase {
+    Prepared,
+    Committed,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct LabelTransaction {
-    phase: String,
+    phase: LabelTransactionPhase,
+    before_labels: Vec<LabelDefinition>,
+    before_workspaces: Vec<LabelTransactionWorkspace>,
+    #[serde(rename = "afterLabels")]
+    _after_labels: Vec<LabelDefinition>,
+    #[serde(rename = "afterWorkspaces")]
+    _after_workspaces: Vec<LabelTransactionWorkspace>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LabelTransactionWorkspace {
+    workspace_id: String,
+    #[serde(default, deserialize_with = "present_labels")]
+    labels: Option<Vec<String>>,
+    #[serde(rename = "updatedAt")]
+    _updated_at: String,
+}
+
+fn present_labels<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<Vec<String>>, D::Error> {
+    Vec::deserialize(deserializer).map(Some)
 }
 
 #[derive(Deserialize)]
@@ -406,16 +436,41 @@ pub(super) fn import_annotations(
     let journal = snapshot
         .path()
         .join("projects/workspace-labels.transaction.json");
-    if journal.exists() {
-        let transaction: LabelTransaction = read(&journal)?;
-        ensure!(
-            transaction.phase == "committed",
-            "Paseo has an unresolved workspace label transaction; start and stop Paseo cleanly before importing"
-        );
-    }
+    let transaction = if journal.exists() {
+        Some(
+            read::<LabelTransaction>(&journal)
+                .context("invalid Paseo workspace label transaction")?,
+        )
+    } else {
+        None
+    };
+    // Both pinned versions undo a prepared transaction using the before-images.
+    // A committed journal is only cleanup state; its images can already be stale.
+    let mut undo_labels = HashMap::new();
+    let definitions = match transaction {
+        Some(LabelTransaction {
+            phase: LabelTransactionPhase::Prepared,
+            before_labels,
+            before_workspaces,
+            ..
+        }) => {
+            for ws in before_workspaces {
+                valid_key(&ws.workspace_id, "workspace label undo target")?;
+                ensure!(
+                    undo_labels.insert(ws.workspace_id, ws.labels).is_none(),
+                    "ambiguous Paseo workspace label undo target"
+                );
+            }
+            report.warnings.push(
+                "Recovered a prepared Paseo workspace label transaction in the import; source unchanged".into(),
+            );
+            before_labels
+        }
+        _ => registry::<LabelDefinition>(snapshot, "projects/workspace-labels.json")?,
+    };
 
     let mut catalog = HashMap::new();
-    for label in registry::<LabelDefinition>(snapshot, "projects/workspace-labels.json")? {
+    for label in definitions {
         let name = normalized_label(&label.name);
         valid_key(&name, "workspace label")?;
         let key = name.to_lowercase();
@@ -450,7 +505,8 @@ pub(super) fn import_annotations(
     for ws in registry::<WorkspaceAnnotations>(snapshot, "projects/workspaces.json")? {
         let mut seen = HashSet::new();
         let mut labels = Vec::new();
-        for assigned in ws.labels.into_iter().flatten() {
+        let assignments = undo_labels.remove(&ws.workspace_id).unwrap_or(ws.labels);
+        for assigned in assignments.into_iter().flatten() {
             let name = normalized_label(&assigned);
             valid_key(&name, "workspace label assignment")?;
             let key = name.to_lowercase();

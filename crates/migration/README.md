@@ -37,6 +37,13 @@ It does not access recorded working directories or worktrees. Missing workspace
 references become archived records. Duplicate project roots stop the import
 because the target requires unique project roots.
 
+If a recognized workspace label journal is still prepared, the importer
+restores the previous label catalog and workspace assignments in the new
+database and records that recovery in the report. A committed journal
+leaves the saved catalog and assignments as they are. Malformed journals
+and ambiguous undo targets stop the import. The source journal and workspace
+files are never changed.
+
 Codex and Claude UUIDs and OpenCode session identifiers can be carried
 directly when the source persistence provider, session ID and native handle
 agree and any runtime identity matches. The importer does not check whether

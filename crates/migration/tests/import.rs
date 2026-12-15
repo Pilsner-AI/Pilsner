@@ -539,8 +539,11 @@ fn imports_workspace_and_agent_annotations_without_activating_helpers() {
     write(
         source,
         journal,
-        json!({"phase": "committed", "beforeLabels": [],
-        "afterLabels": [], "beforeWorkspaces": [], "afterWorkspaces": []}),
+        json!({"phase": "committed",
+            "beforeLabels": [{"name":"Stale before","color":"orange"}],
+            "afterLabels": [{"name":"Stale after","color":"pink"}],
+            "beforeWorkspaces": [{"workspaceId":"wks_source","labels":["Stale before"],"updatedAt":NOW}],
+            "afterWorkspaces": [{"workspaceId":"wks_source","labels":["Stale after"],"updatedAt":NOW}]}),
     );
     opts.dry_run = true;
     let preview = migrate(&opts).unwrap();
@@ -644,21 +647,150 @@ fn imports_workspace_and_agent_annotations_without_activating_helpers() {
 }
 
 #[test]
-fn refuses_workspace_annotation_snapshot_with_unresolved_transaction() {
+fn recovers_prepared_workspace_label_transaction_without_modifying_source() {
+    let root = TempDir::new().unwrap();
+    let mut opts = fixture(root.path());
+    let source = &opts.source_home;
+    // Model the crash after writing the catalog and workspace updates, but
+    // before committing the journal. Preserve unrelated current metadata.
+    write(
+        source,
+        "projects/workspace-labels.json",
+        json!([{"name":"Uncommitted","color":"orange"}]),
+    );
+    write(
+        source,
+        "projects/workspaces.json",
+        json!([
+            {"workspaceId":"wks_source","projectId":"prj_source","cwd":"/some/repo-branch/subdir",
+                "kind":"worktree","displayName":"Checkout","title":"Keep current title",
+                "pinnedAt":NOW,"labels":["Uncommitted"],"metadata":{"later":true}},
+            {"workspaceId":"wks_clear","projectId":"prj_source","cwd":"/some/clear",
+                "kind":"local_checkout","displayName":"Clear assignment","labels":["Uncommitted"]},
+            {"workspaceId":"wks_other","projectId":"prj_source","cwd":"/some/other",
+                "kind":"local_checkout","displayName":"Keep assignment","labels":["Original"]},
+        ]),
+    );
+    write(
+        source,
+        "projects/workspace-labels.transaction.json",
+        json!({
+            "phase":"prepared",
+            "beforeLabels":[{"name":"Original","color":"sky"}],
+            "afterLabels":[{"name":"Uncommitted","color":"orange"}],
+            "beforeWorkspaces":[
+                {"workspaceId":"wks_source","labels":[" original "],"updatedAt":NOW},
+                {"workspaceId":"wks_clear","updatedAt":NOW},
+                {"workspaceId":"wks_removed","labels":["Original"],"updatedAt":NOW},
+            ],
+            "afterWorkspaces":[
+                {"workspaceId":"wks_source","labels":["Uncommitted"],"updatedAt":NOW},
+                {"workspaceId":"wks_clear","labels":["Uncommitted"],"updatedAt":NOW},
+                {"workspaceId":"wks_removed","labels":["Uncommitted"],"updatedAt":NOW},
+            ]
+        }),
+    );
+    let before = fixture_bytes(source);
+    opts.dry_run = true;
+    let preview = migrate(&opts).unwrap();
+    assert!(!opts.destination.exists());
+    assert_eq!(fixture_bytes(source), before);
+    opts.dry_run = false;
+    let imported = migrate(&opts).unwrap();
+    assert_eq!(imported.source_snapshot, preview.source_snapshot);
+    assert_eq!(imported.warnings, preview.warnings);
+    assert!(
+        imported
+            .warnings
+            .iter()
+            .any(|warning| warning
+                .contains("Recovered a prepared Paseo workspace label transaction"))
+    );
+
+    let db = Connection::open(&opts.destination).unwrap();
+    let labels = db
+        .prepare("SELECT name,color FROM workspace_labels ORDER BY name")
+        .unwrap()
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(
+        labels,
+        vec![(String::from("Original"), String::from("sky"))]
+    );
+    let annotation = |id: &str| -> Value {
+        let data: String = db
+            .query_row("SELECT metadata FROM workspaces WHERE id=?1", [id], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        serde_json::from_str(&data).unwrap()
+    };
+    let restored = annotation("wks_source");
+    assert_eq!(restored["labels"], json!(["Original"]));
+    assert_eq!(restored["title"], "Keep current title");
+    assert_eq!(restored["pinnedAt"], NOW);
+    assert_eq!(restored["metadata"], json!({"later": true}));
+    assert_eq!(annotation("wks_clear")["labels"], json!([]));
+    assert_eq!(annotation("wks_other")["labels"], json!(["Original"]));
+    assert!(
+        db.query_row(
+            "SELECT id FROM workspaces WHERE id='wks_removed'",
+            [],
+            |r| r.get::<_, String>(0)
+        )
+        .is_err()
+    );
+    drop(db);
+    let target_before = fs::read(&opts.destination).unwrap();
+    let retry = migrate(&opts).unwrap();
+    assert!(retry.already_imported);
+    assert_eq!(retry.warnings, imported.warnings);
+    assert_eq!(fs::read(&opts.destination).unwrap(), target_before);
+    assert_eq!(fixture_bytes(source), before);
+}
+
+#[test]
+fn refuses_malformed_or_ambiguous_workspace_label_journal() {
     let root = TempDir::new().unwrap();
     let opts = fixture(root.path());
-    write(
-        &opts.source_home,
-        "projects/workspace-labels.transaction.json",
-        json!({"phase": "prepared", "beforeLabels": [], "afterLabels": [],
-            "beforeWorkspaces": [], "afterWorkspaces": []}),
-    );
-    let error = migrate(&opts).unwrap_err().to_string();
-    assert!(
-        error.contains("unresolved workspace label transaction"),
-        "{error}"
-    );
-    assert!(!opts.destination.exists());
+    for (journal, message) in [
+        (
+            json!({"phase":"prepared","afterLabels":[],"beforeWorkspaces":[],"afterWorkspaces":[]}),
+            "invalid Paseo workspace label transaction",
+        ),
+        (
+            json!({"phase":"future","beforeLabels":[],"afterLabels":[],"beforeWorkspaces":[],"afterWorkspaces":[]}),
+            "invalid Paseo workspace label transaction",
+        ),
+        (
+            json!({"phase":"prepared","beforeLabels":[],"afterLabels":[],"beforeWorkspaces":[
+                {"workspaceId":"wks_source","labels":null,"updatedAt":NOW}],
+                "afterWorkspaces":[]}),
+            "invalid Paseo workspace label transaction",
+        ),
+        (
+            json!({"phase":"prepared","beforeLabels":[],"afterLabels":[],"beforeWorkspaces":[
+                {"workspaceId":"wks_source","labels":["First"],"updatedAt":NOW},
+                {"workspaceId":"wks_source","labels":["Second"],"updatedAt":NOW}],
+                "afterWorkspaces":[]}),
+            "ambiguous Paseo workspace label undo target",
+        ),
+    ] {
+        write(
+            &opts.source_home,
+            "projects/workspace-labels.transaction.json",
+            journal,
+        );
+        let before = fixture_bytes(&opts.source_home);
+        let error = migrate(&opts).unwrap_err().to_string();
+        assert!(error.contains(message), "{error}");
+        assert!(!opts.destination.exists());
+        assert_eq!(fixture_bytes(&opts.source_home), before);
+    }
 }
 
 #[test]
