@@ -24,6 +24,7 @@ pub struct ProviderConfig {
 pub struct Config {
     pub listen: String,
     pub allow_remote: bool,
+    pub relay_url: Option<String>,
     pub trusted_workspaces: Vec<String>,
     pub providers: BTreeMap<String, ProviderConfig>,
     pub password_file: Option<PathBuf>,
@@ -33,6 +34,7 @@ impl Default for Config {
         Self {
             listen: super::DEFAULT_LISTEN.into(),
             allow_remote: false,
+            relay_url: None,
             trusted_workspaces: Vec::new(),
             providers: BTreeMap::new(),
             password_file: None,

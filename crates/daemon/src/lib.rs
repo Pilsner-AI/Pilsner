@@ -122,6 +122,33 @@ pub async fn serve(home: PathBuf, listen: Option<String>, web: Option<PathBuf>) 
         terminals: Default::default(),
         files: Default::default(),
     });
+    let relay = if let Some(url) = host.config.read().await.relay_url.as_deref() {
+        use pilsner_host_links::{Owner, RelayEndpoint, RelayHost};
+        let owner = Owner::open(&host.home.join("identities/links"), &host.server_id)?;
+        let relay = RelayHost::new(owner, RelayEndpoint::parse(url)?);
+        let mut stop = host.stop.subscribe();
+        let linked = host.clone();
+        Some(tokio::spawn(async move {
+            relay
+                .serve(
+                    async move {
+                        let _ = stop.changed().await;
+                    },
+                    move |ctx, op| {
+                        let linked = linked.clone();
+                        async move {
+                            let (action, args) = op.rpc();
+                            linked
+                                .dispatch(action, args, format!("{}:{}", ctx.device_id, ctx.key))
+                                .await
+                        }
+                    },
+                )
+                .await
+        }))
+    } else {
+        None
+    };
     let mut router = Router::new()
         .route("/ws", get(upgrade))
         .route(
@@ -164,6 +191,9 @@ pub async fn serve(home: PathBuf, listen: Option<String>, web: Option<PathBuf>) 
         })
         .await;
     host.request_stop();
+    if let Some(task) = relay {
+        task.await??;
+    }
     let _ = tokio::time::timeout(Duration::from_secs(10), host.stop_workers()).await;
     host.db.call(|db| db.checkpoint()).await?;
     let _ = fs::remove_file(runtime.join("endpoint.json"));

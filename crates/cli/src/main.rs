@@ -1,4 +1,5 @@
 //! Pilsner host supervisor and command line client.
+mod links;
 use anyhow::{Context, Result, ensure};
 use clap::{Args, Parser, Subcommand};
 use pilsner_client::{Auth, Client};
@@ -20,7 +21,7 @@ use std::{
 struct Cli {
     #[arg(long, global = true, env = "PILSNER_HOME")]
     home: Option<PathBuf>,
-    #[arg(long, global = true, env = "PILSNER_HOST")]
+    #[arg(id = "remote_endpoint", long = "host", global = true, env = "PILSNER_HOST")]
     host: Option<String>,
     #[arg(long, global = true)]
     json: bool,
@@ -31,6 +32,8 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Command {
+    #[command(subcommand)]
+    Host(links::HostCommand),
     /// Inspect or import a Paseo snapshot without invoking a provider.
     Import {
         #[arg(value_parser=["paseo"])]
@@ -420,6 +423,14 @@ async fn execute(cli: Cli) -> Result<()> {
         .command
         .unwrap_or(Command::Daemon(Daemon::Start(Start::default())));
     match command {
+        Command::Host(op) => {
+            ensure!(
+                !remote,
+                "use the stored host ID rather than --host for link commands"
+            );
+            print_result(&links::execute(&home, op).await?, cli.json);
+            return Ok(());
+        }
         Command::Daemon(Daemon::Run(start)) => {
             ensure!(!remote, "--host cannot start a local daemon");
             return pilsner_daemon::serve(home, start.listen, start.web).await;
