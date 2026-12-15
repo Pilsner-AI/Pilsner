@@ -9,6 +9,35 @@ impl Store {
     pub fn active_segment(&self, agent: &str) -> Result<i64> {
         active_segment(&self.0, agent)
     }
+
+    /// Provider owning the given visible sequence, including the marker itself.
+    pub fn provider_at(&self, agent: &str, seq: i64, current: &str) -> Result<String> {
+        use rusqlite::OptionalExtension;
+        let prior: Option<String> = self
+            .0
+            .prepare_cached(
+                "SELECT json_extract(data,'$.toProvider') FROM timeline
+             WHERE agent_id=?1 AND seq<=?2 AND retired_by IS NULL AND kind='provider_switch'
+             ORDER BY seq DESC LIMIT 1",
+            )?
+            .query_row(params![agent, seq], |row| row.get(0))
+            .optional()?
+            .flatten();
+        if let Some(prior) = prior {
+            return Ok(prior);
+        }
+        let next: Option<String> = self
+            .0
+            .prepare_cached(
+                "SELECT json_extract(data,'$.fromProvider') FROM timeline
+             WHERE agent_id=?1 AND seq>?2 AND retired_by IS NULL AND kind='provider_switch'
+             ORDER BY seq LIMIT 1",
+            )?
+            .query_row(params![agent, seq], |row| row.get(0))
+            .optional()?
+            .flatten();
+        Ok(next.unwrap_or_else(|| current.to_owned()))
+    }
 }
 
 pub(super) fn active_segment(db: &Connection, agent: &str) -> Result<i64> {
@@ -272,6 +301,38 @@ mod tests {
         assert!(visible.iter().all(|e| e.seq != active.seq));
         assert_eq!(db.active_segment(&agent)?, switch.seq);
         assert!(db.agent(&agent)?.last_usage.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn provider_at_attributes_pages_without_their_switch_markers() -> Result<()> {
+        let (_dir, mut db, agent) = fixture()?;
+        let beginning = db.record(&agent, "text_delta", json!({"text":"first"}))?;
+        let first = db.record(
+            &agent,
+            "provider_switch",
+            json!({"fromProvider":"codex","toProvider":"pi"}),
+        )?;
+        let middle = db.record(&agent, "text_delta", json!({"text":"second"}))?;
+        let second = db.record(
+            &agent,
+            "provider_switch",
+            json!({"fromProvider":"pi","toProvider":"omp"}),
+        )?;
+        let end = db.record(&agent, "text_delta", json!({"text":"third"}))?;
+        assert_eq!(db.active_segment(&agent)?, second.seq);
+        for (row, expected) in [
+            (beginning, "codex"),
+            (first, "pi"),
+            (middle, "pi"),
+            (second, "omp"),
+            (end, "omp"),
+        ] {
+            let page = db.window(&agent, "before", Some(row.seq + 1), None, 1)?;
+            let head = page.events.first().expect("nonempty page");
+            assert_eq!(head.seq, row.seq);
+            assert_eq!(db.provider_at(&agent, head.seq, "omp")?, expected);
+        }
         Ok(())
     }
 

@@ -1,7 +1,7 @@
 use super::*;
 use pilsner_storage::Event;
 
-fn item(ev: &Event) -> Option<Value> {
+fn item(ev: &Event, provider_switches: bool) -> Option<Value> {
     let data = &ev.data;
     Some(match ev.kind.as_str() {
         "user_message" => {
@@ -41,38 +41,38 @@ fn item(ev: &Event) -> Option<Value> {
         "interrupted" | "failed" | "steer_uncertain" => {
             json!({"type":"error","message":data["message"]})
         }
+        "provider_switch" if provider_switches => json!({
+            "type":"provider_switch","fromProvider":data["fromProvider"],
+            "toProvider":data["toProvider"],"fromModel":data["fromModel"],
+            "toModel":data["toModel"],"fromSessionId":data["fromSessionId"],
+            "toSessionId":data["toSessionId"],"context":data["context"]
+        }),
         _ => return None,
     })
 }
-pub(super) async fn history(h: &Host, m: &Value) -> Result<Value> {
+pub(super) async fn history(h: &Host, m: &Value, provider_switches: bool) -> Result<Value> {
     let agent_id = super::super::dispatch::string(m, "agentId")?;
     let direction = m["direction"].as_str().unwrap_or("tail").to_owned();
     let seq = m["cursor"]["seq"].as_i64();
     let epoch = m["cursor"]["epoch"].as_str().map(str::to_owned);
     let n = m["limit"].as_u64().unwrap_or(200) as usize;
     let dir = direction.clone();
-    let (a, w, window) =
+    let (a, w, window, segment, initial_provider) =
         h.db.call(move |db| {
             let agent = db.agent(&agent_id)?;
             let workspace = db.workspace(&agent.workspace_id)?;
-            Ok((
-                agent,
-                workspace,
-                db.window(&agent_id, &dir, seq, epoch.as_deref(), n)?,
-            ))
+            let window = db.window(&agent_id, &dir, seq, epoch.as_deref(), n)?;
+            let segment = db.active_segment(&agent_id)?;
+            let provider = match window.events.first() {
+                Some(first) if segment > first.seq => {
+                    db.provider_at(&agent_id, first.seq, &agent.provider)?
+                }
+                _ => agent.provider.clone(),
+            };
+            Ok((agent, workspace, window, segment, provider))
         })
         .await?;
-    let entries =
-        window
-            .events
-            .iter()
-            .filter_map(|e| {
-                item(e).map(|it|json!({
-       "provider":a.provider,"item":it,"timestamp":e.at,"seqStart":e.seq,"seqEnd":e.seq,
-       "sourceSeqRanges":[{"startSeq":e.seq,"endSeq":e.seq}],"collapsed":[]
-    }))
-            })
-            .collect::<Vec<_>>();
+    let entries = history_entries(&window.events, &initial_provider, provider_switches);
     let entries = if m["projection"] == "canonical" {
         entries
     } else {
@@ -93,9 +93,40 @@ pub(super) async fn history(h: &Host, m: &Value) -> Result<Value> {
         "window":{"minSeq":window.first,"maxSeq":window.last,"nextSeq":window.last+1},
         "startCursor":window.events.first().map(cursor),"endCursor":window.events.last().map(cursor),
         "hasOlder":window.events.first().is_some_and(|e|e.seq>window.first),"hasNewer":window.events.last().is_some_and(|e|e.seq<window.last),
-        "retirements":retirements,"entries":entries,"error":null}),
+        "retirements":retirements,"activeSegmentStartSeq":segment,"entries":entries,"error":null}),
     )
 }
+fn history_entries(
+    events: &[Event],
+    initial_provider: &str,
+    provider_switches: bool,
+) -> Vec<Value> {
+    let mut provider = initial_provider;
+    events
+        .iter()
+        .filter_map(|event| {
+            if let Some(next) = switched_to(&event.kind, &event.data) {
+                provider = next;
+            }
+            item(event, provider_switches).map(|it| {
+                json!({
+                    "provider":provider,"item":it,"timestamp":event.at,
+                    "seqStart":event.seq,"seqEnd":event.seq,
+                    "sourceSeqRanges":[{"startSeq":event.seq,"endSeq":event.seq}],"collapsed":[]
+                })
+            })
+        })
+        .collect()
+}
+
+pub(super) fn switched_to<'a>(kind: &str, data: &'a Value) -> Option<&'a str> {
+    if kind == "provider_switch" {
+        data["toProvider"].as_str()
+    } else {
+        None
+    }
+}
+
 pub(super) async fn snapshot_for(h: &Host, id: String) -> Result<Value> {
     let mut result =
         h.db.call(move |db| {
@@ -108,7 +139,12 @@ pub(super) async fn snapshot_for(h: &Host, id: String) -> Result<Value> {
     Ok(result)
 }
 
-pub(super) fn as_frame(raw: &Value, provider: &str, epoch: &str) -> Result<Option<Value>> {
+pub(super) fn as_frame(
+    raw: &Value,
+    provider: &str,
+    epoch: &str,
+    provider_switches: bool,
+) -> Result<Option<Value>> {
     let e: Event = serde_json::from_value(raw.clone())?;
     let event = match e.kind.as_str() {
         "session_started" => {
@@ -126,7 +162,9 @@ pub(super) fn as_frame(raw: &Value, provider: &str, epoch: &str) -> Result<Optio
             json!({"type":"turn_failed","provider":provider,"error":e.data["message"]})
         }
         _ => {
-            let Some(it) = item(&e) else { return Ok(None) };
+            let Some(it) = item(&e, provider_switches) else {
+                return Ok(None);
+            };
             json!({"type":"timeline","provider":provider,"item":it})
         }
     };
@@ -136,4 +174,54 @@ pub(super) fn as_frame(raw: &Value, provider: &str, epoch: &str) -> Result<Optio
         payload["epoch"] = json!(epoch);
     }
     Ok(Some(session_frame("agent_stream", payload)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ev(seq: i64, kind: &str, data: Value) -> Event {
+        Event {
+            agent_id: "agent".into(),
+            seq,
+            kind: kind.into(),
+            data,
+            at: "2026-12-15T00:00:00Z".into(),
+        }
+    }
+
+    #[test]
+    fn switches_preserve_row_attribution_even_when_markers_are_hidden() -> Result<()> {
+        let events = [
+            ev(3, "text_delta", json!({"text":"before"})),
+            ev(
+                4,
+                "provider_switch",
+                json!({
+                    "fromProvider":"codex","toProvider":"pi",
+                    "context":{"includedItems":1,"truncated":false,"charCount":4,"budgetChars":12000},
+                    "providerPromptText":"must not leak"
+                }),
+            ),
+            ev(5, "text_delta", json!({"text":"after"})),
+        ];
+        let legacy = history_entries(&events, "codex", false);
+        assert_eq!(legacy.len(), 2);
+        assert_eq!(legacy[0]["provider"], "codex");
+        assert_eq!(legacy[1]["provider"], "pi");
+        let modern = history_entries(&events, "codex", true);
+        assert_eq!(modern.len(), 3);
+        assert_eq!(modern[1]["provider"], "pi");
+        assert_eq!(modern[1]["item"]["type"], "provider_switch");
+        assert!(modern[1]["item"].get("providerPromptText").is_none());
+        let marker = serde_json::to_value(&events[1])?;
+        assert!(as_frame(&marker, "pi", "epoch", false)?.is_none());
+        let live = as_frame(&marker, "pi", "epoch", true)?.expect("live marker");
+        assert_eq!(live["message"]["payload"]["event"]["provider"], "pi");
+        assert_eq!(
+            live["message"]["payload"]["event"]["item"],
+            modern[1]["item"]
+        );
+        Ok(())
+    }
 }

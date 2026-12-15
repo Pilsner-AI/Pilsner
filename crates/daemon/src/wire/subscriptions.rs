@@ -5,7 +5,8 @@ use super::*;
 pub(super) struct Subscriptions {
     pub owned: bool,
     pub rewind: bool,
-    pub timelines: HashMap<String, HashMap<String, (String, String)>>,
+    pub provider_switches: bool,
+    pub timelines: HashMap<String, HashMap<String, (String, String, i64)>>,
     pub directories: directory_live::Directories,
     pub events: HashMap<String, HashSet<String>>,
 }
@@ -28,6 +29,7 @@ impl Subscriptions {
                         | "user_message"
                         | "usage_updated"
                         | "rewind"
+                        | "provider_switch"
                         | "agent_created"
                         | "agent_configured"
                         | "agent_archived"
@@ -38,13 +40,27 @@ impl Subscriptions {
                 .agent(h, principal, ws, id, self.owned)
                 .await?;
         }
+        let seq = ev["seq"].as_i64();
+        let next = timeline::switched_to(ev["kind"].as_str().unwrap_or_default(), &ev["data"]);
+        if let (Some(next), Some(seq)) = (next, seq) {
+            for agents in self.timelines.values_mut() {
+                if let Some((provider, _, segment)) = agents.get_mut(id)
+                    && seq >= *segment
+                {
+                    *provider = next.to_owned();
+                    *segment = seq;
+                }
+            }
+        }
         let selected = || {
             self.timelines
                 .iter()
                 .filter_map(|(sub, agents)| agents.get(id).map(|p| (sub, p)))
         };
         if let Some(event) = ev.get("permission") {
-            let provider = selected().next().map(|(_, (provider, _))| provider.clone());
+            let provider = selected()
+                .next()
+                .map(|(_, (provider, _, _))| provider.clone());
             if !self.owned && provider.is_none() {
                 return Ok(());
             }
@@ -83,7 +99,8 @@ impl Subscriptions {
                 &json!({"agentId":id}),
             )?;
         }
-        for (sub, (provider, epoch)) in selected() {
+        let mut older_provider = None;
+        for (sub, (provider, epoch, segment)) in selected() {
             if ev["kind"] == "rewind" {
                 let mut data = json!({"agentId":id,"epoch":epoch});
                 let kind = if self.rewind {
@@ -96,10 +113,31 @@ impl Subscriptions {
                 deliver(ws, session_frame(kind, data), sub).await?;
                 continue;
             }
-            if ev.get("seq").is_some()
-                && let Some(frame) = timeline::as_frame(ev, provider, epoch)?
-            {
-                deliver(ws, frame, sub).await?;
+            if let Some(seq) = seq {
+                if ev["kind"] == "provider_switch" && !self.provider_switches {
+                    continue;
+                }
+                let provider = if let Some(next) = next {
+                    next
+                } else if seq < *segment {
+                    // The subscription may have bound after this queued event was committed.
+                    if older_provider.is_none() {
+                        let id = id.to_owned();
+                        let provider = provider.clone();
+                        older_provider = Some(
+                            h.db.call(move |db| db.provider_at(&id, seq, &provider))
+                                .await?,
+                        );
+                    }
+                    older_provider.as_deref().unwrap_or(provider)
+                } else {
+                    provider
+                };
+                if let Some(frame) =
+                    timeline::as_frame(ev, provider, epoch, self.provider_switches)?
+                {
+                    deliver(ws, frame, sub).await?;
+                }
             }
         }
         let viewed = selected().next().is_some();
