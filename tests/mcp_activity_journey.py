@@ -21,7 +21,7 @@ def exercise(binary: Path, root: Path) -> None:
     cwd = root / "workspace"
     home.mkdir(mode=0o700)
     cwd.mkdir()
-    fixture = Path(__file__).with_name("crash_provider.py")
+    fixture = Path(__file__).resolve().with_name("crash_provider.py")
     (home / "config.json").write_text(json.dumps({
         "listen": "127.0.0.1:0",
         "providers": {
@@ -45,7 +45,9 @@ def exercise(binary: Path, root: Path) -> None:
             [binary, "--home", home, "--json", *args], env=env, text=True,
             capture_output=True, timeout=20,
         )
-        assert reply.returncode == 0, (args, reply.stderr)
+        if reply.returncode != 0:
+            log = home / "logs/daemon.log"
+            raise AssertionError((args, reply.stderr, log.read_text() if log.exists() else ""))
         return json.loads(reply.stdout)
 
     def host_rpc(method, **args):
@@ -161,6 +163,7 @@ def exercise(binary: Path, root: Path) -> None:
                 ("rewind", {"retireFromSeq": seq + 5}),
                 ("assistant_message", {"text": "replacement"}),
                 ("native", {"text": PRIVATE}),
+                ("failed", {"message": PRIVATE}),
             ]
             db.executemany(
                 "INSERT INTO timeline (agent_id,seq,kind,data,retired_by) VALUES (?,?,?,?,?)",
@@ -169,15 +172,17 @@ def exercise(binary: Path, root: Path) -> None:
             )
         assert cli("daemon", "start")["serverId"] == host["serverId"]
         summary = activity(agent)
-        assert summary["updateCount"] == 7, summary
+        assert summary["updateCount"] == 8, summary
         assert summary["currentModeId"] == "review"
         assert summary["content"] == (
-            "Showing all 5 activities\n\n[User] synthetic activity prompt\n"
-            "completed: synthetic activity prompt\n[Shell]\n[Thought] fixture thought\nreplacement"
+            "Showing all 6 activities\n\n[User] synthetic activity prompt\n"
+            "completed: synthetic activity prompt\n[Shell]\n[Thought] fixture thought\n"
+            "replacement\n[Error] Agent failed"
         ), summary
         assert PRIVATE not in summary["content"]
-        assert activity(agent, limit=2)["content"] == (
-            "Showing 3 of 5 activities (limited to 2)\n\n[Shell]\n[Thought] fixture thought\nreplacement"
+        assert activity(agent, limit=3)["content"] == (
+            "Showing 4 of 6 activities (limited to 3)\n\n[Shell]\n[Thought] fixture thought\n"
+            "replacement\n[Error] Agent failed"
         )
         cli("rpc", "agent.archive", json.dumps({"id": agent}))
         assert activity(agent) == summary

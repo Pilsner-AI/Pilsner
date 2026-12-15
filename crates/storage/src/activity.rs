@@ -80,7 +80,8 @@ SELECT kind,
    WHEN kind IN ('user_message','assistant_message','text_delta','reasoning','reasoning_delta')
      AND json_type(data,'$.text')='text'
      THEN substr(json_extract(data,'$.text'),1,?3)
-   WHEN kind IN ('error','failed','interrupted','steer_uncertain','turn_failed')
+   WHEN kind='failed' THEN 'Agent failed'
+   WHEN kind IN ('error','interrupted','steer_uncertain','turn_failed')
      AND json_type(data,'$.message')='text'
      THEN substr(json_extract(data,'$.message'),1,?3)
    WHEN kind='tool_call' THEN substr(json_extract(data,'$.name'),1,128)
