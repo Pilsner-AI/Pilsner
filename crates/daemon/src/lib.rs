@@ -14,6 +14,8 @@ mod index;
 mod inline_images;
 mod mcp_actions;
 mod mcp_create;
+mod mcp_hosts;
+mod mcp_permissions;
 mod permissions;
 mod profiles;
 mod prompts;

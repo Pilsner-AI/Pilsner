@@ -483,6 +483,7 @@ fn classify(method: &str) -> Option<Action> {
         "provider.list"
         | "provider.tools.list"
         | "provider.tools.profiles"
+        | "host.directory"
         | "provider.tools.models"
         | "provider.tools.inspect"
         | "project.list"
@@ -603,6 +604,7 @@ mod tests {
         for method in [
             "workspace.discover",
             "provider.tools.profiles",
+            "host.directory",
             "workspace.inspect",
             "agent.status",
             "agent.discover",

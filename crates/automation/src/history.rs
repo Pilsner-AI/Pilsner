@@ -85,6 +85,7 @@ pub(super) fn creation(
     spec: &Spec,
     enabled: bool,
     limits: CreationLimits,
+    heartbeat: bool,
 ) -> Result<Option<String>> {
     ensure!(!key.is_empty() && key.len() <= 512, "invalid creation key");
     let input = match limits {
@@ -95,7 +96,12 @@ pub(super) fn creation(
             expires_after,
         } => serde_json::to_vec(&("relative-expiry", spec, enabled, max_runs, expires_after))?,
     };
-    let digest = Sha256::digest(input).to_vec();
+    let mut digest = Sha256::new();
+    if heartbeat {
+        digest.update(b"heartbeat\0");
+    }
+    digest.update(input);
+    let digest = digest.finalize().to_vec();
     let existing: Option<(Vec<u8>, String)> = tx
         .query_row(
             "SELECT digest,schedule_id FROM schedule_receipts WHERE request_key=?1",

@@ -1,0 +1,168 @@
+//! Permission tooling must authorize canonical resources before sending any provider reply.
+#![cfg(unix)]
+
+use anyhow::{Result, ensure};
+use pilsner_client::{Auth, Client};
+use pilsner_daemon::{
+    access::{AccessPolicy, Origin},
+    read_endpoint, serve_with_policy,
+};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::Path,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+use tokio::time::{sleep, timeout};
+
+#[derive(Default)]
+struct PermissionPolicy {
+    target: Mutex<Option<(String, String, String)>>,
+    canonical_list_seen: AtomicBool,
+}
+
+impl AccessPolicy for PermissionPolicy {
+    fn authorize(&self, _: Origin, _: Option<&str>, method: &str, input: &Value) -> Result<()> {
+        let target = self.target.lock().unwrap();
+        let Some((agent, workspace, request)) = target.as_ref() else {
+            return Ok(());
+        };
+        if method == "permission.list" && input["workspaceId"].is_string() {
+            ensure!(
+                input["id"] == *agent
+                    && input["agentId"] == *agent
+                    && input["workspaceId"] == *workspace,
+                "unresolved list target"
+            );
+            self.canonical_list_seen.store(true, Ordering::SeqCst);
+            anyhow::bail!("permission listing restricted");
+        }
+        if method == "permission.resolve" {
+            ensure!(
+                input["id"] == *agent
+                    && input["agentId"] == *agent
+                    && input["workspaceId"] == *workspace
+                    && input["requestId"] == *request
+                    && input["choice"] == "allow_once",
+                "unresolved permission decision"
+            );
+            anyhow::bail!("permission decision restricted");
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn mcp_permission_uses_resolved_policy_and_refuses_password_sessions() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let home = dir.path().join("home");
+    pilsner_daemon::init_home(&home)?;
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../providers/tests/permissions_fixture.py");
+    let password = "synthetic-permissions-password";
+    let password_file = dir.path().join("password");
+    fs::write(&password_file, password)?;
+    fs::write(
+        home.join("config.json"),
+        serde_json::to_vec(&json!({
+            "listen":"127.0.0.1:0","passwordFile":password_file,"providers":{
+                "codex":{"command":"python3","args":[fixture,"codex"],"probe":false,
+                "env":{"PILSNER_PERMISSION_FIXTURE":"file"}}
+            }
+        }))?,
+    )?;
+    let policy = Arc::new(PermissionPolicy::default());
+    let host = tokio::spawn(serve_with_policy(home.clone(), None, None, policy.clone()));
+    let endpoint = timeout(Duration::from_secs(10), async {
+        loop {
+            if let Ok(endpoint) = read_endpoint(&home) {
+                break endpoint;
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await?;
+    let url = format!("ws://{}/ws", endpoint.listen);
+    let token = fs::read_to_string(home.join("runtime/local-credential"))?;
+    let mut owner = Client::connect(&url, Auth::Local(token)).await?;
+    let mut visitor = Client::connect(&url, Auth::Password(password.into())).await?;
+    let caller = owner
+        .request("agent.create", json!({"cwd":dir.path(),"provider":"codex"}))
+        .await?;
+    let child = owner
+        .request(
+            "agent.create",
+            json!({"workspaceId":caller["workspaceId"],"parentId":caller["id"],
+                "provider":"codex","prompt":"fixture decision"}),
+        )
+        .await?;
+    let list = json!({"agent":caller["id"],"args":{}});
+    let visible = timeout(Duration::from_secs(15), async {
+        loop {
+            let list = owner.request("mcp.permission.list", list.clone()).await?;
+            if list["permissions"][0]["request"]["id"].is_string() {
+                break Ok::<Value, anyhow::Error>(list);
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await??;
+    let request = visible["permissions"][0]["request"]["id"].as_str().unwrap();
+    let id = child["id"].as_str().unwrap();
+    *policy.target.lock().unwrap() = Some((
+        id.to_owned(),
+        child["workspaceId"].as_str().unwrap().to_owned(),
+        request.to_owned(),
+    ));
+    let respond = json!({"agent":caller["id"],"args":{
+        "agentId":id[..16].to_ascii_uppercase(),"requestId":request,"response":{"behavior":"allow"}
+    }});
+    assert_eq!(
+        owner.request("mcp.permission.list", list.clone()).await?,
+        json!({"permissions":[]})
+    );
+    assert!(policy.canonical_list_seen.load(Ordering::SeqCst));
+    let refused = owner
+        .request("mcp.permission.respond", respond.clone())
+        .await
+        .unwrap_err();
+    assert!(
+        refused
+            .to_string()
+            .contains("permission decision restricted"),
+        "{refused:#}"
+    );
+    for (method, input) in [
+        ("mcp.permission.list", list),
+        ("mcp.permission.respond", respond),
+    ] {
+        let refused = visitor.request(method, input).await.unwrap_err();
+        assert!(
+            refused
+                .to_string()
+                .contains("local permission tool session required"),
+            "{refused:#}"
+        );
+    }
+    let pending = owner.request("permission.list", json!({"id":id})).await?;
+    assert_eq!(pending[0]["id"], request);
+    *policy.target.lock().unwrap() = None;
+    assert_eq!(
+        owner
+            .request(
+                "mcp.permission.respond",
+                json!({"agent":caller["id"],"args":{
+                    "agentId":id,"requestId":request,"response":{"behavior":"deny"}
+                }})
+            )
+            .await?,
+        json!({"success":true})
+    );
+    owner.request("daemon.stop", json!({})).await?;
+    timeout(Duration::from_secs(10), host).await???;
+    Ok(())
+}

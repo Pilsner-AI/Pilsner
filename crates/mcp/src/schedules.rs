@@ -3,6 +3,16 @@ use serde_json::{Value, json};
 
 const TOOLS: &[(&str, &str, &str)] = &[
     (
+        "create_heartbeat",
+        "Create a recurring heartbeat that sends you a prompt on a cron cadence.",
+        "schedule.tools.create-heartbeat",
+    ),
+    (
+        "delete_heartbeat",
+        "Delete one of your heartbeats.",
+        "schedule.tools.delete-heartbeat",
+    ),
+    (
         "list_schedules",
         "List schedules that start new agents.",
         "schedule.tools.list",
@@ -60,11 +70,17 @@ fn text(max: usize) -> Value {
 fn schema(name: &str) -> (Value, Vec<&'static str>) {
     let mut fields = json!({});
     let mut required = Vec::new();
-    if !matches!(name, "create_schedule" | "list_schedules") {
+    if !matches!(
+        name,
+        "create_schedule" | "create_heartbeat" | "list_schedules"
+    ) {
         fields["id"] = text(256);
         required.push("id");
     }
-    if matches!(name, "create_schedule" | "update_schedule") {
+    if matches!(
+        name,
+        "create_schedule" | "create_heartbeat" | "update_schedule"
+    ) {
         fields["name"] = if name == "update_schedule" {
             json!({"type":["string","null"],"maxLength":128})
         } else {
@@ -81,10 +97,13 @@ fn schema(name: &str) -> (Value, Vec<&'static str>) {
             "description":"Registered working directory. Required without a launch workspace."});
         fields["isolation"] = json!({"type":"string","enum":["local"]});
         fields["archiveOnFinish"] = json!({"type":"boolean","const":false});
+        required.push("archiveOnFinish");
+    }
+    if matches!(name, "create_schedule" | "create_heartbeat") {
         fields["maxRuns"] = json!({"type":"integer","minimum":1,"maximum":1000000});
         fields["expiresIn"] = json!({"type":"string","minLength":1,"maxLength":64,
             "description":"Seconds or a duration such as 5m or 2h30m."});
-        required.extend(["prompt", "cron", "archiveOnFinish"]);
+        required.extend(["prompt", "cron"]);
     }
     (fields, required)
 }
@@ -95,7 +114,7 @@ pub(super) fn definitions() -> Vec<Value> {
         let read_only = matches!(name, "list_schedules" | "inspect_schedule" | "schedule_logs");
         json!({"name":name,"description":description,
             "inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false},
-            "annotations":{"readOnlyHint":read_only,"destructiveHint":name=="delete_schedule",
+            "annotations":{"readOnlyHint":read_only,"destructiveHint":matches!(name,"delete_schedule" | "delete_heartbeat"),
                 "openWorldHint":name=="run_schedule_once"}})
     }).collect()
 }

@@ -410,7 +410,8 @@ fn project(
     } else {
         "paused"
     };
-    let mut data = json!({"id":s.id,"name":s.spec.name,"prompt":s.spec.prompt,"target":target,"cadence":cadence,
+    let name = (!s.spec.name.is_empty()).then_some(&s.spec.name);
+    let mut data = json!({"id":s.id,"name":name,"prompt":s.spec.prompt,"target":target,"cadence":cadence,
         "status":status,"createdAt":stamp(s.created_at)?,"updatedAt":stamp(s.updated_at)?,
         "nextRunAt":s.next_at.filter(|_|status=="active").map(stamp).transpose()?,
         "lastRunAt":s.last_attempt_at.map(stamp).transpose()?,"pausedAt":s.paused_at.map(stamp).transpose()?,
@@ -425,6 +426,13 @@ fn project(
     Ok(data)
 }
 
+pub(super) fn mcp_resolves_resource(action: &str) -> bool {
+    matches!(
+        action,
+        "schedule.tools.create-heartbeat" | "schedule.tools.delete-heartbeat"
+    )
+}
+
 pub(super) fn mcp_kind(action: &str) -> Option<&'static str> {
     Some(match action {
         "schedule.tools.list" => "schedule/list",
@@ -436,6 +444,8 @@ pub(super) fn mcp_kind(action: &str) -> Option<&'static str> {
         "schedule.tools.run-once" => "schedule/run-once",
         "schedule.tools.create" => "schedule/create",
         "schedule.tools.update" => "schedule/update",
+        "schedule.tools.create-heartbeat" => "heartbeat/create",
+        "schedule.tools.delete-heartbeat" => "heartbeat/delete",
         _ => return None,
     })
 }
@@ -464,6 +474,17 @@ pub(super) async fn mcp(
         .context("expected schedule tool arguments")?;
     let allowed = match kind {
         "schedule/list" => &[][..],
+        "heartbeat/create" => &[
+            "prompt",
+            "cron",
+            "timezone",
+            "name",
+            "maxRuns",
+            "expiresIn",
+            "workspaceId",
+            "callerAgentId",
+        ][..],
+        "heartbeat/delete" => &["scheduleId", "workspaceId", "callerAgentId"][..],
         "schedule/create" => &[
             "prompt",
             "cron",
@@ -527,6 +548,9 @@ pub(super) async fn mcp(
         args.get("timezone").is_none() || args.get("cron").is_some(),
         "timezone requires cron"
     );
+    if matches!(kind, "heartbeat/create" | "heartbeat/delete") {
+        return heartbeat(h, principal, kind, args, key).await;
+    }
     let mut input = args.clone();
     input["requestId"] = json!(key);
     if !matches!(kind, "schedule/list" | "schedule/create") {
@@ -542,20 +566,100 @@ pub(super) async fn mcp(
     })
 }
 
+async fn heartbeat(
+    h: &Host,
+    principal: &access::Principal,
+    kind: &str,
+    args: &Value,
+    key: String,
+) -> Result<Value> {
+    ensure!(
+        matches!(
+            principal.origin,
+            access::Origin::Local | access::Origin::ManagedLocal | access::Origin::RecoveryLocal
+        ),
+        "local heartbeat tool session required"
+    );
+    let caller =
+        string(args, "callerAgentId").context("heartbeat requires an agent-scoped session")?;
+    let workspace = string(args, "workspaceId").context("heartbeat requires a launch workspace")?;
+    let id = caller.clone();
+    let workspace_id = workspace.clone();
+    h.db.call(move |db| {
+        // The launch description must name the actual agent and workspace, never a prefix.
+        let agent = db.agent(&id).context("unknown launch agent")?;
+        ensure!(
+            agent.workspace_id == workspace_id,
+            "launch agent is outside the launch workspace"
+        );
+        db.queue_revision(&id)?;
+        Ok(())
+    })
+    .await?;
+    let scope =
+        json!({"id":caller,"agentId":caller,"callerAgentId":caller,"workspaceId":workspace});
+    principal.check(h.policy.as_ref(), "agent.get", &scope)?;
+    let home = h.home.clone();
+    if kind == "heartbeat/delete" {
+        let id = string(args, "scheduleId")?;
+        let mut scope = scope;
+        scope["scheduleId"] = json!(id);
+        principal.check(h.policy.as_ref(), "schedule/delete", &scope)?;
+        return tokio::task::spawn_blocking(move || {
+            Schedules::open(&home)?.remove_heartbeat(&id, &caller)?;
+            Ok(json!({"success":true}))
+        })
+        .await?;
+    }
+    // Confirm the exact stored caller can be represented on the schedule wire.
+    guid(&caller)?;
+    let spec = Spec {
+        name: args["name"].as_str().unwrap_or_default().into(),
+        trigger: mcp_cron(args)?,
+        target: Target::Agent { id: caller.clone() },
+        prompt: string(args, "prompt")?,
+    };
+    let max_runs = args["maxRuns"].as_u64().map(u32::try_from).transpose()?;
+    let expires_after = args["expiresIn"].as_str().map(expiry_seconds).transpose()?;
+    let mut authorization = args.clone();
+    authorization["agentId"] = json!(caller);
+    authorization["target"] = json!({"type":"agent","agentId":caller});
+    principal.check(h.policy.as_ref(), "schedule/create", &authorization)?;
+    let mut send_scope = scope;
+    send_scope["prompt"] = json!(spec.prompt);
+    principal.check(h.policy.as_ref(), "agent.send", &send_scope)?;
+    tokio::task::spawn_blocking(move || {
+        let now = Utc::now().timestamp();
+        let mut store = Schedules::open(&home)?;
+        let schedule = store.create_heartbeat(spec, now, max_runs, expires_after, &key)?;
+        let has_timezone = matches!(schedule.spec.trigger, Trigger::ZonedCron { .. });
+        let mut summary = project(&store, schedule, &HashMap::new(), false, now, true)?;
+        if !has_timezone && let Some(cadence) = summary["cadence"].as_object_mut() {
+            cadence.remove("timezone");
+        }
+        Ok(summary)
+    })
+    .await?
+}
+
+fn mcp_cron(input: &Value) -> Result<Trigger> {
+    let expression = string(input, "cron")?;
+    Ok(match input["timezone"].as_str() {
+        Some(timezone) => Trigger::ZonedCron {
+            expression,
+            timezone: timezone.to_owned(),
+        },
+        None => Trigger::Cron { expression },
+    })
+}
+
 async fn create_mcp_spec(h: &Host, input: &Value) -> Result<Spec> {
     ensure!(
         input["archiveOnFinish"] == false,
         "set archiveOnFinish to false; automatic archival is unsupported"
     );
     let prompt = string(input, "prompt")?;
-    let expression = string(input, "cron")?;
-    let trigger = match input["timezone"].as_str() {
-        Some(timezone) => Trigger::ZonedCron {
-            expression,
-            timezone: timezone.to_owned(),
-        },
-        None => Trigger::Cron { expression },
-    };
+    let trigger = mcp_cron(input)?;
     let opt = |key: &str| input[key].as_str().map(str::to_owned);
     let cwd = opt("cwd");
     let launch_workspace = opt("workspaceId");
@@ -706,6 +810,123 @@ mod tests {
             }
             Ok(())
         }
+    }
+
+    struct HeartbeatPolicy {
+        deny_send: AtomicBool,
+        deny_delete: AtomicBool,
+    }
+
+    impl AccessPolicy for HeartbeatPolicy {
+        fn authorize(&self, _: Origin, _: Option<&str>, method: &str, args: &Value) -> Result<()> {
+            ensure!(
+                !method.starts_with("schedule.tools."),
+                "unmapped schedule alias"
+            );
+            if matches!(method, "schedule/create" | "schedule/delete" | "agent.send") {
+                ensure!(
+                    args["agentId"]
+                        .as_str()
+                        .is_some_and(|id| id.starts_with("agt_"))
+                        && args["workspaceId"].is_string(),
+                    "missing resolved heartbeat scope"
+                );
+            }
+            match method {
+                "agent.send" if self.deny_send.load(Ordering::SeqCst) => {
+                    anyhow::bail!("heartbeat prompt delivery denied");
+                }
+                "schedule/delete" if self.deny_delete.load(Ordering::SeqCst) => {
+                    anyhow::bail!("heartbeat removal denied");
+                }
+                _ => Ok(()),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn mcp_heartbeat_checks_resolved_policy_before_write() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let home = temp.path().join("home");
+        crate::init_home(&home)?;
+        std::fs::write(
+            home.join("config.json"),
+            json!({"providers":{"codex":{"command":temp.path().join("unused-fixture")}}})
+                .to_string(),
+        )?;
+        let policy = Arc::new(HeartbeatPolicy {
+            deny_send: AtomicBool::new(true),
+            deny_delete: AtomicBool::new(true),
+        });
+        let worker = tokio::spawn(crate::serve_with_policy(
+            home.clone(),
+            Some("127.0.0.1:0".into()),
+            None,
+            policy.clone(),
+        ));
+        let endpoint = timeout(Duration::from_secs(15), async {
+            loop {
+                if let Ok(endpoint) = crate::read_endpoint(&home) {
+                    break endpoint;
+                }
+                sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await?;
+        let token = std::fs::read_to_string(home.join("runtime/local-credential"))?;
+        let mut client =
+            Client::connect(&format!("ws://{}/ws", endpoint.listen), Auth::Local(token)).await?;
+        let workspace = client
+            .request("workspace.create", json!({"cwd":temp.path()}))
+            .await?;
+        let agent = client
+            .request(
+                "agent.create",
+                json!({"workspaceId":workspace["id"],"provider":"codex"}),
+            )
+            .await?;
+        let create = json!({"workspaceId":workspace["id"],"callerAgentId":agent["id"],
+            "prompt":"fixture heartbeat","cron":"0 0 1 1 *"});
+        let rejected = client
+            .request_keyed("schedule.tools.create-heartbeat", create.clone(), "fixture")
+            .await
+            .unwrap_err();
+        assert!(
+            rejected
+                .to_string()
+                .contains("heartbeat prompt delivery denied"),
+            "{rejected}"
+        );
+        assert!(Schedules::open(&home)?.list()?.is_empty());
+
+        policy.deny_send.store(false, Ordering::SeqCst);
+        let job = client
+            .request_keyed("schedule.tools.create-heartbeat", create, "fixture")
+            .await?;
+        let delete = json!({"workspaceId":workspace["id"],"callerAgentId":agent["id"],
+            "scheduleId":job["id"]});
+        let rejected = client
+            .request("schedule.tools.delete-heartbeat", delete.clone())
+            .await
+            .unwrap_err();
+        assert!(
+            rejected.to_string().contains("heartbeat removal denied"),
+            "{rejected}"
+        );
+        assert_eq!(Schedules::open(&home)?.list()?.len(), 1);
+
+        policy.deny_delete.store(false, Ordering::SeqCst);
+        assert_eq!(
+            client
+                .request("schedule.tools.delete-heartbeat", delete)
+                .await?,
+            json!({"success":true})
+        );
+        assert!(Schedules::open(&home)?.list()?.is_empty());
+
+        client.request("daemon.stop", json!({})).await?;
+        timeout(Duration::from_secs(5), worker).await???;
+        Ok(())
     }
 
     #[tokio::test]

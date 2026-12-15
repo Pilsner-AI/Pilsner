@@ -1,7 +1,7 @@
 //! Bind the launch context only after validating the public tool arguments.
 use super::{
-    actions, activity, create, providers, schedules, scripts, terminals, tools, workspace_actions,
-    workspaces,
+    actions, activity, create, hosts, permissions, providers, schedules, scripts, terminals, tools,
+    workspace_actions, workspaces,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -25,7 +25,11 @@ enum Reply {
 pub(super) fn keyed(name: &str) -> bool {
     matches!(
         name,
-        "create_agent" | "create_schedule" | "run_schedule_once" | "send_agent_prompt"
+        "create_agent"
+            | "create_schedule"
+            | "create_heartbeat"
+            | "run_schedule_once"
+            | "send_agent_prompt"
     )
 }
 
@@ -73,6 +77,10 @@ impl Call {
             scripts::prepare(name, input)?
         } else if providers::handles(name) {
             providers::prepare(name, input)?
+        } else if hosts::handles(name) {
+            hosts::prepare(input)?
+        } else if permissions::handles(name) {
+            permissions::prepare(name, input, workspace, agent)?
         } else if activity::handles(name) {
             if name == "set_agent_mode" {
                 reply = Reply::Mode;
@@ -99,7 +107,12 @@ impl Call {
         };
 
         let setting = method == "agent.update" && args.get("settings").is_some();
-        let schedule = method == "schedule.tools.create";
+        let schedule = matches!(
+            method,
+            "schedule.tools.create"
+                | "schedule.tools.create-heartbeat"
+                | "schedule.tools.delete-heartbeat"
+        );
         let scoped =
             matches!(method, "provider.tools.inspect" | "agent.activity") || setting || schedule;
         let needs_workspace = matches!(method, "workspace.inspect" | "workspace.update")

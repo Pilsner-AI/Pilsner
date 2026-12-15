@@ -118,7 +118,7 @@ def exercise(binary, root):
         )["id"]
         tools = rpc("tools/list", {})["result"]["tools"]
         advertised = {tool["name"]: tool for tool in tools if tool["name"] in TOOLS}
-        assert advertised.keys() == TOOLS and "create_heartbeat" not in {t["name"] for t in tools}
+        assert advertised.keys() == TOOLS
         assert advertised["list_schedules"]["annotations"]["readOnlyHint"]
         assert advertised["delete_schedule"]["annotations"]["destructiveHint"]
         assert call("list_schedules")["schedules"][0]["id"] == interval

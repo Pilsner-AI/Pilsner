@@ -162,6 +162,9 @@ impl Host {
         if mcp_actions::handles(action) {
             return self.mcp_agent_action(principal, action, args, key).await;
         }
+        if mcp_permissions::handles(action) {
+            return self.mcp_permission(principal, action, args).await;
+        }
         if terminals::handles(action) {
             return self.terminal_tool(principal, action, args).await;
         }
@@ -173,6 +176,7 @@ impl Host {
         let opt = |key: &str| args[key].as_str().map(str::to_owned);
         let bool_opt = |key: &str| args[key].as_bool().unwrap_or_default();
         match action {
+            "host.directory" => self.host_directory(&principal, &args).await,
             "script.list" => self.script_inventory(string(&args, "workspaceId")?).await,
             "script.start" | "script.stop" => {
                 let method = if action == "script.start" {

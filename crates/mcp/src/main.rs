@@ -3,6 +3,8 @@ mod actions;
 mod activity;
 mod call;
 mod create;
+mod hosts;
+mod permissions;
 mod providers;
 mod schedules;
 mod scripts;

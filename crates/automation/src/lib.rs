@@ -108,7 +108,8 @@ impl Spec {
             !s.trim().is_empty() && s.len() <= max && !s.contains('\0')
         }
         ensure!(
-            nonempty(&self.name, 128),
+            nonempty(&self.name, 128)
+                || (self.name.is_empty() && matches!(self.target, Target::Agent { .. })),
             "invalid schedule name (128 byte limit)"
         );
         ensure!(
@@ -284,6 +285,7 @@ impl Store {
             now,
             CreationLimits::Absolute(limits),
             request,
+            false,
         )
     }
 
@@ -306,30 +308,111 @@ impl Store {
                 expires_after,
             },
             request,
+            false,
         )
+    }
+
+    /// A named heartbeat refreshes the caller's matching incomplete job.
+    pub fn create_heartbeat(
+        &mut self,
+        spec: Spec,
+        now: i64,
+        max_runs: Option<u32>,
+        expires_after: Option<i64>,
+        request: &str,
+    ) -> Result<Schedule> {
+        ensure!(
+            matches!(spec.target, Target::Agent { .. })
+                && matches!(
+                    spec.trigger,
+                    Trigger::Cron { .. } | Trigger::ZonedCron { .. }
+                ),
+            "heartbeats require an existing agent and cron cadence"
+        );
+        let limits = match expires_after {
+            Some(expires_after) => CreationLimits::Relative {
+                max_runs,
+                expires_after,
+            },
+            None => CreationLimits::Absolute(Limits {
+                max_runs,
+                expires_at: None,
+            }),
+        };
+        Ok(self
+            .create_inner(spec, true, now, limits, Some(request), true)?
+            .0)
     }
 
     fn create_inner(
         &mut self,
-        spec: Spec,
+        mut spec: Spec,
         enabled: bool,
         now: i64,
         requested_limits: CreationLimits,
         request: Option<&str>,
+        heartbeat: bool,
     ) -> Result<(Schedule, bool)> {
         spec.validate()?;
-        let next = spec.trigger.next(now)?;
-        let id = format!("sch_{}", Uuid::new_v4().simple());
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let existing = if heartbeat
+            && !spec.name.is_empty()
+            && let Target::Agent { id } = &spec.target
+        {
+            let mut query = tx.prepare(
+                "SELECT * FROM schedules
+                 WHERE json_extract(spec,'$.target.kind')='agent'
+                   AND json_extract(spec,'$.target.id')=?1 AND json_extract(spec,'$.name')=?2
+                   AND (expires_at IS NULL OR expires_at>?3)
+                   AND (max_runs IS NULL OR run_count<max_runs)
+                 ORDER BY created_at,id LIMIT 1",
+            )?;
+            let mut rows = query.query(params![id, spec.name, now])?;
+            rows.next()?.map(decode).transpose()?
+        } else {
+            None
+        };
+        let id = existing
+            .as_ref()
+            .map(|s| s.id.clone())
+            .unwrap_or_else(|| format!("sch_{}", Uuid::new_v4().simple()));
         if let Some(key) = request
-            && let Some(known) = history::creation(&tx, key, &id, &spec, enabled, requested_limits)?
+            && let Some(known) =
+                history::creation(&tx, key, &id, &spec, enabled, requested_limits, heartbeat)?
         {
             return Ok((get(&tx, &known)?, false));
         }
         let limits = requested_limits.resolve(now)?;
         limits.validate(now)?;
+        if let Some(current) = existing {
+            if let (Trigger::Cron { expression }, Trigger::ZonedCron { timezone, .. }) =
+                (&spec.trigger, current.spec.trigger)
+            {
+                spec.trigger = Trigger::ZonedCron {
+                    expression: expression.clone(),
+                    timezone,
+                };
+            }
+            let next = spec.trigger.next(now)?;
+            tx.execute(
+                "UPDATE schedules SET spec=?1,enabled=1,next_at=?2,updated_at=?3,
+                    paused_at=NULL,max_runs=?4,expires_at=?5 WHERE id=?6",
+                params![
+                    serde_json::to_string(&spec)?,
+                    next,
+                    now,
+                    limits.max_runs,
+                    limits.expires_at,
+                    id
+                ],
+            )?;
+            let schedule = get(&tx, &id)?;
+            tx.commit()?;
+            return Ok((schedule, false));
+        }
+        let next = spec.trigger.next(now)?;
         let count: i64 = tx.query_row("SELECT count(*) FROM schedules", [], |r| r.get(0))?;
         ensure!(count < MAX_JOBS, "schedule limit reached");
         tx.execute(
@@ -341,8 +424,9 @@ impl Store {
                 enabled.then_some(next),now,(!enabled).then_some(now),limits.max_runs,limits.expires_at
             ],
         )?;
+        let schedule = get(&tx, &id)?;
         tx.commit()?;
-        Ok((self.get(&id)?, true))
+        Ok((schedule, true))
     }
 
     pub fn list(&self) -> Result<Vec<Schedule>> {
@@ -398,14 +482,31 @@ impl Store {
     }
 
     pub fn remove(&mut self, id: &str) -> Result<()> {
+        self.remove_scoped(id, None)
+    }
+
+    /// Remove a heartbeat without leaving it paused if deletion fails.
+    pub fn remove_heartbeat(&mut self, id: &str, caller: &str) -> Result<()> {
+        self.remove_scoped(id, Some(caller))
+    }
+
+    fn remove_scoped(&mut self, id: &str, caller: Option<&str>) -> Result<()> {
         let _dispatch = self.lock("dispatch.lock")?;
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        ensure!(
-            !get(&tx, id)?.enabled,
-            "pause the schedule before removing it"
-        );
+        if let Some(caller) = caller {
+            let schedule = get(&tx, id).context("unknown heartbeat ID")?;
+            ensure!(
+                matches!(schedule.spec.target, Target::Agent { id } if id == caller),
+                "unknown heartbeat ID"
+            );
+        } else {
+            ensure!(
+                !get(&tx, id)?.enabled,
+                "pause the schedule before removing it"
+            );
+        }
         tx.execute("DELETE FROM schedules WHERE id=?1", [id])?;
         // Keep any adoption receipt to prevent recreating removed schedules.
         tx.commit()?;

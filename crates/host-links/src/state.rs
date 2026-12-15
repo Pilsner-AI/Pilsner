@@ -85,16 +85,7 @@ fn database(dir: &Path, name: &str) -> Result<Connection> {
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
         Err(e) => return Err(e).context("create private host link directory (parent must exist)"),
     }
-    let info = fs::symlink_metadata(dir)?;
-    ensure!(info.is_dir(), "host link directory cannot be a symlink");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        ensure!(
-            info.permissions().mode() & 0o077 == 0,
-            "host link directory must be private (mode 0700)"
-        );
-    }
+    private_directory(&fs::symlink_metadata(dir)?)?;
     let path = dir.join(name);
     let mut open = OpenOptions::new();
     open.create_new(true).write(true);
@@ -108,7 +99,31 @@ fn database(dir: &Path, name: &str) -> Result<Connection> {
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
         Err(e) => return Err(e.into()),
     }
-    let info = fs::symlink_metadata(&path)?;
+    private_database(&fs::symlink_metadata(&path)?)?;
+    let db = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    )?;
+    db.busy_timeout(Duration::from_secs(3))?;
+    db.pragma_update(None, "trusted_schema", false)?;
+    db.pragma_update(None, "secure_delete", true)?;
+    Ok(db)
+}
+
+fn private_directory(info: &fs::Metadata) -> Result<()> {
+    ensure!(info.is_dir(), "host link directory cannot be a symlink");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        ensure!(
+            info.permissions().mode() & 0o077 == 0,
+            "host link directory must be private (mode 0700)"
+        );
+    }
+    Ok(())
+}
+
+fn private_database(info: &fs::Metadata) -> Result<()> {
     ensure!(info.is_file(), "host link database must be a regular file");
     #[cfg(unix)]
     {
@@ -118,14 +133,7 @@ fn database(dir: &Path, name: &str) -> Result<Connection> {
             "host link database must be private (mode 0600)"
         );
     }
-    let db = Connection::open_with_flags(
-        path,
-        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
-    )?;
-    db.busy_timeout(Duration::from_secs(3))?;
-    db.pragma_update(None, "trusted_schema", false)?;
-    db.pragma_update(None, "secure_delete", true)?;
-    Ok(db)
+    Ok(())
 }
 
 fn initialize(db: &mut Connection, schema: &str) -> Result<()> {
@@ -323,6 +331,45 @@ impl Owner {
 }
 
 impl Registry {
+    /// Discover paired destinations without selecting credentials, creating a
+    /// registry, or dialing any host. Reachability is not tracked here.
+    pub fn destination_ids(private_dir: &Path) -> Result<Vec<String>> {
+        let metadata = match fs::symlink_metadata(private_dir) {
+            Ok(metadata) => metadata,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(err) => return Err(err.into()),
+        };
+        private_directory(&metadata)?;
+        let path = private_dir.join("registry.db");
+        let metadata = match fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(err) => return Err(err.into()),
+        };
+        private_database(&metadata)?;
+        let db = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )?;
+        db.busy_timeout(Duration::from_secs(3))?;
+        db.pragma_update(None, "trusted_schema", false)?;
+        let version: u32 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        ensure!(version == 1, "unsupported host registry schema");
+        let mut query = db.prepare("SELECT id FROM hosts ORDER BY id")?;
+        let mut rows = query.query([])?;
+        let mut hosts = Vec::new();
+        while let Some(row) = rows.next()? {
+            let id: String = row.get(0)?;
+            valid_id(&id)?;
+            hosts.push(id);
+            ensure!(
+                hosts.len() <= MAX_LABELS as usize,
+                "host registry limit exceeded"
+            );
+        }
+        Ok(hosts)
+    }
+
     pub fn open(private_dir: &Path) -> Result<Self> {
         let mut db = database(private_dir, "registry.db")?;
         initialize(

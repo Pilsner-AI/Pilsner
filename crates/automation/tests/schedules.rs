@@ -118,6 +118,52 @@ fn relative_creation_retry_keeps_the_original_deadline_after_restart() {
 }
 
 #[test]
+fn heartbeat_delete_serializes_with_dispatch_and_scopes_by_caller() {
+    let root = TempDir::new().unwrap();
+    let mut store = Store::open(root.path()).unwrap();
+    let mut heartbeat = spec("specific heartbeat", 10);
+    heartbeat.trigger = Trigger::Cron {
+        expression: "*/5 * * * *".into(),
+    };
+    let job = store
+        .create_heartbeat(heartbeat.clone(), 100, Some(1), Some(50), "create")
+        .unwrap();
+    assert!(store.remove_heartbeat(&job.id, "different-agent").is_err());
+    assert!(store.get(&job.id).unwrap().enabled);
+
+    let run = store.begin_manual(&job.id, None, 101).unwrap().unwrap();
+    let mut competing = Store::open(root.path()).unwrap();
+    assert!(
+        competing
+            .remove_heartbeat(&job.id, "agt_fixture")
+            .unwrap_err()
+            .to_string()
+            .contains("dispatch.lock")
+    );
+    store
+        .finish(run, Some(&serde_json::json!({})), 102)
+        .unwrap();
+
+    let replacement = store
+        .create_heartbeat(heartbeat.clone(), 103, Some(1), Some(50), "create-again")
+        .unwrap();
+    assert_ne!(job.id, replacement.id);
+    assert!(replacement.enabled);
+    assert_eq!(replacement.expires_at, Some(153));
+    assert!(store.remove(&replacement.id).is_err());
+    store
+        .remove_heartbeat(&replacement.id, "agt_fixture")
+        .unwrap();
+    assert!(store.get(&replacement.id).is_err());
+    assert!(
+        store
+            .create_heartbeat(heartbeat, 105, Some(1), Some(50), "create-again")
+            .is_err()
+    );
+    assert_eq!(store.list().unwrap().len(), 1);
+}
+
+#[test]
 fn upgrade_preserves_paused_jobs_without_reissuing_old_attempts() {
     let root = TempDir::new().unwrap();
     let dir = root.path().join("automation");

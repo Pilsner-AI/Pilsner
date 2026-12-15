@@ -53,6 +53,18 @@ names, branches and provider/model. includeArchived and includeBackground
 default to false. The reply contains agents, totalCount and hasMore.
 An explicit archived flag on either list retains the older response shape.
 
+`list_hosts` reads the local daemon ID and registered destinations without
+opening connections. Unknown labels and reachability are null. Pairing
+secrets, device keys and relay addresses are not returned.
+
+`list_pending_permissions` shows currently available one-use decisions.
+An agent can review descendants in its launch workspace; it cannot grant
+itself permission. A standalone companion can review requests within its
+configured workspace, or across the host without a binding. Use the
+returned agentId and request ID with `respond_to_permission`. Responses
+must choose an offered action. Provider command text and raw inputs are
+omitted. Review the full action in the trusted interface before approving.
+
 `inspect_workspace`, `rename_workspace` and `update_workspace` select a
 workspace by ID. You may omit the ID if the companion was launched with
 `--workspace-id` or `PILSNER_WORKSPACE_ID`. Provider processes inherit the
@@ -114,6 +126,11 @@ to true. New worker operations require a matching Pilsner terminal worker.
 
 `list_schedules`, `inspect_schedule` and `schedule_logs` show schedules that
 start new agents. Heartbeats belong to existing agents and are separate.
+An agent with its registered workspace can use `create_heartbeat` with
+prompt, cron and optional timezone, name, maxRuns, expiresIn and
+idempotencyKey. Repeating a name refreshes the same unfinished heartbeat.
+A keyed retry does not extend the expiry or revive a deleted job.
+`delete_heartbeat` accepts only an ID belonging to the caller.
 `create_schedule` currently requires a registered local workspace and
 archiveOnFinish set to false. Set an optional maxRuns or expiresIn (for
 example, 2h30m). Use `run_schedule_once` without shifting the next cron
