@@ -108,10 +108,15 @@ struct Input {
     #[arg(long, requires = "workspace")]
     title: Option<String>,
     /// Run each invocation in its own Git worktree.
-    #[arg(long, requires_all = ["workspace", "archive_on_finish"])]
+    #[arg(long, requires_all = ["workspace", "archive_on_finish"], conflicts_with = "agent")]
     worktree: bool,
     /// Archive (true) or retain (false) each run's workspace after its initial turn.
-    #[arg(long, requires = "workspace", value_name = "true|false")]
+    #[arg(
+        long,
+        requires = "workspace",
+        conflicts_with = "agent",
+        value_name = "true|false"
+    )]
     archive_on_finish: Option<bool>,
     #[arg(long)]
     name: String,
