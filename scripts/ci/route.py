@@ -31,6 +31,8 @@ def select(paths):
                 enable("packages")
         elif path.startswith("tests/"):
             enable("core", "export")
+            if path == "tests/index_journey.py":
+                enable("web")
         elif path.startswith(("apps/", "sdk/")):
             enable("web", "export")
         elif path.startswith("enterprise-host/"):

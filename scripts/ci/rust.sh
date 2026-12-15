@@ -40,7 +40,7 @@ case "$mode" in
     cargo +1.97.1 clippy --manifest-path "$manifest" --locked --all-targets "${workspace_flags[@]}" "${features[@]}" -- -D warnings
     cargo +1.97.1 test --manifest-path "$manifest" --locked "${workspace_flags[@]}" "${features[@]}"
     if [[ "$workspace" == core ]]; then
-        cargo +1.97.1 build --locked -p pilsner-cli -p pilsner-terminal-worker -p pilsner-relay
+        cargo +1.97.1 build --locked -p pilsner-cli -p pilsner-terminal-worker -p pilsner-relay -p pilsner-mcp -p pilsner-automation
         python3 tests/host_journey.py target/debug/pilsner
         python3 tests/pairing.py target/debug/pilsner
     fi
