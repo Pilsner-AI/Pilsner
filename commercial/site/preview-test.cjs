@@ -2,6 +2,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
+const { checkContacts } = require("./contact-test.cjs");
 const { chromium } = require(process.env.PILSNER_PLAYWRIGHT_MODULE || "playwright");
 
 async function run() {
@@ -31,8 +32,9 @@ async function run() {
           links.map((a) => a.getAttribute("href").split("#")[0])
         );
         for (const file of files) {
-          if (file) assert(fs.existsSync(path.join(root, file)), file);
+          if (file && !file.startsWith("mailto:")) assert(fs.existsSync(path.join(root, file)), file);
         }
+        await checkContacts(page, slug === "index" ? "/" : "/" + slug);
         if (slug === "index") {
           await page.locator('[data-task="1"]').click();
           await page.locator('[data-pane="terminal"]').click();

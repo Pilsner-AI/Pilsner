@@ -22,7 +22,7 @@ a{color:var(--green);text-underline-offset:4px}
 .icon{width:19px;height:19px;flex:none;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linejoin:round;stroke-linecap:round}
 .skip{position:fixed;left:8px;top:8px;z-index:8;padding:.65rem;background:white;transform:translateY(-170%)}
 .skip:focus{transform:none}
-.mast,.footer{display:flex;justify-content:space-between;align-items:center;gap:1rem}
+.mast,.footer-main{display:flex;justify-content:space-between;align-items:center;gap:1rem}
 .mast{position:relative;z-index:5;min-height:84px}
 .wordmark{display:inline-flex;align-items:center;gap:8px;font:800 30px/1 var(--display);letter-spacing:-.067em;color:var(--ink);text-decoration:none}
 #nav-toggle{display:none}
@@ -134,7 +134,12 @@ h3{font-size:24px;margin:20px 0 12px}
 .faq summary::after{content:"+";color:var(--green);font-size:24px;line-height:1;font-weight:400}
 .faq details[open] summary::after{content:"\2212"}
 .faq p{margin-top:16px}
-.footer{border-top:1px solid var(--line);min-height:108px}
+.footer{border-top:1px solid var(--line)}
+.footer-main{min-height:84px}
+.footer .footer-contact{border-top:1px solid var(--line);gap:10px 26px;flex-wrap:wrap;padding:17px 0 28px}
+.footer-contact span{font:400 12px var(--code);color:var(--muted);text-transform:uppercase;letter-spacing:.07em}
+.footer .footer-contact a{color:var(--green);text-decoration:underline}
+.contact-note{margin-top:22px;color:var(--muted)}
 .footer .wordmark{font-size:23px}
 .footer nav a{font-size:14px}
 .subpage{max-width:1040px;padding:78px 0 115px;min-height:72vh}
@@ -255,9 +260,11 @@ textarea{resize:vertical}
  .features{margin-top:34px}
  .features article{padding-top:23px}
  .features h3{margin-top:11px}
- .editions,.footer{flex-direction:column;align-items:start}
+ .editions,.footer-main{flex-direction:column;align-items:start}
  .editions{padding:32px 24px}
- .footer{padding:32px 0}
+ .footer-main{padding:28px 0;min-height:0}
+ .footer .footer-contact{gap:12px 20px}
+ .footer-contact span{flex-basis:100%}
  .footer nav{gap:14px 24px;flex-wrap:wrap}
  .subpage{padding:46px 0 75px}
  .page-head h1{font-size:45px}

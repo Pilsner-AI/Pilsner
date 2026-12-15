@@ -4,6 +4,7 @@ const { spawn, execFileSync } = require("node:child_process");
 const { mkdtempSync, rmSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
+const { checkContacts } = require("./contact-test.cjs");
 const { chromium } = require(process.env.PILSNER_PLAYWRIGHT_MODULE || "playwright");
 
 async function main() {
@@ -30,6 +31,9 @@ async function main() {
         assert.equal((await page.goto(origin + path, {waitUntil:"networkidle"})).status(), 200);
         assert.match(await page.locator("h1:visible").innerText(), new RegExp(heading));
         assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), path);
+        await checkContacts(page, path);
+        assert.equal(await page.getByRole("navigation", { name: "Footer navigation" })
+          .getByRole("link", { name: "Contact sales" }).getAttribute("href"), "/sales");
         if (path === "/") {
           await page.evaluate(() => document.fonts.ready);
           assert(await page.evaluate(() =>

@@ -129,11 +129,12 @@
       </article>
     </div>
     <!-- service --><p class="inset">Need a billing access key or a different arrangement? <a href="/sales">Send an inquiry &#8594;</a></p><!-- /service -->
+    <p class="contact-note">Questions about Enterprise? <a href="mailto:sales@pilsner.app">Email Enterprise sales</a>.</p>
   </section>
   <section data-page="/docs" hidden class="subpage shell">
     <header class="page-head"><p class="eyebrow"><span></span> REFERENCE / 03</p><h1>From desk to fleet<span class="period">.</span></h1><p class="intro">Understand what stays local, what the signed documents control, and how to keep owner access available.</p></header>
     <div class="docs">
-      <nav aria-label="On this page"><a href="#local">01 / Community</a><a href="#enroll">02 / Enterprise</a><a href="#policy">03 / Policy and renewal</a><a href="#identity">04 / Identity</a></nav>
+      <nav aria-label="On this page"><a href="#local">01 / Community</a><a href="#enroll">02 / Enterprise</a><a href="#policy">03 / Policy and renewal</a><a href="#identity">04 / Identity</a><a href="#help">05 / Support and security</a></nav>
       <div class="prose">
         <article id="local"><h2>Start with Community.</h2><p>Open a repository in the local workbench. Create a worktree for an isolated change, then start or resume an agent in that workspace. The provider you select controls where model requests are sent.</p><a href="/download">See available downloads &#8594;</a></article>
         <article id="enroll"><h2>Enroll a managed machine.</h2><p>Get your organization and machine IDs from your Enterprise administrator. Install the signed license and independently supplied trust configuration. Enrollment starts with a one-time token and requires a proof signed by the machine key.</p><pre><code>pilsner-enterprise --db DB --trust-file TRUST \
@@ -141,6 +142,10 @@
         <article id="policy"><h2>Install a policy lease.</h2><p>A lease belongs to one machine and the current license revision. If a lease is missing or expired while the license is active, managed actions are denied. At the exact license expiry, the machine returns to Community authorization. Renew before expiry and distribute the new license and leases.</p><pre><code>pilsner-enterprise --db DB --trust-file TRUST \
   install-policy ORG MACHINE signed-policy.json</code></pre></article>
         <article id="identity"><h2>Configure your directory.</h2><p>Use a scoped SCIM provisioning credential. Link a verified OIDC or SAML subject to a directory user ID; email alone does not create a link. Preserve local owner access so an administrator can recover when the identity provider is unavailable.</p></article>
+        <article id="help"><h2>Get help or report a vulnerability.</h2>
+          <p>For help installing or using Pilsner, email <a href="mailto:support@pilsner.app">support@pilsner.app</a>. Include your Pilsner version, operating system, and what you expected to happen.</p>
+          <p>To report a suspected vulnerability privately, email <a href="mailto:security@pilsner.app">security@pilsner.app</a>. Include the affected version, steps to reproduce, and the potential impact. Remove credentials, access keys, and personal data before sending.</p>
+        </article>
       </div>
     </div>
   </section>
@@ -159,6 +164,7 @@
       </div>
     </div>
     <p id="account-result" role="status"></p>
+    <p class="contact-note">Need help with billing or your license? <a href="mailto:support@pilsner.app">Email support</a>. Do not include your billing access key.</p>
   </section>
   <section data-page="/sales" hidden class="subpage shell">
     <header class="page-head"><p class="eyebrow"><span></span> SALES / 06</p><h1>Tell us about your fleet<span class="period">.</span></h1><p class="intro">Share your approximate machine count and what you need from Enterprise. The team can follow up at your work email.</p></header>
@@ -166,8 +172,18 @@
   </section>
 </main>
 <footer class="footer shell">
-  <a class="wordmark" href="/"><img src="/hop.svg" width="23" height="27" alt="">Pilsner</a>
-  <nav aria-label="Footer navigation"><a href="/docs">Docs</a><a href="/pricing">Pricing</a><!-- service --><a href="/sales">Contact sales</a><!-- /service --><a href="/fonts/licenses.txt">Font licenses</a></nav>
+  <div class="footer-main">
+    <a class="wordmark" href="/"><img src="/hop.svg" width="23" height="27" alt="">Pilsner</a>
+    <nav aria-label="Footer navigation"><a href="/docs">Docs</a><a href="/pricing">Pricing</a><!-- service --><a href="/sales">Contact sales</a><!-- /service --><a href="/fonts/licenses.txt">Font licenses</a></nav>
+  </div>
+  <nav class="footer-contact" aria-label="Contact">
+    <span>Contact</span>
+    <a href="mailto:info@pilsner.app">General questions</a>
+    <a href="mailto:sales@pilsner.app">Enterprise sales</a>
+    <a href="mailto:support@pilsner.app">Product support</a>
+    <a href="mailto:security@pilsner.app">Report a vulnerability</a>
+    <a href="mailto:legal@pilsner.app">Legal inquiries</a>
+  </nav>
 </footer>
 </body>
 </html>

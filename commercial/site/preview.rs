@@ -147,3 +147,19 @@ fn main() -> io::Result<()> {
     println!("Created {}", out.display());
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn public_pages_keep_contact_links_without_service_routes() {
+        for routes in ROUTES.windows(2) {
+            let html = page(routes[0], routes[1]);
+            for mailbox in ["info", "sales", "support", "security", "legal"] {
+                assert!(html.contains(&format!("href=\"mailto:{mailbox}@pilsner.app\"")));
+            }
+            assert!(!html.contains("href=\"sales.html\""));
+        }
+    }
+}
