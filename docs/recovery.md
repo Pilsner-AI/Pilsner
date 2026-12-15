@@ -17,12 +17,111 @@ excludes worktrees, runtime credentials, identities, configuration, Hub,
 pairings and the separate automation database. Restore those from a complete
 backup as applicable.
 
-For a full home backup, stop the daemon before copying its data directory. Preserve the database and its
-WAL/SHM sidecars together, the identities directory, configuration and the worktree
-directories. A Git checkout can contain uncommitted changes outside the database.
-Keep backup permissions private. Restore to a fresh home with the source stopped;
-never let two hosts use one identity concurrently. Keep a copy of the original
-before any schema change. The daemon refuses unsupported reader versions.
+## Full home backup
+
+A cold copy keeps the host database, host identity and pairings (including
+`identities/links/owner.db`), configuration, automation database
+(`automation/schedules.db`), and managed worktrees and their setup journals.
+Keep every database and any SQLite sidecars it has at the time of the copy
+together. Back up external project checkouts separately, including their
+`.git` directories, local branches, uncommitted files, and any Git
+administrative data outside the checkout. Git links a managed worktree and
+its source repository in both directions.
+
+Stop the daemon, the local automation service, and any connectors or other
+processes that can write this home or the project checkouts. Close terminal
+sessions and workspace services before the stop if they can still write files.
+A daemon stop can leave the terminal worker running. Wait for all writes to
+stop before copying. For a service managed by a supervisor, stop it through
+the supervisor and prevent it from restarting during the copy and restore.
+
+For example, on Unix, set `home` and `project` to the absolute source paths
+and `backup` to an existing private directory outside them. Repeat the
+project copy for each external checkout:
+
+```sh
+umask 077
+pilsner --home "$home" daemon stop
+# Wait until "$home/runtime/endpoint.json" is gone. Confirm other writers are stopped.
+tar --exclude=./runtime -C "$home" -cpf "$backup/host.tar" .
+tar -C "$project" -cpf "$backup/project.tar" .
+```
+
+Use new archive names and store the archives privately. Do not follow symlinks
+when packing; back up persistent targets separately if you need them.
+Exclude the entire home `runtime/`: it holds transient credentials, endpoint
+and worker records, locks, and sockets. The replacement daemon creates its own
+endpoint and local credential. Terminal sessions and in-flight processes
+cannot be recovered from the archive.
+
+Back up provider session stores, external configuration and credential files,
+and any client-side host registries separately when needed. A preserved native
+session ID does not recreate a provider's conversation. Hub is a separate
+service: back up its configured SQLite database or PostgreSQL database and
+deployment configuration using its own procedure.
+
+## Restore a stopped installation
+
+Extract only trusted archives, as the account that will run the daemon. Use new
+empty private directories on the destination filesystem:
+
+```sh
+umask 077
+mkdir -m 700 "$restored_home" "$restored_project"
+tar -C "$restored_home" -xpf "$backup/host.tar"
+tar -C "$restored_project" -xpf "$backup/project.tar"
+```
+
+Check that the restored home has no `runtime/`, and keep the home and its
+private subdirectories accessible only to the daemon account (mode `0700`).
+Keep credentials and pairing stores private (mode `0600`). Preserve project
+file permissions, including executable bits. Review `config.json`, especially
+`trustedWorkspaces`, provider commands, relay and listener settings, and
+absolute credential paths. Remove trust for any checkout whose contents or
+ownership you cannot verify before allowing it to run commands.
+
+Park the stopped original and install the newly extracted directories at the
+original absolute paths. Set `parked_home` and `parked_project` to unused
+paths on the corresponding filesystems. Check that they do not exist before
+running these moves:
+
+```sh
+mv "$home" "$parked_home"
+mv "$project" "$parked_project"
+mv "$restored_home" "$home"
+mv "$restored_project" "$project"
+```
+
+Keep the original and backup until validation passes.
+The database stores absolute workspace paths, and Git worktree metadata can
+also point to the old path. Simply starting a copy under a different
+`--home` does not relocate these paths. Never run two copies of the same
+host identity at the same time.
+
+Start only the daemon for the first inspection. Temporarily keep remote
+access isolated if the backup predates device removals or permission changes:
+restoring a backup also restores the pairing grants it contained.
+
+```sh
+pilsner --home "$home" --json daemon start
+pilsner --home "$home" --json workspace list
+pilsner --home "$home" --json logs "$agent"
+pilsner --home "$home" --json queue list "$agent"
+pilsner-automation --home "$home" list
+git -C "$worktree" status --short
+```
+
+Compare the server ID with the source and confirm that checkouts and history
+are readable. Review held prompts and verify current pairing scopes. Start
+automation and connectors only after reviewing the restored schedule and
+operation state; an enabled schedule can dispatch once the scheduler runs.
+Promote a held message only after reviewing it and checking the provider's
+state.
+
+The Unix rehearsal in `tests/home_recovery_journey.py` takes the absolute path
+to the built `pilsner` binary. It uses Node 22, Git, tar, the sibling relay
+and automation binaries, and a synthetic provider on a disposable loopback
+installation.
 
 If a provider's final response was not durable at restart, inspect the provider's
 history and the Pilsner timeline before resubmitting. Pending messages are held.
