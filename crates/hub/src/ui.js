@@ -6,6 +6,11 @@ let editingRevision = 0;
 let entries = [];
 let reviewVersion = 0;
 let selectedEvent = null;
+let runDetailVersion = 0;
+let selectedRunEntry = null;
+let runEntryCounter = 0;
+const runEntries = new Map();
+const runHistorySession = [...crypto.getRandomValues(new Uint32Array(4))].join("-");
 let scheduleVersion = 0;
 let scheduleDraft = null;
 let accessVersion = 0;
@@ -137,6 +142,7 @@ function reviewButton(row) {
   button.setAttribute("aria-label", button.textContent + " " + row.source + " receipt " + row.receipt_id);
   button.dataset.receipt = row.receipt_id;
   button.addEventListener("click", async () => {
+    clearRunNavigation();
     closeEvent();
     const version = reviewVersion;
     try {
@@ -169,6 +175,117 @@ function showEvent(detail) {
   field("replay-event").hidden = !detail.can_replay;
   field("replay-event").disabled = false;
   field("event-detail").hidden = false;
+}
+
+const runPath = (run) => withinOrg("/activity/runs/" + encodeURIComponent(run));
+const runRowControls = () => [...field("runs").querySelectorAll("button[data-run]")];
+const runControl = (id) => runRowControls().find(button => button.dataset.run === id);
+
+function runReviewButton(row) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "quiet";
+  button.textContent = "Review";
+  button.setAttribute("aria-label", "Review run " + row.trigger + " " + row.run_id);
+  button.dataset.run = row.run_id;
+  button.addEventListener("click", () => openRunDetail(row.run_id));
+  return button;
+}
+
+function hideRunDetail(restoreFocus = false) {
+  const entry = selectedRunEntry;
+  selectedRunEntry = null;
+  runDetailVersion++;
+  field("run-detail").hidden = true;
+  field("run-detail-fields").replaceChildren();
+  text("run-detail-status", "");
+  if (restoreFocus && entry) (runControl(entry.id) ?? field("refresh-activity")).focus();
+}
+
+function clearRunNavigation() {
+  runEntries.clear();
+  hideRunDetail();
+  if (history.state?.runEntry) history.replaceState(null, "");
+}
+
+function openRunDetail(id) {
+  if (selectedRunEntry?.id === id) return;
+  closeEvent();
+  // Browser history stores only a tab-local lookup key. Reloads and shared links
+  // cannot resolve it, and filter or access changes discard the lookup table.
+  const key = runHistorySession + ":" + ++runEntryCounter;
+  const entry = { id, url: location.href, depth: (selectedRunEntry?.depth ?? 0) + 1 };
+  runEntries.set(key, entry);
+  history.pushState({ runEntry: key }, "");
+  loadRunDetail(entry);
+}
+
+function runNeighbour(id, shift) {
+  const rows = runRowControls();
+  const index = rows.findIndex(button => button.dataset.run === id);
+  return index < 0 ? undefined : rows[index + shift]?.dataset.run;
+}
+
+function paintRunDetailNavigation() {
+  const id = selectedRunEntry?.id;
+  field("run-detail-prev").disabled = !id || !runNeighbour(id, -1);
+  field("run-detail-next").disabled = !id || !runNeighbour(id, 1);
+}
+
+function showRunDetail(run) {
+  const stamp = (value) => new Date(value).toLocaleString();
+  const pairs = [
+    ["Run", run.run_id], ["Trigger", run.trigger], ["Revision", run.revision],
+    ["Source", run.source], ["Workspace", run.workspace], ["Worker", run.worker ?? "Unassigned"],
+    ["Status", run.status], ["Attempts", run.attempts], ["Created", stamp(run.created_ms)],
+    ["Updated", stamp(run.status_changed_ms)], ["Deadline", stamp(run.deadline_ms)],
+    ["Completion reply", completionReply(run)],
+  ];
+  const fields = field("run-detail-fields");
+  fields.replaceChildren(...pairs.flatMap(([label, value]) => {
+    const term = document.createElement("dt"), data = document.createElement("dd");
+    term.textContent = label;
+    if (value instanceof Node) data.append(value);
+    else data.textContent = value;
+    return [term, data];
+  }));
+  fields.hidden = false;
+}
+
+async function loadRunDetail(entry) {
+  selectedRunEntry = entry;
+  const version = ++runDetailVersion;
+  field("run-detail").hidden = false;
+  field("run-detail-fields").hidden = true;
+  field("run-detail-fields").replaceChildren();
+  field("retry-run-detail").hidden = true;
+  paintRunDetailNavigation();
+  text("run-detail-status", "Loading run...");
+  field("run-detail-title").focus();
+  try {
+    const run = await request(runPath(entry.id));
+    if (version !== runDetailVersion) return;
+    showRunDetail(run);
+    text("run-detail-status", "");
+  } catch (error) {
+    if (version !== runDetailVersion) return;
+    text("run-detail-status", error.message);
+    field("retry-run-detail").hidden = false;
+  }
+}
+
+function navigateRunHistory() {
+  const entry = runEntries.get(history.state?.runEntry);
+  if (entry?.url === location.href) {
+    closeEvent();
+    loadRunDetail(entry);
+    return true;
+  }
+  if (selectedRunEntry?.url === location.href && !history.state?.runEntry) {
+    hideRunDetail(true);
+    return true;
+  }
+  return false;
 }
 
 function showPageControls(view) {
@@ -210,7 +327,8 @@ async function loadActivityPage(view, index = activityPages[view].index, cursor 
     page.loaded = true;
     const rows = activity[view];
     if (view === "runs") {
-      fillTable("runs", rows, ["trigger", "source", "workspace", row => row.worker ?? "Unassigned", "status", completionReply, "created_ms"]);
+      fillTable("runs", rows, ["trigger", "source", "workspace", row => row.worker ?? "Unassigned", "status", completionReply, "created_ms"], runReviewButton);
+      paintRunDetailNavigation();
     } else {
       fillTable("unmatched", rows.map(row => ({ ...row, reason: explain(row.reason)[0] })),
         ["source", "reason", "received_ms"], reviewButton);
@@ -343,6 +461,7 @@ function resetActivityPage(view) {
 }
 function filterActivity(views) {
   closeEvent();
+  if (views.includes("runs")) clearRunNavigation();
   for (const view of views) {
     resetActivityPage(view);
     if (visibleViews().includes(view)) {
@@ -406,6 +525,7 @@ function restoreActivityLink(navigated = false) {
   paintViews();
   if (navigated) {
     clearPrivateActivityFilters();
+    clearRunNavigation();
     closeEvent();
     for (const view of Object.keys(activityPages)) resetActivityPage(view);
     if (field("token").value && field("org").value) refreshActivity().catch(() => {});
@@ -416,13 +536,19 @@ function clearPrivateActivityFilters() {
   for (const id of ["activity-search", "activity-trigger", "activity-worker"]) field(id).value = "";
 }
 restoreActivityLink();
-window.addEventListener("popstate", () => restoreActivityLink(true));
+clearRunNavigation();
+window.addEventListener("popstate", () => {
+  if (!navigateRunHistory()) restoreActivityLink(true);
+});
 handle("activity-search-form", "submit", async () => {
   activitySearch = field("activity-search").value.trim();
   filterActivity(["runs", "unmatched"]);
 }, "activity-status");
 function changeActivityFilter(id, views) {
-  if (linkFields.some(([, fieldId]) => fieldId === id)) writeActivityLink();
+  if (linkFields.some(([, fieldId]) => fieldId === id)) {
+    clearRunNavigation();
+    writeActivityLink();
+  }
   paintViews();
   filterActivity(views);
 }
@@ -455,6 +581,7 @@ for (const view of ["runs", "unmatched"]) {
       const page = activityPages[view];
       if (page.busy) return;
       if (view === "unmatched") closeEvent();
+      else clearRunNavigation();
       if (direction === "prev" && page.index > 0) {
         loadActivityPage(view, page.index - 1).catch(() => {});
       }
@@ -467,6 +594,7 @@ for (const view of ["runs", "unmatched"]) {
 function clearActivity() {
   accessVersion++;
   clearPrivateActivityFilters();
+  clearRunNavigation();
   closeEvent();
   for (const view of Object.keys(activityPages)) resetActivityPage(view);
   text("activity-status", "");
@@ -474,6 +602,18 @@ function clearActivity() {
 }
 field("org").addEventListener("input", clearActivity);
 field("token").addEventListener("input", clearActivity);
+handle("close-run", "click", () => {
+  if (selectedRunEntry) history.go(-selectedRunEntry.depth);
+}, "run-detail-status");
+handle("retry-run-detail", "click", () => {
+  if (selectedRunEntry) return loadRunDetail(selectedRunEntry);
+}, "run-detail-status");
+for (const [direction, shift] of [["prev", -1], ["next", 1]]) {
+  handle("run-detail-" + direction, "click", () => {
+    const id = runNeighbour(selectedRunEntry?.id, shift);
+    if (id) openRunDetail(id);
+  }, "run-detail-status");
+}
 handle("close-event","click",async () => {
   const receipt = selectedEvent?.receipt_id;
   closeEvent();

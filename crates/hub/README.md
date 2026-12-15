@@ -214,6 +214,12 @@ looks at worker output, prompts, credentials, delivery destinations, or raw even
 Both views accept date sort (`received_at`) with `dir=desc` or `dir=asc`;
 runs additionally accept `sort=status`. Continue with the same order.
 Status is live, so a run that changes status can move between pages.
+To inspect a run, choose Review. The panel shows operational metadata and
+lets you step through the current page. Back and Forward revisit records in
+the current tab while the same filters and credentials are in use. Reloading
+or sharing the address never opens a run. The scoped endpoint is
+`GET /v1/organizations/{org}/activity/runs/{run}`; it omits prompts, raw events,
+worker output and credentials.
 A definitive connection failure or rate limit retries with bounded exponential
 backoff (six attempts total); any numeric Retry-After value is capped at five
 minutes. A timeout, server error, malformed acknowledgement, or interrupted

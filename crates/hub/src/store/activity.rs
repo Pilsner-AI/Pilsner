@@ -1,5 +1,5 @@
 use super::{Connection, Fault, Result, Store, model, now_ms, params, require_org};
-use crate::database::Param;
+use crate::database::{OptionalExtension, Param};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -301,7 +301,56 @@ impl Window {
     }
 }
 
+#[derive(Serialize)]
+pub(crate) struct RunDetail {
+    run_id: String,
+    trigger: String,
+    revision: i64,
+    workspace: String,
+    status: String,
+    source: String,
+    created_ms: i64,
+    deadline_ms: i64,
+    status_changed_ms: i64,
+    attempts: i64,
+    worker: Option<String>,
+    reply_state: Option<String>,
+    reply_attempts: Option<i64>,
+}
+
 impl Store {
+    pub(crate) fn activity_run(&self, org: &str, auth: &str, id: &str) -> Result<RunDetail> {
+        let conn = self.lock()?;
+        self.require_scopes(&conn, org, auth, &["activity"])?;
+        let id = Uuid::parse_str(id)
+            .map_err(|_| Fault::NotFound)?
+            .to_string();
+        conn.query_row(
+            "SELECT r.id,r.trigger_name,r.trigger_revision,r.workspace,r.state,e.source,
+                    r.created_ms,r.deadline_ms,r.status_changed_ms,r.attempts,w.name,o.state,o.attempts
+             FROM runs r JOIN receipts e ON e.id=r.receipt AND e.org=r.org
+             LEFT JOIN workers w ON w.id=r.worker AND w.org=r.org
+             LEFT JOIN reply_outbox o ON o.run_id=r.id AND o.org=r.org
+             WHERE r.org=?1 AND r.id=?2",
+            params![org, id],
+            |row| Ok(RunDetail {
+                run_id: row.get(0)?,
+                trigger: row.get(1)?,
+                revision: row.get(2)?,
+                workspace: row.get(3)?,
+                status: row.get(4)?,
+                source: row.get(5)?,
+                created_ms: row.get(6)?,
+                deadline_ms: row.get(7)?,
+                status_changed_ms: row.get(8)?,
+                attempts: row.get(9)?,
+                worker: row.get(10)?,
+                reply_state: row.get(11)?,
+                reply_attempts: row.get(12)?,
+            }),
+        ).optional()?.ok_or(Fault::NotFound)
+    }
+
     pub(crate) fn activity_page(
         &self,
         org: &str,

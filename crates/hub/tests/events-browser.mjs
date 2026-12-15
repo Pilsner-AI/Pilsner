@@ -142,11 +142,52 @@ run:
     for (const secret of ["PRIVATE-REPLY", "private-target", job.lease_token, worker.token]) {
       assert.ok(!visible.includes(secret) && !JSON.stringify(summary).includes(secret));
     }
-    assert.equal(await replyRow.getByRole("button").count(), 0);
+    const runReview = replyRow.getByRole("button", { name: /Review run reply/ });
+    const runDetail = page.locator("#run-detail");
+    const runDetailsTitle = page.getByRole("heading", { name: "Run details" });
+    const publicUrlBeforeRun = page.url();
+    await runReview.click();
+    await runDetail.getByText("synthetic-worker", { exact: true }).waitFor();
+    assert.equal(await runDetailsTitle.evaluate(el => el === document.activeElement), true);
+    assert.equal(page.url(), publicUrlBeforeRun);
+    const runState = await page.evaluate(() => history.state);
+    assert.deepEqual(Object.keys(runState), ["runEntry"]);
+    assert.ok(!JSON.stringify(runState).includes(job.run_id));
+    assert.ok(!(await runDetail.innerText()).includes("PRIVATE-REPLY"));
+    const nextRun = runDetail.getByRole("button", { name: "Next run" });
+    const previousRun = runDetail.getByRole("button", { name: "Previous run" });
+    await ((await nextRun.isEnabled()) ? nextRun : previousRun).click();
+    await runDetail.getByText("Unassigned", { exact: true }).waitFor();
+    assert.equal(page.url(), publicUrlBeforeRun);
+    await page.goBack();
+    await runDetail.getByText("synthetic-worker", { exact: true }).waitFor();
+    await page.goBack();
+    await runDetail.waitFor({ state: "hidden" });
+    assert.equal(await runReview.evaluate(el => el === document.activeElement), true);
+    await page.goForward();
+    await runDetail.getByText("synthetic-worker", { exact: true }).waitFor();
+    await runDetail.getByRole("button", { name: "Close", exact: true }).click();
+    await runDetail.waitFor({ state: "hidden" });
+    assert.equal(await runReview.evaluate(el => el === document.activeElement), true);
+    const unavailable = "**/activity/runs/" + job.run_id;
+    await page.route(unavailable, route =>
+      route.fulfill({ status: 503, json: { error: "Fixture run temporarily unavailable" } }), { times: 1 });
+    await runReview.click();
+    await runDetail.getByText("Fixture run temporarily unavailable", { exact: true }).waitFor();
+    await runDetail.getByRole("button", { name: "Retry", exact: true }).click();
+    await runDetail.getByText("synthetic-worker", { exact: true }).waitFor();
+    await runDetail.getByRole("button", { name: "Close", exact: true }).click();
+    await runDetail.waitFor({ state: "hidden" });
     const workerFilter = page.getByLabel("Worker name");
     await workerFilter.fill("synthetic-worker");
     await workerFilter.press("Tab");
     await page.locator("#runs td").getByText("synthetic-worker", { exact: true }).waitFor();
+    assert.equal(await page.locator("#runs tr").count(), 1);
+    await runReview.click();
+    await runDetail.getByText("synthetic-worker", { exact: true }).waitFor();
+    await page.goBack();
+    await runDetail.waitFor({ state: "hidden" });
+    assert.equal(await workerFilter.inputValue(), "synthetic-worker");
     assert.equal(await page.locator("#runs tr").count(), 1);
     await workerFilter.fill("");
     await workerFilter.press("Tab");
@@ -160,6 +201,35 @@ run:
     await search.press("Enter");
     await page.getByText("No runs on this page.", { exact: true }).waitFor();
     assert.equal(await page.locator("#runs tr").count(), 0);
+    await search.fill("");
+    await search.press("Enter");
+    await replyRow.waitFor();
+    // A new filter supersedes an in-flight record and discards its private history.
+    let markWaiting, release;
+    const waiting = new Promise(resolve => { markWaiting = resolve; });
+    const gate = new Promise(resolve => { release = resolve; });
+    const runEndpoint = "**/activity/runs/" + job.run_id;
+    const holdDetail = async route => {
+      markWaiting();
+      await gate;
+      await route.continue();
+    };
+    await page.route(runEndpoint, holdDetail);
+    try {
+      const done = page.waitForResponse(response => response.url().endsWith("/activity/runs/" + job.run_id));
+      await runReview.click();
+      await waiting;
+      await search.fill("PRIVATE-REPLY-ERROR");
+      await search.press("Enter");
+      await runDetail.waitFor({ state: "hidden" });
+      release();
+      await (await done).finished();
+      assert.equal(await runDetail.isVisible(), false);
+      assert.equal(await page.evaluate(() => history.state), null);
+    } finally {
+      release();
+      await page.unroute(runEndpoint, holdDetail);
+    }
     await search.fill("");
     await search.press("Enter");
     await replyRow.waitFor();
@@ -373,6 +443,7 @@ run:
       const sanitized = new URLSearchParams(untrusted.hash.slice(10));
       sanitized.set("provider", " non-existent , github , github ");
       sanitized.set("status", "failed,queued");
+      sanitized.set("selected", job.run_id);
       untrusted.hash = "activity?" + sanitized;
       await shared.goto(untrusted.href);
       assert.equal(shared.url(), unmatchedLink);
@@ -383,6 +454,7 @@ run:
       assert.equal(await shared.getByRole("checkbox", { name: "Slack" }).isChecked(), false);
       assert.equal(await shared.getByLabel("Access key").inputValue(), "");
       assert.equal(await shared.locator("#unmatched tr").count(), 0);
+      assert.equal(await shared.locator("#run-detail").isVisible(), false);
       await shared.getByLabel("Organization ID").fill("browser");
       await shared.getByLabel("Access key").fill(reviewer);
       await shared.getByRole("button", { name: "Open organization" }).click();

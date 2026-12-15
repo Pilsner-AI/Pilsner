@@ -223,6 +223,49 @@ async fn replay_journey(open: impl Fn() -> Store, upgrade: impl FnOnce()) {
     assert_eq!(list["runs"][0]["run_id"], one.1["run_ids"][0]);
     assert_eq!(list["runs"][0]["revision"], 2);
     assert!(list["runs"][0]["reply_state"].is_null());
+    let run_path = format!("{activity}/runs/{}", job.run_id);
+    let (status, run) = request(&restarted, Method::GET, &run_path, &reviewer.token).await;
+    assert_eq!(status, StatusCode::OK, "{run}");
+    assert_eq!(
+        run,
+        json!({
+            "run_id": job.run_id, "trigger": "route", "revision": 2, "workspace": "fixture",
+            "status": "leased", "source": list["runs"][0]["source"],
+            "created_ms": list["runs"][0]["created_ms"], "deadline_ms": job.deadline_ms,
+            "status_changed_ms": list["runs"][0]["status_changed_ms"], "attempts": 1,
+            "worker": "worker", "reply_state": null, "reply_attempts": null
+        })
+    );
+    assert_eq!(
+        request(&restarted, Method::GET, &run_path, &dispatcher.token)
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        request(&restarted, Method::GET, &run_path, &outsider.token)
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+    let foreign_run = format!("/v1/organizations/{other}/activity/runs/{}", job.run_id);
+    assert_eq!(
+        request(&restarted, Method::GET, &foreign_run, &outsider.token)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        request(
+            &restarted,
+            Method::GET,
+            &format!("{activity}/runs/no-run"),
+            &reviewer.token
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
     let page = format!("{activity}?view=runs&q=FIXTURE&daemon={}", worker.id);
     let (status, matched) = request(&restarted, Method::GET, &page, &reviewer.token).await;
     assert_eq!(status, StatusCode::OK, "{matched}");

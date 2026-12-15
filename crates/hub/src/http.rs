@@ -72,6 +72,10 @@ pub fn router_with_integrations(state: AppState, native: NativeIngress) -> Route
         .route("/v1/organizations/{org}/events", post(provider_event))
         .route("/v1/organizations/{org}/activity", get(activity))
         .route(
+            "/v1/organizations/{org}/activity/runs/{run}",
+            get(activity_run),
+        )
+        .route(
             "/v1/organizations/{org}/activity/unmatched/{receipt}",
             get(unmatched_event),
         )
@@ -522,6 +526,14 @@ async fn activity(
         ))
     })
     .await
+}
+
+async fn activity_run(
+    State(s): State<AppState>,
+    Path((org, run)): Path<(String, String)>,
+    h: HeaderMap,
+) -> Result<impl IntoResponse, Fault> {
+    background(move || Ok(Json(s.store.activity_run(&org, bearer(&h)?, &run)?))).await
 }
 
 async fn unmatched_event(
