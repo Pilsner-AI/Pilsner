@@ -1,4 +1,5 @@
 //! Local persisted schedules executed through the host's authenticated CLI.
+pub mod imports;
 pub mod local_cli;
 
 use anyhow::{Context, Result, ensure};
@@ -66,6 +67,13 @@ pub enum Target {
         provider: String,
         model: Option<String>,
     },
+    WorkspaceAgent {
+        id: String,
+        provider: String,
+        model: Option<String>,
+        mode_id: Option<String>,
+        title: Option<String>,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -95,12 +103,25 @@ impl Spec {
                 id,
                 provider,
                 model,
+            }
+            | Target::WorkspaceAgent {
+                id,
+                provider,
+                model,
+                ..
             } => ensure!(
                 nonempty(id, 256)
                     && nonempty(provider, 256)
                     && model.as_ref().is_none_or(|s| nonempty(s, 256)),
                 "invalid workspace, provider or model"
             ),
+        }
+        if let Target::WorkspaceAgent { mode_id, title, .. } = &self.target {
+            ensure!(
+                mode_id.as_deref().is_none_or(|value| nonempty(value, 256))
+                    && title.as_deref().is_none_or(|value| nonempty(value, 256)),
+                "invalid workspace agent title or mode"
+            );
         }
         Ok(())
     }
@@ -116,6 +137,17 @@ impl Spec {
                 "agent.create",
                 json!({"workspaceId":id,"provider":provider,"model":model,"prompt":self.prompt,
                     "title":self.name,"background":true}),
+            ),
+            Target::WorkspaceAgent {
+                id,
+                provider,
+                model,
+                mode_id,
+                title,
+            } => (
+                "agent.create",
+                json!({"workspaceId":id,"provider":provider,"model":model,"modeId":mode_id,
+                    "prompt":self.prompt,"title":title.as_deref().unwrap_or(&self.name),"background":true}),
             ),
         }
     }
@@ -143,6 +175,15 @@ pub struct Receipt {
 pub struct Store {
     db: Connection,
     dir: PathBuf,
+}
+
+pub struct ScheduleLock(File);
+
+impl Drop for ScheduleLock {
+    fn drop(&mut self) {
+        // A concurrent fork can briefly hold a copy of the descriptor.
+        let _ = self.0.unlock();
+    }
 }
 
 impl Store {
@@ -175,7 +216,7 @@ impl Store {
         db.busy_timeout(Duration::from_secs(5))?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let version: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        ensure!(version <= 1, "automation database requires a newer version");
+        ensure!(version <= 2, "automation database requires a newer version");
         if version == 0 {
             tx.execute_batch(
                 "CREATE TABLE schedules(
@@ -184,6 +225,15 @@ impl Store {
                  );
                  CREATE INDEX schedules_next ON schedules(enabled,next_at,id);
                  PRAGMA user_version=1;",
+            )?;
+        }
+        if version < 2 {
+            tx.execute_batch(
+                "CREATE TABLE imported_schedules(
+                   host_id TEXT NOT NULL, source_id TEXT NOT NULL, review_key TEXT NOT NULL,
+                   schedule_id TEXT NOT NULL UNIQUE, PRIMARY KEY(host_id,source_id)
+                 );
+                 PRAGMA user_version=2;",
             )?;
         }
         tx.commit()?;
@@ -226,6 +276,59 @@ impl Store {
         get(&self.db, id)
     }
 
+    /// Editing a paused schedule never starts work.
+    pub fn edit(
+        &mut self,
+        id: &str,
+        name: Option<String>,
+        prompt: Option<String>,
+        trigger: Option<Trigger>,
+        now: i64,
+    ) -> Result<Schedule> {
+        ensure!(
+            name.is_some() || prompt.is_some() || trigger.is_some(),
+            "no schedule changes supplied"
+        );
+        let _dispatch = self.lock("dispatch.lock")?;
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut schedule = get(&tx, id)?;
+        ensure!(!schedule.enabled, "pause the schedule before editing");
+        if let Some(name) = name {
+            schedule.spec.name = name;
+        }
+        if let Some(prompt) = prompt {
+            schedule.spec.prompt = prompt;
+        }
+        if let Some(trigger) = trigger {
+            schedule.spec.trigger = trigger;
+        }
+        schedule.spec.validate()?;
+        schedule.spec.trigger.next(now)?;
+        tx.execute(
+            "UPDATE schedules SET spec=?1 WHERE id=?2",
+            params![serde_json::to_string(&schedule.spec)?, id],
+        )?;
+        tx.commit()?;
+        self.get(id)
+    }
+
+    pub fn remove(&mut self, id: &str) -> Result<()> {
+        let _dispatch = self.lock("dispatch.lock")?;
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        ensure!(
+            !get(&tx, id)?.enabled,
+            "pause the schedule before removing it"
+        );
+        tx.execute("DELETE FROM schedules WHERE id=?1", [id])?;
+        // Keep any adoption receipt to prevent recreating removed schedules.
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn enable(&mut self, id: &str, enabled: bool, now: i64) -> Result<Schedule> {
         let tx = self
             .db
@@ -246,7 +349,7 @@ impl Store {
         self.get(id)
     }
 
-    fn lock(&self, filename: &str) -> Result<File> {
+    fn lock(&self, filename: &str) -> Result<ScheduleLock> {
         let path = self.dir.join(filename);
         if let Ok(meta) = path.symlink_metadata() {
             ensure!(meta.is_file(), "automation lock must be a regular file");
@@ -259,12 +362,12 @@ impl Store {
             .open(path)?;
         lock.try_lock()
             .map_err(|e| anyhow::anyhow!("{filename}: {e}"))?;
-        Ok(lock)
+        Ok(ScheduleLock(lock))
     }
 
     /// Acquire the scheduler singleton and discard missed occurrences without
     /// moving times already in the future.
-    pub fn start_service(&mut self, now: i64) -> Result<File> {
+    pub fn start_service(&mut self, now: i64) -> Result<ScheduleLock> {
         let lease = self.lock("service.lock")?;
         let _dispatch = self.lock("dispatch.lock")?;
         let tx = self
