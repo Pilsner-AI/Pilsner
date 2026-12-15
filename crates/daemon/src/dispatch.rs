@@ -159,6 +159,9 @@ impl Host {
         if mcp_create::handles(action) {
             return self.mcp_create(principal, args, key).await;
         }
+        if mcp_actions::handles(action) {
+            return self.mcp_agent_action(principal, action, args, key).await;
+        }
         if terminals::handles(action) {
             return self.terminal_tool(principal, action, args).await;
         }
@@ -620,30 +623,7 @@ impl Host {
             }
             "agent.stop" => {
                 let id = string(&args, "id")?;
-                let agent = id.clone();
-                let worker = self.workers.lock().await.get(&id).cloned();
-                let _dispatch = if let Some(w) = &worker {
-                    Some(w.dispatch.clone().lock_owned().await)
-                } else {
-                    None
-                };
-                self.db
-                    .call(move |db| {
-                        db.agent(&id)?;
-                        db.hold(&id)?;
-                        grants.clear(&id);
-                        Ok(())
-                    })
-                    .await?;
-                self.queue_changed(&agent);
-                let stopped = if let Some(w) = worker {
-                    w.replacing
-                        .store(false, std::sync::atomic::Ordering::SeqCst);
-                    w.runtime.stop().await?
-                } else {
-                    false
-                };
-                Ok(json!({"stopped":stopped}))
+                Ok(json!({"stopped":self.stop_agent(&id, None).await?}))
             }
             "queue.list" => {
                 let id = string(&args, "id")?;
@@ -669,10 +649,7 @@ impl Host {
                     .db
                     .call(move |db| db.archive_agent(&id, archived))
                     .await?;
-                let _=self.events.send(json!({"agentId":changed,"kind":if archived{"agent_archived"}else{"agent_created"}}));
-                let _ = self.events.send(
-                    json!({"workspaceChanged":updated.workspace_id,"archiveChanged":"agents"}),
-                );
+                self.publish_agent_archive(&changed, &updated.workspace_id, archived);
                 Ok(json!({"archived":archived,"archivedAt":updated.archived_at}))
             }
             "terminal.list" => Ok(json!(self.terminal().await?.list().await?)),

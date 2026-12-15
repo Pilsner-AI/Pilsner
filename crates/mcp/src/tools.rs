@@ -184,6 +184,7 @@ pub fn definitions() -> Value {
     tools.extend(super::scripts::definitions());
     tools.extend(super::providers::definitions());
     tools.extend(super::activity::definitions());
+    tools.extend(super::actions::definitions());
     tools.extend(super::schedules::definitions());
     tools.extend(super::terminals::definitions());
     tools.extend(super::create::definitions());

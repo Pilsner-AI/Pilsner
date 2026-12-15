@@ -141,6 +141,16 @@ impl AccessPolicy for ResolvedPolicy {
                 "automation edits denied"
             );
         }
+        if matches!(method, "agent.send" | "agent.stop" | "agent.archive") {
+            let expected = self.0.lock().unwrap();
+            ensure!(
+                input["id"].as_str() == expected.as_deref()
+                    && input["id"] == input["agentId"]
+                    && input["workspaceId"].is_string(),
+                "requires resolved action target"
+            );
+            anyhow::bail!("agent action denied");
+        }
         if method == "agent.configure.effective" {
             let expected = self.0.lock().unwrap();
             ensure!(input["id"].as_str() == expected.as_deref(), "wrong target");
@@ -220,8 +230,28 @@ async fn automation_policy_uses_the_resolved_agent_id_before_editing() -> Result
         rejected.to_string().contains("effective model denied"),
         "{rejected:#}"
     );
+    for (action, args) in [
+        (
+            "mcp.agent.send",
+            json!({"agentId":prefix,"prompt":"Must not be queued"}),
+        ),
+        ("mcp.agent.cancel", json!({"agentId":prefix})),
+        ("mcp.agent.archive", json!({"agentId":prefix})),
+    ] {
+        let rejected = client
+            .request(action, json!({"args":args}))
+            .await
+            .unwrap_err();
+        assert!(
+            rejected.to_string().contains("agent action denied"),
+            "{rejected:#}"
+        );
+    }
+    let pending = client.request("queue.list", json!({"id":id})).await?;
+    assert_eq!(pending, json!([]));
     let record = client.request("agent.get", json!({"id":id})).await?;
     assert_eq!(record["title"], "Original agent");
+    assert_eq!(record["archived"], false);
     assert!(record["model"].is_null());
     assert!(record["thinkingOptionId"].is_null());
     assert!(record["labels"].is_null());

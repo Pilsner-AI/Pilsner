@@ -1,4 +1,5 @@
 //! A bounded newline-delimited JSON-RPC server on standard I/O.
+mod actions;
 mod activity;
 mod create;
 mod providers;
@@ -176,9 +177,11 @@ impl Server {
                 let schedule_tool = schedules::handles(name);
                 let terminal_tool = terminals::handles(name);
                 let create_tool = create::handles(name);
+                let action_tool = actions::handles(name);
                 let modern = script_tool
                     || create_tool
                     || terminal_tool
+                    || action_tool
                     || provider_tool
                     || activity_tool
                     || schedule_tool
@@ -193,6 +196,13 @@ impl Server {
                     activity::prepare(name, args)
                 } else if schedule_tool {
                     schedules::prepare(name, args)
+                } else if action_tool {
+                    actions::prepare(
+                        name,
+                        args,
+                        self.workspace_id.as_deref(),
+                        self.agent_id.as_deref(),
+                    )
                 } else if terminal_tool {
                     terminals::prepare(
                         name,
