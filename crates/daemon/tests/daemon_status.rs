@@ -21,11 +21,16 @@ use std::{
 use tokio::time::timeout;
 
 #[derive(Default)]
-struct Policy(AtomicBool);
+struct Policy {
+    refresh: AtomicBool,
+    deny_catalog: AtomicBool,
+}
 
 impl AccessPolicy for Policy {
     fn authorize(&self, origin: Origin, _: Option<&str>, action: &str, _: &Value) -> Result<()> {
-        if (action == "provider.refresh" && !self.0.load(Ordering::SeqCst))
+        if (action == "provider.refresh" && !self.refresh.load(Ordering::SeqCst))
+            || (action == "get_providers_snapshot_request"
+                && self.deny_catalog.load(Ordering::SeqCst))
             || (action == "status" && origin != Origin::Local)
         {
             bail!("Synthetic private policy detail");
@@ -109,6 +114,19 @@ async fn pinned_status_reports_live_identity_and_reuses_status_authority() -> Re
     );
 
     let allowed = owner.request("status", json!({})).await?;
+    policy.deny_catalog.store(true, Ordering::SeqCst);
+    let blocked = status(&mut owner, "no-catalog", json!({})).await?;
+    assert_eq!(blocked["type"], "rpc_error");
+    assert_eq!(blocked["payload"]["code"], "access_denied");
+    let basic = status(
+        &mut owner,
+        "still-connected",
+        json!({"includeProviders":false}),
+    )
+    .await?;
+    assert_eq!(basic["type"], "daemon.get_status.response");
+    assert_eq!(basic["payload"]["providers"], json!([]));
+    policy.deny_catalog.store(false, Ordering::SeqCst);
     let frame = status(&mut owner, "owner", json!({})).await?;
     assert_eq!(frame["type"], "daemon.get_status.response");
     let data = &frame["payload"];
@@ -148,7 +166,7 @@ async fn pinned_status_reports_live_identity_and_reuses_status_authority() -> Re
     assert!(!marker.exists(), "read-only status ran a provider");
     #[cfg(unix)]
     {
-        policy.0.store(true, Ordering::SeqCst);
+        policy.refresh.store(true, Ordering::SeqCst);
         let refreshed =
             status(&mut owner, "authorized-probe", json!({"forceRefresh":true})).await?;
         assert_eq!(refreshed["type"], "daemon.get_status.response");

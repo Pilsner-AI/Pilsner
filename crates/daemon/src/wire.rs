@@ -792,6 +792,7 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
     let mut dictation = dictation::Session::default();
     let mut speech = tokio::task::JoinSet::<Value>::new();
     let mut probes = tokio::task::JoinSet::<Value>::new();
+    let mut status_requests = tokio::task::JoinSet::<(Value, Value)>::new();
     let mut provider_queries = tokio::task::JoinSet::<(Value, Value)>::new();
     let catalog_caps = Capabilities::from_client(&capabilities);
     let mut usage = tokio::task::JoinSet::<Vec<Value>>::new();
@@ -840,6 +841,14 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                 for message in frames {
                     if send(&mut ws,json!({"type":"session","message":message})).await.is_err(){return;}
                 }
+            },
+            result=status_requests.join_next(),if !status_requests.is_empty()=>{
+                let Some(Ok((request,mut frame)))=result else{break};
+                if frame["message"]["type"]=="daemon.get_status.response"
+                    && !daemon_status::readable(&h,&principal,&request) {
+                    frame=daemon_status::error(&request,"access_denied","Daemon status denied");
+                }
+                if send(&mut ws,frame).await.is_err(){break;}
             },
             result=probes.join_next(),if !probes.is_empty()=>{
                 let Some(Ok(frame))=result else{break};
@@ -966,15 +975,16 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                                 } else if m["includeProviders"] == false {
                                     let reply = daemon_status::reply(&h, &principal, m).await;
                                     if send(&mut ws, reply).await.is_err() { break; }
-                                } else if probes.len() >= 2 {
+                                } else if status_requests.len() >= 2 {
                                     let reply = daemon_status::error(m, "busy", "The daemon status catalog is busy");
                                     if send(&mut ws, reply).await.is_err() { break; }
                                 } else {
                                     let host = h.clone();
                                     let principal = principal.clone();
                                     let request = m.clone();
-                                    probes.spawn(async move {
-                                        daemon_status::reply(&host, &principal, &request).await
+                                    status_requests.spawn(async move {
+                                        let reply=daemon_status::reply(&host, &principal, &request).await;
+                                        (request,reply)
                                     });
                                 }
                                 continue;

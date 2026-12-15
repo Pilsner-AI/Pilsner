@@ -14,6 +14,20 @@ pub(super) fn error(request: &Value, code: &str, detail: &str) -> Value {
     )
 }
 
+pub(super) fn readable(host: &Host, principal: &Principal, request: &Value) -> bool {
+    principal
+        .check(host.policy.as_ref(), "status", &json!({}))
+        .is_ok()
+        && (request["includeProviders"] == false
+            || principal
+                .check(
+                    host.policy.as_ref(),
+                    "get_providers_snapshot_request",
+                    &json!({}),
+                )
+                .is_ok())
+}
+
 pub(super) async fn reply(host: &Host, principal: &Principal, request: &Value) -> Value {
     let Some(id) = request["requestId"]
         .as_str()
@@ -34,12 +48,7 @@ pub(super) async fn reply(host: &Host, principal: &Principal, request: &Value) -
             );
         }
     }
-    let read_allowed = || {
-        principal
-            .check(host.policy.as_ref(), "status", &json!({}))
-            .is_ok()
-    };
-    if !read_allowed() {
+    if !readable(host, principal, request) {
         return error(request, "access_denied", "Daemon status denied");
     }
 
@@ -83,10 +92,10 @@ pub(super) async fn reply(host: &Host, principal: &Principal, request: &Value) -
             .collect();
     }
 
-    if !read_allowed() {
+    let password_configured = host.config.read().await.password_file.is_some();
+    if !readable(host, principal, request) {
         return error(request, "access_denied", "Daemon status denied");
     }
-    let password_configured = host.config.read().await.password_file.is_some();
     session_frame(
         "daemon.get_status.response",
         json!({
