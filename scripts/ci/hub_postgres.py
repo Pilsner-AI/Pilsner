@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Run the external Hub tests in distinct databases on a disposable Unix socket."""
+import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import time
@@ -11,11 +13,11 @@ from check_storage import check
 
 IMAGE = "postgres:16.16-alpine"
 CASES = {
-    "calendar": "postgres_calendar_catches_up_once_across_connections_and_restart",
-    "reply": "postgres_reply_claim_is_durable_and_exclusive",
-    "leases": "postgres_keeps_receipts_runs_and_worker_leases_across_connections",
-    "events": "postgres_review_and_replay_is_scoped_private_and_durable",
-    "association": "postgres_signed_association_filters_survive_restart",
+    "reply": ("pilsner_hub", "replies::tests::postgres_reply_claim_is_durable_and_exclusive"),
+    "calendar": ("scheduling", "postgres_calendar_catches_up_once_across_connections_and_restart"),
+    "leases": ("postgres", "postgres_keeps_receipts_runs_and_worker_leases_across_connections"),
+    "events": ("events", "postgres_review_and_replay_is_scoped_private_and_durable"),
+    "association": ("github_filters", "postgres_signed_association_filters_survive_restart"),
 }
 
 
@@ -23,7 +25,26 @@ def docker(*args, required=True, timeout=60):
     return subprocess.run(["docker", *args], text=True, capture_output=True, timeout=timeout, check=required)
 
 
-def run(base):
+def test_binaries():
+    # Compile once, before starting the server. Don't hold a database open
+    # while waiting for Cargo's package cache between independent cases.
+    output = subprocess.check_output(
+        ["cargo", "test", "--locked", "-p", "pilsner-hub", "--no-run",
+         "--message-format=json-render-diagnostics"], text=True,
+    )
+    binaries = {}
+    for line in output.splitlines():
+        item = json.loads(line)
+        if (item.get("reason") == "compiler-artifact" and item.get("executable")
+                and item["profile"]["test"] and item["target"]["kind"] in (["lib"], ["test"])):
+            binaries[item["target"]["name"]] = item["executable"]
+    missing = {name for name, _ in CASES.values()} - binaries.keys()
+    if missing:
+        raise RuntimeError(f"Missing Hub test executables: {sorted(missing)}")
+    return binaries
+
+
+def run(base, binaries):
     sock = base / "socket"
     sock.mkdir()
     # The owner-only parent protects the socket. Never let the container
@@ -32,15 +53,24 @@ def run(base):
     ident = "pilsner-hub-pg-" + uuid.uuid4().hex[:12]
     mount = f"type=bind,src={sock},dst=/var/run/postgresql"
     try:
-        docker("run", "-d", "--pull=never", "--name", ident, "--network=none",
+        # Creation and start are separate: when the CLI loses a start reply,
+        # inspect this same container rather than submitting another launch.
+        docker("create", "--pull=never", "--name", ident, "--network=none",
                "--user", "postgres", "--mount", mount, "-e", "POSTGRES_HOST_AUTH_METHOD=trust",
                "-e", "POSTGRES_INITDB_ARGS=--no-sync", IMAGE, "-c", "listen_addresses=",
-               "-c", "unix_socket_directories=/var/run/postgresql", timeout=180)
+               "-c", "unix_socket_directories=/var/run/postgresql",
+               "-c", "log_line_prefix=%d %e ", "-c", "log_min_error_statement=panic",
+               "-c", "log_error_verbosity=terse", timeout=300)
+        try:
+            docker("start", ident, timeout=180)
+        except subprocess.TimeoutExpired:
+            print("Docker start reply delayed; checking the existing container", flush=True)
         deadline = time.monotonic() + 300
         next_status = 0
         while time.monotonic() < deadline:
             if time.monotonic() >= next_status:
-                if docker("inspect", "--format", "{{.State.Status}}", ident).stdout.strip() != "running":
+                status = docker("inspect", "--format", "{{.State.Status}}", ident).stdout.strip()
+                if status not in ("created", "running"):
                     raise RuntimeError(docker("logs", "--tail", "12", ident).stderr)
                 next_status = time.monotonic() + 5
             if ((sock / ".s.PGSQL.5432").exists()
@@ -53,14 +83,25 @@ def run(base):
             logs = docker("logs", "--tail", "8", ident, required=False)
             raise RuntimeError(f"PostgreSQL startup timed out: {logs.stderr}")
         print("PostgreSQL ready on the isolated fixture socket", flush=True)
-        for db, case in CASES.items():
+        failed = []
+        for db, (target, case) in CASES.items():
             docker("exec", ident, "createdb", "-h", "/var/run/postgresql", "-U", "postgres", db)
             env = dict(os.environ, PILSNER_TEST_POSTGRES_URL=f"host={sock} user=postgres dbname={db} sslmode=disable")
-            result = subprocess.run(["cargo", "test", "--locked", "-p", "pilsner-hub", case, "--", "--ignored"],
+            result = subprocess.run([binaries[target], "--ignored", "--exact", case],
                                     env=env, text=True, stdout=subprocess.PIPE, check=False, timeout=600)
-            if result.returncode or f"{case} ... ok" not in result.stdout:
-                raise RuntimeError(f"Missing passing test for {case}: {result.stdout[-2500:]}")
+            if result.returncode or "test result: ok. 1 passed;" not in result.stdout:
+                # SQLSTATE and timeout type are useful without exposing SQL or payloads.
+                logs = docker("logs", "--tail", "20", ident, required=False).stderr
+                logs = "\n".join(line for line in logs.splitlines() if line.startswith(db + " "))
+                codes = re.findall(r"^\w+ ([0-9A-Z]{5}) (?:ERROR|FATAL):", logs, re.MULTILINE)
+                kinds = re.findall(r"due to (statement timeout|lock timeout)", logs)
+                print(f"FAIL: {case}; SQLSTATE={codes}; timeouts={kinds}", flush=True)
+                print(result.stdout[-2500:], flush=True)
+                failed.append(case)
+                continue
             print(f"PASS: {case}", flush=True)
+        if failed:
+            raise RuntimeError(f"Failed isolated tests: {', '.join(failed)}")
     finally:
         # Limit cleanup to this fixture even if a busy engine misses the stop
         # deadline. Always request removal of its anonymous database volume.
@@ -75,5 +116,6 @@ def run(base):
 
 if __name__ == "__main__":
     check()
+    binaries = test_binaries()
     with tempfile.TemporaryDirectory(prefix="pg-", dir=os.environ["PILSNER_CONTAINER_TMP"]) as temp:
-        run(Path(temp))
+        run(Path(temp), binaries)
