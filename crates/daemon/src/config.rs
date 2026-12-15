@@ -148,7 +148,9 @@ pub fn init_home(home: &Path) -> Result<()> {
     }
     Ok(())
 }
-fn atomic_private(path: &Path, bytes: &[u8]) -> Result<()> {
+// Only for the current process's endpoint and rotating token. Neither can
+// be used after a reboot. Durable credentials need a separate synced writer.
+fn publish_runtime_file(path: &Path, bytes: &[u8]) -> Result<()> {
     let tmp = path.with_extension(Uuid::new_v4().simple().to_string());
     let mut opts = fs::OpenOptions::new();
     opts.write(true).create_new(true);
@@ -158,19 +160,23 @@ fn atomic_private(path: &Path, bytes: &[u8]) -> Result<()> {
         opts.mode(0o600);
     }
     let mut f = opts.open(&tmp)?;
-    f.write_all(bytes)?;
-    f.sync_all()?;
-    drop(f);
-    fs::rename(tmp, path)?;
-    Ok(())
+    let result = (|| {
+        f.write_all(bytes)?;
+        drop(f);
+        fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(tmp);
+    }
+    Ok(result?)
 }
 pub(crate) fn local_token(runtime: &Path) -> Result<String> {
     let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
-    atomic_private(&runtime.join("local-credential"), token.as_bytes())?;
+    publish_runtime_file(&runtime.join("local-credential"), token.as_bytes())?;
     Ok(token)
 }
 pub(crate) fn publish(runtime: &Path, ep: &Endpoint) -> Result<()> {
-    atomic_private(
+    publish_runtime_file(
         &runtime.join("endpoint.json"),
         &serde_json::to_vec_pretty(ep)?,
     )

@@ -773,7 +773,10 @@ fn write_record(path: &Path, descriptor: &WorkerDescriptor) -> Result<(), Termin
             return Err(TerminalError::Authentication);
         }
         file.write_all(&serde_json::to_vec(&descriptor).map_err(protocol)?)?;
-        file.sync_all()?;
+        // This capability expires with the listener. Atomic publication is
+        // required for reconnects; a disk barrier cannot preserve a live PTY
+        // across power loss and can stall the launcher's readiness handshake.
+        drop(file);
         // Do not replace a record for another worker.
         std::fs::hard_link(&temporary, path)?;
         Ok(())
