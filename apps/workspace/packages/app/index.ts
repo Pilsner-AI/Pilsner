@@ -12,11 +12,13 @@ import "@expo/metro-runtime";
 import "expo-router/build/fast-refresh";
 import { renderRootComponent } from "expo-router/build/renderRootComponent";
 import { startWatchdog } from "./src/watchdog";
+import { installNativeProjection } from "./src/runtime/install-native-projection";
 import { RootApp } from "./src/root-app";
 
 import { sweepOrphanedWorkspaceDrafts } from "./src/workspace-tabs/sweep-orphaned-drafts";
 import { hydrateLastWorkspaceSelection } from "./src/stores/navigation-active-workspace-store";
 // Pilsner does not load or evaluate client plugin bundles.
+installNativeProjection();
 startWatchdog();
 void sweepOrphanedWorkspaceDrafts();
 // Startup routing waits for the remembered workspace; start reading it before the first render.

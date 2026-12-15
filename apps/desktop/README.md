@@ -30,9 +30,7 @@ node apps/desktop/scripts/test-engine.cjs \
   apps/workspace/packages/app/public/pilsner-engine.wasm
 ```
 
-React Native's Hermes runtime does not expose Node-API. A future mobile bridge
-can wrap `ClientEngine` in a small C ABI with bounded request and response buffers
-and an owned engine handle. On iOS, ship a Rust static library with a Swift Expo
-module; on Android, package a Rust library for each ABI and call it from a
-Kotlin Expo module through JNI. Both can reuse the fixture with the same JSON
-contract. No mobile binding or device build is included here.
+The [Expo mobile app](../mobile/README.md) uses the same Rust client engine
+through a C interface, with JNI on Android and a Swift module on iOS. The C
+and JNI layers have host tests; mobile builds and devices have not been
+qualified.

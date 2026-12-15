@@ -4,7 +4,7 @@ let disabled = false;
 let next = 0;
 const pending = new Map<number, (value?: unknown[]) => void>();
 
-function desktopTimeline() {
+function nativeTimeline() {
   const bridge = (
     globalThis as typeof globalThis & {
       pilsnerNativeProjection?: {
@@ -20,7 +20,7 @@ function desktopTimeline() {
 
 export function canProject(): boolean {
   return (
-    Boolean(desktopTimeline()) ||
+    Boolean(nativeTimeline()) ||
     (!disabled &&
       typeof document !== "undefined" &&
       typeof Worker !== "undefined" &&
@@ -29,10 +29,10 @@ export function canProject(): boolean {
 }
 
 export async function project<T>(rows: T[]): Promise<T[] | undefined> {
-  const desktop = desktopTimeline();
-  if (desktop) {
+  const native = nativeTimeline();
+  if (native) {
     try {
-      const result = await desktop.timeline(JSON.stringify(rows));
+      const result = await native.timeline(JSON.stringify(rows));
       if (typeof result === "string") return JSON.parse(result) as T[];
     } catch {
       // The browser worker or daemon projection remains available.
