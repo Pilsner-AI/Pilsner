@@ -10558,7 +10558,8 @@
     "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
-      "apps/workspace/scripts/contract-host.mjs"
+      "apps/workspace/scripts/contract-host.mjs",
+      "apps/workspace/scripts/contract-freshness.mjs"
     ]
   },
   {
@@ -11120,9 +11121,11 @@
     "capability": "agent.fork_context.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-freshness.mjs"
+    ]
   },
   {
     "id": "WIRE-4C5828B9D662",
@@ -11908,9 +11911,11 @@
     "capability": "agent.fork_context.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-freshness.mjs"
+    ]
   },
   {
     "id": "WIRE-6EEC61C14334",
@@ -13672,7 +13677,8 @@
     "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
-      "apps/workspace/scripts/contract-host.mjs"
+      "apps/workspace/scripts/contract-host.mjs",
+      "apps/workspace/scripts/contract-freshness.mjs"
     ]
   },
   {

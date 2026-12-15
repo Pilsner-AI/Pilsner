@@ -289,7 +289,7 @@ fn join(output: &mut String, entries: &[Activity<'_>]) {
     }
 }
 
-fn js_space(c: char) -> bool {
+pub(super) fn js_space(c: char) -> bool {
     c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace())
 }
 
@@ -297,7 +297,11 @@ fn units(chars: impl Iterator<Item = char>) -> usize {
     chars.map(char::len_utf16).sum()
 }
 
-fn push_prefix(output: &mut String, chars: impl Iterator<Item = char>, mut remaining: usize) {
+pub(super) fn push_prefix(
+    output: &mut String,
+    chars: impl Iterator<Item = char>,
+    mut remaining: usize,
+) {
     for c in chars {
         if remaining == 0 {
             break;

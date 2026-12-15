@@ -132,7 +132,7 @@ async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<(Value, Origin,
     }
     send(ws,session_frame("status",json!({"status":"server_info","protocolVersion":1,"serverId":host.server_id,
        "hostname":"Pilsner","version":env!("CARGO_PKG_VERSION"),"localCredentialAuth":local,"passwordConfigured":pass.is_some(),
-       "features":{"providerSwitching":true,"pilsnerFinishRecord":true,"agentActiveTurnBehaviors":true,"uploadedImageAttachments":cfg!(unix),"providerOptionControls":true,"agentConfigApply":true,"archiveHeads":true,"workspaceArchiveList":true,"workspaceRecovery":true,"workspaceArchiveUndo":true,
+       "features":{"timelineFreshnessCheck":true,"agentForkContext":true,"agentForkContextCursor":true,"providerSwitching":true,"pilsnerFinishRecord":true,"agentActiveTurnBehaviors":true,"uploadedImageAttachments":cfg!(unix),"providerOptionControls":true,"agentConfigApply":true,"archiveHeads":true,"workspaceArchiveList":true,"workspaceRecovery":true,"workspaceArchiveUndo":true,
        "archivedAgentsFilter":true,"agentHistorySearch":true,"rewind":true,"timelineRewindOperations":hello["capabilities"]["timeline_rewind_operations"]==true,"ownedSubscriptions":true,"explicitEventSubscriptions":true,"agentMessageQueue":true,"nonAgentMessageQueue":true,"providerUsageList":true,"selectiveAgentTimeline":true,"workspaceMultiplicity":true,"projectList":true,"pilsnerProjection":true,"providersSnapshot":true,"terminalCollection":true,"terminal-restore-modes":true}}))).await?;
     Ok((hello["capabilities"].clone(), origin, session))
 }
@@ -251,6 +251,20 @@ async fn handle(
             })
             .await??;
             Ok(frame(&kind.replace(".request", ".response"), result))
+        }
+        "agent.fork_context.request" => {
+            let mut result = match timeline::fork(h, principal, m).await {
+                Ok(value) => value,
+                Err(e) => {
+                    json!({"attachment":null,"itemCount":0,"boundaryCursor":m["boundaryCursor"],
+                    "boundaryMessageId":m["boundaryMessageId"],"error":e.to_string()})
+                }
+            };
+            result["agentId"] = m["agentId"].clone();
+            if result.get("error").is_none() {
+                result["error"] = Value::Null;
+            }
+            Ok(frame("agent.fork_context.response", result))
         }
         "agent.rewind.request" => {
             let args = json!({"id":m["agentId"],"messageId":m["messageId"],"mode":m["mode"]});
@@ -846,18 +860,9 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                             continue;
                         }
                         if m["type"]=="agent.timeline.set_subscription.request"{
-                            let ids:Vec<String>=serde_json::from_value(m["agentIds"].clone()).unwrap_or_default();
-                            if ids.len()>1024{break;}
-                            let selected=ids.clone();
-                            let Ok(providers)=h.db.call(move|db|Ok(selected.into_iter().filter_map(|id|{
-                                let (provider, epoch) = db.timeline_binding(&id).ok()?;
-                                let segment = db.active_segment(&id).ok()?;
-                                Some((id,(provider,epoch,segment)))
-                            }).collect::<HashMap<_,_>>())).await else{break};
-                            let mut response=json!({"requestId":m["requestId"],"agentIds":ids});
-                            let sub=if subs.owned{let key=pilsner_domain::id("sub");response["subscriptionId"]=json!(key);key}else{String::new()};
-                            subs.timelines.insert(sub,providers);
-                            if send(&mut ws,session_frame("agent.timeline.set_subscription.response",response)).await.is_err(){break;}
+                            let frame = subs.subscribe_timelines(&h,&principal,m).await
+                                .unwrap_or_else(|e|protocol_error(&m["requestId"],&e.to_string()));
+                            if send(&mut ws,frame).await.is_err(){break;}
                             continue;
                         }
                         let mut reply=match handle(&h,&principal,m,&mut watches,capabilities["agent_active_turn_behaviors"]==true,subs.provider_switches).await{

@@ -7,6 +7,13 @@ pub struct DispatchHead {
     pub has_images: bool,
 }
 
+pub struct TimelineHead {
+    pub provider: String,
+    pub epoch: String,
+    pub segment: i64,
+    pub seq: i64,
+}
+
 fn optional_json(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<Option<Value>> {
     row.get::<_, Option<String>>(index)?
         .map(|s| serde_json::from_str(&s))
@@ -48,6 +55,29 @@ impl Store {
             [id],
             |r| Ok((r.get(0)?, format!("ep-{id}-{}", r.get::<_, i64>(1)?))),
         )?)
+    }
+
+    /// Read the durable cursor and provider segment together without loading
+    /// message text or starting an idle provider.
+    pub fn timeline_head(&self, id: &str) -> Result<Option<TimelineHead>> {
+        Ok(self
+            .0
+            .prepare_cached(
+                "SELECT provider,epoch,
+                coalesce((SELECT max(seq) FROM timeline WHERE agent_id=?1
+                    AND retired_by IS NULL AND kind='provider_switch'),0),
+                coalesce((SELECT max(seq) FROM timeline WHERE agent_id=?1),0)
+             FROM agents WHERE id=?1 AND internal=0",
+            )?
+            .query_row([id], |row| {
+                Ok(TimelineHead {
+                    provider: row.get(0)?,
+                    epoch: format!("ep-{id}-{}", row.get::<_, i64>(1)?),
+                    segment: row.get(2)?,
+                    seq: row.get(3)?,
+                })
+            })
+            .optional()?)
     }
 
     pub fn agents(&self, archive: bool) -> Result<Vec<Agent>> {

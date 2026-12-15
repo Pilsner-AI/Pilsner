@@ -6,6 +6,7 @@ mod backup;
 mod diagnostics;
 mod directory;
 mod finish;
+mod fork_context;
 mod handoff;
 mod provider_switch;
 pub use directory::{WorkspacePage, WorkspaceRow};
@@ -29,7 +30,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{path::Path, time::Duration};
-pub use turns::{DispatchHead, SteerResult, Window};
+pub use turns::{DispatchHead, SteerResult, TimelineHead, Window};
 
 pub struct Store(Connection);
 const SCHEMA_VERSION: i64 = 13;

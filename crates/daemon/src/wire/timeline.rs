@@ -1,6 +1,33 @@
 use super::*;
 use pilsner_storage::Event;
 
+static FORK_READERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+
+pub(super) async fn fork(h: &Host, principal: &access::Principal, m: &Value) -> Result<Value> {
+    let id = crate::dispatch::string(m, "agentId")?;
+    ensure!(
+        id.len() <= 512 && serde_json::to_vec(m)?.len() <= 8192,
+        "invalid fork request"
+    );
+    principal.check(
+        h.policy.as_ref(),
+        "fetch_agent_timeline_request",
+        &json!({"agentId":id}),
+    )?;
+    let permit = FORK_READERS
+        .try_acquire()
+        .context("fork readers busy; retry shortly")?;
+    let path = h.home.join("data/pilsner.db");
+    let request = m.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        Store::read_fork_context(&path, &id, &request)
+    })
+    .await??;
+    principal.check(h.policy.as_ref(), "agent.fork_context.request", m)?;
+    Ok(result)
+}
+
 fn item(ev: &Event, provider_switches: bool) -> Option<Value> {
     let data = &ev.data;
     Some(match ev.kind.as_str() {

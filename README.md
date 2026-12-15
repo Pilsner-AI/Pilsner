@@ -75,6 +75,10 @@ the next message to move a conversation. The target receives a bounded summary
 of earlier messages. Switching back starts a fresh native session. Stop holds
 pending switches along with the rest of the queue.
 
+To explore a different direction, use the fork action on an earlier reply.
+It opens a new draft with the chat history through that point. The original
+conversation stays available, and no provider starts until you send the draft.
+
 Each key under `providers` in config.json describes a launch profile. For example:
 
     {"providers":{"team":{"adapter":"acp","command":"/opt/team/agent",

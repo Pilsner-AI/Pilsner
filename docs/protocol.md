@@ -199,6 +199,23 @@ Only sockets advertising `timeline_provider_switches` receive `provider_switch`
 markers. All clients receive original provider labels and the active segment's
 starting sequence, including on pages from older segments.
 
+With `timelineFreshnessCheck`, a timeline subscription may include a `cursors`
+map indexed by agent ID. Up to 1,024 IDs are sorted and deduplicated. The host
+answers only for selected IDs that have cursors. A loaded agent at exactly the
+requested epoch and sequence returns `current` with a snapshot. All other
+answers are `behind`, requiring catch-up. Without cursors the response omits
+both maps. A subscription belongs to the requesting socket.
+
+`agent.fork_context.request` returns a text attachment tagged `chat_history`.
+Omit the boundary for the current transcript, or specify a projected row's
+`boundaryCursor` or `boundaryMessageId`. The cursor takes precedence.
+Retired, unknown and partial projected-row boundaries return an error with
+no attachment. The read uses an independent SQLite snapshot; it never starts a
+provider or creates an agent. Each host allows two concurrent readers. Reads
+above 4,096 active source rows or 8 MiB of selected text fail explicitly.
+The result is limited to 100,000 UTF-16 units. The attachment is submitted
+only when the user sends the new draft.
+
 The native CLI registers a socket-local `watch` before loading 250-row log
 pages. It emits contiguous live rows, fills gaps from storage and resumes from
 the last printed sequence after up to three reconnect attempts to the same

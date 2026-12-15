@@ -1,16 +1,155 @@
 //! Physical socket ownership. Legacy clients replace one aggregate timeline.
 use super::*;
+use pilsner_storage::TimelineHead;
 
 #[derive(Default)]
 pub(super) struct Subscriptions {
     pub owned: bool,
     pub rewind: bool,
     pub provider_switches: bool,
-    pub timelines: HashMap<String, HashMap<String, (String, String, i64)>>,
+    pub timelines: HashMap<String, HashMap<String, TimelineHead>>,
     pub directories: directory_live::Directories,
     pub events: HashMap<String, HashSet<String>>,
 }
 impl Subscriptions {
+    pub async fn subscribe_timelines(
+        &mut self,
+        h: &Host,
+        principal: &access::Principal,
+        request: &Value,
+    ) -> Result<Value> {
+        let requested = request["agentIds"]
+            .as_array()
+            .context("expected agent IDs")?;
+        ensure!(requested.len() <= 1024, "too many timeline subscriptions");
+        let mut ids = requested
+            .iter()
+            .map(|value| {
+                value
+                    .as_str()
+                    .filter(|id| !id.is_empty() && id.len() <= 512)
+                    .map(str::to_owned)
+                    .context("invalid timeline agent ID")
+            })
+            .collect::<Result<Vec<_>>>()?;
+        ids.sort_unstable();
+        ids.dedup();
+        let cursors = request
+            .get("cursors")
+            .map(|v| v.as_object().context("invalid timeline cursors"))
+            .transpose()?;
+        let mut expected = HashMap::new();
+        for id in &ids {
+            principal.check(
+                h.policy.as_ref(),
+                "fetch_agent_timeline_request",
+                &json!({"agentId":id}),
+            )?;
+            if let Some(cursor) = cursors.and_then(|c| c.get(id)) {
+                let epoch = cursor["epoch"]
+                    .as_str()
+                    .filter(|e| e.len() <= 1024)
+                    .context("invalid cursor epoch")?;
+                let seq = cursor["seq"]
+                    .as_i64()
+                    .filter(|s| *s >= 0)
+                    .context("invalid cursor sequence")?;
+                expected.insert(id.clone(), (epoch.to_owned(), seq));
+            }
+        }
+        let mut response = json!({"agentIds":ids,"requestId":request["requestId"]});
+        let mut freshness = json!({});
+        let mut snapshots = serde_json::Map::new();
+        for id in expected.keys() {
+            freshness[id] = json!("behind");
+        }
+        if !expected.is_empty() {
+            let loaded = h.workers.lock().await;
+            expected.retain(|id, _| loaded.contains_key(id));
+        }
+        // The socket subscribes to the host broadcast before reading a request.
+        // Rows committed after this SQLite read remain buffered for this owner.
+        let (heads, candidates) =
+            h.db.call(move |db| {
+                let mut heads = HashMap::new();
+                let mut candidates = Vec::new();
+                for id in ids {
+                    let Some(head) = db.timeline_head(&id)? else {
+                        continue;
+                    };
+                    if expected
+                        .get(&id)
+                        .is_some_and(|(epoch, seq)| *epoch == head.epoch && *seq == head.seq)
+                    {
+                        let agent = db.agent(&id)?;
+                        candidates.push((
+                            id.clone(),
+                            snapshot(&agent, &db.workspace(&agent.workspace_id)?),
+                        ));
+                    }
+                    heads.insert(id, head);
+                }
+                Ok((heads, candidates))
+            })
+            .await?;
+        if cursors.is_some() {
+            for (id, mut agent) in candidates {
+                principal.check(
+                    h.policy.as_ref(),
+                    "fetch_agent_request",
+                    &json!({"agentId":id}),
+                )?;
+                h.decorate(&mut agent).await;
+                snapshots.insert(id, agent);
+            }
+            // Decorating permission state can yield. A concurrent commit must
+            // not certify a cursor that was current only before that await.
+            if !snapshots.is_empty() {
+                let checks: Vec<_> = snapshots
+                    .keys()
+                    .map(|id| {
+                        let head = &heads[id];
+                        (id.clone(), head.epoch.clone(), head.seq)
+                    })
+                    .collect();
+                let changed =
+                    h.db.call(move |db| {
+                        let mut changed = Vec::new();
+                        for (id, epoch, seq) in checks {
+                            if db
+                                .timeline_head(&id)?
+                                .is_none_or(|head| head.epoch != epoch || head.seq != seq)
+                            {
+                                changed.push(id);
+                            }
+                        }
+                        Ok(changed)
+                    })
+                    .await?;
+                for id in changed {
+                    snapshots.remove(&id);
+                }
+                for id in snapshots.keys() {
+                    freshness[id] = json!("current");
+                }
+            }
+            response["timelines"] = freshness;
+            response["agents"] = Value::Object(snapshots);
+        }
+        let key = if self.owned {
+            let key = pilsner_domain::id("sub");
+            response["subscriptionId"] = json!(key);
+            key
+        } else {
+            String::new()
+        };
+        self.timelines.insert(key, heads);
+        Ok(session_frame(
+            "agent.timeline.set_subscription.response",
+            response,
+        ))
+    }
+
     pub async fn agent(
         &mut self,
         h: &Host,
@@ -44,11 +183,11 @@ impl Subscriptions {
         let next = timeline::switched_to(ev["kind"].as_str().unwrap_or_default(), &ev["data"]);
         if let (Some(next), Some(seq)) = (next, seq) {
             for agents in self.timelines.values_mut() {
-                if let Some((provider, _, segment)) = agents.get_mut(id)
-                    && seq >= *segment
+                if let Some(head) = agents.get_mut(id)
+                    && seq >= head.segment
                 {
-                    *provider = next.to_owned();
-                    *segment = seq;
+                    head.provider = next.to_owned();
+                    head.segment = seq;
                 }
             }
         }
@@ -58,9 +197,7 @@ impl Subscriptions {
                 .filter_map(|(sub, agents)| agents.get(id).map(|p| (sub, p)))
         };
         if let Some(event) = ev.get("permission") {
-            let provider = selected()
-                .next()
-                .map(|(_, (provider, _, _))| provider.clone());
+            let provider = selected().next().map(|(_, head)| head.provider.clone());
             if !self.owned && provider.is_none() {
                 return Ok(());
             }
@@ -100,7 +237,8 @@ impl Subscriptions {
             )?;
         }
         let mut older_provider = None;
-        for (sub, (provider, epoch, segment)) in selected() {
+        for (sub, head) in selected() {
+            let (provider, epoch) = (&head.provider, &head.epoch);
             if ev["kind"] == "rewind" {
                 let mut data = json!({"agentId":id,"epoch":epoch});
                 let kind = if self.rewind {
@@ -119,7 +257,7 @@ impl Subscriptions {
                 }
                 let provider = if let Some(next) = next {
                     next
-                } else if seq < *segment {
+                } else if seq < head.segment {
                     // The subscription may have bound after this queued event was committed.
                     if older_provider.is_none() {
                         let id = id.to_owned();
