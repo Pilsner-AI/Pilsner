@@ -24,5 +24,7 @@ tower-http = { version = "0.6", features = ["fs", "trace"] }
 tracing-subscriber = { version="0.3", features=["env-filter"] }
 pilsner-providers = {path="../providers"}
 pilsner-runtime = {path="../runtime"}
+pilsner-terminal = {path="../terminal"}
+pilsner-workspaces = {path="../workspaces"}
 [dev-dependencies]
 tempfile.workspace = true

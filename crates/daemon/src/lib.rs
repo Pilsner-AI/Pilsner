@@ -1,2 +1,153 @@
-//! Host service. Default installations listen on loopback only.
+//! Authenticated, loopback-first development host.
+mod config;
+mod dispatch;
+mod execution;
+mod wire;
+use anyhow::{Context, Result, ensure};
+use axum::{
+    Router,
+    extract::{State, WebSocketUpgrade},
+    response::IntoResponse,
+    routing::get,
+};
+pub use config::{Config, Endpoint, ProviderConfig, init_home, read_endpoint};
+use fs2::FileExt;
+use pilsner_storage::Store;
+use serde_json::{Value, json};
+use std::{collections::HashMap, fs, path::PathBuf, sync::Arc, time::Duration};
+use tokio::sync::{Mutex, broadcast, mpsc, oneshot, watch};
+use tower_http::services::{ServeDir, ServeFile};
+
 pub const DEFAULT_LISTEN: &str = "127.0.0.1:7878";
+type Work = Box<dyn FnOnce(&mut Store) + Send>;
+#[derive(Clone)]
+struct Database(mpsc::Sender<Work>);
+impl Database {
+    fn new(mut store: Store) -> Self {
+        let (tx, mut rx) = mpsc::channel::<Work>(256);
+        std::thread::spawn(move || {
+            while let Some(f) = rx.blocking_recv() {
+                f(&mut store);
+            }
+            let _ = store.checkpoint();
+        });
+        Self(tx)
+    }
+    async fn call<R: Send + 'static>(
+        &self,
+        op: impl FnOnce(&mut Store) -> Result<R> + Send + 'static,
+    ) -> Result<R> {
+        let (tx, rx) = oneshot::channel();
+        self.0
+            .send(Box::new(move |db| {
+                let _ = tx.send(op(db));
+            }))
+            .await
+            .map_err(|_| anyhow::anyhow!("host database closed"))?;
+        rx.await?
+    }
+}
+
+struct Host {
+    db: Database,
+    server_id: String,
+    home: PathBuf,
+    token: String,
+    config: tokio::sync::RwLock<Config>,
+    stop: watch::Sender<bool>,
+    events: broadcast::Sender<Value>,
+    workers: Mutex<HashMap<String, execution::Worker>>,
+}
+impl Host {
+    fn request_stop(&self) {
+        self.stop.send_replace(true);
+    }
+}
+async fn upgrade(State(host): State<Arc<Host>>, ws: WebSocketUpgrade) -> impl IntoResponse {
+    ws.max_message_size(100 * 1024 * 1024)
+        .on_upgrade(move |socket| wire::session(socket, host))
+}
+
+pub async fn serve(home: PathBuf, listen: Option<String>, web: Option<PathBuf>) -> Result<()> {
+    init_home(&home)?;
+    let runtime = home.join("runtime");
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(runtime.join("host.lock"))?;
+    lock.try_lock_exclusive()
+        .context("another daemon is using this home")?;
+    let config = Config::read(&home)?;
+    let addr: std::net::SocketAddr = listen.unwrap_or_else(|| config.listen.clone()).parse()?;
+    ensure!(
+        addr.ip().is_loopback() || config.allow_remote,
+        "remote binding needs allowRemote in config.json and an authenticated transport"
+    );
+    let listener = tokio::net::TcpListener::bind(addr).await?;
+    let mut store = Store::open(&home.join("data/pilsner.db"))?;
+    let server_id = store.server_id()?;
+    let count = store.recover()?;
+    if count > 0 {
+        tracing::warn!(count, "interrupted agents require review");
+    }
+    let token = config::local_token(&runtime)?;
+    let (stop, mut stopping) = watch::channel(false);
+    let host = Arc::new(Host {
+        db: Database::new(store),
+        home,
+        server_id: server_id.clone(),
+        token,
+        config: tokio::sync::RwLock::new(config),
+        stop,
+        events: broadcast::channel(1024).0,
+        workers: Mutex::new(HashMap::new()),
+    });
+    let mut router = Router::new()
+        .route("/ws", get(upgrade))
+        .route(
+            "/healthz",
+            get(|| async { axum::Json(json!({"status":"ok"})) }),
+        )
+        .with_state(host.clone());
+    if let Some(dir) = web {
+        ensure!(
+            dir.join("index.html").is_file(),
+            "web directory has no index.html"
+        );
+        router = router
+            .fallback_service(ServeDir::new(&dir).fallback(ServeFile::new(dir.join("index.html"))));
+    }
+    let ep = Endpoint {
+        listen: listener.local_addr()?.to_string(),
+        pid: std::process::id(),
+        server_id,
+    };
+    config::publish(&runtime, &ep)?;
+    tracing::info!(listen=%ep.listen,"Pilsner ready");
+    let shutdown = host.clone();
+    let result = axum::serve(listener, router)
+        .with_graceful_shutdown(async move {
+            #[cfg(unix)]
+            let terminate = async {
+                if let Ok(mut s) =
+                    tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+                {
+                    s.recv().await;
+                } else {
+                    std::future::pending::<()>().await;
+                }
+            };
+            #[cfg(not(unix))]
+            let terminate = std::future::pending::<()>();
+            tokio::select! {_=stopping.changed()=>{},_=tokio::signal::ctrl_c()=>{},_=terminate=>{}}
+            shutdown.request_stop();
+        })
+        .await;
+    host.request_stop();
+    let _ = tokio::time::timeout(Duration::from_secs(10), host.stop_workers()).await;
+    host.db.call(|db| db.checkpoint()).await?;
+    let _ = fs::remove_file(runtime.join("endpoint.json"));
+    drop(lock);
+    Ok(result?)
+}

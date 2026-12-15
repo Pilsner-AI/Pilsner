@@ -1,7 +1,588 @@
-use clap::Parser;
+//! Pilsner host supervisor and command line client.
+use anyhow::{Context, Result, ensure};
+use clap::{Args, Parser, Subcommand};
+use pilsner_client::{Auth, Client};
+use pilsner_daemon::{init_home, read_endpoint};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::{Command as Child, Stdio},
+    time::Duration,
+};
+
 #[derive(Parser)]
-#[command(name = "pilsner", version, about = "Pilsner development host")]
-struct Cli {}
-fn main() {
-    Cli::parse();
+#[command(
+    name = "pilsner",
+    version,
+    about = "Develop with coding agents across your machines"
+)]
+struct Cli {
+    #[arg(long, global = true, env = "PILSNER_HOME")]
+    home: Option<PathBuf>,
+    #[arg(long, global = true, env = "PILSNER_HOST")]
+    host: Option<String>,
+    #[arg(long, global = true)]
+    json: bool,
+    #[arg(long, global = true)]
+    key: Option<String>,
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+#[derive(Subcommand)]
+enum Command {
+    #[command(subcommand)]
+    Daemon(Daemon),
+    #[command(subcommand)]
+    Project(Project),
+    #[command(subcommand)]
+    Workspace(Workspace),
+    #[command(subcommand)]
+    Agent(Agent),
+    #[command(subcommand)]
+    Terminal(Terminal),
+    #[command(subcommand)]
+    Queue(Queue),
+    #[command(subcommand)]
+    Provider(Provider),
+    Run(Run),
+    #[command(alias = "list")]
+    Ls {
+        #[arg(long)]
+        archived: bool,
+    },
+    Attach {
+        id: String,
+    },
+    Send {
+        id: String,
+        prompt: String,
+    },
+    Stop {
+        id: String,
+    },
+    Logs {
+        id: String,
+        #[arg(long, default_value_t = 0)]
+        after: i64,
+    },
+    Wait {
+        id: String,
+    },
+    /// Execute a host operation with JSON parameters.
+    Rpc {
+        action: String,
+        #[arg(default_value = "{}")]
+        params: String,
+    },
+    /// Run a workspace-scoped Git, file, script, service or worktree operation.
+    Exec {
+        workspace: String,
+        action: String,
+        #[arg(default_value = "{}")]
+        params: String,
+    },
+    License {
+        #[arg(default_value = "status")]
+        operation: String,
+    },
+}
+
+#[derive(Args, Default)]
+struct Start {
+    #[arg(long)]
+    listen: Option<String>,
+    #[arg(long)]
+    web: Option<PathBuf>,
+}
+#[derive(Subcommand)]
+enum Daemon {
+    #[command(alias = "foreground")]
+    Run(Start),
+    Start(Start),
+    Stop,
+    Restart(Start),
+    Status,
+    Reload,
+}
+#[derive(Subcommand)]
+enum Project {
+    #[command(alias = "ls")]
+    List,
+    Create {
+        path: Option<PathBuf>,
+    },
+}
+#[derive(Subcommand)]
+enum Workspace {
+    #[command(alias = "ls")]
+    List {
+        #[arg(long)]
+        archived: bool,
+    },
+    Create {
+        path: Option<PathBuf>,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long)]
+        background: bool,
+    },
+    Inspect {
+        id: String,
+    },
+    Archive {
+        id: String,
+    },
+    Restore {
+        id: String,
+    },
+}
+#[derive(Args)]
+struct Run {
+    #[arg(long, default_value = "codex")]
+    provider: String,
+    #[arg(long)]
+    model: Option<String>,
+    #[arg(long)]
+    cwd: Option<PathBuf>,
+    #[arg(long)]
+    workspace: Option<String>,
+    #[arg(long)]
+    title: Option<String>,
+    #[arg(long, short = 'd', alias = "detach")]
+    no_wait: bool,
+    #[arg(long)]
+    background: bool,
+    prompt: String,
+}
+#[derive(Subcommand)]
+enum Agent {
+    #[command(alias = "ls")]
+    List {
+        #[arg(long)]
+        archived: bool,
+    },
+    Run(Run),
+    Inspect {
+        id: String,
+    },
+    Stop {
+        id: String,
+    },
+    Archive {
+        id: String,
+    },
+    Restore {
+        id: String,
+    },
+    Send {
+        id: String,
+        prompt: String,
+    },
+    Logs {
+        id: String,
+        #[arg(long, default_value_t = 0)]
+        after: i64,
+    },
+    Wait {
+        id: String,
+    },
+    Attach {
+        id: String,
+    },
+}
+#[derive(Subcommand)]
+enum Provider {
+    #[command(alias = "ls")]
+    List,
+}
+#[derive(Subcommand)]
+enum Queue {
+    #[command(alias = "ls")]
+    List {
+        id: String,
+    },
+    Edit {
+        id: String,
+        message: String,
+        prompt: String,
+    },
+    Remove {
+        id: String,
+        message: String,
+    },
+    Promote {
+        id: String,
+        message: String,
+    },
+}
+#[derive(Subcommand)]
+enum Terminal {
+    #[command(alias = "ls")]
+    List,
+    Create {
+        #[arg(long)]
+        cwd: Option<PathBuf>,
+        #[arg(long)]
+        program: Option<String>,
+        #[arg(long)]
+        command: Option<String>,
+    },
+    #[command(alias = "send-keys")]
+    Input {
+        id: String,
+        text: String,
+        #[arg(long)]
+        enter: bool,
+    },
+    Capture {
+        id: String,
+    },
+    Resize {
+        id: String,
+        rows: u16,
+        cols: u16,
+    },
+    #[command(alias = "kill")]
+    Close {
+        id: String,
+    },
+}
+
+async fn connect(home: &Path, host: Option<&str>) -> Result<Client> {
+    if let Some(host) = host {
+        let url = if host.starts_with("ws://") || host.starts_with("wss://") {
+            host.to_owned()
+        } else {
+            format!("ws://{host}/ws")
+        };
+        let pass = std::env::var("PILSNER_PASSWORD")
+            .context("remote connection requires PILSNER_PASSWORD")?;
+        return Client::connect(&url, Auth::Password(pass)).await;
+    }
+    let ep = read_endpoint(home)?;
+    let mut addr: std::net::SocketAddr = ep.listen.parse()?;
+    if addr.ip().is_unspecified() {
+        if addr.is_ipv4() {
+            addr.set_ip(std::net::Ipv4Addr::LOCALHOST.into());
+        } else {
+            addr.set_ip(std::net::Ipv6Addr::LOCALHOST.into());
+        }
+    }
+    let token = fs::read_to_string(home.join("runtime/local-credential"))?;
+    let client = Client::connect(&format!("ws://{addr}/ws"), Auth::Local(token)).await?;
+    ensure!(
+        client.info["serverId"] == ep.server_id,
+        "daemon home changed while connecting"
+    );
+    Ok(client)
+}
+async fn start_host(home: &Path, start: Start) -> Result<Value> {
+    init_home(home)?;
+    if let Ok(mut running) = connect(home, None).await {
+        return running.request("status", json!({})).await;
+    }
+    let log = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(home.join("logs/daemon.log"))?;
+    let mut cmd = Child::new(std::env::current_exe()?);
+    cmd.arg("--home")
+        .arg(home)
+        .args(["daemon", "run"])
+        .env_remove("PILSNER_HOST")
+        .env_remove("PILSNER_PASSWORD");
+    if let Some(listen) = start.listen {
+        cmd.arg("--listen").arg(listen);
+    }
+    if let Some(web) = start.web {
+        cmd.arg("--web").arg(web);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x00000008 | 0x00000200);
+    }
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(log.try_clone()?)
+        .stderr(log)
+        .spawn()?;
+    for _ in 0..150 {
+        if let Some(exit) = child.try_wait()? {
+            anyhow::bail!(
+                "daemon startup failed ({exit}); inspect {}",
+                home.join("logs/daemon.log").display()
+            );
+        }
+        if let Ok(mut client) = connect(home, None).await {
+            return client.request("status", json!({})).await;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    anyhow::bail!(
+        "daemon did not report ready; inspect {}",
+        home.join("logs/daemon.log").display()
+    )
+}
+fn print_result(value: &Value, compact: bool) {
+    if compact {
+        println!("{value}");
+    } else if let Some(text) = value.get("text").and_then(Value::as_str) {
+        println!("{text}");
+    } else {
+        println!("{value:#}");
+    }
+}
+
+fn path_arg(path: Option<PathBuf>, remote: bool) -> Result<String> {
+    let path = match path {
+        Some(p) if remote => p,
+        Some(p) => std::path::absolute(p)?,
+        None => {
+            ensure!(!remote, "specify the directory on the remote host");
+            std::env::current_dir()?
+        }
+    };
+    path.into_os_string()
+        .into_string()
+        .map_err(|_| anyhow::anyhow!("invalid path encoding"))
+}
+async fn wait(client: &mut Client, id: &str, show: bool, compact: bool) -> Result<Value> {
+    let mut after = 0;
+    loop {
+        let state = client.request("agent.get", json!({"id":id})).await?;
+        if show {
+            loop {
+                let rows = client
+                    .request("agent.logs", json!({"id":id,"after":after,"limit":250}))
+                    .await?;
+                let rows = rows.as_array().context("invalid timeline")?;
+                for row in rows {
+                    after = row["seq"].as_i64().context("missing sequence")?;
+                    if compact {
+                        println!("{row}");
+                    } else if row["kind"] == "text_delta" {
+                        use std::io::Write;
+                        print!("{}", row["data"]["text"].as_str().unwrap_or_default());
+                        std::io::stdout().flush()?;
+                    } else if row["kind"] == "failed" {
+                        eprintln!(
+                            "{}",
+                            row["data"]["message"].as_str().unwrap_or("provider error")
+                        );
+                    }
+                }
+                if rows.len() < 250 {
+                    break;
+                }
+            }
+        }
+        if state["status"] != "running" && state["status"] != "initializing" {
+            if show && !compact {
+                println!();
+            }
+            ensure!(
+                state["status"] != "error",
+                "agent {id} failed; inspect its logs"
+            );
+            return Ok(state);
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+async fn execute(cli: Cli) -> Result<()> {
+    let home = std::path::absolute(
+        cli.home
+            .or_else(|| std::env::home_dir().map(|p| p.join(".pilsner")))
+            .context("specify --home")?,
+    )?;
+    let remote = cli.host.is_some();
+    let mut command = cli
+        .command
+        .unwrap_or(Command::Daemon(Daemon::Start(Start::default())));
+    match command {
+        Command::Daemon(Daemon::Run(start)) => {
+            ensure!(!remote, "--host cannot start a local daemon");
+            return pilsner_daemon::serve(home, start.listen, start.web).await;
+        }
+        Command::Daemon(Daemon::Start(start)) => {
+            ensure!(!remote, "--host cannot start a local daemon");
+            print_result(&start_host(&home, start).await?, cli.json);
+            return Ok(());
+        }
+        Command::Daemon(Daemon::Restart(start)) => {
+            ensure!(!remote, "remote restart is not supported");
+            let mut client = connect(&home, None).await?;
+            let old = read_endpoint(&home)?;
+            client.request("daemon.stop", json!({})).await?;
+            for _ in 0..200 {
+                if read_endpoint(&home).map(|e| e.pid).ok() != Some(old.pid) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            ensure!(read_endpoint(&home).is_err(), "daemon did not shut down");
+            print_result(&start_host(&home, start).await?, cli.json);
+            return Ok(());
+        }
+        Command::License { operation } => {
+            ensure!(
+                operation == "status",
+                "license import requires the Enterprise application"
+            );
+            print_result(
+                &json!({"edition":"community","activationRequired":false}),
+                cli.json,
+            );
+            return Ok(());
+        }
+        _ => {}
+    }
+
+    command = match command {
+        Command::Run(r) => Command::Agent(Agent::Run(r)),
+        Command::Ls { archived } => Command::Agent(Agent::List { archived }),
+        Command::Attach { id } => Command::Agent(Agent::Attach { id }),
+        Command::Wait { id } => Command::Agent(Agent::Wait { id }),
+        Command::Send { id, prompt } => Command::Agent(Agent::Send { id, prompt }),
+        Command::Stop { id } => Command::Agent(Agent::Stop { id }),
+        Command::Logs { id, after } => Command::Agent(Agent::Logs { id, after }),
+        cmd => cmd,
+    };
+    let mut client = connect(&home, cli.host.as_deref()).await?;
+    let mut follow = false;
+    let (action, args) = match command {
+        Command::Daemon(Daemon::Status) => ("status", json!({})),
+        Command::Daemon(Daemon::Stop) => ("daemon.stop", json!({})),
+        Command::Daemon(Daemon::Reload) => ("reload", json!({})),
+        Command::Project(Project::List) => ("project.list", json!({})),
+        Command::Project(Project::Create { path }) => {
+            ("project.create", json!({"cwd":path_arg(path,remote)?}))
+        }
+        Command::Workspace(w) => match w {
+            Workspace::List { archived } => ("workspace.list", json!({"archived":archived})),
+            Workspace::Create {
+                path,
+                name,
+                background,
+            } => (
+                "workspace.create",
+                json!({"cwd":path_arg(path,remote)?,"name":name,"background":background}),
+            ),
+            Workspace::Inspect { id } => ("workspace.get", json!({"id":id})),
+            Workspace::Archive { id } => ("workspace.archive", json!({"id":id})),
+            Workspace::Restore { id } => ("workspace.restore", json!({"id":id})),
+        },
+        Command::Agent(a) => match a {
+            Agent::List { archived } => ("agent.list", json!({"archived":archived})),
+            Agent::Inspect { id } => ("agent.get", json!({"id":id})),
+            Agent::Stop { id } => ("agent.stop", json!({"id":id})),
+            Agent::Archive { id } => ("agent.archive", json!({"id":id})),
+            Agent::Restore { id } => ("agent.restore", json!({"id":id})),
+            Agent::Logs { id, after } => ("agent.logs", json!({"id":id,"after":after})),
+            Agent::Send { id, prompt } => ("agent.send", json!({"id":id,"prompt":prompt})),
+            Agent::Attach { id } => {
+                wait(&mut client, &id, true, cli.json).await?;
+                return Ok(());
+            }
+            Agent::Wait { id } => {
+                print_result(&wait(&mut client, &id, false, cli.json).await?, cli.json);
+                return Ok(());
+            }
+            Agent::Run(r) => {
+                follow = !r.no_wait;
+                let cwd = if r.workspace.is_some() {
+                    None
+                } else {
+                    Some(path_arg(r.cwd, remote)?)
+                };
+                let (provider, model) = r
+                    .provider
+                    .split_once('/')
+                    .map(|(p, m)| (p, Some(m)))
+                    .unwrap_or((&r.provider, None));
+                (
+                    "agent.create",
+                    json!({"provider":provider,"model":r.model.as_deref().or(model),"prompt":r.prompt,"workspaceId":r.workspace,"cwd":cwd,"title":r.title,"background":r.background}),
+                )
+            }
+        },
+        Command::Provider(Provider::List) => ("provider.list", json!({})),
+        Command::Queue(q) => match q {
+            Queue::List { id } => ("queue.list", json!({"id":id})),
+            Queue::Edit {
+                id,
+                message,
+                prompt,
+            } => (
+                "queue.edit",
+                json!({"id":id,"messageId":message,"prompt":prompt}),
+            ),
+            Queue::Remove { id, message } => ("queue.remove", json!({"id":id,"messageId":message})),
+            Queue::Promote { id, message } => {
+                ("queue.promote", json!({"id":id,"messageId":message}))
+            }
+        },
+        Command::Terminal(t) => match t {
+            Terminal::List => ("terminal.list", json!({})),
+            Terminal::Create {
+                cwd,
+                program,
+                command,
+            } => (
+                "terminal.create",
+                json!({"cwd":path_arg(cwd,remote)?,"program":program,"command":command}),
+            ),
+            Terminal::Input {
+                id,
+                mut text,
+                enter,
+            } => {
+                if enter {
+                    text.push('\r');
+                }
+                ("terminal.input", json!({"id":id,"text":text}))
+            }
+            Terminal::Close { id } => ("terminal.close", json!({"id":id})),
+            Terminal::Capture { id } => ("terminal.capture", json!({"id":id})),
+            Terminal::Resize { id, rows, cols } => {
+                ("terminal.resize", json!({"id":id,"rows":rows,"cols":cols}))
+            }
+        },
+        Command::Exec {
+            workspace,
+            ref action,
+            params,
+        } => (
+            action.as_str(),
+            json!({"workspaceId":workspace,"params":serde_json::from_str::<Value>(&params)?}),
+        ),
+        Command::Rpc { ref action, params } => (action.as_str(), serde_json::from_str(&params)?),
+        _ => unreachable!(),
+    };
+    let key = cli.key.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let result = client.request_keyed(action, args, &key).await?;
+    if follow {
+        let id = result["id"].as_str().context("missing agent id")?;
+        if !cli.json {
+            eprintln!("agent: {id}");
+        }
+        let state = wait(&mut client, id, !cli.json, cli.json).await?;
+        if cli.json {
+            print_result(&state, true);
+        }
+    } else {
+        print_result(&result, cli.json);
+    }
+    Ok(())
+}
+#[tokio::main]
+async fn main() -> Result<()> {
+    execute(Cli::parse()).await
 }

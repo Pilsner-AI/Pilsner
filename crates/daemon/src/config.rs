@@ -1,0 +1,159 @@
+use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+};
+use uuid::Uuid;
+
+#[derive(Default, Debug, Clone, Deserialize, Serialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProviderConfig {
+    pub command: Option<PathBuf>,
+    pub args: Vec<String>,
+    pub env: BTreeMap<String, String>,
+    pub adapter: Option<String>,
+    pub timeout_seconds: Option<u64>,
+    pub disabled: bool,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct Config {
+    pub listen: String,
+    pub allow_remote: bool,
+    pub trusted_workspaces: Vec<String>,
+    pub providers: BTreeMap<String, ProviderConfig>,
+    pub password_file: Option<PathBuf>,
+}
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            listen: super::DEFAULT_LISTEN.into(),
+            allow_remote: false,
+            trusted_workspaces: Vec::new(),
+            providers: BTreeMap::new(),
+            password_file: None,
+        }
+    }
+}
+impl Config {
+    pub fn read(home: &Path) -> Result<Self> {
+        let file = home.join("config.json");
+        if !file.try_exists()? {
+            return Ok(Self::default());
+        }
+        let config: Self =
+            serde_json::from_slice(&fs::read(&file)?).context("invalid Pilsner config.json")?;
+        let _: std::net::SocketAddr = config.listen.parse()?;
+        if config.allow_remote {
+            ensure!(
+                config.password_file.is_some(),
+                "configure passwordFile for remote access"
+            );
+        }
+        if config.password_file.is_some() {
+            config.password()?;
+        }
+        Ok(config)
+    }
+    pub(crate) fn password(&self) -> Result<Option<String>> {
+        if let Some(path) = &self.password_file {
+            ensure!(path.is_absolute(), "passwordFile must be absolute");
+            let s = fs::read_to_string(path)?.trim_end().to_owned();
+            ensure!(
+                s.len() >= 12 && s.len() <= 256,
+                "passwordFile must contain 12 to 256 bytes"
+            );
+            return Ok(Some(s));
+        }
+        Ok(None)
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Endpoint {
+    pub listen: String,
+    pub pid: u32,
+    pub server_id: String,
+}
+pub fn read_endpoint(home: &Path) -> Result<Endpoint> {
+    Ok(serde_json::from_slice(
+        &fs::read(home.join("runtime/endpoint.json"))
+            .context("daemon is not running; use pilsner daemon start")?,
+    )?)
+}
+
+pub fn init_home(home: &Path) -> Result<()> {
+    ensure!(
+        home.is_absolute() && home.parent().is_some(),
+        "choose a dedicated, absolute Pilsner home"
+    );
+    ensure!(
+        !home.ends_with(".paseo"),
+        "Paseo's data directory cannot be a Pilsner home"
+    );
+    for child in [
+        "",
+        "data",
+        "runtime",
+        "identities",
+        "worktrees",
+        "logs",
+        "backups",
+        "cache",
+        "models",
+    ] {
+        let dir = home.join(child);
+        let mut builder = fs::DirBuilder::new();
+        builder.recursive(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder.create(&dir)?;
+        let meta = dir.symlink_metadata()?;
+        ensure!(meta.is_dir(), "home components must be directories");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            ensure!(
+                meta.permissions().mode() & 0o077 == 0,
+                "{} must be private (0700)",
+                dir.display()
+            );
+        }
+    }
+    Ok(())
+}
+fn atomic_private(path: &Path, bytes: &[u8]) -> Result<()> {
+    let tmp = path.with_extension(Uuid::new_v4().simple().to_string());
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut f = opts.open(&tmp)?;
+    f.write_all(bytes)?;
+    f.sync_all()?;
+    drop(f);
+    fs::rename(tmp, path)?;
+    Ok(())
+}
+pub(crate) fn local_token(runtime: &Path) -> Result<String> {
+    let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+    atomic_private(&runtime.join("local-credential"), token.as_bytes())?;
+    Ok(token)
+}
+pub(crate) fn publish(runtime: &Path, ep: &Endpoint) -> Result<()> {
+    atomic_private(
+        &runtime.join("endpoint.json"),
+        &serde_json::to_vec_pretty(ep)?,
+    )
+}
