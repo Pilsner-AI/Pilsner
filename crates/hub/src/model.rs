@@ -107,8 +107,18 @@ pub struct RunSpec {
     pub target: Target,
     pub agent: Agent,
     pub prompt: String,
+    #[serde(default)]
+    pub continuation: Continuation,
     #[serde(default = "default_runtime")]
     pub max_runtime: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Continuation {
+    #[default]
+    New,
+    SameRevision,
 }
 
 fn default_runtime() -> String {
