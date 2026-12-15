@@ -475,10 +475,10 @@ impl Session {
             "assistant" if !self.has_delta => {
                 if let Some(content) = frame.pointer("/message/content").and_then(Value::as_array) {
                     for item in content {
-                        if str_at(item, &["/type"]) == Some("text") {
-                            if let Some(text) = str_at(item, &["/text"]) {
-                                self.text(text, next);
-                            }
+                        if str_at(item, &["/type"]) == Some("text")
+                            && let Some(text) = str_at(item, &["/text"])
+                        {
+                            self.text(text, next);
                         }
                     }
                 }
@@ -486,10 +486,11 @@ impl Session {
             "result" => {
                 let success = frame.get("is_error").and_then(Value::as_bool) != Some(true)
                     && str_at(frame, &["/subtype"]) == Some("success");
-                if success && !self.has_delta {
-                    if let Some(text) = str_at(frame, &["/result"]) {
-                        self.text(text, next);
-                    }
+                if success
+                    && !self.has_delta
+                    && let Some(text) = str_at(frame, &["/result"])
+                {
+                    self.text(text, next);
                 }
                 next.terminal = Some(if success {
                     ProviderEvent::Completed
