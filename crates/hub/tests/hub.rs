@@ -102,7 +102,7 @@ async fn activity_cursor_pages_are_scoped_filtered_and_stable_across_inserts() {
     let mut events = ["orphan-one", "orphan-two"]
         .map(|key| emit("demo", key, "github.issue_created", time).receipt_id);
     events.sort();
-    emit("demo", "old", "manual.run", time - 2 * 86_400_000);
+    let oldest = emit("demo", "old", "manual.run", time - 2 * 86_400_000);
     emit("other", "hidden", "manual.run", time);
     emit("other", "hidden-event", "github.issue_created", time);
     let app = app(store.clone());
@@ -219,6 +219,35 @@ async fn activity_cursor_pages_are_scoped_filtered_and_stable_across_inserts() {
     assert_eq!(filtered["unmatched"][0]["receipt_id"], events[0]);
     let (_, hidden) = read(format!("{event_page}&q=PRIVATE-PAGING-BODY")).await;
     assert_eq!(hidden["unmatched"], json!([]));
+    let ascending = format!("{runs}&limit=1&dir=asc");
+    let (_, first) = read(ascending.clone()).await;
+    assert_eq!(first["runs"][0]["run_id"], oldest.run_ids[0]);
+    let cursor = first["next_cursor"].as_str().unwrap();
+    let (_, next) = read(format!("{ascending}&cursor={cursor}")).await;
+    assert_eq!(next["runs"][0]["run_id"], ids[0]);
+    assert_eq!(
+        read(format!("{runs}&cursor={cursor}")).await.0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let ranked = format!("{runs}&sort=status&dir=asc&limit=1");
+    let (_, first) = read(ranked.clone()).await;
+    assert_eq!(first["runs"][0]["run_id"], job.run_id);
+    assert!(first["runs"][0].get("cursor_rank").is_none());
+    let cursor = first["next_cursor"].as_str().unwrap();
+    let (_, next) = read(format!("{ranked}&cursor={cursor}")).await;
+    assert_eq!(next["runs"][0]["status"], "queued");
+    assert_eq!(
+        read(format!("{ranked}&cursor=sa:99:1:{}", job.run_id))
+            .await
+            .0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(
+        read(format!("{event_page}&sort=status")).await.0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let (_, oldest_unmatched) = read(format!("{event_page}&dir=asc")).await;
+    assert_eq!(oldest_unmatched["unmatched"][0]["receipt_id"], events[0]);
 }
 
 #[tokio::test]

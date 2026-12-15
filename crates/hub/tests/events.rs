@@ -228,6 +228,10 @@ async fn replay_journey(open: impl Fn() -> Store, upgrade: impl FnOnce()) {
     assert_eq!(matched["runs"][0]["run_id"], job.run_id);
     assert_eq!(matched["runs"][0]["worker"], "worker");
     assert!(matched["runs"][0].get("details").is_none());
+    let ranked = format!("{activity}?view=runs&sort=status&dir=asc");
+    let (status, matched) = request(&restarted, Method::GET, &ranked, &reviewer.token).await;
+    assert_eq!(status, StatusCode::OK, "{matched}");
+    assert_eq!(matched["runs"][0]["run_id"], job.run_id);
     let private = format!("{activity}?view=unmatched&q=private-event-body");
     let (status, absent) = request(&restarted, Method::GET, &private, &reviewer.token).await;
     assert_eq!(status, StatusCode::OK, "{absent}");

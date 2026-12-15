@@ -300,6 +300,59 @@ run:
         await open.click();
       }, () => page.getByText("No runs on this page.", { exact: true }).waitFor());
     assert.equal(await page.getByText("PRIVATE-PAGE", { exact: false }).count(), 0);
+
+    const view = page.locator("#activity-view");
+    const direction = page.locator("#activity-direction");
+    const sort = page.locator("#activity-sort");
+    await view.selectOption("runs");
+    await direction.selectOption("asc");
+    await sort.selectOption("status");
+    await page.getByText("No runs on this page.", { exact: true }).waitFor();
+    const ranked = new URL(page.url());
+    assert.match(ranked.hash, /view=runs/);
+    assert.match(ranked.hash, /dir=asc/);
+    assert.match(ranked.hash, /sort=status/);
+    await search.fill("PRIVATE-LINK-SEARCH");
+    await search.press("Enter");
+    assert.equal(page.url(), ranked.href);
+    await page.locator("#activity-worker").fill("private-worker-filter");
+    await page.locator("#activity-worker").press("Tab");
+    assert.equal(page.url(), ranked.href);
+    await view.selectOption("unmatched");
+    const unmatchedLink = page.url();
+    assert.ok(!unmatchedLink.includes("sort=") && !unmatchedLink.includes("status="));
+    await page.goBack();
+    assert.equal(await view.inputValue(), "runs");
+    assert.equal(await sort.inputValue(), "status");
+    assert.equal(await search.inputValue(), "");
+    assert.equal(await page.locator("#activity-worker").inputValue(), "");
+    assert.equal(await page.getByLabel("Organization ID").inputValue(), "other-browser");
+    await page.getByText("No runs on this page.", { exact: true }).waitFor();
+    assert.equal(await page.locator("#runs tr").count(), 0);
+    await page.goForward();
+    assert.equal(await view.inputValue(), "unmatched");
+    assert.equal(await page.locator("#runs-section").isVisible(), false);
+    assert.equal(await page.evaluate(() => history.state), null);
+
+    const shared = await browser.newPage();
+    try {
+      const untrusted = new URL(unmatchedLink);
+      untrusted.searchParams.set("token", "PRIVATE-URL-TOKEN");
+      untrusted.hash += "&q=PRIVATE-URL-SEARCH&worker=private-url-worker";
+      await shared.goto(untrusted.href);
+      assert.equal(shared.url(), unmatchedLink);
+      assert.equal(await shared.locator("#activity-view").inputValue(), "unmatched");
+      assert.equal(await shared.locator("#activity-direction").inputValue(), "asc");
+      assert.equal(await shared.getByLabel("Access key").inputValue(), "");
+      assert.equal(await shared.locator("#unmatched tr").count(), 0);
+      await shared.getByLabel("Organization ID").fill("browser");
+      await shared.getByLabel("Access key").fill(reviewer);
+      await shared.getByRole("button", { name: "Open organization" }).click();
+      await shared.locator("#unmatched-page").getByText("Page 1", { exact: true }).waitFor();
+      assert.equal(await shared.locator("#runs-section").isVisible(), false);
+    } finally {
+      await shared.close();
+    }
   } finally {
     await browser.close();
   }

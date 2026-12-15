@@ -13,6 +13,15 @@ let activitySearch = "";
 const activityPages = Object.fromEntries(["runs", "unmatched"].map(view => [
   view, { version: 0, index: 0, cursors: [null], next: null, busy: false, loaded: false },
 ]));
+const linkFields = [
+  ["view", "activity-view", "both", ["both", "runs", "unmatched"]],
+  ["provider", "activity-provider", "", ["", "github", "slack", "linear", "discord", "schedule", "webhook", "manual"]],
+  ["range", "activity-range", "all", ["all", "24h", "7d", "30d"]],
+  ["dir", "activity-direction", "desc", ["desc", "asc"]],
+  ["sort", "activity-sort", "received_at", ["received_at", "status"]],
+  ["status", "filter", "", ["", "queued", "leased", "running", "succeeded", "failed", "interrupted", "timed_out", "rejected"]],
+  ["reason", "activity-reason", "", ["", "no_trigger_for_source", "trigger_filters_rejected"]],
+];
 const org = () => encodeURIComponent(field("org").value.trim());
 const name = () => encodeURIComponent(field("name").value.trim());
 
@@ -171,8 +180,10 @@ function showPageControls(view) {
 
 function pageQuery(view, cursor) {
   const query = new URLSearchParams({ summary: "true", view, limit: "25" });
-  const filters = { provider: field("activity-provider").value, range: field("activity-range").value, cursor, q: activitySearch };
+  const filters = { provider: field("activity-provider").value, range: field("activity-range").value,
+    dir: field("activity-direction").value, cursor, q: activitySearch };
   if (view === "runs") {
+    filters.sort = field("activity-sort").value;
     filters.status = field("filter").value;
     filters.trigger = field("activity-trigger").value.trim();
     filters.worker = field("activity-worker").value.trim();
@@ -219,7 +230,7 @@ async function loadActivityPage(view, index = activityPages[view].index, cursor 
 
 async function refreshActivity() {
   const version = accessVersion;
-  const results = await Promise.allSettled(Object.keys(activityPages).map(view => loadActivityPage(view)));
+  const results = await Promise.allSettled(visibleViews().map(view => loadActivityPage(view)));
   if (version !== accessVersion) return;
   if (results.every(result => result.status === "rejected")) throw results[0].reason;
 }
@@ -334,19 +345,72 @@ function filterActivity(views) {
   closeEvent();
   for (const view of views) {
     resetActivityPage(view);
-    loadActivityPage(view).catch(() => {}); // Each page owns its error state.
+    if (visibleViews().includes(view)) {
+      loadActivityPage(view).catch(() => {}); // Each page owns its error state.
+    }
   }
 }
+function visibleViews() {
+  const view = field("activity-view").value;
+  return view === "both" ? ["runs", "unmatched"] : [view];
+}
+function paintViews() {
+  for (const view of Object.keys(activityPages)) {
+    field(view + "-section").hidden = !visibleViews().includes(view);
+  }
+}
+function writeActivityLink(replace = false) {
+  const query = new URLSearchParams();
+  const views = visibleViews();
+  for (const [name, id, fallback, allowed] of linkFields) {
+    if ((["sort", "status"].includes(name) && !views.includes("runs"))
+      || (name === "reason" && !views.includes("unmatched"))) continue;
+    const value = field(id).value;
+    if (allowed.includes(value) && value !== fallback) query.set(name, value);
+  }
+  const next = location.pathname + (query.size ? "#activity?" + query : "");
+  if (next !== location.pathname + location.search + location.hash) {
+    if (replace) history.replaceState(null, "", next);
+    else history.pushState(null, "", next);
+  }
+}
+function restoreActivityLink(navigated = false) {
+  const query = new URLSearchParams(location.hash.startsWith("#activity?") ? location.hash.slice(10) : "");
+  for (const [name, id, fallback, allowed] of linkFields) {
+    const value = query.get(name);
+    field(id).value = allowed.includes(value) ? value : fallback;
+  }
+  writeActivityLink(true);
+  paintViews();
+  if (navigated) {
+    clearPrivateActivityFilters();
+    closeEvent();
+    for (const view of Object.keys(activityPages)) resetActivityPage(view);
+    if (field("token").value && field("org").value) refreshActivity().catch(() => {});
+  }
+}
+function clearPrivateActivityFilters() {
+  activitySearch = "";
+  for (const id of ["activity-search", "activity-trigger", "activity-worker"]) field(id).value = "";
+}
+restoreActivityLink();
+window.addEventListener("popstate", () => restoreActivityLink(true));
 handle("activity-search-form", "submit", async () => {
   activitySearch = field("activity-search").value.trim();
   filterActivity(["runs", "unmatched"]);
 }, "activity-status");
 for (const [id, views] of [
+  ["activity-view", ["runs", "unmatched"]], ["activity-direction", ["runs", "unmatched"]],
+  ["activity-sort", ["runs"]],
   ["activity-provider", ["runs", "unmatched"]], ["activity-range", ["runs", "unmatched"]],
   ["filter", ["runs"]], ["activity-trigger", ["runs"]], ["activity-worker", ["runs"]],
   ["activity-reason", ["unmatched"]],
 ]) {
-  field(id).addEventListener("change", () => filterActivity(views));
+  field(id).addEventListener("change", () => {
+    if (linkFields.some(([, fieldId]) => fieldId === id)) writeActivityLink();
+    paintViews();
+    filterActivity(views);
+  });
 }
 for (const view of ["runs", "unmatched"]) {
   for (const direction of ["prev", "next"]) {
@@ -365,6 +429,7 @@ for (const view of ["runs", "unmatched"]) {
 }
 function clearActivity() {
   accessVersion++;
+  clearPrivateActivityFilters();
   closeEvent();
   for (const view of Object.keys(activityPages)) resetActivityPage(view);
   text("activity-status", "");

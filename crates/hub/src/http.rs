@@ -469,6 +469,8 @@ struct ActivityQuery {
     daemon: Option<String>,
     worker: Option<String>,
     q: Option<String>,
+    sort: Option<store::activity::Sort>,
+    dir: Option<store::activity::Direction>,
 }
 async fn activity(
     State(s): State<AppState>,
@@ -491,6 +493,10 @@ async fn activity(
                 query.provider.as_deref(),
                 query.range.as_deref(),
                 query.q.as_deref(),
+                store::activity::Order(
+                    query.sort.unwrap_or_default(),
+                    query.dir.unwrap_or_default(),
+                ),
             )?;
             let filters = store::activity::Filters {
                 status: query.status.as_deref(),

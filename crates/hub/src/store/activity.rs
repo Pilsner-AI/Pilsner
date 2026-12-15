@@ -10,10 +10,62 @@ pub(crate) enum View {
     Unmatched,
 }
 
+#[derive(Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Sort {
+    #[default]
+    ReceivedAt,
+    Status,
+}
+
+#[derive(Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Direction {
+    #[default]
+    Desc,
+    Asc,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Order(pub Sort, pub Direction);
+
+const STATUS_RANK: &str = "CASE r.state WHEN 'succeeded' THEN 0 WHEN 'rejected' THEN 1 WHEN 'interrupted' THEN 2 WHEN 'timed_out' THEN 3 WHEN 'failed' THEN 4 WHEN 'running' THEN 5 WHEN 'leased' THEN 6 WHEN 'queued' THEN 7 ELSE 8 END";
+
+impl Order {
+    fn prefix(self) -> &'static str {
+        match (self.0, self.1) {
+            (Sort::ReceivedAt, Direction::Desc) => "",
+            (Sort::ReceivedAt, Direction::Asc) => "a:",
+            (Sort::Status, Direction::Desc) => "sd:",
+            (Sort::Status, Direction::Asc) => "sa:",
+        }
+    }
+
+    fn sql(self, stamp: &'static str, stamp_param: usize, id_param: usize) -> (String, String) {
+        let (op, direction) = match self.1 {
+            Direction::Desc => ("<", "DESC"),
+            Direction::Asc => (">", "ASC"),
+        };
+        let date =
+            format!("{stamp}{op}?{stamp_param} OR ({stamp}=?{stamp_param} AND r.id>?{id_param})");
+        let sequence = format!("{stamp} {direction},r.id");
+        if self.0 == Sort::Status {
+            (
+                format!("{STATUS_RANK}{op}?15 OR ({STATUS_RANK}=?15 AND ({date}))"),
+                format!("{STATUS_RANK} {direction},{sequence}"),
+            )
+        } else {
+            (date, sequence)
+        }
+    }
+}
+
 pub(crate) struct Window {
     limit: i64,
     offset: i64,
     cursor: Option<(i64, String)>,
+    rank: Option<i64>,
+    order: Order,
     source: Option<String>,
     since: Option<i64>,
     search: Option<String>,
@@ -42,6 +94,8 @@ impl Window {
             limit,
             offset,
             cursor: None,
+            rank: None,
+            order: Order::default(),
             source: None,
             since: None,
             search: None,
@@ -55,12 +109,26 @@ impl Window {
         provider: Option<&str>,
         range: Option<&str>,
         search: Option<&str>,
+        order: Order,
     ) -> Result<Self> {
         let invalid = || Fault::Invalid("Invalid activity cursor.".into());
+        let mut rank = None;
         let cursor = cursor
             .map(|raw| {
-                if raw.len() > 56 {
+                if raw.len() > 64 {
                     return Err(invalid());
+                }
+                let mut raw = raw.strip_prefix(order.prefix()).ok_or_else(invalid)?;
+                if order.0 == Sort::Status {
+                    let (value, tail) = raw.split_once(':').ok_or_else(invalid)?;
+                    rank = Some(
+                        value
+                            .parse::<i64>()
+                            .ok()
+                            .filter(|n| (0..=8).contains(n))
+                            .ok_or_else(invalid)?,
+                    );
+                    raw = tail;
                 }
                 let (stamp, id) = raw.split_once(':').ok_or_else(invalid)?;
                 let stamp = stamp
@@ -91,6 +159,8 @@ impl Window {
             limit: limit.clamp(1, 100) + 1,
             offset: 0,
             cursor,
+            rank,
+            order,
             source,
             since: days.map(|days| now_ms().saturating_sub(days * 86_400_000)),
             search: search_pattern(search)?,
@@ -107,14 +177,17 @@ impl Window {
     ) -> Result<Vec<Value>> {
         let after = self.cursor.as_ref().map(|(stamp, _)| *stamp);
         let id = self.cursor.as_ref().map(|(_, id)| id.as_str());
+        let (seek, order) = self.order.sql("r.created_ms", 6, 7);
         Ok(conn.query(
-            "SELECT r.id,r.trigger_name,r.trigger_revision,r.workspace,r.state,
+            &format!("SELECT r.id,r.trigger_name,r.trigger_revision,r.workspace,r.state,
             r.created_ms,r.deadline_ms,r.status_changed_ms,r.attempts,
-            CASE WHEN ?5 THEN NULL ELSE r.details END,e.source,o.state,o.attempts,w.name FROM runs r
+            CASE WHEN ?5 THEN NULL ELSE r.details END,e.source,o.state,o.attempts,w.name,
+            CAST({STATUS_RANK} AS BIGINT) FROM runs r
             JOIN receipts e ON r.receipt=e.id LEFT JOIN reply_outbox o ON o.run_id=r.id AND o.org=r.org
             LEFT JOIN workers w ON ?14 AND w.id=r.worker AND w.org=r.org
             WHERE r.org=?1 AND (CAST(?4 AS TEXT) IS NULL OR r.state=?4)
-                AND (CAST(?6 AS BIGINT) IS NULL OR r.created_ms<?6 OR (r.created_ms=?6 AND r.id>?7))
+                AND (CAST(?6 AS BIGINT) IS NULL OR ({seek}))
+                AND (CAST(?15 AS BIGINT) IS NULL OR ?15 BETWEEN 0 AND 8)
                 AND (CAST(?8 AS TEXT) IS NULL OR e.source LIKE ?8)
                 AND (CAST(?9 AS BIGINT) IS NULL OR r.created_ms>=?9)
                 AND (CAST(?10 AS TEXT) IS NULL OR r.trigger_name=?10)
@@ -128,9 +201,9 @@ impl Window {
                     LOWER(r.state) LIKE LOWER(?13) ESCAPE '!' OR
                     LOWER(e.source) LIKE LOWER(?13) ESCAPE '!' OR
                     LOWER(w.name) LIKE LOWER(?13) ESCAPE '!')
-            ORDER BY r.created_ms DESC,r.id LIMIT ?2 OFFSET ?3",
+            ORDER BY {order} LIMIT ?2 OFFSET ?3"),
             params![org,self.limit,self.offset,filters.status,summary,after,id,self.source.as_deref(),self.since,filters.trigger,
-                filters.daemon,filters.worker,self.search.as_deref(),self.paged], |row| {
+                filters.daemon,filters.worker,self.search.as_deref(),self.paged,self.rank], |row| {
                 let mut run = json!({
                     "run_id":row.get::<String>(0)?, "trigger":row.get::<String>(1)?,"revision":row.get::<i64>(2)?,
                     "workspace":row.get::<String>(3)?,"status":row.get::<String>(4)?,"created_ms":row.get::<i64>(5)?,
@@ -143,6 +216,9 @@ impl Window {
                 }
                 if self.paged {
                     run["worker"] = json!(row.get::<Option<String>>(13)?);
+                }
+                if self.order.0 == Sort::Status {
+                    run["cursor_rank"] = json!(row.get::<i64>(14)?);
                 }
                 Ok(run)
             },
@@ -157,11 +233,13 @@ impl Window {
     ) -> Result<Vec<Value>> {
         let after = self.cursor.as_ref().map(|(stamp, _)| *stamp);
         let id = self.cursor.as_ref().map(|(_, id)| id.as_str());
+        let (seek, order) = self.order.sql("r.received_ms", 4, 5);
         Ok(conn.query(
-            "SELECT r.id,r.source,r.received_ms,r.disposition,p.replay FROM receipts r
+            &format!(
+                "SELECT r.id,r.source,r.received_ms,r.disposition,p.replay FROM receipts r
             LEFT JOIN event_replays p ON p.original=r.id
             WHERE r.org=?1 AND r.disposition IS NOT NULL
-                AND (CAST(?4 AS BIGINT) IS NULL OR r.received_ms<?4 OR (r.received_ms=?4 AND r.id>?5))
+                AND (CAST(?4 AS BIGINT) IS NULL OR ({seek}))
                 AND (CAST(?6 AS TEXT) IS NULL OR r.source LIKE ?6)
                 AND (CAST(?7 AS BIGINT) IS NULL OR r.received_ms>=?7)
                 AND (CAST(?8 AS TEXT) IS NULL OR r.disposition=?8)
@@ -169,13 +247,26 @@ impl Window {
                     LOWER(r.id) LIKE LOWER(?9) ESCAPE '!' OR
                     LOWER(r.source) LIKE LOWER(?9) ESCAPE '!' OR
                     LOWER(r.disposition) LIKE LOWER(?9) ESCAPE '!')
-            ORDER BY r.received_ms DESC,r.id LIMIT ?2 OFFSET ?3",
-            params![org,self.limit,self.offset,after,id,self.source.as_deref(),self.since,reason,self.search.as_deref()],
-            |row| Ok(json!({
-                "receipt_id":row.get::<String>(0)?,"source":row.get::<String>(1)?,
-                "received_ms":row.get::<i64>(2)?,"reason":row.get::<Option<String>>(3)?,
-                "replay_receipt_id":row.get::<Option<String>>(4)?
-            })),
+            ORDER BY {order} LIMIT ?2 OFFSET ?3"
+            ),
+            params![
+                org,
+                self.limit,
+                self.offset,
+                after,
+                id,
+                self.source.as_deref(),
+                self.since,
+                reason,
+                self.search.as_deref()
+            ],
+            |row| {
+                Ok(json!({
+                    "receipt_id":row.get::<String>(0)?,"source":row.get::<String>(1)?,
+                    "received_ms":row.get::<i64>(2)?,"reason":row.get::<Option<String>>(3)?,
+                    "replay_receipt_id":row.get::<Option<String>>(4)?
+                }))
+            },
         )?)
     }
 }
@@ -212,7 +303,8 @@ impl Store {
                     })
             }
             View::Unmatched => {
-                filters.trigger.is_none()
+                window.order.0 == Sort::ReceivedAt
+                    && filters.trigger.is_none()
                     && filters.status.is_none()
                     && filters.worker.is_none()
                     && filters.daemon.is_none()
@@ -243,14 +335,27 @@ impl Store {
         let next_cursor = if rows.len() == window.limit as usize {
             rows.pop();
             let last = rows.last().ok_or(Fault::Internal)?;
+            let rank = if window.order.0 == Sort::Status {
+                format!("{}:", last["cursor_rank"].as_i64().ok_or(Fault::Internal)?)
+            } else {
+                String::new()
+            };
             Some(format!(
-                "{}:{}",
+                "{}{rank}{}:{}",
+                window.order.prefix(),
                 last[stamp].as_i64().ok_or(Fault::Internal)?,
                 last[id].as_str().ok_or(Fault::Internal)?
             ))
         } else {
             None
         };
+        if window.order.0 == Sort::Status {
+            for row in &mut rows {
+                if let Some(fields) = row.as_object_mut() {
+                    fields.remove("cursor_rank");
+                }
+            }
+        }
         let (runs, unmatched) = match view {
             View::Runs => (rows, Vec::new()),
             View::Unmatched => (Vec::new(), rows),

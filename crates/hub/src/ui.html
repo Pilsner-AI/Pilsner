@@ -67,11 +67,15 @@ run:
 <button class="quiet">Search</button>
 </form>
 <div class="activity-filters">
+<label>Activity view<select id="activity-view"><option value="both">Runs and unmatched events</option><option value="runs">Runs</option><option value="unmatched">Unmatched events</option></select></label>
 <label>Source<select id="activity-provider"><option value="">All sources</option><option value="github">GitHub</option><option value="slack">Slack</option><option value="linear">Linear</option><option value="discord">Discord</option><option value="schedule">Schedule</option><option value="webhook">Webhook</option><option value="manual">Manual</option></select></label>
 <label>Time range<select id="activity-range"><option value="all">All time</option><option value="24h">Last 24 hours</option><option value="7d">Last 7 days</option><option value="30d">Last 30 days</option></select></label>
+<label>Direction<select id="activity-direction"><option value="desc">Descending</option><option value="asc">Ascending</option></select></label>
 </div>
+<div id="runs-section">
 <h3>Runs</h3>
 <div class="activity-filters">
+<label>Sort runs<select id="activity-sort"><option value="received_at">Date</option><option value="status">Status</option></select></label>
 <label>Status<select id="filter"><option value="">All runs</option><option>queued</option><option>leased</option><option>running</option><option>succeeded</option><option>failed</option><option>interrupted</option><option>timed_out</option><option>rejected</option></select></label>
 <label>Trigger name<input id="activity-trigger" maxlength="64" placeholder="All triggers" autocomplete="off"></label>
 <label>Worker name<input id="activity-worker" maxlength="64" placeholder="All workers" autocomplete="off"></label>
@@ -81,6 +85,8 @@ run:
 <button type="button" class="quiet" id="runs-prev" disabled>Previous</button><span id="runs-page" aria-live="polite"></span><button type="button" class="quiet" id="runs-next" disabled>Next</button>
 </div>
 <p id="runs-status" class="status" aria-live="polite"></p>
+</div>
+<div id="unmatched-section">
 <h3>Unmatched events</h3>
 <label>Reason<select id="activity-reason"><option value="">All reasons</option><option value="no_trigger_for_source">No matching source</option><option value="trigger_filters_rejected">Trigger filters rejected</option></select></label>
 <div class="scroller"><table><thead><tr><th>Event</th><th>Reason</th><th>Received</th><th>Review</th></tr></thead><tbody id="unmatched"></tbody></table></div>
@@ -96,6 +102,7 @@ run:
 <button type="button" id="replay-event" hidden>Dispatch again</button>
 <p id="event-status" class="status" aria-live="polite"></p>
 </section>
+</div>
 <p id="activity-status" class="status" aria-live="polite"></p>
 </section>
 </main>
