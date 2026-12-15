@@ -1,3 +1,4 @@
+// Modified for Pilsner: verify the Pilsner iOS icon bundle during prebuild.
 import { createRequire } from "node:module";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -257,18 +258,18 @@ describe("app icons", () => {
     const { tmpdir } = await import("node:os");
     const { join, resolve } = await import("node:path");
     const prevCwd = process.cwd();
-    const root = mkdtempSync(join(tmpdir(), "paseo-ios-icons-"));
+    const root = mkdtempSync(join(tmpdir(), "pilsner-ios-icons-"));
     try {
       symlinkSync(resolve(__dirname, "assets"), join(root, "assets"));
-      mkdirSync(join(root, "ios/Paseo.xcodeproj"), { recursive: true });
-      mkdirSync(join(root, "ios/Paseo"), { recursive: true });
-      writeFileSync(join(root, "ios/Paseo/AppDelegate.swift"), "import Expo\n");
-      writeFileSync(join(root, "ios/Paseo/Paseo-Bridging-Header.h"), "");
+      mkdirSync(join(root, "ios/Pilsner.xcodeproj"), { recursive: true });
+      mkdirSync(join(root, "ios/Pilsner"), { recursive: true });
+      writeFileSync(join(root, "ios/Pilsner/AppDelegate.swift"), "import Expo\n");
+      writeFileSync(join(root, "ios/Pilsner/Pilsner-Bridging-Header.h"), "");
       writeFileSync(join(root, "ios/Podfile"), "");
       writeFileSync(join(root, "ios/Podfile.properties.json"), "{}");
 
       const { exp } = await getPrebuildConfigAsync(__dirname, { platforms: ["ios"] });
-      expect(exp.ios?.icon).toBe("./assets/images/Paseo.icon");
+      expect(exp.ios?.icon).toBe("./assets/images/Pilsner.icon");
       expect(exp.icon).toBe("./assets/images/icon.png");
       exp.mods = { ios: { dangerous: exp.mods.ios.dangerous } };
       process.chdir(root);
@@ -278,7 +279,7 @@ describe("app icons", () => {
         assertMissingModProviders: false,
       });
 
-      const copiedBundle = join(root, "ios/Paseo/Paseo.icon");
+      const copiedBundle = join(root, "ios/Pilsner/Pilsner.icon");
       const iconJson = JSON.parse(readFileSync(join(copiedBundle, "icon.json"), "utf8"));
       const layer = iconJson.groups?.[0]?.layers?.[0]?.["image-name"];
       expect(layer).toBe("butterfly.svg");
