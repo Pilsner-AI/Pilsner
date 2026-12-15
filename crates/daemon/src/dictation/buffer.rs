@@ -10,12 +10,18 @@ const MAX_CHUNK_BASE64_BYTES: usize = MAX_CHUNK_BYTES.div_ceil(3) * 4;
 const MAX_SEGMENTS: u32 = 16_384;
 const MAX_REORDER_DISTANCE: u32 = 256;
 const SILENCE_PEAK: u16 = 300;
+const PCM_SAMPLE_BYTES: usize = 2;
+const MIN_PARTIAL_ADVANCE_SECS: usize = 2;
+const MAX_PARTIAL_SECS: usize = 30;
 
 pub(crate) struct Buffer {
     rate: u32,
     segments: BTreeMap<u32, Box<[u8]>>,
     total_bytes: usize,
     next_seq: u32,
+    contiguous_bytes: usize,
+    contiguous_audible: bool,
+    partial_bytes: usize,
     final_seq: Option<u32>,
 }
 
@@ -26,6 +32,9 @@ impl Buffer {
             segments: BTreeMap::new(),
             total_bytes: 0,
             next_seq: 0,
+            contiguous_bytes: 0,
+            contiguous_audible: false,
+            partial_bytes: 0,
             final_seq: None,
         })
     }
@@ -53,7 +62,7 @@ impl Buffer {
             .map_err(|_| anyhow::anyhow!("invalid dictation base64"))?;
         ensure!(pcm.len() <= MAX_CHUNK_BYTES, "dictation chunk is too large");
         ensure!(
-            pcm.len().is_multiple_of(2),
+            pcm.len().is_multiple_of(PCM_SAMPLE_BYTES),
             "dictation chunk has an incomplete sample"
         );
 
@@ -65,11 +74,32 @@ impl Buffer {
             );
             self.total_bytes += pcm.len();
             segment.insert(pcm.into_boxed_slice());
-            while self.segments.contains_key(&self.next_seq) {
+            // Each segment contributes once, when it joins the ordered prefix.
+            while let Some(pcm) = self.segments.get(&self.next_seq) {
+                self.contiguous_bytes += pcm.len();
+                self.contiguous_audible = self.contiguous_audible || has_audible_sample(pcm);
                 self.next_seq += 1;
             }
         }
         Ok(i64::from(self.next_seq) - 1)
+    }
+
+    pub(crate) fn partial(&mut self) -> Option<(u32, Vec<u8>)> {
+        let bytes_per_second = self.rate as usize * PCM_SAMPLE_BYTES;
+        if self.final_seq.is_some()
+            || !self.contiguous_audible
+            || self.contiguous_bytes > bytes_per_second * MAX_PARTIAL_SECS
+            || self.contiguous_bytes - self.partial_bytes
+                < bytes_per_second * MIN_PARTIAL_ADVANCE_SECS
+        {
+            return None;
+        }
+        let mut pcm = Vec::with_capacity(self.contiguous_bytes);
+        for (_, segment) in self.segments.range(..self.next_seq) {
+            pcm.extend_from_slice(segment);
+        }
+        self.partial_bytes = self.contiguous_bytes;
+        Some((self.rate, pcm))
     }
 
     pub(crate) fn finish(&mut self, final_seq: u32) -> Result<()> {
@@ -95,12 +125,7 @@ impl Buffer {
 
     pub(crate) fn into_pcm(self) -> Result<(u32, Vec<u8>)> {
         ensure!(self.ready(), "dictation audio is incomplete");
-        let audible = self.segments.values().any(|pcm| {
-            pcm.chunks_exact(2).any(|sample| {
-                i16::from_le_bytes([sample[0], sample[1]]).unsigned_abs() >= SILENCE_PEAK
-            })
-        });
-        if !audible {
+        if !self.contiguous_audible {
             return Ok((self.rate, Vec::new()));
         }
         let mut pcm = Vec::with_capacity(self.total_bytes);
@@ -109,6 +134,11 @@ impl Buffer {
         }
         Ok((self.rate, pcm))
     }
+}
+
+fn has_audible_sample(pcm: &[u8]) -> bool {
+    pcm.chunks_exact(PCM_SAMPLE_BYTES)
+        .any(|sample| i16::from_le_bytes([sample[0], sample[1]]).unsigned_abs() >= SILENCE_PEAK)
 }
 
 fn pcm_rate(format: &str) -> Result<u32> {
@@ -155,6 +185,99 @@ mod tests {
 
     fn chunk(value: i16) -> String {
         STANDARD.encode(value.to_le_bytes())
+    }
+
+    fn samples(value: i16, count: usize) -> Vec<u8> {
+        value.to_le_bytes().repeat(count)
+    }
+
+    #[test]
+    fn snapshots_only_new_contiguous_audio_in_sequence_order() {
+        let mut buffer = Buffer::new(FORMAT).unwrap();
+        let first = samples(600, 16_000);
+        let second = samples(-500, 16_000);
+        let second_encoded = STANDARD.encode(&second);
+        let pending = samples(400, 24_000);
+        let last = samples(-300, 8_000);
+
+        assert_eq!(buffer.push(2, FORMAT, &second_encoded).unwrap(), -1);
+        assert_eq!(
+            buffer.push(3, FORMAT, &STANDARD.encode(&pending)).unwrap(),
+            -1
+        );
+        assert!(buffer.partial().is_none());
+        assert_eq!(buffer.push(0, FORMAT, &STANDARD.encode(&first)).unwrap(), 0);
+        assert!(buffer.partial().is_none());
+
+        // Closing the gap automatically counts the already received segments.
+        assert_eq!(buffer.push(1, FORMAT, "").unwrap(), 3);
+        let mut expected = [first, second, pending].concat();
+        assert_eq!(buffer.partial(), Some((16_000, expected.clone())));
+        assert!(buffer.partial().is_none());
+        assert_eq!(buffer.push(2, FORMAT, &chunk(900)).unwrap(), 3);
+        assert!(buffer.partial().is_none());
+        buffer.push(4, FORMAT, &STANDARD.encode(&last)).unwrap();
+        assert!(buffer.partial().is_none());
+        let advance = samples(700, 24_000);
+        buffer.push(5, FORMAT, &STANDARD.encode(&advance)).unwrap();
+        expected.extend_from_slice(&last);
+        expected.extend_from_slice(&advance);
+        assert_eq!(buffer.partial(), Some((16_000, expected.clone())));
+
+        buffer.finish(6).unwrap();
+        assert!(!buffer.ready());
+        let after_finish = samples(700, 32_000);
+        buffer
+            .push(6, FORMAT, &STANDARD.encode(&after_finish))
+            .unwrap();
+        assert!(buffer.ready());
+        assert!(buffer.partial().is_none());
+        expected.extend_from_slice(&after_finish);
+        assert_eq!(buffer.into_pcm().unwrap(), (16_000, expected));
+    }
+
+    #[test]
+    fn snapshots_wait_for_audible_content_within_the_prefix() {
+        let mut buffer = Buffer::new(FORMAT).unwrap();
+        let quiet = samples(-299, 32_000);
+        buffer.push(0, FORMAT, &STANDARD.encode(&quiet)).unwrap();
+        assert!(buffer.partial().is_none());
+        buffer.push(2, FORMAT, &chunk(i16::MIN)).unwrap();
+        assert!(buffer.partial().is_none());
+        buffer.push(1, FORMAT, "").unwrap();
+        assert_eq!(
+            buffer.partial(),
+            Some((16_000, [quiet, i16::MIN.to_le_bytes().to_vec()].concat()))
+        );
+    }
+
+    #[test]
+    fn scales_snapshot_interval_to_sample_rate() {
+        for rate in [8_000, 48_000] {
+            let format = format!("audio/pcm;rate={rate}");
+            let mut buffer = Buffer::new(&format).unwrap();
+            let mut pcm = samples(300, 2 * rate - 1);
+            buffer.push(0, &format, &STANDARD.encode(&pcm)).unwrap();
+            assert!(buffer.partial().is_none(), "{rate}");
+            buffer.push(1, &format, &chunk(300)).unwrap();
+            pcm.extend_from_slice(&300i16.to_le_bytes());
+            assert_eq!(buffer.partial(), Some((rate as u32, pcm)));
+        }
+    }
+
+    #[test]
+    fn caps_partial_snapshots_without_capping_the_final_audio() {
+        let mut buffer = Buffer::new(FORMAT).unwrap();
+        let part = samples(300, 32_000);
+        let encoded = STANDARD.encode(&part);
+        for seq in 0..15 {
+            buffer.push(seq, FORMAT, &encoded).unwrap();
+        }
+        assert_eq!(buffer.partial(), Some((16_000, part.repeat(15))));
+        buffer.push(15, FORMAT, &encoded).unwrap();
+        assert!(buffer.partial().is_none());
+        buffer.finish(15).unwrap();
+        assert_eq!(buffer.into_pcm().unwrap(), (16_000, part.repeat(16)));
     }
 
     #[test]
