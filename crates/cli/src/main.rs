@@ -1,4 +1,5 @@
 //! Pilsner host supervisor and command line client.
+mod agent_mode;
 mod links;
 mod permit;
 mod prompt_input;
@@ -324,6 +325,8 @@ enum Agent {
         archived: bool,
     },
     Run(Run),
+    /// List or change an agent's mode.
+    Mode(agent_mode::Mode),
     /// Change an idle agent's provider settings together.
     Configure {
         id: String,
@@ -821,6 +824,9 @@ async fn connected(
         Command::Agent(a) => match a {
             Agent::List { archived } => ("agent.list", json!({"archived":archived})),
             Agent::Inspect { id } => ("agent.get", json!({"id":id})),
+            Agent::Mode(options) => {
+                return agent_mode::execute(client, options, cli.json, cli.key.as_deref()).await;
+            }
             Agent::Configure {
                 id,
                 model,
