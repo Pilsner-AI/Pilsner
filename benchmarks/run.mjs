@@ -1,7 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { mkdirSync, openSync, closeSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, openSync, closeSync, readFileSync, readSync, readlinkSync, fstatSync, existsSync, writeFileSync } from "node:fs";
 import { networkInterfaces } from "node:os";
 import { setTimeout as pause } from "node:timers/promises";
 
@@ -9,6 +9,7 @@ const assert = (ok, message) => { if (!ok) throw new Error(message); };
 const now = () => performance.now();
 const sha = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
 const count = Number(process.argv[2]);
+const readinessTimeoutMs = 60_000;
 const flavors = [
     { id: "pilsner", exe: "/asset/pilsner/pilsner", health: "/healthz" },
     { id: "paseo-0.21.3", exe: "/tools/node", health: "/api/health", commit: "78ce8ef31e010c3aaa8045b946b644d2a57e6db1" },
@@ -18,12 +19,22 @@ assert(Object.keys(networkInterfaces()).join(",") === "lo", "benchmark needs a p
 assert(process.env.PATH === "/tools" && process.env.HOME === "/bench/state", "unsafe fixture environment");
 assert(/^pilsner-benchmark\s*$/.test(readFileSync("/proc/sys/kernel/hostname", "utf8")), "unsafe fixture hostname");
 
-function inspect(child, flavor, start = 0, mode = "ports") {
+function inspect(child, flavor, start = 0, mode = "ports", telemetry) {
     assert(child.exitCode === null && child.signalCode === null, "daemon fixture exited");
     const result = spawnSync("/asset/probe", [String(child.pid), flavor.exe, String(start), mode], {
         encoding: "utf8", timeout: 1000, env: { PATH: "/tools" }
     });
-    if (result.status !== 0) return null;
+    if (result.status !== 0) {
+        if (telemetry) {
+            telemetry.probeFailures++;
+            telemetry.lastProbeError = (result.error?.code ?? result.stderr?.trim()) || result.signal || String(result.status);
+        }
+        return null;
+    }
+    if (telemetry) {
+        telemetry.probeSuccesses++;
+        telemetry.lastProbeError = null;
+    }
     return JSON.parse(result.stdout);
 }
 
@@ -39,6 +50,34 @@ function processCommand(pid) {
     if (entry) return entry.split("/node_modules/").slice(1).join("/node_modules/");
     const exe = args[0].split("/").at(-1);
     return /^(?:pilsner(?:-terminal-worker)?|node|sh)$/.test(exe) ? exe : "other";
+}
+
+function logTail(path) {
+    let fd;
+    try {
+        fd = openSync(path, "r");
+        const size = fstatSync(fd).size;
+        const buffer = Buffer.alloc(Math.min(size, 16_384));
+        const count = readSync(fd, buffer, 0, buffer.length, size - buffer.length);
+        return buffer.subarray(0, count).toString("utf8").trimEnd().split("\n").slice(-12)
+            .map(line => line.replace(/[A-Za-z0-9_-]{32,}/g, "<fixture-redacted>"));
+    } catch (error) {
+        return [`unavailable: ${error.code ?? "read failed"}`];
+    } finally {
+        if (fd !== undefined) closeSync(fd);
+    }
+}
+
+function procDetails(pids) {
+    return pids.map(pid => {
+        try {
+            const state = readFileSync(`/proc/${pid}/status`, "utf8").match(/^State:\s*(.+)$/m)?.[1];
+            const waitChannel = readFileSync(`/proc/${pid}/wchan`, "utf8").trim();
+            return {pid, command:processCommand(pid), state, waitChannel};
+        } catch (error) {
+            return {pid, unavailable:error.code ?? "read failed"};
+        }
+    });
 }
 
 class Wire {
@@ -145,24 +184,34 @@ async function trial(flavor, sequence) {
     const child = spawn(flavor.exe,args,{cwd,env,stdio:["ignore",log,log]});
     closeSync(log);
     let socket;
+    let stamp = 0, port, token, owned = [], healthy = false, pids = [];
+    const telemetry = { probeSuccesses:0, probeFailures:0, lastProbeError:null, announcedPort:null, lastHealth:null };
+    let spawnError;
+    child.on("error", error => { spawnError = error.code ?? error.message; });
     try {
-        let stamp = 0, port, token, owned = [], healthy = false;
-        while (now() - began < 30_000) {
-            const info = inspect(child,flavor,stamp);
+        while (now() - began < readinessTimeoutMs) {
+            assert(!spawnError, `daemon spawn failed: ${spawnError}`);
+            const info = inspect(child,flavor,stamp,"ports",telemetry);
+            if (info) pids = info.pids;
             if (info?.ports.length) {
                 stamp = info.start;
                 owned = info.ports;
                 const recorded = isPilsner ? null : readFileSync(`${cwd}/startup.log`,"utf8").match(/^Listening on 127\.0\.0\.1:(\d+) \(PID \d+\)/m);
+                telemetry.announcedPort = recorded ? Number(recorded[1]) : null;
                 port = isPilsner && owned.length === 1 ? owned[0] : Number(recorded?.[1]);
                 if (!owned.includes(port)) { await pause(5); continue; }
                 try {
                     token = readFileSync(credential,"utf8").trim();
-                    if (token && (await fetch(`http://127.0.0.1:${port}${flavor.health}`, {signal:AbortSignal.timeout(200)})).ok) { healthy = true; break; }
-                } catch {}
+                    if (token) {
+                        const response = await fetch(`http://127.0.0.1:${port}${flavor.health}`, {signal:AbortSignal.timeout(200)});
+                        telemetry.lastHealth = response.status;
+                        if (response.ok) { healthy = true; break; }
+                    }
+                } catch (error) { telemetry.lastHealth = error.code ?? error.name; }
             }
             await pause(5);
         }
-        assert(healthy, `local health readiness timed out (owned loopback listeners ${owned.length}, credential ${Boolean(token)})`);
+        assert(healthy, `local health readiness timed out after ${readinessTimeoutMs} ms (owned loopback listeners ${owned.length}, credential ${Boolean(token)})`);
         const spawnToHealthyMs = now() - began;
         socket = new Wire(port);
         const serverId = await socket.connect(token);
@@ -208,9 +257,21 @@ async function trial(flavor, sequence) {
         return { sequence, product:flavor.id, spawnToHealthyMs, coldMs, reconnectMs, ptyMs,
             rssKiB:memory.rss_kib, pssKiB:memory.pss_kib, idleProcesses:memory.pids.length, idleProcessCommands };
     } catch (error) {
-        const logs=readFileSync(`${cwd}/startup.log`,"utf8").split("\n").slice(-8)
-            .map(line => line.replace(/([A-Za-z0-9_-]{32,})/g,"<fixture-redacted>")).join("\n");
-        console.error(`${flavor.id} trial ${sequence}: ${error.message}\n${logs}`);
+        let observedExecutable;
+        try { observedExecutable = readlinkSync(`/proc/${child.pid}/exe`); } catch {}
+        const diagnostics = {
+            product: flavor.id, sequence, elapsedMs: now() - began,
+            error: error.message, pid: child.pid, exitCode: child.exitCode, signal: child.signalCode,
+            executableExpected: flavor.exe, observedExecutable, ownedPorts: owned,
+            credentialPresent: existsSync(credential),
+            ...telemetry, processes: procDetails(pids.length ? pids : child.pid ? [child.pid] : []),
+            startupLogTail: logTail(`${cwd}/startup.log`),
+            ...(isPilsner ? {} : {
+                workerLogTail: logTail(`${env.PASEO_HOME}/daemon.log`),
+                terminalWorkerLogTail: logTail(`${env.PASEO_HOME}/terminal-worker.log`),
+            }),
+        };
+        console.error("benchmark-failure", JSON.stringify(diagnostics));
         throw error;
     } finally {
         await socket?.close();
@@ -225,7 +286,12 @@ async function trial(flavor, sequence) {
 
 const rows=[];
 for (let seq=0;seq<count;seq++) {
-    for (let off=0;off<flavors.length;off++) rows.push(await trial(flavors[(seq+off)%flavors.length],seq));
+    for (let off=0;off<flavors.length;off++) {
+        const row = await trial(flavors[(seq+off)%flavors.length],seq);
+        rows.push(row);
+        // stderr survives the launcher's scratch cleanup if a later trial fails.
+        console.error("benchmark-sample", JSON.stringify(row));
+    }
 }
 const productVersions=flavors.map(({id,commit}) => id==="pilsner" ? {
     id, executableSha256:sha("/asset/pilsner/pilsner"), workerSha256:sha("/asset/pilsner/pilsner-terminal-worker")
