@@ -59,6 +59,9 @@ pub struct EventRule {
     #[serde(default)]
     pub filters: Filters,
     pub every_seconds: Option<u32>,
+    pub rrule: Option<String>,
+    pub timezone: Option<String>,
+    pub start: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
@@ -196,16 +199,16 @@ impl Trigger {
                 return Err("invalid connection slug".into());
             }
             if source == "schedule.tick" {
-                if !rule
-                    .every_seconds
-                    .is_some_and(|value| (60..=604_800).contains(&value))
-                    || rule.connection.is_some()
-                    || rule.filters != Filters::default()
-                {
-                    return Err("schedule.tick requires every_seconds (60 to 604800) and forbids filters and connection".into());
+                crate::schedule::Schedule::parse(rule)?;
+                if rule.connection.is_some() || rule.filters != Filters::default() {
+                    return Err("schedule.tick forbids filters and connection".into());
                 }
-            } else if rule.every_seconds.is_some() {
-                return Err("every_seconds belongs under schedule.tick".into());
+            } else if rule.every_seconds.is_some()
+                || rule.rrule.is_some()
+                || rule.timezone.is_some()
+                || rule.start.is_some()
+            {
+                return Err("schedule fields belong under schedule.tick".into());
             }
             if source == "webhook.received"
                 && (rule.connection.is_some() || rule.filters != Filters::default())
