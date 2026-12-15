@@ -11,6 +11,7 @@ mod wait;
 use prompt_input::PromptInput;
 mod ssh;
 mod stream;
+mod terminal;
 use anyhow::{Context, Result, ensure};
 use clap::{Args, Parser, Subcommand};
 use pilsner_client::{Auth, Client};
@@ -41,6 +42,12 @@ struct Cli {
     host: Option<String>,
     #[arg(long, global = true)]
     json: bool,
+    /// Terminal output format.
+    #[arg(short = 'o', long = "format", global = true, value_enum)]
+    terminal_format: Option<terminal::Output>,
+    /// Print terminal IDs only for tables.
+    #[arg(short = 'q', long, global = true)]
+    quiet: bool,
     #[arg(long, global = true)]
     key: Option<String>,
     #[command(subcommand)]
@@ -77,7 +84,7 @@ enum Command {
     #[command(subcommand)]
     Agent(Agent),
     #[command(subcommand)]
-    Terminal(Terminal),
+    Terminal(terminal::Terminal),
     #[command(subcommand)]
     Queue(Queue),
     #[command(subcommand)]
@@ -451,38 +458,6 @@ enum Queue {
         active_turn_behavior: String,
     },
 }
-#[derive(Subcommand)]
-enum Terminal {
-    #[command(alias = "ls")]
-    List,
-    Create {
-        #[arg(long)]
-        cwd: Option<PathBuf>,
-        #[arg(long)]
-        program: Option<String>,
-        #[arg(long)]
-        command: Option<String>,
-    },
-    #[command(alias = "send-keys")]
-    Input {
-        id: String,
-        text: String,
-        #[arg(long)]
-        enter: bool,
-    },
-    Capture {
-        id: String,
-    },
-    Resize {
-        id: String,
-        rows: u16,
-        cols: u16,
-    },
-    #[command(alias = "kill")]
-    Close {
-        id: String,
-    },
-}
 
 async fn connect(home: &Path, host: Option<&str>) -> Result<Client> {
     if let Some(uri) = host.filter(|s| s.starts_with("ssh://")) {
@@ -599,6 +574,16 @@ fn path_arg(path: Option<PathBuf>, remote: bool) -> Result<String> {
         .into_string()
         .map_err(|_| anyhow::anyhow!("invalid path encoding"))
 }
+impl Cli {
+    fn terminal_output(&self) -> terminal::Output {
+        if self.json {
+            terminal::Output::Json
+        } else {
+            self.terminal_format.unwrap_or_default()
+        }
+    }
+}
+
 async fn execute(mut cli: Cli) -> Result<()> {
     let home = std::path::absolute(
         cli.home
@@ -611,6 +596,10 @@ async fn execute(mut cli: Cli) -> Result<()> {
         .command
         .take()
         .unwrap_or(Command::Daemon(Daemon::Start(Start::default())));
+    ensure!(
+        matches!(&command, Command::Terminal(_)) || (!cli.quiet && cli.terminal_format.is_none()),
+        "--format and --quiet apply to terminal commands only"
+    );
     match command {
         Command::Daemon(Daemon::Backup) => {
             ensure!(!remote, "database backup is local-only");
@@ -748,7 +737,13 @@ async fn execute(mut cli: Cli) -> Result<()> {
         }
         _ => None,
     };
-    let mut client = connect(&home, cli.host.as_deref()).await?;
+    let mut client = connect(&home, cli.host.as_deref()).await.map_err(|error| {
+        if matches!(&command, Command::Terminal(_)) {
+            terminal::render_error(error, cli.terminal_output(), "DAEMON_NOT_RUNNING")
+        } else {
+            error
+        }
+    })?;
     let close = cli
         .host
         .as_deref()
@@ -973,32 +968,10 @@ async fn connected(
                 json!({"id":id,"messageId":message,"activeTurnBehavior":active_turn_behavior}),
             ),
         },
-        Command::Terminal(t) => match t {
-            Terminal::List => ("terminal.list", json!({})),
-            Terminal::Create {
-                cwd,
-                program,
-                command,
-            } => (
-                "terminal.create",
-                json!({"cwd":path_arg(cwd,remote)?,"program":program,"command":command}),
-            ),
-            Terminal::Input {
-                id,
-                mut text,
-                enter,
-            } => {
-                if enter {
-                    text.push('\r');
-                }
-                ("terminal.input", json!({"id":id,"text":text}))
-            }
-            Terminal::Close { id } => ("terminal.close", json!({"id":id})),
-            Terminal::Capture { id } => ("terminal.capture", json!({"id":id})),
-            Terminal::Resize { id, rows, cols } => {
-                ("terminal.resize", json!({"id":id,"rows":rows,"cols":cols}))
-            }
-        },
+        Command::Terminal(op) => {
+            let output = cli.terminal_output();
+            return terminal::execute(client, op, remote, cli.key, output, cli.quiet).await;
+        }
         Command::Exec {
             workspace,
             ref action,
@@ -1044,6 +1017,15 @@ async fn connected(
     Ok(())
 }
 #[tokio::main]
-async fn main() -> Result<()> {
-    execute(Cli::parse()).await
+async fn main() -> Result<std::process::ExitCode> {
+    match execute(Cli::parse()).await {
+        Ok(()) => Ok(std::process::ExitCode::SUCCESS),
+        Err(error) => match error.downcast::<terminal::RenderedError>() {
+            Ok(error) => {
+                eprintln!("{}", error.0);
+                Ok(std::process::ExitCode::FAILURE)
+            }
+            Err(error) => Err(error),
+        },
+    }
 }
