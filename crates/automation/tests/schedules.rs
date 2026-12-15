@@ -3,7 +3,7 @@
 use chrono::{TimeZone, Utc};
 use pilsner_automation::{Spec, Store, Target, Trigger, local_cli::LocalCli};
 use rusqlite::Connection;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf, process::Command, time::Duration};
 use tempfile::TempDir;
 
@@ -21,7 +21,7 @@ test -z "${PILSNER_HOST-}"
 test -z "${PILSNER_PASSWORD-}"
 printf '%s\t%s\t%s\n' "$5" "$7" "$8" >> "$2/calls"
 if test -f "$2/crash"; then exit 1; fi
-printf '{"accepted":true}\n'
+if test -f "$2/result"; then cat "$2/result"; else printf '{"accepted":true}\n'; fi
 "#,
     )
     .unwrap();
@@ -420,4 +420,97 @@ fn binary_routes_run_once_to_the_selected_home_and_workspace() {
     assert_eq!(payload["workspaceId"], "wks_fixture");
     assert_eq!(payload["prompt"], "a prompt");
     assert_eq!(run(&["inspect", id])["enabled"], false);
+}
+
+#[test]
+fn legacy_workspace_agent_spec_keeps_its_receipt_input_and_dispatch_shape() {
+    let saved = r#"{"name":"Fixture","target":{"kind":"workspace_agent","id":"wks_source","provider":"fixture","model":"fixture-model","mode_id":"fixture-mode","title":"Fixture title"},"prompt":"fixture prompt","trigger":{"kind":"heartbeat","seconds":10}}"#;
+    let spec: Spec = serde_json::from_str(saved).unwrap();
+    assert_eq!(serde_json::to_string(&spec).unwrap(), saved);
+    assert_eq!(
+        spec.request(),
+        (
+            "agent.create",
+            json!({
+                "workspaceId":"wks_source","provider":"fixture","model":"fixture-model",
+                "modeId":"fixture-mode","title":"Fixture title","prompt":"fixture prompt",
+                "background":true,
+            })
+        )
+    );
+}
+
+#[tokio::test]
+async fn isolated_run_receipts_use_the_workspace_returned_by_the_daemon() -> anyhow::Result<()> {
+    let root = TempDir::new()?;
+    let cli = LocalCli::new(cli_fixture(&root), root.path(), Duration::from_secs(10))?;
+    let mut store = Store::open(root.path())?;
+
+    for archive in [false, true] {
+        let spec = Spec {
+            target: Target::WorkspaceAgent {
+                id: "wks_source".into(),
+                provider: "fixture".into(),
+                model: Some("fixture-model".into()),
+                mode_id: Some("fixture-mode".into()),
+                title: Some("Fixture title".into()),
+                archive_on_finish: Some(archive),
+            },
+            ..spec("Fixture", 10)
+        };
+        let (schedule, new) = store.create(
+            spec.clone(),
+            archive,
+            100,
+            Default::default(),
+            Some(if archive {
+                "create-timed"
+            } else {
+                "create-manual"
+            }),
+        )?;
+        assert!(new);
+        assert_eq!(store.get(&schedule.id)?.spec, spec);
+        fs::write(
+            root.path().join("result"),
+            json!({
+                "id":if archive { "agt_timed" } else { "agt_manual" },
+                "workspaceId":if archive { "wks_timed" } else { "wks_manual" },
+            })
+            .to_string(),
+        )?;
+        let receipt = if archive {
+            let receipt = store.tick(&cli, 110).await?.unwrap();
+            assert!(store.tick(&cli, 110).await?.is_none());
+            receipt
+        } else {
+            store.run_once(&cli, &schedule.id, 101).await?
+        };
+
+        let calls = fs::read_to_string(root.path().join("calls"))?;
+        let parts: Vec<_> = calls.lines().last().unwrap().split('\t').collect();
+        assert_eq!(parts[0], receipt.key);
+        assert_eq!(parts[1], "agent.create");
+        assert_eq!(
+            serde_json::from_str::<Value>(parts[2])?,
+            json!({
+                "workspaceId":"wks_source","provider":"fixture","model":"fixture-model",
+                "modeId":"fixture-mode","title":"Fixture title","prompt":spec.prompt,
+                "background":true,"scheduleRun":{"archiveOnFinish":archive},
+            })
+        );
+        let logs = store.runs(&schedule.id)?;
+        assert_eq!(logs.len(), 1);
+        assert_eq!(logs[0].key, receipt.key);
+        assert_eq!(logs[0].status, "accepted");
+        assert_eq!(
+            logs[0].agent_id.as_deref(),
+            Some(if archive { "agt_timed" } else { "agt_manual" })
+        );
+        assert_eq!(
+            logs[0].workspace_id.as_deref(),
+            Some(if archive { "wks_timed" } else { "wks_manual" })
+        );
+    }
+    Ok(())
 }

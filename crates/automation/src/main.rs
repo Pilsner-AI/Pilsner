@@ -127,6 +127,7 @@ impl Input {
                 model: self.model,
                 mode_id: self.mode,
                 title: self.title,
+                archive_on_finish: None,
             }
         };
         Ok((

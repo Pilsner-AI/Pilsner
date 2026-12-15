@@ -208,6 +208,13 @@ impl Store {
         };
         let (agent, workspace) = match &schedule.spec.target {
             Target::Agent { id } => (Some(id.as_str()), None),
+            Target::WorkspaceAgent {
+                archive_on_finish: Some(_),
+                ..
+            } => (
+                outcome.and_then(|v| v["id"].as_str()),
+                outcome.and_then(|v| v["workspaceId"].as_str()),
+            ),
             Target::Workspace { id, .. } | Target::WorkspaceAgent { id, .. } => {
                 (outcome.and_then(|v| v["id"].as_str()), Some(id.as_str()))
             }

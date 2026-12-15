@@ -448,6 +448,7 @@ fn convert(db: &Connection, id: &str, source: SourceSchedule, now: i64) -> Resul
                 model: config.model,
                 mode_id: config.mode_id,
                 title: config.title,
+                archive_on_finish: None,
             }
         }
     };

@@ -93,6 +93,8 @@ pub enum Target {
         model: Option<String>,
         mode_id: Option<String>,
         title: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        archive_on_finish: Option<bool>,
     },
 }
 
@@ -169,11 +171,15 @@ impl Spec {
                 model,
                 mode_id,
                 title: configured_title,
-            } => (
-                "agent.create",
-                json!({"workspaceId":id,"provider":provider,"model":model,"modeId":mode_id,
-                    "prompt":self.prompt,"title":configured_title.as_deref().unwrap_or(title),"background":true}),
-            ),
+                archive_on_finish,
+            } => {
+                let mut args = json!({"workspaceId":id,"provider":provider,"model":model,"modeId":mode_id,
+                    "prompt":self.prompt,"title":configured_title.as_deref().unwrap_or(title),"background":true});
+                if let Some(archive_on_finish) = archive_on_finish {
+                    args["scheduleRun"] = json!({"archiveOnFinish":archive_on_finish});
+                }
+                ("agent.create", args)
+            }
         }
     }
 }
