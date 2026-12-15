@@ -10,6 +10,7 @@ use axum::{
     extract::{State, WebSocketUpgrade},
     response::IntoResponse,
     routing::get,
+    serve::ListenerExt,
 };
 pub use config::{Config, Endpoint, ProviderConfig, init_home, read_endpoint};
 use fs2::FileExt;
@@ -190,6 +191,12 @@ pub async fn serve_with_policy(
     config::publish(&runtime, &ep)?;
     tracing::info!(listen=%ep.listen,"Pilsner ready");
     let shutdown = host.clone();
+    // Small terminal frames must not wait for the previous TCP segment's ACK.
+    let listener = listener.tap_io(|stream| {
+        if let Err(err) = stream.set_nodelay(true) {
+            tracing::debug!(%err, "failed to disable Nagle on an incoming connection");
+        }
+    });
     let result = axum::serve(listener, router)
         .with_graceful_shutdown(async move {
             #[cfg(unix)]

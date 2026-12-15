@@ -77,3 +77,21 @@ samples. Medians, with observed minima and maxima in brackets:
 Pilsner used one process at the idle snapshot. Each Paseo release used five,
 including the bundled compiler worker, even with optional plugins disabled.
 The Pilsner PTY samples clustered below 1.1 ms and around 40-43 ms.
+
+A follow-up compared four shell response sizes on the same local protocol
+path. Each size had 32 measured round trips per variant with echo enabled
+and another 32 with echo disabled. Padding is added before the output
+marker; shell command length stays roughly constant.
+
+| Median with shell echo, ms | 0 bytes | 64 bytes | 512 bytes | 4096 bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Original release | 40.97 | 41.03 | 40.96 | 41.04 |
+| Same release with TCP_NODELAY set on accept | 0.224 | 0.244 | 0.256 | 0.351 |
+| Same source, debug build without the fix | 1.13 | 41.91 | 40.98 | 42.00 |
+| Same source, debug build with the fix | 0.578 | 0.530 | 0.608 | 1.319 |
+
+Without echo, the 4096-byte response still had a median above 41 ms in
+both baselines. Neither variant with TCP_NODELAY produced a sample above
+2 ms in this experiment. Setting TCP_NODELAY on accepted daemon sockets
+prevents the Nagle delay when the PTY produces successive frames. The
+release measurements in [comparison.json](comparison.json) predate the fix.
