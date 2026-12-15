@@ -28,6 +28,7 @@ mod upload_store;
 mod uploads;
 mod usage;
 mod wire;
+mod workspace_actions;
 use anyhow::{Context, Result, ensure};
 use axum::{
     Router,

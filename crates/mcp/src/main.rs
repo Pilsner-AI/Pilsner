@@ -7,6 +7,7 @@ mod schedules;
 mod scripts;
 mod terminals;
 mod tools;
+mod workspace_actions;
 mod workspaces;
 
 use anyhow::Result;
@@ -178,10 +179,12 @@ impl Server {
                 let terminal_tool = terminals::handles(name);
                 let create_tool = create::handles(name);
                 let action_tool = actions::handles(name);
+                let workspace_action = workspace_actions::handles(name);
                 let modern = script_tool
                     || create_tool
                     || terminal_tool
                     || action_tool
+                    || workspace_action
                     || provider_tool
                     || activity_tool
                     || schedule_tool
@@ -212,6 +215,13 @@ impl Server {
                     )
                 } else if create_tool {
                     create::prepare(args, self.workspace_id.as_deref(), self.agent_id.as_deref())
+                } else if workspace_action {
+                    workspace_actions::prepare(
+                        name,
+                        args,
+                        self.workspace_id.as_deref(),
+                        self.agent_id.as_deref(),
+                    )
                 } else if modern {
                     workspaces::prepare(name, args)
                 } else {

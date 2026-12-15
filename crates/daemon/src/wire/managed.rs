@@ -62,11 +62,17 @@ pub(super) async fn setup(h: &Host, m: &Value) -> Result<Value> {
     Ok(json!({"workspaceId":w.id,"snapshot":snapshot}))
 }
 
-pub(super) async fn create(
+pub(crate) fn operation_key(key: &str) -> Result<String> {
+    ensure!(!key.is_empty() && key.len() <= 512, "invalid operation key");
+    Ok(format!("git-{:x}", Sha256::digest(key.as_bytes())))
+}
+
+pub(crate) async fn create(
     h: &Arc<Host>,
     principal: &access::Principal,
     m: &Value,
     key: &str,
+    allow_setup: bool,
 ) -> Result<Value> {
     ensure!(
         m["internal"] != true,
@@ -113,13 +119,15 @@ pub(super) async fn create(
     );
     let context = json!({"projectId":project.id,"cwd":project.root,"source":source});
     principal.check(h.policy.as_ref(), "worktree.create", &context)?;
-    let trusted = {
+    let trusted = if allow_setup {
         let config = h.config.read().await;
         workspaces.iter().any(|w| {
             w.project_id == project.id
                 && w.cwd == project.root
                 && config.trusted_workspaces.contains(&w.id)
         })
+    } else {
+        false
     };
     if trusted {
         principal.check(h.policy.as_ref(), "worktree.copy_include", &context)?;
@@ -132,8 +140,7 @@ pub(super) async fn create(
             .remove(k);
     }
     let requested = m["workspaceId"].as_str().map(str::to_owned);
-    ensure!(!key.is_empty() && key.len() <= 512, "invalid operation key");
-    let key = format!("git-{:x}", Sha256::digest(key.as_bytes()));
+    let key = operation_key(key)?;
     let reservation = key.clone();
     let id =
         h.db.call(move |db| db.reserve_worktree(&reservation, &body, requested.as_deref()))
@@ -154,6 +161,9 @@ pub(super) async fn create(
     if !metadata.is_empty() {
         fields["metadata"] = json!(metadata);
     }
+    if !allow_setup && let Some(parent) = m["parentWorkspaceId"].as_str() {
+        fields["parentWorkspaceId"] = json!(parent);
+    }
     let w = Workspace {
         id,
         project_id: project.id.clone(),
@@ -171,7 +181,7 @@ pub(super) async fn create(
             Ok((w, saved))
         })
         .await?;
-    ensure!(!w.archived, "workspace is archived");
+    ensure!(!allow_setup || !w.archived, "workspace is archived");
     let _ = h.events.send(json!({"workspaceChanged":w.id}));
     let mut reply = json!({"workspace":descriptor(&w,&project,Some(&fields)),"setupTerminalId":null,"error":null});
     match ready.setup {

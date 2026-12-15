@@ -374,7 +374,14 @@ async fn plan(
             .or(source.worktree_slug.as_deref())
             .unwrap_or("worktree");
         let base_ref = match source.ref_name.as_deref().or(source.base_branch.as_deref()) {
-            Some(explicit) => explicit.to_owned(),
+            Some(explicit) => {
+                let remote = format!("refs/remotes/origin/{explicit}");
+                if !explicit.starts_with("refs/") && names.lines().any(|name| name == remote) {
+                    remote
+                } else {
+                    explicit.to_owned()
+                }
+            }
             None => default_base(repo).await?,
         };
         (

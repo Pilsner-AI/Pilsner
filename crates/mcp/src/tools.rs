@@ -188,6 +188,7 @@ pub fn definitions() -> Value {
     tools.extend(super::schedules::definitions());
     tools.extend(super::terminals::definitions());
     tools.extend(super::create::definitions());
+    tools.extend(super::workspace_actions::definitions());
     json!({"tools":tools})
 }
 

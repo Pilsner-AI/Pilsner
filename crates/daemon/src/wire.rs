@@ -227,6 +227,9 @@ async fn handle(
                 _ => {
                     if let Some(kind) = schedules::mcp_kind(action) {
                         schedules::mcp(h, principal, kind, &m["args"], key).await?
+                    } else if workspace_actions::handles(action) {
+                        h.workspace_action(principal, action, m["args"].clone(), key)
+                            .await?
                     } else {
                         h.dispatch(principal, action, m["args"].clone(), key)
                             .await?
@@ -494,7 +497,7 @@ async fn handle(
         }
         "workspace.create.request" => {
             if m["source"]["kind"] == "worktree" {
-                let result = managed::create(h, principal, m, &key).await.unwrap_or_else(
+                let result = managed::create(h, principal, m, &key, true).await.unwrap_or_else(
                     |e| json!({"workspace":null,"setupTerminalId":null,"error":format!("{e:#}")}),
                 );
                 return Ok(frame("workspace.create.response", result));
@@ -789,7 +792,7 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                         let rpc = m["type"] == "pilsner.request";
                         let resolves_resource = rpc && (matches!(method, "agent.status" | "agent.update" | "agent.activity")
                             || terminals::handles(method) || mcp_create::handles(method)
-                            || mcp_actions::handles(method));
+                            || mcp_actions::handles(method) || workspace_actions::handles(method));
                         // MCP schedule aliases use the same checks as graphical requests.
                         let policy_method = if rpc { schedules::mcp_kind(method).unwrap_or(method) } else { method };
                         if !resolves_resource && let Err(e)=authorized(policy_method,input){

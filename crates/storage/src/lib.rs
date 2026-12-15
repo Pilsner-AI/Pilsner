@@ -27,6 +27,7 @@ mod search;
 pub use search::{IndexCursor, IndexReplay, IndexText};
 mod turns;
 mod whole_turns;
+mod workspace_actions;
 mod workspace_labels;
 mod worktree;
 use anyhow::{Context, Result, ensure};
@@ -225,20 +226,7 @@ impl Store {
         name: &str,
         git: bool,
     ) -> Result<(Project, bool)> {
-        ensure!(
-            Path::new(root).is_absolute() && !name.trim().is_empty(),
-            "invalid project"
-        );
-        let inserted = self.0.execute(
-            "INSERT INTO projects(id,name,root,kind) VALUES (?1,?2,?3,?4) ON CONFLICT(root) DO NOTHING",
-            params![id("prj"), name, root, if git { "git" } else { "directory" }],
-        )?;
-        let project = self.0.query_row(
-            "SELECT * FROM projects WHERE root=?1",
-            [root],
-            records::project,
-        )?;
-        Ok((project, inserted == 1))
+        register_project(&self.0, root, name, git)
     }
     pub fn workspaces(&self, archived: bool) -> Result<Vec<Workspace>> {
         let mut q = self
@@ -266,34 +254,8 @@ impl Store {
         title: Option<String>,
         metadata: &Value,
     ) -> Result<Workspace> {
-        ensure!(
-            Path::new(&ws.cwd).is_absolute() && !ws.name.trim().is_empty(),
-            "invalid workspace"
-        );
-        let metadata = entity_metadata(metadata)?;
-        let mut record = serde_json::to_value(&ws)?;
-        let mut fields = serde_json::json!({});
-        // Before v14 a supplied workspace title was already part of 'name'.
-        if let Some(title) = title {
-            ensure!(
-                title == ws.name,
-                "workspace title does not match display name"
-            );
-            fields["title"] = Value::String(title);
-        }
-        if !metadata.is_empty() {
-            fields["metadata"] = serde_json::to_value(metadata)?;
-            record["metadata"] = fields["metadata"].clone();
-        }
         let tx = self.0.transaction()?;
-        let (id, new) = receipt(&tx, "workspace", key, &record, "ws")?;
-        if new {
-            tx.execute("INSERT INTO workspaces(id,project_id,name,cwd,kind,background,metadata) VALUES(?1,?2,?3,?4,?5,?6,?7)",params![id,ws.project_id,ws.name,ws.cwd,ws.kind,ws.background,fields.to_string()])?;
-            tx.execute(
-                "UPDATE operations SET phase='created' WHERE kind='workspace' AND key=?1",
-                [key],
-            )?;
-        }
+        let id = write_workspace(&tx, key, &ws, title, metadata, None)?;
         tx.commit()?;
         self.workspace(&id)
     }
@@ -303,6 +265,9 @@ impl Store {
     pub fn archive_workspace(&mut self, id: &str, archived: bool) -> Result<Option<String>> {
         let tx = self.0.transaction()?;
         ensure!(!tx.prepare("SELECT 1 FROM agents WHERE workspace_id=?1 AND status IN ('running','initializing')")?.exists([id])?,"workspace has active agents");
+        if !archived {
+            workspace_actions::restore_agents(&tx, id)?;
+        }
         let at = tx
             .query_row(
                 "UPDATE workspaces SET archived=?1, archived_at=CASE WHEN ?1 THEN
@@ -316,4 +281,63 @@ impl Store {
         tx.commit()?;
         Ok(at)
     }
+}
+
+fn register_project(db: &Connection, root: &str, name: &str, git: bool) -> Result<(Project, bool)> {
+    ensure!(
+        Path::new(root).is_absolute() && !name.trim().is_empty(),
+        "invalid project"
+    );
+    let inserted = db.execute(
+        "INSERT INTO projects(id,name,root,kind) VALUES (?1,?2,?3,?4) ON CONFLICT(root) DO NOTHING",
+        params![id("prj"), name, root, if git { "git" } else { "directory" }],
+    )?;
+    let project = db.query_row(
+        "SELECT * FROM projects WHERE root=?1",
+        [root],
+        records::project,
+    )?;
+    Ok((project, inserted == 1))
+}
+
+fn write_workspace(
+    tx: &Transaction<'_>,
+    key: &str,
+    ws: &Workspace,
+    title: Option<String>,
+    metadata: &Value,
+    parent: Option<&str>,
+) -> Result<String> {
+    ensure!(
+        Path::new(&ws.cwd).is_absolute() && !ws.name.trim().is_empty(),
+        "invalid workspace"
+    );
+    let metadata = entity_metadata(metadata)?;
+    let mut record = serde_json::to_value(ws)?;
+    let mut fields = serde_json::json!({});
+    // Before v14 a supplied workspace title was already part of 'name'.
+    if let Some(title) = title {
+        ensure!(
+            title == ws.name,
+            "workspace title does not match display name"
+        );
+        fields["title"] = Value::String(title);
+    }
+    if !metadata.is_empty() {
+        fields["metadata"] = serde_json::to_value(metadata)?;
+        record["metadata"] = fields["metadata"].clone();
+    }
+    if let Some(parent) = parent {
+        fields["parentWorkspaceId"] = serde_json::json!(parent);
+        record["parentWorkspaceId"] = fields["parentWorkspaceId"].clone();
+    }
+    let (id, new) = receipt(tx, "workspace", key, &record, "ws")?;
+    if new {
+        tx.execute("INSERT INTO workspaces(id,project_id,name,cwd,kind,background,metadata) VALUES(?1,?2,?3,?4,?5,?6,?7)",params![id,ws.project_id,ws.name,ws.cwd,ws.kind,ws.background,fields.to_string()])?;
+        tx.execute(
+            "UPDATE operations SET phase='created' WHERE kind='workspace' AND key=?1",
+            [key],
+        )?;
+    }
+    Ok(id)
 }

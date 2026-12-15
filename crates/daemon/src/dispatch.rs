@@ -414,6 +414,9 @@ impl Host {
                 let _ = self
                     .events
                     .send(json!({"workspaceChanged":indexed,"archiveChanged":"workspaces"}));
+                if !archive {
+                    let _ = self.events.send(json!({"archiveChanged":"agents"}));
+                }
                 Ok(json!({"archived":archive,"archivedAt":archived_at}))
             }
             "workspace.create" | "project.create" => {
