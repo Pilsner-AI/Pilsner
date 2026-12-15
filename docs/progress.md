@@ -5,6 +5,72 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+At f4ca4db, daemon status observes local readiness and endpoint health
+without creating the home. The loopback, stale record, rejected credential,
+PID mismatch, raw status, full host and SSH fixture checks passed, along
+with formatting, CLI Clippy and the workspace build. See
+evidence/daemon-status-combined-01.log. The status view does not claim the
+upstream desktop supervisor, Tailscale or service catalog metadata. The
+preceding integrated Rust suite passed 380 tests with seven opt-in tests
+skipped; the two migration fixtures ran separately. See
+evidence/hub-and-ssh-resume-01.log.
+
+The graphical workspace now resolves Markdown-it 15.0.3 and uses the bundled
+types. The removed server's orphaned Markdown 10 entry was pruned. At 57d2892,
+573 focused unit tests and 44 Chrome tests passed. Both versions exposed the
+same two failing browser suite imports and ten translation type errors.
+At ce74a94 and 654a45e, the missing SVG fixture export and translation
+types were repaired. App typecheck, 89 unit tests and 93 Chrome tests
+passed, including all 83 tests from the two affected suites.
+
+At 2177718, Mermaid 12.4.1 replaces the patched 11.x runtime. An isolated
+2,414-package install, stable lock regeneration, app typecheck, reproducible
+renderer generation, 16 unit tests and 13 Chromium tests passed. The browser
+blocked an external image in the isolated diagram frame. The renderer handles
+packet diagrams even without Object.groupBy. At a2ec4c7 the actual size gate
+accepted the 83-file production web export and rejected a nested file at the
+24 MiB boundary. The web CI script now runs app typecheck and the size gate.
+See [performance](performance.md) for payload measurements. Android and iOS
+package sizes and runtime impact remain unverified.
+
+At fed30ae the SDK 57 config plugin update removed its legacy Xcode 3/UUID
+path. The Expo configuration and native project parse/write checks passed;
+older EAS and config plugins still consume older UUID versions. Dependabot
+PR #47 mixes runtime, test and editor versions. At bd324ce the first-match
+groups route these independently, with major changes and security updates
+outside the weekly groups. Eight package examples and seven CI routing
+tests passed. Regrouping is not proof of an updated lockfile.
+
+The Rust CLI at 73e7e1e passed strict Clippy, 374 workspace tests and eight
+CLI journeys. The two extra migration runs published a current-schema target
+with 120,000 timeline rows and 2,000 held messages, and recovered after
+forced termination before commit, before publication and after publication.
+See evidence/send-combined-01.log and evidence/send-outcomes-migration-01.log.
+Send, wait and workspace archive also passed the scoped and legacy result
+checks in evidence/agent-send-journey-01.log. Typed send records delivery
+separately from agent status; the hold, withdrawal, stopped turn and replay
+checks exercise both immediate and waiting clients. The raw JSON path
+retains its prior digest and behavior.
+
+At 972bd29, local MCP creation authorizes the launch agent before assigning
+parentage. The direct graphical contract checked actual child creation,
+failed prefix detach, exact-ID detach, refreshed labels and harmless replay.
+Managed hosts require agent_detach in addition to child read access. Six
+managed-host tests passed, including default refusal and exact policy expiry.
+See evidence/parent-wire-contract-01.log and evidence/managed-detach-01.log.
+The SSH extension at f50c484 requires support from both host and bridge.
+The fixture substitutes the local stdio bridge for a live OpenSSH transport.
+
+Hub at c58d40e supports up to 24 exact local times and multiple weekdays.
+Rust checked all 72 occurrences over three selected dates. Chrome exercised
+preview, draft insertion, saving, cross-page details and eviction from the
+32-entry history. Only approved filters travel in URLs. The first integrated
+browser attempt exceeded the five-second process readiness deadline under
+disk contention. Startup now reports early exits separately and permits 30
+seconds. A later first click exceeded five seconds; the unchanged browser
+journey then passed with its original click limit. See evidence/parents-hub-01.log,
+evidence/hub-and-ssh-01.log and evidence/hub-and-ssh-resume-01.log.
+
 GitHub [run 49654058338](https://github.com/Pilsner-AI/Pilsner-Private/actions/runs/49654058338)
 at 0575683 passed both dependency resolution and submission for all five
 production Rust workspaces. The optimized Enterprise fleet fixture at the

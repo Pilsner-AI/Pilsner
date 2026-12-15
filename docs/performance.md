@@ -116,6 +116,20 @@ matrix: evidence/terminal-load-f3b730d-01.json, SHA-256
 This is an SDK transport measurement without model traffic or rendering.
 It does not establish the end-to-end keystroke or soak targets.
 
+## Embedded diagram payload
+
+In the isolated production web export for Mermaid 12.4.1 (2177718),
+Chrome requested the 18,859,476-byte entry module (4,201,448 bytes gzip)
+and two support scripts totaling 48,668 bytes (10,325 gzip) on startup.
+The separate 5,705,918-byte diagram module (1,620,976 gzip) was not
+requested at startup. Sizes are file measurements, not network timings.
+All 83 files were smaller than the existing 24 MiB per-file limit.
+
+The native implementation imports the renderer statically. The generated
+source grew from 3,584,955 to 5,705,546 bytes, about 649 kB more compressed.
+Measure the actual installed binary, Hermes bytecode and device startup
+before treating this as acceptable for native distribution.
+
 ## Release gates
 
 Measure cold desktop startup (40% faster) and idle daemon memory (50% less)

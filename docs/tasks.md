@@ -7,8 +7,8 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
-| M0.09 Dependency remediation | Active | Coordinator / hub_filters | 46 open at 0575683 (0 critical, 22 high, 23 medium, 1 low), including six new SemVer findings. Verify SemVer and PR #48 after pushing. Check compatible graphical parent upgrades. |
-| M9.10 Community export | Pending | Coordinator | Requalify the combined SQLite and SHA-2 changes in the next independent CI export. |
+| M0.09 Dependency remediation | Active | Coordinator | 46 open at 0575683 (0 critical, 22 high, 23 medium, 1 low). Recheck SemVer and PRs #32, #34 and #48 against the next remote head. Investigate the 75-update group separately. |
+| M9.10 Community export | Active | Coordinator | GitHub accepted the SQLite and SHA-2 export at 0575683. Verify the 51-journey export from 259f20f and the additional daemon status journey in the next CI run. |
 | M4.13 Large host import | Pending | Coordinator | Forced-interruption fixture passed. Qualify supported native handles and additional source formats. |
 | M4.05 SSH command parity | Pending | Coordinator | Test the negotiated terminal extension and live log follow on a real remote account before claiming OpenSSH interoperability. |
 | M0.09 Private dependency scope | Pending | Coordinator | Monitor the remaining OpenID Connect parent for RSA 0.10 support and qualify on the management identity suite. |
@@ -16,11 +16,13 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M3.08 Draft recovery | Pending | Coordinator | Qualify platform storage faults and cross-window recovery in packaged native and mobile clients. |
 | M1.09, M4.10 Rust transport | Pending | Coordinator | Qualify desktop terminal rendering under concurrent agent streams. The SSH terminal extension requires peer negotiation. |
 | M2.17 Agent update and logs | Pending | Coordinator | Qualify native thinking changes and log projections on vendor accounts. |
-| M2.17 Agent send and wait | Active | Coordinator | Integrate scoped, typed send, wait and non-destructive workspace archive. Exercise queue transitions, replay, policy, legacy output and independent export. |
-| M2.17 Agent attachment | Active | log_activity | Verify the frozen attach and detach commands, launch scope and stream compatibility. |
+| M1.02, M1.05 Daemon configuration | Active | log_activity | Read and edit local settings safely, preserve unrelated values and distinguish saved state from applied changes. |
+| M0.09 Editor dependencies | Active | hub_filters | Check CodeMirror and Lezer together, including shared state identity, parsing, editing and app types. |
+| M1.10, M2.17 Agent send and wait | Pending | Coordinator | Verify on external providers. Synthetic queue, SSH, supervision and recovery fixtures passed. |
+| M2.15, M2.17 Parent links | Pending | Coordinator | Qualify provider-managed child histories and cross-host workflows in addition to local MCP attribution. |
 | M2.17 Agent lifecycle | Pending | Coordinator | Verify names and real provider interruption. Additional requests racing an archive must remain recoverable. |
 | M2.02, M2.17 Worktree commands | Pending | Coordinator | Live forge qualification and recovery after interrupted project setup. Archive keeps dirty files; forced removal is unavailable. |
-| M5.15 Hub activity | Active | graphical_deps | Qualify navigation across pages and controlled bookmarks. Keep private identifiers out of public links. |
+| M5.14 Hub calendars | Pending | Coordinator | Monthly, yearly and advanced preset authoring; existing YAML editing remains available. |
 | M4.13 Client import | Blocked | Coordinator | Neither pinned release exposes a supported draft or layout export. Keep both stores intact and define a verified export path before import. |
 | Operations: Hermes | Deferred | Owner | Provision bot access on a separate machine when requested. No agent or Send As grant is currently required. |
 | M8.09 Website | Ready for preview | Coordinator | Public export and embedded site checked. Use the private repo and a separate deployable static artifact. Production launch remains a release task. |
@@ -30,6 +32,14 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
+
+- M1.05 `f4ca4db`: stopped, starting, stale and running endpoint checks, CLI, host, SSH and strict Clippy passed. See evidence/daemon-status-combined-01.log.
+- M1.10, M2.15, M5.14 `f50c484`: 380 Rust tests, the Hub browser journey and both attachment and send CLI journeys passed. See evidence/hub-and-ssh-resume-01.log.
+
+- M1.10, M2.17 `ff470ae`, `73e7e1e`: 374 workspace tests, eight CLI journeys and both special migration runs passed. See evidence/send-combined-01.log and evidence/send-outcomes-migration-01.log.
+- M2.15 `972bd29`, `c27f300`, `d428212`, `f50c484`: verified attribution, policy denial and expiration, detach, retry, same-host labels and bridge negotiation. See evidence/managed-detach-01.log, evidence/parent-wire-contract-01.log and evidence/hub-and-ssh-resume-01.log.
+- M5.14, M5.15 `5d2a721`, `c58d40e`: Chrome verified bounded tab-local history, organization switching and exact local schedule times. See evidence/hub-and-ssh-resume-01.log.
+- M0.09 `57d2892`, `ce74a94`, `654a45e`, `2177718`, `a2ec4c7`: Markdown, browser imports, translation types, embedded Mermaid and the 24 MiB web gate passed in isolated app builds. Native packages remain unqualified.
 
 - M0.10 `0575683`: GitHub [run 49654058338](https://github.com/Pilsner-AI/Pilsner-Private/actions/runs/49654058338) resolved and submitted all five production Cargo graphs.
 - M4.13, M2.17 `c88c237`, `5b4fe3a`: forced exits at three publication checkpoints on the large import and multi-result Claude log projection passed. See evidence/batch-and-recovery-01.log.

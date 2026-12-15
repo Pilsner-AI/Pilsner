@@ -12,7 +12,7 @@ are not a percent-complete estimate.
 | M2 | Connect remaining provider-specific options, OpenCode variants, ACP extensions and account usage sources. Verify non-image uploads, Windows private previews, upload retention controls, cross-host senders, handoff tool summaries, additional switch adapters, non-Codex rewind, file restoration, child sessions, runtime resumption and permission coverage. Close graphical worktree/service and forge gaps. Qualify Codex rewind and other providers on separate test accounts. |
 | M3 | Complete native bindings, draft/cache recovery, Markdown, tabs, browser surfaces, source control review and remaining desktop/mobile interaction paths. Profile representative projects. |
 | M4 | Finish bundled usage/tunnel equivalents, voice, notifications, mobile packaging, SDK compatibility, cross-host workflows and background helpers. Qualify client exports and unsupported native references beyond the large mixed-provider and interrupted-import fixtures. |
-| M5 | Finish provider-specific Hub outbound workflows, OAuth, gateway integrations, advanced calendar choices, cross-page activity navigation, membership, legacy import and deployment restoration. Qualify real integrations and shared PostgreSQL. |
+| M5 | Finish provider-specific Hub outbound workflows, OAuth, gateway integrations, advanced calendar choices, membership, legacy import and deployment restoration. Qualify real integrations and shared PostgreSQL. |
 | M6 | Qualify staggered rollout and recovery across enrolled fleets. Complete organization bootstrap, delegated role coverage, central PostgreSQL, identity-provider qualification and console workflows. Verify cross-host authority changes. |
 | M7 | Enforce the complete hook event list and controlled rollout, review policy simulator coverage, content auditing and preservation holds. Qualify required audit streams with external collectors. Repeat the optimized synthetic fleet run on dedicated hardware with PostgreSQL and distributed refresh. |
 | M8 | Connect independent automatic fulfillment, customer onboarding/recovery and invoice workflows. Verify paid revisions and machine replacement across offline installations, Stripe test mode and end-to-end renewal/cancellation. No live purchases. |
@@ -22,10 +22,10 @@ Directory follow-up: measure large snapshots and concurrent reconnects on
 reference hardware. Verify native clients and very large paginated fallbacks.
 
 Dependency remediation: preserve the historical measurements and use the
-separate patched-transport-2 track for new runs. The benchmark alerts cleared
-at c8ad964. After the Electron and EAS updates, 44 alerts remained at
-896f59f (no critical findings). Recheck the graphical changes and three
-reduced private graphs after the next push. Only the Enterprise management
+separate patched-transport-3 track for new runs. The benchmark alerts cleared
+at c8ad964, before six new SemVer findings across graphs. At 0575683 there
+were 46 open alerts, none critical. Recheck the graphical and fixture lock
+changes after the next push. Only the Enterprise management
 service now resolves OpenID Connect 4.1.0, which depends on RSA ^0.9.2.
 The fixed version requires 0.10. The Linux
 GPUI renderer uses the GTK 3 family and GLib 0.18. Verify the parent

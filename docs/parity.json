@@ -648,9 +648,14 @@
     "capability": "workspace/archive.ts",
     "source": "paseo/packages/cli/src/commands/workspace/archive.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/workspace_view.rs",
+      "crates/daemon/src/workspace_actions.rs",
+      "tests/workspace_cli_journey.py",
+      "crates/daemon/tests/workspace_actions_policy.rs"
+    ]
   },
   {
     "id": "CLI-210F2B6D002C",
@@ -757,9 +762,14 @@
     "capability": "agent/detach.ts",
     "source": "paseo/packages/cli/src/commands/agent/detach.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/agent_attach.rs",
+      "tests/agent_attach_cli_journey.py",
+      "tests/mcp_create_journey.py",
+      "crates/daemon/tests/agent_parent_policy.rs"
+    ]
   },
   {
     "id": "CLI-382BCC68189F",
@@ -935,9 +945,12 @@
     "capability": "agent/wait.ts",
     "source": "paseo/packages/cli/src/commands/agent/wait.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/wait.rs",
+      "tests/wait_cli_journey.py"
+    ]
   },
   {
     "id": "CLI-5CF87C194530",
@@ -1186,9 +1199,12 @@
     "capability": "daemon/status.ts",
     "source": "paseo/packages/cli/src/commands/daemon/status.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/daemon_status.rs",
+      "tests/daemon_status_cli_journey.py"
+    ]
   },
   {
     "id": "CLI-8CEA67119C6F",
@@ -1255,9 +1271,14 @@
     "capability": "agent/send.ts",
     "source": "paseo/packages/cli/src/commands/agent/send.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/agent_send.rs",
+      "crates/daemon/src/prompts.rs",
+      "tests/send_cli_journey.py",
+      "crates/daemon/tests/dispatch_policy.rs"
+    ]
   },
   {
     "id": "CLI-99DFF2397794",
@@ -1534,9 +1555,12 @@
     "capability": "agent/attach.ts",
     "source": "paseo/packages/cli/src/commands/agent/attach.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/agent_attach.rs",
+      "tests/agent_attach_cli_journey.py"
+    ]
   },
   {
     "id": "CLI-CBB4F05B9376",
@@ -4793,9 +4817,11 @@
     "capability": "agent/send.ts: --no-wait",
     "source": "paseo/packages/cli/src/commands/agent/send.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/send_cli_journey.py"
+    ]
   },
   {
     "id": "FLAG-CC19C498C1D7",
@@ -4824,9 +4850,12 @@
     "capability": "agent/send.ts: --behavior <behavior>",
     "source": "paseo/packages/cli/src/commands/agent/send.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/send_cli_journey.py",
+      "tests/mcp_actions_journey.py"
+    ]
   },
   {
     "id": "FLAG-CF93C9AABDED",
@@ -11736,9 +11765,12 @@
     "capability": "agent.detach.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-host.mjs",
+      "crates/daemon/tests/agent_parent_policy.rs"
+    ]
   },
   {
     "id": "WIRE-495B5F7C522C",
@@ -14247,9 +14279,12 @@
     "capability": "agent.detach.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-host.mjs",
+      "crates/daemon/tests/agent_parent_policy.rs"
+    ]
   },
   {
     "id": "WIRE-B6299A40970C",
