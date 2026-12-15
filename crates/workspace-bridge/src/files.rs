@@ -1,0 +1,494 @@
+use crate::{
+    Bridge, Frame, MAX_WATCHES, Session, client_path, id, json_frame, permit, relative, root,
+    string,
+};
+use anyhow::{Context, Result, ensure};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use cap_fs_ext::DirExt;
+use cap_std::{ambient_authority, fs::Dir};
+use chrono::{DateTime, SecondsFormat, Utc};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
+
+const MAX_BYTES: u64 = 8 * 1024 * 1024;
+
+pub(crate) struct Watch {
+    cwd: String,
+    path: String,
+    last: Value,
+}
+
+struct Data {
+    bytes: Vec<u8>,
+    text: bool,
+    mime: String,
+    kind: &'static str,
+    revision: String,
+    modified: String,
+}
+
+fn stat(root: &Path, path: &Path) -> Result<cap_std::fs::Metadata> {
+    let mut dir = Dir::open_ambient_dir(root, ambient_authority())?;
+    let leaf = path.file_name().context("File path is required")?;
+    for component in path
+        .parent()
+        .context("No workspace file parent")?
+        .components()
+    {
+        dir = dir.open_dir_nofollow(component)?;
+    }
+    Ok(dir.symlink_metadata(leaf)?)
+}
+
+fn timestamp(metadata: &cap_std::fs::Metadata) -> Result<String> {
+    Ok(DateTime::<Utc>::from(metadata.modified()?.into_std())
+        .to_rfc3339_opts(SecondsFormat::Nanos, true))
+}
+
+async fn read(root: &Path, path: &Path, max: u64) -> Result<Data> {
+    let initial = stat(root, path)?;
+    ensure!(initial.is_file(), "Workspace path is not a regular file");
+    ensure!(initial.len() <= max, "File is too large to display");
+    let read = pilsner_workspaces::execute(root, "file.read", json!({"path":path})).await?;
+    let bytes = STANDARD.decode(read["base64"].as_str().context("Missing file data")?)?;
+    let after = stat(root, path)?;
+    ensure!(
+        after.is_file()
+            && initial.modified()? == after.modified()?
+            && initial.len() == after.len()
+            && bytes.len() as u64 == initial.len(),
+        "File changed while being read"
+    );
+    let mut mime = mime_guess::from_path(path)
+        .first_raw()
+        .unwrap_or("application/octet-stream");
+    let text = std::str::from_utf8(&bytes).is_ok() && !bytes.contains(&0);
+    let kind = if mime.starts_with("image/") {
+        "image"
+    } else if text {
+        "text"
+    } else {
+        "binary"
+    };
+    if text && mime == "application/octet-stream" {
+        mime = "text/plain";
+    }
+    Ok(Data {
+        revision: format!("sha256:{:x}", Sha256::digest(&bytes)),
+        bytes,
+        text,
+        mime: mime.into(),
+        kind,
+        modified: timestamp(&after)?,
+    })
+}
+
+fn version(cwd: &str, path: &str, data: &Data) -> Value {
+    json!({"status":"ready","cwd":cwd,"path":path,"size":data.bytes.len(),"modifiedAt":data.modified,
+        "revision":data.revision,"kind":data.kind,"mimeType":data.mime})
+}
+
+async fn watch_version(roots: &[PathBuf], blocked: &[PathBuf], cwd: &str, path: &str) -> Value {
+    let outcome = async {
+        let root = root(roots, blocked, cwd).await?;
+        let relative = relative(path)?;
+        permit(&root, &relative, blocked)?;
+        read(&root, &relative, MAX_BYTES).await
+    }
+    .await;
+    match outcome {
+        Ok(data) => version(cwd, path, &data),
+        Err(e)
+            if e.downcast_ref::<io::Error>()
+                .is_some_and(|e| e.kind() == io::ErrorKind::NotFound) =>
+        {
+            json!({"status":"missing","cwd":cwd,"path":path})
+        }
+        Err(e) => json!({"status":"error","cwd":cwd,"path":path,"error":e.to_string()}),
+    }
+}
+
+pub(crate) async fn refresh(
+    session: &mut Session,
+    roots: &[PathBuf],
+    blocked: &[PathBuf],
+) -> Vec<Frame> {
+    let mut output = Vec::new();
+    for (id, watch) in &mut session.files {
+        let next = watch_version(roots, blocked, &watch.cwd, &watch.path).await;
+        if next != watch.last {
+            output.push(json_frame(
+                "fs.file.update",
+                json!({"subscriptionId":id,"version":next}),
+            ));
+            watch.last = next;
+        }
+    }
+    output
+}
+
+pub(crate) async fn handle(
+    bridge: &Bridge,
+    session: &mut Session,
+    roots: &[PathBuf],
+    blocked: &[PathBuf],
+    m: &Value,
+    kind: &str,
+    binary: bool,
+) -> Vec<Frame> {
+    let cwd = m["cwd"].as_str().unwrap_or("");
+    let request = m["requestId"].as_str().unwrap_or("");
+    let path = m["path"].as_str().unwrap_or(".");
+    let one = |kind, payload| vec![json_frame(kind, payload)];
+    match kind {
+        "file_explorer_request" => {
+            let mode = if m["mode"] == "list" { "list" } else { "file" };
+            let mut payload = json!({"requestId":request,"cwd":cwd,"path":path,"mode":mode,"directory":null,"file":null,"error":null});
+            match explorer(
+                roots,
+                blocked,
+                m,
+                cwd,
+                path,
+                mode,
+                request,
+                binary,
+                &mut payload,
+            )
+            .await
+            {
+                Ok(Some(frames)) => frames,
+                Ok(None) => one("file_explorer_response", payload),
+                Err(e) => {
+                    payload["error"] = json!(e.to_string());
+                    one("file_explorer_response", payload)
+                }
+            }
+        }
+        "fs.file.subscribe.request" => {
+            let identifier = m["subscriptionId"]
+                .as_str()
+                .filter(|s| !s.is_empty() && s.len() <= 255)
+                .map(str::to_owned)
+                .unwrap_or_else(id);
+            let initial = if session.files.len() >= MAX_WATCHES
+                && !session.files.contains_key(&identifier)
+            {
+                json!({"status":"error","cwd":cwd,"path":path,"error":"Too many file subscriptions"})
+            } else {
+                let initial = watch_version(roots, blocked, cwd, path).await;
+                if initial["status"] != "error" {
+                    session.files.insert(
+                        identifier.clone(),
+                        Watch {
+                            cwd: cwd.into(),
+                            path: path.into(),
+                            last: initial.clone(),
+                        },
+                    );
+                }
+                initial
+            };
+            one(
+                "fs.file.subscribe.response",
+                json!({"requestId":request,"subscriptionId":identifier,"initial":initial}),
+            )
+        }
+        "fs.file.unsubscribe.request" => {
+            let sub = m["subscriptionId"].as_str().unwrap_or("");
+            session.files.remove(sub);
+            one(
+                "fs.file.unsubscribe.response",
+                json!({"requestId":request,"subscriptionId":sub}),
+            )
+        }
+        "fs.file.write.request" => {
+            let _lock = bridge.writes.lock().await;
+            let result = write(roots, blocked, m, cwd, path)
+                .await
+                .unwrap_or_else(|e| json!({"status":"error","error":e.to_string()}));
+            one(
+                "fs.file.write.response",
+                json!({"requestId":request,"result":result}),
+            )
+        }
+        _ => {
+            let _lock = bridge.writes.lock().await;
+            let result = entry(roots, blocked, m, cwd, path, kind).await;
+            let mut body = json!({"requestId":request,"cwd":cwd,"path":path,"success":result.is_ok(),
+                "error":result.as_ref().err().map(ToString::to_string)});
+            let target = result.ok().flatten();
+            let response = match kind {
+                "fs.entry.create.request" => {
+                    body["parentPath"] = m["parentPath"].as_str().unwrap_or(".").into();
+                    body["path"] = json!(target);
+                    "fs.entry.create.response"
+                }
+                "fs.entry.rename.request" => {
+                    body["renamedPath"] = json!(target);
+                    "fs.entry.rename.response"
+                }
+                "fs.entry.duplicate.request" => {
+                    body["duplicatedPath"] = json!(target);
+                    "fs.entry.duplicate.response"
+                }
+                _ => "fs.entry.delete.response",
+            };
+            one(response, body)
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn explorer(
+    roots: &[PathBuf],
+    blocked: &[PathBuf],
+    m: &Value,
+    cwd: &str,
+    path: &str,
+    mode: &str,
+    request: &str,
+    binary: bool,
+    payload: &mut Value,
+) -> Result<Option<Vec<Frame>>> {
+    let root = root(roots, blocked, cwd).await?;
+    let path = relative(path)?;
+    let display = client_path(&path);
+    permit(&root, &path, blocked)?;
+    payload["path"] = json!(display);
+    if mode == "list" {
+        let list = pilsner_workspaces::execute(&root, "file.list", json!({"path":display})).await?;
+        let mut mapped = Vec::new();
+        for entry in list["entries"]
+            .as_array()
+            .context("Missing directory entries")?
+        {
+            let name = string(entry, "name")?;
+            let kind = entry["kind"].as_str().unwrap_or("");
+            if !matches!(kind, "directory" | "file") {
+                continue;
+            }
+            let relative = path.join(name);
+            if permit(&root, &relative, blocked).is_err() {
+                continue;
+            }
+            let Ok(metadata) = stat(&root, &relative) else {
+                continue;
+            };
+            let Ok(modified) = timestamp(&metadata) else {
+                continue;
+            };
+            mapped.push(json!({"name":name,"path":client_path(&relative),"kind":kind,"size":metadata.len(),"modifiedAt":modified}));
+        }
+        // The explorer expects directories before files.
+        mapped.sort_by_key(|entry| entry["kind"] != "directory");
+        payload["directory"] = json!({"path":display,"entries":mapped});
+        return Ok(None);
+    }
+    let max = m["maxBytes"].as_u64().unwrap_or(MAX_BYTES).min(MAX_BYTES);
+    ensure!(max > 0, "Invalid file size limit");
+    let data = read(&root, &path, max).await?;
+    if m["ifRevision"].as_str() == Some(&data.revision) {
+        for (name, item) in version(cwd, &display, &data).as_object().unwrap() {
+            if name != "status" {
+                payload[name] = item.clone();
+            }
+        }
+        payload["notModified"] = json!(true);
+        return Ok(None);
+    }
+    if binary && m["acceptBinary"] == true && !request.is_empty() && request.len() <= 255 {
+        let encoding = if data.text { "utf-8" } else { "binary" };
+        let metadata = serde_json::to_vec(
+            &json!({"mime":data.mime,"size":data.bytes.len(),"encoding":encoding,
+            "modifiedAt":data.modified,"revision":data.revision}),
+        )?;
+        let mut begin = chunk(0x10, request, &(metadata.len() as u16).to_be_bytes());
+        begin.extend(metadata);
+        let mut frames = vec![Frame::Binary(begin)];
+        frames.extend(
+            data.bytes
+                .chunks(64 * 1024)
+                .map(|b| Frame::Binary(chunk(0x11, request, b))),
+        );
+        frames.push(Frame::Binary(chunk(0x12, request, &[])));
+        return Ok(Some(frames));
+    }
+    let (encoding, content) = if data.text {
+        ("utf-8", Some(String::from_utf8(data.bytes.clone())?))
+    } else if data.kind == "image" {
+        ("base64", Some(STANDARD.encode(&data.bytes)))
+    } else {
+        ("none", None)
+    };
+    let mut file = json!({"path":display,"kind":data.kind,"encoding":encoding,"mimeType":data.mime,
+        "size":data.bytes.len(),"modifiedAt":data.modified,"revision":data.revision});
+    if let Some(content) = content {
+        file["content"] = json!(content);
+    }
+    payload["file"] = file;
+    Ok(None)
+}
+
+fn chunk(opcode: u8, request: &str, bytes: &[u8]) -> Vec<u8> {
+    let mut output = Vec::with_capacity(2 + request.len() + bytes.len());
+    output.extend([opcode, request.len() as u8]);
+    output.extend(request.as_bytes());
+    output.extend(bytes);
+    output
+}
+
+async fn write(
+    roots: &[PathBuf],
+    blocked: &[PathBuf],
+    m: &Value,
+    cwd: &str,
+    path: &str,
+) -> Result<Value> {
+    ensure!(!string(m, "requestId")?.is_empty(), "Missing request ID");
+    let original_modified = string(m, "expectedModifiedAt")?;
+    let root = root(roots, blocked, cwd).await?;
+    let target = relative(path)?;
+    permit(&root, &target, blocked)?;
+    let before = watch_version(roots, blocked, cwd, path).await;
+    if before["status"] == "error" {
+        anyhow::bail!(
+            "{}",
+            before["error"].as_str().unwrap_or("File is unavailable")
+        );
+    }
+    let matches = if let Some(revision) = m["expectedRevision"].as_str() {
+        before["revision"].as_str() == Some(revision)
+    } else {
+        before["modifiedAt"].as_str() == Some(original_modified)
+    };
+    if before["status"] != "ready" || !matches {
+        return Ok(json!({"status":"conflict","version":before}));
+    }
+    let content = m["content"].as_str().context("File content is required")?;
+    let arg = match m["contentEncoding"].as_str().unwrap_or("utf-8") {
+        "utf-8" => {
+            ensure!(
+                before["kind"] != "binary",
+                "Binary files require base64 content"
+            );
+            json!({"path":target,"replace":true,"text":content})
+        }
+        "base64" => json!({"path":target,"replace":true,"base64":content}),
+        _ => anyhow::bail!("Unsupported file encoding"),
+    };
+    pilsner_workspaces::execute(&root, "file.write", arg).await?;
+    let data = read(&root, &target, MAX_BYTES).await?;
+    Ok(
+        json!({"status":"written","modifiedAt":data.modified,"size":data.bytes.len(),"revision":data.revision}),
+    )
+}
+
+fn name(value: &str) -> Result<PathBuf> {
+    let name = relative(value)?;
+    ensure!(
+        name.components().count() == 1 && name.as_os_str() == value,
+        "Enter a single file or directory name"
+    );
+    Ok(name)
+}
+
+async fn entry(
+    roots: &[PathBuf],
+    blocked: &[PathBuf],
+    m: &Value,
+    cwd: &str,
+    path: &str,
+    kind: &str,
+) -> Result<Option<String>> {
+    ensure!(!string(m, "requestId")?.is_empty(), "Missing request ID");
+    let root = root(roots, blocked, cwd).await?;
+    let target = relative(path)?;
+    permit(&root, &target, blocked)?;
+    match kind {
+        "fs.entry.create.request" => {
+            let created = relative(string(m, "parentPath")?)?.join(name(string(m, "name")?)?);
+            permit(&root, &created, blocked)?;
+            let (method, args) = match string(m, "kind")? {
+                "file" => ("file.write", json!({"path":created,"text":""})),
+                "directory" => ("file.mkdir", json!({"path":created})),
+                _ => anyhow::bail!("Invalid entry type"),
+            };
+            pilsner_workspaces::execute(&root, method, args).await?;
+            Ok(Some(client_path(&created)))
+        }
+        "fs.entry.rename.request" => {
+            let renamed = target
+                .parent()
+                .context("Cannot rename the workspace root")?
+                .join(name(string(m, "name")?)?);
+            permit(&root, &renamed, blocked)?;
+            ensure!(
+                !blocked
+                    .iter()
+                    .any(|base| base.starts_with(root.join(&target))),
+                "Directory contains a restricted path"
+            );
+            pilsner_workspaces::execute(&root, "file.rename", json!({"from":target,"to":renamed}))
+                .await?;
+            Ok(Some(client_path(&renamed)))
+        }
+        "fs.entry.duplicate.request" => {
+            let data = read(&root, &target, MAX_BYTES).await?;
+            let stem = target
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .context("Invalid file name")?;
+            let extension = target
+                .extension()
+                .and_then(|s| s.to_str())
+                .map(|ext| format!(".{ext}"))
+                .unwrap_or_default();
+            let parent = target
+                .parent()
+                .context("Cannot duplicate the workspace root")?;
+            for number in 1..=100 {
+                let suffix = if number == 1 {
+                    " copy".into()
+                } else {
+                    format!(" copy {number}")
+                };
+                let duplicate = parent.join(format!("{stem}{suffix}{extension}"));
+                permit(&root, &duplicate, blocked)?;
+                match pilsner_workspaces::execute(
+                    &root,
+                    "file.write",
+                    json!({"path":duplicate,"base64":STANDARD.encode(&data.bytes)}),
+                )
+                .await
+                {
+                    Ok(_) => return Ok(Some(client_path(&duplicate))),
+                    Err(err)
+                        if err
+                            .downcast_ref::<io::Error>()
+                            .is_some_and(|e| e.kind() == io::ErrorKind::AlreadyExists) => {}
+                    Err(err) => return Err(err),
+                }
+            }
+            anyhow::bail!("No available file name")
+        }
+        _ => {
+            ensure!(
+                !blocked
+                    .iter()
+                    .any(|base| base.starts_with(root.join(&target))),
+                "Directory contains a restricted path"
+            );
+            pilsner_workspaces::execute(&root, "file.remove", json!({"path":target})).await?;
+            Ok(None)
+        }
+    }
+}
+
+pub(crate) async fn untracked(root: &Path, path: &Path) -> Result<Vec<u8>> {
+    Ok(read(root, path, MAX_BYTES).await?.bytes)
+}
