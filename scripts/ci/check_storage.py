@@ -22,11 +22,20 @@ def check_development():
     slot = os.environ.get("PILSNER_BUILD_SLOT", "")
     if not 1 <= len(slot) <= 24 or not all(c.isascii() and (c.isalnum() or c in "_-") for c in slot):
         raise SystemExit("Run scripts/meshify-run with a dedicated build slot")
+    if slot in {"home", "worktrees"}:
+        raise SystemExit("Reserved build slot")
     state = ROOT / "state" / slot
     scratch = ROOT / "scratch" / slot
     cargo = BUILD / "cargo"
+    target = cargo / slot
+    trees = BUILD / "worktrees"
+    if Path.cwd().is_relative_to(trees) and Path.cwd() != trees:
+        tree = Path.cwd().relative_to(trees).parts[0]
+        target = cargo / "worktrees" / tree / slot
+    if target.resolve() != target:
+        raise SystemExit("Cargo targets must not alias another checkout")
     expected = {
-        "CARGO_HOME": cargo / "home", "CARGO_TARGET_DIR": cargo / slot,
+        "CARGO_HOME": cargo / "home", "CARGO_TARGET_DIR": target,
         "PILSNER_HOME": state / "pilsner", "XDG_CONFIG_HOME": state / "config",
         "XDG_CACHE_HOME": state / "cache", "XDG_RUNTIME_DIR": state / "run",
         "XDG_DATA_HOME": state / "data", "XDG_STATE_HOME": state / "local",

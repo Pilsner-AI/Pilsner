@@ -22,6 +22,12 @@ such as core, application, engine, business or export02. Keep one slot per
 concurrent build tree.
 
 Use a dedicated slot for each independent Cargo workspace or feature set.
+Start the launcher inside the intended checkout. Cargo targets go in
+`build/pilsner/cargo/SLOT` on main and
+`build/pilsner/cargo/worktrees/TREE/SLOT` in a linked tree. Both use the
+SSD registry in `cargo/home`. The names home and worktrees are reserved.
+Use the launcher's CARGO_TARGET_DIR for binary paths inside a worker.
+Do not pass another checkout's manifest to a running build environment.
 In particular, do not build isolated Community packages in the managed-host
 slot. Its native client-engine library has a shared filename and a different
 dependency graph. For example:

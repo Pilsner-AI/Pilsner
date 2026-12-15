@@ -11,6 +11,7 @@ volume=/srv/meshify
 slot=${1:?supply a workspace name}
 shift
 [[ "$slot" =~ ^[a-zA-Z0-9_-]{1,24}$ && $# -gt 0 ]] || exit 64
+[[ "$slot" != home && "$slot" != worktrees ]] || exit 64
 disk=$(stat -Lc %d "$volume")
 if ! mountpoint -q "$volume" || [[ "$disk" == "$(stat -Lc %d /)" ]]; then
     echo 'Meshify volume unavailable; refusing to build on the boot disk.' >&2
@@ -38,6 +39,17 @@ state="$local_data/state/$slot"
 scratch="$local_data/scratch/$slot"
 container_tmp="$local_data/docker/fixtures/$slot"
 cargo="$build/cargo"
+target="$cargo/$slot"
+target_parents=()
+# Cargo can treat an older checkout's local crates as fresh when two
+# worktrees use the same target directory. Share the registry only.
+if [[ "$PWD" == "$build/worktrees/"* ]]; then
+    tree=${PWD#"$build/worktrees/"}
+    tree=${tree%%/*}
+    [[ "$tree" =~ ^[a-zA-Z0-9._-]+$ && "$tree" != . && "$tree" != .. ]] || exit 64
+    target_parents=("$cargo/worktrees" "$cargo/worktrees/$tree")
+    target="$cargo/worktrees/$tree/$slot"
+fi
 extra=()
 if [[ "${PILSNER_OFFLINE:-0}" == 1 ]]; then
     extra+=(--unshare-net --setenv CARGO_NET_OFFLINE true --setenv npm_config_offline true)
@@ -45,13 +57,14 @@ fi
 if rg_bin=$(command -v rg); then
     extra+=(--ro-bind "$rg_bin" "$rg_bin")
 fi
-for area in "$state" "$scratch" "$local_data/docker/fixtures" "$container_tmp" "$cargo" "$cargo/home" "$cargo/$slot"; do
+for area in "$state" "$scratch" "$local_data/docker/fixtures" "$container_tmp" "$cargo" "$cargo/home" "${target_parents[@]}" "$target"; do
     if [[ -e "$area" || -L "$area" ]]; then verify "$area"; fi
 done
-mkdir -p "$state"/{profile,cache,config,data,local,run,npm,docker,python,pilsner} "$scratch" "$container_tmp" "$cargo/home" "$cargo/$slot"
-for area in "$state" "$state"/* "$scratch" "$container_tmp" "$cargo" "$cargo/home" "$cargo/$slot"; do
+mkdir -p "$state"/{profile,cache,config,data,local,run,npm,docker,python,pilsner} "$scratch" "$container_tmp" "$cargo/home" "$target"
+for area in "$state" "$state"/* "$scratch" "$container_tmp" "$cargo" "$cargo/home" "${target_parents[@]}" "$target"; do
     verify "$area"
 done
+[[ "$(realpath -e "$target")" == "$target" ]] || exit 1
 # The package comparison needs its own PID, network and mount namespace.
 # Stage tools in ordinary guarded slots; start the comparison sandbox as a
 # sibling because this host disallows nested user namespaces.
@@ -83,7 +96,7 @@ exec bwrap --die-with-parent --ro-bind / / --proc /proc --dev /dev \
     --bind "$scratch" /tmp --bind "$scratch" /var/tmp --bind "$state/profile" /home/m "${extra[@]}" \
     --chdir "$(pwd -P)" --unsetenv SSH_AUTH_SOCK \
     --setenv PILSNER_BUILD_SLOT "$slot" \
-    --setenv CARGO_HOME "$cargo/home" --setenv CARGO_TARGET_DIR "$cargo/$slot" \
+    --setenv CARGO_HOME "$cargo/home" --setenv CARGO_TARGET_DIR "$target" \
     --setenv CARGO_BUILD_JOBS 5 --setenv RUSTUP_HOME /srv/meshify/relocated/home/m/.rustup \
     --setenv XDG_CONFIG_HOME "$state/config" --setenv XDG_CACHE_HOME "$state/cache" \
     --setenv XDG_DATA_HOME "$state/data" --setenv XDG_STATE_HOME "$state/local" \
