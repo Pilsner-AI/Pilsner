@@ -192,6 +192,13 @@ impl Store {
                 sequence INTEGER NOT NULL,
                 PRIMARY KEY (organization_id, sink)
              ) STRICT;
+             CREATE TABLE IF NOT EXISTS audit_delivery_state (
+                org TEXT NOT NULL, sink TEXT NOT NULL, state TEXT NOT NULL,
+                first_sequence INTEGER NOT NULL, last_sequence INTEGER NOT NULL,
+                attempted_at INTEGER NOT NULL, last_success_at INTEGER,
+                failures INTEGER NOT NULL DEFAULT 0, retry_at INTEGER, http_status INTEGER,
+                PRIMARY KEY (org,sink)
+             ) STRICT;
              CREATE TABLE IF NOT EXISTS audit_outbox (
                 org TEXT PRIMARY KEY, max_pending INTEGER NOT NULL CHECK (max_pending > 0)
              ) STRICT;
@@ -747,13 +754,13 @@ impl Store {
             .unwrap_or_default())
     }
 
-    pub(crate) fn acknowledge_audit(
-        &self,
+    pub(crate) fn acknowledge_audit_in(
+        db: &Connection,
         org: &str,
         sink: &str,
         sequence: i64,
     ) -> Result<(), StoreError> {
-        let rows = self.conn()?.execute(
+        let rows = db.execute(
             "INSERT INTO audit_offsets (organization_id, sink, sequence)
              SELECT organization_id, ?2, sequence FROM audit WHERE organization_id=?1 AND sequence=?3
              ON CONFLICT (organization_id, sink) DO UPDATE
@@ -765,6 +772,17 @@ impl Store {
         } else {
             Err(StoreError::InvalidPaging)
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn acknowledge_audit(
+        &self,
+        org: &str,
+        sink: &str,
+        sequence: i64,
+    ) -> Result<(), StoreError> {
+        let db = self.conn()?;
+        Self::acknowledge_audit_in(&db, org, sink, sequence)
     }
 }
 

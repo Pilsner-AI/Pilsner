@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod approval;
+pub mod audit_delivery;
 pub mod audit_outbox;
 pub mod audit_policy;
 mod console;

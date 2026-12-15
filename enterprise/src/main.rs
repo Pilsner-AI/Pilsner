@@ -96,6 +96,13 @@ enum Command {
         sink_file: PathBuf,
         #[arg(long, default_value_t = 100)]
         limit: u32,
+        #[arg(long)]
+        respect_backoff: bool,
+    },
+    AuditDeliveryStatus {
+        organization: String,
+        #[arg(long)]
+        sink: String,
     },
     AuditPrune {
         organization: String,
@@ -435,10 +442,23 @@ async fn main() -> Result<()> {
             organization,
             sink_file,
             limit,
+            respect_backoff,
         } => {
             let sink: siem::Config = serde_json::from_str(&read_private(&sink_file)?)
                 .map_err(|_| anyhow::anyhow!("invalid audit sink configuration"))?;
-            print(sink.deliver(&store, &organization, limit).await?)
+            match sink
+                .deliver_scheduled(&store, &organization, limit, respect_backoff)
+                .await
+            {
+                Ok(delivered) => print(delivered),
+                Err(siem::DeliveryError::Deferred(at)) => {
+                    print(serde_json::json!({"status":"deferred","retry_at":at}))
+                }
+                Err(error) => Err(error.into()),
+            }
+        }
+        Command::AuditDeliveryStatus { organization, sink } => {
+            print(store.audit_delivery_status(&organization, &sink)?)
         }
         Command::AuditPrune { organization } => print(store.prune_audit(&organization, now)?),
         Command::AuditOutboxConfigure {

@@ -1,4 +1,6 @@
 use crate::{
+    audit_delivery::AuditFailure,
+    http::utc_seconds,
     store::{AuditEvent, Store, StoreError},
     valid_id,
 };
@@ -43,6 +45,8 @@ pub enum DeliveryError {
     Http(StatusCode),
     #[error("audit sink did not acknowledge the entire page")]
     Partial,
+    #[error("audit stream retry deferred until Unix time {0}")]
+    Deferred(i64),
     #[error(transparent)]
     Store(#[from] StoreError),
 }
@@ -268,6 +272,17 @@ impl Config {
         organization: &str,
         limit: u32,
     ) -> Result<Delivery, DeliveryError> {
+        self.deliver_scheduled(store, organization, limit, false)
+            .await
+    }
+
+    pub async fn deliver_scheduled(
+        &self,
+        store: &Store,
+        organization: &str,
+        limit: u32,
+        respect_backoff: bool,
+    ) -> Result<Delivery, DeliveryError> {
         self.validate()?;
         let client = Client::builder()
             .https_only(true)
@@ -275,9 +290,18 @@ impl Config {
             .timeout(Duration::from_secs(15))
             .build()
             .map_err(|_| DeliveryError::Configuration)?;
-        self.deliver_with(&client, store, organization, limit).await
+        self.deliver_with_clock(
+            &client,
+            store,
+            organization,
+            limit,
+            respect_backoff,
+            utc_seconds,
+        )
+        .await
     }
 
+    #[cfg(test)]
     async fn deliver_with(
         &self,
         client: &Client,
@@ -285,7 +309,26 @@ impl Config {
         organization: &str,
         limit: u32,
     ) -> Result<Delivery, DeliveryError> {
+        self.deliver_with_clock(client, store, organization, limit, false, utc_seconds)
+            .await
+    }
+
+    async fn deliver_with_clock(
+        &self,
+        client: &Client,
+        store: &Store,
+        organization: &str,
+        limit: u32,
+        respect_backoff: bool,
+        clock: impl Fn() -> i64,
+    ) -> Result<Delivery, DeliveryError> {
         let _lock = store.lock_audit_delivery(organization, &self.sink)?;
+        if respect_backoff
+            && let Some(at) = store.audit_retry_at(organization, &self.sink)?
+            && clock() < at
+        {
+            return Err(DeliveryError::Deferred(at));
+        }
         let after = store.audit_checkpoint(organization, &self.sink)?;
         let page = store.audit_events(organization, after, limit)?;
         let Some(last) = page.last() else {
@@ -298,21 +341,67 @@ impl Config {
             .iter()
             .map(|event| Event::new(event, self.include_identifiers, self.include_pseudonyms))
             .collect::<Vec<_>>();
-        let response = self
-            .format_request(client, &events)?
-            .send()
-            .await
-            .map_err(|_| DeliveryError::Unavailable)?;
+        let request = self.format_request(client, &events)?;
+        store.begin_audit_delivery(
+            organization,
+            &self.sink,
+            page[0].sequence,
+            last.sequence,
+            clock(),
+        )?;
+        let response = match request.send().await {
+            Ok(response) => response,
+            Err(_) => {
+                store.mark_audit_failure(
+                    organization,
+                    &self.sink,
+                    AuditFailure {
+                        state: "unavailable",
+                        http_status: None,
+                        retry_after: None,
+                    },
+                    clock(),
+                )?;
+                return Err(DeliveryError::Unavailable);
+            }
+        };
         if !response.status().is_success() {
-            return Err(DeliveryError::Http(response.status()));
+            let status = response.status();
+            let retry_after = response
+                .headers()
+                .get(reqwest::header::RETRY_AFTER)
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| value.parse::<i64>().ok());
+            store.mark_audit_failure(
+                organization,
+                &self.sink,
+                AuditFailure {
+                    state: "http_error",
+                    http_status: Some(status.as_u16()),
+                    retry_after,
+                },
+                clock(),
+            )?;
+            return Err(DeliveryError::Http(status));
         }
         if matches!(
             self.format,
             DestinationFormat::SplunkHec | DestinationFormat::OtlpHttp
-        ) {
-            verify_ack(response, self.format).await?;
+        ) && let Err(error) = verify_ack(response, self.format).await
+        {
+            store.mark_audit_failure(
+                organization,
+                &self.sink,
+                AuditFailure {
+                    state: "invalid_ack",
+                    http_status: None,
+                    retry_after: None,
+                },
+                clock(),
+            )?;
+            return Err(error);
         }
-        store.acknowledge_audit(organization, &self.sink, last.sequence)?;
+        store.complete_audit_delivery(organization, &self.sink, last.sequence, clock())?;
         Ok(Delivery {
             delivered: page.len(),
             through: last.sequence,
@@ -335,6 +424,138 @@ mod tests {
         sync::{Arc, Mutex},
     };
     use tokio::net::TcpListener;
+
+    #[tokio::test]
+    async fn delivery_health_and_backoff_survive_restart_without_skipping_pages() {
+        use axum::response::IntoResponse as _;
+        let directory = tempfile::tempdir().unwrap();
+        let db = directory.path().join("retry.sqlite");
+        let signing = SigningKey::from_bytes(&[23; 32]);
+        let keys = BTreeMap::from([("test".into(), signing.verifying_key().to_bytes())]);
+        let open = || {
+            Store::open(
+                &db,
+                LicenseVerifier::new(keys.clone()).unwrap(),
+                PolicyVerifier::new(keys.clone(), None).unwrap(),
+            )
+            .unwrap()
+        };
+        let store = open();
+        let org = "fixture-org";
+        let sink = "fixture-sink";
+        store
+            .configure_audit_outbox(org, 10, &[sink.into()])
+            .unwrap();
+        store
+            .set_audit_policy(org, Default::default(), 100)
+            .unwrap();
+        store
+            .set_audit_policy(org, Default::default(), 101)
+            .unwrap();
+
+        let calls = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let router = Router::new().route("/", post(
+            |State(calls): State<Arc<Mutex<Vec<Value>>>>, Json(body): Json<Value>| async move {
+                let mut calls = calls.lock().unwrap();
+                calls.push(body);
+                match calls.len() {
+                    1 => (StatusCode::TOO_MANY_REQUESTS, [("retry-after","30")]).into_response(),
+                    2 => StatusCode::BAD_GATEWAY.into_response(),
+                    _ => StatusCode::NO_CONTENT.into_response(),
+                }
+            }
+        )).with_state(calls.clone());
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/", listener.local_addr().unwrap())
+            .parse()
+            .unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let config = Config {
+            sink: sink.into(),
+            endpoint,
+            bearer_token: None,
+            include_identifiers: false,
+            include_pseudonyms: false,
+            format: DestinationFormat::Batch,
+        };
+        let client = Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(2))
+            .build()
+            .unwrap();
+        assert!(matches!(
+            config
+                .deliver_with_clock(&client, &store, org, 1, true, || 100)
+                .await,
+            Err(DeliveryError::Http(StatusCode::TOO_MANY_REQUESTS))
+        ));
+        drop(store);
+
+        let store = open();
+        let status = store.audit_delivery_status(org, sink).unwrap();
+        assert_eq!(status.pending, 2);
+        assert_eq!(status.through, 0);
+        let attempt = status.last_attempt.unwrap();
+        assert_eq!(attempt.state, "http_error");
+        assert_eq!(attempt.http_status, Some(429));
+        assert_eq!(attempt.retry_at, Some(130));
+        assert!(matches!(
+            config
+                .deliver_with_clock(&client, &store, org, 1, true, || 129)
+                .await,
+            Err(DeliveryError::Deferred(130))
+        ));
+        assert_eq!(calls.lock().unwrap().len(), 1);
+        assert!(matches!(
+            config
+                .deliver_with_clock(&client, &store, org, 1, true, || 130)
+                .await,
+            Err(DeliveryError::Http(StatusCode::BAD_GATEWAY))
+        ));
+        let attempt = store
+            .audit_delivery_status(org, sink)
+            .unwrap()
+            .last_attempt
+            .unwrap();
+        assert_eq!(attempt.consecutive_failures, 2);
+        assert_eq!(attempt.retry_at, Some(140));
+        assert_eq!(
+            config
+                .deliver_with_clock(&client, &store, org, 1, true, || 140)
+                .await
+                .unwrap()
+                .through,
+            1
+        );
+        let status = store.audit_delivery_status(org, sink).unwrap();
+        assert_eq!((status.through, status.pending), (1, 1));
+        let attempt = status.last_attempt.unwrap();
+        assert_eq!(attempt.state, "delivered");
+        assert_eq!(attempt.last_success_at, Some(140));
+        assert_eq!(attempt.consecutive_failures, 0);
+        assert_eq!(attempt.retry_at, None);
+        // Simulate an interrupted process after persisting its next send.
+        store.begin_audit_delivery(org, sink, 2, 2, 141).unwrap();
+        drop(store);
+        let store = open();
+        let status = store.audit_delivery_status(org, sink).unwrap();
+        assert_eq!(status.through, 1);
+        assert_eq!(status.last_attempt.unwrap().state, "sending");
+        assert_eq!(
+            config
+                .deliver_with_clock(&client, &store, org, 1, true, || 142)
+                .await
+                .unwrap()
+                .through,
+            2
+        );
+        let observed = calls.lock().unwrap();
+        assert_eq!(observed.len(), 4);
+        assert_eq!(observed[0], observed[1]);
+        assert_eq!(observed[1], observed[2]);
+        assert_eq!(observed[3]["events"][0]["sequence"], 2);
+        server.abort();
+    }
 
     #[tokio::test]
     async fn required_streams_preserve_accepted_events_at_capacity_through_restart() {

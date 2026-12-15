@@ -166,6 +166,10 @@ impl Management {
             )
             .route("/v1/organizations/{org}/audit", get(audit))
             .route(
+                "/v1/organizations/{org}/audit/delivery/{sink}",
+                get(audit_delivery_status),
+            )
+            .route(
                 "/v1/organizations/{org}/audit-policy",
                 get(audit_policy).put(set_audit_policy),
             )
@@ -555,6 +559,18 @@ async fn audit_policy(
 ) -> Result<impl IntoResponse, ApiError> {
     state.authorize(&headers, &org, true)?;
     state.db(move |store, _| store.audit_policy(&org)).await
+}
+
+async fn audit_delivery_status(
+    State(state): State<Management>,
+    Path((org, sink)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, ApiError> {
+    state.authorize(&headers, &org, false)?;
+    let result = state
+        .db(move |store, _| store.audit_delivery_status(&org, &sink))
+        .await?;
+    Ok(([(axum::http::header::CACHE_CONTROL, "no-store")], result))
 }
 
 async fn set_audit_policy(
