@@ -4,6 +4,7 @@ mod prompt_input;
 mod wait;
 use prompt_input::PromptInput;
 mod ssh;
+mod stream;
 use anyhow::{Context, Result, ensure};
 use clap::{Args, Parser, Subcommand};
 use pilsner_client::{Auth, Client};
@@ -526,49 +527,6 @@ fn path_arg(path: Option<PathBuf>, remote: bool) -> Result<String> {
         .into_string()
         .map_err(|_| anyhow::anyhow!("invalid path encoding"))
 }
-async fn wait(client: &mut Client, id: &str, show: bool, compact: bool) -> Result<Value> {
-    let mut after = 0;
-    loop {
-        let state = client.request("agent.get", json!({"id":id})).await?;
-        if show {
-            loop {
-                let rows = client
-                    .request("agent.logs", json!({"id":id,"after":after,"limit":250}))
-                    .await?;
-                let rows = rows.as_array().context("invalid timeline")?;
-                for row in rows {
-                    after = row["seq"].as_i64().context("missing sequence")?;
-                    if compact {
-                        println!("{row}");
-                    } else if row["kind"] == "text_delta" {
-                        use std::io::Write;
-                        print!("{}", row["data"]["text"].as_str().unwrap_or_default());
-                        std::io::stdout().flush()?;
-                    } else if row["kind"] == "failed" {
-                        eprintln!(
-                            "{}",
-                            row["data"]["message"].as_str().unwrap_or("provider error")
-                        );
-                    }
-                }
-                if rows.len() < 250 {
-                    break;
-                }
-            }
-        }
-        if state["status"] != "running" && state["status"] != "initializing" {
-            if show && !compact {
-                println!();
-            }
-            ensure!(
-                state["status"] != "error",
-                "agent {id} failed; inspect its logs"
-            );
-            return Ok(state);
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-}
 async fn execute(cli: Cli) -> Result<()> {
     let home = std::path::absolute(
         cli.home
@@ -782,7 +740,14 @@ async fn execute(cli: Cli) -> Result<()> {
             },
             Agent::Send(send) => ("agent.send", send.request()?),
             Agent::Attach { id } => {
-                wait(&mut client, &id, true, cli.json).await?;
+                stream::follow(&mut client, &home, cli.host.as_deref(), &id, cli.json).await?;
+                if cli
+                    .host
+                    .as_deref()
+                    .is_some_and(|uri| uri.starts_with("ssh://"))
+                {
+                    client.close().await?;
+                }
                 return Ok(());
             }
             Agent::Wait(options) => {
@@ -920,18 +885,15 @@ async fn execute(cli: Cli) -> Result<()> {
         if !cli.json {
             eprintln!("agent: {id}");
         }
-        let state = if cli.json {
-            let result = wait::settle(&mut client, id, None).await?;
+        if cli.json {
+            let state = wait::settle(&mut client, id, None).await?;
             ensure!(
-                result["status"] != "error",
+                state["status"] != "error",
                 "agent {id} failed; inspect its logs"
             );
-            result
-        } else {
-            wait(&mut client, id, true, false).await?
-        };
-        if cli.json {
             print_result(&state, true);
+        } else {
+            stream::follow(&mut client, &home, cli.host.as_deref(), id, false).await?;
         }
     } else {
         print_result(&result, cli.json);

@@ -417,3 +417,158 @@ async fn ssh_stdio_forwards_native_finish_wait_and_generic_operations() {
     relay.await.unwrap().unwrap();
     server.await.unwrap();
 }
+
+fn agent_row(seq: i64, kind: &str) -> Value {
+    json!({"agentId":"fixture-agent","seq":seq,"kind":kind,"data":{"text":format!("row {seq}")},"at":"fixture"})
+}
+
+async fn expect_operation(ws: &mut FixtureSocket, action: &str, args: Value) -> Value {
+    let frame = read_frame(ws).await;
+    assert_eq!(frame["type"], "session");
+    let request = &frame["message"];
+    assert_eq!(request["type"], "pilsner.request");
+    assert_eq!(request["action"], action);
+    assert_eq!(request["args"], args);
+    request["requestId"].clone()
+}
+
+async fn operation_result(ws: &mut FixtureSocket, request_id: Value, result: Value) {
+    send_frame(
+        ws,
+        "pilsner.response",
+        json!({"requestId":request_id,"result":result}),
+    )
+    .await;
+}
+
+async fn stream_connection(listener: &TcpListener) -> FixtureSocket {
+    let (socket, _) = listener.accept().await.unwrap();
+    let mut ws = accept_async(socket).await.unwrap();
+    let _ = read_frame(&mut ws).await;
+    ws.send(info(1, "0.1.0")).await.unwrap();
+    let watch = expect_operation(&mut ws, "watch", json!({"id":"fixture-agent"})).await;
+    operation_result(&mut ws, watch, json!({"subscribed":true})).await;
+    ws
+}
+
+async fn stream_status(ws: &mut FixtureSocket, status: &str) {
+    let id = expect_operation(ws, "agent.get", json!({"id":"fixture-agent"})).await;
+    operation_result(ws, id, json!({"id":"fixture-agent","status":status})).await;
+}
+
+async fn logs_request(ws: &mut FixtureSocket, after: i64) -> Value {
+    expect_operation(
+        ws,
+        "agent.logs",
+        json!({"id":"fixture-agent","after":after,"limit":250}),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn agent_stream_catches_up_live_gaps_and_disconnect_without_duplicate_rows() {
+    use pilsner_client::AgentStreamDisconnected;
+    use tokio::time::{Duration, timeout};
+
+    let (listener, url) = listener().await;
+    let server = tokio::spawn(async move {
+        let mut ws = stream_connection(&listener).await;
+        stream_status(&mut ws, "running").await;
+        let request = logs_request(&mut ws, 0).await;
+        send_frame(&mut ws, "pilsner.event", agent_row(2, "text_delta")).await;
+        operation_result(
+            &mut ws,
+            request,
+            json!([agent_row(1, "user_message"), agent_row(2, "text_delta")]),
+        )
+        .await;
+
+        send_frame(&mut ws, "pilsner.event", agent_row(2, "text_delta")).await;
+        send_frame(&mut ws, "pilsner.event", agent_row(3, "text_delta")).await;
+        send_frame(&mut ws, "pilsner.event", agent_row(5, "text_delta")).await;
+        stream_status(&mut ws, "running").await;
+        let request = logs_request(&mut ws, 3).await;
+        operation_result(
+            &mut ws,
+            request,
+            json!([agent_row(4, "text_delta"), agent_row(5, "text_delta")]),
+        )
+        .await;
+        ws.close(None).await.unwrap();
+
+        let mut ws = stream_connection(&listener).await;
+        stream_status(&mut ws, "running").await;
+        let request = logs_request(&mut ws, 5).await;
+        send_frame(&mut ws, "pilsner.event", agent_row(7, "completed")).await;
+        operation_result(&mut ws, request, json!([agent_row(6, "text_delta")])).await;
+
+        stream_status(&mut ws, "idle").await;
+        let request = logs_request(&mut ws, 6).await;
+        operation_result(&mut ws, request, json!([agent_row(7, "completed")])).await;
+    });
+
+    let mut cursor = 0;
+    let mut observed = Vec::new();
+    let mut emit = |row: &Value| {
+        observed.push(row["seq"].as_i64().unwrap());
+        Ok(())
+    };
+    let mut client = Client::connect(&url, Auth::None).await.unwrap();
+    let error = timeout(
+        Duration::from_secs(5),
+        client.stream_agent("fixture-agent", &mut cursor, &mut emit),
+    )
+    .await
+    .unwrap()
+    .unwrap_err();
+    assert!(error.is::<AgentStreamDisconnected>());
+    assert_eq!(cursor, 5);
+
+    let mut client = Client::connect(&url, Auth::None).await.unwrap();
+    let state = timeout(
+        Duration::from_secs(5),
+        client.stream_agent("fixture-agent", &mut cursor, &mut emit),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(state["status"], "idle");
+    assert_eq!(cursor, 7);
+    assert_eq!(observed, [1, 2, 3, 4, 5, 6, 7]);
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn unsequenced_queue_hint_wakes_idle_stream_without_becoming_output() {
+    let (listener, url) = listener().await;
+    let server = tokio::spawn(async move {
+        let mut ws = stream_connection(&listener).await;
+        stream_status(&mut ws, "initializing").await;
+        let request = logs_request(&mut ws, 0).await;
+        operation_result(&mut ws, request, json!([])).await;
+        send_frame(
+            &mut ws,
+            "pilsner.event",
+            json!({"agentId":"fixture-agent","kind":"queue_changed"}),
+        )
+        .await;
+        stream_status(&mut ws, "idle").await;
+        let request = logs_request(&mut ws, 0).await;
+        operation_result(&mut ws, request, json!([])).await;
+    });
+
+    let mut cursor = 0;
+    let mut client = Client::connect(&url, Auth::None).await.unwrap();
+    let state = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        client.stream_agent("fixture-agent", &mut cursor, |_| {
+            panic!("hint is not durable output")
+        }),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(state["status"], "idle");
+    assert_eq!(cursor, 0);
+    server.await.unwrap();
+}

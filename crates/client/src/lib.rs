@@ -2,9 +2,11 @@
 mod finish;
 mod hello;
 mod ssh;
+mod stream;
 pub use finish::{FinishReply, FinishStatus};
 pub use hello::ConnectionError;
 pub use ssh::{SshTarget, serve_ssh_stdio};
+pub use stream::AgentStreamDisconnected;
 
 use anyhow::{Context, Result, ensure};
 use futures_util::{SinkExt, StreamExt};
@@ -114,6 +116,19 @@ impl Client {
             .await
     }
     pub async fn request_keyed(&mut self, action: &str, args: Value, key: &str) -> Result<Value> {
+        self.request_observing(action, args, key, &mut |_| {})
+            .await?
+    }
+
+    // The outer result reports transport/deadline failure. The inner result is
+    // a correlated response, including a host rejection.
+    async fn request_observing(
+        &mut self,
+        action: &str,
+        args: Value,
+        key: &str,
+        observe: &mut impl FnMut(&Value),
+    ) -> Result<Result<Value>> {
         let id = Uuid::new_v4().to_string();
         self.send(json!({"type":"session","message":{"type":"pilsner.request","action":action,"args":args,"requestId":id,"idempotencyKey":key}})).await?;
         timeout(Duration::from_secs(60), async {
@@ -122,14 +137,17 @@ impl Client {
                 let m = &frame["message"];
                 let p = &m["payload"];
                 if p["requestId"] != id {
+                    observe(&frame);
                     continue;
                 }
-                ensure!(
-                    m["type"] == "pilsner.response",
-                    "{}",
-                    p["message"].as_str().unwrap_or("host rejected request")
-                );
-                return p.get("result").cloned().context("missing result");
+                return Ok(if m["type"] == "pilsner.response" {
+                    p.get("result").cloned().context("missing result")
+                } else {
+                    Err(anyhow::anyhow!(
+                        "{}",
+                        p["message"].as_str().unwrap_or("host rejected request")
+                    ))
+                });
             }
         })
         .await
