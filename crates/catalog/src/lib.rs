@@ -1,0 +1,537 @@
+//! Typed provider profiles and budgeted native catalog discovery.
+mod config;
+mod probe;
+
+use anyhow::{Context, Result, ensure};
+use chrono::Utc;
+pub use config::{
+    AcpTemplate, Adapter, CatalogConfig, LaunchOptions, ModeConfig, ModelConfig, Profile,
+    acp_templates,
+};
+use futures_util::{StreamExt, stream};
+use pilsner_providers::{LaunchRequest, resolve_command};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, HashMap},
+    ffi::OsString,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+const MAX_PROFILES: usize = 48;
+const MAX_CACHE: usize = 192;
+
+#[derive(Clone)]
+pub struct DiscoveryContext {
+    pub cwd: PathBuf,
+    pub search_path: OsString,
+    /// The only inherited environment for probe processes. Profile values
+    /// override these values. The caller selects any provider credentials.
+    pub env: BTreeMap<String, String>,
+    pub timeout: Duration,
+    pub max_age: Duration,
+}
+
+impl DiscoveryContext {
+    pub fn new(cwd: impl Into<PathBuf>, search_path: impl Into<OsString>) -> Self {
+        Self {
+            cwd: cwd.into(),
+            search_path: search_path.into(),
+            env: BTreeMap::new(),
+            timeout: Duration::from_secs(5),
+            max_age: Duration::from_secs(60),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThinkingOption {
+    pub id: String,
+    pub label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Model {
+    pub provider: String,
+    pub id: String,
+    pub label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub aliases: Vec<String>,
+    pub is_default: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context_window_max_tokens: Option<u64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub thinking_options: Vec<ThinkingOption>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_thinking_option_id: Option<String>,
+}
+
+impl Model {
+    fn basic(provider: &str, id: &str, label: &str) -> Self {
+        Self {
+            provider: provider.into(),
+            id: id.into(),
+            label: label.into(),
+            description: None,
+            aliases: Vec::new(),
+            is_default: false,
+            context_window_max_tokens: None,
+            thinking_options: Vec::new(),
+            default_thinking_option_id: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Mode {
+    pub id: String,
+    pub label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Status {
+    Ready,
+    Loading,
+    Error,
+    Unavailable,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Entry {
+    pub provider: String,
+    pub status: Status,
+    pub enabled: bool,
+    pub source: String,
+    pub label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    pub models: Vec<Model>,
+    pub modes: Vec<Mode>,
+    pub default_mode_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fetched_at: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderSnapshot {
+    pub cwd: PathBuf,
+    pub request_id: String,
+    pub generated_at: String,
+    pub entries: Vec<Entry>,
+}
+
+impl ProviderSnapshot {
+    pub fn message(&self) -> Value {
+        json!({"type":"get_providers_snapshot_response","payload":self})
+    }
+}
+
+#[derive(Default, Clone)]
+pub(crate) struct Discovered {
+    pub(crate) models: Vec<Model>,
+    pub(crate) modes: Vec<Mode>,
+    pub(crate) default_mode: Option<String>,
+}
+
+#[derive(Clone)]
+struct Cached {
+    attempted: Instant,
+    success: Option<(Discovered, String)>,
+    error: Option<String>,
+}
+
+type Cache = HashMap<(String, [u8; 32]), Cached>;
+struct Configured {
+    profile: Profile,
+    builtin: bool,
+}
+
+#[derive(Clone)]
+pub struct Catalog {
+    profiles: Arc<BTreeMap<String, Configured>>,
+    cache: Arc<Mutex<Cache>>,
+    refresh_gate: Arc<tokio::sync::Mutex<()>>,
+}
+
+impl Catalog {
+    pub fn new(config: CatalogConfig) -> Result<Self> {
+        let mut profiles = builtins();
+        ensure!(
+            config.profiles.len() <= MAX_PROFILES && config.disabled_builtins.len() <= MAX_PROFILES,
+            "too many provider profiles"
+        );
+        for (id, profile) in config.profiles {
+            ensure!(
+                !id.is_empty()
+                    && id.len() <= 96
+                    && id
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b)),
+                "invalid provider profile ID"
+            );
+            profile
+                .validate()
+                .with_context(|| format!("invalid profile {id}"))?;
+            profiles.insert(
+                id,
+                Configured {
+                    profile,
+                    builtin: false,
+                },
+            );
+        }
+        for id in config.disabled_builtins {
+            let entry = profiles
+                .get_mut(&id)
+                .with_context(|| format!("unknown disabled provider {id}"))?;
+            ensure!(entry.builtin, "disable custom profiles with enabled=false");
+            entry.profile.enabled = false;
+        }
+        Ok(Self {
+            profiles: Arc::new(profiles),
+            cache: Default::default(),
+            refresh_gate: Default::default(),
+        })
+    }
+
+    /// Does not run any executable. An unseen discoverable catalog is Loading.
+    pub fn snapshot(
+        &self,
+        context: &DiscoveryContext,
+        request_id: impl Into<String>,
+    ) -> ProviderSnapshot {
+        let fingerprint = fingerprint(context);
+        let cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        let entries = self
+            .profiles
+            .iter()
+            .map(|(id, entry)| {
+                let cached = cache.get(&(id.clone(), fingerprint));
+                self.entry(id, entry, cached, context)
+            })
+            .collect();
+        ProviderSnapshot {
+            cwd: context.cwd.clone(),
+            request_id: request_id.into(),
+            generated_at: timestamp(),
+            entries,
+        }
+    }
+
+    /// Refresh all enabled probes under one deadline and at most four children
+    /// in flight. The same context uses a cached result until max_age elapses.
+    pub async fn refresh(
+        &self,
+        context: &DiscoveryContext,
+        request_id: impl Into<String>,
+    ) -> ProviderSnapshot {
+        let request_id = request_id.into();
+        let deadline = tokio::time::Instant::now() + context.timeout.min(Duration::from_secs(30));
+        let Ok(_gate) = tokio::time::timeout_at(deadline, self.refresh_gate.lock()).await else {
+            return self.snapshot(context, request_id);
+        };
+        let fingerprint = fingerprint(context);
+        let desired: Vec<_> = {
+            let cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+            self.profiles
+                .iter()
+                .filter_map(|(id, entry)| {
+                    let p = &entry.profile;
+                    if !p.enabled
+                        || !p.probe
+                        || p.adapter == Adapter::Claude
+                        || cache
+                            .get(&(id.clone(), fingerprint))
+                            .is_some_and(|c| c.attempted.elapsed() < context.max_age)
+                    {
+                        return None;
+                    }
+                    let program = resolved_for_probe(&p.command, context)?;
+                    Some((id, entry, program))
+                })
+                .collect()
+        };
+        let mut jobs = stream::iter(desired)
+            .map(|(id, entry, program)| async move {
+                let result = if deadline <= tokio::time::Instant::now() {
+                    Err("Provider refresh budget exhausted".to_owned())
+                } else {
+                    match tokio::time::timeout_at(
+                        deadline,
+                        probe::run(id, &entry.profile, &program, context),
+                    )
+                    .await
+                    {
+                        Ok(Ok(found)) => Ok(found),
+                        Ok(Err(err)) => Err(err.to_string()),
+                        Err(_) => Err("Provider catalog probe timed out".to_owned()),
+                    }
+                };
+                (id, result)
+            })
+            .buffer_unordered(4);
+        while let Some((id, result)) = jobs.next().await {
+            let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+            let key = (id.clone(), fingerprint);
+            if !cache.contains_key(&key)
+                && cache.len() >= MAX_CACHE
+                && let Some(old) = cache
+                    .iter()
+                    .min_by_key(|(_, v)| v.attempted)
+                    .map(|(k, _)| k.clone())
+            {
+                cache.remove(&old);
+            }
+            let entry = cache.entry(key).or_insert_with(|| Cached {
+                attempted: Instant::now(),
+                success: None,
+                error: None,
+            });
+            entry.attempted = Instant::now();
+            match result {
+                Ok(result) => {
+                    entry.success = Some((result, timestamp()));
+                    entry.error = None;
+                }
+                Err(error) => entry.error = Some(error),
+            }
+        }
+        self.snapshot(context, request_id)
+    }
+
+    pub fn launch(
+        &self,
+        provider_id: &str,
+        cwd: impl Into<PathBuf>,
+        prompt: impl Into<String>,
+        options: &LaunchOptions,
+    ) -> Result<LaunchRequest> {
+        let profile = &self
+            .profiles
+            .get(provider_id)
+            .context("unknown provider ID")?
+            .profile;
+        ensure!(profile.enabled, "provider is disabled");
+        let mut request = LaunchRequest::new(profile.adapter.into(), cwd, prompt);
+        request.command = Some(profile.command.clone());
+        request.args.clone_from(&profile.args);
+        request.env.clone_from(&profile.env);
+        let model = options.model.as_ref().or(profile.default_model.as_ref());
+        if let Some(id) = model {
+            config::validate_value(id, "model ID")?;
+            request.model = Some(
+                profile
+                    .models
+                    .iter()
+                    .find(|m| m.aliases.contains(id))
+                    .map(|m| m.id.clone())
+                    .unwrap_or_else(|| id.to_owned()),
+            );
+        }
+        if let Some(mode) = options
+            .mode_id
+            .as_ref()
+            .or(profile.default_mode_id.as_ref())
+        {
+            config::validate_value(mode, "mode ID")?;
+            if let Some(config) = profile.modes.iter().find(|m| m.id == *mode) {
+                request.args.extend_from_slice(&config.args);
+            } else {
+                add_native_mode(profile.adapter, mode, &mut request.args)?;
+            }
+        }
+        if let Some(id) = &options.session_id {
+            config::validate_value(id, "session ID")?;
+            request.session_id = Some(id.clone());
+        }
+        request.timeout = options.timeout;
+        Ok(request)
+    }
+
+    fn entry(
+        &self,
+        id: &str,
+        configured: &Configured,
+        cached: Option<&Cached>,
+        context: &DiscoveryContext,
+    ) -> Entry {
+        let profile = &configured.profile;
+        let resolved =
+            resolve_command(&profile.command, &context.cwd, &context.search_path).is_some();
+        let success = cached.and_then(|c| c.success.as_ref());
+        let mut catalog = success.map(|(v, _)| v.clone()).unwrap_or_default();
+        let probe = profile.probe && profile.adapter != Adapter::Claude;
+        let status = match (resolved && profile.enabled, success, cached, probe) {
+            (false, _, _, _) => Status::Unavailable,
+            (true, Some(_), _, _) | (true, _, _, false) => Status::Ready,
+            (true, None, Some(_), _) => Status::Error,
+            _ => Status::Loading,
+        };
+        let mut error = cached.and_then(|c| c.error.clone());
+        if profile.enabled && !resolved {
+            error = Some("Provider executable not found".into());
+        }
+        for model in &profile.models {
+            if let Some(existing) = catalog.models.iter_mut().find(|m| m.id == model.id) {
+                if let Some(label) = &model.label {
+                    existing.label.clone_from(label);
+                }
+                if model.description.is_some() {
+                    existing.description.clone_from(&model.description);
+                }
+                existing.aliases.clone_from(&model.aliases);
+                existing.is_default |= model.is_default;
+            } else {
+                let mut new =
+                    Model::basic(id, &model.id, model.label.as_deref().unwrap_or(&model.id));
+                new.description.clone_from(&model.description);
+                new.aliases.clone_from(&model.aliases);
+                new.is_default = model.is_default;
+                catalog.models.push(new);
+            }
+        }
+        if let Some(default) = &profile.default_model {
+            for model in &mut catalog.models {
+                model.is_default = model.id == *default || model.aliases.contains(default);
+            }
+        }
+        if !profile.modes.is_empty() {
+            for mode in &profile.modes {
+                if let Some(item) = catalog.modes.iter_mut().find(|m| m.id == mode.id) {
+                    item.label.clone_from(&mode.label);
+                    item.description.clone_from(&mode.description);
+                } else {
+                    catalog.modes.push(Mode {
+                        id: mode.id.clone(),
+                        label: mode.label.clone(),
+                        description: mode.description.clone(),
+                    });
+                }
+            }
+        } else if catalog.modes.is_empty() {
+            catalog.modes = native_modes(profile.adapter);
+        }
+        Entry {
+            provider: id.into(),
+            status,
+            enabled: profile.enabled,
+            source: if configured.builtin {
+                "builtin"
+            } else {
+                "custom"
+            }
+            .into(),
+            label: profile.label.clone().unwrap_or_else(|| id.into()),
+            description: profile.description.clone(),
+            models: catalog.models,
+            modes: catalog.modes,
+            default_mode_id: profile.default_mode_id.clone().or(catalog.default_mode),
+            error,
+            fetched_at: success.map(|(_, at)| at.clone()),
+        }
+    }
+}
+
+fn timestamp() -> String {
+    Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+fn fingerprint(context: &DiscoveryContext) -> [u8; 32] {
+    fn field(hash: &mut Sha256, bytes: &[u8]) {
+        hash.update(bytes.len().to_le_bytes());
+        hash.update(bytes);
+    }
+    let mut hash = Sha256::new();
+    field(&mut hash, context.cwd.as_os_str().as_encoded_bytes());
+    field(&mut hash, context.search_path.as_encoded_bytes());
+    for (k, v) in &context.env {
+        field(&mut hash, k.as_bytes());
+        field(&mut hash, v.as_bytes());
+    }
+    hash.finalize().into()
+}
+
+fn builtins() -> BTreeMap<String, Configured> {
+    let mut out = BTreeMap::new();
+    for (id, label, adapter, probe) in [
+        ("claude", "Claude", Adapter::Claude, false),
+        ("codex", "Codex", Adapter::Codex, true),
+        ("copilot", "Copilot", Adapter::Acp, false),
+        ("opencode", "OpenCode", Adapter::Opencode, true),
+        ("pi", "Pi", Adapter::Pi, true),
+        ("omp", "Oh My Pi", Adapter::Omp, true),
+    ] {
+        let mut profile = Profile::new(adapter, id);
+        profile.label = Some(label.into());
+        profile.probe = probe;
+        if id == "copilot" {
+            profile.args.push("--acp".into());
+        }
+        if id == "omp" {
+            profile.enabled = false;
+        }
+        out.insert(
+            id.into(),
+            Configured {
+                profile,
+                builtin: true,
+            },
+        );
+    }
+    out
+}
+
+fn native_modes(adapter: Adapter) -> Vec<Mode> {
+    let pairs: &[(&str, &str)] = match adapter {
+        Adapter::Claude => &[
+            ("plan", "Plan Mode"),
+            ("default", "Always Ask"),
+            ("acceptEdits", "Accept File Edits"),
+        ],
+        Adapter::Omp => &[("write", "Write Approval"), ("ask", "Always Ask")],
+        Adapter::Opencode => &[("build", "Build"), ("plan", "Plan")],
+        _ => &[],
+    };
+    pairs
+        .iter()
+        .map(|(id, label)| Mode {
+            id: (*id).into(),
+            label: (*label).into(),
+            description: None,
+        })
+        .collect()
+}
+
+fn add_native_mode(adapter: Adapter, mode: &str, args: &mut Vec<String>) -> Result<()> {
+    let (flag, value) = match (adapter, mode) {
+        (Adapter::Claude, "plan" | "default" | "acceptEdits") => ("--permission-mode", mode),
+        (Adapter::Opencode, "build" | "plan") => ("--agent", mode),
+        (Adapter::Omp, "write") => ("--approval-mode", "write"),
+        (Adapter::Omp, "ask") => ("--approval-mode", "always-ask"),
+        _ => anyhow::bail!("mode {mode} requires configured arguments for this adapter"),
+    };
+    args.extend([flag.into(), value.into()]);
+    Ok(())
+}
+
+/// Resolve one configured executable against the explicit discovery PATH.
+pub(crate) fn resolved_for_probe(program: &Path, context: &DiscoveryContext) -> Option<PathBuf> {
+    resolve_command(program, &context.cwd, &context.search_path)
+}

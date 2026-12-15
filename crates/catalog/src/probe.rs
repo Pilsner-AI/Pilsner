@@ -1,0 +1,433 @@
+use crate::{Adapter, Discovered, DiscoveryContext, Mode, Model, Profile, ThinkingOption};
+use anyhow::{Context, Result, ensure};
+use serde_json::{Value, json};
+use std::{collections::HashSet, path::Path, process::Stdio};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    process::{ChildStdin, ChildStdout, Command},
+};
+
+const MAX_LINE: usize = 256 * 1024;
+const MAX_BYTES: usize = 1024 * 1024;
+const MAX_LINES: usize = 512;
+const MAX_ENTRIES: usize = 512;
+
+pub(crate) async fn run(
+    id: &str,
+    profile: &Profile,
+    program: &Path,
+    context: &DiscoveryContext,
+) -> Result<Discovered> {
+    ensure!(
+        context.cwd.is_absolute(),
+        "Provider probe requires an absolute working directory"
+    );
+    let mut command = Command::new(program);
+    command
+        .current_dir(&context.cwd)
+        .env_clear()
+        .envs(&context.env)
+        .env("PATH", &context.search_path)
+        .envs(&profile.env)
+        .args(&profile.args)
+        .args(&profile.probe_args)
+        .stdout(Stdio::piped())
+        .stdin(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    match profile.adapter {
+        Adapter::Codex => {
+            command.arg("app-server");
+        }
+        Adapter::Acp => (),
+        Adapter::Pi => {
+            command.args(["--mode", "rpc", "--no-session"]);
+        }
+        Adapter::Omp => {
+            command.args([
+                "--mode",
+                "rpc-ui",
+                "--no-skills",
+                "--no-session",
+                "--no-title",
+            ]);
+        }
+        Adapter::Opencode => {
+            command.arg("models").stdin(Stdio::null());
+        }
+        Adapter::Claude => anyhow::bail!("Claude uses configured catalog models"),
+    }
+    let mut child = command
+        .spawn()
+        .map_err(|_| anyhow::anyhow!("Failed to start provider catalog process"))?;
+    let output = child
+        .stdout
+        .take()
+        .context("Provider stdout could not be opened")?;
+    if profile.adapter == Adapter::Opencode {
+        let mut bytes = Vec::new();
+        output
+            .take(MAX_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+            .await?;
+        ensure!(
+            bytes.len() <= MAX_BYTES && child.wait().await?.success(),
+            "OpenCode model inventory failed"
+        );
+        let s = std::str::from_utf8(&bytes).context("Invalid OpenCode model inventory")?;
+        let models = s
+            .lines()
+            .filter_map(|line| {
+                let name = line.trim();
+                let (provider, model) = name.split_once('/')?;
+                (!provider.is_empty()
+                    && !model.is_empty()
+                    && !name.contains(char::is_whitespace)
+                    && name.len() <= 512)
+                    .then(|| Model::basic(id, name, name))
+            })
+            .take(MAX_ENTRIES)
+            .collect();
+        return finish(Discovered {
+            models,
+            ..Default::default()
+        });
+    }
+    let mut rpc = Rpc {
+        input: child
+            .stdin
+            .take()
+            .context("Provider stdin could not be opened")?,
+        output: BufReader::new(output),
+        bytes: 0,
+        lines: 0,
+        scratch: Vec::new(),
+    };
+    let result = match profile.adapter {
+        Adapter::Codex => codex(id, &mut rpc).await,
+        Adapter::Acp => acp(id, &mut rpc, &context.cwd).await,
+        Adapter::Pi | Adapter::Omp => pi(id, &mut rpc).await,
+        _ => unreachable!(),
+    };
+    drop(rpc);
+    let _ = child.start_kill();
+    let _ = child.wait().await;
+    finish(result?)
+}
+
+fn finish(mut result: Discovered) -> Result<Discovered> {
+    ensure!(
+        result.models.len() <= MAX_ENTRIES && result.modes.len() <= MAX_ENTRIES,
+        "Provider catalog exceeded entry limit"
+    );
+    let mut ids = HashSet::new();
+    result.models.retain(|m| ids.insert(m.id.clone()));
+    ids.clear();
+    result.modes.retain(|m| ids.insert(m.id.clone()));
+    Ok(result)
+}
+
+struct Rpc {
+    input: ChildStdin,
+    output: BufReader<ChildStdout>,
+    scratch: Vec<u8>,
+    bytes: usize,
+    lines: usize,
+}
+
+impl Rpc {
+    async fn send(&mut self, value: Value) -> Result<()> {
+        let mut data = serde_json::to_vec(&value)?;
+        data.push(b'\n');
+        self.input
+            .write_all(&data)
+            .await
+            .map_err(|_| anyhow::anyhow!("Provider closed its catalog input"))?;
+        Ok(())
+    }
+
+    async fn reply(&mut self, id: &Value) -> Result<Value> {
+        loop {
+            self.scratch.clear();
+            loop {
+                let buf = self.output.fill_buf().await?;
+                ensure!(
+                    !buf.is_empty(),
+                    "Provider closed without returning its catalog"
+                );
+                let split = buf.iter().position(|b| *b == b'\n');
+                let len = split.map_or(buf.len(), |x| x + 1);
+                self.bytes += len;
+                ensure!(
+                    self.scratch.len() + len <= MAX_LINE && self.bytes <= MAX_BYTES,
+                    "Provider catalog output exceeded byte limit"
+                );
+                self.scratch.extend_from_slice(&buf[..len]);
+                self.output.consume(len);
+                if split.is_some() {
+                    break;
+                }
+            }
+            self.lines += 1;
+            ensure!(
+                self.lines <= MAX_LINES,
+                "Provider catalog output exceeded frame limit"
+            );
+            let Ok(value) = serde_json::from_slice::<Value>(&self.scratch) else {
+                continue;
+            };
+            if value.get("id") != Some(id) {
+                continue;
+            }
+            ensure!(
+                !value.get("error").is_some_and(|e| !e.is_null()) && value["success"] != false,
+                "Provider rejected its catalog request"
+            );
+            return Ok(value);
+        }
+    }
+
+    async fn request(&mut self, id: u64, method: &str, params: Value) -> Result<Value> {
+        self.send(json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}))
+            .await?;
+        self.reply(&json!(id))
+            .await?
+            .get("result")
+            .cloned()
+            .context("Provider catalog response has no result")
+    }
+}
+
+fn text<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
+    v[key]
+        .as_str()
+        .filter(|s| !s.trim().is_empty() && s.len() <= 512 && !s.contains('\0'))
+}
+
+async fn codex(id: &str, rpc: &mut Rpc) -> Result<Discovered> {
+    rpc.request(1,"initialize",json!({"clientInfo":{"name":"pilsner","title":"Pilsner","version":env!("CARGO_PKG_VERSION")}})).await?;
+    rpc.send(json!({"jsonrpc":"2.0","method":"initialized","params":{}}))
+        .await?;
+    let mut cursor = None::<String>;
+    let mut models = Vec::new();
+    for seq in 2..10 {
+        let result = rpc
+            .request(
+                seq,
+                "model/list",
+                cursor
+                    .as_ref()
+                    .map_or_else(|| json!({}), |c| json!({"cursor":c})),
+            )
+            .await?;
+        let data = result["data"]
+            .as_array()
+            .context("Codex model list is malformed")?;
+        ensure!(
+            models.len() + data.len() <= MAX_ENTRIES,
+            "Codex model list exceeded entry limit"
+        );
+        for item in data {
+            let Some(model_id) = text(item, "id").or_else(|| text(item, "model")) else {
+                continue;
+            };
+            let mut model =
+                Model::basic(id, model_id, text(item, "displayName").unwrap_or(model_id));
+            model.description = text(item, "description").map(str::to_owned);
+            model.is_default = item["isDefault"] == true;
+            model.context_window_max_tokens = item["contextWindow"].as_u64();
+            model.default_thinking_option_id =
+                text(item, "defaultReasoningEffort").map(str::to_owned);
+            if let Some(efforts) = item["supportedReasoningEfforts"].as_array() {
+                model.thinking_options = efforts
+                    .iter()
+                    .filter_map(|effort| {
+                        let id = text(effort, "reasoningEffort")?;
+                        Some(ThinkingOption {
+                            id: id.to_owned(),
+                            label: id.to_owned(),
+                            description: text(effort, "description").map(str::to_owned),
+                        })
+                    })
+                    .take(16)
+                    .collect();
+            }
+            models.push(model);
+        }
+        let Some(next) = text(&result, "nextCursor") else {
+            ensure!(
+                !models.is_empty() || data.is_empty(),
+                "Codex model list did not contain usable IDs"
+            );
+            return Ok(Discovered {
+                models,
+                ..Default::default()
+            });
+        };
+        ensure!(
+            cursor.as_deref() != Some(next),
+            "Codex model pagination made no progress"
+        );
+        cursor = Some(next.to_owned());
+    }
+    anyhow::bail!("Codex model pagination exceeded page limit")
+}
+
+async fn pi(id: &str, rpc: &mut Rpc) -> Result<Discovered> {
+    let key = "pilsner-catalog";
+    rpc.send(json!({"type":"get_available_models","id":key}))
+        .await?;
+    let result = rpc.reply(&json!(key)).await?;
+    ensure!(
+        result["type"] == "response"
+            && result["success"] == true
+            && result["command"] == "get_available_models",
+        "Invalid Pi/Omp model reply"
+    );
+    let data = result["data"]["models"]
+        .as_array()
+        .context("Pi/Omp model list is malformed")?;
+    ensure!(
+        data.len() <= MAX_ENTRIES,
+        "Pi/Omp model list exceeded entry limit"
+    );
+    let models: Vec<_> = data
+        .iter()
+        .filter_map(|item| {
+            let name = text(item, "id")?;
+            let model_id = text(item, "provider")
+                .map_or_else(|| name.into(), |provider| format!("{provider}/{name}"));
+            let mut model = Model::basic(id, &model_id, text(item, "name").unwrap_or(name));
+            model.context_window_max_tokens = item["contextWindow"].as_u64();
+            Some(model)
+        })
+        .collect();
+    ensure!(
+        !models.is_empty() || data.is_empty(),
+        "Pi/Omp catalog did not contain usable IDs"
+    );
+    Ok(Discovered {
+        models,
+        ..Default::default()
+    })
+}
+
+async fn acp(id: &str, rpc: &mut Rpc, cwd: &Path) -> Result<Discovered> {
+    let init=rpc.request(1,"initialize",json!({
+        "protocolVersion":1,"clientCapabilities":{},
+        "clientInfo":{"name":"pilsner","title":"Pilsner","version":env!("CARGO_PKG_VERSION")}
+    })).await?;
+    ensure!(
+        init["protocolVersion"] == 1,
+        "Unsupported ACP protocol version"
+    );
+    let result = rpc
+        .request(2, "session/new", json!({"cwd":cwd,"mcpServers":[]}))
+        .await?;
+    ensure!(
+        text(&result, "sessionId").is_some(),
+        "ACP catalog returned no session ID"
+    );
+    // A close notification is optional. We do not attach tools, prompts,
+    // or host permissions to this temporary discovery session.
+    if init
+        .pointer("/agentCapabilities/sessionCapabilities/close")
+        .is_some_and(|v| !v.is_null())
+    {
+        let _=rpc.send(json!({"jsonrpc":"2.0","id":3,"method":"session/close","params":{"sessionId":result["sessionId"]}})).await;
+    }
+    let model_state = &result["models"];
+    let mode_state = &result["modes"];
+    let (model_select, model_options) = options(&result, "model");
+    let (mode_select, mode_options) = options(&result, "mode");
+    let default_model = text(model_state, "currentModelId").or(model_select);
+    let default_mode = text(mode_state, "currentModeId")
+        .or(mode_select)
+        .map(str::to_owned);
+    let models = if let Some(available) = model_state["availableModels"]
+        .as_array()
+        .filter(|list| !list.is_empty())
+    {
+        available
+            .iter()
+            .filter_map(|item| {
+                let model_id = text(item, "modelId")?;
+                let mut model = Model::basic(id, model_id, text(item, "name").unwrap_or(model_id));
+                model.description = text(item, "description").map(str::to_owned);
+                model.is_default = Some(model_id) == default_model;
+                Some(model)
+            })
+            .collect()
+    } else {
+        model_options
+            .into_iter()
+            .map(|(value, name, desc)| {
+                let mut model = Model::basic(id, value, name);
+                model.description = desc.map(str::to_owned);
+                model.is_default = Some(value) == default_model;
+                model
+            })
+            .collect()
+    };
+    let modes = if let Some(available) = mode_state["availableModes"]
+        .as_array()
+        .filter(|list| !list.is_empty())
+    {
+        available
+            .iter()
+            .filter_map(|item| {
+                let value = text(item, "id")?;
+                Some(Mode {
+                    id: value.into(),
+                    label: text(item, "name").unwrap_or(value).into(),
+                    description: text(item, "description").map(str::to_owned),
+                })
+            })
+            .collect()
+    } else {
+        mode_options
+            .into_iter()
+            .map(|(id, name, desc)| Mode {
+                id: id.into(),
+                label: name.into(),
+                description: desc.map(str::to_owned),
+            })
+            .collect()
+    };
+    Ok(Discovered {
+        models,
+        modes,
+        default_mode,
+    })
+}
+
+type Options<'a> = (Option<&'a str>, Vec<(&'a str, &'a str, Option<&'a str>)>);
+
+fn options<'a>(session: &'a Value, category: &str) -> Options<'a> {
+    let Some(selector) = session["configOptions"].as_array().and_then(|options| {
+        options
+            .iter()
+            .find(|opt| opt["category"] == category && opt["type"] == "select")
+    }) else {
+        return (None, Vec::new());
+    };
+    let mut options = Vec::new();
+    if let Some(list) = selector["options"].as_array() {
+        for item in list {
+            if let Some(group) = item["options"].as_array() {
+                options.extend(group.iter().filter_map(choice));
+            } else if let Some(choice) = choice(item) {
+                options.push(choice);
+            }
+            if options.len() > MAX_ENTRIES {
+                break;
+            }
+        }
+    }
+    (text(selector, "currentValue"), options)
+}
+
+fn choice(v: &Value) -> Option<(&str, &str, Option<&str>)> {
+    let id = text(v, "value")?;
+    Some((id, text(v, "name").unwrap_or(id), text(v, "description")))
+}

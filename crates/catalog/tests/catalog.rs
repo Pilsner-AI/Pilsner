@@ -1,0 +1,232 @@
+#![cfg(unix)]
+
+use pilsner_catalog::{
+    Adapter, Catalog, CatalogConfig, DiscoveryContext, LaunchOptions, Profile, Status,
+    acp_templates,
+};
+use pilsner_providers::Provider;
+use serde_json::{Value, json};
+use std::{
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+use tempfile::TempDir;
+
+fn fixture(root: &Path, name: &str, source: &str) -> PathBuf {
+    let path = root.join(name);
+    fs::write(&path, format!("#!/usr/bin/python3\n{source}")).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+    path
+}
+
+fn context(root: &Path) -> DiscoveryContext {
+    let mut context = DiscoveryContext::new(root, root.as_os_str());
+    context.timeout = Duration::from_secs(2);
+    context
+}
+
+#[tokio::test]
+async fn codex_app_server_discovers_models_and_preserves_last_good_after_timeout() {
+    let root = TempDir::new().unwrap();
+    fixture(
+        root.path(),
+        "codex",
+        r#"
+import json, os, pathlib, sys, time
+assert sys.argv[1:] == ["app-server"]
+assert os.environ.get("PILSNER_FIXTURE_SCOPE") == "explicit"
+p=pathlib.Path("probe-count")
+with p.open("a") as f: f.write("probe\n")
+init=json.loads(sys.stdin.readline())
+assert init["method"]=="initialize"
+print(json.dumps({"id":init["id"],"result":{"userAgent":"pilsner-fixture"}}),flush=True)
+assert json.loads(sys.stdin.readline())["method"]=="initialized"
+request=json.loads(sys.stdin.readline())
+assert request["method"]=="model/list" and request["params"]=={}
+if pathlib.Path("slow").exists(): time.sleep(30)
+print(json.dumps({"method":"notification/example","params":{}}),flush=True)
+print(json.dumps({"id":request["id"],"result":{"data":[{"id":"gpt-fixture","displayName":"Fixture model","isDefault":True,"supportedReasoningEfforts":[{"reasoningEffort":"low","description":"Fast evaluation"}],"defaultReasoningEffort":"low"}],"nextCursor":"next"}}),flush=True)
+request=json.loads(sys.stdin.readline())
+assert request["method"]=="model/list" and request["params"]["cursor"]=="next"
+print(json.dumps({"id":request["id"],"result":{"data":[{"id":"next-fixture","contextWindow":12345}],"nextCursor":None}}),flush=True)
+assert not sys.stdin.readline()
+"#,
+    );
+    let mut context = context(root.path());
+    context
+        .env
+        .insert("PILSNER_FIXTURE_SCOPE".into(), "explicit".into());
+    let catalog = Catalog::new(CatalogConfig::default()).unwrap();
+    let codex = |snapshot: pilsner_catalog::ProviderSnapshot| {
+        snapshot
+            .entries
+            .into_iter()
+            .find(|e| e.provider == "codex")
+            .unwrap()
+    };
+    assert_eq!(
+        codex(catalog.snapshot(&context, "before")).status,
+        Status::Loading
+    );
+    let snapshot = catalog.refresh(&context, "after").await;
+    let wire = snapshot.message();
+    assert_eq!(wire["type"], "get_providers_snapshot_response");
+    assert_eq!(wire["payload"]["requestId"], "after");
+    let entry = codex(snapshot);
+    assert_eq!(entry.status, Status::Ready);
+    assert_eq!(entry.models[0].id, "gpt-fixture");
+    assert_eq!(entry.models[0].thinking_options[0].id, "low");
+    assert_eq!(entry.models[1].context_window_max_tokens, Some(12345));
+    let fetched = entry.fetched_at;
+    let _ = catalog.refresh(&context, "cached").await;
+    assert_eq!(
+        fs::read_to_string(root.path().join("probe-count")).unwrap(),
+        "probe\n"
+    );
+    fs::write(root.path().join("slow"), "").unwrap();
+    context.max_age = Duration::ZERO;
+    context.timeout = Duration::from_millis(200);
+    let entry = codex(catalog.refresh(&context, "fallback").await);
+    assert_eq!(entry.status, Status::Ready);
+    assert!(entry.error.unwrap().contains("timed out"));
+    assert_eq!(entry.fetched_at, fetched);
+    assert_eq!(entry.models.len(), 2);
+}
+
+#[tokio::test]
+async fn native_acp_and_pi_probes_read_only_catalog_methods() {
+    let root = TempDir::new().unwrap();
+    let acp = fixture(
+        root.path(),
+        "fake-acp",
+        r#"
+import json, sys, os
+assert sys.argv[1:]==["acp"]
+init=json.loads(sys.stdin.readline())
+assert init["method"]=="initialize"
+print(json.dumps({"jsonrpc":"2.0","id":init["id"],"result":{"protocolVersion":1}}),flush=True)
+request=json.loads(sys.stdin.readline())
+assert request["method"]=="session/new" and request["params"]=={"cwd":os.getcwd(),"mcpServers":[]}
+print(json.dumps({"jsonrpc":"2.0","id":request["id"],"result":{"sessionId":"synthetic","configOptions":[{"type":"select","category":"model","currentValue":"fixture","options":[{"name":"Group","options":[{"value":"fixture","name":"Fixture ACP"}]}]},{"type":"select","category":"mode","currentValue":"plan","options":[{"value":"plan","name":"Plan"}]}]}}),flush=True)
+assert not sys.stdin.readline()
+"#,
+    );
+    fixture(
+        root.path(),
+        "pi",
+        r#"
+import json, sys
+assert sys.argv[1:]==["--mode","rpc","--no-session"]
+request=json.loads(sys.stdin.readline())
+assert request["type"]=="get_available_models"
+print(json.dumps({"id":request["id"],"type":"response","command":"get_available_models","success":True,"data":{"models":[{"id":"llm","provider":"fixture","name":"Pi fixture","contextWindow":1000}]}}),flush=True)
+assert not sys.stdin.readline()
+"#,
+    );
+    let mut settings = CatalogConfig::default();
+    let mut profile = Profile::new(Adapter::Acp, acp);
+    profile.probe = true;
+    profile.args.push("acp".into());
+    settings.profiles.insert("fixture-acp".into(), profile);
+    let catalog = Catalog::new(settings).unwrap();
+    let data = catalog.refresh(&context(root.path()), "r").await;
+    let acp = data
+        .entries
+        .iter()
+        .find(|e| e.provider == "fixture-acp")
+        .unwrap();
+    assert_eq!(acp.status, Status::Ready);
+    assert_eq!(acp.models[0].id, "fixture");
+    assert!(acp.models[0].is_default);
+    assert_eq!(acp.modes[0].id, "plan");
+    assert_eq!(acp.default_mode_id.as_deref(), Some("plan"));
+    let pi = data.entries.iter().find(|e| e.provider == "pi").unwrap();
+    assert_eq!(pi.status, Status::Ready);
+    assert_eq!(pi.models[0].id, "fixture/llm");
+}
+
+#[tokio::test]
+async fn rejects_oversized_discovery_and_keeps_subprocesses_opt_in_for_profiles() {
+    let root = TempDir::new().unwrap();
+    let path = fixture(
+        root.path(),
+        "oversized",
+        r#"
+import json, pathlib, sys
+pathlib.Path("started").touch()
+assert json.loads(sys.stdin.readline())["method"]=="initialize"
+sys.stdout.write("X"*300000)
+sys.stdout.flush()
+"#,
+    );
+    let mut config = CatalogConfig::default();
+    let mut profile = Profile::new(Adapter::Acp, path);
+    config.profiles.insert("private".into(), profile.clone());
+    profile.probe = true;
+    config.profiles.insert("oversized".into(), profile);
+    let catalog = Catalog::new(config).unwrap();
+    let context = context(root.path());
+    assert!(fs::metadata(root.path().join("started")).is_err());
+    let data = catalog.refresh(&context, "r").await;
+    assert!(fs::metadata(root.path().join("started")).is_ok());
+    let oversized = data
+        .entries
+        .iter()
+        .find(|e| e.provider == "oversized")
+        .unwrap();
+    assert_eq!(oversized.status, Status::Error);
+    assert!(oversized.error.as_ref().unwrap().contains("byte limit"));
+    let private = data
+        .entries
+        .iter()
+        .find(|e| e.provider == "private")
+        .unwrap();
+    assert_eq!(private.status, Status::Ready);
+    assert!(private.fetched_at.is_none());
+}
+
+#[test]
+fn configuration_maps_a_named_profile_to_existing_launch_adapter() {
+    let config: CatalogConfig = serde_json::from_value(json!({"profiles":{
+        "cursor-acp":{"adapter":"acp","command":"cursor-agent","args":["acp"],
+            "env":{"FIXTURE_TOKEN":"secret"}, "defaultModel":"fast", "defaultModeId":"plan",
+            "models":[{"id":"fixture-1","label":"Fixture One","aliases":["fast"]}],
+            "modes":[{"id":"plan","label":"Plan","args":["--mode","plan"]}]}
+    }}))
+    .unwrap();
+    let catalog = Catalog::new(config).unwrap();
+    let root = TempDir::new().unwrap();
+    let req = catalog
+        .launch(
+            "cursor-acp",
+            root.path(),
+            "fixture",
+            &LaunchOptions::default(),
+        )
+        .unwrap();
+    assert_eq!(req.provider, Provider::Acp);
+    assert_eq!(req.command, Some("cursor-agent".into()));
+    assert_eq!(req.args, ["acp", "--mode", "plan"]);
+    assert_eq!(req.model.as_deref(), Some("fixture-1"));
+    assert_eq!(req.env["FIXTURE_TOKEN"], "secret");
+    let output: Value = serde_json::to_value(catalog.snapshot(&context(root.path()), "s")).unwrap();
+    assert!(!output.to_string().contains("secret"));
+    let templates = acp_templates();
+    assert!(
+        templates
+            .iter()
+            .any(|t| t.id == "cursor" && t.command == ["cursor-agent", "acp"])
+    );
+    assert!(
+        templates
+            .iter()
+            .any(|t| t.id == "copilot" && t.command == ["copilot", "--acp"])
+    );
+    assert!(
+        templates
+            .iter()
+            .any(|t| t.id == "traecli" && t.command == ["traecli", "acp", "serve"])
+    );
+}
