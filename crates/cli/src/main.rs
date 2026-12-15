@@ -7,6 +7,7 @@ mod agent_logs;
 mod agent_mode;
 mod agent_send;
 mod agent_update;
+mod daemon_status;
 mod directory;
 mod launch_scope;
 mod links;
@@ -583,6 +584,7 @@ async fn execute(mut cli: Cli) -> Result<()> {
                     Workspace::Ls { .. } | Workspace::Create(_) | Workspace::Archive(_)
                 )
                 | Command::Terminal(_)
+                | Command::Daemon(Daemon::Status)
                 | Command::Usage(_)
                 | Command::Ls(_)
                 | Command::Stop(_)
@@ -610,6 +612,12 @@ async fn execute(mut cli: Cli) -> Result<()> {
         raw_json: cli.json && cli.output_format.is_none(),
     };
     match command {
+        Command::Daemon(Daemon::Status)
+            if !cli.json || cli.output_format.is_some() || cli.quiet =>
+        {
+            return daemon_status::execute(&home, cli.host.as_deref(), cli.output(), cli.quiet)
+                .await;
+        }
         Command::Attach { id } | Command::Agent(Agent::Attach { id }) => {
             return agent_attach::attach(&home, cli.host.as_deref(), &id, cli.json).await;
         }
