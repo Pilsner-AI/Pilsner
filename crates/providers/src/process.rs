@@ -2,6 +2,7 @@ use super::{
     LaunchRequest, PermissionChoice, PermissionId, PermissionListener, PermissionReason, Provider,
     ProviderControl, ProviderError, ProviderEvent, ProviderRun,
 };
+use crate::codex_instructions;
 use crate::permission::Settlement;
 use crate::protocol::Session;
 use serde_json::{Value, json};
@@ -138,6 +139,7 @@ pub async fn launch(
     listener: Option<PermissionListener>,
 ) -> Result<ProviderRun, ProviderError> {
     crate::codex_controls::validate(&request)?;
+    codex_instructions::validate(&request)?;
     request.provider.validate_prompt_images(&request.images)?;
     crate::thinking::prepare(&mut request)?;
     let local_images = if request.provider == Provider::Codex {
@@ -147,28 +149,36 @@ pub async fn launch(
     } else {
         None
     };
-    let mut child = spawn_provider(&request, Stdio::piped())?;
+    let private_instructions = codex_instructions::custom(&request).is_some();
+    let stderr = if private_instructions {
+        Stdio::null()
+    } else {
+        Stdio::piped()
+    };
+    let mut child = spawn_provider(&request, stderr)?;
     let input = child.stdin.take().expect("piped stdin");
     let output = child.stdout.take().expect("piped stdout");
-    let mut diagnostics = BufReader::new(child.stderr.take().expect("piped stderr"));
-    let stderr = tokio::spawn(async move {
-        let mut tail = VecDeque::with_capacity(MAX_DIAGNOSTIC);
-        while let Ok(buffer) = diagnostics.fill_buf().await {
-            if buffer.is_empty() {
-                break;
-            }
-            for byte in buffer {
-                if tail.len() == MAX_DIAGNOSTIC {
-                    tail.pop_front();
+    let stderr = child.stderr.take().map(|stderr| {
+        tokio::spawn(async move {
+            let mut diagnostics = BufReader::new(stderr);
+            let mut tail = VecDeque::with_capacity(MAX_DIAGNOSTIC);
+            while let Ok(buffer) = diagnostics.fill_buf().await {
+                if buffer.is_empty() {
+                    break;
                 }
-                tail.push_back(*byte);
+                for byte in buffer {
+                    if tail.len() == MAX_DIAGNOSTIC {
+                        tail.pop_front();
+                    }
+                    tail.push_back(*byte);
+                }
+                let len = buffer.len();
+                diagnostics.consume(len);
             }
-            let len = buffer.len();
-            diagnostics.consume(len);
-        }
-        String::from_utf8_lossy(tail.make_contiguous())
-            .trim()
-            .to_owned()
+            String::from_utf8_lossy(tail.make_contiguous())
+                .trim()
+                .to_owned()
+        })
     });
     let (event_tx, events) = mpsc::channel(128);
     let (control, control_rx) = mpsc::channel(16);
@@ -187,16 +197,23 @@ pub async fn launch(
         // No provider may remain owned by a finished run, including an RPC harness that stays idle.
         let _ = child.start_kill();
         let _ = child.wait().await;
+        let config_pending = session.codex_config_deadline().is_some();
         drop(session);
-        let detail = match timeout(Duration::from_millis(100), stderr).await {
-            Ok(Ok(value)) => value,
-            _ => String::new(),
+        let detail = if let Some(stderr) = stderr {
+            match timeout(Duration::from_millis(100), stderr).await {
+                Ok(Ok(value)) => value,
+                _ => String::new(),
+            }
+        } else {
+            String::new()
         };
         let terminal = match outcome {
             Ok(event) => event,
             Err(ProviderError::Closed) => return,
             Err(error) => ProviderEvent::Failed {
-                message: if has_images {
+                message: if config_pending {
+                    codex_instructions::CONFIG_FAILED.into()
+                } else if has_images {
                     match error {
                         ProviderError::Unsupported(_) | ProviderError::Timeout => error.to_string(),
                         _ => "provider failed while handling an image prompt".into(),
@@ -288,10 +305,14 @@ async fn drive(
             .chain(session.permissions.next_deadline())
             .min();
         let permission_watch = session.permissions.listener_watch();
+        let config_deadline = session.codex_config_deadline();
         tokio::select! {
             biased;
             _ = events.closed() => return Err(ProviderError::Closed),
             _ = async { if let Some(until) = deadline { sleep_until(until).await } }, if deadline.is_some() => {
+                return Err(ProviderError::Timeout);
+            }
+            _ = async { if let Some(until) = config_deadline { sleep_until(until).await } }, if config_deadline.is_some() => {
                 return Err(ProviderError::Timeout);
             }
             _ = async { if let Some(until) = control_deadline { sleep_until(until).await } }, if control_deadline.is_some() => {
@@ -361,8 +382,14 @@ async fn drive(
                     };
                 }
                 if line.iter().all(|b| b.is_ascii_whitespace()) { line.clear(); continue; }
-                let frame: Value = serde_json::from_slice(&line)
-                    .map_err(|err| ProviderError::Protocol(format!("invalid JSON line: {err}")))?;
+                let frame: Value = serde_json::from_slice(&line).map_err(|err| {
+                    let reason = if codex_instructions::custom(&session.request).is_some() {
+                        "invalid JSON line from Codex app-server".into()
+                    } else {
+                        format!("invalid JSON line: {err}")
+                    };
+                    ProviderError::Protocol(reason)
+                })?;
                 line.clear();
                 let next = session.process(frame)?;
                 for frame in next.writes { write_json(&mut input, &frame).await?; }

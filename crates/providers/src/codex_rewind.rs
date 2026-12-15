@@ -1,4 +1,4 @@
-use crate::{LaunchRequest, Provider, ProviderError, process};
+use crate::{LaunchRequest, Provider, ProviderError, codex_instructions, process};
 use serde_json::{Value, json};
 use std::{collections::HashSet, process::Stdio, time::Duration};
 use tokio::{
@@ -39,6 +39,9 @@ pub async fn rewind_codex(
         return no_effect("Conversation rewind requires Codex");
     }
     if let Err(error) = crate::codex_controls::validate(&request) {
+        return no_effect(&error.to_string());
+    }
+    if let Err(error) = codex_instructions::validate(&request) {
         return no_effect(&error.to_string());
     }
     let Some(source_id) = request.session_id.as_deref().filter(|id| valid_id(id)) else {
@@ -257,6 +260,19 @@ async fn perform(
     let bounded = mode == History::Paginated || newer_codex(&initialized["userAgent"]);
     let mut params = json!({"threadId":source_id,"cwd":request.cwd,"model":request.model,"serviceTier":null,"excludeTurns":true,"persistExtendedHistory":true});
     crate::codex_controls::add_service_tier(&mut params, request);
+    if let Some(extra) = codex_instructions::custom(request) {
+        let result = rpc
+            .request(
+                "config/read",
+                codex_instructions::config_params(request),
+                false,
+            )
+            .await
+            .map_err(|_| Failure::new(codex_instructions::CONFIG_FAILED))?;
+        let instructions = codex_instructions::resolved(extra, &result)
+            .ok_or_else(|| Failure::new(codex_instructions::CONFIG_FAILED))?;
+        params["developerInstructions"] = Value::String(instructions);
+    }
     if bounded {
         params["beforeTurnId"] = json!(original[cut]);
     }

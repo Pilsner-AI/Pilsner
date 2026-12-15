@@ -37,7 +37,18 @@ with open(os.environ["CODEX_REWIND_FIXTURE_LOG"], "a", encoding="utf-8") as jour
             offset = int(p.get("cursor", "0"))
             items = threads[p["threadId"]]
             reply = {"data": items[offset : offset + 1], "nextCursor": str(offset + 1) if offset + 1 < len(items) else None}
+        elif method == "config/read":
+            assert mode in ("custom", "custom-config-error")
+            assert p == {"cwd": os.getcwd()}
+            if mode == "custom-config-error":
+                print(json.dumps({"id": frame["id"], "error": {"code": -32601, "message": "private config detail"}}), flush=True)
+                continue
+            reply = {"config": {"developer_instructions": "configured"}}
         elif method == "thread/fork":
+            if mode == "custom":
+                assert p["developerInstructions"] == "configured\n\nadditional"
+            else:
+                assert "developerInstructions" not in p
             assert p["threadId"] == source
             assert p["excludeTurns"] and p["persistExtendedHistory"]
             if mode == "reject":

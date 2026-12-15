@@ -149,3 +149,30 @@ async fn reconcile_verifies_original_by_read_only_requests() {
             .any(|allowed| msg["method"] == *allowed)
     }));
 }
+
+#[tokio::test]
+async fn resolves_custom_instructions_before_fork_and_does_not_write_on_config_error() {
+    for mode in ["custom", "custom-config-error"] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut request = fixture(mode, dir.path());
+        request.system_prompt = Some("additional".into());
+        let outcome = rewind_codex(request, 1, Some(3)).await;
+        let frames = requests(dir.path());
+        let config = frames
+            .iter()
+            .position(|frame| frame["method"] == "config/read")
+            .unwrap();
+        let fork = frames
+            .iter()
+            .position(|frame| frame["method"] == "thread/fork");
+        if mode == "custom" {
+            assert!(matches!(outcome, CodexRewindOutcome::Confirmed(_)));
+            assert_eq!(fork, Some(config + 1));
+        } else {
+            assert_eq!(fork, None);
+            assert!(
+                matches!(outcome, CodexRewindOutcome::NoEffect { ref reason } if reason.contains("read resolved Codex configuration") && !reason.contains("private config detail"))
+            );
+        }
+    }
+}

@@ -1,5 +1,6 @@
 use super::{LaunchRequest, PermissionListener, Provider, ProviderError, ProviderEvent};
 use crate::acp_selection::Selection;
+use crate::codex_instructions;
 use crate::images::{LocalImages, inline_images, inline_prompt};
 use crate::permission::Permissions;
 use crate::process::text_input;
@@ -12,6 +13,8 @@ use std::{
 use tokio::{sync::oneshot, time::Instant};
 
 type Reply = oneshot::Sender<Result<(), ProviderError>>;
+const CODEX_CONFIG_ID: u64 = 5;
+const CODEX_CONFIG_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Default)]
 pub struct Step {
@@ -37,6 +40,13 @@ pub struct Session {
     opencode_cost_complete: bool,
     acp_selection: Option<Selection>,
     pi_thinking_phase: u8,
+    codex_setup: Option<CodexSetup>,
+}
+
+enum CodexSetup {
+    Initializing,
+    ReadingConfig(Instant),
+    OpeningThread,
 }
 
 fn rpc(id: u64, method: &str, params: Value) -> Value {
@@ -97,6 +107,7 @@ impl Session {
         listener: Option<PermissionListener>,
         local_images: Option<LocalImages>,
     ) -> Self {
+        let codex_setup = codex_instructions::custom(&request).map(|_| CodexSetup::Initializing);
         Self {
             request,
             local_images,
@@ -114,6 +125,7 @@ impl Session {
             opencode_cost_complete: true,
             acp_selection: None,
             pi_thinking_phase: 0,
+            codex_setup,
         }
     }
 
@@ -150,6 +162,13 @@ impl Session {
 
     pub fn exit_is_complete(&self) -> bool {
         self.request.provider == Provider::OpenCode && self.saw_done
+    }
+
+    pub(crate) fn codex_config_deadline(&self) -> Option<Instant> {
+        match self.codex_setup {
+            Some(CodexSetup::ReadingConfig(until)) => Some(until),
+            _ => None,
+        }
     }
 
     pub fn control_deadline(&self) -> Option<Instant> {
@@ -292,8 +311,32 @@ impl Session {
         step.events
     }
 
+    fn codex_thread_request(&self, instructions: Option<String>) -> Value {
+        let approval = if self.permissions.interactive() {
+            "on-request"
+        } else {
+            "never"
+        };
+        let mut params = json!({"cwd":self.request.cwd, "approvalPolicy":approval});
+        if let Some(model) = &self.request.model {
+            params["model"] = json!(model);
+        }
+        crate::codex_controls::add_service_tier(&mut params, &self.request);
+        if let Some(instructions) = instructions {
+            params["developerInstructions"] = Value::String(instructions);
+        }
+        let method = if let Some(id) = &self.request.session_id {
+            params["threadId"] = json!(id);
+            "thread/resume"
+        } else {
+            "thread/start"
+        };
+        rpc(2, method, params)
+    }
+
     fn jsonrpc(&mut self, frame: &Value, next: &mut Step) -> Result<Option<String>, ProviderError> {
         let codex = self.request.provider == Provider::Codex;
+        let private_setup = codex_instructions::custom(&self.request);
         if let Some(method) = frame.get("method").and_then(Value::as_str) {
             let p = frame.get("params").unwrap_or(&Value::Null);
             if let Some(id) = frame.get("id") {
@@ -318,6 +361,13 @@ impl Session {
                 return Ok(None);
             }
             if codex {
+                if private_setup.is_some()
+                    && (self.codex_setup.is_some()
+                        || method.starts_with("config/")
+                        || matches!(method, "configWarning" | "error"))
+                {
+                    return Ok(None);
+                }
                 if str_at(p, &["/threadId"])
                     .is_some_and(|id| self.session_id.as_deref().is_some_and(|s| s != id))
                 {
@@ -367,6 +417,11 @@ impl Session {
                             Some("interrupted") | Some("cancelled") | Some("canceled") => {
                                 ProviderEvent::Cancelled
                             }
+                            _ if private_setup.is_some() => {
+                                // Keep the completion status without publishing a raw error payload.
+                                next.terminal = Some(failure("Codex turn did not complete"));
+                                return Ok(None);
+                            }
                             _ => failure(message(&p["turn"], "Codex turn did not complete")),
                         });
                     }
@@ -398,16 +453,60 @@ impl Session {
         let Some(id) = frame.get("id").and_then(Value::as_u64) else {
             return Ok(None);
         };
+        let error = frame.get("error").is_some_and(|value| !value.is_null());
+        if let Some(extra) = private_setup {
+            let expected = match self.codex_setup {
+                Some(CodexSetup::Initializing) => Some(1),
+                Some(CodexSetup::ReadingConfig(_)) => Some(CODEX_CONFIG_ID),
+                Some(CodexSetup::OpeningThread) => Some(2),
+                None => None,
+            };
+            if expected.is_some_and(|expected| expected != id)
+                || (expected.is_none() && matches!(id, 1 | 2 | CODEX_CONFIG_ID))
+            {
+                return Ok(None);
+            }
+            if id == CODEX_CONFIG_ID {
+                let instructions = (!error)
+                    .then(|| codex_instructions::resolved(extra, &frame["result"]))
+                    .flatten()
+                    .ok_or_else(|| {
+                        ProviderError::Protocol(codex_instructions::CONFIG_FAILED.into())
+                    })?;
+                self.codex_setup = Some(CodexSetup::OpeningThread);
+                next.writes
+                    .push(self.codex_thread_request(Some(instructions)));
+                return Ok(None);
+            }
+        }
         if id >= 10 {
             self.finish_control(
                 id,
-                frame
-                    .get("error")
-                    .map(|_| message(frame, "steering rejected")),
+                frame.get("error").map(|_| {
+                    if private_setup.is_some() {
+                        "steering rejected".into()
+                    } else {
+                        message(frame, "steering rejected")
+                    }
+                }),
             );
             return Ok(None);
         }
-        if frame.get("error").is_some_and(|v| !v.is_null()) {
+        if error {
+            if private_setup.is_some() {
+                return if id == 6 {
+                    Ok(None)
+                } else {
+                    Err(ProviderError::Protocol(
+                        match id {
+                            1 => "Codex could not initialize",
+                            2 => "Codex rejected the thread request with custom instructions",
+                            _ => "Codex rejected the request",
+                        }
+                        .into(),
+                    ))
+                };
+            }
             if id == 6 {
                 return Ok(Some("interrupt_rejected".into()));
             }
@@ -417,23 +516,18 @@ impl Session {
         match id {
             1 if codex => {
                 next.writes.push(notification("initialized", json!({})));
-                let approval = if self.permissions.interactive() {
-                    "on-request"
+                if private_setup.is_some() {
+                    self.codex_setup = Some(CodexSetup::ReadingConfig(
+                        Instant::now() + CODEX_CONFIG_TIMEOUT,
+                    ));
+                    next.writes.push(rpc(
+                        CODEX_CONFIG_ID,
+                        "config/read",
+                        codex_instructions::config_params(&self.request),
+                    ));
                 } else {
-                    "never"
-                };
-                let mut params = json!({"cwd":self.request.cwd, "approvalPolicy":approval});
-                if let Some(model) = &self.request.model {
-                    params["model"] = json!(model);
+                    next.writes.push(self.codex_thread_request(None));
                 }
-                crate::codex_controls::add_service_tier(&mut params, &self.request);
-                let method = if let Some(id) = &self.request.session_id {
-                    params["threadId"] = json!(id);
-                    "thread/resume"
-                } else {
-                    "thread/start"
-                };
-                next.writes.push(rpc(2, method, params));
             }
             1 => {
                 if !self.request.images.is_empty()
@@ -472,6 +566,7 @@ impl Session {
                     params["effort"] = json!(effort);
                 }
                 crate::codex_controls::add_turn_controls(&mut params, &self.request, r)?;
+                self.codex_setup = None;
                 self.update_session(thread, next);
                 next.writes.push(rpc(3, "turn/start", params));
             }

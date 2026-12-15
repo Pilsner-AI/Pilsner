@@ -1,6 +1,7 @@
 //! Process-backed adapters for installed coding agent tools.
 mod acp_selection;
 mod codex_controls;
+mod codex_instructions;
 mod codex_rewind;
 mod images;
 pub use images::PromptImage;
@@ -85,11 +86,13 @@ impl std::str::FromStr for Provider {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct LaunchRequest {
     pub provider: Provider,
     pub cwd: PathBuf,
     pub prompt: String,
+    /// Additional developer instructions for the Codex app-server.
+    pub system_prompt: Option<String>,
     pub images: Vec<PromptImage>,
     pub model: Option<String>,
     /// Native preferences used only by the ACP adapter.
@@ -117,6 +120,7 @@ impl LaunchRequest {
             provider,
             cwd: cwd.into(),
             prompt: prompt.into(),
+            system_prompt: None,
             images: Vec::new(),
             model: None,
             acp_mode: None,
@@ -130,6 +134,17 @@ impl LaunchRequest {
             env: BTreeMap::new(),
             timeout: None,
         }
+    }
+}
+
+impl std::fmt::Debug for LaunchRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LaunchRequest")
+            .field("provider", &self.provider)
+            .field("cwd", &self.cwd)
+            .field("model", &self.model)
+            .field("session_id", &self.session_id)
+            .finish_non_exhaustive()
     }
 }
 
