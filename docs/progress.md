@@ -5,6 +5,24 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+At 4a711cd the integrated Rust host built successfully and strict Clippy
+passed. The change-request journey took 120.9 seconds with a synthetic forge:
+URL and caller checks, stale reads, comments and reviews, redaction, checks,
+restart, duplicate suppression, close and unsubscribe. The watcher reads a
+bounded page per source. A post-restart prompt in the actions journey hit
+the ordinary ten-second MCP deadline; schedule fixture creation exceeded
+30 seconds. Keep those results in evidence/integrated-watches-close-edits-01.log.
+All six managed-host tests and strict Clippy passed with the cancellation and
+watch policy mappings in evidence/managed-session-watches-01.log.
+
+The next independent export at b1b8352 failed in the daemon heartbeat policy
+test after 77.18 seconds with an unqualified deadline error. The local daemon
+suite subsequently passed both heartbeat and schedule policies. The Docker
+container and volume were removed and the private engine was stopped.
+770f800 distinguishes fixture readiness, client requests and graceful shutdown;
+production timeouts were not increased.
+
+
 | Revision | Observation | Reproduction |
 | --- | --- | --- |
 | 7896518 | The d26df22 build and final fixture passed all four local journeys. 257 Community and six managed-host tests passed, including policy refusal after alias resolution and a stale settings edit racing a label change. Both strict Clippy checks passed. Five PostgreSQL tests require their own fixture. | tests/mcp_workspace_journey.py, tests/mcp_provider_journey.py, tests/mcp_scripts_journey.py, tests/service_journey.py |
@@ -186,6 +204,17 @@ local build evidence in evidence/community-13.log. Later commits need a
 fresh export before release qualification.
 
 ## Site and storage
+
+At 33ef019, worktree target directories were isolated after a worker reused
+a stale local forge and storage library. The 20-path audit passed from main
+and voice-output on the same slot. The worktree check rejected explicitly
+inheriting the main target directory.
+
+The 4a711cd Community run passed the scheduler, access and storage checks
+but failed all five tests in the terminal worker target. The process
+registration waits expired before the records appeared. See the original
+evidence/watches-session-schedules-01.log. A separate retest covers changes
+to the temporary publication path.
 
 On 2026-12-15, the source, output, cache and private deployment identity
 moved into the existing Meshify work area. All 26 linked worktree HEADs

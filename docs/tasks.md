@@ -8,19 +8,24 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
 | M8.09 Domain | External | Owner / coordinator | Two five-minute Wrangler device codes expired. Request another only when the owner is present. Verify the pilsner.app zone read-only; no DNS or deployment changes yet. |
-| M2.18 Schedule edits | Integration | Coordinator | d345b33 passed eight schedule tests and a stdio journey. Verify managed policy and the combined daemon. |
-| M2.18 Session close | Integration | Coordinator | 7493b67, 9267110 passed the synthetic lifecycle journey. Check cancellation authority, worker cleanup and combined suite. |
-| M2.18 Change-request watches | Integration | Coordinator | 14db4c7 needs compilation, authority review, duplicate suppression, unsubscribe and recovery with a synthetic forge. |
-| M4.08 Voice | Active | Coordinator | Connect opted-in speech output to one authorized socket, verify playback acknowledgments, cancellation and disconnection. |
-| M4.08 Synthesis | Active | Speech worker | Validate size, format, process exit and cancellation for owner-configured WAV output. |
-| M1.12 Private RPC input | Active | CLI worker | Keep sensitive request JSON off the command line and bound reads, writes and deadlines. |
-| M4.08 Voice contract | Active | Fixture worker | Verify a synthetic session on two sockets and an agent-scoped MCP caller. |
-| M9.10 Community export | Retest | Coordinator | 8c491d6 passed 6,473 checksums and 27 manifests, then failed a fixture deadline. Five worktree tests passed with the corrected fixture. Repeat the independent build and 24 journeys. |
-| M2.18 Rust qualification | Active | Coordinator | Check all targets and managed-host policy after integration. Preserve failures separately from passing reruns. |
+| M2.18 Schedule edits | Retest | Coordinator | Eight schedule tests and both daemon policy tests passed. Rerun the integrated journey after the first setup subprocess exceeded 30 s on the loaded volume. |
+| M2.18 Session close | Retest | Coordinator | The worker journey passed. Repeat the integrated journey after a post-restart command exceeded the ordinary 10 s MCP deadline. |
+| M2.18 Change-request watches | Integration | Coordinator | Synthetic forge journey passed at 4a711cd; routed to offline CI at 2146529. Verify managed policy, large activity windows and vendor behavior separately. |
+| M4.08 Voice | Integration | Coordinator | Local speech, private RPC and a two-socket fixture are on local/voice-output. Run the integrated build, acknowledgments, cancellation and reconnect checks. |
+| M6.02 Enterprise database | Active | Coordinator | Make schema creation and legacy cursor migration atomic. Check a failed migration, retry and normal upgrade without weakening FULL sync. |
+| M9.10 Community export | Retest | Coordinator | b1b8352 stopped in the heartbeat policy fixture with an ambiguous timeout. Test 770f800 readiness and shutdown diagnostics before rerunning the independent build. |
+| M2.03 Terminal registration | Retest | Coordinator | Five worker registrations missed normal readiness deadlines at 4a711cd. Test atomic, private process records under load and rerun related host and CLI journeys. |
+| M2.18 Rust qualification | Active | Coordinator | 4a711cd built and passed strict Clippy. Only the worker target failed. Verify the updated daemon fixtures and registration path. |
 | M0.08 GitHub administration | External | Owner | Current development uses direct main pushes. Organization migration, GitHub App and PR workflow follow the core build. |
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
+
+- M0.03 `33ef019`: all 20 development storage checks passed in main and the voice tree. The worker rejected a forged main target directory. Root storage remained read-only.
+
+- M1.12 `67c5230`: 28 CLI, client and automation tests passed including bounded stdin, child timeouts and error redaction.
+- M4.08 `38bcee7`: six Rust synthesis checks and a local eSpeak NG sample passed. No audio hardware involved.
+- M2.18 `2146529`: six managed-host tests and strict Clippy passed. The forge journey verified launch context, untrusted comment filtering, stale results, restart, deduplication and unsubscribe.
 
 - M2.18 `5a84278`: all six managed-host tests and strict Clippy passed. M9.10: all five worktree creation tests and formatting passed; see evidence/worktree-setup-budget-01.log.
 

@@ -28,6 +28,12 @@ refuses active scripts and agents. Registered destinations have no stored
 label or reachability history. Profile usage matches configured host accounts
 by provider; model-specific accounts and vendor qualification remain open.
 
+MCP watches: qualify live forges, paginate beyond 100 activity records and
+verify delivery under sustained churn. Test closing a worker during loss of
+its provider and ensure already closed sessions retain their native thread.
+M4.08: finish playback interoperability, microphone capture, transcription,
+dictation and native device qualification.
+
 MCP scheduling: verify integrated edits and deletion of active schedules,
 including dispatch races, retry deadlines and the separate existing-agent
 heartbeat scope. Remaining gaps include automatic archival and worktree

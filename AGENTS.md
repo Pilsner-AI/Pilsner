@@ -9,7 +9,9 @@ Check the mount before any write. Use the absolute checkout scripts/meshify-run
 launcher for every build, script and test, including in agent worktrees.
 Example: scripts/meshify-run core cargo test --locked --workspace.
 Set PILSNER_OFFLINE=1 before the launcher for loopback-only qualification.
-Use a distinct slot for each worker. Never fall back to the system Docker socket.
+Use a distinct slot for each worker. Run the launcher from inside its worktree;
+use CARGO_TARGET_DIR from that invocation to locate binaries. Never use the
+system Docker socket.
 See docs/workstation.md. Use login:false and /bin/bash for tool shells.
 
 Read docs/tasks.md, docs/progress.md, docs/backlog.md and docs/decisions.md.
