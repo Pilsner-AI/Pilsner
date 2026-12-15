@@ -174,7 +174,8 @@ def exercise(binary, root):
         assert updated["cadence"]["timezone"] == "America/New_York"
         assert updated["prompt"] == "manual dispatch" and updated["maxRuns"] == 2
 
-        manual = call("run_schedule_once", id=job_id)
+        manual = call("run_schedule_once", id=job_id, idempotencyKey="manual-run")
+        assert call("run_schedule_once", id=job_id, idempotencyKey="manual-run") == manual
         assert manual["status"] == "paused" and manual["nextRunAt"] is None
         assert manual["cadence"] == updated["cadence"]
         assert len(manual["runs"]) == 1 and manual["runs"][0]["status"] == "succeeded"
@@ -193,8 +194,15 @@ def exercise(binary, root):
         create_args = ("--key", "same-create-request", "rpc", "schedule.tools.create")
         expiry_args = {**common, "provider": "codex", "cwd": str(cwd), "expiresIn": "2h"}
         expiring = cli(*create_args, json.dumps(expiry_args))
+        retried = call("create_schedule", idempotencyKey="stable-expiry", **expiry_args)
 
         cli("daemon", "restart")
+        assert call("create_schedule", idempotencyKey="stable-expiry", **expiry_args) == retried
+        call("create_schedule", idempotencyKey="stable-expiry", fail=True,
+             **{**expiry_args, "expiresIn": "3h"})
+        assert call("run_schedule_once", id=job_id, idempotencyKey="manual-run") == done
+        assert call("pause_schedule", id=retried["id"]) == {"success": True}
+        assert call("delete_schedule", id=retried["id"]) == {"success": True}
         assert cli(*create_args, json.dumps(expiry_args)) == expiring
         assert "different input" in cli(
             *create_args, json.dumps({**expiry_args, "expiresIn": "3h"}), fail=True,

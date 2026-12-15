@@ -44,7 +44,7 @@ pub(super) fn definitions() -> Vec<Value> {
                 input["properties"].as_object_mut().unwrap().extend(
                     json!({
                         "prompt":{"type":"string","minLength":1,"maxLength":PROMPT_LIMIT},
-                        "activeTurnBehavior":{"enum":BEHAVIORS,"description":"While a turn runs: queue to wait, steer to deliver now (falling back to queue from an agent, or interrupt from the host if authorized), interrupt to stop the turn first. Defaults to steer from an agent and interrupt from the host. An agent interrupt may be refused when earlier agent messages are waiting."},
+                        "activeTurnBehavior":{"enum":BEHAVIORS,"description":"While a turn runs: queue to wait, steer to deliver now (falling back to queue if the provider declines), interrupt to stop the turn first. Defaults to steer from an agent and interrupt from the host. An agent interrupt may be refused when earlier agent messages are waiting."},
                         "sessionMode":{"type":"string","description":"Changing session mode with a prompt is currently unsupported."},
                         "notifyOnFinish":{"type":"boolean","default":false,"description":"Completion notifications are currently unsupported; omit or pass false."}
                     }).as_object().unwrap().clone(),

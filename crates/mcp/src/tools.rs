@@ -189,6 +189,14 @@ pub fn definitions() -> Value {
     tools.extend(super::terminals::definitions());
     tools.extend(super::create::definitions());
     tools.extend(super::workspace_actions::definitions());
+    for tool in &mut tools {
+        if tool["name"].as_str().is_some_and(super::call::keyed) {
+            tool["inputSchema"]["properties"]["idempotencyKey"] = json!({
+                "type":"string","minLength":1,"maxLength":128,
+                "description":"Use the same key and inputs to retry after a lost reply without starting a second operation."
+            });
+        }
+    }
     json!({"tools":tools})
 }
 

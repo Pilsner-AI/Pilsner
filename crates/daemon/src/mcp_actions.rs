@@ -198,6 +198,7 @@ impl Host {
                 .unwrap_or_else(|| json!(behavior));
             let steered = receipt["disposition"] == "steered";
             let started = !steered
+                && receipt["replayed"] != true
                 && top_level
                 && effective != "queue"
                 && observed_start(&mut events, &id, message).await;
@@ -212,7 +213,14 @@ impl Host {
             };
             let mut result = json!({"success":true,"status":status,"messageId":message,
                 "activeTurnBehavior":effective});
-            if steered {
+            if receipt["replayed"] == true {
+                if receipt["deliveryStatus"] == "queued" {
+                    result["deliveryStatus"] = json!("queued");
+                }
+                result["guidance"] = json!(
+                    "This message was already accepted. Inspect the agent for its latest state."
+                );
+            } else if steered {
                 result["disposition"] = json!("steered");
                 result["guidance"] = json!("The message was delivered to the running turn.");
             } else if started {

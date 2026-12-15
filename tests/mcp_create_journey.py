@@ -222,6 +222,8 @@ def exercise(binary: Path, root: Path) -> None:
             {"workspaceId": second}, {"worktreeName": "unsafe"},
             {"parentId": "forged"}, {"labels": {"paseo.parent-agent-id": "forged"}},
             {"labels": {"paseo.parent-server-id": "forged"}},
+            {"labels": {"paseo.open-agent-tab.other": "forged"}},
+            {"labels": {" PaSeO.other": "forged"}},
             {"settings": {"systemPrompt": "ignored?"}}, {"settings": {"modeId": "missing"}},
             {"settings": {"thinkingOptionId": "unknown"}},
             {"settings": {"features": {"fake": True}}}, {"notifyOnFinish": True},
@@ -230,6 +232,7 @@ def exercise(binary: Path, root: Path) -> None:
         assert cli("agent", "list") == [] and not turns()
         assert len(cli("workspace", "list")) == 2
 
+        values["idempotencyKey"] = "first-parent"
         parent = tool("create_agent", values, workspace=first)
         assert parent["type"] == "fixture" and parent["workspaceId"] == first
         assert parent["cwd"] == str(cwd) and parent["currentModeId"] == "review"
@@ -289,6 +292,8 @@ def exercise(binary: Path, root: Path) -> None:
         stop()
         start()
         assert keyed(receipt)["agentId"] == keyed_agent
+        assert tool("create_agent", values, workspace=first)["agentId"] == parent_id
+        tool("create_agent", {**values, "title": "Changed after restart"}, workspace=first, denied=True)
         keyed({**receipt, "args": {**child, "initialPrompt": "Conflicting replay"}}, denied=True)
         assert turns() == seen
         print("PASS: create_agent stdio, provider settings, scoped parentage and denials, legacy and restart receipts")

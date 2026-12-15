@@ -237,11 +237,30 @@ impl Store {
         client_id: Option<&str>,
         parts: &PromptParts,
     ) -> Result<(String, bool)> {
+        self.enqueue_with_intent(agent, key, prompt, client_id, parts, None)
+    }
+
+    pub fn enqueue_with_intent(
+        &mut self,
+        agent: &str,
+        key: &str,
+        prompt: &str,
+        client_id: Option<&str>,
+        parts: &PromptParts,
+        intent: Option<&str>,
+    ) -> Result<(String, bool)> {
         ensure!(
             client_id.is_none_or(|id| !id.is_empty() && id.len() <= 512),
             "invalid client message id"
         );
         let mut body = json!([agent, prompt]);
+        if let Some(intent) = intent {
+            ensure!(
+                matches!(intent, "steer" | "interrupt" | "queue"),
+                "invalid prompt intent"
+            );
+            body = json!([agent, prompt, {"activeTurnBehavior":intent}]);
+        }
         parts.bind(&mut body)?;
         let tx = self.0.transaction()?;
         let (id, new) = receipt(&tx, "message", key, &body, "msg")?;

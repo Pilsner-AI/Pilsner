@@ -12,6 +12,38 @@ CLI. The selected home is fixed for the session. The companion exposes only
 named actions. Terminal input can execute commands with the host user's
 privileges; grant access to the companion accordingly.
 
+The launch workspace and agent narrow what scoped tools can do. Set them
+when starting the companion, outside the tool arguments. They do not
+isolate a process that can independently read the daemon's owner credential.
+
+Use `create_workspace` with isolation `local` to adopt an existing directory
+or `worktree` to branch from a registered checkout. Worktrees use local or
+cached branches. Setup scripts and remote change-request checkout are not
+part of this call. `archive_workspace` requires an idle workspace and keeps
+the checkout, including local changes. It also archives the workspace's
+active records; restoration leaves previously archived agents alone.
+
+`create_agent` takes a short title, a provider/model pair and an initialPrompt.
+If launched by an agent, it creates a child in the same workspace and
+preserves the caller's mode restrictions. From a standalone companion,
+select a workspaceId or use the current directory. Settings may include
+modeId, thinkingOptionId and supported features. System prompts and
+completion callbacks are not available.
+
+`send_agent_prompt` defaults to steering from an agent and interruption
+from a standalone companion. Set activeTurnBehavior explicitly to `queue`,
+`steer` or `interrupt`. If a provider declines steering, the message waits
+in the queue. An unknown outcome is held for review. `cancel_agent` stops
+the current turn and holds pending work. `archive_agent` also retains
+history and pending messages when moving the agent to the archive.
+
+Supply an optional idempotencyKey to `create_workspace`, `archive_workspace`,
+`create_agent`, `send_agent_prompt`, `create_schedule` or `run_schedule_once`.
+After a lost reply, repeat the same arguments and launch context with the
+same key. A keyed prompt retry returns the original message ID and does
+not start a second turn. Use a new key for a new operation. Without a key,
+calls are independent.
+
 Use `list_workspaces` to search by query, project ID or directory. It
 returns up to 20 active results by default (maximum 100), plus totalCount
 and hasMore. Pass includeBackground to include background workspaces.

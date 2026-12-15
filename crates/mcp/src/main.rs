@@ -1,6 +1,7 @@
 //! A bounded newline-delimited JSON-RPC server on standard I/O.
 mod actions;
 mod activity;
+mod call;
 mod create;
 mod providers;
 mod schedules;
@@ -19,7 +20,6 @@ use std::{
     path::PathBuf,
     time::Duration,
 };
-use uuid::Uuid;
 
 const MAX_FRAME: usize = 128 * 1024;
 const PROTOCOLS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
@@ -172,132 +172,22 @@ impl Server {
                     .get("arguments")
                     .cloned()
                     .unwrap_or_else(|| json!({}));
-                let script_tool = scripts::handles(name);
-                let provider_tool = providers::handles(name);
-                let activity_tool = activity::handles(name);
-                let schedule_tool = schedules::handles(name);
-                let terminal_tool = terminals::handles(name);
-                let create_tool = create::handles(name);
-                let action_tool = actions::handles(name);
-                let workspace_action = workspace_actions::handles(name);
-                let modern = script_tool
-                    || create_tool
-                    || terminal_tool
-                    || action_tool
-                    || workspace_action
-                    || provider_tool
-                    || activity_tool
-                    || schedule_tool
-                    || (tools::workspace_tool(name)
-                        && !(matches!(name, "list_workspaces" | "list_agents")
-                            && args.get("archived").is_some()));
-                let prepared = if script_tool {
-                    scripts::prepare(name, args)
-                } else if provider_tool {
-                    providers::prepare(name, args)
-                } else if activity_tool {
-                    activity::prepare(name, args)
-                } else if schedule_tool {
-                    schedules::prepare(name, args)
-                } else if action_tool {
-                    actions::prepare(
-                        name,
-                        args,
-                        self.workspace_id.as_deref(),
-                        self.agent_id.as_deref(),
-                    )
-                } else if terminal_tool {
-                    terminals::prepare(
-                        name,
-                        args,
-                        self.workspace_id.as_deref(),
-                        self.agent_id.as_deref(),
-                    )
-                } else if create_tool {
-                    create::prepare(args, self.workspace_id.as_deref(), self.agent_id.as_deref())
-                } else if workspace_action {
-                    workspace_actions::prepare(
-                        name,
-                        args,
-                        self.workspace_id.as_deref(),
-                        self.agent_id.as_deref(),
-                    )
-                } else if modern {
-                    workspaces::prepare(name, args)
-                } else {
-                    tools::prepare(name, args)
-                };
-                let (rpc, mut args) = match prepared {
-                    Ok(request) => request,
+                let call = match call::Call::prepare(
+                    name,
+                    args,
+                    self.workspace_id.as_deref(),
+                    self.agent_id.as_deref(),
+                ) {
+                    Ok(call) => call,
                     Err(msg) => return Some(error(id.clone(), -32602, msg)),
                 };
-                if matches!(rpc, "workspace.inspect" | "workspace.update")
-                    && args.get("workspaceId").is_none()
-                {
-                    let Some(workspace) = self.workspace_id.as_deref().filter(|id| {
-                        !id.trim().is_empty() && id.len() <= 256 && !id.contains('\0')
-                    }) else {
-                        return Some(error(
-                            id.clone(),
-                            -32602,
-                            "workspaceId is required without a launch workspace",
-                        ));
-                    };
-                    args["workspaceId"] = json!(workspace);
-                }
-                if rpc == "agent.update"
-                    && args.get("settings").is_some()
-                    && let Some(caller) = &self.agent_id
-                {
-                    args["callerAgentId"] = json!(caller);
-                }
-                if (rpc == "provider.tools.inspect" || activity_tool)
-                    && let Some(workspace) = self.workspace_id.as_deref()
-                {
-                    if workspace.trim().is_empty()
-                        || workspace.len() > 256
-                        || workspace.contains('\0')
-                    {
-                        return Some(error(id.clone(), -32602, "invalid launch workspace"));
-                    }
-                    args["workspaceId"] = json!(workspace);
-                }
-                let mode = (name == "set_agent_mode").then(|| args["settings"]["modeId"].clone());
-                if rpc == "schedule.tools.create" {
-                    if let Some(workspace) = &self.workspace_id {
-                        args["workspaceId"] = json!(workspace);
-                    }
-                    if let Some(agent) = &self.agent_id {
-                        args["callerAgentId"] = json!(agent);
-                    }
-                }
-                let key = format!("mcp-{}", Uuid::new_v4().simple());
-                let reply = self.cli.request(rpc, &args, &key).await.and_then(|result| {
-                    if script_tool {
-                        scripts::project(rpc, result).map_err(anyhow::Error::msg)
-                    } else {
-                        Ok(result)
-                    }
-                });
+                let reply = self
+                    .cli
+                    .request(call.method, &call.args, &call.key)
+                    .await
+                    .and_then(|result| call.render(result, self.structured));
                 match reply {
-                    Ok(mut result) => {
-                        if let Some(mode) = mode {
-                            result = json!({"success":true,"newMode":mode});
-                        }
-                        if name == "rename_workspace" {
-                            result = json!({"success":true,"workspaceId":result["workspaceId"],"title":result["title"]});
-                        }
-                        let mut value = json!({"content":[{"type":"text","text":result.to_string()}],"isError":false});
-                        // Structured content was added in MCP 2025-06-18.
-                        if self.structured {
-                            value["structuredContent"] = if modern {
-                                result
-                            } else {
-                                json!({"result":result})
-                            };
-                        }
-                        value
-                    }
+                    Ok(value) => value,
                     Err(err) => {
                         json!({"content":[{"type":"text","text":err.to_string()}],"isError":true})
                     }

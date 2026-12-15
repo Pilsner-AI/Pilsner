@@ -252,12 +252,22 @@ def exercise(binary, root):
         interrupted = send(target, "hold: replacement")
         assert interrupted["activeTurnBehavior"] == "interrupt", interrupted
         until(lambda: saw(target, "text_delta", "seen hold: replacement"))
-        fallback = send(target, "reject: hold: replacement", activeTurnBehavior="steer")
-        assert fallback["activeTurnBehavior"] == "interrupt", fallback
-        assert (fallback.get("disposition") == "turn_started"
-                or fallback.get("deliveryStatus") == "queued"), fallback
-        until(lambda: saw(target, "text_delta", "seen reject: hold: replacement"))
-        pending = send(target, "preserved on archive", activeTurnBehavior="queue")
+        steering = {"activeTurnBehavior": "steer", "idempotencyKey": "explicit-steer"}
+        fallback = send(target, "reject: do not interrupt", **steering)
+        assert fallback["activeTurnBehavior"] == "queue" and fallback["status"] == "running", fallback
+        assert fallback.get("deliveryStatus") == "queued" and "disposition" not in fallback
+        replay = send(target, "reject: do not interrupt", **steering)
+        assert replay["messageId"] == fallback["messageId"] and replay["activeTurnBehavior"] == "queue"
+        assert replay.get("deliveryStatus") == "queued" and "disposition" not in replay
+        observed = [json.loads(line) for line in provider_log.read_text().splitlines()]
+        assert observed[-1] == {"method": "turn/steer", "prompt": "reject: do not interrupt"}, observed
+        assert observed.count(observed[-1]) == 1
+        request = {"activeTurnBehavior": "queue", "idempotencyKey": "preserve-this-prompt"}
+        pending = send(target, "preserved on archive", **request)
+        assert send(target, "preserved on archive", **request)["messageId"] == pending["messageId"]
+        send(target, "different prompt", **request, fail="host")
+        send(target, "preserved on archive", idempotencyKey=request["idempotencyKey"],
+             activeTurnBehavior="interrupt", fail="host")
         assert tool("archive_agent", agentId=target, workspace=second, fail="host") is None
         assert tool("archive_agent", agentId=target[:16], caller=caller) == {"success": True}
         assert rpc("agent.get", id=target)["archived"]
@@ -275,10 +285,11 @@ def exercise(binary, root):
         assert restarted["serverId"] == host["serverId"]
         assert rpc("agent.get", id=target)["archived"]
         assert rpc("agent.restore", id=target)["archived"] is False
+        assert send(target, "preserved on archive", **request)["messageId"] == pending["messageId"]
         rows = rpc("queue.list", id=target)
         assert all(row["held"] for row in rows), rows
         assert [row["id"] for row in rows] == [
-            rejected["messageId"], queued["messageId"], pending["messageId"],
+            rejected["messageId"], queued["messageId"], fallback["messageId"], pending["messageId"],
         ]
         assert not saw(target, "user_message", "preserved on archive")
         rpc("queue.promote", id=target, messageId=pending["messageId"])

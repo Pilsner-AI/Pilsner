@@ -198,10 +198,11 @@ impl Host {
             "create_agent completion callbacks are unavailable"
         );
         let labels = if let Some(value) = args.get("labels") {
-            ensure!(value.is_object(), "labels must be an object");
+            let keys = value.as_object().context("labels must be an object")?;
             ensure!(
-                value.get("paseo.parent-server-id").is_none(),
-                "parentage is managed separately"
+                keys.keys()
+                    .all(|key| !key.trim().to_ascii_lowercase().starts_with("paseo.")),
+                "reserved agent labels cannot be set"
             );
             pilsner_storage::agent_labels(value)?
         } else {

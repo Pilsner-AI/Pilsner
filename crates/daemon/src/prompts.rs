@@ -126,7 +126,6 @@ impl Host {
                 &json!({"id":sender.agent_id}),
             )?;
         }
-        let may_interrupt_on_steer = detailed && source.is_none();
         let catalog = if parts.images.is_empty() {
             None
         } else {
@@ -172,8 +171,16 @@ impl Host {
                     check_adapter(catalog, &record.provider)?;
                 }
                 let running = record.status == "running";
+                // Bind the requested action, not a fallback selected from transient queue state.
+                let intent = (detailed && key.starts_with("mcp-v1-")).then_some(match behavior {
+                    SendBehavior::Queue => "queue",
+                    SendBehavior::Steer => "steer",
+                    SendBehavior::Interrupt => "interrupt",
+                });
                 let mut behavior = behavior;
-                if detailed
+                let replay = intent.is_some() && db.has_message_receipt(&key)?;
+                if !replay
+                    && detailed
                     && parts.sender.is_some()
                     && running
                     && behavior != SendBehavior::Queue
@@ -188,7 +195,8 @@ impl Host {
                     );
                     behavior = SendBehavior::Queue;
                 }
-                if running
+                if !replay
+                    && running
                     && behavior != SendBehavior::Queue
                     && let Some(launch) = &launch
                 {
@@ -200,18 +208,25 @@ impl Host {
                 let mut result = json!({"ok":true});
                 let message = if method == "agent.send" {
                     let prompt = payload["prompt"].as_str().context("missing prompt")?;
-                    let (message, new) = db.enqueue_with_parts(
+                    let (message, new) = db.enqueue_with_intent(
                         &id,
                         &key,
                         prompt,
                         payload["clientMessageId"].as_str(),
                         &parts,
+                        intent,
                     )?;
                     result["accepted"] = json!(true);
                     result["messageId"] = json!(message);
                     if !new {
+                        if detailed {
+                            result["replayed"] = json!(true);
+                        }
                         if db.pending(&id)?.iter().any(|p| p.id == message) {
                             result["deliveryStatus"] = json!("queued");
+                            if detailed {
+                                result["activeTurnBehavior"] = json!("queue");
+                            }
                         }
                         return Ok((None, result, behavior));
                     }
@@ -272,46 +287,18 @@ impl Host {
         }
         if record.status == "running" {
             let msg = string(&receipt, "messageId")?;
-            let mut effective = behavior;
+            // Steering never grants permission to stop a turn. On rejection
+            // the original queue record stays eligible for normal dispatch.
             let applied = if let Some(w) = &worker {
-                let applied = self.active_control(w, &id, &msg, behavior).await?;
-                if !applied
-                    && may_interrupt_on_steer
-                    && behavior == SendBehavior::Steer
-                    && principal
-                        .check(
-                            self.policy.as_ref(),
-                            "agent.stop",
-                            &json!({
-                                "id":id,"agentId":id,"workspaceId":record.workspace_id
-                            }),
-                        )
-                        .is_ok()
-                    && self
-                        .active_control(w, &id, &msg, SendBehavior::Interrupt)
-                        .await?
-                {
-                    let aid = id.clone();
-                    self.db
-                        .call(move |db| db.update_pending(&aid, &msg, "promote", None))
-                        .await?;
-                    self.queue_changed(&id);
-                    effective = SendBehavior::Interrupt;
-                    true
-                } else {
-                    applied
-                }
+                self.active_control(w, &id, &msg, behavior).await?
             } else {
                 false
             };
             if !applied {
                 receipt["deliveryStatus"] = json!("queued");
                 receipt["activeTurnBehavior"] = json!("queue");
-            } else if detailed {
-                receipt["activeTurnBehavior"] = json!(effective);
-                if effective == SendBehavior::Steer {
-                    receipt["disposition"] = json!("steered");
-                }
+            } else if detailed && behavior == SendBehavior::Steer {
+                receipt["disposition"] = json!("steered");
             }
         }
         self.kick(record).await?;
