@@ -109,8 +109,34 @@ impl Host {
             ),
             "reload" => {
                 let next = config::Settings::read(&self.home)?;
-                *self.config.write().await = next;
+                let mut settings = self.config.write().await;
+                for id in &settings.trusted_workspaces {
+                    settings.tunnels.close_workspace(id).await;
+                }
+                *settings = next;
                 Ok(json!({"reloaded":true}))
+            }
+            "tunnel.list" | "tunnel.open" | "tunnel.close" | "tunnel.status" => {
+                let wid = string(&args, "workspaceId")?;
+                let settings = self.config.read().await;
+                let id = wid.clone();
+                let ws = self.db.call(move |db| db.workspace(&id)).await?;
+                ensure!(!ws.archived, "workspace is archived");
+                let trusted = settings.trusted_workspaces.contains(&wid);
+                let manager = &settings.tunnels;
+                if action == "tunnel.list" {
+                    return Ok(json!(manager.list(&wid, trusted)));
+                }
+                let profile = string(args.get("params").unwrap_or(&args), "profile")?;
+                ensure!(trusted, "workspace is not trusted");
+                match action {
+                    "tunnel.open" => Ok(json!(manager.open(&wid, trusted, &profile).await?)),
+                    "tunnel.close" => {
+                        manager.close(&wid, &profile).await?;
+                        Ok(json!({"closed":true}))
+                    }
+                    _ => Ok(json!(manager.status(&wid, &profile).await)),
+                }
             }
             "provider.list" | "provider.refresh" => {
                 let snapshot = self
@@ -150,6 +176,12 @@ impl Host {
                     .call(move |db| db.set_workspace_archived(&id, archive))
                     .await?;
                 if archive {
+                    self.config
+                        .write()
+                        .await
+                        .tunnels
+                        .close_workspace(&indexed)
+                        .await;
                     self.index.evict(&indexed).await?;
                 }
                 Ok(json!({"archived":archive}))

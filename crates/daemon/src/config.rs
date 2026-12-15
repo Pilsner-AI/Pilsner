@@ -175,6 +175,7 @@ pub(crate) fn publish(runtime: &Path, ep: &Endpoint) -> Result<()> {
 // Replace configuration and its derived catalog together on reload.
 pub(crate) struct Settings {
     config: Config,
+    pub tunnels: pilsner_tunnels::TunnelManager,
     pub catalog: Catalog,
     pub forge: pilsner_forge::ForgeBridge,
 }
@@ -234,10 +235,12 @@ impl Settings {
             ..Default::default()
         })?;
         let forge = pilsner_forge::ForgeBridge::new(config.forge.clone())?;
+        let tunnels = pilsner_tunnels::TunnelManager::load(home)?;
         Ok(Self {
             config,
             catalog,
             forge,
+            tunnels,
         })
     }
 }

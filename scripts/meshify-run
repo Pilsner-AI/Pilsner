@@ -25,6 +25,7 @@ for area in "$root" "$root/checkout" "$root/build" "$root/state" "$root/scratch"
 done
 state="$root/state/$slot"
 scratch="$root/scratch/$slot"
+container_tmp="$root/docker/fixtures/$slot"
 cargo="$root/build/cargo"
 extra=()
 if [[ "${PILSNER_OFFLINE:-0}" == 1 ]]; then
@@ -33,15 +34,18 @@ fi
 if rg_bin=$(command -v rg); then
     extra+=(--ro-bind "$rg_bin" "$rg_bin")
 fi
-mkdir -p "$state"/{profile,cache,config,data,local,run,npm,docker,python,pilsner} "$scratch" "$cargo/home" "$cargo/$slot"
-for area in "$state" "$state"/* "$scratch" "$cargo" "$cargo/home" "$cargo/$slot"; do
+for area in "$state" "$scratch" "$root/docker/fixtures" "$container_tmp" "$cargo" "$cargo/home" "$cargo/$slot"; do
+    if [[ -e "$area" || -L "$area" ]]; then verify "$area"; fi
+done
+mkdir -p "$state"/{profile,cache,config,data,local,run,npm,docker,python,pilsner} "$scratch" "$container_tmp" "$cargo/home" "$cargo/$slot"
+for area in "$state" "$state"/* "$scratch" "$container_tmp" "$cargo" "$cargo/home" "$cargo/$slot"; do
     verify "$area"
 done
 # The boot filesystem stays read-only. Even tools that ignore XDG settings
 # see only this slot's Meshify-backed profile and temporary directory.
 exec bwrap --die-with-parent --ro-bind / / --proc /proc --dev /dev \
     --bind "$root/checkout" "$root/checkout" --bind "$root/build" "$root/build" \
-    --bind "$state" "$state" --bind "$scratch" "$scratch" \
+    --bind "$state" "$state" --bind "$scratch" "$scratch" --bind "$container_tmp" "$container_tmp" \
     --tmpfs "$root/private" --tmpfs /run --ro-bind /run/systemd/resolve /run/systemd/resolve \
     --bind "$scratch" /tmp --bind "$scratch" /var/tmp --bind "$state/profile" /home/m "${extra[@]}" \
     --chdir "$(pwd -P)" --unsetenv SSH_AUTH_SOCK \
@@ -51,7 +55,7 @@ exec bwrap --die-with-parent --ro-bind / / --proc /proc --dev /dev \
     --setenv XDG_DATA_HOME "$state/data" --setenv XDG_STATE_HOME "$state/local" \
     --setenv XDG_RUNTIME_DIR "$state/run" --setenv npm_config_cache "$state/npm" \
     --setenv NPM_CONFIG_CACHE "$state/npm" --setenv ELECTRON_CACHE "$state/cache/electron" \
-    --setenv TMPDIR /tmp --setenv TEMP /tmp --setenv TMP /tmp --setenv PILSNER_CONTAINER_TMP "$scratch" \
+    --setenv TMPDIR /tmp --setenv TEMP /tmp --setenv TMP /tmp --setenv PILSNER_CONTAINER_TMP "$container_tmp" \
     --setenv PILSNER_HOME "$state/pilsner" --setenv PYTHONPYCACHEPREFIX "$state/python" \
     --unsetenv DOCKER_CONTEXT --setenv DOCKER_CONFIG "$state/docker" --setenv DOCKER_HOST "unix://$root/docker/run/docker.sock" \
     -- "$@"

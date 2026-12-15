@@ -35,10 +35,11 @@ address. Opening a tunnel makes that service publicly reachable. Use a
 dedicated preview server with its own authentication if it handles private
 data. Neither provider is installed or signed into by Pilsner.
 
-Profiles load when the host creates the manager. Calls are explicit and
-foreground only on Linux; profile loading never starts a process. The host
-must close the workspace's tunnels when trust is revoked, and avoid
-returning status URLs to callers that are no longer authorized. A normal
+Use `pilsner exec WORKSPACE_ID tunnel.list` to see approved profiles. Use
+`pilsner exec WORKSPACE_ID tunnel.open '{"profile":"preview"}'` to start one,
+or substitute `tunnel.status` or `tunnel.close` to inspect or stop it.
+The host closes running tunnels on configuration reload, archive and shutdown.
+Reloading profiles never starts a process. A normal
 close terminates and reaps the foreground CLI. The foreground process is
 also tied to the Linux host process, so a host crash does not leave a
 Pilsner-managed detached tunnel. Pilsner never issues a global reset or

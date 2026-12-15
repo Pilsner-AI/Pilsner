@@ -6,8 +6,9 @@ TypeScript and native platform code. The Rust engine in crates/client-engine
 owns canonical timeline projection, cursor reconciliation, stream search and
 workspace projections. The browser loads its wasm32-unknown-unknown build.
 Electron uses a Node-API binding to the same engine, with sandboxed preload
-calls and a separate engine instance for each window. Mobile bindings and
-native platform qualification remain release dependencies.
+calls and a separate engine instance for each window. Android and iOS use
+an optional Expo module backed by a bounded Rust C interface. The Linux C and
+JNI fixtures do not replace native platform qualification.
 
 The Rust CLI and SDK speak authenticated host requests. The application also
 speaks the pinned session protocol directly. Each WebSocket owns its watches,

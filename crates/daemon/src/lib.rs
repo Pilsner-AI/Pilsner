@@ -238,6 +238,11 @@ pub async fn serve_with_policy(
         task.await??;
     }
     let _ = tokio::time::timeout(Duration::from_secs(10), host.stop_workers()).await;
+    let settings = host.config.write().await;
+    for workspace in &settings.trusted_workspaces {
+        settings.tunnels.close_workspace(workspace).await;
+    }
+    drop(settings);
     host.db.call(|db| db.checkpoint()).await?;
     let _ = fs::remove_file(runtime.join("endpoint.json"));
     drop(lock);

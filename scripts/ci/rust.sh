@@ -44,6 +44,7 @@ case "$mode" in
         python3 tests/host_journey.py target/debug/pilsner
         python3 tests/pairing.py target/debug/pilsner
         python3 tests/ssh_journey.py target/debug/pilsner
+        python3 tests/tunnel_journey.py target/debug/pilsner
     fi
     ;;
   *) echo "unknown Rust phase: $mode" >&2; exit 64 ;;

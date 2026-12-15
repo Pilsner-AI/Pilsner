@@ -2587,6 +2587,7 @@ dependencies = [
  "pilsner-storage",
  "pilsner-terminal",
  "pilsner-terminal-bridge",
+ "pilsner-tunnels",
  "pilsner-usage",
  "pilsner-workspace-bridge",
  "pilsner-workspaces",
@@ -2773,6 +2774,17 @@ dependencies = [
  "tokio",
  "uuid",
  "vt100",
+]
+
+[[package]]
+name = "pilsner-tunnels"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]

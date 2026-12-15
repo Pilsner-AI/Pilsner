@@ -2226,6 +2226,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "pilsner-client-mobile"
+version = "0.1.0"
+dependencies = [
+ "pilsner-client-engine",
+]
+
+[[package]]
 name = "pilsner-daemon"
 version = "0.1.0"
 dependencies = [
@@ -2245,6 +2252,7 @@ dependencies = [
  "pilsner-storage",
  "pilsner-terminal",
  "pilsner-terminal-bridge",
+ "pilsner-tunnels",
  "pilsner-usage",
  "pilsner-workspace-bridge",
  "pilsner-workspaces",
@@ -2316,6 +2324,7 @@ dependencies = [
  "native-tls",
  "postgres",
  "postgres-native-tls",
+ "reqwest",
  "rrule",
  "rusqlite",
  "serde",
@@ -2478,6 +2487,18 @@ dependencies = [
  "libc",
  "pilsner-terminal",
  "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "pilsner-tunnels"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
  "tokio",
 ]
 

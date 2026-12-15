@@ -407,6 +407,8 @@ fn classify(method: &str) -> Option<Action> {
         | "fs.entry.delete.request" => Action::ToolRequest,
         "provider.refresh" | "refresh_providers_snapshot_request" => Action::ProviderChoice,
         "agent.turn" => Action::AgentTurn,
+        "tunnel.list" | "tunnel.status" => Action::WorkspaceOpen,
+        "tunnel.open" | "tunnel.close" => Action::ToolRequest,
         "provider.list"
         | "project.list"
         | "workspace.list"
