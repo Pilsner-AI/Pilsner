@@ -1,0 +1,199 @@
+use pilsner_usage::{AgentScope, UsageService};
+use serde_json::{Value, json};
+use std::fs;
+use tempfile::TempDir;
+
+fn configure(home: &TempDir, accounts: Value) {
+    let dir = home.path().join("data");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("usage-sources.json"),
+        json!({"version":1,"accounts":accounts}).to_string(),
+    )
+    .unwrap();
+}
+
+async fn list(service: &UsageService, options: Value, scope: Option<&AgentScope>) -> Vec<Value> {
+    let mut request = json!({"type":"usage.list_reports.request","requestId":"test"});
+    for (key, value) in options.as_object().unwrap() {
+        request[key] = value.clone();
+    }
+    service.wire(&request, scope).await.unwrap()
+}
+
+fn entry(messages: &[Value], i: usize) -> &Value {
+    &messages[i]["payload"]["report"]
+}
+
+#[tokio::test]
+async fn modern_and_legacy_requests_keep_agent_scopes_separate() {
+    let home = TempDir::new().unwrap();
+    configure(
+        &home,
+        json!([
+            {"source":"codex","key":"one","label":"Development","fixture":{"rate_limit":{"primary_window":{"used_percent":"22","limit_window_seconds":18000}},"email":"not-on-wire@example.invalid"}},
+            {"source":"codex","key":"one","agentId":"agt_one","provider":"codex","fixture":{"rate_limit":{"primary_window":{"used_percent":72,"limit_window_seconds":604800}}}},
+            {"source":"codex","key":"one","agentId":"agt_two","provider":"codex","fixture":{"rate_limit":{"primary_window":{"used_percent":91}}}}
+        ]),
+    );
+    let service = UsageService::new(home.path(), true);
+    let global = list(&service, json!({}), None).await;
+    assert_eq!(global.len(), 2);
+    assert_eq!(global[0]["type"], "usage.list_reports.update");
+    assert_eq!(entry(&global, 0)["report"]["windows"][0]["usedPct"], 22.);
+    assert_eq!(entry(&global, 0)["report"]["windows"][0]["id"], "five_hour");
+    assert!(!global[0].to_string().contains("example.invalid"));
+    assert_eq!(
+        global[1],
+        json!({"type":"usage.list_reports.response","payload":{"requestId":"test","error":null}})
+    );
+
+    for (agent, pct, id) in [
+        ("agt_one", 72., "weekly"),
+        ("agt_two", 91., "unknown_primary"),
+    ] {
+        let scope = AgentScope {
+            id: agent.into(),
+            provider: "codex".into(),
+        };
+        let result = list(
+            &service,
+            json!({"agentId":agent,"reportIds":["codex:one"]}),
+            Some(&scope),
+        )
+        .await;
+        assert_eq!(result.len(), 2);
+        assert_eq!(entry(&result, 0)["report"]["windows"][0]["usedPct"], pct);
+        assert_eq!(entry(&result, 0)["report"]["windows"][0]["id"], id);
+    }
+    assert_eq!(list(&service, json!({"reportIds":[]}), None).await.len(), 1);
+    assert_eq!(
+        list(&service, json!({"agentId":"missing"}), None).await[0]["payload"]["error"],
+        "Unknown agent."
+    );
+
+    let legacy = service
+        .wire(
+            &json!({"type":"provider.usage.list.request","requestId":"legacy"}),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(legacy[0]["type"], "provider.usage.list.response");
+    let report = &legacy[0]["payload"]["providers"][0];
+    assert_eq!(report["providerId"], "codex");
+    assert_eq!(report["displayName"], "Codex (Development)");
+    assert_eq!(report["fetchedAt"], entry(&global, 0)["fetchedAt"]);
+    assert!(report["planLabel"].is_null());
+}
+
+#[tokio::test]
+async fn manual_reports_only_fetch_when_requested_and_configuration_errors_are_sanitized() {
+    let home = TempDir::new().unwrap();
+    configure(
+        &home,
+        json!([
+            {"source":"copilot","key":"manual","manual":true,"fixture":{"copilot_plan":"individual","quota_snapshots":{"premium_interactions":{"percent_remaining":30}}}},
+            {"source":"openrouter-host","key":"missing","native":{"tokenEnv":"PILSNER_USAGE_TEST_MISSING_07149"}}
+        ]),
+    );
+    let service = UsageService::new(home.path(), true);
+    let manual = json!({"reportIds":["copilot:manual"]});
+    let first = list(&service, manual.clone(), None).await;
+    assert_eq!(entry(&first, 0)["refresh"], "manual");
+    assert_eq!(entry(&first, 0)["report"]["status"], "not_fetched");
+    let refreshed = list(
+        &service,
+        json!({"reportIds":["copilot:manual"],"forceRefresh":true}),
+        None,
+    )
+    .await;
+    assert_eq!(entry(&refreshed, 0)["report"]["windows"][0]["usedPct"], 70.);
+    assert!(!entry(&refreshed, 0)["successfulAt"].is_null());
+    assert_eq!(list(&service, manual, None).await, refreshed);
+    let missing = list(
+        &service,
+        json!({"reportIds":["openrouter-host:missing"]}),
+        None,
+    )
+    .await;
+    assert_eq!(entry(&missing, 0)["report"]["status"], "error");
+    assert!(
+        !missing[0]
+            .to_string()
+            .contains("PILSNER_USAGE_TEST_MISSING")
+    );
+
+    configure(
+        &home,
+        json!([{"source":"openrouter-host","key":"unsafe","native":{"tokenEnv":"HOME"}}]),
+    );
+    assert_eq!(
+        list(&service, json!({}), None).await[0]["payload"]["error"],
+        "Invalid usage account configuration; see the usage source documentation."
+    );
+    let disabled = UsageService::new(home.path(), false);
+    assert_eq!(
+        list(&disabled, json!({"forceRefresh":true}), None).await[0]["payload"]["error"],
+        "Usage is off on this host."
+    );
+    let legacy = disabled
+        .wire(
+            &json!({"type":"provider.usage.list.request","requestId":"end"}),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(legacy[0]["type"], "rpc_error");
+    assert_eq!(legacy[0]["payload"]["code"], "provider_usage_list_failed");
+}
+
+#[tokio::test]
+async fn bundled_responses_preserve_quota_units_windows_and_balances() {
+    let home = TempDir::new().unwrap();
+    configure(
+        &home,
+        json!([
+            {"source":"claude","key":"one","fixture":{"five_hour":{"utilization":0},"limits":[{"kind":"weekly_scoped","percent":"41","scope":{"model":{"id":"fable-pro","display_name":"Fable Pro"}}}],"extra_usage":{"currency":"USD","used_credits":135,"monthly_limit":300}}},
+            {"source":"cursor","key":"one","fixture":{"billingCycleEnd":1797320000000_i64,"planUsage":{"totalSpend":752,"limit":1200}}},
+            {"source":"grok","key":"one","fixture":{"config":{"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY"},"creditUsagePercent":"33","monthlyLimit":{"val":"100"},"used":{"val":"33"}}}},
+            {"source":"kimi","key":"one","fixture":{"usage":{"limit":"400","remaining":"300"}}},
+            {"source":"minimax","key":"one","fixture":{"model_remains":[{"model_name":"M2.7","current_interval_total_count":1000,"current_interval_usage_count":800}]}},
+            {"source":"zai","key":"one","fixture":{"data":[{"productName":"Pro","status":"active"}]}},
+            {"source":"openrouter-host","key":"key","fixture":{"data":{"usage_daily":0.25,"usage_weekly":1.25,"usage_monthly":2.25}}},
+            {"source":"openrouter-host","key":"credits","fixture":{"data":{"total_credits":50,"total_usage":25}}},
+            {"source":"opencode-go","key":"one","fixture":{"usage":{"rolling":{"status":"rate-limited","percent":92}}}},
+            {"source":"omp","key":"one","fixture":{"reports":[{"provider":"codex","limits":[{"id":"daily","window":{"durationMs":86400000},"amount":{"usedFraction":0.25}}]}]}},
+            {"source":"amp","key":"one","fixture":{"reports":[{"provider":"amp","limits":[{"id":"credits","amount":{"remaining":2,"unit":"usd"}}]}]}}
+        ]),
+    );
+    let service = UsageService::new(home.path(), true);
+    let result = list(&service, json!({}), None).await;
+    assert_eq!(result.len(), 12);
+    let report = |name: &str| {
+        &result
+            .iter()
+            .find(|m| m["payload"]["report"]["id"] == name)
+            .unwrap()["payload"]["report"]["report"]
+    };
+    assert_eq!(report("claude:one")["windows"][0]["usedPct"], 0.);
+    assert_eq!(
+        report("claude:one")["windows"][1]["id"],
+        "weekly_model_fable-pro"
+    );
+    assert_eq!(report("claude:one")["balances"][0]["remaining"], 1.65);
+    assert_eq!(report("cursor:one")["balances"][0]["used"], 7.52);
+    assert_eq!(report("grok:one")["windows"][0]["id"], "weekly");
+    assert_eq!(report("grok:one")["balances"][0]["used"], 33.);
+    assert_eq!(report("kimi:one")["windows"][0]["usedPct"], 25.);
+    assert_eq!(report("minimax:one")["windows"][0]["usedPct"], 20.);
+    assert_eq!(report("zai:one")["planLabel"], "Pro");
+    assert_eq!(report("openrouter-host:key")["balances"][0]["used"], 0.25);
+    assert_eq!(
+        report("openrouter-host:credits")["balances"][0]["remaining"],
+        25.
+    );
+    assert_eq!(report("opencode-go:one")["windows"][0]["tone"], "danger");
+    assert_eq!(report("omp:one")["windows"][0]["durationSeconds"], 86400);
+    assert_eq!(report("amp:one")["balances"][0]["unit"], "usd");
+}
