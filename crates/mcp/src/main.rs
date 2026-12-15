@@ -1,6 +1,7 @@
 //! A bounded newline-delimited JSON-RPC server on standard I/O.
 mod activity;
 mod providers;
+mod schedules;
 mod scripts;
 mod tools;
 mod workspaces;
@@ -170,9 +171,11 @@ impl Server {
                 let script_tool = scripts::handles(name);
                 let provider_tool = providers::handles(name);
                 let activity_tool = activity::handles(name);
+                let schedule_tool = schedules::handles(name);
                 let modern = script_tool
                     || provider_tool
                     || activity_tool
+                    || schedule_tool
                     || (tools::workspace_tool(name)
                         && !(matches!(name, "list_workspaces" | "list_agents")
                             && args.get("archived").is_some()));
@@ -182,6 +185,8 @@ impl Server {
                     providers::prepare(name, args)
                 } else if activity_tool {
                     activity::prepare(name, args)
+                } else if schedule_tool {
+                    schedules::prepare(name, args)
                 } else if modern {
                     workspaces::prepare(name, args)
                 } else {
@@ -223,6 +228,14 @@ impl Server {
                     args["workspaceId"] = json!(workspace);
                 }
                 let mode = (name == "set_agent_mode").then(|| args["settings"]["modeId"].clone());
+                if rpc == "schedule.tools.create" {
+                    if let Some(workspace) = &self.workspace_id {
+                        args["workspaceId"] = json!(workspace);
+                    }
+                    if let Some(agent) = &self.agent_id {
+                        args["callerAgentId"] = json!(agent);
+                    }
+                }
                 let key = format!("mcp-{}", Uuid::new_v4().simple());
                 let reply = self.cli.request(rpc, &args, &key).await.and_then(|result| {
                     if script_tool {

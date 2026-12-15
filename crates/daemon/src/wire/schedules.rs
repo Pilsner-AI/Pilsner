@@ -97,10 +97,14 @@ async fn invoke(
     principal: &access::Principal,
     id: String,
     request: String,
+    new_agent_only: bool,
 ) -> Result<()> {
     let home = h.home.clone();
     let (mut store, invocation) = tokio::task::spawn_blocking(move || -> Result<_> {
         let mut store = Schedules::open(&home)?;
+        if new_agent_only {
+            require_new_agent(&store.get(&id)?)?;
+        }
         let invocation = store.begin_manual(&id, Some(&request), Utc::now().timestamp())?;
         Ok((store, invocation))
     })
@@ -142,31 +146,43 @@ async fn perform(
     principal: &access::Principal,
     m: &Value,
     kind: &str,
+    new_agent_only: bool,
 ) -> Result<Value> {
     let request = string(m, "requestId")?;
     let now = Utc::now().timestamp();
     let mut id = m["scheduleId"].as_str().unwrap_or_default().to_owned();
     if kind == "schedule/create" {
-        let spec = Spec {
-            name: m["name"]
-                .as_str()
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or("Scheduled task")
-                .into(),
-            trigger: cadence(&m["cadence"])?,
-            target: target(h, &m["target"]).await?,
-            prompt: string(m, "prompt")?,
+        let spec = if new_agent_only {
+            create_mcp_spec(h, m).await?
+        } else {
+            Spec {
+                name: m["name"]
+                    .as_str()
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or("Scheduled task")
+                    .into(),
+                trigger: cadence(&m["cadence"])?,
+                target: target(h, &m["target"]).await?,
+                prompt: string(m, "prompt")?,
+            }
         };
         let limits = Limits {
             max_runs: m
                 .get("maxRuns")
                 .map(|v| serde_json::from_value(v.clone()))
                 .transpose()?,
-            expires_at: m["expiresAt"]
-                .as_str()
-                .map(DateTime::parse_from_rfc3339)
-                .transpose()?
-                .map(|d| d.timestamp()),
+            expires_at: if new_agent_only {
+                m["expiresIn"]
+                    .as_str()
+                    .map(|d| expiry(now, d))
+                    .transpose()?
+            } else {
+                m["expiresAt"]
+                    .as_str()
+                    .map(DateTime::parse_from_rfc3339)
+                    .transpose()?
+                    .map(|d| d.timestamp())
+            },
         };
         let home = h.home.clone();
         let key = request.clone();
@@ -176,10 +192,10 @@ async fn perform(
         .await??;
         id = job.id;
         if created && m["runOnCreate"] == true {
-            invoke(h, principal, id.clone(), request).await?;
+            invoke(h, principal, id.clone(), request, new_agent_only).await?;
         }
     } else if kind == "schedule/run-once" {
-        invoke(h, principal, id.clone(), request).await?;
+        invoke(h, principal, id.clone(), request, new_agent_only).await?;
     }
     let dirs =
         h.db.call(|db| {
@@ -196,17 +212,35 @@ async fn perform(
     let action = kind.to_owned();
     tokio::task::spawn_blocking(move || {
         let mut store = Schedules::open(&home)?;
+        // Schedule IDs are never reused; editing cannot change a target's variant.
+        let scoped = if new_agent_only && action != "schedule/list" {
+            let schedule = store.get(&id)?;
+            require_new_agent(&schedule)?;
+            Some(schedule)
+        } else {
+            None
+        };
         let schedule = match action.as_str() {
             "schedule/list" => {
                 let schedules = store
                     .list()?
                     .into_iter()
-                    .map(|s| project(&store, s, &dirs, false, now))
+                    .filter(|s| !new_agent_only || is_new_agent(s))
+                    .map(|s| project(&store, s, &dirs, false, now, new_agent_only))
                     .collect::<Result<Vec<_>>>()?;
                 return Ok(json!({"schedules":schedules,"error":null}));
             }
-            "schedule/logs" => return Ok(json!({"runs":logs(&store,&id)?,"error":null})),
+            "schedule/logs" => {
+                let mut runs = logs(&store, &id)?;
+                if new_agent_only {
+                    runs.reverse();
+                }
+                return Ok(json!({"runs":runs,"error":null}));
+            }
             "schedule/pause" | "schedule/resume" => {
+                if let Some(schedule) = &scoped {
+                    ensure!(!schedule.completed(now), "schedule has completed");
+                }
                 store.enable(&id, action == "schedule/resume", now)?
             }
             "schedule/delete" => {
@@ -222,25 +256,55 @@ async fn perform(
                 );
                 let name = input
                     .get("name")
-                    .map(|v| v.as_str().unwrap_or("Scheduled task").to_owned());
+                    .map(|v| {
+                        v.as_str()
+                            .filter(|s| !new_agent_only || !s.is_empty())
+                            .unwrap_or("Scheduled task")
+                            .to_owned()
+                    });
                 let prompt = input["prompt"].as_str().map(str::to_owned);
-                let trigger = input.get("cadence").map(cadence).transpose()?;
+                let trigger = if let Some(schedule) = &scoped {
+                    input["cron"].as_str().map(|expression| {
+                        let timezone =
+                            input["timezone"].as_str().or(match &schedule.spec.trigger {
+                                Trigger::ZonedCron { timezone, .. } => Some(timezone.as_str()),
+                                _ => None,
+                            });
+                        match timezone {
+                            Some(timezone) => Trigger::ZonedCron {
+                                expression: expression.to_owned(),
+                                timezone: timezone.to_owned(),
+                            },
+                            None => Trigger::Cron {
+                                expression: expression.to_owned(),
+                            },
+                        }
+                    })
+                } else {
+                    input.get("cadence").map(cadence).transpose()?
+                };
                 store.edit(&id, name, prompt, trigger, now)?
             }
-            _ => store.get(&id)?,
+            _ => match scoped {
+                Some(schedule) => schedule,
+                None => store.get(&id)?,
+            },
         };
         let detailed = matches!(
             action.as_str(),
             "schedule/inspect" | "schedule/run-once" | "schedule/update"
         );
-        Ok(json!({"schedule":project(&store,schedule,&dirs,detailed,now)?,"error":null}))
+        if new_agent_only && matches!(action.as_str(), "schedule/pause" | "schedule/resume") {
+            return Ok(json!({"success":true}));
+        }
+        Ok(json!({"schedule":project(&store, schedule, &dirs, detailed, now, new_agent_only)?,"error":null}))
     })
     .await?
 }
 
 pub(super) async fn handle(h: &Arc<Host>, principal: &access::Principal, m: &Value) -> Value {
     let kind = m["type"].as_str().unwrap_or("");
-    let mut reply = match perform(h, principal, m, kind).await {
+    let mut reply = match perform(h, principal, m, kind, false).await {
         Ok(reply) => reply,
         Err(e) => {
             let mut v = match kind {
@@ -283,6 +347,7 @@ fn project(
     dirs: &HashMap<String, String>,
     detail: bool,
     now: i64,
+    mcp: bool,
 ) -> Result<Value> {
     let cadence = match &s.spec.trigger {
         Trigger::Cron { expression } => {
@@ -311,6 +376,9 @@ fn project(
         } => {
             let cwd = dirs.get(id).context("schedule workspace is missing")?;
             let mut config = json!({"provider":provider,"cwd":cwd,"isolation":"local"});
+            if mcp {
+                config["archiveOnFinish"] = json!(false);
+            }
             if let Some(model) = model {
                 config["model"] = json!(model);
             }
@@ -338,7 +406,385 @@ fn project(
         "lastRunAt":s.last_attempt_at.map(stamp).transpose()?,"pausedAt":s.paused_at.map(stamp).transpose()?,
         "expiresAt":s.expires_at.map(stamp).transpose()?,"maxRuns":s.max_runs});
     if detail {
-        data["runs"] = json!(logs(store, &s.id)?);
+        let mut runs = logs(store, &s.id)?;
+        if mcp {
+            runs.reverse();
+        }
+        data["runs"] = json!(runs);
     }
     Ok(data)
+}
+
+pub(super) fn mcp_kind(action: &str) -> Option<&'static str> {
+    Some(match action {
+        "schedule.tools.list" => "schedule/list",
+        "schedule.tools.inspect" => "schedule/inspect",
+        "schedule.tools.logs" => "schedule/logs",
+        "schedule.tools.pause" => "schedule/pause",
+        "schedule.tools.resume" => "schedule/resume",
+        "schedule.tools.delete" => "schedule/delete",
+        "schedule.tools.run-once" => "schedule/run-once",
+        "schedule.tools.create" => "schedule/create",
+        "schedule.tools.update" => "schedule/update",
+        _ => return None,
+    })
+}
+
+fn is_new_agent(schedule: &Schedule) -> bool {
+    matches!(
+        schedule.spec.target,
+        Target::Workspace { .. } | Target::WorkspaceAgent { .. }
+    )
+}
+
+fn require_new_agent(schedule: &Schedule) -> Result<()> {
+    ensure!(is_new_agent(schedule), "unknown schedule ID");
+    Ok(())
+}
+
+pub(super) async fn mcp(
+    h: &Arc<Host>,
+    principal: &access::Principal,
+    kind: &str,
+    args: &Value,
+    key: String,
+) -> Result<Value> {
+    let object = args
+        .as_object()
+        .context("expected schedule tool arguments")?;
+    let allowed = match kind {
+        "schedule/list" => &[][..],
+        "schedule/create" => &[
+            "prompt",
+            "cron",
+            "timezone",
+            "name",
+            "provider",
+            "cwd",
+            "isolation",
+            "archiveOnFinish",
+            "maxRuns",
+            "expiresIn",
+            "workspaceId",
+            "callerAgentId",
+        ][..],
+        "schedule/update" => &["scheduleId", "prompt", "cron", "timezone", "name"][..],
+        _ => &["scheduleId"][..],
+    };
+    for (key, value) in object {
+        ensure!(
+            allowed.contains(&key.as_str()),
+            "unsupported schedule argument"
+        );
+        let max = match key.as_str() {
+            "scheduleId" | "workspaceId" | "callerAgentId" => 256,
+            "prompt" => 32 * 1024,
+            "cron" | "timezone" | "name" => 128,
+            "provider" => 513,
+            "cwd" => 4096,
+            "expiresIn" => 64,
+            "archiveOnFinish" => {
+                ensure!(*value == false, "automatic archival is unsupported");
+                continue;
+            }
+            "isolation" => {
+                ensure!(*value == "local", "worktree isolation is unsupported");
+                continue;
+            }
+            "maxRuns" => {
+                ensure!(
+                    value.as_u64().is_some_and(|n| (1..=1_000_000).contains(&n)),
+                    "invalid run limit"
+                );
+                continue;
+            }
+            _ => anyhow::bail!("unsupported schedule argument"),
+        };
+        if key == "name" && kind == "schedule/update" && value.is_null() {
+            continue;
+        }
+        ensure!(
+            value.as_str().is_some_and(|s| s.len() <= max
+                && !s.contains('\0')
+                && (key == "name" || !s.trim().is_empty())),
+            "invalid schedule text argument"
+        );
+    }
+    ensure!(
+        args.get("timezone").is_none() || args.get("cron").is_some(),
+        "timezone requires cron"
+    );
+    let mut input = args.clone();
+    for value in input
+        .as_object_mut()
+        .expect("validated object")
+        .values_mut()
+    {
+        if let Some(s) = value.as_str() {
+            *value = json!(s.trim());
+        }
+    }
+    input["requestId"] = json!(key);
+    if !matches!(kind, "schedule/list" | "schedule/create") {
+        string(&input, "scheduleId")?;
+    }
+    let mut reply = perform(h, principal, &input, kind, true).await?;
+    Ok(match kind {
+        "schedule/list" => json!({"schedules":reply["schedules"].take()}),
+        "schedule/logs" => json!({"runs":reply["runs"].take()}),
+        "schedule/delete" => json!({"success":true}),
+        "schedule/pause" | "schedule/resume" => reply,
+        _ => reply["schedule"].take(),
+    })
+}
+
+async fn create_mcp_spec(h: &Host, input: &Value) -> Result<Spec> {
+    ensure!(
+        input["archiveOnFinish"] == false,
+        "set archiveOnFinish to false; automatic archival is unsupported"
+    );
+    let prompt = string(input, "prompt")?;
+    let expression = string(input, "cron")?;
+    let trigger = match input["timezone"].as_str() {
+        Some(timezone) => Trigger::ZonedCron {
+            expression,
+            timezone: timezone.to_owned(),
+        },
+        None => Trigger::Cron { expression },
+    };
+    let opt = |key: &str| input[key].as_str().map(str::to_owned);
+    let cwd = opt("cwd");
+    let launch_workspace = opt("workspaceId");
+    let caller_id = opt("callerAgentId");
+    let (workspace, caller) =
+        h.db.call(move |db| {
+            let caller = caller_id.as_deref().map(|id| db.agent(id)).transpose()?;
+            if let Some(agent) = &caller {
+                ensure!(
+                    !agent.archived
+                        && launch_workspace
+                            .as_ref()
+                            .is_none_or(|w| w == &agent.workspace_id),
+                    "caller agent does not belong to the launch workspace"
+                );
+            }
+            let default_workspace =
+                launch_workspace.or_else(|| caller.as_ref().map(|a| a.workspace_id.clone()));
+            let launch = default_workspace
+                .as_deref()
+                .map(|id| db.workspace(id))
+                .transpose()?;
+            ensure!(
+                launch.as_ref().is_none_or(|w| !w.archived),
+                "launch workspace is archived"
+            );
+            let workspace = match (cwd, launch) {
+                (None, Some(w)) => w,
+                (None, None) => anyhow::bail!("cwd is required without a launch workspace"),
+                (Some(cwd), Some(w)) if cwd == w.cwd => w,
+                (Some(cwd), _) => {
+                    let mut candidates = db.workspaces(false)?.into_iter().filter(|w| w.cwd == cwd);
+                    let workspace = candidates
+                        .next()
+                        .context("target workspace is not registered")?;
+                    ensure!(
+                        candidates.next().is_none(),
+                        "multiple workspaces share this directory"
+                    );
+                    workspace
+                }
+            };
+            Ok((workspace.id, caller))
+        })
+        .await?;
+    let (provider, model) = match opt("provider") {
+        Some(value) => match value.split_once('/') {
+            Some((provider, model)) => {
+                let model = model.trim();
+                ensure!(!model.is_empty(), "invalid provider model");
+                (provider.trim().to_owned(), Some(model.to_owned()))
+            }
+            None => (value, None),
+        },
+        None => {
+            let agent = caller
+                .as_ref()
+                .context("provider is required without a launch agent")?;
+            (agent.provider.clone(), agent.model.clone())
+        }
+    };
+    ensure!(
+        h.config.read().await.catalog.enabled(&provider),
+        "unknown or disabled provider"
+    );
+    let mode_id = caller
+        .filter(|a| a.provider == provider)
+        .and_then(|a| a.mode_id);
+    Ok(Spec {
+        name: input["name"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Scheduled task")
+            .to_owned(),
+        trigger,
+        target: Target::WorkspaceAgent {
+            id: workspace,
+            provider,
+            model,
+            mode_id,
+            title: None,
+        },
+        prompt,
+    })
+}
+
+fn expiry(now: i64, mut input: &str) -> Result<i64> {
+    let mut seconds = 0_i64;
+    let bare_seconds = input.bytes().all(|byte| byte.is_ascii_digit());
+    while !input.is_empty() {
+        let digits = input.bytes().take_while(u8::is_ascii_digit).count();
+        let (number, rest) = input.split_at(digits);
+        let number: i64 = number.parse().context("invalid expiry duration")?;
+        let multiplier = match rest.as_bytes().first() {
+            Some(b's') => 1,
+            None if bare_seconds => 1,
+            Some(b'm') => 60,
+            Some(b'h') => 3600,
+            _ => anyhow::bail!("invalid expiry duration; use seconds, s, m or h"),
+        };
+        seconds = number
+            .checked_mul(multiplier)
+            .and_then(|part| seconds.checked_add(part))
+            .context("expiry duration too large")?;
+        input = rest.get(1..).unwrap_or_default();
+    }
+    let expiry = now
+        .checked_add(seconds)
+        .and_then(|end| DateTime::from_timestamp(end, 0))
+        .context("expiry duration too large")?;
+    ensure!(
+        seconds > 0 && expiry.timestamp() <= 253_402_300_799,
+        "expiry must be positive and within the supported timestamp range"
+    );
+    Ok(expiry.timestamp())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::access::{AccessPolicy, Origin};
+    use pilsner_client::{Auth, Client};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
+    use tokio::time::{sleep, timeout};
+
+    struct SchedulePolicy(AtomicBool);
+
+    impl AccessPolicy for SchedulePolicy {
+        fn authorize(
+            &self,
+            origin: Origin,
+            _: Option<&str>,
+            method: &str,
+            args: &Value,
+        ) -> Result<()> {
+            ensure!(origin == Origin::Local, "expected a local principal");
+            ensure!(
+                !method.starts_with("schedule.tools."),
+                "unmapped schedule alias"
+            );
+            if method == "schedule/run-once" {
+                ensure!(
+                    args["scheduleId"].is_string() || args["workspaceId"].is_string(),
+                    "missing schedule authorization scope"
+                );
+                ensure!(self.0.load(Ordering::SeqCst), "schedule policy denied");
+            }
+            if method == "agent.create" {
+                ensure!(
+                    args["workspaceId"].is_string(),
+                    "missing resolved workspace"
+                );
+                anyhow::bail!("agent creation policy denied");
+            }
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn mcp_run_checks_schedule_and_agent_policy_and_keeps_the_receipt() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let home = temp.path().join("home");
+        crate::init_home(&home)?;
+        let policy = Arc::new(SchedulePolicy(AtomicBool::new(false)));
+        let listen = Some("127.0.0.1:0".to_owned());
+        let worker = tokio::spawn(crate::serve_with_policy(
+            home.clone(),
+            listen,
+            None,
+            policy.clone(),
+        ));
+        let endpoint = timeout(Duration::from_secs(5), async {
+            loop {
+                if let Ok(endpoint) = crate::read_endpoint(&home) {
+                    break endpoint;
+                }
+                sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await?;
+        let token = std::fs::read_to_string(home.join("runtime/local-credential"))?;
+        let mut client =
+            Client::connect(&format!("ws://{}/ws", endpoint.listen), Auth::Local(token)).await?;
+        let workspace = client
+            .request("workspace.create", json!({"cwd":temp.path()}))
+            .await?;
+        let id = workspace["id"].as_str().context("missing workspace id")?;
+        let schedule = Schedules::open(&home)?.add(
+            Spec {
+                name: "policy fixture".into(),
+                target: Target::Workspace {
+                    id: id.into(),
+                    provider: "codex".into(),
+                    model: None,
+                },
+                prompt: "denied operation".into(),
+                trigger: Trigger::Cron {
+                    expression: "0 0 1 1 *".into(),
+                },
+            },
+            false,
+            Utc::now().timestamp(),
+        )?;
+        let args = json!({"scheduleId":schedule.id});
+        let rpc = "schedule.tools.run-once";
+        let blocked = client
+            .request_keyed(rpc, args.clone(), "fixture")
+            .await
+            .unwrap_err();
+        assert!(
+            blocked.to_string().contains("schedule policy denied"),
+            "{blocked}"
+        );
+        assert!(Schedules::open(&home)?.runs(&schedule.id)?.is_empty());
+
+        policy.0.store(true, Ordering::SeqCst);
+        let blocked = client
+            .request_keyed(rpc, args.clone(), "fixture")
+            .await
+            .unwrap_err();
+        assert!(
+            blocked.to_string().contains("agent creation policy denied"),
+            "{blocked}"
+        );
+        let result = client.request_keyed(rpc, args, "fixture").await?;
+        assert_eq!(result["runs"].as_array().map(Vec::len), Some(1));
+        assert_eq!(result["runs"][0]["status"], "failed");
+        assert_eq!(result["runs"][0]["agentId"], Value::Null);
+        assert_eq!(client.request("agent.list", json!({})).await?, json!([]));
+
+        client.request("daemon.stop", json!({})).await?;
+        timeout(Duration::from_secs(5), worker).await???;
+        Ok(())
+    }
 }

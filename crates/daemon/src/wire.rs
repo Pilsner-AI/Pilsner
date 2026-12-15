@@ -225,8 +225,12 @@ async fn handle(
                     json!({"subscribed":true})
                 }
                 _ => {
-                    h.dispatch(principal, action, m["args"].clone(), key)
-                        .await?
+                    if let Some(kind) = schedules::mcp_kind(action) {
+                        schedules::mcp(h, principal, kind, &m["args"], key).await?
+                    } else {
+                        h.dispatch(principal, action, m["args"].clone(), key)
+                            .await?
+                    }
                 }
             };
             Ok(frame("pilsner.response", json!({"result":result})))
@@ -784,7 +788,13 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                         // These RPCs authorize the resolved ID in dispatch.
                         let resolves_agent = m["type"] == "pilsner.request"
                             && matches!(method, "agent.status" | "agent.update" | "agent.activity");
-                        if !resolves_agent && let Err(e)=authorized(method,input){
+                        // MCP schedule aliases use the same checks as graphical requests.
+                        let policy_method = if m["type"] == "pilsner.request" {
+                            schedules::mcp_kind(method).unwrap_or(method)
+                        } else {
+                            method
+                        };
+                        if !resolves_agent && let Err(e)=authorized(policy_method,input){
                             if send(&mut ws,protocol_error(&m["requestId"],&e.to_string())).await.is_err(){break;}
                             continue;
                         }

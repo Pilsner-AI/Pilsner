@@ -1,0 +1,147 @@
+//! MCP schedule metadata and input preparation.
+use serde_json::{Value, json};
+
+const TOOLS: &[(&str, &str, &str)] = &[
+    (
+        "list_schedules",
+        "List schedules that start new agents.",
+        "schedule.tools.list",
+    ),
+    (
+        "inspect_schedule",
+        "Inspect a schedule and its run history.",
+        "schedule.tools.inspect",
+    ),
+    (
+        "pause_schedule",
+        "Pause an active schedule.",
+        "schedule.tools.pause",
+    ),
+    (
+        "resume_schedule",
+        "Resume a paused schedule.",
+        "schedule.tools.resume",
+    ),
+    (
+        "delete_schedule",
+        "Delete a paused schedule permanently.",
+        "schedule.tools.delete",
+    ),
+    (
+        "schedule_logs",
+        "Get a schedule's run history.",
+        "schedule.tools.logs",
+    ),
+    (
+        "run_schedule_once",
+        "Run a schedule immediately without changing its cron cadence.",
+        "schedule.tools.run-once",
+    ),
+    (
+        "create_schedule",
+        "Create a cron schedule that starts an agent in a registered local workspace. Set archiveOnFinish to false to keep the run.",
+        "schedule.tools.create",
+    ),
+    (
+        "update_schedule",
+        "Change the name, prompt or cron cadence of a paused schedule.",
+        "schedule.tools.update",
+    ),
+];
+
+pub(super) fn handles(name: &str) -> bool {
+    TOOLS.iter().any(|(tool, _, _)| *tool == name)
+}
+
+fn text(max: usize) -> Value {
+    json!({"type":"string","minLength":1,"maxLength":max})
+}
+
+fn schema(name: &str) -> (Value, Vec<&'static str>) {
+    let mut fields = json!({});
+    let mut required = Vec::new();
+    if !matches!(name, "create_schedule" | "list_schedules") {
+        fields["id"] = text(256);
+        required.push("id");
+    }
+    if matches!(name, "create_schedule" | "update_schedule") {
+        fields["name"] = if name == "update_schedule" {
+            json!({"type":["string","null"],"maxLength":128})
+        } else {
+            json!({"type":"string","maxLength":128})
+        };
+        fields["prompt"] = text(32 * 1024);
+        fields["cron"] = text(128);
+        fields["timezone"] = text(128);
+    }
+    if name == "create_schedule" {
+        fields["provider"] = json!({"type":"string","minLength":1,"maxLength":513,
+            "description":"Provider or provider/model. Required without a launch agent."});
+        fields["cwd"] = json!({"type":"string","minLength":1,"maxLength":4096,
+            "description":"Registered working directory. Required without a launch workspace."});
+        fields["isolation"] = json!({"type":"string","enum":["local"]});
+        fields["archiveOnFinish"] = json!({"type":"boolean","const":false});
+        fields["maxRuns"] = json!({"type":"integer","minimum":1,"maximum":1000000});
+        fields["expiresIn"] = json!({"type":"string","minLength":1,"maxLength":64,
+            "description":"Seconds or a duration such as 5m or 2h30m."});
+        required.extend(["prompt", "cron", "archiveOnFinish"]);
+    }
+    (fields, required)
+}
+
+pub(super) fn definitions() -> Vec<Value> {
+    TOOLS.iter().map(|&(name, description, _)| {
+        let (properties, required) = schema(name);
+        let read_only = matches!(name, "list_schedules" | "inspect_schedule" | "schedule_logs");
+        json!({"name":name,"description":description,
+            "inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false},
+            "annotations":{"readOnlyHint":read_only,"destructiveHint":name=="delete_schedule",
+                "openWorldHint":name=="run_schedule_once"}})
+    }).collect()
+}
+
+pub(super) fn prepare(name: &str, mut args: Value) -> Result<(&'static str, Value), &'static str> {
+    let (_, _, rpc) = TOOLS
+        .iter()
+        .find(|(tool, _, _)| *tool == name)
+        .ok_or("unknown tool")?;
+    let (properties, required) = schema(name);
+    let obj = args.as_object_mut().ok_or("arguments must be an object")?;
+    if required.iter().any(|key| !obj.contains_key(*key)) {
+        return Err("missing required schedule argument");
+    }
+    for (key, value) in obj {
+        let field = properties.get(key).ok_or("unsupported schedule argument")?;
+        if let Some(max) = field["maxLength"].as_u64() {
+            if key == "name" && name == "update_schedule" && value.is_null() {
+                continue;
+            }
+            let input = value
+                .as_str()
+                .filter(|s| {
+                    s.len() as u64 <= max
+                        && !s.contains('\0')
+                        && (key == "name" || !s.trim().is_empty())
+                })
+                .ok_or("invalid schedule text argument")?;
+            *value = json!(input.trim());
+        } else {
+            let valid = match key.as_str() {
+                "archiveOnFinish" => *value == false,
+                "isolation" => *value == "local",
+                "maxRuns" => value.as_u64().is_some_and(|n| (1..=1_000_000).contains(&n)),
+                _ => false,
+            };
+            if !valid {
+                return Err("unsupported schedule argument value");
+            }
+        }
+    }
+    if args.get("timezone").is_some() && args.get("cron").is_none() {
+        return Err("timezone requires cron");
+    }
+    if let Some(id) = args.as_object_mut().and_then(|object| object.remove("id")) {
+        args["scheduleId"] = id;
+    }
+    Ok((rpc, args))
+}
