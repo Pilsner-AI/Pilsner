@@ -30,6 +30,8 @@ if provider == "codex":
     response(req, {"thread": {"id": "synthetic-thread"}})
     req = read()
     assert req["method"] == "turn/start"
+    if os.environ.get("THINKING_FIXTURE"):
+        assert req["params"].get("effort") == "high"
     prompt = req["params"]["input"][0]["text"]
     response(req, {"turn": {"id": "t1"}})
     notice("turn/started", {"threadId": "synthetic-thread", "turn": {"id": "t1"}})
@@ -133,6 +135,8 @@ elif provider == "acp":
 elif provider == "claude":
     assert "--stream-json" not in argv and "--include-partial-messages" in argv
     assert argv[argv.index("--resume") + 1] == "existing"
+    if os.environ.get("THINKING_FIXTURE"):
+        assert argv[argv.index("--effort") + 1] == "high"
     req = read()
     assert req["type"] == "user" and req["message"]["content"][0]["text"] == "hello"
     out({"type": "system", "subtype": "init", "session_id": "existing"})
@@ -149,6 +153,17 @@ elif provider in ("pi", "omp"):
     req = read()
     assert req["type"] == "get_state"
     out({"type": "response", "id": req["id"], "command": "get_state", "success": True, "data": {"sessionFile": "/test/transcript.jsonl"}})
+    if os.environ.get("THINKING_FIXTURE"):
+        req = read()
+        assert req["type"] == "set_thinking_level" and req["level"] == "high"
+        out({"type": "response", "id": req["id"], "command": "set_thinking_level", "success": True})
+        req = read()
+        assert req["type"] == "get_state"
+        selected = "low" if os.environ["THINKING_FIXTURE"] == "clamped" else "high"
+        out({"type": "response", "id": req["id"], "command": "get_state", "success": True, "data": {"thinkingLevel": selected}})
+        if selected == "low":
+            assert not sys.stdin.readline()
+            sys.exit(0)
     req = read()
     assert req["type"] == "prompt" and req["message"] == "hello"
     out({"type": "response", "id": req["id"], "command": "prompt", "success": True})

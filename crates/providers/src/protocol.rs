@@ -34,6 +34,7 @@ pub struct Session {
     opencode_cost: Option<f64>,
     opencode_cost_complete: bool,
     acp_selection: Option<Selection>,
+    pi_thinking_phase: u8,
 }
 
 fn rpc(id: u64, method: &str, params: Value) -> Value {
@@ -102,6 +103,7 @@ impl Session {
             opencode_cost: None,
             opencode_cost_complete: true,
             acp_selection: None,
+            pi_thinking_phase: 0,
         }
     }
 
@@ -443,6 +445,9 @@ impl Session {
                 if let Some(model) = &self.request.model {
                     params["model"] = json!(model);
                 }
+                if let Some(effort) = &self.request.thinking_option_id {
+                    params["effort"] = json!(effort);
+                }
                 next.writes.push(rpc(3, "turn/start", params));
             }
             2 => {
@@ -592,22 +597,48 @@ impl Session {
                         control,
                         (!ok).then(|| message(frame, "steering rejected")),
                     );
-                } else if matches!(id, "state" | "prompt")
-                    || matches!(command, "get_state" | "prompt")
-                {
+                } else if id == "thinking-set" && self.pi_thinking_phase == 1 {
+                    if !ok || command != "set_thinking_level" {
+                        return Err(ProviderError::Protocol(message(
+                            frame,
+                            "Pi/OMP rejected its thinking option",
+                        )));
+                    }
+                    self.pi_thinking_phase = 2;
+                    next.writes
+                        .push(json!({"type":"get_state","id":"thinking-verify"}));
+                } else if id == "thinking-verify" && self.pi_thinking_phase == 2 {
+                    if !ok
+                        || command != "get_state"
+                        || str_at(frame, &["/data/thinkingLevel"])
+                            != self.request.thinking_option_id.as_deref()
+                    {
+                        return Err(ProviderError::Protocol(
+                            "Pi/OMP did not apply the requested thinking option".into(),
+                        ));
+                    }
+                    self.pi_thinking_phase = 3;
+                    self.pi_prompt(next);
+                } else if matches!(id, "state" | "prompt") {
                     if !ok {
                         return Err(ProviderError::Protocol(message(
                             frame,
                             "Pi/OMP request rejected",
                         )));
                     }
-                    if id == "state" || command == "get_state" {
+                    if id == "state" && command == "get_state" && self.pi_thinking_phase == 0 {
                         if let Some(id) = str_at(frame, &["/data/sessionFile", "/data/sessionId"]) {
                             self.update_session(id, next);
                         }
-                        next.writes.push(
-                            json!({"type":"prompt","id":"prompt","message":self.request.prompt}),
-                        );
+                        if let Some(level) = &self.request.thinking_option_id
+                            && str_at(frame, &["/data/thinkingLevel"]) != Some(level)
+                        {
+                            self.pi_thinking_phase = 1;
+                            next.writes.push(json!({"type":"set_thinking_level","id":"thinking-set","level":level}));
+                        } else {
+                            self.pi_thinking_phase = 3;
+                            self.pi_prompt(next);
+                        }
                     }
                 }
                 return Ok(None);
@@ -724,5 +755,10 @@ impl Session {
             _ => {}
         }
         Some(kind.into())
+    }
+
+    fn pi_prompt(&self, next: &mut Step) {
+        next.writes
+            .push(json!({"type":"prompt","id":"prompt","message":self.request.prompt}));
     }
 }

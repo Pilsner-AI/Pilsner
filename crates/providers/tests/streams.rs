@@ -244,7 +244,7 @@ async fn acp_applies_session_advertised_selections_before_sending_prompt() {
             .into(),
         );
         request.acp_mode = Some("plan".into());
-        request.acp_thinking = (scenario != "legacy").then(|| "high".into());
+        request.thinking_option_id = (scenario != "legacy").then(|| "high".into());
         let mut run = launch(request).await.unwrap();
         let mut text = String::new();
         let terminal = loop {
@@ -275,6 +275,62 @@ async fn acp_applies_session_advertised_selections_before_sending_prompt() {
                 assert!(text.is_empty());
             }
         }
+    }
+}
+
+#[tokio::test]
+async fn shared_thinking_preference_reaches_native_transport_or_fails_without_prompt() {
+    let cwd = TempDir::new().unwrap();
+    for (provider, scenario) in [
+        (Provider::Codex, "set"),
+        (Provider::Claude, "set"),
+        (Provider::Pi, "set"),
+        (Provider::Omp, "set"),
+        (Provider::Omp, "clamped"),
+    ] {
+        let mut request = request(provider, cwd.path(), "hello");
+        if provider == Provider::Claude {
+            request.session_id = Some("existing".into());
+        }
+        request.thinking_option_id = Some("high".into());
+        request
+            .env
+            .insert("THINKING_FIXTURE".into(), scenario.into());
+        let mut run = launch(request).await.unwrap();
+        let mut text = String::new();
+        let terminal = loop {
+            match timeout(Duration::from_secs(5), run.events.recv())
+                .await
+                .unwrap()
+                .unwrap()
+            {
+                ProviderEvent::TextDelta { text: chunk } => text.push_str(&chunk),
+                event if event.is_terminal() => break event,
+                _ => (),
+            }
+        };
+        if scenario == "clamped" {
+            assert!(
+                matches!(terminal,ProviderEvent::Failed{message} if message.contains("did not apply"))
+            );
+            assert!(text.is_empty());
+        } else {
+            assert_eq!(terminal, ProviderEvent::Completed);
+            assert_eq!(text, "hello");
+        }
+    }
+    for (provider, value) in [
+        (Provider::OpenCode, "high"),
+        (Provider::Claude, "off"),
+        (Provider::Pi, "auto"),
+    ] {
+        let mut request = request(provider, cwd.path(), "hello");
+        request.command = Some("nonexistent-thinking-fixture".into());
+        request.thinking_option_id = Some(value.into());
+        assert!(matches!(
+            launch(request).await,
+            Err(pilsner_providers::ProviderError::Unsupported(_))
+        ));
     }
 }
 

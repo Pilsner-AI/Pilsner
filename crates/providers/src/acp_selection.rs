@@ -57,7 +57,7 @@ impl Selection {
             let (control, value) = match index {
                 0 => (Control::Model, &request.model),
                 1 => (Control::Mode, &request.acp_mode),
-                _ => (Control::Thinking, &request.acp_thinking),
+                _ => (Control::Thinking, &request.thinking_option_id),
             };
             let Some(value) = value else {
                 continue;

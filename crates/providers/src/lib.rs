@@ -4,6 +4,7 @@ mod codex_rewind;
 mod permission;
 mod process;
 mod protocol;
+mod thinking;
 mod usage;
 pub use usage::{PROVIDER_USAGE_EVENT, ProviderUsage, TokenUsage, UsageScope};
 
@@ -89,7 +90,7 @@ pub struct LaunchRequest {
     pub model: Option<String>,
     /// Native preferences used only by the ACP adapter.
     pub acp_mode: Option<String>,
-    pub acp_thinking: Option<String>,
+    pub thinking_option_id: Option<String>,
     /// A catalog profile may explicitly authorize a static model absent from discovery.
     pub acp_allow_unadvertised_model: bool,
     pub session_id: Option<String>,
@@ -107,7 +108,7 @@ impl LaunchRequest {
             prompt: prompt.into(),
             model: None,
             acp_mode: None,
-            acp_thinking: None,
+            thinking_option_id: None,
             acp_allow_unadvertised_model: false,
             session_id: None,
             command: None,

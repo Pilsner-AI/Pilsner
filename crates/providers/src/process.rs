@@ -96,6 +96,9 @@ pub(crate) fn spawn_provider(
             if let Some(model) = &request.model {
                 cmd.arg("--model").arg(model);
             }
+            if let Some(effort) = &request.thinking_option_id {
+                cmd.arg("--effort").arg(effort);
+            }
         }
         Provider::Pi | Provider::Omp => {
             cmd.args([
@@ -131,9 +134,10 @@ pub(crate) fn spawn_provider(
 }
 
 pub async fn launch(
-    request: LaunchRequest,
+    mut request: LaunchRequest,
     listener: Option<PermissionListener>,
 ) -> Result<ProviderRun, ProviderError> {
+    crate::thinking::prepare(&mut request)?;
     let mut child = spawn_provider(&request, Stdio::piped())?;
     let input = child.stdin.take().expect("piped stdin");
     let output = child.stdout.take().expect("piped stdout");
