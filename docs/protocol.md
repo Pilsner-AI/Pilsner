@@ -100,6 +100,15 @@ actions, finish waits, bounded directory and history pages, usage reports
 and schedule requests. Schedule create and run-once use requestId for
 replay, including across a new SSH process. See crates/client/SSH.md.
 
+Hosts advertising `pilsnerProjectedLogActivity` accept `logActivity:true`
+on timeline requests. These replies omit the live agent snapshot, include
+permission metadata and tool lifecycle summaries, and omit tool arguments,
+results, private answers and approval notes. History uses projected tail
+and before pages. Follow uses canonical after pages, validates the complete
+page before printing and only resumes against the same server ID and epoch.
+Older agents may lack permission history. Legacy raw reads keep their
+previous event format; they are not a redacted log export.
+
 The local owner's `daemon.diagnostics` action returns a structured snapshot.
 The compatible `diagnostics.request` returns the same JSON as a string in
 `diagnostics.response.payload.diagnostic`. A password, paired device or

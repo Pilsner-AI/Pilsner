@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
@@ -144,10 +145,24 @@ with tempfile.TemporaryDirectory(prefix="pilsner-ssh-") as path:
                                           env=env, stdout=out, stderr=err)
             children.append(attach)
             await_output(attach_out, "First delta. ", attach)
+            if remote:
+                follow_out, follow_err = root / "follow.out", root / "follow.err"
+                with follow_out.open("w") as out, follow_err.open("w") as err:
+                    follow = subprocess.Popen(command("--json", "logs", agent, "--follow",
+                                                      "--tail", "1", "--filter", "assistant-message",
+                                                      remote=True), env=env, stdout=out, stderr=err)
+                children.append(follow)
+                await_output(follow_out, "First delta. ", follow)
             (root / f"{name}.release").touch()
             assert run.wait(timeout=10) == 0, run_err.read_text()
             assert attach.wait(timeout=10) == 0, attach_err.read_text()
             assert run_out.read_text() == "First delta. Second delta.\n", run_out.read_text()
+            if remote:
+                await_output(follow_out, "Second delta.", follow)
+                follow.send_signal(signal.SIGINT)
+                assert follow.wait(timeout=8) == 0, follow_err.read_text()
+                assert [json.loads(line)["text"] for line in follow_out.read_text().splitlines()] == [
+                    "First delta. ", "Second delta."]
             rows = [json.loads(line) for line in attach_out.read_text().splitlines()]
             seqs = [row["seq"] for row in rows]
             assert seqs == sorted(set(seqs)), seqs

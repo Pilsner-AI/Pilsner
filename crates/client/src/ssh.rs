@@ -281,6 +281,11 @@ fn valid_request(msg: &Value) -> bool {
                             msg["projection"] == "projected" && msg.get("cursor").is_none()
                         }
                         Some("before") => msg["projection"] == "projected" && timeline_cursor(msg),
+                        Some("after") => {
+                            msg["logActivity"] == true
+                                && msg["projection"] == "canonical"
+                                && timeline_cursor(msg)
+                        }
                         _ => false,
                     }
                     && msg["limit"]

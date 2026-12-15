@@ -31,6 +31,7 @@ ALLOW = [
     "tests/worktree_cli_journey.py",
     "tests/workspace_cli_journey.py", "tests/agent_lifecycle_cli_journey.py",
     "tests/agent_update_cli_journey.py", "tests/agent_logs_cli_journey.py",
+    "tests/provider_logs_cli_journey.py",
     "tests/usage_cli_journey.py", "tests/terminal_cli_journey.py",
     "tests/crash_journey.py", "tests/crash_provider.py", "docs/client-connection.md",
     "tests/service_journey.py", "tests/service_fixture.py", "tests/script_cli_journey.py",

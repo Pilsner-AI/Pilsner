@@ -25,7 +25,9 @@ request IDs and operation keys. There is no automatic retry.
 
 In addition to native RPC and finish waits, the bridge accepts one-shot
 agent and workspace lookups, directory pages (up to 200 entries), projected
-log pages (up to 100 entries), usage reports and schedule commands. Supply
+log pages (up to 100 entries), usage reports and schedule commands. On a
+host with `pilsnerProjectedLogActivity`, `logs --follow` requests bounded
+forward pages using the last confirmed epoch and sequence number. Supply
 an absolute remote `--cwd` when creating a schedule. The daemon resolves
 the registered workspace and rejects an ambiguous path. For a creation
 or manual dispatch with an uncertain outcome, inspect the remote state
