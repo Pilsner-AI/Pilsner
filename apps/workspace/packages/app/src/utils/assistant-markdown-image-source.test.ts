@@ -48,8 +48,9 @@ describe("local assistant Markdown images", () => {
     const image = tokens
       .flatMap((token) => token.children ?? [])
       .find((token) => token.type === "image");
-    expect(image).toBeDefined();
-    const source = localFileSourceToPath(image!.attrGet("src")!, { decodeHref: true });
+    const src = image?.attrGet("src");
+    if (typeof src !== "string") throw new Error("Expected a markdown image source");
+    const source = localFileSourceToPath(src, { decodeHref: true });
     const target = resolveAssistantImageSource({ source, workspaceRoot });
     expect(target?.kind).toBe("file_rpc");
     if (target?.kind !== "file_rpc") throw new Error("Expected a local image read target");
