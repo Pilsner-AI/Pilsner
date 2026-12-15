@@ -2,11 +2,13 @@
 """Validate release inputs and boot disposable images with no external network."""
 import argparse
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import secrets
 import subprocess
+import sys
 import tarfile
 import tempfile
 import time
@@ -22,8 +24,8 @@ COMPOSE = [
 ]
 
 
-def docker(*args, **options):
-    return subprocess.run(["docker", *map(str, args)], cwd=ROOT, check=True, **options)
+def docker(*args, check=True, **options):
+    return subprocess.run(["docker", *map(str, args)], cwd=ROOT, check=check, **options)
 
 
 def validate():
@@ -48,29 +50,78 @@ def archive(path, paths):
             stream.extractall(path, filter="data")
 
 
-def smoke(image, port, path, expected, *, mounts=(), env=(), command=(), executables=()):
+def fixture_archive(files):
+    content = io.BytesIO()
+    with tarfile.open(fileobj=content, mode="w") as archive:
+        for file in files:
+            archive.add(file, arcname=file.name, recursive=False)
+    return content.getvalue()
+
+
+def report_logs(name, secrets_to_redact):
+    result = docker("logs", "--tail", "100", name, check=False, capture_output=True)
+    if result.returncode != 0:
+        print("Docker could not collect smoke container logs", file=sys.stderr)
+        return
+    for stream in (result.stdout, result.stderr):
+        output = stream.decode(errors="replace")
+        for secret in secrets_to_redact:
+            output = output.replace(secret, "[redacted]")
+        if output:
+            print(output, end="" if output.endswith("\n") else "\n", file=sys.stderr)
+
+
+def smoke(image, port, path, expected, *, files=(), env=(), command=(), executables=(), redact=()):
     name = "pilsner-ci-" + uuid.uuid4().hex
-    docker("run", "--rm", "-d", "--name", name, "--network", "none", "--read-only",
-           "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-           "--tmpfs", "/var/lib/pilsner:rw,nosuid,nodev,mode=0700,uid=10001,gid=10001",
-           "--tmpfs", "/tmp:rw,nosuid,nodev,noexec,size=16m", *mounts, *env, image, *command,
-           stdout=subprocess.DEVNULL)
+    volume = name + "-fixtures"
+    mount = f"type=volume,src={volume},dst=/run/pilsner,volume-nocopy"
+    volume_created = container_created = False
+    isolation = ("--network", "none", "--read-only", "--cap-drop", "ALL",
+                 "--security-opt", "no-new-privileges")
     try:
+        mounts = ()
+        if files:
+            # The Docker daemon cannot bind paths from the runner's private temporary directory.
+            docker("volume", "create", volume, stdout=subprocess.DEVNULL)
+            volume_created = True
+            docker("run", "--rm", "-i", *isolation, "--user", "0:0", "--mount", mount,
+                   "--entrypoint", "/bin/tar", image, "-x", "--no-same-owner",
+                   "-f", "-", "-C", "/run/pilsner", input=fixture_archive(files))
+            mounts = ("--mount", mount + ",readonly")
+        docker("create", "--name", name, "--log-driver", "local", *isolation,
+               "--tmpfs", "/var/lib/pilsner:rw,nosuid,nodev,mode=0700,uid=10001,gid=10001",
+               "--tmpfs", "/tmp:rw,nosuid,nodev,noexec,size=16m", *mounts, *env, image, *command,
+               stdout=subprocess.DEVNULL)
+        container_created = True
+        docker("start", name, stdout=subprocess.DEVNULL)
         for _ in range(30):
-            response = subprocess.run(["docker", "exec", name, "curl", "-fsS", "--max-time", "2",
-                                       f"http://127.0.0.1:{port}/{path}"], capture_output=True)
+            response = docker("exec", name, "curl", "-fsS", "--max-time", "2",
+                              f"http://127.0.0.1:{port}/{path}", check=False, capture_output=True)
             if response.returncode == 0:
-                assert expected in response.stdout
-                assert docker("exec", name, "id", "-u", capture_output=True).stdout.strip() == b"10001"
+                if expected not in response.stdout:
+                    raise RuntimeError(f"unexpected health response from Docker fixture: {image}")
+                if docker("exec", name, "id", "-u", capture_output=True).stdout.strip() != b"10001":
+                    raise RuntimeError(f"Docker fixture did not run as UID 10001: {image}")
                 for binary in executables:
                     docker("exec", name, "test", "-x", "/usr/local/bin/" + binary)
                 print(f"Smoke passed for {image}", flush=True)
                 return
+            status = docker("inspect", "--format", "{{.State.Status}} {{.State.ExitCode}}",
+                            name, check=False, capture_output=True)
+            state = status.stdout.decode(errors="replace").strip()
+            if status.returncode == 0 and state.startswith(("exited ", "dead ")):
+                raise RuntimeError(f"Docker fixture {state} before becoming healthy: {image}")
             time.sleep(0.25)
-        docker("logs", name)
         raise RuntimeError(f"unhealthy Docker fixture: {image}")
+    except (subprocess.CalledProcessError, RuntimeError):
+        if container_created:
+            report_logs(name, redact)
+        raise
     finally:
-        subprocess.run(["docker", "stop", "--time", "5", name], stdout=subprocess.DEVNULL)
+        if container_created:
+            docker("rm", "-f", name, check=False, stdout=subprocess.DEVNULL)
+        if volume_created:
+            docker("volume", "rm", volume, check=False, stdout=subprocess.DEVNULL)
 
 
 def images(root):
@@ -100,12 +151,12 @@ def images(root):
         settings = root / "fixture"
         settings.mkdir(mode=0o755)
         raw = secrets.token_urlsafe(36)
-        token = settings / "bootstrap-token"
+        token = settings / "token"
         token.write_text(raw)
         token.chmod(0o444)
         hub = build("hub", public, "deploy/community/Dockerfile", "hub")
         smoke(hub, 7880, "healthz", b'"status":"ok"',
-              mounts=("-v", f"{token}:/run/pilsner/token:ro"),
+              files=(token,), redact=(raw,),
               env=("-e", "PILSNER_HUB_BOOTSTRAP_TOKEN_FILE=/run/pilsner/token"))
         host = build("host", public, "deploy/community/Dockerfile", "host")
         smoke(host, 7878, "healthz", b'"status":"ok"', executables=("pilsner-terminal-worker",))
@@ -115,15 +166,15 @@ def images(root):
         # Public Ed25519 key from RFC 8032 test 1; no private signing material.
         public_key = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
         trust = {"license_keys": {"fixture": public_key}, "policy_keys": {"fixture": public_key}}
-        config(settings, "trust.json", trust)
-        config(settings, "credentials.json", [{
+        trust_file = config(settings, "trust.json", trust)
+        credentials = config(settings, "credentials.json", [{
             "organization_id": "fixture", "role": "administrator",
             "token_sha256": hashlib.sha256(raw.encode()).hexdigest(),
         }])
-        config(settings, "sso.json", [])
+        sso = config(settings, "sso.json", [])
         management = build("management", enterprise, "deploy/enterprise/Dockerfile", "management")
         smoke(management, 8891, "console", b"Fleet ledger",
-              mounts=("-v", f"{settings}:/run/pilsner:ro"),
+              files=(trust_file, credentials, sso), redact=(raw,),
               env=("-e", "PILSNER_MANAGEMENT_SSO_FILE=/run/pilsner/sso.json"))
         binding = config(settings, "deployment.json", {
             **trust, "organization": "fixture", "machine": "fixture-node", "local_subject": "fixture-owner",
@@ -131,7 +182,7 @@ def images(root):
         })
         managed = build("managed", enterprise, "deploy/enterprise/Dockerfile.managed-host", "managed-host")
         smoke(managed, 7878, "healthz", b'"status":"ok"',
-              mounts=("-v", f"{binding}:/run/pilsner/deployment.json:ro"),
+              files=(binding,), redact=(raw,),
               command=("sh", "-ec", "touch /var/lib/pilsner/management.sqlite; "
                        "exec pilsner-managed-host --home /var/lib/pilsner --deployment /run/pilsner/deployment.json"),
               executables=("pilsner-managed-host", "pilsner-terminal-worker", "pilsner"))
