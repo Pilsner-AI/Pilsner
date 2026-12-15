@@ -5,6 +5,36 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+All jobs in Actions run 49596791437 passed for 0abb35f. This is the
+baseline before the subsequent dependency batch.
+
+The combined install applied the local patches and left its input lock
+unchanged. A stalled optional node-gyp build was stopped after verifying
+the Linux tracing stub with local headers; npm used its supported fallback.
+A clean resolution and a separate incremental install of the final math
+dependency retained one KaTeX 0.18.2 package. The app, native Markdown and
+embedded Mermaid resolved it. The prior runtime failed the new stale-file
+check as expected. Regeneration, both consistency checks and a real Chrome
+fixture passed, including a diagram after a render error. The math worker
+passed 290 tests plus focused browser checks for actual font loading and
+MathML. Its broader browser harness timed out during startup. See
+evidence/client-security-integrated-04.log, evidence/client-katex-final-03.log
+and evidence/client-final-renderer-01.log.
+
+At ffbdbc5 the complete Rust workspace passed 349 tests with five
+PostgreSQL cases separate. All six managed-host tests passed with the
+installation operations classified. Formatting and strict Clippy passed
+in both workspaces. See evidence/provider-installation-checks-01.log
+and evidence/managed-installation-02.log.
+
+The direct UI update 8289140 passed a clean npm install, all 26 workflow
+tests and 16 Mermaid tests. Two runs of the Mermaid generator were
+byte-identical after rebasing its local lexer patch. The offline production
+web build compiled the Rust engine for WebAssembly, then exported 26
+bundles and 45 assets. Separately, 448 tests across 11 suites passed with
+Markdown-it 14.3.3, including streaming, image and file links. These
+checks precede the subsequent combined transitive dependency update.
+
 GitHub job 152729457864 at 0abb35f independently exported 6,525 files and
 27 manifests, then verified the same checksums after 35 offline journeys.
 The private enterprise job 152729457927 passed at the same revision.

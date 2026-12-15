@@ -7,9 +7,8 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
-| M2.11 Provider installation | Verification | Coordinator | Confirm full workspace checks after executable inspection, owned subscriptions and the unsupported updater reply passed the pinned contract. |
-| M0.09 Dependency remediation | Active | Dependency worker / coordinator | Review 29 Dependabot PRs and 369 open alerts (5 critical, 155 high, 159 medium, 50 low on Dec 15); verify lockfile and packaged client fixes against the actual GitHub results. |
-| Operations: Microsoft 365 | Active | Coordinator / owner | Domain and mailbox verified, scoped redirect and DNS published. Await a fresh Microsoft sign-in for the Email services field, Exchange DKIM validation and an external delivery check. See [business mail](business-mail.md). |
+| M0.09 Dependency remediation | Active | Coordinator | Reconcile updated PRs, GitHub checks and alert counts after the combined dependency push. At 0abb35f: 344 open alerts, 4 critical, down from 369 and 5 at intake. |
+| Operations: Microsoft 365 | Awaiting owner | Coordinator / owner | Domain, six mailbox addresses, routing and DNS verified. DKIM is enabled and valid. Await fresh Microsoft sign-in for the Email services field and confirmation of two external delivery tests. See [business mail](business-mail.md). |
 | Operations: Hermes | Deferred | Owner | Provision bot access on a separate machine when requested. No agent or Send As grant is currently required. |
 | M8.09 Website | Ready for preview | Coordinator | Public export and embedded site checked. Use the private repo and a separate deployable static artifact. Production launch remains a release task. |
 | M2.17 Permission options | Pending | Coordinator | Verify provider-specific input changes, denial messages and same-turn interrupt before offering those options. |
@@ -19,11 +18,16 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 ## Recently verified
 
+- M2.11 `ffbdbc5`: 349 workspace tests passed, five PostgreSQL fixtures separate. Six managed-host tests, strict Clippy in both workspaces and the v0.21.3 installation protocol passed. See evidence/provider-installation-checks-01.log, evidence/provider-installation-wire-01.log and evidence/managed-installation-02.log.
+- M0.08 `0abb35f`: all ten jobs in Actions run 49596791437 passed. Independent Community job 152729457864 passed 35 offline journeys and validated 6,525 files.
+- M0.09 Combined client: npm lock resolution, KaTeX, Markdown, Mermaid and the stale-asset gate passed against the isolated installed tree. See evidence/client-security-integrated-04.log and evidence/client-final-renderer-01.log.
+- Operations: Exchange returned enabled shared mailbox, six addresses, matching redirect and exception, and valid DKIM after Cloudflare propagated both CNAMEs. No sending or bot permissions assigned.
+
 - M8.09 `cf4268d`: Chromium verified all four standalone pages at five widths and the six service routes at desktop and mobile widths. Contact links are focusable; the sales form is service-only. See evidence/site-contact-03.log.
 - M0.09 `414b364`: EAS 28.4.0 and shell-quote 1.11.0 passed a clean install of 2,414 packages, all 15 local patches, SDK 57 resolution and offline CLI and quoting checks. No tar 6 entries remain in this client lock. Two audio examples resolve the patched Babel 7.29.6 in a5b9e42.
 
 - Mail: Microsoft Graph verified the domain and Exchange confirmed one shared mailbox with six addresses and an explicit FullAccess grant for the requested user. Both authoritative and public DNS resolvers returned the new mail records.
-- Dependencies: merged #7 locally (checksums compared to RubyGems), updated GPUI cross-spawn in 894e815 and applied five narrow root npm lock updates in 9cca190. Clean install, unchanged regeneration and targeted npm smoke tests passed. EAS CLI's old archive dependency still needs a compatible parent upgrade.
+- Dependencies: merged #7 locally (checksums compared to RubyGems), updated GPUI cross-spawn in 894e815 and applied five narrow root npm lock updates in 9cca190. Clean install, unchanged regeneration and targeted npm smoke tests passed. The subsequent EAS upgrade removed tar 6.
 
 - M0.08 `771c1c2`: GitHub Actions run 49588496736 passed the selected core, managed host, browser and independent Community jobs. Packaging was not selected.
 - M2.17 Provider and permit CLI: 13 Rust tests, four local CLI/MCP journeys, pinned contract, build, formatting and strict Clippy passed. See evidence/provider-permit-cli-02.log.
