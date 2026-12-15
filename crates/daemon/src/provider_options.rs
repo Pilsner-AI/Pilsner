@@ -46,7 +46,7 @@ pub(super) fn from_draft(args: &Value) -> Result<Options> {
     Ok(options)
 }
 
-fn validate(options: &Options, available: &CodexControls) -> Result<()> {
+pub(super) fn validate(options: &Options, available: &CodexControls) -> Result<()> {
     if options.contains_key("plan_mode") {
         ensure!(
             available.plan,

@@ -14,6 +14,7 @@ mod inline_images;
 mod permissions;
 mod prompts;
 mod provider_options;
+mod provider_tools;
 mod recovery;
 pub use recovery::{backup_database, restore_database};
 mod rewind;

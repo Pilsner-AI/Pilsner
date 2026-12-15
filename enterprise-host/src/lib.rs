@@ -481,6 +481,9 @@ fn classify(method: &str) -> Option<Action> {
         "tunnel.list" | "tunnel.status" => Action::WorkspaceOpen,
         "tunnel.open" | "tunnel.close" => Action::ToolRequest,
         "provider.list"
+        | "provider.tools.list"
+        | "provider.tools.models"
+        | "provider.tools.inspect"
         | "project.list"
         | "workspace.list"
         | "workspace.get"

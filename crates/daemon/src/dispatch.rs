@@ -177,6 +177,9 @@ impl Host {
                 }
                 self.script_action(&principal, method, &request).await
             }
+            "provider.tools.list" | "provider.tools.models" | "provider.tools.inspect" => {
+                self.provider_tool(&principal, action, &args).await
+            }
             "provider.usage" => self.usage_reports(args).await,
             "daemon.diagnostics" => self.diagnostics(&principal).await,
             "status" => Ok(

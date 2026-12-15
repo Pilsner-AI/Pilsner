@@ -174,6 +174,7 @@ pub fn definitions() -> Value {
     workspace_tools[0]["inputSchema"]["properties"]["archived"] = json!({"type":"boolean","description":"Legacy archive listing; cannot be combined with directory filters."});
     tools.extend(workspace_tools);
     tools.extend(super::scripts::definitions());
+    tools.extend(super::providers::definitions());
     json!({"tools":tools})
 }
 

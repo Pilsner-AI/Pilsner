@@ -1,4 +1,5 @@
 //! A bounded newline-delimited JSON-RPC server on standard I/O.
+mod providers;
 mod scripts;
 mod tools;
 mod workspaces;
@@ -166,11 +167,15 @@ impl Server {
                     .cloned()
                     .unwrap_or_else(|| json!({}));
                 let script_tool = scripts::handles(name);
+                let provider_tool = providers::handles(name);
                 let modern = script_tool
+                    || provider_tool
                     || (tools::workspace_tool(name)
                         && !(name == "list_workspaces" && args.get("archived").is_some()));
                 let prepared = if script_tool {
                     scripts::prepare(name, args)
+                } else if provider_tool {
+                    providers::prepare(name, args)
                 } else if modern {
                     workspaces::prepare(name, args)
                 } else {
@@ -199,6 +204,17 @@ impl Server {
                     && let Some(caller) = &self.agent_id
                 {
                     args["callerAgentId"] = json!(caller);
+                }
+                if rpc == "provider.tools.inspect"
+                    && let Some(workspace) = self.workspace_id.as_deref()
+                {
+                    if workspace.trim().is_empty()
+                        || workspace.len() > 256
+                        || workspace.contains('\0')
+                    {
+                        return Some(error(id.clone(), -32602, "invalid launch workspace"));
+                    }
+                    args["workspaceId"] = json!(workspace);
                 }
                 let key = format!("mcp-{}", Uuid::new_v4().simple());
                 let reply = self.cli.request(rpc, &args, &key).await.and_then(|result| {
