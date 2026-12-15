@@ -165,3 +165,255 @@ async fn accepts_an_upstream_sized_single_frame() {
     );
     server.await.unwrap();
 }
+
+type FixtureSocket = tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>;
+
+async fn read_frame(ws: &mut FixtureSocket) -> Value {
+    serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap()
+}
+
+async fn send_frame(ws: &mut FixtureSocket, kind: &str, payload: Value) {
+    ws.send(Message::Text(
+        json!({"type":"session","message":{"type":kind,"payload":payload}})
+            .to_string()
+            .into(),
+    ))
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn native_finish_wait_correlates_responses_and_preserves_explicit_reply_fields() {
+    use pilsner_client::FinishStatus;
+    use std::time::Duration;
+
+    let (listener, url) = listener().await;
+    let server = tokio::spawn(async move {
+        let (socket, _) = listener.accept().await.unwrap();
+        let mut ws = accept_async(socket).await.unwrap();
+        let _ = read_frame(&mut ws).await;
+        ws.send(info(1, "0.21.3")).await.unwrap();
+        for (status, timeout, error, last_message) in [
+            ("idle", Some(120_000), None, Some("fixture output")),
+            ("permission", None, None, None),
+            ("timeout", Some(1), None, None),
+            ("error", Some(2_147_483_647), Some("fixture failure"), None),
+        ] {
+            let frame = read_frame(&mut ws).await;
+            assert_eq!(frame["type"], "session");
+            let req = &frame["message"];
+            assert_eq!(req["type"], "wait_for_finish_request");
+            assert_eq!(req["agentId"], "Exact title");
+            assert_eq!(req.get("timeoutMs").and_then(Value::as_u64), timeout);
+            assert_eq!(req.get("timeoutMs").is_some(), timeout.is_some());
+            assert!(req.get("pilsnerRecord").is_none());
+            let id = req["requestId"].as_str().unwrap();
+            assert!(uuid::Uuid::parse_str(id).is_ok());
+            send_frame(&mut ws, "agent_update", json!({"requestId":id})).await;
+            send_frame(
+                &mut ws,
+                "rpc_error",
+                json!({"requestId":"unrelated","error":"ignore this"}),
+            )
+            .await;
+            send_frame(
+                &mut ws,
+                "wait_for_finish_response",
+                json!({"requestId":"unrelated"}),
+            )
+            .await;
+            if status == "timeout" {
+                tokio::time::sleep(Duration::from_millis(15)).await;
+            }
+            let final_agent = if error.is_none() {
+                json!({"id":"agent"})
+            } else {
+                Value::Null
+            };
+            send_frame(
+                &mut ws,
+                "wait_for_finish_response",
+                json!({"requestId":id,"status":status,"final":final_agent,"error":error,"lastMessage":last_message}),
+            )
+            .await;
+        }
+    });
+    let mut client = Client::connect(&url, Auth::None).await.unwrap();
+    for invalid in [
+        Duration::ZERO,
+        Duration::from_micros(500),
+        Duration::from_millis(2_147_483_648),
+        Duration::MAX,
+    ] {
+        assert!(
+            client
+                .wait_for_finish("Exact title", Some(invalid))
+                .await
+                .is_err()
+        );
+    }
+    for (status, timeout, error, last_message) in [
+        (
+            FinishStatus::Idle,
+            Some(120_000),
+            None,
+            Some("fixture output"),
+        ),
+        (FinishStatus::Permission, None, None, None),
+        (FinishStatus::Timeout, Some(1), None, None),
+        (
+            FinishStatus::Error,
+            Some(2_147_483_647),
+            Some("fixture failure"),
+            None,
+        ),
+    ] {
+        let reply = client
+            .wait_for_finish("Exact title", timeout.map(Duration::from_millis))
+            .await
+            .unwrap();
+        assert_eq!(reply.status, status);
+        assert_eq!(
+            reply.final_agent,
+            error.is_none().then(|| json!({"id":"agent"}))
+        );
+        assert_eq!(reply.error.as_deref(), error);
+        assert_eq!(reply.last_message.as_deref(), last_message);
+    }
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn native_finish_wait_rejects_correlated_protocol_errors_and_malformed_payloads() {
+    let (listener, url) = listener().await;
+    let server = tokio::spawn(async move {
+        let (socket, _) = listener.accept().await.unwrap();
+        let mut ws = accept_async(socket).await.unwrap();
+        let _ = read_frame(&mut ws).await;
+        send_frame(
+            &mut ws,
+            "status",
+            json!({"status":"server_info","protocolVersion":1,"serverId":"fixture","hostname":"Fixture",
+                "version":"0.1.0","features":{"pilsnerFinishRecord":true}}),
+        )
+        .await;
+        for (kind, mut payload) in [
+            ("error", json!({"message":"fixture private detail"})),
+            ("rpc_error", json!({"error":"fixture private detail"})),
+            (
+                "wait_for_finish_response",
+                json!({"status":"fixture private status","final":null,"error":null,"lastMessage":null}),
+            ),
+            (
+                "wait_for_finish_response",
+                json!({"status":"idle","error":null,"lastMessage":null}),
+            ),
+            (
+                "wait_for_finish_response",
+                json!({"status":"idle","final":null,"lastMessage":null}),
+            ),
+            (
+                "wait_for_finish_response",
+                json!({"status":"idle","final":null,"error":null}),
+            ),
+            (
+                "wait_for_finish_response",
+                json!({"status":"idle","final":null,"error":null,"lastMessage":{"fixture":true}}),
+            ),
+        ] {
+            let frame = read_frame(&mut ws).await;
+            assert_eq!(frame["message"]["pilsnerRecord"], true);
+            payload["requestId"] = frame["message"]["requestId"].clone();
+            send_frame(&mut ws, kind, payload).await;
+        }
+    });
+    let mut client = Client::connect(&url, Auth::None).await.unwrap();
+    for diagnostic in [
+        "host rejected finish wait request",
+        "host rejected finish wait request",
+        "invalid finish wait response status",
+        "invalid finish wait response final agent",
+        "invalid finish wait response field error",
+        "invalid finish wait response field lastMessage",
+        "invalid finish wait response field lastMessage",
+    ] {
+        let error = client.wait_for_finish("agent", None).await.unwrap_err();
+        assert_eq!(format!("{error:?}"), diagnostic);
+    }
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn ssh_stdio_forwards_native_finish_wait_and_generic_operations() {
+    use pilsner_client::serve_ssh_stdio;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt, duplex, split};
+
+    let (listener, url) = listener().await;
+    let server = tokio::spawn(async move {
+        let (socket, _) = listener.accept().await.unwrap();
+        let mut ws = accept_async(socket).await.unwrap();
+        let _ = read_frame(&mut ws).await;
+        ws.send(info(1, "0.21.3")).await.unwrap();
+        let wait = read_frame(&mut ws).await;
+        assert_eq!(wait["message"]["type"], "wait_for_finish_request");
+        assert_eq!(wait["message"]["pilsnerRecord"], true);
+        assert_eq!(wait["message"]["timeoutMs"], 120_000);
+        send_frame(
+            &mut ws,
+            "wait_for_finish_response",
+            json!({"requestId":wait["message"]["requestId"],"status":"idle","final":null,"error":null,"lastMessage":null}),
+        )
+        .await;
+        let op = read_frame(&mut ws).await;
+        assert_eq!(op["message"]["type"], "pilsner.request");
+        send_frame(
+            &mut ws,
+            "pilsner.response",
+            json!({"requestId":op["message"]["requestId"],"result":{"ok":true}}),
+        )
+        .await;
+        assert!(matches!(
+            ws.next().await.unwrap().unwrap(),
+            Message::Close(_)
+        ));
+    });
+    let client = Client::connect(&url, Auth::None).await.unwrap();
+    let (mut io, relay) = duplex(4096);
+    let (relay_input, relay_output) = split(relay);
+    let relay = tokio::spawn(serve_ssh_stdio(client, relay_input, relay_output));
+
+    let size = io.read_u32().await.unwrap();
+    let mut body = vec![0; size as usize];
+    io.read_exact(&mut body).await.unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap()["type"],
+        "pilsner.ssh.ready"
+    );
+
+    for (request, response_type) in [
+        (
+            json!({"type":"wait_for_finish_request","requestId":"wait","agentId":"agent","timeoutMs":120_000,"pilsnerRecord":true}),
+            "wait_for_finish_response",
+        ),
+        (
+            json!({"type":"pilsner.request","requestId":"op","action":"agent.list","args":{},"idempotencyKey":"fixture"}),
+            "pilsner.response",
+        ),
+    ] {
+        let frame = serde_json::to_vec(&json!({"type":"session","message":request})).unwrap();
+        io.write_u32(frame.len() as u32).await.unwrap();
+        io.write_all(&frame).await.unwrap();
+        let size = io.read_u32().await.unwrap();
+        body.resize(size as usize, 0);
+        io.read_exact(&mut body).await.unwrap();
+        let response: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(response["message"]["type"], response_type);
+        assert_eq!(
+            response["message"]["payload"]["requestId"],
+            request["requestId"]
+        );
+    }
+    io.shutdown().await.unwrap();
+    relay.await.unwrap().unwrap();
+    server.await.unwrap();
+}

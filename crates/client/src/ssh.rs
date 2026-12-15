@@ -1,4 +1,4 @@
-use crate::{Client, Transport};
+use crate::{Client, Transport, finish};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -224,11 +224,7 @@ pub async fn serve_ssh_stdio(
                     return Ok(());
                 };
                 let msg=&frame["message"];
-                ensure!(frame["type"]=="session" && msg["type"]=="pilsner.request"
-                    && msg["requestId"].as_str().is_some_and(|id|!id.is_empty() && id.len()<=256)
-                    && msg["idempotencyKey"].as_str().is_some_and(|s|!s.is_empty() && s.len()<=256)
-                    && msg["action"].as_str().is_some_and(|s|!s.is_empty() && s.len()<=128)
-                    && msg["args"].is_object(), "invalid Pilsner SSH request");
+                ensure!(frame["type"]=="session" && valid_request(msg), "invalid Pilsner SSH request");
                 timeout(WRITE_DEADLINE,client.send(frame)).await??;
             }
             received=client.recv()=>{
@@ -237,6 +233,34 @@ pub async fn serve_ssh_stdio(
             }
         }
     }
+}
+
+fn valid_request(msg: &Value) -> bool {
+    msg["requestId"]
+        .as_str()
+        .is_some_and(|s| !s.is_empty() && s.len() <= 256)
+        && match msg["type"].as_str() {
+            Some("pilsner.request") => {
+                msg["idempotencyKey"]
+                    .as_str()
+                    .is_some_and(|s| !s.is_empty() && s.len() <= 256)
+                    && msg["action"]
+                        .as_str()
+                        .is_some_and(|s| !s.is_empty() && s.len() <= 128)
+                    && msg["args"].is_object()
+            }
+            Some("wait_for_finish_request") => {
+                msg["agentId"]
+                    .as_str()
+                    .is_some_and(finish::valid_agent_identifier)
+                    && msg.get("timeoutMs").is_none_or(|ms| {
+                        ms.as_u64()
+                            .is_some_and(|ms| (1..=finish::MAX_TIMEOUT_MS).contains(&ms))
+                    })
+                    && msg.get("pilsnerRecord").is_none_or(|v| v == true)
+            }
+            _ => false,
+        }
 }
 
 async fn write(output: &mut (impl AsyncWrite + Unpin), value: &Value) -> Result<()> {

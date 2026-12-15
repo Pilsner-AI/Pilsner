@@ -1,6 +1,8 @@
 //! Rust SDK for Pilsner's direct development host protocol.
+mod finish;
 mod hello;
 mod ssh;
+pub use finish::{FinishReply, FinishStatus};
 pub use hello::ConnectionError;
 pub use ssh::{SshTarget, serve_ssh_stdio};
 
