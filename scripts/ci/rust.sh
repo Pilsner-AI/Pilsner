@@ -43,6 +43,7 @@ case "$mode" in
         cargo +1.97.1 build --locked -p pilsner-cli -p pilsner-terminal-worker -p pilsner-relay -p pilsner-mcp -p pilsner-automation
         python3 tests/host_journey.py target/debug/pilsner
         python3 tests/pairing.py target/debug/pilsner
+        python3 tests/ssh_journey.py target/debug/pilsner
     fi
     ;;
   *) echo "unknown Rust phase: $mode" >&2; exit 64 ;;
