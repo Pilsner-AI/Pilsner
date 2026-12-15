@@ -24,19 +24,33 @@ def exercise(binary: Path, root: Path) -> None:
     home.mkdir(mode=0o700)
     cwd.mkdir()
     fixture = Path(__file__).resolve().with_name("crash_provider.py")
-    (home / "config.json").write_text(json.dumps({
+    modes = [{"id": value, "label": value.title(), "args": []}
+             for value in ("write", "review", "audit", "other")]
+    provider = {
+        "command": sys.executable,
+        "args": ["-B", str(fixture), str(root)],
+        "probe": False,
+        "modes": modes,
+    }
+    transitions = {"write": ["review", "audit"], "review": ["audit"]}
+    ceiling = {
+        **provider, "adapter": "codex", "defaultModeId": "write",
+        "agentModeTransitions": transitions,
+    }
+    config = {
         "listen": "127.0.0.1:0",
         "providers": {
-            "codex": {
-                "command": sys.executable,
-                "args": ["-B", str(fixture), str(root)],
-                "probe": False,
-                "modes": [{"id": "review", "label": "Review", "args": []}],
-            },
+            "codex": provider,
+            "codex-ceiling": ceiling,
             **{name: {"disabled": True} for name in
                ("claude", "copilot", "opencode", "pi", "omp")},
         },
-    }), encoding="utf-8")
+    }
+
+    def write_config():
+        (home / "config.json").write_text(json.dumps(config), encoding="utf-8")
+
+    write_config()
     env = {
         "PATH": os.defpath, "HOME": str(root), "LANG": "C.UTF-8",
         "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
@@ -90,8 +104,9 @@ def exercise(binary: Path, root: Path) -> None:
     def mode(agent_id, desired, /, **options):
         return tool("set_agent_mode", agentId=agent_id, modeId=desired, **options)
 
-    def create(ws, title):
-        return host_rpc("agent.create", workspaceId=ws, provider="codex", title=title)["id"]
+    def create(ws, title, *, profile="codex", **settings):
+        return host_rpc("agent.create", workspaceId=ws, provider=profile,
+                        title=title, **settings)["id"]
 
     with FixtureHost(binary, home, env) as daemon:
         host = daemon.start()
@@ -99,6 +114,9 @@ def exercise(binary: Path, root: Path) -> None:
         second = cli("--key", "activity-second", "workspace", "create", cwd)["id"]
         agent = create(first, "Activity fixture")
         peer = create(second, "Separate workspace")
+        bounded = create(first, "Self mode ceiling", profile="codex-ceiling")
+        planned = create(first, "Planning invariant", profile="codex-ceiling", modeId="write")
+        unbounded = create(first, "Same modes, no declaration", modeId="write")
 
         tools = {entry["name"]: entry for entry in mcp_rpc("tools/list", {})["result"]["tools"]}
         assert tools["get_agent_activity"]["annotations"]["readOnlyHint"]
@@ -122,6 +140,42 @@ def exercise(binary: Path, root: Path) -> None:
             "success": True, "newMode": "review",
         }
         assert activity(agent) == {**empty, "currentModeId": "review"}
+
+        mode(unbounded, "review", caller=unbounded, fail=True)
+        assert activity(unbounded)["currentModeId"] == "write"
+        mode(bounded, "other", caller=bounded, fail=True)
+        mode(bounded, "unknown-mode", caller=bounded, fail=True)
+        mode(bounded, "review", workspace=second, caller=bounded, fail=True)
+        assert activity(bounded)["currentModeId"] is None
+        assert mode(bounded[:16], "review", workspace=first, caller=bounded) == {
+            "success": True, "newMode": "review",
+        }
+        mode(bounded, "write", caller=bounded.upper(), fail=True)
+        assert activity(bounded)["currentModeId"] == "review"
+
+        for invalid in (
+            {"review": ["unknown-mode"]},
+            {"write": ["review"], "review": ["audit"]},
+            {"write": ["review"], "review": ["write"]},
+        ):
+            ceiling["agentModeTransitions"] = invalid
+            write_config()
+            reply = subprocess.run(
+                [binary, "--home", home, "--json", "daemon", "reload"], env=env,
+                text=True, capture_output=True, timeout=20,
+            )
+            assert reply.returncode != 0 and "agentModeTransitions" in reply.stderr, reply
+
+        assert mode(bounded, "audit", caller=bounded) == {"success": True, "newMode": "audit"}
+        ceiling["agentModeTransitions"] = {}
+        write_config()
+        assert cli("daemon", "reload")["reloaded"]
+        mode(planned, "review", caller=planned, fail=True)
+        assert mode(bounded, "write") == {"success": True, "newMode": "write"}
+        ceiling["agentModeTransitions"] = transitions
+        write_config()
+        assert cli("daemon", "reload")["reloaded"]
+        assert mode(bounded, "audit", caller=bounded) == {"success": True, "newMode": "audit"}
         assert not (root / "provider.jsonl").exists(), "Tool started an idle provider"
 
         host_rpc("agent.send", id=agent, prompt="synthetic activity prompt")
@@ -150,6 +204,9 @@ def exercise(binary: Path, root: Path) -> None:
         # The synthetic provider emits real text but does not emit canonical tool rows.
         daemon.stop()
         with sqlite3.connect(home / "data/pilsner.db") as db:
+            # Seed an already enabled native planning option without model discovery.
+            db.execute("UPDATE agents SET provider_options=? WHERE id=?",
+                       (json.dumps({"plan_mode": True}, separators=(",", ":")), planned))
             seq, = db.execute(
                 "SELECT max(seq) FROM timeline WHERE agent_id=?", (agent,),
             ).fetchone()
@@ -173,6 +230,14 @@ def exercise(binary: Path, root: Path) -> None:
             )
         restarted = daemon.start()
         assert restarted["serverId"] == host["serverId"]
+        assert activity(bounded)["currentModeId"] == "audit"
+        mode(bounded, "review", caller=bounded, fail=True)
+        for value in (False, None):
+            tool("update_agent", agentId=planned, caller=planned, fail=True,
+                 settings={"modeId": "review", "features": {"plan_mode": value}})
+            assert activity(planned)["currentModeId"] == "write"
+        assert mode(planned, "review", caller=planned) == {"success": True, "newMode": "review"}
+        assert host_rpc("agent.get", id=planned)["providerOptions"] == {"plan_mode": True}
         summary = activity(agent)
         assert summary["updateCount"] == 8, summary
         assert summary["currentModeId"] == "review"
@@ -194,4 +259,4 @@ def exercise(binary: Path, root: Path) -> None:
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="pilsner-mcp-activity-") as directory:
         exercise(Path(sys.argv[1]).resolve(strict=True), Path(directory))
-    print("PASS MCP activity and mode: projection, scopes, private data, restart")
+    print("PASS MCP activity and mode: projection, scopes, mode ceiling, private data, restart")

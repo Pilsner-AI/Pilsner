@@ -81,12 +81,7 @@ impl Host {
                 )),
             "unsupported agent settings"
         );
-        let worker = self.workers.lock().await.get(&id).cloned();
-        let _guard = if let Some(w) = &worker {
-            Some(w.dispatch.lock().await)
-        } else {
-            None
-        };
+        let worker = self.lock_worker(&id).await;
         let aid = id.clone();
         let original = self.db.call(move |db| db.agent(&aid)).await?;
         ensure!(
@@ -109,22 +104,48 @@ impl Host {
                 provider_options::apply(&mut next.provider_options, value)?;
             }
         }
+        let mut revision = None;
         if let Some(caller) = automation.as_ref().and_then(|a| a.get("callerAgentId")) {
             let caller = caller
                 .as_str()
                 .filter(|v| !v.is_empty())
                 .context("invalid agent caller")?;
-            if caller == id {
-                // Custom modes can map to arbitrary provider arguments. Without
-                // a proven privilege ordering, only the owner may switch them.
-                ensure!(
-                    next.mode_id == original.mode_id,
-                    "agent cannot change its own mode"
-                );
+            if caller.eq_ignore_ascii_case(&id) {
                 ensure!(
                     original.provider_options.get("plan_mode") != Some(&Value::Bool(true))
                         || next.provider_options.get("plan_mode") == Some(&Value::Bool(true)),
                     "agent cannot leave its own planning mode"
+                );
+                if next.mode_id != original.mode_id {
+                    let settings = self.config.read().await;
+                    let profile = settings
+                        .providers
+                        .get(&original.provider)
+                        .context("agent cannot change its own mode")?;
+                    // A default may have changed since an existing worker or
+                    // native session started. Its stored mode is authoritative.
+                    let source = original.mode_id.as_ref().or_else(|| {
+                        if worker.is_none() && original.session_id.is_none() {
+                            profile.default_mode_id.as_ref()
+                        } else {
+                            None
+                        }
+                    });
+                    let allowed = source
+                        .and_then(|id| profile.agent_mode_transitions.get(id))
+                        .zip(next.mode_id.as_ref())
+                        .is_some_and(|(targets, target)| targets.contains(target));
+                    ensure!(allowed, "agent cannot change its own mode");
+                    revision = Some(settings.launch_revision.clone());
+                }
+            }
+        }
+        if revision.is_some() {
+            let current = self.launch_spec(&original).await?;
+            if let Some((worker, _)) = &worker {
+                ensure!(
+                    worker.scope() == agent_switch::scope(&original, &current),
+                    "agent configuration changed; retry the mode change"
                 );
             }
         }
@@ -139,6 +160,17 @@ impl Host {
             .await?;
         }
         let launch = self.launch_spec(&next).await?;
+        // Pin the same settings for both launch checks and the database write.
+        let pinned = if let Some(revision) = revision {
+            let settings = self.config.read().await;
+            ensure!(
+                Arc::ptr_eq(&revision, &settings.launch_revision),
+                "provider configuration changed; retry the mode change"
+            );
+            Some(settings)
+        } else {
+            None
+        };
         let scope = agent_switch::scope(&next, &launch);
         actor.check(self.policy.as_ref(), "agent.configure.effective", &scope)?;
         let annotations = automation.filter(|a| {
@@ -152,7 +184,8 @@ impl Host {
                 db.configure_agent_with_annotations(&original, &next, annotations.as_ref())
             })
             .await?;
-        if let Some(worker) = &worker {
+        drop(pinned);
+        if let Some((worker, _)) = &worker {
             worker.retired.store(true, Ordering::Release);
             worker.wake.notify_one();
             let mut all = self.workers.lock().await;

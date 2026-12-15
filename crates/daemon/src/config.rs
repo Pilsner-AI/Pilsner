@@ -2,10 +2,11 @@ use anyhow::{Context, Result, ensure};
 use pilsner_catalog::{Adapter, Catalog, CatalogConfig, ModeConfig, ModelConfig, Profile};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     io::Write,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 use uuid::Uuid;
 
@@ -22,10 +23,57 @@ pub struct ProviderConfig {
     pub description: Option<String>,
     pub models: Vec<ModelConfig>,
     pub modes: Vec<ModeConfig>,
+    /// The owner attests that each target has no more permissions than its source.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub agent_mode_transitions: BTreeMap<String, Vec<String>>,
     pub default_model: Option<String>,
     pub default_mode_id: Option<String>,
     pub probe: bool,
     pub probe_args: Vec<String>,
+}
+
+impl ProviderConfig {
+    fn validate_agent_mode_transitions(&self) -> Result<()> {
+        let transitions = &self.agent_mode_transitions;
+        if transitions.is_empty() {
+            return Ok(());
+        }
+        // Match the catalog's configured mode limit, even when read without a catalog.
+        ensure!(
+            self.modes.len() <= 64 && transitions.len() <= self.modes.len(),
+            "too many agent mode transitions"
+        );
+        let modes: BTreeSet<_> = self.modes.iter().map(|m| m.id.as_str()).collect();
+        let mut edges = BTreeMap::new();
+        for (source, targets) in transitions {
+            ensure!(modes.contains(source.as_str()), "unknown source mode");
+            ensure!(
+                !targets.is_empty() && targets.len() <= modes.len(),
+                "invalid number of target modes"
+            );
+            let targets_set: BTreeSet<_> = targets.iter().map(String::as_str).collect();
+            ensure!(targets_set.len() == targets.len(), "duplicate target mode");
+            ensure!(targets_set.is_subset(&modes), "unknown target mode");
+            ensure!(
+                !targets_set.contains(source.as_str()),
+                "cyclic mode transitions"
+            );
+            edges.insert(source.as_str(), targets_set);
+        }
+        for targets in edges.values() {
+            for target in targets {
+                if let Some(further) = edges.get(target) {
+                    // Explicit closure prevents repeated calls from reaching
+                    // a mode that the owner did not list for the first source.
+                    ensure!(
+                        further.is_subset(targets),
+                        "mode transitions must be acyclic and include every reachable target"
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -71,6 +119,11 @@ impl Config {
         super::profiles::validate(&config.agent_profiles)?;
         if let Some(command) = &config.voice {
             command.validate()?;
+        }
+        for (id, provider) in &config.providers {
+            provider
+                .validate_agent_mode_transitions()
+                .with_context(|| format!("invalid agentModeTransitions for provider {id}"))?;
         }
         if config.allow_remote {
             ensure!(
@@ -191,6 +244,7 @@ pub(crate) fn publish(runtime: &Path, ep: &Endpoint) -> Result<()> {
 // Replace configuration and its derived catalog together on reload.
 pub(crate) struct Settings {
     config: Config,
+    pub(super) launch_revision: Arc<()>,
     pub tunnels: pilsner_tunnels::TunnelManager,
     pub catalog: Catalog,
     pub forge: pilsner_forge::ForgeBridge,
@@ -254,6 +308,7 @@ impl Settings {
         let tunnels = pilsner_tunnels::TunnelManager::load(home)?;
         Ok(Self {
             config,
+            launch_revision: Arc::new(()),
             catalog,
             forge,
             tunnels,
