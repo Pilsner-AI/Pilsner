@@ -385,9 +385,11 @@ fn classify(method: &str) -> Option<Action> {
         | "queue.promote"
         | "queue.edit"
         | "agent.queue.promote.request" => Action::AgentPrompt,
-        "agent.stop" | "cancel_agent_request" | "queue.remove" | "agent.queue.withdraw.request" => {
-            Action::AgentCancel
-        }
+        "agent.stop"
+        | "agent.close"
+        | "cancel_agent_request"
+        | "queue.remove"
+        | "agent.queue.withdraw.request" => Action::AgentCancel,
         "project.create"
         | "project.rename"
         | "project.rename.request"
@@ -479,7 +481,10 @@ fn classify(method: &str) -> Option<Action> {
         | "schedule/pause" | "schedule/run-once" => Action::ScheduleDispatch,
         "schedule/list" | "schedule/inspect" | "schedule/logs" => Action::WorkspaceOpen,
         "tunnel.list" | "tunnel.status" => Action::WorkspaceOpen,
-        "tunnel.open" | "tunnel.close" => Action::ToolRequest,
+        "tunnel.open"
+        | "tunnel.close"
+        | "mcp.change_request.subscribe"
+        | "mcp.change_request.unsubscribe" => Action::ToolRequest,
         "provider.list"
         | "provider.tools.list"
         | "provider.tools.profiles"
@@ -613,6 +618,13 @@ mod tests {
         }
         for method in ["workspace.update", "agent.update"] {
             assert_eq!(classify(method), Some(Action::WorkspaceCreate), "{method}");
+        }
+        assert_eq!(classify("agent.close"), Some(Action::AgentCancel));
+        for method in [
+            "mcp.change_request.subscribe",
+            "mcp.change_request.unsubscribe",
+        ] {
+            assert_eq!(classify(method), Some(Action::ToolRequest), "{method}");
         }
     }
 

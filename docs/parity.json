@@ -6217,7 +6217,8 @@
     "test": "MCP list, scoped call and denied call",
     "evidence": [
       "tests/mcp_schedules_journey.py",
-      "crates/daemon/src/wire/schedules.rs"
+      "crates/daemon/src/wire/schedules.rs",
+      "crates/automation/tests/schedules.rs"
     ]
   },
   {
@@ -6277,7 +6278,8 @@
     "test": "MCP list, scoped call and denied call",
     "evidence": [
       "tests/mcp_schedules_journey.py",
-      "crates/daemon/src/wire/schedules.rs"
+      "crates/daemon/src/wire/schedules.rs",
+      "crates/automation/tests/schedules.rs"
     ]
   },
   {
@@ -6285,9 +6287,12 @@
     "capability": "subscribe_change_request",
     "source": "paseo/packages/server/src/server/agent/tools/paseo-tools.ts",
     "target": "mcp",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "MCP list, scoped call and denied call",
-    "evidence": []
+    "evidence": [
+      "tests/mcp_watches_journey.py",
+      "crates/daemon/src/change_request_watches.rs"
+    ]
   },
   {
     "id": "TOOL-84742016FFE2",
@@ -6354,9 +6359,12 @@
     "capability": "kill_agent",
     "source": "paseo/packages/server/src/server/agent/tools/paseo-tools.ts",
     "target": "mcp",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "MCP list, scoped call and denied call",
-    "evidence": []
+    "evidence": [
+      "tests/mcp_actions_journey.py",
+      "crates/daemon/tests/dispatch_policy.rs"
+    ]
   },
   {
     "id": "TOOL-BB80076A1E69",
@@ -6471,9 +6479,12 @@
     "capability": "unsubscribe_change_request",
     "source": "paseo/packages/server/src/server/agent/tools/paseo-tools.ts",
     "target": "mcp",
-    "status": "inventoried",
+    "status": "verified",
     "test": "MCP list, scoped call and denied call",
-    "evidence": []
+    "evidence": [
+      "tests/mcp_watches_journey.py",
+      "crates/daemon/src/change_request_watches.rs"
+    ]
   },
   {
     "id": "TOOL-E428ABDBD669",
