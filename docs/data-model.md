@@ -17,6 +17,7 @@ The host and migration crates share the following numbered schema transitions:
 | 4 | Per-agent queue revision and enqueue time; existing rows use the last known agent update time |
 | 5 | Durable Codex rewind receipts, one unresolved request per agent, retirement markers and active timeline index |
 | 6 | Nullable latest provider usage per agent and an index on retained usage samples |
+| 7 | Optional provider thinking selection; omission preserves earlier agent creation receipts |
 
 Each native usage update commits the latest public counters alongside its
 timeline row. Missing counters stay absent. A turn without a new sample keeps

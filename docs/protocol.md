@@ -35,6 +35,15 @@ agent.timeline.set_subscription.request and page from the last confirmed cursor.
 Browser canonical history can be projected by the Rust worker. Requests to
 refresh provider snapshots acknowledge first and later return the catalog.
 
+For an idle agent, send `agent.config.apply.request` with `agentId`, optional
+`expectedProvider` and a `config` containing `modelId`, `modeId` and/or
+`thinkingOptionId`. A missing field is unchanged. Null clears model or thinking.
+The three individual `set_agent_*_request` forms use the same host checks.
+An accepted edit persists all choices together and retires the idle launch
+template. The next native session still has to accept dynamic choices. A
+running turn, pending queue, unresolved rewind, unsupported option patch
+or changed provider prevents the edit.
+
 For a turn boundary, `messageId` is `prompt:SEQUENCE`, distinct from the
 composer-supplied `clientMessageId`. Send `agent.rewind.request` with
 `agentId`, `messageId`, `mode: "conversation"` and a stable `requestId`.

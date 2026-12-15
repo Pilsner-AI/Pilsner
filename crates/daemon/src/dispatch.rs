@@ -3,6 +3,13 @@ use pilsner_storage::{Agent, Workspace};
 use pilsner_terminal::{CreateTerminal, TerminalClient};
 use std::path::Path;
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Discovery {
+    Cached,
+    WarmConfigured,
+    Refresh,
+}
+
 pub(crate) fn string(v: &Value, key: &str) -> Result<String> {
     v[key]
         .as_str()
@@ -18,11 +25,29 @@ fn name(path: &str) -> String {
         .to_owned()
 }
 
+pub(super) fn discovery_context(cwd: PathBuf) -> pilsner_catalog::DiscoveryContext {
+    let mut ctx =
+        pilsner_catalog::DiscoveryContext::new(cwd, std::env::var_os("PATH").unwrap_or_default());
+    for name in [
+        "HOME",
+        "USERPROFILE",
+        "SYSTEMROOT",
+        "LANG",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+    ] {
+        if let Ok(value) = std::env::var(name) {
+            ctx.env.insert(name.into(), value);
+        }
+    }
+    ctx
+}
+
 impl Host {
     pub(super) async fn provider_snapshot(
         &self,
         args: &Value,
-        refresh: bool,
+        discovery: Discovery,
     ) -> Result<pilsner_catalog::ProviderSnapshot> {
         let cwd = if let Some(wid) = args["workspaceId"].as_str() {
             let id = wid.to_owned();
@@ -43,25 +68,25 @@ impl Host {
         } else {
             self.home.clone()
         };
-        let mut ctx = pilsner_catalog::DiscoveryContext::new(
-            cwd,
-            std::env::var_os("PATH").unwrap_or_default(),
-        );
-        for name in [
-            "HOME",
-            "USERPROFILE",
-            "SYSTEMROOT",
-            "LANG",
-            "XDG_CONFIG_HOME",
-            "XDG_DATA_HOME",
-        ] {
-            if let Ok(value) = std::env::var(name) {
-                ctx.env.insert(name.into(), value);
-            }
-        }
+        let mut ctx = discovery_context(cwd);
         let request = args["requestId"].as_str().unwrap_or_default().to_owned();
-        let catalog = self.config.read().await.catalog.clone();
-        if refresh {
+        let settings = self.config.read().await;
+        let catalog = settings.catalog.clone();
+        let automatic = (discovery == Discovery::WarmConfigured).then(|| {
+            settings
+                .providers
+                .iter()
+                .filter(|(_, p)| p.probe && !p.disabled)
+                .map(|(id, _)| id.clone())
+                .collect::<Vec<_>>()
+        });
+        drop(settings);
+        if let Some(selected) = automatic.filter(|selected| !selected.is_empty()) {
+            return Ok(catalog
+                .refresh_selected(&ctx, request, Some(&selected))
+                .await);
+        }
+        if discovery == Discovery::Refresh {
             ctx.max_age = Duration::ZERO;
             let selected: Option<Vec<String>> = args
                 .get("providers")
@@ -144,7 +169,14 @@ impl Host {
             }
             "provider.list" | "provider.refresh" => {
                 let snapshot = self
-                    .provider_snapshot(&args, action == "provider.refresh")
+                    .provider_snapshot(
+                        &args,
+                        if action == "provider.refresh" {
+                            Discovery::Refresh
+                        } else {
+                            Discovery::Cached
+                        },
+                    )
                     .await?;
                 Ok(
                     json!({"providers":snapshot.entries,"cwd":snapshot.cwd,"generatedAt":snapshot.generated_at}),
@@ -246,6 +278,7 @@ impl Host {
                 let provider = string(&args, "provider")?;
                 let model = opt("model");
                 let mode_id = opt("modeId");
+                let thinking_option_id = crate::agent_config::choice(&args["thinkingOptionId"])?;
                 let title = opt("title")
                     .or_else(|| opt("prompt").map(|s| s.chars().take(60).collect()))
                     .unwrap_or_else(|| "New conversation".into());
@@ -287,6 +320,7 @@ impl Host {
                                 provider,
                                 model,
                                 mode_id,
+                                thinking_option_id,
                                 last_usage: None,
                                 title,
                                 status: "idle".into(),
@@ -322,6 +356,7 @@ impl Host {
                 }
                 Ok(json!(a))
             }
+            "agent.configure" => self.configure_agent(&principal, &args).await,
             "agent.rewind" | "agent.rewind.status" | "agent.rewind.keep-original" => {
                 self.rewind(&principal, action, &args, &key).await
             }

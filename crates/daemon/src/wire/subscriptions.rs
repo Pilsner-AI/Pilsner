@@ -143,6 +143,7 @@ impl Subscriptions {
                         | "usage_updated"
                         | "rewind"
                         | "agent_created"
+                        | "agent_configured"
                         | "agent_archived"
                 )
             )

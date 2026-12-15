@@ -33,6 +33,30 @@ impl Store {
             .context("agent not found")
     }
 
+    /// Compare the exact settings checked by policy. A concurrent edit,
+    /// dispatch or unresolved rewind must not inherit the proposed launch.
+    pub fn configure_agent(&mut self, before: &Agent, next: &Agent) -> Result<Agent> {
+        let tx = self
+            .0
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let updated = tx.query_row(
+            "UPDATE agents SET model=?1, mode_id=?2, thinking_option_id=?3,
+             updated=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+             WHERE id=?4 AND provider=?5 AND model IS ?6 AND mode_id IS ?7
+             AND thinking_option_id IS ?8 AND session_id IS ?9 AND archived=0
+             AND status IN ('idle','error')
+             AND EXISTS(SELECT 1 FROM workspaces WHERE id=agents.workspace_id AND archived=0)
+             AND NOT EXISTS(SELECT 1 FROM queue WHERE agent_id=agents.id AND dispatch!='imported')
+             AND NOT EXISTS(SELECT 1 FROM rewinds WHERE agent_id=agents.id AND status IN ('pending','unknown'))
+             RETURNING *",
+            params![next.model, next.mode_id, next.thinking_option_id, before.id, before.provider,
+                before.model, before.mode_id, before.thinking_option_id, before.session_id],
+            records::agent,
+        ).optional()?.context("agent is busy, archived, queued, under review or has changed settings")?;
+        tx.commit()?;
+        Ok(updated)
+    }
+
     pub fn create_agent(
         &mut self,
         key: &str,
@@ -64,7 +88,9 @@ impl Store {
                     .exists([&agent.workspace_id])?,
                 "unknown or archived workspace"
             );
-            tx.execute("INSERT INTO agents(id,workspace_id,provider,model,title,status,parent_id,background,mode_id) VALUES(?1,?2,?3,?4,?5,'idle',?6,?7,?8)",params![id,agent.workspace_id,agent.provider,agent.model,agent.title,agent.parent_id,agent.background,agent.mode_id])?;
+            tx.execute("INSERT INTO agents(id,workspace_id,provider,model,title,status,parent_id,background,mode_id,thinking_option_id)
+                VALUES(?1,?2,?3,?4,?5,'idle',?6,?7,?8,?9)",
+                params![id,agent.workspace_id,agent.provider,agent.model,agent.title,agent.parent_id,agent.background,agent.mode_id,agent.thinking_option_id])?;
             if let Some(text) = initial {
                 ensure!(!text.trim().is_empty(), "prompt is empty");
                 tx.execute(

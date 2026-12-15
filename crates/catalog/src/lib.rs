@@ -237,6 +237,29 @@ impl Catalog {
         })
     }
 
+    /// Used by agent directories and live updates. Never stat or launch an
+    /// executable while projecting a conversation.
+    pub fn cached_modes(&self, provider: &str, context: &DiscoveryContext) -> Vec<Mode> {
+        let Some(entry) = self
+            .profiles
+            .get(provider)
+            .filter(|entry| entry.profile.enabled)
+        else {
+            return Vec::new();
+        };
+        let key = (provider.to_owned(), fingerprint(context));
+        let mut modes = self
+            .cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&key)
+            .and_then(|item| item.success.as_ref())
+            .map(|(found, _)| found.modes.clone())
+            .unwrap_or_default();
+        merge_modes(&entry.profile, &mut modes);
+        modes
+    }
+
     /// Does not run any executable. An unseen discoverable catalog is Loading.
     pub fn snapshot(
         &self,
@@ -463,22 +486,7 @@ impl Catalog {
                 model.is_default = model.id == *default || model.aliases.contains(default);
             }
         }
-        if !profile.modes.is_empty() {
-            for mode in &profile.modes {
-                if let Some(item) = catalog.modes.iter_mut().find(|m| m.id == mode.id) {
-                    item.label.clone_from(&mode.label);
-                    item.description.clone_from(&mode.description);
-                } else {
-                    catalog.modes.push(Mode {
-                        id: mode.id.clone(),
-                        label: mode.label.clone(),
-                        description: mode.description.clone(),
-                    });
-                }
-            }
-        } else if catalog.modes.is_empty() {
-            catalog.modes = native_modes(profile.adapter);
-        }
+        merge_modes(profile, &mut catalog.modes);
         Entry {
             provider: id.into(),
             status,
@@ -547,6 +555,25 @@ fn builtins() -> BTreeMap<String, Configured> {
         );
     }
     out
+}
+
+fn merge_modes(profile: &Profile, modes: &mut Vec<Mode>) {
+    if !profile.modes.is_empty() {
+        for mode in &profile.modes {
+            if let Some(item) = modes.iter_mut().find(|m| m.id == mode.id) {
+                item.label.clone_from(&mode.label);
+                item.description.clone_from(&mode.description);
+            } else {
+                modes.push(Mode {
+                    id: mode.id.clone(),
+                    label: mode.label.clone(),
+                    description: mode.description.clone(),
+                });
+            }
+        }
+    } else if modes.is_empty() {
+        *modes = native_modes(profile.adapter);
+    }
 }
 
 fn native_modes(adapter: Adapter) -> Vec<Mode> {

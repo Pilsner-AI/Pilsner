@@ -38,6 +38,8 @@ pub struct Agent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking_option_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_usage: Option<serde_json::Value>,
     pub title: String,
     pub status: String,

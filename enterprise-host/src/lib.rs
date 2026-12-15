@@ -213,7 +213,7 @@ impl Deployment {
             }
         };
         let config = match method {
-            "agent.create" | "agent.turn" => Some(args),
+            "agent.create" | "agent.turn" | "agent.configure.effective" => Some(args),
             "agent.create.request" | "create_agent_request" => Some(&args["config"]),
             "workspace.create.request" if args["agent"].is_object() => {
                 Some(&args["agent"]["config"])
@@ -394,6 +394,12 @@ fn classify(method: &str) -> Option<Action> {
         | "agent.rewind.request"
         | "agent.rewind.keep-original" => Action::AgentResume,
         "agent.rewind.status" => Action::WorkspaceOpen,
+        "agent.configure"
+        | "agent.configure.effective"
+        | "agent.config.apply.request"
+        | "set_agent_thinking_request"
+        | "set_agent_model_request"
+        | "set_agent_mode_request" => Action::ModelChoice,
         "worktree.create" => Action::WorktreeCreate,
         "worktree.copy_include" => Action::WorktreeSetup,
         "worktree.remove" => Action::WorktreeArchive,

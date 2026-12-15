@@ -16,6 +16,7 @@ ALLOW = [
     "tests/backup_journey.py",
     "tests/rewind_journey.py", "tests/rewind_provider.py", "docs/codex-rollback.md",
     "docs/provider-usage.md",
+    "docs/acp-discovery.md", "docs/provider-thinking.md",
     "tests/pairing.py", "tests/tunnel_journey.py", "docs/upstream.md", "docs/recovery.md",
     "docs/architecture.md", "docs/protocol.md", "docs/security.md",
     "docs/data-model.md", "docs/licensing.md", "sdk/typescript",

@@ -27,6 +27,7 @@ pub(crate) fn agent(r: &Row<'_>) -> Result<Agent> {
         provider: r.get(2)?,
         model: r.get(3)?,
         mode_id: r.get(13)?,
+        thinking_option_id: r.get("thinking_option_id")?,
         last_usage: r
             .get::<_, Option<String>>(usage_column)?
             .map(|raw| serde_json::from_str(&raw))

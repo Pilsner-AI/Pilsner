@@ -101,6 +101,11 @@ pub struct LaunchRequest {
 }
 
 impl LaunchRequest {
+    pub fn select_thinking(&mut self, value: Option<String>) -> Result<(), ProviderError> {
+        self.thinking_option_id = value;
+        thinking::prepare(self)
+    }
+
     pub fn new(provider: Provider, cwd: impl Into<PathBuf>, prompt: impl Into<String>) -> Self {
         Self {
             provider,

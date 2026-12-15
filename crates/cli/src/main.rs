@@ -192,6 +192,8 @@ struct Run {
     model: Option<String>,
     #[arg(long)]
     mode: Option<String>,
+    #[arg(long, alias = "thinking-option-id")]
+    thinking: Option<String>,
     #[arg(long)]
     cwd: Option<PathBuf>,
     #[arg(long)]
@@ -719,7 +721,7 @@ async fn execute(cli: Cli) -> Result<()> {
                     .unwrap_or((&r.provider, None));
                 (
                     "agent.create",
-                    json!({"provider":provider,"model":r.model.as_deref().or(model),"modeId":r.mode,"prompt":r.prompt,"workspaceId":r.workspace,"cwd":cwd,"title":r.title,"background":r.background}),
+                    json!({"provider":provider,"model":r.model.as_deref().or(model),"modeId":r.mode,"thinkingOptionId":r.thinking,"prompt":r.prompt,"workspaceId":r.workspace,"cwd":cwd,"title":r.title,"background":r.background}),
                 )
             }
         },

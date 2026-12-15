@@ -39,6 +39,7 @@ case "$mode" in
         TMPDIR=/tmp node apps/workspace/scripts/smoke-host.mjs "$CARGO_TARGET_DIR/debug/pilsner"
         TMPDIR=/tmp node apps/workspace/scripts/smoke-queue.mjs "$CARGO_TARGET_DIR/debug/pilsner"
         TMPDIR=/tmp node apps/workspace/scripts/smoke-rewind.mjs "$CARGO_TARGET_DIR/debug/pilsner"
+        TMPDIR=/tmp node apps/workspace/scripts/smoke-agent-config.mjs "$CARGO_TARGET_DIR/debug/pilsner"
         TMPDIR=/tmp node apps/workspace/scripts/contract-host.mjs "$CARGO_TARGET_DIR/debug/pilsner"
         TMPDIR=/tmp python3 tests/index_journey.py "$CARGO_TARGET_DIR/debug/pilsner"
     fi

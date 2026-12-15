@@ -277,13 +277,18 @@ pub fn import(
             .and_then(|v| v["modeId"].as_str())
             .or(agent.last_mode_id.as_deref());
         let mode = compatible_mode(&agent.provider, saved_mode);
+        let thinking = agent
+            .config
+            .as_ref()
+            .and_then(|v| v["thinkingOptionId"].as_str())
+            .filter(|v| !v.trim().is_empty() && v.len() <= 512 && !v.chars().any(char::is_control));
         let resumable = compatible_session(agent);
         tx.execute(
-            "INSERT INTO agents(id,workspace_id,provider,model,title,status,background,archived,created,updated,session_id,mode_id)
-             VALUES (?1,?2,?3,?4,?5,'idle',?6,?7,?8,?9,?10,?11)",
+            "INSERT INTO agents(id,workspace_id,provider,model,title,status,background,archived,created,updated,session_id,mode_id,thinking_option_id)
+             VALUES (?1,?2,?3,?4,?5,'idle',?6,?7,?8,?9,?10,?11,?12)",
             params![agent.id, workspace_id, agent.provider, model, name(agent.title.as_deref(), &agent.id),
                 agent.background || agent.internal, agent.archived_at.is_some() || agent.internal,
-                agent.created_at, agent.updated_at, resumable,mode],
+                agent.created_at, agent.updated_at, resumable,mode,thinking],
         )?;
         let session = agent
             .persistence

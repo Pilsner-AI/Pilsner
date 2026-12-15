@@ -17,7 +17,7 @@ use std::{path::Path, time::Duration};
 pub use turns::{SteerResult, Window};
 
 pub struct Store(Connection);
-const SCHEMA_VERSION: i64 = 6;
+const SCHEMA_VERSION: i64 = 7;
 
 /// A caller supplies the same key and body when retrying a lost response.
 fn receipt(
@@ -121,6 +121,9 @@ impl Store {
             }
             if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 5 {
                 tx.execute_batch(include_str!("006-agent-usage.sql"))?;
+            }
+            if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 6 {
+                tx.execute_batch(include_str!("007-thinking.sql"))?;
             }
             ensure!(
                 tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?

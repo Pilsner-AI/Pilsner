@@ -1,5 +1,6 @@
 use super::*;
 use crate::access::Origin;
+use crate::dispatch::Discovery;
 mod directory;
 pub(super) mod managed;
 mod queue;
@@ -14,6 +15,17 @@ use subtle::ConstantTimeEq;
 
 fn session_frame(kind: &str, payload: Value) -> Value {
     json!({"type":"session","message":{"type":kind,"payload":payload}})
+}
+fn catalog_frame(
+    kind: &str,
+    request: &Value,
+    snapshot: pilsner_catalog::ProviderSnapshot,
+) -> Value {
+    let mut payload = json!(snapshot);
+    if request["cwd"].as_str().is_none_or(str::is_empty) {
+        payload.as_object_mut().unwrap().remove("cwd");
+    }
+    session_frame(kind, payload)
 }
 fn project(p: &Project) -> Value {
     json!({"projectId":p.id,"projectDisplayName":p.name,"projectRootPath":p.root,"projectKind":p.kind,"projectKey":p.id})
@@ -30,6 +42,7 @@ fn snapshot(a: &Agent, w: &Workspace) -> Value {
        "supportsRewindConversation":a.provider=="codex" && a.session_id.is_some(),
        "supportsSessionPersistence":true,"supportsDynamicModes":false,"supportsMcpServers":false,
        "supportsReasoningStream":true,"supportsToolInvocations":true},"currentModeId":a.mode_id,
+       "thinkingOptionId":a.thinking_option_id,
        "availableModes":[],"pendingPermissions":[],"persistence":null,"labels":{}});
     if let Some(usage) = &a.last_usage {
         result["lastUsage"] = usage.clone();
@@ -148,6 +161,19 @@ async fn handle(
     };
     match kind {
         name if schedules::handles(name) => Ok(schedules::handle(h, principal, m).await),
+        "set_agent_mode_request"
+        | "set_agent_model_request"
+        | "set_agent_thinking_request"
+        | "agent.config.apply.request" => {
+            let result = h.configure_agent(principal, m).await;
+            Ok(frame(
+                &kind.replace("request", "response"),
+                json!({
+                    "agentId":m["agentId"], "accepted":result.is_ok(),
+                    "error":result.err().map(|e|e.to_string())
+                }),
+            ))
+        }
         "pilsner.request" => {
             let action = m["action"].as_str().context("missing action")?;
             let result = match action {
@@ -240,11 +266,10 @@ async fn handle(
             "checkout_status_response",
             directory::checkout(h, m).await?,
         )),
-        "get_providers_snapshot_request"
-        | "list_available_providers_request"
+        "list_available_providers_request"
         | "list_provider_models_request"
         | "list_provider_modes_request" => {
-            let snapshot = h.provider_snapshot(m, false).await?;
+            let snapshot = h.provider_snapshot(m, Discovery::Cached).await?;
             let now = &snapshot.generated_at;
             if kind == "list_available_providers_request" {
                 let providers=snapshot.entries.iter().map(|p|json!({"provider":p.provider,"available":p.enabled && p.status!=pilsner_catalog::Status::Unavailable})).collect::<Vec<_>>();
@@ -252,9 +277,6 @@ async fn handle(
                     "list_available_providers_response",
                     json!({"providers":providers,"fetchedAt":now,"error":null}),
                 ));
-            }
-            if kind == "get_providers_snapshot_request" {
-                return Ok(frame("get_providers_snapshot_response", json!(snapshot)));
             }
             let entry = snapshot
                 .entries
@@ -465,7 +487,7 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
             .authorize(origin, identity.as_deref(), method, input)
     };
     let mut updates = h.events.subscribe();
-    let mut probes = tokio::task::JoinSet::new();
+    let mut probes = tokio::task::JoinSet::<Value>::new();
     let mut usage = tokio::task::JoinSet::<Vec<Value>>::new();
     let mut watches = HashSet::new();
     let mut subs = subscriptions::Subscriptions {
@@ -485,7 +507,12 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
             },
             result=probes.join_next(),if !probes.is_empty()=>{
                 let Some(Ok(frame))=result else{break};
-                if authorized("get_providers_snapshot_request",&Value::Null).is_err() || send(&mut ws,frame).await.is_err(){break;}
+                if authorized("get_providers_snapshot_request",&Value::Null).is_err(){break;}
+                if subs.owned && frame["message"]["type"]=="providers_snapshot_update" {
+                    for sub in subs.listeners("providers_snapshot_update") {
+                        if subscriptions::deliver(&mut ws,frame.clone(),sub).await.is_err(){return;}
+                    }
+                } else if send(&mut ws,frame).await.is_err(){break;}
             },
             _=revalidate.tick()=>if authorized("connect",&Value::Null).is_err(){break;},
             _=refresh.tick(),if !files.is_idle() || !managed_files.is_idle()=>{
@@ -572,14 +599,33 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                             });
                             continue;
                         }
+                        if kind=="get_providers_snapshot_request" {
+                            if probes.len() >= 8 {
+                                if send(&mut ws,protocol_error(&m["requestId"],"provider catalog busy")).await.is_err(){break;}
+                                continue;
+                            }
+                            let host = h.clone();
+                            let msg = m.clone();
+                            // Preserve read-only access when policy disallows new discovery.
+                            let discovery = if authorized("refresh_providers_snapshot_request",m).is_ok() {
+                                Discovery::WarmConfigured
+                            } else { Discovery::Cached };
+                            probes.spawn(async move {
+                                match host.provider_snapshot(&msg,discovery).await {
+                                    Ok(snapshot)=>catalog_frame("get_providers_snapshot_response",&msg,snapshot),
+                                    Err(e)=>protocol_error(&msg["requestId"],&e.to_string()),
+                                }
+                            });
+                            continue;
+                        }
                         if kind=="refresh_providers_snapshot_request" {
                             let admitted=probes.len()<2;
                             if admitted {
                                 let host=h.clone();
                                 let msg=m.clone();
                                 probes.spawn(async move {
-                                    match host.provider_snapshot(&msg,true).await {
-                                        Ok(snapshot)=>session_frame("providers_snapshot_update",json!(snapshot)),
+                                    match host.provider_snapshot(&msg,Discovery::Refresh).await {
+                                        Ok(snapshot)=>catalog_frame("providers_snapshot_update",&msg,snapshot),
                                         Err(e)=>protocol_error(&msg["requestId"],&e.to_string()),
                                     }
                                 });

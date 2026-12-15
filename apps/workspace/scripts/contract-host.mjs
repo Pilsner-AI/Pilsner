@@ -88,6 +88,21 @@ try{
   assert.deepEqual(firstPage.entries.map(row=>row.item.type),["user_message","assistant_message"]);
   assert.equal(firstPage.entries[0].item.clientMessageId,firstId);
   const {agent}=await rpc("agent.create.request",{config:{cwd,provider:"codex"},workspaceId:workspace.id});
+  const choice={agentId:agent.id,expectedProvider:"codex"};
+  const apply=(config)=>rpc("agent.config.apply.request",{...choice,config});
+  assert.equal((await apply({modelId:"fixture-model",thinkingOptionId:"high"})).accepted,true);
+  assert.equal((await apply({modelId:"must-not-commit",thinkingOptionId:"invalid"})).accepted,false);
+  assert.equal((await rpc("set_agent_mode_request",{...choice,modeId:"unavailable"})).accepted,false);
+  assert.equal((await rpc("set_agent_model_request",{...choice,modelId:"other",expectedProvider:"claude"})).accepted,false);
+  const configured=(await rpc("fetch_agent_request",choice)).agent;
+  assert.equal(configured.model,"fixture-model");
+  assert.equal(configured.thinkingOptionId,"high");
+  assert.equal((await rpc("set_agent_thinking_request",{...choice,thinkingOptionId:null})).accepted,true);
+  assert.equal((await rpc("set_agent_model_request",{...choice,modelId:null})).accepted,true);
+  const cleared=(await rpc("fetch_agent_request",choice)).agent;
+  assert.equal(cleared.model,null);
+  assert.equal(cleared.thinkingOptionId,null);
+  console.log("PASS: atomic agent settings, provider mismatch, refusal without partial mutation, and explicit clears.");
   const quota=percent=>({rate_limit:{primary_window:{used_percent:percent,limit_window_seconds:18000}}});
   writeFileSync(join(home,"data","usage-sources.json"),JSON.stringify({version:1,accounts:[
     {source:"codex",key:"primary",fixture:quota(12)},

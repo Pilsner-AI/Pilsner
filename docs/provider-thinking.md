@@ -1,5 +1,11 @@
 # Provider thinking preferences
 
+Set `--thinking high` on `pilsner run` or supply `config.thinkingOptionId`
+when creating an agent. The host persists the selection with the model and
+mode. A graphical settings change applies on the next launch. The host rejects
+changes while a turn, queue or unresolved rewind still owns the current launch.
+Dynamic choices must also be confirmed by the provider before the next prompt.
+
 The host passes a requested thinking level as `LaunchRequest.thinking_option_id`.
 Omitting it keeps provider defaults. Codex, Claude, and OpenCode also accept
 the explicit `default` choice without sending an override.

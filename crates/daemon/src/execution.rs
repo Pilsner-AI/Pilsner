@@ -26,7 +26,7 @@ impl Host {
             .get(&a.provider)
             .and_then(|p| p.timeout_seconds)
             .map(Duration::from_secs);
-        config.catalog.launch(
+        let mut request = config.catalog.launch(
             &a.provider,
             ws.cwd,
             "",
@@ -36,7 +36,9 @@ impl Host {
                 session_id: a.session_id.clone(),
                 timeout,
             },
-        )
+        )?;
+        request.select_thinking(a.thinking_option_id.clone())?;
+        Ok(request)
     }
 
     pub(super) async fn stop_workers(&self) {
@@ -74,7 +76,7 @@ impl Host {
             dispatch: Default::default(),
             replacing: Default::default(),
             retired: Default::default(),
-            launch: json!({"id":a.id,"workspaceId":a.workspace_id,"provider":a.provider,"model":template.model,"modeId":a.mode_id}),
+            launch: json!({"id":a.id,"workspaceId":a.workspace_id,"provider":a.provider,"model":template.model,"modeId":a.mode_id,"thinkingOptionId":a.thinking_option_id}),
             pending: Default::default(),
             wake: Arc::new(Notify::new()),
             runtime: AgentRuntime::spawn_durable_with_permissions(template, send, listener),

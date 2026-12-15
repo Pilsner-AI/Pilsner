@@ -14,7 +14,12 @@ results are cached in memory, and executable replacement bypasses the cache
 age. A failed attempt reports the error alongside the last successful result
 in that scope. It never probes an unselected or opted-out profile.
 
-The daemon continues to call `Catalog::refresh_selected`. `Catalog::launch`
+The graphical catalog warms enabled profiles with `probe: true` on the first
+authorized read. Requests in the same scope reuse the cached catalog. The CLI
+list operation remains read-only; use provider refresh for explicit discovery.
+An agent's available modes come from its own workspace cache and profile.
+
+The daemon uses `Catalog::refresh_selected`. `Catalog::launch`
 uses an explicit static mode mapping when it exists; otherwise it asks the
 ACP session to select the requested mode. A caller can also set
 `LaunchRequest::thinking_option_id` before starting the provider. The adapter selects

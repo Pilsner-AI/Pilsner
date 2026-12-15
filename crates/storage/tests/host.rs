@@ -22,6 +22,7 @@ fn prepare(db: &mut Store) -> anyhow::Result<Agent> {
         provider: "codex".into(),
         model: None,
         mode_id: None,
+        thinking_option_id: None,
         last_usage: None,
         session_id: None,
         parent_id: None,
@@ -35,6 +36,29 @@ fn prepare(db: &mut Store) -> anyhow::Result<Agent> {
     assert!(!db.create_agent("a-create", a.clone(), Some("review"))?.1);
     assert!(db.create_agent("a-create", a, Some("other")).is_err());
     Ok(record)
+}
+
+#[test]
+fn configuration_does_not_race_a_claim_or_another_edit() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("host.db");
+    let mut db = Store::open(&file)?;
+    let original = prepare(&mut db)?;
+    let mut proposed = original.clone();
+    proposed.thinking_option_id = Some("high".into());
+    assert!(db.configure_agent(&original, &proposed).is_err());
+    db.claim(&original.id)?;
+    assert!(db.configure_agent(&original, &proposed).is_err());
+    db.record(&original.id, "completed", json!({}))?;
+    db.configure_agent(&original, &proposed)?;
+    assert!(db.configure_agent(&original, &original).is_err());
+    drop(db);
+    let db = Store::open(&file)?;
+    assert_eq!(
+        db.agent(&original.id)?.thinking_option_id.as_deref(),
+        Some("high")
+    );
+    Ok(())
 }
 
 #[test]

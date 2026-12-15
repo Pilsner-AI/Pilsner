@@ -91,6 +91,7 @@ fn fixture(root: &Path) -> MigrationOptions {
                 json!({"sessionId":SESSION,"nativeHandle":SESSION,"provider":"claude"});
             item["runtimeInfo"] = json!({"sessionId":SESSION,"provider":"claude"});
             item["config"]["modeId"] = json!("plan");
+            item["config"]["thinkingOptionId"] = json!("high");
         } else if id == "agt_c" {
             item["persistence"] =
                 json!({"sessionId":SESSION,"nativeHandle":SESSION,"provider":"codex"});
@@ -307,6 +308,14 @@ fn imports_actual_records_and_live_committed_wal_without_source_changes_or_repla
         )
         .unwrap();
     assert_eq!(recovered, "wks_missing");
+    let thinking: String = target
+        .query_row(
+            "SELECT thinking_option_id FROM agents WHERE id='agt_a'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(thinking, "high");
     let timeline: String = target
         .query_row(
             "SELECT json_extract(data,'$.text') FROM timeline WHERE agent_id='agt_a' AND seq=1",

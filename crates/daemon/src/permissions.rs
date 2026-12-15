@@ -75,6 +75,19 @@ impl Host {
             return;
         };
         let pending = self.pending_permissions(id).await;
+        if let (Some(provider), Some(cwd)) =
+            (snapshot["provider"].as_str(), snapshot["cwd"].as_str())
+        {
+            let context = crate::dispatch::discovery_context(cwd.into());
+            let modes = self
+                .config
+                .read()
+                .await
+                .catalog
+                .cached_modes(provider, &context);
+            snapshot["capabilities"]["supportsDynamicModes"] = json!(!modes.is_empty());
+            snapshot["availableModes"] = json!(modes);
+        }
         if !pending.is_empty() {
             let provider = snapshot["provider"].as_str().unwrap_or_default();
             snapshot["pendingPermissions"] = json!(
