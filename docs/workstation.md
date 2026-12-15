@@ -25,10 +25,14 @@ slot. Its native client-engine library has a shared filename and a different
 dependency graph. For example:
 
     cd /srv/meshify/pilsner/checkout
+    scripts/meshify-run core python3 -B scripts/ci/check_storage.py --development
     scripts/meshify-run core cargo build --locked --workspace
     PILSNER_OFFLINE=1 scripts/meshify-run core cargo test --locked --workspace
     PILSNER_OFFLINE=1 scripts/meshify-run core python3 tests/host_journey.py /srv/meshify/pilsner/build/cargo/core/debug/pilsner
 
+The development check needs no Docker service. It verifies the mount, the
+read-only boot volume, system socket isolation and the underlying directories
+for the profile, caches, temporary files, Cargo output and host state.
 The offline flag limits the process network namespace to loopback. The launcher
 masks the real user profile and system Docker socket. Do not override storage
 variables or use unwrapped shell redirection for logs. Run Git transport with

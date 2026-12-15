@@ -49,6 +49,7 @@ exec bwrap --die-with-parent --ro-bind / / --proc /proc --dev /dev \
     --tmpfs "$root/private" --tmpfs /run --ro-bind /run/systemd/resolve /run/systemd/resolve \
     --bind "$scratch" /tmp --bind "$scratch" /var/tmp --bind "$state/profile" /home/m "${extra[@]}" \
     --chdir "$(pwd -P)" --unsetenv SSH_AUTH_SOCK \
+    --setenv PILSNER_BUILD_SLOT "$slot" \
     --setenv CARGO_HOME "$cargo/home" --setenv CARGO_TARGET_DIR "$cargo/$slot" \
     --setenv CARGO_BUILD_JOBS 5 --setenv RUSTUP_HOME /srv/meshify/relocated/home/m/.rustup \
     --setenv XDG_CONFIG_HOME "$state/config" --setenv XDG_CACHE_HOME "$state/cache" \

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Refuse local container jobs that could put build layers on Meshify's boot disk."""
+"""Verify workstation isolation before builds, tests or container jobs."""
+import argparse
 import os
 from pathlib import Path
 import socket
@@ -9,16 +10,45 @@ VOLUME = Path("/srv/meshify")
 ROOT = VOLUME / "pilsner"
 
 
+def check_development():
+    if not VOLUME.is_mount() or VOLUME.stat().st_dev == Path("/").stat().st_dev:
+        raise SystemExit("Meshify storage is not mounted separately; refusing to build")
+    if not os.statvfs("/").f_flag & os.ST_RDONLY or Path("/var/run/docker.sock").exists():
+        raise SystemExit("The boot filesystem must be read-only and system Docker must be masked")
+    device = VOLUME.stat().st_dev
+    slot = os.environ.get("PILSNER_BUILD_SLOT", "")
+    if not 1 <= len(slot) <= 24 or not all(c.isascii() and (c.isalnum() or c in "_-") for c in slot):
+        raise SystemExit("Run scripts/meshify-run with a dedicated build slot")
+    state = ROOT / "state" / slot
+    scratch = ROOT / "scratch" / slot
+    cargo = ROOT / "build/cargo"
+    expected = {
+        "CARGO_HOME": cargo / "home", "CARGO_TARGET_DIR": cargo / slot,
+        "PILSNER_HOME": state / "pilsner", "XDG_CONFIG_HOME": state / "config",
+        "XDG_CACHE_HOME": state / "cache", "XDG_RUNTIME_DIR": state / "run",
+        "XDG_DATA_HOME": state / "data", "XDG_STATE_HOME": state / "local",
+        "NPM_CONFIG_CACHE": state / "npm", "npm_config_cache": state / "npm",
+        "DOCKER_CONFIG": state / "docker", "PILSNER_CONTAINER_TMP": ROOT / "docker/fixtures" / slot,
+        "PYTHONPYCACHEPREFIX": state / "python", "TMPDIR": scratch, "TEMP": scratch, "TMP": scratch,
+    }
+    pairs = [(Path.cwd(), Path.cwd()), (Path.home(), state / "profile"),
+             (Path("/tmp"), scratch), (Path("/var/tmp"), scratch)]
+    pairs.extend((Path(os.environ.get(key, "/")), target) for key, target in expected.items())
+    for path, target in pairs:
+        if (not path.is_dir() or not target.is_dir() or not path.samefile(target)
+                or not target.resolve().is_relative_to(ROOT) or path.stat().st_dev != device
+                or os.statvfs(path).f_flag & os.ST_RDONLY):
+            raise SystemExit(f"Run scripts/meshify-run first: {path} must use {target} on Meshify")
+    if os.environ.get("DOCKER_CONTEXT") or os.environ.get("DOCKER_HOST") != f"unix://{ROOT}/docker/run/docker.sock":
+        raise SystemExit("The isolated Pilsner Docker endpoint is required")
+    return len(pairs)
+
+
 def check():
     if socket.gethostname().split(".")[0] != "meshify" and not ROOT.is_dir():
         return
-    if not VOLUME.is_mount() or VOLUME.stat().st_dev == Path("/").stat().st_dev:
-        raise SystemExit("Meshify storage is not mounted separately; refusing to build")
+    check_development()
     device = VOLUME.stat().st_dev
-    for path in (Path.cwd(), ROOT, Path(os.environ.get("TMPDIR", "/tmp")),
-                 Path(os.environ.get("DOCKER_CONFIG", "/nonexistent"))):
-        if not path.exists() or path.stat().st_dev != device:
-            raise SystemExit(f"Run scripts/meshify-run first: {path} is not on the build volume")
     endpoint = ROOT / "docker/run/docker.sock"
     if (os.environ.get("DOCKER_CONTEXT") or os.environ.get("DOCKER_HOST") != f"unix://{endpoint}"
             or not endpoint.is_socket() or endpoint.stat().st_dev != device):
@@ -31,4 +61,10 @@ def check():
 
 
 if __name__ == "__main__":
-    check()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--development", action="store_true",
+                        help="verify a Meshify build slot without requiring a running Docker engine")
+    if parser.parse_args().development:
+        print(f"Verified {check_development()} paths on {ROOT}; boot volume read-only, system Docker masked")
+    else:
+        check()
