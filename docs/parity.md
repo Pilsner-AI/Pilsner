@@ -23,6 +23,7 @@ Install the client with `npm --prefix apps/workspace ci`, then
 
     node apps/workspace/scripts/contract-host.mjs target/debug/pilsner
     node apps/workspace/scripts/smoke-host.mjs target/debug/pilsner
+    node apps/workspace/scripts/smoke-queue.mjs target/debug/pilsner
 
 The contract test checks inbound and outbound messages against pinned schemas.
 The browser test requires Chrome, Python and an isolated loopback host. It uses
@@ -31,6 +32,9 @@ WASM projections, legacy agent creation, streamed output, a deliberate disconnec
 recovery without duplicates and a second prompt. The contract test checks both
 creation protocols, the expected response discriminator for each correlated
 request, editor revision conflicts, a permission denial and terminal replay.
+The queue browser journey exercises the production composer and checks paused
+state before disconnect as well as edits from another client while offline.
+The synthetic provider log and persisted timeline must agree after promotion.
 
 For WIRE rows, verified means a codec roundtrip against the pinned v0.21.3
 client using the referenced test. It does not qualify the full feature on every
