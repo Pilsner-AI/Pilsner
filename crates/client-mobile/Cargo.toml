@@ -1,0 +1,13 @@
+[package]
+name = "pilsner-client-mobile"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+pilsner-client-engine = { path = "../client-engine" }

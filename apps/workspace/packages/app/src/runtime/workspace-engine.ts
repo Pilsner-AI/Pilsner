@@ -54,7 +54,7 @@ export function bindWorkspaceEngine(
   };
 }
 
-function desktopEngine(): WorkspaceEngine | undefined {
+function nativeEngine(): WorkspaceEngine | undefined {
   const bridge = (
     globalThis as typeof globalThis & {
       pilsnerNativeProjection?: {
@@ -76,11 +76,11 @@ function desktopEngine(): WorkspaceEngine | undefined {
   };
 }
 
-let engine: WorkspaceEngine | undefined = desktopEngine();
+let engine: WorkspaceEngine | undefined;
 let loaded = false;
 let nextId = 0;
 const listeners = new Set<() => void>();
-const read = () => engine;
+const read = () => (engine ??= nativeEngine());
 const unavailable = () => undefined;
 
 export function nextWorkspaceModelId(): number {
@@ -90,7 +90,7 @@ export function nextWorkspaceModelId(): number {
 function subscribe(listener: () => void) {
   listeners.add(listener);
   if (
-    !engine &&
+    !read() &&
     !loaded &&
     typeof document !== "undefined" &&
     typeof WebAssembly !== "undefined"

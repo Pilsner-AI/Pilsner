@@ -1,0 +1,5 @@
+{
+  "platforms": ["android", "ios"],
+  "android": { "modules": ["app.pilsner.projection.PilsnerProjectionModule"] },
+  "ios": { "modules": ["PilsnerProjectionModule"] }
+}

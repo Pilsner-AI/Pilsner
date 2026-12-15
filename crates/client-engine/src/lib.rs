@@ -150,9 +150,9 @@ pub fn project(rows: Vec<Value>) -> Vec<Value> {
                 "assistant_merge"
             }]);
             if let Some(ranges) = last["sourceSeqRanges"].as_array_mut()
-                && let Some(r) = ranges.last_mut()
+                && let Some(range) = ranges.last_mut().and_then(Value::as_object_mut)
             {
-                r["endSeq"] = row["seqEnd"].clone();
+                range.insert("endSeq".into(), row["seqEnd"].clone());
             }
             continue;
         }

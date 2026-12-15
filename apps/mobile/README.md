@@ -10,3 +10,25 @@ Use the host connection UI to add a reachable Pilsner daemon. The loopback
 default is for the machine running the browser or app. This checkout has no
 Expo account, release credentials, update service, or App Store submission ID.
 Native generation and device qualification are separate checks.
+
+The Expo app discovers the Pilsner projection module on Android and iOS. A
+build with its Rust library installed uses the shared client engine for
+timeline, sidebar, and workspace search. Builds without the library, including
+Expo Go, use the existing projection fallback.
+
+Build and stage the library before prebuild or native compilation:
+
+- Android: install the Rust targets
+  `aarch64-linux-android`, `armv7-linux-androideabi`, `i686-linux-android`, and
+  `x86_64-linux-android`. With `ANDROID_NDK_HOME` pointing at an NDK, run
+  `apps/mobile/scripts/build-engine.sh android`. Gradle packages the staged
+  JNI libraries for the app's enabled architectures.
+- iOS: on a Mac with Xcode and CocoaPods, install the Rust targets
+  `aarch64-apple-ios`, `aarch64-apple-ios-sim`, and `x86_64-apple-ios`, then
+  run `apps/mobile/scripts/build-engine.sh ios` before Expo prebuild or
+  `pod install`. CocoaPods uses the staged XCFramework for device and simulator.
+  Re-run `pod install` after adding or removing the framework.
+
+`apps/mobile/scripts/test-engine-host.sh` checks the C ABI on Linux and also
+tests the Android JNI glue when a JDK is available. These tests do not qualify a
+device build, simulator build, or release package.
