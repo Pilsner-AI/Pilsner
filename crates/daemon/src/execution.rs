@@ -26,6 +26,10 @@ impl Worker {
     }
 }
 
+async fn wait_for_close(closing: &mut watch::Receiver<bool>) {
+    let _ = closing.wait_for(|closing| *closing).await;
+}
+
 impl Host {
     pub(super) async fn launch_spec(&self, a: &Agent) -> Result<LaunchRequest> {
         let wid = a.workspace_id.clone();
@@ -218,7 +222,7 @@ impl Host {
         while !*shutdown.borrow() {
             let dispatch = tokio::select! {
                 biased;
-                _ = closing.wait_for(|closing| *closing) => return Ok(()),
+                _ = wait_for_close(&mut closing) => return Ok(()),
                 dispatch = worker.dispatch.lock() => dispatch,
             };
             if worker.retired.load(Ordering::Acquire) {
@@ -244,7 +248,7 @@ impl Host {
                 drop(dispatch);
                 tokio::select! {
                     _=worker.wake.notified()=>continue,
-                    _=closing.wait_for(|closing| *closing)=>return Ok(()),
+                    _=wait_for_close(&mut closing)=>return Ok(()),
                     _=shutdown.changed()=>break,
                     _=tokio::time::sleep(Duration::from_secs(3600))=>{
                         // Remove the idle worker only if no prompt arrived during the timeout.
@@ -343,7 +347,7 @@ impl Host {
                 let _terminal_guard = if terminal {
                     tokio::select! {
                         biased;
-                        _ = closing.wait_for(|closing| *closing) => None,
+                        _ = wait_for_close(&mut closing) => None,
                         guard = worker.dispatch.lock() => Some(guard),
                     }
                 } else {

@@ -280,7 +280,7 @@ impl Host {
     async fn close_agent(&self, actor: &Principal, id: &str) -> Result<()> {
         loop {
             let worker = self.lock_worker(id).await;
-            let mut workers = self.workers.lock().await;
+            let workers = self.workers.lock().await;
             ensure!(!*self.stop.borrow(), "host is shutting down");
             let current = match (&worker, workers.get(id)) {
                 (Some((worker, _)), Some(current)) => {
