@@ -1,33 +1,52 @@
 # Paseo host import
 
-Stop the Paseo daemon before importing. Pass its home directory and a new
-Pilsner database filename in an existing directory outside the Paseo home.
-Preview builds and checks the same data in memory, without publishing a file.
-Import publishes an independently verified SQLite file without overwriting an
-existing file. The importer copies only the recognized registries, agent
-records, and database/WAL into a private temporary directory. It checks their
-identity and modification metadata before and after copying. Separate Paseo
-JSON files and SQLite commits do not share a transaction; quiesce the source
-for a consistent import.
+Stop the Paseo daemon before importing. Pass its home and a database filename
+in an existing directory outside the Paseo home. Preview builds and verifies
+the same data without publishing a file. The importer snapshots the known
+files into a private temporary directory, checks their identity and modification
+metadata before and after copying, and fingerprints their ordered paths and
+bytes. Separate JSON and SQLite commits do not share a transaction; quiesce the
+source for a consistent cut. A byte-identical reimport returns the stored
+receipt without changing the destination, even if Pilsner has added local
+data there. It refuses a different snapshot or an unrelated destination.
+Database checkpoints can change the snapshot fingerprint without changing
+the logical records.
 
-The import recognizes both pinned versions in [upstream.md](../../docs/upstream.md).
-It preserves host, project, workspace, and agent IDs, recorded worktree paths
-and refs, agent ancestry on the same host, active root timeline rows, and
-queued prompts in source order. It does not access any recorded working
-directory or worktree. Missing workspace references are created as archived
-records. Pilsner cannot store two project IDs for the same root, so the importer
-stops and publishes nothing if it encounters that conflict. Provider session
-IDs are kept as inert metadata; Pilsner starts a new session if an imported
-agent receives new work.
+The import recognizes both pinned releases in `docs/upstream.md`. It
+preserves host, project, workspace and agent IDs, recorded worktree placement,
+local ancestry, active root timeline rows, and queued prompts in source order.
+It does not access recorded working directories or worktrees. Missing workspace
+references become archived records. Duplicate project roots stop the import
+because the target requires unique project roots.
 
-Imported prompts, including ones Paseo may already have started delivering,
-are held in the database with dispatch state `imported`. They do not enter
-Pilsner's normal pending queue and sending a new prompt does not release them.
-Their original IDs, order, state, and raw text remain in
-`paseo_import_queue_metadata`. Review and explicitly resubmit any prompt you
-want to run. The report lists unsupported categories, including provider-owned
-history, attachments, preferences, automation and secrets.
+Codex and Claude UUIDs and OpenCode session identifiers can be carried
+directly when the source persistence provider, session ID and native handle
+agree and any runtime identity matches. The importer does not check whether
+native history still exists; an explicit new prompt may resume that session
+only if the same provider state is available. No provider launches during
+import or startup. File-based Pi and Oh My Pi handles, custom ACP handles,
+and mismatched or unverified handles are not attached to runtime sessions.
 
-Stop Pilsner before rollback. Rollback recognizes the import markers and
-parks the database in a private sibling directory. It leaves the original
-Paseo installation intact and refuses a database with SQLite sidecars.
+Queued prompts, including ones Paseo might already have delivered, use held
+dispatch state `imported` and never enter Pilsner's actionable queue. Their
+full source columns, raw JSON and recipient sequence counters remain in
+`paseo_import_queue_metadata` and `paseo_import_queue_recipients`, even for
+missing agents. These tables hold conversation data; keep the database
+private. Attachment files and provider runtime data are not copied. Explicitly
+resubmit only prompts you intend to run.
+
+Supported agent modes are stored on the imported agent. Reviewable host
+settings are available through `pilsner_migration::configuration(path)`:
+only loopback listen, built-in provider enabled/disabled flags, and named
+models are exported. The importer omits arbitrary commands, environment,
+remote settings, permissions and credentials, and does not write a host
+configuration file. Schedules retain their cadence, prompt, target and source
+status as disabled records in the host database, with no next run. Their
+runtime logs, provider options and MCP settings are omitted. The standalone
+scheduler does not read these host rows; adoption is a separate explicit
+operation.
+
+Stop Pilsner before rollback. Rollback recognizes import markers and parks
+the database in a private sibling directory. It refuses databases with
+SQLite sidecars. Tests use only disposable fixtures and do not start a
+provider.
