@@ -603,6 +603,7 @@ async fn execute(mut cli: Cli) -> Result<()> {
                 | Command::Ls(_)
                 | Command::Stop(_)
                 | Command::Logs(_)
+                | Command::Wait(_)
                 | Command::Agent(
                     Agent::Ls(_)
                         | Agent::Inspect(_)
@@ -610,6 +611,7 @@ async fn execute(mut cli: Cli) -> Result<()> {
                         | Agent::Stop(_)
                         | Agent::Archive(_)
                         | Agent::Logs(_)
+                        | Agent::Wait(_)
                 )
         ) || (!cli.quiet && cli.output_format.is_none()),
         "--format and --quiet require a supported view or action"
@@ -620,6 +622,17 @@ async fn execute(mut cli: Cli) -> Result<()> {
         raw_json: cli.json && cli.output_format.is_none(),
     };
     match command {
+        Command::Wait(op) | Command::Agent(Agent::Wait(op)) => {
+            return wait::execute(
+                &home,
+                cli.host.as_deref(),
+                op,
+                cli.output(),
+                cli.quiet,
+                cli.json && cli.output_format.is_none(),
+            )
+            .await;
+        }
         Command::Logs(op) | Command::Agent(Agent::Logs(op)) => {
             return agent_logs::execute(
                 &home,
@@ -821,7 +834,6 @@ async fn execute(mut cli: Cli) -> Result<()> {
             Command::Agent(Agent::List { archived: true })
         }
         Command::Attach { id } => Command::Agent(Agent::Attach { id }),
-        Command::Wait(options) => Command::Agent(Agent::Wait(options)),
         Command::Send(send) => Command::Agent(Agent::Send(send)),
         cmd => cmd,
     };
@@ -843,8 +855,7 @@ async fn execute(mut cli: Cli) -> Result<()> {
     let close = cli
         .host
         .as_deref()
-        .is_some_and(|uri| uri.starts_with("ssh://"))
-        || matches!(&command, Command::Agent(Agent::Wait(_)));
+        .is_some_and(|uri| uri.starts_with("ssh://"));
     let result = connected(&mut client, cli, &home, command, stdin_rpc).await;
     // Reap the SSH child even on local validation errors or a rejected RPC.
     // Keep the original command error if shutdown also failed.
@@ -963,11 +974,7 @@ async fn connected(
             Agent::Attach { id } => {
                 return stream::follow(client, home, cli.host.as_deref(), &id, cli.json).await;
             }
-            Agent::Wait(options) => {
-                let result = wait::settle(client, &options.id, options.timeout).await?;
-                print_result(&result, cli.json);
-                return Ok(());
-            }
+            Agent::Wait(_) => unreachable!(),
             Agent::Run(r) => {
                 follow = !r.no_wait;
                 let (prompt, images) = r.input.resolve()?;
