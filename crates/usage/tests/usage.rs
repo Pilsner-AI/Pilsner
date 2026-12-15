@@ -329,3 +329,47 @@ async fn bundled_responses_preserve_quota_units_windows_and_balances() {
     assert_eq!(report("omp:one")["windows"][0]["durationSeconds"], 86400);
     assert_eq!(report("amp:one")["balances"][0]["unit"], "usd");
 }
+
+#[tokio::test]
+async fn zai_native_requires_an_explicit_account_and_dedicated_token_variable() {
+    let home = TempDir::new().unwrap();
+    let service = UsageService::new(home.path(), true);
+    let result = list(&service, json!({"forceRefresh":true}), None).await;
+    assert_eq!(result.len(), 1);
+    assert!(result[0]["payload"]["error"].is_null());
+
+    configure(
+        &home,
+        json!([{
+            "source":"zai","key":"coding","manual":true,
+            "native":{"tokenEnv":"PILSNER_USAGE_TEST_ZAI_UNSET_32B0"}
+        }]),
+    );
+    let result = list(&service, json!({}), None).await;
+    assert_eq!(entry(&result, 0)["id"], "zai:coding");
+    assert_eq!(entry(&result, 0)["report"]["status"], "not_fetched");
+    let result = list(&service, json!({"forceRefresh":true}), None).await;
+    assert_eq!(
+        entry(&result, 0)["report"],
+        json!({"status":"error","error":"Usage credential or HTTPS client is unavailable."})
+    );
+    assert!(
+        !result[0]
+            .to_string()
+            .contains("PILSNER_USAGE_TEST_ZAI_UNSET_32B0")
+    );
+
+    for native in [
+        json!({"tokenEnv":"Z_AI_API_KEY"}),
+        json!({"tokenEnv":"PILSNER_USAGE_TEST_ZAI_UNSET_32B0","meter":"global"}),
+        json!({"tokenEnv":"PILSNER_USAGE_TEST_ZAI_UNSET_32B0","url":"https://example.invalid"}),
+    ] {
+        configure(
+            &home,
+            json!([{"source":"zai","key":"coding","native":native}]),
+        );
+        let result = list(&service, json!({}), None).await;
+        assert_eq!(result.len(), 1);
+        assert!(result[0]["payload"]["error"].is_string());
+    }
+}

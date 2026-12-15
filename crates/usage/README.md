@@ -68,8 +68,11 @@ Each account specifies exactly one input:
   variable, never in the JSON file. OpenRouter supports `key` (default) and
   `credits` for the usage and account credit APIs respectively. MiniMax
   supports `global` (default) and `china` for its coding plan API. OpenCode
-  Go accepts a Go workspace key and does not take a meter. The client uses
-  fixed HTTPS endpoints with a timeout and a response size limit.
+  Go accepts a Go workspace key and does not take a meter. Z.ai accepts a
+  coding plan API key and does not take a meter. Its subscription endpoint
+  reports the plan, status, and validity information; it does not return
+  usage percentages, balances, or reset windows. The client uses fixed
+  HTTPS endpoints with a timeout and a response size limit.
 - `fixture` takes a credential-free JSON response or export. Supported
   sources are `codex`, `claude`, `copilot`, `omp`, `amp`, `cursor`,
   `grok`, `kimi`, `minimax`, `zai`, `openrouter-host`, and
