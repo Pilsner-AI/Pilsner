@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
+  appendFileSync,
   createReadStream,
   closeSync,
   existsSync,
@@ -42,7 +43,13 @@ assert.deepEqual(
 const binary = resolve(binaryArg);
 const fixtures = resolve(fixturesArg);
 const output = resolve(outputArg);
-assert.ok(!existsSync(output), "Choose a new output path");
+const checkpoint = output + ".samples.jsonl";
+const failures = output + ".failures.jsonl";
+for (const path of [output, checkpoint, failures]) {
+  assert.ok(!existsSync(path), "Choose a new output path: " + path);
+}
+const startupTimeoutMs = 60_000;
+const teardownTimeoutMs = 10_000;
 const pins = {
   "0.20.1": "ccec0727196aa4790a681349656ac01bdd51100e",
   "0.21.3": "78ce8ef31e010c3aaa8045b946b644d2a57e6db1",
@@ -215,7 +222,7 @@ function authenticate(port, token, clientId) {
 async function reap(child) {
   if (!child.pid) return;
   if (sessionProcesses(child.pid).length) child.kill("SIGTERM");
-  const deadline = performance.now() + 10_000;
+  const deadline = performance.now() + teardownTimeoutMs;
   while (sessionProcesses(child.pid).length && performance.now() < deadline)
     await delay(25);
   if (sessionProcesses(child.pid).length) {
@@ -224,8 +231,17 @@ async function reap(child) {
     } catch (error) {
       if (error.code !== "ESRCH") throw error;
     }
+    const forcedDeadline = performance.now() + 5_000;
+    while (
+      sessionProcesses(child.pid).length &&
+      performance.now() < forcedDeadline
+    )
+      await delay(25);
     throw new Error(
-      "Fixture required forced teardown; rejecting paired sample",
+      "Forced teardown after " +
+        teardownTimeoutMs +
+        " ms; remaining processes: " +
+        JSON.stringify(sessionProcesses(child.pid)),
     );
   }
 }
@@ -265,9 +281,10 @@ async function run(product, state, phase, clientId) {
   child.on("error", (error) => {
     spawnError = error;
   });
+  let runError, cleanupError, result;
+  let port, lastError;
   try {
-    let port, lastError;
-    while (performance.now() - started < 40_000) {
+    while (performance.now() - started < startupTimeoutMs) {
       if (spawnError) throw spawnError;
       assert.equal(
         child.exitCode,
@@ -289,34 +306,53 @@ async function run(product, state, phase, clientId) {
           const { serverId, at } = await authenticate(port, token, clientId);
           if (ready?.serverId) assert.equal(serverId, ready.serverId);
           await delay(350);
-          return {
+          result = {
             spawnToAuthenticatedMs: at - started,
             ...memory(child.pid),
             serverId,
           };
+          break;
         } catch (error) {
           lastError = error;
         }
       }
       await delay(5);
     }
-    throw new Error(
-      `Fixture did not authenticate; last probe: ${lastError ?? "no endpoint"}`,
-    );
+    if (!result) {
+      throw new Error(
+        `Startup exceeded ${startupTimeoutMs} ms; last probe: ${lastError ?? "no endpoint"}`,
+      );
+    }
   } catch (error) {
-    console.error(
-      product.product,
+    runError = error;
+  }
+  try {
+    await reap(child);
+  } catch (error) {
+    cleanupError = error;
+  }
+  if (runError || cleanupError) {
+    const error = new Error(
+      [runError?.message, cleanupError?.message].filter(Boolean).join("; "),
+    );
+    error.diagnostic = {
       phase,
-      file(log)
+      pid: child.pid,
+      exitCode: child.exitCode,
+      signal: child.signalCode,
+      elapsedMs: performance.now() - started,
+      endpointAnnounced: Boolean(port),
+      startupError: runError?.message ?? null,
+      teardownError: cleanupError?.message ?? null,
+      logTail: file(log)
         .split("\n")
-        .slice(-10)
+        .slice(-20)
         .join("\n")
         .replace(/[a-zA-Z0-9_-]{32,}/g, "<redacted>"),
-    );
+    };
     throw error;
-  } finally {
-    await reap(child);
   }
+  return result;
 }
 
 async function pair(product, trial, position) {
@@ -400,7 +436,27 @@ for (let trial = 0; trial < samples; trial++) {
   for (let position = 0; position < products.length; position++) {
     const product = products[(trial + position) % products.length];
     console.error(`${trial + 1}/${samples}: ${product.product} fresh and warm`);
-    data.push(await pair(product, trial, position));
+    try {
+      const sample = await pair(product, trial, position);
+      appendFileSync(checkpoint, JSON.stringify(sample) + "\n", {
+        mode: 0o600,
+      });
+      data.push(sample);
+    } catch (error) {
+      const evidence = {
+        collectedAt: new Date().toISOString(),
+        product: product.product,
+        trial,
+        position,
+        message: error.message,
+        ...error.diagnostic,
+      };
+      appendFileSync(failures, JSON.stringify(evidence) + "\n", {
+        mode: 0o600,
+      });
+      console.error(JSON.stringify(evidence));
+      throw error;
+    }
   }
 }
 function describe(values) {
@@ -454,6 +510,8 @@ const result = {
   },
   method: {
     pollMs: 5,
+    startupTimeoutMs,
+    teardownTimeoutMs,
     idleSettleMs: 350,
     percentile: "nearest rank",
     order: "rotating product order; fresh then warm",

@@ -41,4 +41,9 @@ idle instant. Percentiles use nearest rank; with fewer than 100 trials p99
 is often just the maximum, and a one-pair smoke is for fixture qualification
 only. The Rust executable hash is recorded separately from the caller-supplied
 source revision; pass the commit used for the binary, not the benchmark commit.
-No evidence files belong in Git.
+Completed pairs are appended to `OUTPUT.samples.jsonl` immediately. A failed pair
+stops the run and writes `OUTPUT.failures.jsonl` with the failed phase, the
+startup and teardown errors, and the redacted end of the daemon log. Startup
+and graceful teardown have separate 60-second and 10-second deadlines. Forced
+teardown rejects the pair. The summary JSON is written only when every planned
+pair succeeds. No evidence files belong in Git.
