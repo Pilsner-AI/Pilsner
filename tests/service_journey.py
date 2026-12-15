@@ -12,6 +12,8 @@ import tempfile
 import time
 import uuid
 
+from cli_deadlines import cli_timeout
+
 
 def eventually(label, read, accepted, timeout=15):
     deadline = time.monotonic() + timeout
@@ -86,7 +88,7 @@ def journey(binary, fixture):
 
         def run(*args, fail=False):
             result = subprocess.run([binary, "--home", home, "--json", *args],
-                                    env=env, timeout=10, capture_output=True, text=True)
+                                    env=env, timeout=cli_timeout(args, 10), capture_output=True, text=True)
             if fail:
                 assert result.returncode != 0, args
                 return result.stderr

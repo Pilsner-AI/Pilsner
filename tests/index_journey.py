@@ -8,6 +8,8 @@ import sys
 import tempfile
 import time
 
+from cli_deadlines import cli_timeout
+
 
 repo = Path(__file__).resolve().parents[1]
 binary = Path(sys.argv[1]).resolve()
@@ -67,7 +69,7 @@ with tempfile.TemporaryDirectory(prefix="pilsner-index-") as directory:
 
     def cli(*args, fail=False):
         result = subprocess.run([binary, "--home", home, "--json", *args], env=env,
-                                capture_output=True, text=True, timeout=20)
+                                capture_output=True, text=True, timeout=cli_timeout(args, 20))
         if fail:
             assert result.returncode != 0, (args, result.stdout)
             return result.stderr

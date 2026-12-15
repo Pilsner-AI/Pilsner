@@ -10,6 +10,8 @@ import tempfile
 
 from service_journey import eventually, stop_owned_worker
 
+from cli_deadlines import cli_timeout
+
 
 def exercise(cli, root):
     home = root / "home"
@@ -32,7 +34,7 @@ def exercise(cli, root):
     def call(*args, ok=True, extra_env=None):
         result = subprocess.run([cli, "--home", home, *args], cwd=workspace,
                                 env=env | (extra_env or {}), text=True, capture_output=True,
-                                timeout=30)
+                                timeout=cli_timeout(args, 30))
         assert (result.returncode == 0) == ok, (args, result.stderr, result.stdout)
         return result
 
@@ -117,7 +119,7 @@ def exercise(cli, root):
         data("terminal", "close", uid)
         data("terminal", "kill", alpha["id"])
         assert data("terminal", "ls", "--all") == []
-        call("-q", "daemon", "status", ok=False)
+        call("-q", "daemon", "diagnostics", ok=False)
         print("PASS: workspace terminal CLI scopes, ambiguity, PTY keys/capture, and legacy commands")
     finally:
         try:

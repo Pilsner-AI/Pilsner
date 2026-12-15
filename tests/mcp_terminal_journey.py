@@ -12,6 +12,8 @@ import tempfile
 
 from service_journey import eventually, stop_owned_worker
 
+from cli_deadlines import cli_timeout
+
 
 FIELDS = {
     "list_terminals": ({"cwd", "all"}, set(), {"terminals"}),
@@ -48,7 +50,7 @@ def exercise(cli, mcp, root):
 
     def command(*args):
         proc = subprocess.run([cli, "--home", home, "--json", *args], env=env,
-                              text=True, capture_output=True, timeout=20)
+                              text=True, capture_output=True, timeout=cli_timeout(args, 20))
         assert proc.returncode == 0, (args, proc.stderr)
         return json.loads(proc.stdout)
 

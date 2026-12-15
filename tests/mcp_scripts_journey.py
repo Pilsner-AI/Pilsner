@@ -12,6 +12,8 @@ import tempfile
 
 from service_journey import eventually, stop_owned_worker
 
+from cli_deadlines import cli_timeout
+
 TOOLS = {
     "list_workspace_scripts": ["workspaceId"],
     "start_workspace_script": ["workspaceId", "scriptName"],
@@ -51,7 +53,7 @@ def exercise(cli, mcp, root):
 
     def command(*args):
         proc = subprocess.run([cli, "--home", home, "--json", *args], env=env,
-                              capture_output=True, text=True, timeout=20)
+                              capture_output=True, text=True, timeout=cli_timeout(args, 20))
         assert proc.returncode == 0, (args, proc.stderr)
         return json.loads(proc.stdout)
 

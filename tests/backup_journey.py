@@ -11,6 +11,8 @@ import subprocess
 import sys
 import tempfile
 
+from cli_deadlines import cli_timeout
+
 binary = Path(sys.argv[1]).resolve()
 with tempfile.TemporaryDirectory(prefix="pilsner-backup-") as base:
     root = Path(base)
@@ -20,7 +22,7 @@ with tempfile.TemporaryDirectory(prefix="pilsner-backup-") as base:
 
     def run(home, *args, fail=False):
         result = subprocess.run([binary, "--home", home, "--json", *args], env=env,
-                                capture_output=True, text=True, timeout=30)
+                                capture_output=True, text=True, timeout=cli_timeout(args, 30))
         if fail:
             assert result.returncode, args
             return result.stderr

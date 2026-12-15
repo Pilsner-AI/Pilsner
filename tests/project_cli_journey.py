@@ -8,6 +8,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+from cli_deadlines import cli_timeout
+
 
 def exercise(binary, root):
     home, plain, checkout = (root / name for name in ("home", "Plain Project", "Repo"))
@@ -27,7 +29,7 @@ def exercise(binary, root):
 
     def call(*args, cwd=plain, ok=True):
         proc = subprocess.run([binary, "--home", home, *args], cwd=cwd, env=env,
-                              text=True, capture_output=True, timeout=20)
+                              text=True, capture_output=True, timeout=cli_timeout(args, 20))
         assert (proc.returncode == 0) == ok, (args, proc.stdout, proc.stderr)
         return proc
 

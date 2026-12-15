@@ -9,6 +9,8 @@ import sys
 import tempfile
 import time
 
+from cli_deadlines import cli_timeout
+
 
 PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
@@ -52,7 +54,7 @@ def exercise(binary, root):
     def run(*args, data=None, fail=False):
         request = subprocess.run(
             [binary, "--home", home, "--json", *args],
-            input=data, env=env, capture_output=True, timeout=20,
+            input=data, env=env, capture_output=True, timeout=cli_timeout(args, 20),
         )
         if fail:
             assert request.returncode != 0, args

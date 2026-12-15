@@ -7,6 +7,8 @@ import subprocess
 import sys
 import tempfile
 
+from cli_deadlines import cli_timeout
+
 binary = Path(sys.argv[1]).resolve()
 fixture = Path(__file__).resolve().with_name("rewind_provider.py")
 
@@ -26,7 +28,7 @@ with tempfile.TemporaryDirectory(prefix="pilsner-rewind-") as work:
 
     def run(*args, error=None):
         p = subprocess.run([binary, "--home", home, "--json", *args], env=env,
-                           text=True, capture_output=True, timeout=30)
+                           text=True, capture_output=True, timeout=cli_timeout(args, 30))
         if error is not None:
             assert p.returncode and error in p.stderr, (args, p.stderr, p.stdout)
         else:

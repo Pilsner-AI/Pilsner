@@ -8,6 +8,8 @@ import sys
 import tempfile
 import time
 
+from cli_deadlines import cli_timeout
+
 cli=Path(sys.argv[1]).resolve()
 with tempfile.TemporaryDirectory(prefix="pilsner-test-") as tmp:
     base=Path(tmp)
@@ -31,7 +33,7 @@ signal.pause()
 
     def run(*args, fail=False):
         result=subprocess.run([cli, "--json","--home",home,*args],capture_output=True,
-                              timeout=35,text=True,env={"PATH":os.environ["PATH"]})
+                              timeout=cli_timeout(args, 35),text=True,env={"PATH":os.environ["PATH"]})
         if fail:
             assert result.returncode != 0, args
             return

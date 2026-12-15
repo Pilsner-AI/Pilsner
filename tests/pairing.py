@@ -2,6 +2,8 @@
 import json, os, subprocess, sys, tempfile
 from pathlib import Path
 
+from cli_deadlines import cli_timeout
+
 cli=Path(sys.argv[1]).resolve()
 with tempfile.TemporaryDirectory(prefix="pilsner-links-") as temp:
     root=Path(temp)
@@ -11,7 +13,7 @@ with tempfile.TemporaryDirectory(prefix="pilsner-links-") as temp:
     device=root/"viewer"
     relay=subprocess.Popen([cli.with_name("pilsner-relay"),"--listen","127.0.0.1:0"],stderr=subprocess.PIPE,text=True,env=env)
     def invoke(home,*args,data=None,fails=False):
-        r=subprocess.run([cli,"--home",home,"--json",*args],capture_output=True,env=env,input=data,text=True,timeout=20)
+        r=subprocess.run([cli,"--home",home,"--json",*args],capture_output=True,env=env,input=data,text=True,timeout=cli_timeout(args, 20))
         if fails:
             assert r.returncode != 0, args
             return None
