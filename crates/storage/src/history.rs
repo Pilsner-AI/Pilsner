@@ -17,6 +17,41 @@ pub struct HistoryPage {
     pub next: Option<String>,
 }
 
+const DIRECTORY_COLUMNS: &str = "a.*,
+    w.project_id AS project_id, w.name AS workspace_name, w.cwd AS cwd,
+    w.kind AS workspace_kind, w.background AS workspace_background,
+    coalesce(p.custom_name,p.name) AS project_name, p.custom_name AS project_override,
+    p.root AS project_root, p.kind AS project_kind,
+    json_extract(w.metadata,'$.branch') AS branch";
+const DIRECTORY_FROM: &str = "FROM agents a JOIN workspaces w ON w.id=a.workspace_id
+    JOIN projects p ON p.id=w.project_id";
+
+fn history_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<HistoryRow> {
+    let agent = records::agent(row)?;
+    let project = Project {
+        id: row.get("project_id")?,
+        name: row.get("project_name")?,
+        custom_name: row.get("project_override")?,
+        root: row.get("project_root")?,
+        kind: row.get("project_kind")?,
+    };
+    let workspace = Workspace {
+        id: agent.workspace_id.clone(),
+        project_id: project.id.clone(),
+        cwd: row.get("cwd")?,
+        name: row.get("workspace_name")?,
+        kind: row.get("workspace_kind")?,
+        background: row.get("workspace_background")?,
+        archived: false,
+    };
+    Ok(HistoryRow {
+        agent,
+        workspace,
+        project,
+        branch: row.get("branch")?,
+    })
+}
+
 fn ordering(
     sort: &Value,
     directory: bool,
@@ -77,6 +112,28 @@ impl Store {
             .directory_query(request, attention.as_slice(), true, Some(id))?
             .entries
             .pop())
+    }
+
+    /// Complete active directory for a caller holding a read snapshot.
+    pub fn agent_sync_rows(&self, background: bool) -> Result<Vec<HistoryRow>> {
+        let sql = format!(
+            "SELECT {DIRECTORY_COLUMNS} {DIRECTORY_FROM}
+             WHERE a.internal=0 AND a.archived=0 AND w.archived=0
+               AND (?1 OR (a.background=0 AND w.background=0))
+             LIMIT ?2"
+        );
+        let mut stmt = self.0.prepare_cached(&sql)?;
+        let mut rows = stmt.query(params![
+            background,
+            (crate::directory::SYNC_ROW_LIMIT + 1) as i64
+        ])?;
+        let mut entries = Vec::new();
+        let mut bytes = 0;
+        while let Some(record) = rows.next()? {
+            crate::directory::check_sync_row(record, entries.len(), &mut bytes)?;
+            entries.push(history_row(record)?);
+        }
+        Ok(entries)
     }
 
     fn directory_query(
@@ -235,14 +292,14 @@ impl Store {
                 "(instr(lower(a.title),lower(?3))>0 OR instr(lower(w.name),lower(?3))>0 OR instr(lower(coalesce(p.custom_name,p.name)),lower(?3))>0 OR instr(lower(json_extract(w.metadata,'$.branch')),lower(?3))>0)"
             }.into());
         }
-        let sql = format!("SELECT a.*, json_array({}) AS sort_values,
-            w.project_id AS project_id, w.name AS workspace_name, w.cwd AS cwd,
-            w.kind AS workspace_kind, w.background AS workspace_background,
-            coalesce(p.custom_name,p.name) AS project_name, p.custom_name AS project_override,
-            p.root AS project_root, p.kind AS project_kind,
-            json_extract(w.metadata,'$.branch') AS branch
-            FROM agents a JOIN workspaces w ON w.id=a.workspace_id JOIN projects p ON p.id=w.project_id
-            WHERE {} AND ?5 IS NOT NULL AND (?6 IS NULL OR a.id=?6) ORDER BY {} LIMIT ?4",columns.join(","),filters.join(" AND "),clauses.join(","));
+        let sql = format!(
+            "SELECT {DIRECTORY_COLUMNS}, json_array({}) AS sort_values
+             {DIRECTORY_FROM} WHERE {} AND ?5 IS NOT NULL AND (?6 IS NULL OR a.id=?6)
+             ORDER BY {} LIMIT ?4",
+            columns.join(","),
+            filters.join(" AND "),
+            clauses.join(",")
+        );
         let mut statement = self.0.prepare(&sql)?;
         let mut rows = statement.query(params![
             filter.to_string(),
@@ -266,29 +323,7 @@ impl Store {
         };
         let mut matches: [Vec<(HistoryRow, Value)>; 3] = Default::default();
         while let Some(row) = rows.next()? {
-            let agent = records::agent(row)?;
-            let project = Project {
-                id: row.get("project_id")?,
-                name: row.get("project_name")?,
-                custom_name: row.get("project_override")?,
-                root: row.get("project_root")?,
-                kind: row.get("project_kind")?,
-            };
-            let workspace = Workspace {
-                id: agent.workspace_id.clone(),
-                project_id: project.id.clone(),
-                cwd: row.get("cwd")?,
-                name: row.get("workspace_name")?,
-                kind: row.get("workspace_kind")?,
-                background: row.get("workspace_background")?,
-                archived: false,
-            };
-            let entry = HistoryRow {
-                agent,
-                workspace,
-                project,
-                branch: row.get("branch")?,
-            };
+            let entry = history_row(row)?;
             let rank = if search {
                 let Some(rank) = match_query(&tokens, &entry) else {
                     continue;

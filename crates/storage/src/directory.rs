@@ -6,6 +6,27 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::path::{Component, PathBuf};
 
+pub(crate) const SYNC_ROW_LIMIT: usize = 65_536;
+const SYNC_BYTE_LIMIT: usize = 16 * 1024 * 1024;
+
+pub(crate) fn check_sync_row(row: &Row<'_>, count: usize, bytes: &mut usize) -> Result<()> {
+    use rusqlite::types::ValueRef;
+    ensure!(count < SYNC_ROW_LIMIT, "directory sync row limit exceeded");
+    // Inspect SQLite's borrowed data before allocating or decoding large JSON fields.
+    for column in 0..row.as_ref().column_count() {
+        let len = match row.get_ref(column)? {
+            ValueRef::Text(value) | ValueRef::Blob(value) => value.len(),
+            _ => std::mem::size_of::<i64>(),
+        };
+        ensure!(
+            len <= SYNC_BYTE_LIMIT - *bytes,
+            "directory sync byte limit exceeded"
+        );
+        *bytes += len;
+    }
+    Ok(())
+}
+
 #[derive(Debug)]
 pub struct WorkspacePage {
     pub entries: Vec<WorkspaceRow>,
@@ -536,6 +557,29 @@ impl Store {
         })
     }
 
+    /// Complete workspace directory for a caller holding a read snapshot.
+    pub fn workspace_sync_rows(
+        &self,
+        background: bool,
+        attention: &[String],
+    ) -> Result<Vec<WorkspaceRow>> {
+        let filter = Filter {
+            include_background: background,
+            ..Default::default()
+        };
+        let mut values = parameters(&filter, None, &serde_json::to_string(attention)?);
+        values.push(Sql::Integer((SYNC_ROW_LIMIT + 1) as i64));
+        let mut stmt = self.0.prepare_cached(&format!("{BASE} LIMIT ?8"))?;
+        let mut rows = stmt.query(params_from_iter(values))?;
+        let mut entries = Vec::new();
+        let mut bytes = 0;
+        while let Some(record) = rows.next()? {
+            check_sync_row(record, entries.len(), &mut bytes)?;
+            entries.push(row(record)?);
+        }
+        Ok(entries)
+    }
+
     pub fn workspace_directory_member(
         &self,
         id: &str,
@@ -560,5 +604,67 @@ impl Store {
         )))?;
         let entry = rows.next()?.map(row).transpose()?;
         Ok(entry.filter(|entry| rank(request.filter.query.as_deref(), entry).is_some()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn complete_sync_reads_apply_visibility_and_workspace_attention() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let store = Store::open(&temp.path().join("directory.db"))?;
+        store.0.execute_batch(
+            "INSERT INTO projects(id,name,root,kind) VALUES ('p','Project','/p','directory');
+             INSERT INTO workspaces(id,project_id,name,cwd,kind,background,archived) VALUES
+                ('active','p','Active','/p','directory',0,0),
+                ('background','p','Background','/p/bg','directory',1,0),
+                ('archived','p','Archived','/p/old','directory',0,1);
+             INSERT INTO agents(id,workspace_id,provider,title,status,background,internal,archived,archived_at) VALUES
+                ('visible','active','codex','Visible','running',0,0,0,NULL),
+                ('bg-agent','active','codex','Background','idle',1,0,0,NULL),
+                ('bg-workspace','background','codex','Background','idle',0,0,0,NULL),
+                ('private','active','codex','Internal','needs_input',0,1,0,NULL),
+                ('old-agent','active','codex','Archived','needs_input',0,0,1,'2026-01-01'),
+                ('old-workspace','archived','codex','Archived','idle',0,0,0,NULL);",
+        )?;
+
+        let agents = |background| -> Result<Vec<String>> {
+            let mut ids: Vec<_> = store
+                .agent_sync_rows(background)?
+                .into_iter()
+                .map(|row| row.agent.id)
+                .collect();
+            ids.sort();
+            Ok(ids)
+        };
+        assert_eq!(agents(false)?, ["visible"]);
+        assert_eq!(agents(true)?, ["bg-agent", "bg-workspace", "visible"]);
+
+        let foreground = store.workspace_sync_rows(false, &["bg-agent".into()])?;
+        assert_eq!(foreground.len(), 1);
+        assert_eq!(foreground[0].workspace.id, "active");
+        assert_eq!(foreground[0].status, "running");
+
+        let mut all = store.workspace_sync_rows(true, &["visible".into()])?;
+        all.sort_by(|a, b| a.workspace.id.cmp(&b.workspace.id));
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].workspace.id, "active");
+        assert_eq!(all[0].status, "needs_input");
+        assert_eq!(all[1].workspace.id, "background");
+
+        store.0.execute(
+            "UPDATE workspaces SET metadata=json_object('large',hex(zeroblob(?1))) WHERE id='active'",
+            [(SYNC_BYTE_LIMIT / 2) as i64],
+        )?;
+        assert_eq!(
+            store
+                .workspace_sync_rows(false, &[])
+                .unwrap_err()
+                .to_string(),
+            "directory sync byte limit exceeded"
+        );
+        Ok(())
     }
 }
