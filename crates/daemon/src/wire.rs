@@ -161,6 +161,7 @@ async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<(Value, Origin,
         "agentActiveTurnBehaviors":true,
         "uploadedImageAttachments":cfg!(unix),
         "providerOptionControls":true,
+        "providerInstallation":true,
         "agentConfigApply":true,
         "archiveHeads":true,
         "workspaceArchiveList":true,
@@ -383,6 +384,15 @@ async fn handle(
             "checkout_status_response",
             directory::checkout(h, m).await?,
         )),
+        "provider.installation.inspect.request"
+        | "provider.installation.check_updates.request"
+        | "provider.installation.update.subscribe.request"
+        | "provider.installation.update.request" => {
+            let provider = super::dispatch::string(m, "provider")?;
+            let result = h.inspect_installation(kind, &provider, m).await;
+            principal.check(h.policy.as_ref(), kind, m)?;
+            Ok(frame(&kind.replace(".request", ".response"), result))
+        }
         "provider_diagnostic_request" => {
             let provider = super::dispatch::string(m, "provider")?;
             let report = h.provider_diagnostic(&provider).await?;
@@ -1067,7 +1077,7 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                             for frame in frames{if output(&mut ws,frame).await.is_err(){return;}}
                             continue;
                         }
-                        if subs.full() && (matches!(kind,"agent.timeline.set_subscription.request"|"session.events.set_subscription.request") || m["subscribe"].is_object()){
+                        if subs.full() && (matches!(kind,"agent.timeline.set_subscription.request"|"session.events.set_subscription.request"|"provider.installation.update.subscribe.request") || m["subscribe"].is_object()){
                             if send(&mut ws,protocol_error(&m["requestId"],"subscription limit reached")).await.is_err(){break;}
                             continue;
                         }

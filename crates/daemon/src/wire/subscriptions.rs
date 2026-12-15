@@ -8,6 +8,7 @@ pub(super) struct Subscriptions {
     pub rewind: bool,
     pub provider_switches: bool,
     pub labels: HashMap<String, i64>,
+    pub(super) provider_updates: HashMap<String, String>,
     pub timelines: HashMap<String, HashMap<String, TimelineHead>>,
     pub directories: directory_live::Directories,
     pub events: HashMap<String, HashSet<String>>,
@@ -356,13 +357,19 @@ impl Subscriptions {
 
     pub fn release(&mut self, id: &str) {
         self.labels.remove(id);
+        self.provider_updates.remove(id);
         self.timelines.remove(id);
         self.directories.release(id);
         self.events.remove(id);
     }
 
     pub fn full(&self) -> bool {
-        self.timelines.len() + self.directories.len() + self.events.len() + self.labels.len() >= 64
+        self.timelines.len()
+            + self.directories.len()
+            + self.events.len()
+            + self.labels.len()
+            + self.provider_updates.len()
+            >= 64
     }
 
     pub fn register(&mut self, m: &Value, reply: &mut Value) -> Result<()> {
@@ -386,6 +393,14 @@ impl Subscriptions {
             }
             "fetch_agents_request" | "fetch_workspaces_request" => {
                 self.directories.register(m, reply, self.owned)?;
+            }
+            "provider.installation.update.subscribe.request" if payload["error"].is_null() => {
+                if self.owned {
+                    let provider = payload["provider"].as_str().context("missing provider")?;
+                    let id = pilsner_domain::id("sub");
+                    self.provider_updates.insert(id.clone(), provider.into());
+                    payload["subscriptionId"] = json!(id);
+                }
             }
             "workspace.setup.subscribe.request" => {
                 payload["subscriptionId"] = json!(pilsner_domain::id("sub"))

@@ -78,6 +78,15 @@ The parent label is reserved for lifecycle operations. Agent and workspace
 `.metadata.update.request` patches replace entire top-level values; null
 removes a key. The encoded metadata and agent label maps each allow 64 KiB.
 
+Hosts with `providerInstallation` support inspection through the selected
+profile's executable search path, independent of enablement. Inspection
+reads executable metadata each time and never starts the provider.
+The current adapters report no host-managed update support: `canUpdate`
+is false, update checks return null and attempts to update return an
+explicit error. An owned update subscription returns a null snapshot and
+counts against the socket's subscription budget until released. Provider
+versions and vendor update streams remain unqualified.
+
 Script list and lifecycle messages are workspace-scoped. Only the host's
 trustedWorkspaces setting can authorize a configured command. Stopping a
 script preserves replay and exit status in the terminal worker. See

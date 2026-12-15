@@ -18,7 +18,7 @@ const home=mkdtempSync(join(tmpdir(),"pilsner-contract-"));
 const cli=(...args)=>JSON.parse(execFileSync(resolve(process.argv[2]),["--json","--home",home,...args],{timeout:15000,env:{PATH:process.env.PATH,HOME:home}}));
 const fixture=fileURLToPath(new URL("../../../crates/providers/tests/provider_fixture.py",import.meta.url));
 const cwd=mkdtempSync(join(tmpdir(),"pilsner-orchard-"));
-writeFileSync(join(home,"config.json"),JSON.stringify({listen:"127.0.0.1:0",providers:{codex:{command:"python3",args:[fixture,"codex"]},review:{adapter:"codex",command:"python3",args:[fixture.replace("provider_fixture.py","permissions_fixture.py"),"codex"],env:{PILSNER_PERMISSION_FIXTURE:"file"}}}}));
+writeFileSync(join(home,"config.json"),JSON.stringify({listen:"127.0.0.1:0",providers:{installcheck:{adapter:"codex",disabled:true,command:join(home,"installcheck")},codex:{command:"python3",args:[fixture,"codex"]},review:{adapter:"codex",command:"python3",args:[fixture.replace("provider_fixture.py","permissions_fixture.py"),"codex"],env:{PILSNER_PERMISSION_FIXTURE:"file"}}}}));
 const inbox=[];
 const binary=[];
 let active=false,ws;
@@ -58,6 +58,7 @@ try{
   const serverInfo=WSOutboundMessageSchema.parse(inbox.shift()).message.payload;
   assert.equal(serverInfo.status,"server_info");
   assert.equal(serverInfo.features.workspaceScriptManagement,true);
+  assert.equal(serverInfo.features.providerInstallation,true);
   await rpc("get_daemon_config_request");
   const { diagnostic } = await rpc("diagnostics.request");
   const summary = JSON.parse(diagnostic);
@@ -115,6 +116,27 @@ try{
   assert.equal(report.provider,"codex");
   assert.match(report.diagnostic,/Status:/);
   assert.ok(!report.diagnostic.includes(home) && !report.diagnostic.includes(fixture));
+  const checkInstall=refresh=>rpc("provider.installation.inspect.request",{provider:"installcheck",refresh});
+  assert.deepEqual((await checkInstall(false)).installation,{inspection:{status:"not_installed"},canUpdate:false});
+  writeFileSync(join(home,"installcheck"),"#!/bin/sh\nexit 9\n",{mode:0o700});
+  assert.deepEqual((await checkInstall(true)).installation,{inspection:{status:"installed"},canUpdate:false});
+  const absent=await rpc("provider.installation.inspect.request",{provider:"unknown-fixture"});
+  assert.equal(absent.installation,null);
+  assert.match(absent.error,/unknown provider/);
+  const check=await rpc("provider.installation.check_updates.request",{provider:"codex"});
+  assert.equal(check.error,null);
+  assert.equal(check.updateCheck,null);
+  const updates=await connection(listen,hello,{owned_subscriptions:true});
+  try {
+    const snapshot=await updates.rpc("provider.installation.update.subscribe.request",{provider:"codex"});
+    assert.equal(snapshot.update,null);
+    assert.ok(snapshot.subscriptionId);
+    const unsupported=await updates.rpc("provider.installation.update.request",{provider:"codex"});
+    assert.equal(unsupported.update,null);
+    assert.match(unsupported.error,/does not support/);
+    await updates.rpc("subscription.release.request",{subscriptionId:snapshot.subscriptionId});
+  } finally { updates.close(); }
+  console.log("PASS: provider diagnostic, installation refresh and unsupported updater handling.");
   const firstId=randomUUID();
   const create={config:{cwd,provider:"codex"},workspaceId:workspace.id,initialPrompt:"first",clientMessageId:firstId,idempotencyKey:randomUUID()};
   const legacy=await rpc("create_agent_request",create);

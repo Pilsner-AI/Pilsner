@@ -27,6 +27,29 @@ fn context(root: &Path) -> DiscoveryContext {
     context
 }
 
+#[test]
+fn installation_uses_profile_search_path_without_executing_or_caching_the_binary() {
+    let root = TempDir::new().unwrap();
+    let bin = root.path().join("profile bin");
+    fs::create_dir(&bin).unwrap();
+    let mut settings = CatalogConfig::default();
+    let mut profile = Profile::new(Adapter::Acp, "fixture-acp");
+    profile.enabled = false;
+    profile
+        .env
+        .insert("PATH".into(), bin.to_string_lossy().into_owned());
+    settings.profiles.insert("fixture".into(), profile);
+    let catalog = Catalog::new(settings).unwrap();
+    let ctx = context(root.path());
+    assert!(catalog.installed("unknown", &ctx).is_err());
+    assert!(!catalog.installed("fixture", &ctx).unwrap());
+    let exe = fixture(&bin, "fixture-acp", "raise RuntimeError('must not run')");
+    assert!(catalog.installed("fixture", &ctx).unwrap());
+    assert!(!catalog.enabled("fixture"));
+    fs::set_permissions(&exe, fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(!catalog.installed("fixture", &ctx).unwrap());
+}
+
 #[tokio::test]
 async fn codex_app_server_discovers_models_and_preserves_last_good_after_timeout() {
     let root = TempDir::new().unwrap();

@@ -477,6 +477,7 @@ fn classify(method: &str) -> Option<Action> {
         | "fs.entry.duplicate.request"
         | "fs.entry.delete.request" => Action::ToolRequest,
         "provider.refresh" | "refresh_providers_snapshot_request" => Action::ProviderChoice,
+        "provider.installation.update.request" => Action::ToolRequest,
         "voice.speak" | "voice.listen" | "voice.transcribe" => Action::ToolRequest,
         "agent.turn" => Action::AgentTurn,
         "schedule/create" | "schedule/update" | "schedule/delete" | "schedule/resume"
@@ -490,6 +491,9 @@ fn classify(method: &str) -> Option<Action> {
         "provider.list"
         | "provider.diagnostic"
         | "provider_diagnostic_request"
+        | "provider.installation.inspect.request"
+        | "provider.installation.check_updates.request"
+        | "provider.installation.update.subscribe.request"
         | "provider.tools.list"
         | "provider.tools.profiles"
         | "host.directory"
@@ -617,6 +621,9 @@ mod tests {
             "workspace.discover",
             "provider.diagnostic",
             "provider_diagnostic_request",
+            "provider.installation.inspect.request",
+            "provider.installation.check_updates.request",
+            "provider.installation.update.subscribe.request",
             "provider.tools.profiles",
             "host.directory",
             "workspace.inspect",
@@ -629,6 +636,10 @@ mod tests {
             assert_eq!(classify(method), Some(Action::WorkspaceCreate), "{method}");
         }
         assert_eq!(classify("agent.close"), Some(Action::AgentCancel));
+        assert_eq!(
+            classify("provider.installation.update.request"),
+            Some(Action::ToolRequest)
+        );
         for method in [
             "mcp.change_request.subscribe",
             "mcp.change_request.unsubscribe",

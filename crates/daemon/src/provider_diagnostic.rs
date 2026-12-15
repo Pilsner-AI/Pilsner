@@ -7,6 +7,41 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 impl Host {
+    pub(super) async fn inspect_installation(
+        &self,
+        kind: &str,
+        provider: &str,
+        request: &Value,
+    ) -> Value {
+        let slot = match kind {
+            "provider.installation.inspect.request" => "installation",
+            "provider.installation.check_updates.request" => "updateCheck",
+            _ => "update",
+        };
+        let mut reply = json!({"provider":provider,slot:null,"error":null});
+        if request.get("refresh").is_some_and(|v| !v.is_boolean()) {
+            reply["error"] = json!("refresh must be a boolean");
+            return reply;
+        }
+        let catalog = self.config.read().await.catalog.clone();
+        let context = discovery_context(self.home.clone());
+        let id = provider.to_owned();
+        // Re-resolve the executable on each inspection. No cached negative survives installation.
+        let installed = tokio::task::spawn_blocking(move || catalog.installed(&id, &context)).await;
+        match installed {
+            Ok(Ok(found)) if slot == "installation" => {
+                reply[slot] = json!({"inspection":{"status":if found {"installed"} else {"not_installed"}}, "canUpdate":false});
+            }
+            Ok(Ok(_)) if kind == "provider.installation.update.request" => {
+                reply["error"] = json!("This provider does not support host-managed updates");
+            }
+            Ok(Ok(_)) => {}
+            Ok(Err(_)) => reply["error"] = json!("unknown provider ID"),
+            Err(_) => reply["error"] = json!("provider inspection unavailable"),
+        }
+        reply
+    }
+
     pub(super) async fn provider_diagnostic(&self, provider: &str) -> Result<Value> {
         ensure!(
             !provider.is_empty()

@@ -237,6 +237,13 @@ impl Catalog {
             .collect()
     }
 
+    /// Inspect the configured executable without launching a provider or changing its catalog.
+    /// Installation and enablement are independent: a disabled provider may still be installed.
+    pub fn installed(&self, provider: &str, context: &DiscoveryContext) -> Result<bool> {
+        let entry = self.profiles.get(provider).context("unknown provider ID")?;
+        Ok(resolved_for_probe(&entry.profile, context).is_some())
+    }
+
     pub fn is_codex(&self, provider: &str) -> bool {
         self.enabled_adapter(provider) == Some(Adapter::Codex)
     }
