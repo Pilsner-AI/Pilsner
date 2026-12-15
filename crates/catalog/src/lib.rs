@@ -1,4 +1,5 @@
 //! Typed provider profiles and budgeted native catalog discovery.
+pub mod compact;
 mod config;
 mod probe;
 
