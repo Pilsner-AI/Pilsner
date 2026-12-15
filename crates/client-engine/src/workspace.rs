@@ -152,6 +152,25 @@ impl SidebarIndex {
         }
     }
 
+    pub(crate) fn retains_at_most(
+        &self,
+        removed: &[String],
+        changed: &[SidebarRow],
+        limit: usize,
+    ) -> bool {
+        if self.rows.len().saturating_add(changed.len()) <= limit {
+            return true;
+        }
+        let removed: std::collections::HashSet<&str> = removed.iter().map(String::as_str).collect();
+        let changed: std::collections::HashSet<&str> =
+            changed.iter().map(|row| row.key.as_str()).collect();
+        let retained = self
+            .rows
+            .keys()
+            .filter(|key| !removed.contains(key.as_str()) && !changed.contains(key.as_str()));
+        changed.len() <= limit && retained.count() <= limit - changed.len()
+    }
+
     pub fn update(&mut self, removed: Vec<String>, changed: Vec<SidebarRow>) {
         for key in removed {
             self.remove(&key);
