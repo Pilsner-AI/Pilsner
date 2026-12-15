@@ -95,6 +95,8 @@ pub enum Target {
         title: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         archive_on_finish: Option<bool>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        worktree: bool,
     },
 }
 
@@ -138,11 +140,22 @@ impl Spec {
                 "invalid workspace, provider or model"
             ),
         }
-        if let Target::WorkspaceAgent { mode_id, title, .. } = &self.target {
+        if let Target::WorkspaceAgent {
+            mode_id,
+            title,
+            archive_on_finish,
+            worktree,
+            ..
+        } = &self.target
+        {
             ensure!(
                 mode_id.as_deref().is_none_or(|value| nonempty(value, 256))
                     && title.as_deref().is_none_or(|value| nonempty(value, 256)),
                 "invalid workspace agent title or mode"
+            );
+            ensure!(
+                !worktree || archive_on_finish.is_some(),
+                "worktree schedules require an explicit archive-on-finish choice"
             );
         }
         Ok(())
@@ -172,10 +185,14 @@ impl Spec {
                 mode_id,
                 title: configured_title,
                 archive_on_finish,
+                worktree,
             } => {
                 let mut args = json!({"workspaceId":id,"provider":provider,"model":model,"modeId":mode_id,
                     "prompt":self.prompt,"title":configured_title.as_deref().unwrap_or(title),"background":true});
-                if let Some(archive_on_finish) = archive_on_finish {
+                if *worktree {
+                    args["scheduleRun"] =
+                        json!({"archiveOnFinish":archive_on_finish,"isolation":"worktree"});
+                } else if let Some(archive_on_finish) = archive_on_finish {
                     args["scheduleRun"] = json!({"archiveOnFinish":archive_on_finish});
                 }
                 ("agent.create", args)

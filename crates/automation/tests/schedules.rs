@@ -419,7 +419,80 @@ fn binary_routes_run_once_to_the_selected_home_and_workspace() {
     assert_eq!(payload["provider"], "fixture");
     assert_eq!(payload["workspaceId"], "wks_fixture");
     assert_eq!(payload["prompt"], "a prompt");
+    assert!(payload.get("scheduleRun").is_none());
     assert_eq!(run(&["inspect", id])["enabled"], false);
+}
+
+#[test]
+fn binary_requires_workspace_and_explicit_archive_choice_for_worktrees() {
+    let root = TempDir::new().unwrap();
+    let cli = cli_fixture(&root);
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_pilsner-automation"))
+            .arg("--home")
+            .arg(root.path())
+            .arg("--cli")
+            .arg(&cli)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let create = |args: &[&str]| {
+        let all = [
+            &[
+                "heartbeat",
+                "--seconds",
+                "30",
+                "--name",
+                "test",
+                "--prompt",
+                "fixture",
+                "--paused",
+            ],
+            args,
+        ]
+        .concat();
+        run(&all)
+    };
+    assert!(
+        !create(&["--workspace", "wks_fixture", "--worktree"])
+            .status
+            .success()
+    );
+    assert!(
+        !create(&["--agent", "agt_fixture", "--archive-on-finish", "true"])
+            .status
+            .success()
+    );
+    let added = create(&[
+        "--workspace",
+        "wks_fixture",
+        "--worktree",
+        "--archive-on-finish",
+        "false",
+    ]);
+    assert!(
+        added.status.success(),
+        "{}",
+        String::from_utf8_lossy(&added.stderr)
+    );
+    let schedule: Value = serde_json::from_slice(&added.stdout).unwrap();
+    assert_eq!(schedule["spec"]["target"]["worktree"], true);
+    assert_eq!(schedule["spec"]["target"]["archive_on_finish"], false);
+    assert_eq!(schedule["enabled"], false);
+    let id = schedule["id"].as_str().unwrap();
+    let result = run(&["run-once", id]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let line = fs::read_to_string(root.path().join("calls")).unwrap();
+    let payload: Value = serde_json::from_str(line.trim_end().split('\t').nth(2).unwrap()).unwrap();
+    assert_eq!(
+        payload["scheduleRun"],
+        json!({"archiveOnFinish":false,"isolation":"worktree"})
+    );
 }
 
 #[test]
@@ -440,13 +513,64 @@ fn legacy_workspace_agent_spec_keeps_its_receipt_input_and_dispatch_shape() {
     );
 }
 
+#[test]
+fn worktree_schedules_require_explicit_retention_and_bind_it_to_the_creation_key()
+-> anyhow::Result<()> {
+    let root = TempDir::new()?;
+    let mut store = Store::open(root.path())?;
+    let mut spec: Spec = serde_json::from_value(json!({
+        "name": "Fixture",
+        "target": {
+            "kind": "workspace_agent", "id": "wks_source", "provider": "fixture",
+            "worktree": true
+        },
+        "prompt": "fixture prompt",
+        "trigger": {"kind": "heartbeat", "seconds": 10}
+    }))?;
+    let create = |store: &mut Store, spec: &Spec| {
+        store.create(
+            spec.clone(),
+            false,
+            100,
+            Default::default(),
+            Some("worktree"),
+        )
+    };
+    assert!(create(&mut store, &spec).is_err());
+    assert!(store.list()?.is_empty());
+    let Target::WorkspaceAgent {
+        archive_on_finish, ..
+    } = &mut spec.target
+    else {
+        unreachable!()
+    };
+    *archive_on_finish = Some(false);
+    let (created, new) = create(&mut store, &spec)?;
+    assert!(new);
+    let (replayed, new) = create(&mut store, &spec)?;
+    assert!(!new);
+    assert_eq!(created.id, replayed.id);
+    assert_eq!(
+        created.spec.request().1["scheduleRun"],
+        json!({
+            "archiveOnFinish": false, "isolation": "worktree"
+        })
+    );
+    let Target::WorkspaceAgent { worktree, .. } = &mut spec.target else {
+        unreachable!()
+    };
+    *worktree = false;
+    assert!(create(&mut store, &spec).is_err());
+    Ok(())
+}
+
 #[tokio::test]
 async fn isolated_run_receipts_use_the_workspace_returned_by_the_daemon() -> anyhow::Result<()> {
     let root = TempDir::new()?;
     let cli = LocalCli::new(cli_fixture(&root), root.path(), Duration::from_secs(10))?;
     let mut store = Store::open(root.path())?;
 
-    for archive in [false, true] {
+    for (archive, worktree) in [(false, false), (true, true)] {
         let spec = Spec {
             target: Target::WorkspaceAgent {
                 id: "wks_source".into(),
@@ -455,6 +579,7 @@ async fn isolated_run_receipts_use_the_workspace_returned_by_the_daemon() -> any
                 mode_id: Some("fixture-mode".into()),
                 title: Some("Fixture title".into()),
                 archive_on_finish: Some(archive),
+                worktree,
             },
             ..spec("Fixture", 10)
         };
@@ -491,12 +616,17 @@ async fn isolated_run_receipts_use_the_workspace_returned_by_the_daemon() -> any
         let parts: Vec<_> = calls.lines().last().unwrap().split('\t').collect();
         assert_eq!(parts[0], receipt.key);
         assert_eq!(parts[1], "agent.create");
+        let schedule_run = if worktree {
+            json!({"archiveOnFinish":archive,"isolation":"worktree"})
+        } else {
+            json!({"archiveOnFinish":archive})
+        };
         assert_eq!(
             serde_json::from_str::<Value>(parts[2])?,
             json!({
                 "workspaceId":"wks_source","provider":"fixture","model":"fixture-model",
                 "modeId":"fixture-mode","title":"Fixture title","prompt":spec.prompt,
-                "background":true,"scheduleRun":{"archiveOnFinish":archive},
+                "background":true,"scheduleRun":schedule_run,
             })
         );
         let logs = store.runs(&schedule.id)?;

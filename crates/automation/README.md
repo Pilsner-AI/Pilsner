@@ -12,6 +12,8 @@ pilsner-automation --home PATH cron --name 'Weekly review' --agent AGENT_ID \
   --expression '30 9 * * MON' --prompt 'Summarize open work in this project.'
 pilsner-automation --home PATH heartbeat --name 'Status' --workspace WORKSPACE_ID \
   --provider codex --seconds 3600 --prompt 'Report the current project status.' --paused
+pilsner-automation --home PATH cron --name 'Isolated review' --workspace WORKSPACE_ID \
+  --worktree --archive-on-finish false --expression '0 9 * * MON' --prompt 'Review recent changes.'
 pilsner-automation --home PATH list
 pilsner-automation --home PATH run-once SCHEDULE_ID
 pilsner-automation --home PATH resume SCHEDULE_ID
@@ -23,8 +25,13 @@ pilsner-automation --home PATH remove SCHEDULE_ID
 Five-field cron expressions use UTC. Heartbeats submit a prompt at a fixed
 interval, measured from the last eligible tick or the time of resume. An agent
 target receives a new prompt. A workspace target gets a new background agent
-on each accepted invocation. A paused schedule can still run manually;
-`run-once` does not change the next recurring time.
+on each accepted invocation. By default the agent starts in the existing
+workspace. Pass `--archive-on-finish true` or `false` to create a separate run
+workspace and either archive it after its initial turn or keep it active.
+Add `--worktree` with that choice to give each run its own checkout from a
+Git-backed source workspace. Archiving a run keeps its checkout on disk.
+A paused schedule can still run manually; `run-once` does not change the next
+recurring time.
 Pause a schedule before using `edit` or `remove`. Edit accepts `--name`,
 `--prompt`, and either `--seconds` or `--expression`.
 
@@ -45,10 +52,14 @@ adoption does not overwrite local edits or recreate a removed schedule.
 
 The scheduler can adopt whole-second heartbeats and compatible five-field UTC
 cron expressions. It can target an existing agent in an active workspace or
-create an agent in a uniquely matching active workspace. New agent targets
+use a uniquely matching active workspace as the source of a new agent's run
+workspace. Worktree targets require a Git-backed source. Schedule runs cannot
+be used as sources. Review shows the effective archive choice, including
+Paseo's default of archiving when no choice was saved. New agent targets
 preserve the supported provider, model, mode and title. Review explains why
 a schedule cannot be converted, for example if it uses a non-UTC timezone,
-worktree isolation, a thinking override, expiry, or a run limit.
+a thinking override, expiry, or a run limit. Previously adopted schedules
+keep their original settings.
 
 The local automation database lives under `PATH/automation`. One service per
 home is allowed. The service advances the next occurrence before dispatch and
@@ -65,11 +76,11 @@ not a provider completion receipt. An interrupted attempt remains uncertain
 and consumes a run slot. Retrying a manual request with the same request ID
 returns the stored job without submitting a second prompt.
 
-Graphical creation accepts local new-agent jobs and existing agent targets,
+Graphical creation accepts new-agent jobs and existing agent targets,
 five-field cron with an IANA timezone, and whole-second intervals. The
 optional run limit and absolute expiry are checked before dispatch. Pause
 before editing or deleting. Changing the target, expiry or run limit requires
-a new job. Worktree isolation and advanced provider settings are refused.
+a new job. Advanced provider settings are refused.
 Recurring dispatch requires the local service described above. On a managed
 host only the local execution identity may create, edit or resume recurring
 work. Manual requests retain the current caller's authorization.

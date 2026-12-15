@@ -1,6 +1,7 @@
 #![cfg(unix)]
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{fs, os::unix::fs::PermissionsExt, path::Path, process::Command};
 use tempfile::TempDir;
 
@@ -185,6 +186,7 @@ fn utc_workspace_schedule_preserves_mode_model_and_title_and_rejects_unsupported
     let review = run(home.path(), &["import", "review", "weekday"], true);
     assert_eq!(review["status"], "ready");
     assert_eq!(review["spec"]["target"]["id"], "wks_fixture");
+    assert_eq!(review["spec"]["target"]["archive_on_finish"], true);
     let key = review["review_key"].as_str().unwrap();
     let adopted = run(
         home.path(),
@@ -214,5 +216,182 @@ printf '{"accepted":true}\n'
     assert_eq!(args["modeId"], "plan");
     assert_eq!(args["title"], "Native title");
     assert_eq!(args["prompt"], "reviewed-only");
+    assert_eq!(args["scheduleRun"], json!({"archiveOnFinish":true}));
     assert_eq!(run(home.path(), &["inspect", id], true)["enabled"], false);
+}
+
+#[test]
+fn worktree_import_requires_one_active_git_source_and_omits_scheduled_runs() {
+    let home = TempDir::new().unwrap();
+    let db = fixture(home.path());
+    // Older actual host schemas already have project identity; the run table
+    // only appears in v17.
+    db.execute_batch(
+        "CREATE TABLE projects(id TEXT PRIMARY KEY,kind TEXT);
+         INSERT INTO projects VALUES ('git_fixture','git'),('directory_fixture','directory');
+         ALTER TABLE workspaces ADD COLUMN project_id TEXT;
+         ALTER TABLE workspaces ADD COLUMN kind TEXT;
+         UPDATE workspaces SET project_id='git_fixture',kind='local_checkout';
+         INSERT INTO workspaces VALUES ('wks_plain','/plain',0,'directory_fixture','directory');",
+    )
+    .unwrap();
+    let source = data(
+        json!({"type":"every","everyMs":5000}),
+        json!({"type":"new-agent","config":{
+            "provider":"codex","cwd":"/synthetic","isolation":"worktree","archiveOnFinish":false
+        }}),
+    );
+    save(&db, "tree", source.clone());
+    let before_runs = run(home.path(), &["import", "review", "tree"], true);
+    assert_eq!(before_runs["status"], "ready");
+    assert_eq!(before_runs["spec"]["target"]["worktree"], true);
+    assert_eq!(before_runs["spec"]["target"]["archive_on_finish"], false);
+    db.execute_batch(
+        "CREATE TABLE scheduled_workspaces(workspace_id TEXT PRIMARY KEY);
+         INSERT INTO workspaces VALUES ('wks_run','/synthetic',0,'git_fixture','worktree');
+         INSERT INTO scheduled_workspaces VALUES ('wks_run');
+         INSERT INTO agents VALUES ('agent_run','wks_run',0);",
+    )
+    .unwrap();
+    let review = run(home.path(), &["import", "review", "tree"], true);
+    assert_eq!(before_runs, review);
+
+    for (id, cwd) in [("not-git", "/plain"), ("archived-tree", "/old")] {
+        let mut unsupported = source.clone();
+        unsupported["target"]["config"]["cwd"] = json!(cwd);
+        save(&db, id, unsupported);
+        assert_eq!(
+            run(home.path(), &["import", "review", id], true)["status"],
+            "unsupported"
+        );
+    }
+    save(
+        &db,
+        "existing-run",
+        data(
+            json!({"type":"every","everyMs":1000}),
+            json!({"type":"agent","agentId":"agent_run"}),
+        ),
+    );
+    assert_eq!(
+        run(home.path(), &["import", "review", "existing-run"], true)["status"],
+        "unsupported"
+    );
+
+    let key = review["review_key"].as_str().unwrap();
+    db.execute_batch(
+        "INSERT INTO workspaces VALUES ('wks_other','/synthetic',0,'git_fixture','local_checkout');",
+    ).unwrap();
+    assert_eq!(
+        run(home.path(), &["import", "review", "tree"], true)["status"],
+        "unsupported"
+    );
+    run(
+        home.path(),
+        &["import", "adopt", "tree", "--review-key", key],
+        false,
+    );
+    assert!(!home.path().join("automation").exists());
+    db.execute_batch(
+        "DELETE FROM workspaces WHERE id='wks_other';
+         UPDATE workspaces SET archived=1 WHERE id='wks_fixture';",
+    )
+    .unwrap();
+    assert_eq!(
+        run(home.path(), &["import", "review", "tree"], true)["status"],
+        "unsupported"
+    );
+    db.execute_batch("UPDATE workspaces SET archived=0 WHERE id='wks_fixture';")
+        .unwrap();
+
+    let adopted = run(
+        home.path(),
+        &["import", "adopt", "tree", "--review-key", key],
+        true,
+    );
+    assert_eq!(adopted["schedule"]["spec"], review["spec"]);
+    assert_eq!(adopted["schedule"]["enabled"], false);
+    assert!(adopted["schedule"]["next_at"].is_null());
+    assert!(adopted["schedule"]["last_run"].is_null());
+}
+
+#[test]
+fn old_review_keys_replay_only_an_existing_legacy_adoption() {
+    let home = TempDir::new().unwrap();
+    let db = fixture(home.path());
+    let source = data(
+        json!({"type":"every","everyMs":5000}),
+        json!({"type":"new-agent","config":{
+            "provider":"codex","cwd":"/synthetic","isolation":"local","archiveOnFinish":false
+        }}),
+    );
+    save(&db, "legacy", source.clone());
+    let body = source.to_string();
+    let legacy = r#"{"name":"fixture","target":{"kind":"workspace_agent","id":"wks_fixture","provider":"codex","model":null,"mode_id":null,"title":null},"prompt":"reviewed-only","trigger":{"kind":"heartbeat","seconds":5}}"#;
+    let mut hash = Sha256::new();
+    for bytes in [
+        b"pilsner-adoption-v1".as_slice(),
+        b"srv_fixture",
+        b"legacy",
+        body.as_bytes(),
+        legacy.as_bytes(),
+    ] {
+        hash.update((bytes.len() as u64).to_be_bytes());
+        hash.update(bytes);
+    }
+    let old_key = format!("{:x}", hash.finalize());
+
+    let review = run(home.path(), &["import", "review", "legacy"], true);
+    assert_eq!(review["status"], "ready");
+    assert_eq!(review["spec"]["target"]["archive_on_finish"], false);
+    assert_ne!(review["review_key"], old_key);
+    run(
+        home.path(),
+        &["import", "adopt", "legacy", "--review-key", &old_key],
+        false,
+    );
+    assert!(!home.path().join("automation").exists());
+
+    // Recreate the original v2 adoption ledger. Read-only review must work
+    // before the new service or an adoption replay upgrades it.
+    fs::create_dir(home.path().join("automation")).unwrap();
+    let ledger = Connection::open(home.path().join("automation/schedules.db")).unwrap();
+    ledger
+        .execute_batch(
+            "CREATE TABLE schedules(id TEXT PRIMARY KEY,spec TEXT,enabled INTEGER,next_at INTEGER,
+                                last_run TEXT,last_status TEXT,last_attempt_at INTEGER);
+         CREATE TABLE imported_schedules(host_id TEXT,source_id TEXT,review_key TEXT,
+                                         schedule_id TEXT,PRIMARY KEY(host_id,source_id));
+         PRAGMA user_version=2;",
+        )
+        .unwrap();
+    ledger
+        .execute(
+            "INSERT INTO schedules VALUES ('sch_legacy',?1,0,NULL,NULL,NULL,NULL)",
+            [legacy],
+        )
+        .unwrap();
+    ledger
+        .execute(
+            "INSERT INTO imported_schedules VALUES ('srv_fixture','legacy',?1,'sch_legacy')",
+            [&old_key],
+        )
+        .unwrap();
+    drop(ledger);
+
+    let adopted = run(home.path(), &["import", "review", "legacy"], true);
+    assert_eq!(adopted["status"], "adopted");
+    assert!(
+        adopted["schedule"]["spec"]["target"]
+            .get("archive_on_finish")
+            .is_none()
+    );
+    let result = run(
+        home.path(),
+        &["import", "adopt", "legacy", "--review-key", &old_key],
+        true,
+    );
+    assert_eq!(result["already_adopted"], true);
+    assert_eq!(result["schedule"]["id"], "sch_legacy");
+    assert_eq!(result["schedule"]["spec"], adopted["schedule"]["spec"]);
 }

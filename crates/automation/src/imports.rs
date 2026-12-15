@@ -100,7 +100,13 @@ struct SourceAgent {
 struct Candidate {
     source_id: String,
     host_id: String,
-    result: Result<(String, Spec)>,
+    result: Result<Reviewed>,
+}
+
+struct Reviewed {
+    key: String,
+    legacy_key: Option<String>,
+    spec: Spec,
 }
 
 pub fn list(home: &Path, now: i64) -> Result<Vec<ImportStatus>> {
@@ -141,18 +147,33 @@ pub fn review(home: &Path, id: &str, now: i64) -> Result<ImportReview> {
 
 pub fn adopt(home: &Path, id: &str, review_key: &str, now: i64) -> Result<Adoption> {
     let item = one(home, id, now)?;
-    let (key, spec) = item.result?;
-    ensure!(
-        key == review_key,
-        "review key did not match; review the current source schedule"
-    );
+    let Reviewed {
+        key,
+        legacy_key,
+        spec,
+    } = item.result?;
+    if key != review_key {
+        // An old review can only replay an adoption that already exists.
+        let existing = if legacy_key.as_deref() == Some(review_key) {
+            match read_automation(home)? {
+                Some(db) => receipt(&db, &item.host_id, &item.source_id)?,
+                None => None,
+            }
+        } else {
+            None
+        };
+        ensure!(
+            existing.is_some_and(|(stored, _)| stored == review_key),
+            "review key did not match; review the current source schedule"
+        );
+    }
     let mut store = Store::open(home)?;
     let tx = store
         .db
         .transaction_with_behavior(TransactionBehavior::Immediate)?;
     if let Some((stored_key, schedule_id)) = receipt(&tx, &item.host_id, &item.source_id)? {
         ensure!(
-            stored_key == key,
+            stored_key == review_key,
             "source changed since this schedule was adopted"
         );
         let schedule = get(&tx, &schedule_id)
@@ -163,6 +184,10 @@ pub fn adopt(home: &Path, id: &str, review_key: &str, now: i64) -> Result<Adopti
             already_adopted: true,
         });
     }
+    ensure!(
+        key == review_key,
+        "review key did not match; review the current source schedule"
+    );
     let count: i64 = tx.query_row("SELECT count(*) FROM schedules", [], |r| r.get(0))?;
     ensure!(count < MAX_JOBS, "schedule limit reached");
     let schedule_id = format!("sch_{}", Uuid::new_v4().simple());
@@ -194,7 +219,9 @@ fn show(db: Option<&Connection>, item: Candidate) -> Result<ImportReview> {
                 schedule_id,
             });
         }
-        if item.result.as_ref().is_ok_and(|(key, _)| *key == old_key) {
+        if item.result.as_ref().is_ok_and(|review| {
+            review.key == old_key || review.legacy_key.as_deref() == Some(old_key.as_str())
+        }) {
             return Ok(ImportReview::Adopted {
                 source_id: item.source_id,
                 schedule: get(db, &schedule_id)?,
@@ -206,9 +233,9 @@ fn show(db: Option<&Connection>, item: Candidate) -> Result<ImportReview> {
         });
     }
     Ok(match item.result {
-        Ok((review_key, spec)) => ImportReview::Ready {
+        Ok(Reviewed { key, spec, .. }) => ImportReview::Ready {
             source_id: item.source_id,
-            review_key,
+            review_key: key,
             spec,
         },
         Err(reason) => ImportReview::Unsupported {
@@ -223,15 +250,19 @@ fn receipt(db: &Connection, host: &str, id: &str) -> Result<Option<(String, Stri
         params![host,id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?)
 }
 
+fn has_table(db: &Connection, name: &str) -> Result<bool> {
+    Ok(db
+        .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?1")?
+        .exists([name])?)
+}
+
 fn read_automation(home: &Path) -> Result<Option<Connection>> {
     let path = home.join("automation/schedules.db");
     if !path.try_exists()? {
         return Ok(None);
     }
     let db = read_db(&path)?;
-    let known = db
-        .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='imported_schedules'")?
-        .exists([])?;
+    let known = has_table(&db, "imported_schedules")?;
     Ok(known.then_some(db))
 }
 
@@ -271,20 +302,28 @@ fn load(home: &Path, id: Option<&str>, now: i64) -> Result<Vec<Candidate>> {
     }
     let mut db = read_db(&path)?;
     let tx = db.transaction()?;
-    if !tx
-        .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='paseo_import_marker'")?
-        .exists([])?
-    {
+    if !has_table(&tx, "paseo_import_marker")? {
         return Ok(Vec::new());
     }
-    let host_id: String = tx
-        .query_row(
+    let host_id: String = {
+        let mut query = tx.prepare(
             "SELECT h.id FROM host h JOIN paseo_import_marker m ON m.host_id=h.id
-         JOIN imports i ON i.source=m.format WHERE m.format=?1",
-            [IMPORT_FORMAT],
-            |r| r.get(0),
-        )
-        .context("host has no verified Paseo import receipt")?;
+             JOIN imports i ON i.source=m.format WHERE m.format=?1 LIMIT 2",
+        )?;
+        let mut rows = query.query([IMPORT_FORMAT])?;
+        let host = rows
+            .next()?
+            .context("host has no verified Paseo import receipt")?
+            .get(0)?;
+        ensure!(rows.next()?.is_none(), "Paseo import receipt is ambiguous");
+        host
+    };
+    // Pre-v17 host databases do not track scheduled workspaces.
+    let source_filter = if has_table(&tx, "scheduled_workspaces")? {
+        "AND NOT EXISTS (SELECT 1 FROM scheduled_workspaces r WHERE r.workspace_id=w.id)"
+    } else {
+        ""
+    };
     let mut query=tx.prepare(
         "SELECT id,config,enabled,last_run,next_run FROM schedules WHERE (?1 IS NULL OR id=?1) ORDER BY id LIMIT 1001"
     )?;
@@ -313,19 +352,17 @@ fn load(home: &Path, id: Option<&str>, now: i64) -> Result<Vec<Candidate>> {
                 source.format == "paseo-schedule-v1",
                 "unsupported imported schedule format"
             );
-            let spec = convert(&tx, &source_id, source, now)?;
-            let mut hash = Sha256::new();
-            for bytes in [
-                b"pilsner-adoption-v1".as_slice(),
-                host_id.as_bytes(),
-                source_id.as_bytes(),
-                body.as_bytes(),
-                &serde_json::to_vec(&spec)?,
-            ] {
-                hash.update((bytes.len() as u64).to_be_bytes());
-                hash.update(bytes);
-            }
-            Ok((format!("{:x}", hash.finalize()), spec))
+            let (spec, legacy) = convert(&tx, &source_id, source, now, source_filter)?;
+            let key = review_key(&host_id, &source_id, &body, &spec)?;
+            let legacy_key = legacy
+                .as_ref()
+                .map(|spec| review_key(&host_id, &source_id, &body, spec))
+                .transpose()?;
+            Ok(Reviewed {
+                key,
+                legacy_key,
+                spec,
+            })
         })();
         candidates.push(Candidate {
             source_id,
@@ -336,7 +373,28 @@ fn load(home: &Path, id: Option<&str>, now: i64) -> Result<Vec<Candidate>> {
     Ok(candidates)
 }
 
-fn convert(db: &Connection, id: &str, source: SourceSchedule, now: i64) -> Result<Spec> {
+fn review_key(host: &str, id: &str, body: &str, spec: &Spec) -> Result<String> {
+    let mut hash = Sha256::new();
+    for bytes in [
+        b"pilsner-adoption-v1".as_slice(),
+        host.as_bytes(),
+        id.as_bytes(),
+        body.as_bytes(),
+        &serde_json::to_vec(spec)?,
+    ] {
+        hash.update((bytes.len() as u64).to_be_bytes());
+        hash.update(bytes);
+    }
+    Ok(format!("{:x}", hash.finalize()))
+}
+
+fn convert(
+    db: &Connection,
+    id: &str,
+    source: SourceSchedule,
+    now: i64,
+    source_filter: &str,
+) -> Result<(Spec, Option<Spec>)> {
     ensure!(
         matches!(source.source_status.as_str(), "active" | "paused"),
         "completed schedules cannot be adopted"
@@ -386,30 +444,30 @@ fn convert(db: &Connection, id: &str, source: SourceSchedule, now: i64) -> Resul
             Trigger::Cron { expression }
         }
     };
+    let mut has_legacy_review = false;
     let target = match source.target {
         SourceTarget::Agent { agent_id } => {
             ensure!(
-                db.prepare(
+                db.prepare(&format!(
                     "SELECT 1 FROM agents a JOIN workspaces w ON w.id=a.workspace_id
-                            WHERE a.id=?1 AND a.archived=0 AND w.archived=0"
-                )?
+                     WHERE a.id=?1 AND a.archived=0 AND w.archived=0 {source_filter}"
+                ))?
                 .exists([&agent_id])?,
-                "target agent is missing or archived"
+                "target agent is missing, archived, or belongs to a scheduled run"
             );
             Target::Agent { id: agent_id }
         }
         SourceTarget::NewAgent { config } => {
+            let worktree = match config.isolation.as_deref() {
+                None | Some("local") => false,
+                Some("worktree") => true,
+                Some(_) => anyhow::bail!("unknown schedule isolation"),
+            };
             ensure!(
-                config
-                    .isolation
-                    .as_deref()
-                    .is_none_or(|value| value == "local"),
-                "worktree or unknown schedule isolation cannot be represented"
+                config.thinking_option_id.is_none(),
+                "thinking overrides cannot be represented"
             );
-            ensure!(
-                config.archive_on_finish != Some(true) && config.thinking_option_id.is_none(),
-                "archive-on-finish and thinking overrides cannot be represented"
-            );
+            has_legacy_review = !worktree && config.archive_on_finish != Some(true);
             ensure!(
                 matches!(
                     config.provider.as_str(),
@@ -430,11 +488,12 @@ fn convert(db: &Connection, id: &str, source: SourceSchedule, now: i64) -> Resul
                 Path::new(&config.cwd).is_absolute(),
                 "target directory is not absolute"
             );
-            let mut matches = db.prepare(
-                "SELECT id FROM workspaces WHERE cwd=?1 AND archived=0 ORDER BY id LIMIT 2",
-            )?;
+            let mut matches = db.prepare(&format!(
+                "SELECT w.id FROM workspaces w WHERE w.cwd=?1 AND w.archived=0
+                 {source_filter} ORDER BY w.id LIMIT 2"
+            ))?;
             let mut rows = matches.query([&config.cwd])?;
-            let workspace = rows
+            let workspace: String = rows
                 .next()?
                 .context("no active workspace has the exact target directory")?
                 .get(0)?;
@@ -442,13 +501,26 @@ fn convert(db: &Connection, id: &str, source: SourceSchedule, now: i64) -> Resul
                 rows.next()?.is_none(),
                 "multiple active workspaces have the target directory"
             );
+            if worktree {
+                ensure!(
+                    has_table(db, "projects")?
+                        && db.prepare(
+                            "SELECT 1 FROM workspaces w JOIN projects p ON p.id=w.project_id
+                             WHERE w.id=?1 AND w.kind IN ('local_checkout','worktree') AND p.kind='git'",
+                        )?
+                        .exists([&workspace])?,
+                    "worktree schedules require a Git-backed target workspace"
+                );
+            }
             Target::WorkspaceAgent {
                 id: workspace,
                 provider: config.provider,
                 model: config.model,
                 mode_id: config.mode_id,
                 title: config.title,
-                archive_on_finish: None,
+                // Paseo archives by default when this option was omitted.
+                archive_on_finish: Some(config.archive_on_finish.unwrap_or(true)),
+                worktree,
             }
         }
     };
@@ -463,5 +535,15 @@ fn convert(db: &Connection, id: &str, source: SourceSchedule, now: i64) -> Resul
     };
     spec.validate()?;
     spec.trigger.next(now)?;
-    Ok(spec)
+    let legacy = has_legacy_review.then(|| {
+        let mut legacy = spec.clone();
+        if let Target::WorkspaceAgent {
+            archive_on_finish, ..
+        } = &mut legacy.target
+        {
+            *archive_on_finish = None;
+        }
+        legacy
+    });
+    Ok((spec, legacy))
 }

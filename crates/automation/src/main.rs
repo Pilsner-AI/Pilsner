@@ -107,6 +107,12 @@ struct Input {
     mode: Option<String>,
     #[arg(long, requires = "workspace")]
     title: Option<String>,
+    /// Run each invocation in its own Git worktree.
+    #[arg(long, requires_all = ["workspace", "archive_on_finish"])]
+    worktree: bool,
+    /// Archive (true) or retain (false) each run's workspace after its initial turn.
+    #[arg(long, requires = "workspace", value_name = "true|false")]
+    archive_on_finish: Option<bool>,
     #[arg(long)]
     name: String,
     #[arg(long, allow_hyphen_values = true)]
@@ -127,7 +133,8 @@ impl Input {
                 model: self.model,
                 mode_id: self.mode,
                 title: self.title,
-                archive_on_finish: None,
+                archive_on_finish: self.archive_on_finish,
+                worktree: self.worktree,
             }
         };
         Ok((
