@@ -11,6 +11,7 @@ case "$mode" in
     cp -a /source/apps/workspace /work/apps/
     npm --prefix apps/workspace ci --no-audit --no-fund
     if [[ "$CHECK_WEB" == true ]]; then
+        cp -a /source/apps/desktop /work/apps/
         cp -a /source/{Cargo.toml,Cargo.lock,LICENSE,LICENSE-APACHE,NOTICE,crates,tests} /work/
         cargo +1.97.1 fetch --locked
     fi
@@ -30,6 +31,9 @@ case "$mode" in
         npm --prefix apps/workspace run build:web
         test -s apps/workspace/packages/app/dist/index.html
         test -s apps/workspace/packages/app/dist/pilsner-engine.wasm
+        node apps/desktop/scripts/build-engine.cjs
+        node apps/desktop/scripts/test-engine.cjs apps/desktop/resources/pilsner-client-engine.node \
+            apps/workspace/packages/app/dist/pilsner-engine.wasm
         node apps/workspace/scripts/smoke-web.mjs
         cargo +1.97.1 build --locked --offline -p pilsner-cli -p pilsner-terminal-worker
         TMPDIR=/tmp node apps/workspace/scripts/smoke-host.mjs "$CARGO_TARGET_DIR/debug/pilsner"

@@ -24,7 +24,7 @@ const file =
 const options = { cwd: workspace, encoding: "utf8" };
 execFileSync(
   "cargo",
-  ["build", "--release", "-p", "pilsner-client-ffi", ...args],
+  ["build", "--locked", "--release", "-p", "pilsner-client-ffi", ...args],
   { ...options, stdio: "inherit" }
 );
 const { target_directory: output } = JSON.parse(

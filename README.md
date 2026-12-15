@@ -73,6 +73,8 @@ host account. See [host access](docs/security.md).
 - [File and conversation search](crates/indexer/README.md)
 - [SSH](crates/client/SSH.md) and [paired hosts](crates/host-links/README.md)
 - [Forge configuration](crates/forge/README.md)
+- [Usage reports](crates/usage/README.md) via `pilsner provider usage [--agent AGENT_ID] [--refresh]`
+- [Desktop packaging and native engine](apps/desktop/README.md)
 - [Hub](crates/hub/README.md)
 - [Relay](crates/relay/README.md)
 - [MCP](crates/mcp/README.md)

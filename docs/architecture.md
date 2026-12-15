@@ -5,7 +5,9 @@ Presentation, gestures, browser accessibility and platform APIs still use
 TypeScript and native platform code. The Rust engine in crates/client-engine
 owns canonical timeline projection, cursor reconciliation, stream search and
 workspace projections. The browser loads its wasm32-unknown-unknown build.
-The native application binding is still a release dependency.
+Electron uses a Node-API binding to the same engine, with sandboxed preload
+calls and a separate engine instance for each window. Mobile bindings and
+native platform qualification remain release dependencies.
 
 The Rust CLI and SDK speak authenticated host requests. The application also
 speaks the pinned session protocol directly. Each WebSocket owns its watches,
