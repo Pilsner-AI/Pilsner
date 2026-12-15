@@ -627,8 +627,19 @@ run:
 }
 
 const lines = createInterface({ input: hub.stderr });
+const closed = once(hub, "close");
 try {
-  const [message] = await once(lines, "line", { signal: AbortSignal.timeout(5000) });
+  // Cold SQLite initialization on a busy runner can exceed a UI action deadline.
+  const startup = AbortSignal.timeout(30_000);
+  const [message] = await Promise.race([
+    once(lines, "line", { signal: startup }).catch((error) => {
+      if (!startup.aborted) throw error;
+      throw new Error("Hub did not report a loopback listener within 30 seconds", { cause: error });
+    }),
+    closed.then(([code, signal]) => {
+      throw new Error("Hub exited before listening: " + (signal ?? code));
+    }),
+  ]);
   const address = message.match(/^Pilsner Hub listening on (127\.0\.0\.1:\d+)$/)?.[1];
   assert.ok(address, message);
   await exercise("http://" + address);
@@ -637,7 +648,12 @@ try {
   lines.close();
   if (hub.exitCode === null && hub.signalCode === null) {
     hub.kill();
-    await once(hub, "close", { signal: AbortSignal.timeout(5000) }).catch(() => hub.kill("SIGKILL"));
+    const force = setTimeout(() => hub.kill("SIGKILL"), 5000);
+    try {
+      await closed;
+    } finally {
+      clearTimeout(force);
+    }
   }
   await rm(temp, { recursive: true, force: true });
 }
