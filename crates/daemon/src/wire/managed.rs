@@ -119,7 +119,11 @@ pub(crate) async fn create(
     );
     let context = json!({"projectId":project.id,"cwd":project.root,"source":source});
     principal.check(h.policy.as_ref(), "worktree.create", &context)?;
-    let trusted = if allow_setup {
+    let remote = source.is_change_request();
+    if remote {
+        principal.check(h.policy.as_ref(), "git.fetch", &context)?;
+    }
+    let trusted = if allow_setup && !remote {
         let config = h.config.read().await;
         workspaces.iter().any(|w| {
             w.project_id == project.id

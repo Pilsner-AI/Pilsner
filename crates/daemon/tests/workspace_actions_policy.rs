@@ -23,7 +23,7 @@ impl AccessPolicy for Policy {
         ensure!(origin == Origin::Local, "expected local fixture owner");
         if matches!(
             method,
-            "workspace.create" | "workspace.archive" | "worktree.create"
+            "workspace.create" | "workspace.archive" | "worktree.create" | "git.fetch"
         ) {
             self.calls
                 .lock()
@@ -44,6 +44,8 @@ async fn workspace_aliases_authorize_resolved_paths_before_side_effects() -> Res
     let home = fixture.path().join("host");
     let directory = fixture.path().join("checkout");
     std::fs::create_dir(&directory)?;
+    // A marker suffices for registration. Refusal must precede any Git call.
+    std::fs::create_dir(directory.join(".git"))?;
     pilsner_daemon::init_home(&home)?;
     let providers = ["claude", "codex", "copilot", "omp", "opencode", "pi"]
         .into_iter()
@@ -88,6 +90,36 @@ async fn workspace_aliases_authorize_resolved_paths_before_side_effects() -> Res
     let id = w["workspaceId"]
         .as_str()
         .context("fixture workspace missing")?;
+    *policy.forbidden.lock().unwrap() = Some("git.fetch");
+    let change = json!({"workspace":id,"args":{
+        "isolation":"worktree", "mode":"checkout-pr", "prNumber":23, "forge":"github"
+    }});
+    let refusal = client
+        .request("mcp.workspace.create", change)
+        .await
+        .unwrap_err();
+    ensure!(
+        refusal.to_string().contains("workspace operation denied"),
+        "wrong refusal: {refusal}"
+    );
+    ensure!(
+        policy
+            .calls
+            .lock()
+            .unwrap()
+            .last()
+            .is_some_and(|(method, args)| {
+                method == "git.fetch"
+                    && args["cwd"] == json!(directory)
+                    && args["projectId"] == w["projectId"]
+                    && args["source"]["checkoutSource"]["number"] == 23
+            }),
+        "fetch authorization did not receive the selected change and registered project"
+    );
+    ensure!(
+        std::fs::read_dir(home.join("worktrees"))?.next().is_none(),
+        "denied checkout left a worktree reservation"
+    );
     let archive = json!({"args":{"workspaceId":id}});
     *policy.forbidden.lock().unwrap() = Some("workspace.archive");
     ensure!(

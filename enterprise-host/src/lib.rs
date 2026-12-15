@@ -438,6 +438,7 @@ fn classify(method: &str) -> Option<Action> {
         | "kill_terminal_request"
         | "terminal.rename.request" => Action::TerminalInput,
         "git.stage"
+        | "git.fetch"
         | "git.unstage"
         | "git.switch"
         | "git.commit"

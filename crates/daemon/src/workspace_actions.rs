@@ -228,13 +228,36 @@ impl Host {
                     );
                     "checkout"
                 }
-                "checkout-pr" => bail!("checkout of remote change requests is unavailable"),
+                "checkout-pr" => {
+                    ensure!(
+                        branch.is_none()
+                            && branch_name.is_none()
+                            && base_branch.is_none()
+                            && pr_number.is_some_and(|n| (1..=9_007_199_254_740_991).contains(&n)),
+                        "checkout-pr requires a positive prNumber without branch options"
+                    );
+                    ensure!(
+                        forge.as_deref().is_none_or(|name| matches!(
+                            name,
+                            "github" | "gitlab" | "gitea" | "forgejo" | "codeberg"
+                        )),
+                        "unsupported checkout forge"
+                    );
+                    "checkout"
+                }
                 _ => bail!("invalid worktree mode"),
             };
             source = json!({"kind":"worktree","action":action,
                 "refName":branch.as_deref().or(base_branch.as_deref()).map(|s| checked(s, 512)).transpose()?,
                 "branchName":branch_name.as_deref().map(|s| checked(s, 512)).transpose()?,
                 "worktreeSlug":worktree_slug.as_deref().map(|s| checked(s, 100)).transpose()?});
+            if let Some(number) = pr_number {
+                let mut change = json!({"kind":"change_request","number":number});
+                if let Some(name) = forge {
+                    change["forge"] = json!(name);
+                }
+                source["checkoutSource"] = change;
+            }
         } else {
             ensure!(
                 mode.is_none()
