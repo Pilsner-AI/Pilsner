@@ -1,6 +1,6 @@
 import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
-import { isMainModule } from "./is-main-module.mjs";
+import { pathToFileURL } from "node:url";
 
 // Cloudflare Pages (app.paseo.sh) rejects any file over 25 MiB. The ceiling leaves 1 MiB of
 // headroom so a regression fails in pull-request CI instead of at release-tag deploy time.
@@ -21,7 +21,7 @@ export async function findOversizedFiles(dir, ceilingBytes = WEB_EXPORT_FILE_CEI
   return oversized;
 }
 
-if (isMainModule(import.meta.url)) {
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const dir = process.argv[2];
   if (!dir) {
     console.error("Usage: node scripts/check-web-export-size.mjs <web-export-dir>");
