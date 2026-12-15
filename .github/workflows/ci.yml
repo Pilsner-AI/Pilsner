@@ -5,33 +5,135 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+
 permissions:
   contents: read
+
 concurrency:
-  group: core-${{ github.ref }}
+  group: pilsner-ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
+
 jobs:
-  core:
+  route:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, Linux, X64, local-docker]
-    timeout-minutes: 40
+    timeout-minutes: 10
+    outputs:
+      core: ${{ steps.paths.outputs.core }}
+      web: ${{ steps.paths.outputs.web }}
+      export: ${{ steps.paths.outputs.export }}
+      packages: ${{ steps.paths.outputs.packages }}
+      billing_web: ${{ steps.paths.outputs.billing_web }}
+      private: ${{ steps.paths.outputs.private }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          fetch-depth: 0
           persist-credentials: false
-      - name: Verify runner and immutable inputs
+      - name: Select jobs and verify runner
+        id: paths
+        env:
+          BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           test "$RUNNER_OS" = Linux
           test "$RUNNER_ARCH" = X64
           docker version --format '{{.Server.Version}}'
-          df -h .
-          python3 scripts/parity.py
-      - name: Run Rust checks in a disposable builder
+          docker compose version
+          python3 -B scripts/ci/route_test.py
+          python3 -B scripts/ci/route.py --base "$BEFORE" --head "$GITHUB_SHA" --output "$GITHUB_OUTPUT"
+
+  core:
+    needs: route
+    if: needs.route.outputs.core == 'true'
+    runs-on: [self-hosted, Linux, X64, local-docker]
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Verify parity inputs
+        run: python3 scripts/parity.py
+      - name: Format, lint, test, and exercise the CLI, PTY and relay
+        run: bash scripts/ci/check-rust.sh core
+
+  private:
+    needs: route
+    if: needs.route.outputs.private != '[]'
+    runs-on: [self-hosted, Linux, X64, local-docker]
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        workspace: ${{ fromJSON(needs.route.outputs.private) }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Check locked private workspace and local fixtures
+        env:
+          WORKSPACE: ${{ matrix.workspace }}
+        run: bash scripts/ci/check-rust.sh "$WORKSPACE"
+
+  browser:
+    needs: route
+    if: needs.route.outputs.web == 'true' || needs.route.outputs.billing_web == 'true'
+    runs-on: [self-hosted, Linux, X64, local-docker]
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Build the web app and run local browser fixtures
+        env:
+          CHECK_WEB: ${{ needs.route.outputs.web }}
+          CHECK_BILLING_WEB: ${{ needs.route.outputs.billing_web }}
+        run: bash scripts/ci/browser.sh
+
+  community:
+    needs: route
+    if: needs.route.outputs.export == 'true'
+    runs-on: [self-hosted, Linux, X64, local-docker]
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Build the independent Community export with networking disabled
+        run: bash scripts/ci/export.sh
+
+  packages:
+    needs: route
+    if: needs.route.outputs.packages == 'true'
+    runs-on: [self-hosted, Linux, X64, local-docker]
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Validate manifests and smoke test images
+        run: python3 scripts/ci/packages.py
+
+  result:
+    name: CI result
+    needs: [route, core, private, browser, community, packages]
+    if: always() && needs.route.result != 'skipped'
+    runs-on: [self-hosted, Linux, X64, local-docker]
+    timeout-minutes: 5
+    steps:
+      - name: Require every selected check to pass
+        env:
+          ROUTE: ${{ needs.route.result }}
+          CORE: ${{ needs.core.result }}
+          PRIVATE: ${{ needs.private.result }}
+          BROWSER: ${{ needs.browser.result }}
+          COMMUNITY: ${{ needs.community.result }}
+          PACKAGES: ${{ needs.packages.result }}
         run: |
-          docker run --rm -v "$PWD:/source:ro" -w /build rust:1.97.1-bookworm \
-            bash -euc 'cp -R /source/{Cargo.toml,Cargo.lock,LICENSE,LICENSE-APACHE,rust-toolchain.toml,crates} .
-            rustup component add rustfmt clippy
-            cargo fmt --all --check
-            cargo clippy --locked --workspace --all-targets -- -D warnings
-            cargo test --locked --workspace
-            cargo build --locked --release'
+          test "$ROUTE" = success
+          for result in "$CORE" "$PRIVATE" "$BROWSER" "$COMMUNITY" "$PACKAGES"; do
+            case "$result" in
+              success|skipped) ;;
+              *) echo "Required CI job did not pass: $result" >&2; exit 1 ;;
+            esac
+          done

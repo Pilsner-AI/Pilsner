@@ -1,0 +1,49 @@
+#!/bin/bash
+set -euo pipefail
+
+workspace=${1:?expected core, enterprise, managed-host, issuer, or billing}
+mode=${2:?expected prepare or check}
+export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-4}
+export CARGO_INCREMENTAL=0
+export CARGO_PROFILE_DEV_DEBUG=0
+export CARGO_PROFILE_TEST_DEBUG=0
+
+workspace_flags=()
+case "$workspace" in
+  core) directory=.; features=(); workspace_flags=(--workspace) ;;
+  enterprise) directory=enterprise; features=(--features managed-hooks) ;;
+  managed-host) directory=enterprise-host; features=() ;;
+  issuer|billing) directory="commercial/$workspace"; features=() ;;
+  *) echo "unknown Rust workspace: $workspace" >&2; exit 64 ;;
+esac
+manifest="$directory/Cargo.toml"
+case "$mode" in
+  prepare)
+    if [[ "$workspace" == core || "$workspace" == managed-host ]]; then
+        cp -a /source/{Cargo.toml,Cargo.lock,LICENSE,LICENSE-APACHE,NOTICE,rust-toolchain.toml,crates} .
+    fi
+    if [[ "$workspace" != core ]]; then cp -a /source/enterprise .; fi
+    case "$workspace" in
+      core) cp -a /source/tests . ;;
+      managed-host) cp -a /source/enterprise-host . ;;
+      issuer|billing)
+        mkdir -p commercial
+        cp -a "/source/commercial/$workspace" commercial/
+        if [[ "$workspace" == billing ]]; then cp -a /source/commercial/site commercial/; fi
+        ;;
+    esac
+    cargo +1.97.1 fetch --manifest-path "$manifest" --locked
+    ;;
+  check)
+    export CARGO_NET_OFFLINE=true
+    cargo +1.97.1 fmt --manifest-path "$manifest" --all --check
+    cargo +1.97.1 clippy --manifest-path "$manifest" --locked --all-targets "${workspace_flags[@]}" "${features[@]}" -- -D warnings
+    cargo +1.97.1 test --manifest-path "$manifest" --locked "${workspace_flags[@]}" "${features[@]}"
+    if [[ "$workspace" == core ]]; then
+        cargo +1.97.1 build --locked -p pilsner-cli -p pilsner-terminal-worker -p pilsner-relay
+        python3 tests/host_journey.py target/debug/pilsner
+        python3 tests/pairing.py target/debug/pilsner
+    fi
+    ;;
+  *) echo "unknown Rust phase: $mode" >&2; exit 64 ;;
+esac
