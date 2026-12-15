@@ -31,7 +31,7 @@ function waitForRuntimeMessage(
 
 async function mountRuntime(
   size?: { width: number; height: number },
-  options?: { allowSameOrigin?: boolean },
+  options?: { allowSameOrigin?: boolean; withoutGrouping?: boolean },
 ): Promise<HTMLIFrameElement> {
   const frame = document.createElement("iframe");
   frame.sandbox.add("allow-scripts");
@@ -43,7 +43,9 @@ async function mountRuntime(
     frame.style.height = `${size.height}px`;
   }
   const ready = waitForRuntimeMessage(frame, (message) => message.type === "bridgeReady");
-  frame.srcdoc = mermaidRuntimeHtml;
+  frame.srcdoc = options?.withoutGrouping
+    ? mermaidRuntimeHtml.replace("<script>", "<script>Object.groupBy=undefined;")
+    : mermaidRuntimeHtml;
   document.body.append(frame);
   mountedFrames.push(frame);
   await ready;
@@ -88,6 +90,29 @@ afterEach(() => {
 });
 
 describe("Mermaid sandbox runtime", () => {
+  it("renders a modern parser diagram without Object.groupBy", async () => {
+    const frame = await mountRuntime(undefined, { withoutGrouping: true });
+    const source = "packet-beta\n0-15: \"Source port\"\n16-31: \"Destination port\"";
+    const result = await render(frame, { revision: 1, source });
+    expect(result).toMatchObject({ type: "rendered", revision: 1, source });
+  });
+
+  it("blocks network resources inside the embedded document", async () => {
+    const frame = await mountRuntime(undefined, { allowSameOrigin: true });
+    const document = frame.contentDocument!;
+    const image = document.createElement("img");
+    const blocked = new Promise<string>((resolve, reject) => {
+      const timeout = window.setTimeout(() => reject(new Error("Expected CSP to block the image")), 3_000);
+      document.addEventListener("securitypolicyviolation", (event) => {
+        window.clearTimeout(timeout);
+        resolve(event.effectiveDirective);
+      }, { once: true });
+    });
+    image.src = "http://127.0.0.1:1/app-mermaid-csp-fixture.png";
+    document.body.append(image);
+    await expect(blocked).resolves.toBe("img-src");
+  });
+
   it("renders successive valid streaming prefixes and reports an invalid prefix", async () => {
     const frame = await mountRuntime();
     const firstSource = "flowchart TD\nA --> B";
