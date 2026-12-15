@@ -7,7 +7,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
-| M0.09 Dependency remediation | Active | Coordinator | 40 alerts at ecf8662 (0 critical, 22 high, 17 medium, 1 low). PRs #32, #34, #48 and #49 superseded. Check #50 after push; EAS still pins Diff 7. |
+| M0.09 Dependency remediation | Active | Coordinator | 40 alerts at 7f9044c (0 critical, 22 high, 17 medium, 1 low). PRs #32, #34, #48, #49 and #50 superseded. EAS still pins Diff 7; Expo Router retains decode-uri-component. |
 | M9.10 Community export | Active | Coordinator | Local ecf8662 passed 380 Rust tests, 52 journeys and 6,577 checksums. Confirm status fixture permissions on the Linux runner and include the configuration journey. |
 | M4.13 Large host import | Pending | Coordinator | Forced-interruption fixture passed. Qualify supported native handles and additional source formats. |
 | M4.05 SSH command parity | Pending | Coordinator | Test the negotiated terminal extension and live log follow on a real remote account before claiming OpenSSH interoperability. |
@@ -16,22 +16,28 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M3.08 Draft recovery | Pending | Coordinator | Qualify platform storage faults and cross-window recovery in packaged native and mobile clients. |
 | M1.09, M4.10 Rust transport | Pending | Coordinator | Qualify desktop terminal rendering under concurrent agent streams. The SSH terminal extension requires peer negotiation. |
 | M2.17 Agent update and logs | Pending | Coordinator | Qualify native thinking changes and log projections on vendor accounts. |
-| M1.02, M1.05 Daemon configuration | Active | Coordinator / log_activity | Unix edits, locking and redaction passed. Add accurate reload paths and launch override reporting. Non-Unix config edits remain unavailable. |
+| M1.02, M1.05 Daemon configuration | Pending | Coordinator | Non-Unix config edits, dynamic listener replacement and alternate-interface lifecycle control require qualification. |
+| M1.05, M2.17 Daemon lifecycle | Active | log_activity | Add pinned status frames. Forced cleanup, terminal options and remote restart remain unavailable. |
 | M0.09 Editor dependencies | Pending | Coordinator | Native editor and platform-level qualification. All 22 CodeMirror/Lezer updates and the shared state check passed. |
 | M1.10, M2.17 Agent send and wait | Pending | Coordinator | Verify on external providers. Synthetic queue, SSH, supervision and recovery fixtures passed. |
 | M2.15, M2.17 Parent links | Pending | Coordinator | Qualify provider-managed child histories and cross-host workflows in addition to local MCP attribution. |
 | M2.17 Agent lifecycle | Pending | Coordinator | Verify names and real provider interruption. Additional requests racing an archive must remain recoverable. |
 | M2.02, M2.17 Worktree commands | Pending | Coordinator | Live forge qualification and recovery after interrupted project setup. Archive keeps dirty files; forced removal is unavailable. |
-| M5.14 Hub calendars | Pending | Coordinator | Monthly, yearly and advanced preset authoring; existing YAML editing remains available. |
+| M5.14 Hub calendars | Pending | Coordinator | Qualify additional calendar times and advanced preset authoring; existing YAML editing remains available. |
+| M5.05 Hub trigger validation | Active | graphical_deps | Check pinned API validation, organization scope, failure responses and no-mutation behavior. |
 | M4.13 Client import | Blocked | Coordinator | Neither pinned release exposes a supported draft or layout export. Keep both stores intact and define a verified export path before import. |
 | Operations: Hermes | Deferred | Owner | Provision bot access on a separate machine when requested. No agent or Send As grant is currently required. |
 | M8.09 Website | Ready for preview | Coordinator | Public export and embedded site checked. Use the private repo and a separate deployable static artifact. Production launch remains a release task. |
 | M2.13, M2.17 Permission options | Pending | Coordinator | Qualify live vendors and additional providers. Protect secret entries; Claude interactive permission support is separate. |
-| M0.09 Cargo updates | Active | Coordinator | Job 152977246939 reached the resolver but the experimental GPUI child needs an npm-provided path. All five production roots resolve locally at 8bcdf00. Confirm GitHub result. |
-| M0.08 GitHub Actions | Active | Coordinator | Run 49654058326 was green. In 49666029066, core and Community failed on the status home mode under umask 022. Verify 9f41c22 remotely. |
+| M0.09 Cargo updates | Active | Coordinator | All five production roots resolve locally at 8bcdf00. Check Dependabot run 49668116548 and qualify Rust updates #51-62 in compatible groups. |
+| M0.08 GitHub Actions | Active | Coordinator | Run 49654058326 was green. Verify the 9f41c22 status-home fix under umask 022 in run 49668108117. |
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
+
+- M1.02, M1.05, M2.17 `6492406`, `0f37a00`, `4df4dc8`: reload, policy, lifecycle and home recovery passed. See [progress](progress.md) for the preflight and recovery evidence.
+- M5.14 `bc40585`: monthly and yearly previews passed the integrated Chrome journey and 383-test Rust run. See evidence/calendar-months-integrated-01.log.
+- M0.09 `f5c03ee`: clean graphical install, typecheck, 250 navigation tests and four Chrome checks passed in the worker tree.
 
 - M1.05 `f4ca4db`: stopped, starting, stale and running endpoint checks, CLI, host, SSH and strict Clippy passed. See evidence/daemon-status-combined-01.log.
 - M1.10, M2.15, M5.14 `f50c484`: 380 Rust tests, the Hub browser journey and both attachment and send CLI journeys passed. See evidence/hub-and-ssh-resume-01.log.

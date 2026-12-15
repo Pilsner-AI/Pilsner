@@ -21,11 +21,17 @@ are not a percent-complete estimate.
 Directory follow-up: measure large snapshots and concurrent reconnects on
 reference hardware. Verify native clients and very large paginated fallbacks.
 
+Daemon configuration: check non-Unix edits and the full desktop supervisor
+lifecycle. Dynamic listener replacement is not supported: reload reports a
+restart instead. Retain explicit scope checks and local identity validation.
+
 Dependency remediation: preserve the historical measurements and use the
 separate patched-transport-3 track for new runs. The benchmark alerts cleared
 at c8ad964, before six new SemVer findings across graphs. At 0575683 there
-were 46 open alerts, none critical. Recheck the graphical and fixture lock
-changes after the next push. Only the Enterprise management
+were 46 open alerts, none critical. At 7f9044c there were 40 open, none
+critical. Expo Router still requires the affected decode branch; the
+standalone navigation package removed at f5c03ee was unused. Check the
+next parent releases and qualify the coordinated Cargo upgrades. Only the Enterprise management
 service now resolves OpenID Connect 4.1.0, which depends on RSA ^0.9.2.
 The fixed version requires 0.10. The Linux
 GPUI renderer uses the GTK 3 family and GLib 0.18. Verify the parent

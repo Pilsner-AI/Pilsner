@@ -528,9 +528,13 @@
     "capability": "daemon/start.ts",
     "source": "paseo/packages/cli/src/commands/daemon/start.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/daemon_lifecycle.rs",
+      "tests/daemon_lifecycle_cli_journey.py",
+      "tests/host_journey.py"
+    ]
   },
   {
     "id": "CLI-0F01B785E4CC",
@@ -818,18 +822,26 @@
     "capability": "daemon/restart.ts",
     "source": "paseo/packages/cli/src/commands/daemon/restart.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/daemon_lifecycle.rs",
+      "tests/daemon_lifecycle_cli_journey.py",
+      "tests/host_journey.py"
+    ]
   },
   {
     "id": "CLI-4AC79A47CC09",
     "capability": "daemon/reload.ts",
     "source": "paseo/packages/cli/src/commands/daemon/reload.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/daemon_reload.rs",
+      "tests/daemon_reload_cli_journey.py",
+      "tests/mcp_activity_journey.py"
+    ]
   },
   {
     "id": "CLI-4B61572067D9",
@@ -1046,9 +1058,13 @@
     "capability": "daemon/stop.ts",
     "source": "paseo/packages/cli/src/commands/daemon/stop.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/daemon_lifecycle.rs",
+      "tests/daemon_lifecycle_cli_journey.py",
+      "tests/host_journey.py"
+    ]
   },
   {
     "id": "CLI-6E4258E195D4",
@@ -4580,9 +4596,13 @@
     "capability": "daemon/start.ts: --timeout <seconds>",
     "source": "paseo/packages/cli/src/commands/daemon/start.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/daemon_lifecycle.rs",
+      "tests/daemon_lifecycle_cli_journey.py",
+      "tests/host_journey.py"
+    ]
   },
   {
     "id": "FLAG-9B0B6D887E6F",
@@ -5113,9 +5133,13 @@
     "capability": "daemon/restart.ts: --timeout <seconds>",
     "source": "paseo/packages/cli/src/commands/daemon/restart.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/daemon_lifecycle.rs",
+      "tests/daemon_lifecycle_cli_journey.py",
+      "tests/host_journey.py"
+    ]
   },
   {
     "id": "FLAG-EB1CE6F69704",
@@ -5229,9 +5253,13 @@
     "capability": "daemon/stop.ts: --timeout <seconds>",
     "source": "paseo/packages/cli/src/commands/daemon/stop.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/daemon_lifecycle.rs",
+      "tests/daemon_lifecycle_cli_journey.py",
+      "tests/host_journey.py"
+    ]
   },
   {
     "id": "FLAG-F8B977614A75",
@@ -14844,9 +14872,13 @@
     "capability": "daemon.config.reload.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-host.mjs",
+      "tests/daemon_reload_cli_journey.py",
+      "crates/daemon/src/reload.rs"
+    ]
   },
   {
     "id": "WIRE-CF31C8851F2E",
@@ -14944,9 +14976,13 @@
     "capability": "daemon.config.reload.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-host.mjs",
+      "crates/daemon/tests/dispatch_policy.rs",
+      "crates/daemon/src/wire.rs"
+    ]
   },
   {
     "id": "WIRE-D585E8C5316D",

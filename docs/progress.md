@@ -5,6 +5,29 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+The integrated calendar and reload build at f5c03ee passed 383 Rust
+tests and the Hub Chrome journey (seven separate opt-in tests skipped).
+Monthly and yearly schedules use real calendar dates, including last-day
+and ordinal weekday selection, leap years and skipped missing dates.
+See evidence/calendar-months-integrated-01.log. The graphical dependency
+cleanup removed the unused standalone React Navigation dependency. The
+worker's clean install, app typecheck, 250 navigation checks and four Chrome
+tests passed. Expo Router retains another path to decode-uri-component.
+
+At 6492406, the daemon reports applied settings, launch-controlled edits
+and restart requirements. Eight integrated journeys passed, including the
+legacy CLI, pinned schema, failure privacy and mode validation. Both wire
+paths enforce the same policy. See evidence/reload-report-live-02.log and
+evidence/reload-wire-errors-01.log. CLI restart now checks saved provider,
+tunnel, relay and web settings before stopping a healthy daemon. The first
+ten foreground/background, SSH, crash, backup, service and tunnel checks
+passed at 0f37a00. An existing restored-home diagnostic regressed; 4df4dc8
+restored it. Full-home recovery and five accompanying checks then passed.
+See evidence/daemon-lifecycle-combined-01.log and
+evidence/daemon-lifecycle-preflight-01.log. Remote shutdown acknowledges
+the request only. Force, terminal cleanup flags, remote restart and native
+platform qualification are outstanding.
+
 All ten jobs passed in GitHub run 49654058326 at 0575683. At ecf8662
 GitHub cleared the six SemVer alerts (40 open: 22 high, 17 medium, one
 low). The installed app, protocol manifests and workspace lock matched

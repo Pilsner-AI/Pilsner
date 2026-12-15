@@ -18,6 +18,21 @@ open-ended reasons only if evolvable_hello_rejection was advertised. A
 protocol mismatch never advertises password authentication as a remedy.
 See client-connection.md for the SDK contract.
 
+With `daemonConfigReload`, send `daemon.config.reload.request` with a
+request ID. The matching response lists `appliedPaths`, `restartRequiredPaths`
+and `overrideControlledPaths`. Policy or validation failures use a correlated
+`rpc_error` with `access_denied` or `handler_error`. Both protocols check the
+same `reload` policy. The Pilsner RPC adds these arrays to its
+`{"reloaded":true}` response only with `pilsnerReloadReport` and
+`{"details":true}`. Reports contain setting names, never saved values.
+
+Pilsner keeps the original listener, remote allowance and relay address
+until restart. A saved difference stays in the restart list until it is
+reverted or the daemon restarts. A launch-time listen override is reported
+only on edits since the last successful reload. A remote listener retains
+its active password file when a saved edit removes remote access. Failed
+validation leaves the live settings and comparison baseline intact.
+
 Clients advertising owned_subscriptions get socket-local timeline and
 directory handles. The session event stream selects named updates. Release
 each with subscription.release.request; another socket with the same clientId

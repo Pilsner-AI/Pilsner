@@ -169,7 +169,10 @@ Each key under `providers` in config.json describes a launch profile. For exampl
 
 Custom profiles only run discovery subprocesses with `probe: true`. Configure
 profile arguments and environment on the host, then run `pilsner daemon reload`.
-An invalid configuration leaves the running catalog intact. See the
+Use `pilsner daemon reload --format json` for the settings applied live,
+those requiring a restart and those controlled by launch options. The
+legacy `--json` form returns a compact acknowledgement. Reload closes
+active preview tunnels. An invalid edit leaves the running catalog intact. See the
 [catalog contract](crates/catalog/README.md) for adapter limits.
 
 ## Browser
