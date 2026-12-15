@@ -5,6 +5,73 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+At 0f28ebf the complete Rust workspace passed 338 tests, with five
+PostgreSQL cases separate. Formatting, strict Clippy and the CLI, graphical
+and MCP schedule journeys passed together. The CLI checks exercised all
+nine commands, conflicting inputs, hidden heartbeat targets, UTC and daily
+cadences, relative expiry, clearing limits, run-now, active deletion and
+replay after restart. The initial failed active-delete case now uses the
+host's dispatch lock and rechecks resolved ownership. The earlier rustdoc
+failure occurred while the shared interval helper was being moved; the
+consistent build includes the dependency and passed documentation tests.
+See evidence/schedule-cli-integrated-02.log. Managed host formatting,
+strict Clippy and six tests passed at 39f51b1, before the CLI wiring, in
+evidence/managed-schedule-39f51b1.log.
+
+The v0.21.3 inbound and outbound codecs accepted directory suggestions
+against the real daemon. Directory-only and file suffix searches returned
+the expected lexical paths; an unregistered directory returned no entries.
+The separate index journey verified two workspace IDs sharing one root,
+live refresh and archive restoration. See evidence/directory-schema-01.log.
+
+The remote package job 152660661813 on 6b787c7 passed health checks on
+the Hub, host, relay, management and managed-host images. Files needed by
+the container no longer rely on the runner and Docker sharing a temp path.
+
+At 39f51b1 the pinned client contract and graphical schedule journey
+verified creation, changing settings, refusing an invalid patch without
+changing the schedule, adjusting and clearing limits, original run IDs,
+separate Git worktrees, passing high effort to a synthetic provider and
+replaying without a second turn. The MCP default archive choice matches
+the pinned client. The first graphical creation and one subsequent MCP
+heartbeat archive hit local timeouts under heavy disk load. Both passed
+on rerun without changing any deadline. Both daemon policy regressions,
+formatting and strict workspace Clippy passed. See evidence/graphical-schedule-02.log,
+evidence/integrated-schedule-followup-03.log, evidence/worktree-archive-contract-01.log
+and evidence/schedule-git-stack-02.log.
+
+At 6b787c7 GitHub job 152660661766 validated the read-only Community source
+volume on the remote Docker runner. The independent build verified 27
+manifests and 6,509 files, ran 333 Rust tests successfully and passed 29
+offline journeys. Five PostgreSQL tests use a separate fixture. This
+preceded the additional graphical schedule journey.
+
+The integrated worktree build at 8ea507c passed four daemon and six
+storage checks and the MCP schedule, heartbeat and workspace action
+journeys. A first Git schedule run exposed stack exhaustion in the nested
+manual dispatch. Boxing the dispatch and checkout futures fixed it with the
+same default stack. Two Git runs used distinct branches, retained their
+directories after archive, left source changes alone and did not duplicate
+work after restart. See evidence/worktree-scheduled-build-01.log and
+evidence/schedule-git-stack-02.log. The `d18e440` automation change passed
+19 package tests and strict Clippy in the worker.
+
+At 6b787c7 the uploaded graph artifact 16898317612 from Actions run
+49577497537 matched the pushed commit, main ref and Pilsner-AI detector.
+All 439 package identities (48 direct) had a closed dependency graph.
+Resolution job 152659460842 and submission job 152661034319 both passed on
+the designated self-hosted runner. Only the latter had write permission.
+The configured self-hosted Dependabot runner executed both Docker and Cargo
+updates. Cargo could not fetch generated GPUI paths, so 0a3ab58 removed
+that generated crate from standalone discovery. Its npm owner is retained.
+The remaining configured roots passed evidence/dependabot-roots-01.log.
+
+The remote browser job at 6b787c7 passed all 91 protocol test files but
+expected an older history RPC for the archive menu. At 0c79756 the local
+Chromium fixture verified the subscribed archive snapshot, clean-profile
+lookup, restoration and continuation on the same native fixture thread.
+See evidence/browser-archive-head-01.log.
+
 The new organization owns Pilsner-AI/Pilsner-Private. On 2026-12-15 the
 private development App read the expected b962bd0 on main, pushed 9846279
 and verified that Git returned the same head. API checks showed the existing

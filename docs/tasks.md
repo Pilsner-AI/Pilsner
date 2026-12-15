@@ -7,15 +7,25 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
-| M4.01 Scheduled worktrees | Active | Coordinator | Dispatch to a separate Git checkout, prove replay and retention, reject unauthorized targets and preserve the caller's checkout. |
-| M0.08, M0.10 GitHub Actions | Active | Coordinator | Verify the Docker volume fixes, browser check and refreshed dependency snapshot on the transferred repository. |
-| M4.01 Schedule specification | Active | scheduled_git_spec | Preserve old dispatches and receipts, add CLI options and reviewed Git-backed imports. |
-| M4.01 Scheduled Git storage | Active | scheduled_git_store | Reserve a durable workspace and atomically publish run ownership. Check collision, replay and interruption. |
-| M4.01 Schedule cadence | Active | schedule_intervals | Compare MCP intervals and cron edits with pinned server behavior and test timezone preservation. |
+| M1.07 Relative expiry negotiation | Active | Coordinator | Refuse relative expiry before sending a new schedule to older hosts that ignore unknown fields. |
+| M0.08 GitHub Actions | Active | Coordinator | Verify the revised browser archive contract and full integration on the transferred repository. |
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
 
+- M2.17, M4.01 `0f28ebf`: 338 Rust tests, all three schedule journeys, formatting and strict Clippy passed. Five PostgreSQL cases separate. See evidence/schedule-cli-integrated-02.log.
+- M4.01 `39f51b1`: six managed-host tests, formatting and strict Clippy passed. See evidence/managed-schedule-39f51b1.log.
+- M1.07 Directory suggestions: the pinned client and real host agreed on directory results, file suffixes, limits and unregistered scope. Search, shared-root isolation and archive/restore also passed. See evidence/directory-schema-01.log.
+- M9.15 `6b787c7`: GitHub job 152660661813 passed all five image smoke tests (Hub, host, relay, management and managed host) with isolated fixture volumes.
+- M0.10 `6b787c7`: both jobs in dependency submission 49577497537 passed on the designated runner. Artifact 16898317612 contained 439 packages (48 direct), no dangling references and the correct source revision, ref and detector.
+- M4.01 `39f51b1`: the graphical fixture verified preserved source files, a separate branch, the synthetic provider's working directory and thinking setting, rejected edits, clearing limits and replay. The pinned contract, both policy checks, strict Clippy, four end-to-end journeys and parity validation passed across the recorded runs. See evidence/graphical-schedule-02.log and evidence/integrated-schedule-followup-03.log.
+- M9.10 `6b787c7`: GitHub job 152660661766 passed 333 Rust tests, 29 offline journeys, 27 internal manifests and export verification for 6,509 files. Five PostgreSQL cases separate.
+- M4.01 `8ea507c`: four daemon and six storage cases, plus schedule, heartbeat and workspace journeys passed with a real disposable Git repository. See evidence/worktree-scheduled-build-01.log and evidence/schedule-git-stack-02.log.
+- M3.04 `0c79756`: Chromium reopened the subscribed archive head and resumed the same synthetic provider thread. See evidence/browser-archive-head-01.log.
+- M4.01 `7fea230`: both scheduled prompt actions use stdin and preserve the invocation key. All 18 automation tests and strict Clippy passed.
+- M0.09 `0a3ab58`: jobs 152643607931 and 152643599073 used the dedicated Dependabot runner. Docker succeeded. The Cargo job exposed generated GPUI paths; the corrected configuration passes local root checks (evidence/dependabot-roots-01.log). A new GitHub updater run is pending.
+- M4.01 `1f8b96a`, `6ff9256`, `bdfba3f`: six storage tests including Git reservation, atomic publication and replay, ten MCP tests, two daemon cadence checks and 18 automation tests passed in their respective workspaces. The scheduler wrapper and host integration are tracked separately.
+- M0.10 `6b787c7`: 439 Cargo packages in the local detector output, package fixture tests and export lint passed. See evidence/github-move-graph-01.log. The pinned provider snapshot suite passed all nine tests; see evidence/protocol-provider-collection-01.log.
 - M0.02, M0.08, M0.09: the private Pilsner-AI app pushed `9846279` and read back the same SHA. The original labeled runner is online, Actions and Dependabot alerts are enabled and automatic security fixes are enabled and unpaused. The workstation requests tokens for Pilsner-Private only. See [workstation](workstation.md).
 - M4.01 `255b7a3`: three storage and three upgrade tests, two daemon schedule checks, the denied-archive regression and both MCP journeys passed. Workspace formatting, strict Clippy and parity validation passed. See evidence/schedule-archive-verify-03.log, evidence/schedule-authority-01.log and evidence/schedule-archive-journey-03.log.
 - M9.10 `deda5a7`: standalone export passed 317 Rust tests, all 29 offline journeys and exact post-run checksums for 6,502 files. All 27 manifests were internal. Private engine stopped after container and volume cleanup. See evidence/export-ci-deda5a7.log.

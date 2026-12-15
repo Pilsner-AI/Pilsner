@@ -7,7 +7,7 @@ are not a percent-complete estimate.
 
 | Milestone | Remaining work, in dependency order |
 | --- | --- |
-| M0 | Confirm green integrated Actions and a new dependency snapshot under Pilsner-AI. Verify Dependabot runner selection and remaining repository security settings. Complete reference captures, attribution inventory and upstream baselines. |
+| M0 | Confirm green integrated Actions under Pilsner-AI. Check the next Dependabot Cargo run after excluding generated GPUI paths. Complete reference captures, attribution inventory and upstream baselines. |
 | M1 | Complete capability negotiation, migration and execution beyond the two releases' verified discovery and inspection paths. Validate physical-socket fairness under concurrent large transfers, relocated worktrees on restore and crash during initial resource reservation. |
 | M2 | Connect remaining provider-specific options, OpenCode variants, ACP extensions and account usage sources. Verify non-image uploads, Windows private previews, upload retention controls, cross-host senders, handoff tool summaries, additional switch adapters, non-Codex rewind, file restoration, child sessions, runtime resumption and permission coverage. Close graphical worktree/service and forge gaps. Qualify Codex rewind and other providers on separate test accounts. |
 | M3 | Complete native bindings, draft/cache recovery, Markdown, tabs, browser surfaces, source control review and remaining desktop/mobile interaction paths. Profile representative projects. |
@@ -20,6 +20,10 @@ are not a percent-complete estimate.
 
 Directory follow-up: measure large snapshots and concurrent reconnects on
 reference hardware. Verify native clients and very large paginated fallbacks.
+
+CLI schedules: compare human-readable output and errors across versions;
+exercise SSH and remote installations with legacy hosts. The JSON command
+journey and flag checks are in tests/schedule_cli_journey.py.
 
 MCP lifecycle: qualify live provider launches, durable cross-host completion
 observation, Codex instructions and mode changes with real vendor accounts.
@@ -37,9 +41,10 @@ M4.08: verify real microphone capture, noisy rooms, vendor transcription
 and native playback. Hands-free detection, interim and final dictation
 and output playback have synthetic wire evidence.
 
-MCP scheduling: implement isolated Git worktree targets and verify replay
-and checkout retention after automatic archival. Verify
-non-cron intervals and scheduled launches with vendor accounts. MCP terminal coverage is Linux only. Recheck native key modes
+MCP scheduling: qualify scheduled launches against live providers, large
+repositories and managed hosts. Verify recovery of interrupted Git setup,
+and track the deliberate retention of archived run checkouts. MCP terminal
+coverage is Linux only. Recheck native key modes
 and capture on Windows and macOS. Qualify provider settings with real
 vendors and qualify owner-declared mode transitions with native providers.
 
