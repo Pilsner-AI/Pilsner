@@ -4,6 +4,8 @@ import net from "node:net";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createRequire } from "node:module";
 import { Buffer } from "node:buffer";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { dirname, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -17,7 +19,6 @@ import {
 
 const nodeMajor = Number((process.versions.node ?? "0").split(".")[0] ?? "0");
 const shouldRunRelayE2e = process.env.FORCE_RELAY_E2E === "1" || nodeMajor < 25;
-const wranglerCliPath = createRequire(import.meta.url).resolve("wrangler/bin/wrangler.js");
 const relayPackageRoot = resolvePath(dirname(fileURLToPath(import.meta.url)), "..");
 const STARTUP_HOOK_TIMEOUT_MS = 90_000;
 const SHUTDOWN_TIMEOUT_MS = 10_000;
@@ -49,16 +50,25 @@ function rawToText(raw: unknown): string {
   return "";
 }
 
-function spawnRelayDevServer(port: number): ChildProcess {
+function spawnRelayDevServer(port: number, config: string): ChildProcess {
+  const require = createRequire(import.meta.url);
+  // npm may install Wrangler under the graphical app rather than the workspace root.
+  const manifestPath = require.resolve("wrangler/package.json", {
+    paths: [relayPackageRoot, resolvePath(relayPackageRoot, "../app")],
+  });
+  const manifest = require(manifestPath) as { bin?: { wrangler?: string } };
+  if (!manifest.bin?.wrangler) throw new Error("Wrangler does not declare a CLI binary");
+  const wranglerCliPath = resolvePath(dirname(manifestPath), manifest.bin.wrangler);
   return spawn(
     process.execPath,
     [
       wranglerCliPath,
       "dev",
       "--local",
-      // Local execution still inherits production vars; exercise the local Durable Object.
-      "--var",
-      "PASEO_RELAY_UPSTREAM:",
+      "--config",
+      config,
+      "--persist-to",
+      resolvePath(dirname(config), "state"),
       "--ip",
       "127.0.0.1",
       "--port",
@@ -68,7 +78,7 @@ function spawnRelayDevServer(port: number): ChildProcess {
     ],
     {
       cwd: relayPackageRoot,
-      env: { ...process.env },
+      env: { ...process.env, WRANGLER_SEND_METRICS: "false" },
       stdio: ["ignore", "pipe", "pipe"],
       detached: false,
     },
@@ -191,10 +201,24 @@ async function stopRelayProcess(relayProcess: ChildProcess): Promise<void> {
 (shouldRunRelayE2e ? describe : describe.skip)("E2E Relay with E2EE", () => {
   let relayPort: number;
   let relayProcess: ChildProcess | null = null;
+  let fixtureDir: string | undefined;
 
   beforeAll(async () => {
     relayPort = await getAvailablePort();
-    relayProcess = spawnRelayDevServer(relayPort);
+    fixtureDir = await mkdtemp(resolvePath(tmpdir(), "pilsner-relay-"));
+    const config = resolvePath(fixtureDir, "wrangler.json");
+    // Exercise the real adapter without loading the published worker's account or routing.
+    await writeFile(
+      config,
+      JSON.stringify({
+        name: "pilsner-relay-test",
+        main: resolvePath(relayPackageRoot, "src/cloudflare-adapter.ts"),
+        compatibility_date: "2024-12-01",
+        durable_objects: { bindings: [{ name: "RELAY", class_name: "RelayDurableObject" }] },
+        migrations: [{ tag: "v1", new_sqlite_classes: ["RelayDurableObject"] }],
+      }),
+    );
+    relayProcess = spawnRelayDevServer(relayPort, config);
 
     const hasContent = (line: string) => line.trim().length > 0;
     relayProcess.stdout?.on("data", (data: Buffer) => {
@@ -223,9 +247,10 @@ async function stopRelayProcess(relayProcess: ChildProcess): Promise<void> {
   }, STARTUP_HOOK_TIMEOUT_MS);
 
   afterAll(async () => {
-    if (relayProcess) {
-      await stopRelayProcess(relayProcess);
-      relayProcess = null;
+    try {
+      if (relayProcess) await stopRelayProcess(relayProcess);
+    } finally {
+      if (fixtureDir) await rm(fixtureDir, { recursive: true, force: true });
     }
   }, SHUTDOWN_TIMEOUT_MS);
 
