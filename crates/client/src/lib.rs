@@ -1,4 +1,7 @@
 //! Rust SDK for Pilsner's direct development host protocol.
+mod ssh;
+pub use ssh::{SshTarget, serve_ssh_stdio};
+
 use anyhow::{Context, Result, ensure};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
@@ -9,8 +12,15 @@ use tokio::{
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, tungstenite::Message};
 use uuid::Uuid;
 
+type Direct = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+enum Transport {
+    Direct(Box<Direct>),
+    Ssh(Box<ssh::Channel>),
+}
+
 pub struct Client {
-    ws: WebSocketStream<MaybeTlsStream<TcpStream>>,
+    transport: Transport,
     pub info: Value,
 }
 pub enum Auth {
@@ -25,7 +35,7 @@ impl Client {
         )
         .await??;
         let mut client = Self {
-            ws,
+            transport: Transport::Direct(Box::new(ws)),
             info: Value::Null,
         };
         let credentials = match auth {
@@ -42,12 +52,48 @@ impl Client {
         client.info = hello["message"]["payload"].clone();
         Ok(client)
     }
+
+    /// Connect via OpenSSH and the remote account's local Pilsner CLI.
+    pub async fn connect_ssh(target: &SshTarget, executable: &std::path::Path) -> Result<Self> {
+        let mut channel = ssh::Channel::connect(target, executable)?;
+        let ready = timeout(Duration::from_secs(12), channel.receive())
+            .await
+            .context("SSH Pilsner startup timed out")??;
+        ensure!(
+            ready["type"] == "pilsner.ssh.ready"
+                && ready["version"] == 1
+                && ready["serverInfo"]["status"] == "server_info"
+                && ready["serverInfo"]["serverId"].is_string(),
+            "remote command did not negotiate the Pilsner SSH protocol"
+        );
+        Ok(Self {
+            transport: Transport::Ssh(Box::new(channel)),
+            info: ready["serverInfo"].clone(),
+        })
+    }
+
+    pub async fn close(mut self) -> Result<()> {
+        match &mut self.transport {
+            Transport::Direct(ws) => timeout(Duration::from_secs(2), ws.close(None)).await??,
+            Transport::Ssh(channel) => channel.close().await?,
+        }
+        Ok(())
+    }
     async fn send(&mut self, v: Value) -> Result<()> {
-        self.ws.send(Message::Text(v.to_string().into())).await?;
+        match &mut self.transport {
+            Transport::Direct(ws) => ws.send(Message::Text(v.to_string().into())).await?,
+            Transport::Ssh(channel) => channel.send(&v).await?,
+        }
         Ok(())
     }
     pub async fn recv(&mut self) -> Result<Value> {
-        while let Some(m) = self.ws.next().await {
+        let Transport::Direct(ws) = &mut self.transport else {
+            if let Transport::Ssh(channel) = &mut self.transport {
+                return channel.receive().await;
+            }
+            unreachable!()
+        };
+        while let Some(m) = ws.next().await {
             match m? {
                 Message::Text(t) => return Ok(serde_json::from_str(&t)?),
                 Message::Close(_) => break,
