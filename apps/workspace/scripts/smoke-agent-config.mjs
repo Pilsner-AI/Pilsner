@@ -142,7 +142,7 @@ const model = (page, name = "") =>
 const mode = (page, name = "") =>
   page
     .getByRole("button", {
-      name: new RegExp("^Select agent mode" + (name ? ".*" + name : "")),
+      name: new RegExp("^Select agent mode" + (name ? ".*" + name : ""), "i"),
     })
     .filter({ visible: true })
     .first();
