@@ -1,0 +1,412 @@
+use axum::{
+    Router,
+    body::{Body, to_bytes},
+    http::{Method, Request, StatusCode, header},
+};
+use hmac::{Hmac, Mac};
+use pilsner_hub::{
+    http::{AppState, GitHubIngress, router},
+    model::Event,
+    store::{Fault, LEASE_MS, Report, Store, now_ms},
+};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+use tower::ServiceExt;
+
+const ADMIN: &str = "test-admin-credential-never-use-for-production";
+const GITHUB_SIGNING: &[u8] = b"fake GitHub key for tests";
+const WORKSPACE: &str = "integration-workspace";
+
+const TRIGGER: &str = "name: check\non:\n  manual.run: {}\n  webhook.received: {}\n  github.issue_created:\n    connection: github\n    filters:\n      repo: example/repo\n      from_users: [alice]\nrun:\n  target:\n    workspace: integration-workspace\n  agent:\n    provider: fixture\n  prompt: Inspect the event.\n  max_runtime: 10m\n";
+
+fn init() -> (TempDir, Store) {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(&directory.path().join("hub.sqlite"), ADMIN).unwrap();
+    store.create_org("demo", "Demo").unwrap();
+    (directory, store)
+}
+
+fn app(store: Store) -> Router {
+    router(AppState {
+        store,
+        integration: Some(GitHubIngress {
+            org: "demo".into(),
+            connection: "github".into(),
+            secret: GITHUB_SIGNING.to_vec(),
+        }),
+    })
+}
+
+async fn send(
+    app: &Router,
+    method: Method,
+    path: &str,
+    auth: Option<&str>,
+    body: String,
+    headers: &[(&str, &str)],
+) -> (StatusCode, Value) {
+    let mut request = Request::builder().method(method).uri(path);
+    if let Some(auth) = auth {
+        request = request.header(header::AUTHORIZATION, format!("Bearer {auth}"));
+    }
+    for (key, value) in headers {
+        request = request.header(*key, *value);
+    }
+    let response = app
+        .clone()
+        .oneshot(request.body(Body::from(body)).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    let status = response.status();
+    let raw = to_bytes(response.into_body(), 1_048_576).await.unwrap();
+    (status, serde_json::from_slice(&raw).unwrap_or(Value::Null))
+}
+
+#[tokio::test]
+async fn webhooks_rotate_and_pin_revision_across_database_reopen() {
+    let (dir, store) = init();
+    let worker = store
+        .enroll("demo", "fixture", [WORKSPACE.to_owned()].into())
+        .unwrap();
+    let app = app(store.clone());
+    let base = "/v1/organizations/demo/triggers/check";
+    let (status, v) = send(
+        &app,
+        Method::PUT,
+        base,
+        Some(ADMIN),
+        TRIGGER.into(),
+        &[("if-match", "0")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(v["version"], 1);
+
+    let (status, response) = send(
+        &app,
+        Method::POST,
+        &format!("{base}/webhook"),
+        Some(ADMIN),
+        String::new(),
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let uri = response["path"].as_str().unwrap();
+    let secret = response["secret"].as_str().unwrap();
+    let headers = [
+        ("idempotency-key", "fixture-event"),
+        ("content-type", "application/json"),
+    ];
+    let (status, first) = send(
+        &app,
+        Method::POST,
+        uri,
+        Some(secret),
+        r#"{"note":"untrusted"}"#.into(),
+        &headers,
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    assert_eq!(first["run_ids"].as_array().unwrap().len(), 1);
+    let (_, second) = send(
+        &app,
+        Method::POST,
+        uri,
+        Some(secret),
+        r#"{"note":"changed"}"#.into(),
+        &headers,
+    )
+    .await;
+    assert_eq!(first["run_ids"], second["run_ids"]);
+    assert_eq!(second["duplicate"], true);
+
+    let (status, new_revision) = send(
+        &app,
+        Method::PUT,
+        base,
+        Some(ADMIN),
+        TRIGGER.replace("Inspect the event.", "New instructions."),
+        &[("if-match", "1")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(new_revision["version"], 2);
+    let (status, _) = send(
+        &app,
+        Method::PUT,
+        base,
+        Some(ADMIN),
+        TRIGGER.into(),
+        &[("if-match", "1")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (_, rotated) = send(
+        &app,
+        Method::POST,
+        &format!("{base}/webhook"),
+        Some(ADMIN),
+        String::new(),
+        &[],
+    )
+    .await;
+    assert_ne!(secret, rotated["secret"]);
+    let (status, _) = send(&app, Method::POST, uri, Some(secret), "{}".into(), &headers).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    drop(app);
+    drop(store);
+    let reopened = Store::open(&dir.path().join("hub.sqlite"), ADMIN).unwrap();
+    let job = reopened
+        .claim(&worker.id, &worker.token, now_ms())
+        .unwrap()
+        .unwrap();
+    assert_eq!(job.run_id, first["run_ids"][0].as_str().unwrap());
+    assert!(job.prompt.starts_with("Inspect the event."));
+    assert!(job.prompt.contains("Untrusted webhook content"));
+    assert!(!job.prompt.contains("changed"));
+}
+
+#[tokio::test]
+async fn scoped_api_and_native_github_signature_gate() {
+    let (_directory, store) = init();
+    store.create_org("other", "Other").unwrap();
+    store.save_trigger("demo", "check", TRIGGER, None).unwrap();
+    let key = store.issue_key("demo", vec!["activity".into()]).unwrap();
+    let app = app(store.clone());
+    let (status, _) = send(
+        &app,
+        Method::GET,
+        "/v1/organizations/other/activity",
+        Some(&key.token),
+        String::new(),
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _) = send(
+        &app,
+        Method::POST,
+        "/v1/organizations/demo/triggers/check/webhook",
+        Some(&key.token),
+        String::new(),
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let payload=json!({"action":"opened","sender":{"login":"alice"},"repository":{"full_name":"example/repo"},
+        "issue":{"title":"An issue","number":10,"body":"A description"}}).to_string();
+    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(GITHUB_SIGNING).unwrap();
+    mac.update(payload.as_bytes());
+    let digest = mac
+        .finalize()
+        .into_bytes()
+        .iter()
+        .map(|n| format!("{n:02x}"))
+        .collect::<String>();
+    let signature = format!("sha256={digest}");
+    let headers = [
+        ("x-github-event", "issues"),
+        ("x-github-delivery", "delivery-42"),
+        ("x-hub-signature-256", &signature),
+    ];
+    let (status, _) = send(
+        &app,
+        Method::POST,
+        "/integrations/github/events",
+        None,
+        payload.replace("alice", "mallory"),
+        &headers,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, receipt) = send(
+        &app,
+        Method::POST,
+        "/integrations/github/events",
+        None,
+        payload.clone(),
+        &headers,
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    assert_eq!(receipt["run_ids"].as_array().unwrap().len(), 1);
+    let (_, duplicate) = send(
+        &app,
+        Method::POST,
+        "/integrations/github/events",
+        None,
+        payload,
+        &headers,
+    )
+    .await;
+    assert_eq!(duplicate["run_ids"], receipt["run_ids"]);
+    let changed_header = [
+        ("x-github-event", "issues"),
+        ("x-github-delivery", "replay-with-fresh-header"),
+        ("x-hub-signature-256", &signature),
+    ];
+    let (_, replayed) = send(&app, Method::POST, "/integrations/github/events", None,
+        json!({"action":"opened","sender":{"login":"alice"},"repository":{"full_name":"example/repo"},
+        "issue":{"title":"An issue","number":10,"body":"A description"}}).to_string(), &changed_header).await;
+    assert_eq!(replayed["run_ids"], receipt["run_ids"]);
+    assert_eq!(replayed["duplicate"], true);
+    let (status, activity) = send(
+        &app,
+        Method::GET,
+        "/v1/organizations/demo/activity",
+        Some(&key.token),
+        String::new(),
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(activity["runs"][0]["status"], "queued");
+    store.revoke_key("demo", &key.id).unwrap();
+    assert!(matches!(
+        store.require("demo", &key.token, "activity"),
+        Err(Fault::Unauthorized)
+    ));
+}
+
+#[test]
+fn worker_leases_stay_on_one_machine_and_reject_stale_reports() {
+    let (_directory, store) = init();
+    store.save_trigger("demo", "check", TRIGGER, None).unwrap();
+    let make_worker =
+        |name, space: &str| store.enroll("demo", name, [space.into()].into()).unwrap();
+    let a = make_worker("alpha", WORKSPACE);
+    let b = make_worker("beta", WORKSPACE);
+    let unrelated = make_worker("unrelated", "other-workspace");
+    let event: Event = serde_json::from_value(json!({"source":"manual.run"})).unwrap();
+    store.ingest("demo", Some("check"), "first", event).unwrap();
+    let now = now_ms();
+    assert!(
+        store
+            .claim(&unrelated.id, &unrelated.token, now)
+            .unwrap()
+            .is_none()
+    );
+    let lease = store.claim(&a.id, &a.token, now).unwrap().unwrap();
+    assert!(
+        store
+            .claim(&b.id, &b.token, now + LEASE_MS + 1)
+            .unwrap()
+            .is_none()
+    );
+    let recovered = store
+        .claim(&a.id, &a.token, now + LEASE_MS + 1)
+        .unwrap()
+        .unwrap();
+    assert_eq!(lease.run_id, recovered.run_id);
+    assert_eq!(recovered.attempt, 2);
+    assert_ne!(lease.lease_token, recovered.lease_token);
+
+    let mut report: Report =
+        serde_json::from_value(json!({"lease_token":lease.lease_token,"status":"succeeded"}))
+            .unwrap();
+    assert!(matches!(
+        store.report(
+            &a.id,
+            &lease.run_id,
+            &a.token,
+            report.clone(),
+            now + LEASE_MS + 2
+        ),
+        Err(Fault::Conflict(_))
+    ));
+    report.lease_token = recovered.lease_token;
+    report.output = Some(json!({"result":"completed"}));
+    store
+        .report(
+            &a.id,
+            &lease.run_id,
+            &a.token,
+            report.clone(),
+            now + LEASE_MS + 2,
+        )
+        .unwrap();
+    store
+        .report(&a.id, &lease.run_id, &a.token, report, now + LEASE_MS + 2)
+        .unwrap();
+    assert_eq!(
+        store
+            .activity("demo", 25, 0, Some("succeeded"))
+            .unwrap()
+            .runs
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn interval_scheduler_catches_up_once_and_skips_while_offline() {
+    let (_directory, store) = init();
+    let schedule = TRIGGER.replace(
+        "  manual.run: {}",
+        "  schedule.tick:\n    every_seconds: 60",
+    );
+    store
+        .save_trigger("demo", "check", &schedule, None)
+        .unwrap();
+    let time = now_ms() + 120_000;
+    assert_eq!(store.tick(time).unwrap(), 1);
+    assert_eq!(store.tick(time + 180_000).unwrap(), 0);
+    assert_eq!(
+        store
+            .activity("demo", 25, 0, Some("queued"))
+            .unwrap()
+            .runs
+            .len(),
+        1
+    );
+    assert_eq!(store.tick(time + 690_000).unwrap(), 1);
+    assert_eq!(
+        store
+            .activity("demo", 25, 0, Some("timed_out"))
+            .unwrap()
+            .runs
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn concurrent_workers_claim_once() {
+    let (_directory, store) = init();
+    let a = store
+        .enroll("demo", "alpha", [WORKSPACE.to_owned()].into())
+        .unwrap();
+    let b = store
+        .enroll("demo", "beta", [WORKSPACE.to_owned()].into())
+        .unwrap();
+    store.save_trigger("demo", "check", TRIGGER, None).unwrap();
+    let event: Event = serde_json::from_value(json!({"source":"manual.run"})).unwrap();
+    store
+        .ingest("demo", Some("check"), "concurrent", event)
+        .unwrap();
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let count = std::thread::scope(|scope| {
+        [a, b]
+            .into_iter()
+            .map(|worker| {
+                let shared = barrier.clone();
+                let db = store.clone();
+                scope.spawn(move || {
+                    shared.wait();
+                    db.claim(&worker.id, &worker.token, now_ms())
+                        .unwrap()
+                        .is_some()
+                })
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|x| x.join().unwrap())
+            .filter(|one| *one)
+            .count()
+    });
+    assert_eq!(count, 1);
+}

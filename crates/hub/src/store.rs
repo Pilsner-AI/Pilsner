@@ -1,0 +1,791 @@
+use crate::model::{self, Agent, Event, Trigger};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+    sync::{Arc, Mutex, MutexGuard},
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+use subtle::ConstantTimeEq;
+use uuid::Uuid;
+
+pub type Result<T> = std::result::Result<T, Fault>;
+type ExistingLease = (String, Vec<u8>, i64, i64, Option<String>);
+pub const LEASE_MS: i64 = 30_000;
+const VERSION: i64 = 1;
+const WEBHOOK_LIMIT: i64 = 60;
+const SCOPES: [&str; 4] = ["configure", "dispatch", "workers", "activity"];
+
+#[derive(thiserror::Error, Debug)]
+pub enum Fault {
+    #[error("{0}")]
+    Invalid(String),
+    #[error("invalid or expired credential")]
+    Unauthorized,
+    #[error("credential does not grant this operation")]
+    Forbidden,
+    #[error("resource not found")]
+    NotFound,
+    #[error("{0}")]
+    Conflict(String),
+    #[error("rate limit exceeded")]
+    RateLimit,
+    #[error("database operation failed")]
+    Sql(#[from] rusqlite::Error),
+    #[error("stored data could not be decoded")]
+    Json(#[from] serde_json::Error),
+    #[error("storage is unavailable")]
+    Internal,
+}
+
+#[derive(Clone)]
+pub struct Store {
+    connection: Arc<Mutex<Connection>>,
+    bootstrap: [u8; 32],
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct NewCredential {
+    pub id: String,
+    pub token: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Receipt {
+    pub receipt_id: String,
+    pub run_ids: Vec<String>,
+    pub duplicate: bool,
+    pub disposition: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct TriggerRevision {
+    pub name: String,
+    pub version: i64,
+    pub enabled: bool,
+    pub authored: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Job {
+    pub run_id: String,
+    pub lease_token: String,
+    pub workspace: String,
+    pub agent: Agent,
+    pub prompt: String,
+    pub deadline_ms: i64,
+    pub attempt: i64,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Report {
+    pub lease_token: String,
+    pub status: String,
+    pub output: Option<Value>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Activity {
+    pub runs: Vec<Value>,
+    pub unmatched: Vec<Value>,
+}
+
+pub fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64
+}
+
+fn digest(token: &str) -> [u8; 32] {
+    Sha256::digest(token.as_bytes()).into()
+}
+fn token() -> String {
+    format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
+}
+fn id() -> String {
+    Uuid::new_v4().to_string()
+}
+
+fn verify(expected: &[u8], supplied: &str) -> bool {
+    supplied.len() <= 1024 && expected.ct_eq(digest(supplied).as_slice()).into()
+}
+
+impl Store {
+    pub fn open(path: &Path, bootstrap: &str) -> anyhow::Result<Self> {
+        anyhow::ensure!(
+            (24..=1024).contains(&bootstrap.len()),
+            "bootstrap token must be 24 to 1024 bytes"
+        );
+        let mut conn = Connection::open(path)?;
+        conn.busy_timeout(Duration::from_secs(5))?;
+        conn.execute_batch(
+            "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;",
+        )?;
+        let migration = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let version: i64 = migration.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        match version {
+            0 => migration.execute_batch(include_str!("schema.sql"))?,
+            VERSION => {}
+            _ => anyhow::bail!("unsupported Hub database version {version}"),
+        }
+        migration.commit()?;
+        Ok(Self {
+            connection: Arc::new(Mutex::new(conn)),
+            bootstrap: digest(bootstrap),
+        })
+    }
+
+    fn lock(&self) -> Result<MutexGuard<'_, Connection>> {
+        self.connection.lock().map_err(|_| Fault::Internal)
+    }
+
+    pub fn require_admin(&self, auth: &str) -> Result<()> {
+        if verify(&self.bootstrap, auth) {
+            Ok(())
+        } else {
+            Err(Fault::Unauthorized)
+        }
+    }
+
+    pub fn require(&self, org: &str, auth: &str, scope: &str) -> Result<()> {
+        if self.require_admin(auth).is_ok() {
+            return Ok(());
+        }
+        if auth.len() != 64 {
+            return Err(Fault::Unauthorized);
+        }
+        let conn = self.lock()?;
+        let scopes: String = conn.query_row(
+            "SELECT scopes FROM organization_keys WHERE org=?1 AND verifier=?2 AND revoked_ms IS NULL",
+            params![org, digest(auth).as_slice()], |r| r.get(0)
+        ).optional()?.ok_or(Fault::Unauthorized)?;
+        let scopes: Vec<String> = serde_json::from_str(&scopes)?;
+        if scopes.iter().any(|s| s == scope) {
+            Ok(())
+        } else {
+            Err(Fault::Forbidden)
+        }
+    }
+
+    pub fn create_org(&self, org: &str, title: &str) -> Result<()> {
+        if !model::valid_slug(org) || title.trim().is_empty() || title.len() > 200 {
+            return Err(Fault::Invalid("invalid organization ID or title".into()));
+        }
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let now = now_ms();
+        if tx.execute(
+            "INSERT OR IGNORE INTO organizations VALUES(?1,?2,?3)",
+            params![org, title, now],
+        )? == 0
+        {
+            return Err(Fault::Conflict("organization already exists".into()));
+        }
+        audit(&tx, org, "create_organization", org, now)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn issue_key(&self, org: &str, scopes: Vec<String>) -> Result<NewCredential> {
+        if scopes.is_empty() || scopes.iter().any(|x| !SCOPES.contains(&x.as_str())) {
+            return Err(Fault::Invalid(
+                "scopes must contain configure, dispatch, workers, or activity".into(),
+            ));
+        }
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        require_org(&tx, org)?;
+        let new = NewCredential {
+            id: id(),
+            token: token(),
+        };
+        let now = now_ms();
+        tx.execute("INSERT INTO organization_keys(id,org,verifier,scopes,created_ms) VALUES(?1,?2,?3,?4,?5)",
+            params![new.id, org, digest(&new.token).as_slice(), serde_json::to_string(&scopes)?, now])?;
+        audit(&tx, org, "issue_key", &new.id, now)?;
+        tx.commit()?;
+        Ok(new)
+    }
+
+    pub fn revoke_key(&self, org: &str, key: &str) -> Result<()> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let now = now_ms();
+        if tx.execute("UPDATE organization_keys SET revoked_ms=?3 WHERE org=?1 AND id=?2 AND revoked_ms IS NULL",
+            params![org,key,now])? == 0 { return Err(Fault::NotFound); }
+        audit(&tx, org, "revoke_key", key, now)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn enroll(
+        &self,
+        org: &str,
+        name: &str,
+        workspaces: BTreeSet<String>,
+    ) -> Result<NewCredential> {
+        if !model::valid_slug(name)
+            || workspaces.is_empty()
+            || workspaces.len() > 100
+            || workspaces
+                .iter()
+                .any(|value| !model::valid_workspace(value))
+        {
+            return Err(Fault::Invalid(
+                "provide a valid worker ID and 1 to 100 workspace IDs".into(),
+            ));
+        }
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        require_org(&tx, org)?;
+        let new = NewCredential {
+            id: id(),
+            token: token(),
+        };
+        let now = now_ms();
+        if tx.execute("INSERT OR IGNORE INTO workers(id,org,name,verifier,workspaces,created_ms) VALUES(?1,?2,?3,?4,?5,?6)",
+            params![new.id,org,name,digest(&new.token).as_slice(),serde_json::to_string(&workspaces)?,now])? == 0 {
+            return Err(Fault::Conflict("worker name already exists".into()));
+        }
+        audit(&tx, org, "enroll_worker", &new.id, now)?;
+        tx.commit()?;
+        Ok(new)
+    }
+
+    pub fn revoke_worker(&self, org: &str, worker: &str) -> Result<()> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let now = now_ms();
+        if tx.execute(
+            "UPDATE workers SET revoked_ms=?3 WHERE org=?1 AND id=?2 AND revoked_ms IS NULL",
+            params![org, worker, now],
+        )? == 0
+        {
+            return Err(Fault::NotFound);
+        }
+        // A revoked worker cannot report old jobs. An in-flight execution might already have
+        // caused side effects, so do not move it onto a different machine.
+        tx.execute("UPDATE runs SET state='interrupted',status_changed_ms=?2,details='worker revoked' WHERE worker=?1 AND state IN ('leased','running')", params![worker,now])?;
+        audit(&tx, org, "revoke_worker", worker, now)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn save_trigger(
+        &self,
+        org: &str,
+        name: &str,
+        yaml: &str,
+        expected: Option<i64>,
+    ) -> Result<TriggerRevision> {
+        let trigger = Trigger::parse(name, yaml).map_err(Fault::Invalid)?;
+        let interval = trigger
+            .on
+            .get("schedule.tick")
+            .and_then(|r| r.every_seconds)
+            .map(|n| i64::from(n) * 1000);
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        require_org(&tx, org)?;
+        let now = now_ms();
+        let existing: Option<(i64, bool, Option<i64>, Option<i64>)> = tx.query_row(
+            "SELECT active_revision,enabled,schedule_interval_ms,next_schedule_ms FROM triggers WHERE org=?1 AND name=?2",
+            params![org,name], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))
+        ).optional()?;
+        let version = existing.map(|v| v.0).unwrap_or(0);
+        if expected.is_some_and(|e| e != version) {
+            return Err(Fault::Conflict("trigger revision changed".into()));
+        }
+        let next = interval.filter(|_| trigger.enabled).map(|interval| {
+            existing
+                .filter(|(_, enabled, prior, _)| *enabled && *prior == Some(interval))
+                .and_then(|(_, _, _, next)| next)
+                .unwrap_or(now + interval)
+        });
+        tx.execute("INSERT INTO triggers(org,name,active_revision,enabled,schedule_interval_ms,next_schedule_ms) VALUES(?1,?2,?3,?4,?5,?6)
+            ON CONFLICT(org,name) DO UPDATE SET active_revision=excluded.active_revision,enabled=excluded.enabled,
+            schedule_interval_ms=excluded.schedule_interval_ms,next_schedule_ms=excluded.next_schedule_ms",
+            params![org,name,version+1,trigger.enabled,interval,next])?;
+        tx.execute(
+            "INSERT INTO trigger_revisions VALUES(?1,?2,?3,?4,?5,?6)",
+            params![
+                org,
+                name,
+                version + 1,
+                yaml,
+                serde_json::to_string(&trigger)?,
+                now
+            ],
+        )?;
+        audit(&tx, org, "save_trigger", name, now)?;
+        tx.commit()?;
+        Ok(TriggerRevision {
+            name: name.into(),
+            version: version + 1,
+            enabled: trigger.enabled,
+            authored: yaml.into(),
+        })
+    }
+
+    pub fn list_triggers(&self, org: &str) -> Result<Vec<TriggerRevision>> {
+        let conn = self.lock()?;
+        require_org(&conn, org)?;
+        let mut stmt = conn.prepare("SELECT t.name,t.active_revision,t.enabled,r.authored FROM triggers t JOIN trigger_revisions r
+            ON r.org=t.org AND r.name=t.name AND r.version=t.active_revision WHERE t.org=?1 ORDER BY t.name")?;
+        let rows = stmt.query_map([org], |r| {
+            Ok(TriggerRevision {
+                name: r.get(0)?,
+                version: r.get(1)?,
+                enabled: r.get(2)?,
+                authored: r.get(3)?,
+            })
+        })?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    pub fn rotate_webhook(&self, org: &str, name: &str) -> Result<String> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (_, t) = active_trigger(&tx, org, name)?.ok_or(Fault::NotFound)?;
+        if !t.on.contains_key("webhook.received") {
+            return Err(Fault::Invalid("trigger has no webhook event".into()));
+        }
+        let key = token();
+        tx.execute(
+            "UPDATE triggers SET webhook_verifier=?3 WHERE org=?1 AND name=?2",
+            params![org, name, digest(&key).as_slice()],
+        )?;
+        audit(&tx, org, "rotate_webhook", name, now_ms())?;
+        tx.commit()?;
+        Ok(key)
+    }
+
+    pub fn ingest(
+        &self,
+        org: &str,
+        route: Option<&str>,
+        delivery: &str,
+        event: Event,
+    ) -> Result<Receipt> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        require_org(&tx, org)?;
+        let result = admit(&tx, org, route, delivery, &event, now_ms())?;
+        tx.commit()?;
+        Ok(result)
+    }
+
+    pub fn ingest_signed(
+        &self,
+        org: &str,
+        delivery: &str,
+        verified_signature: &[u8],
+        event: Event,
+    ) -> Result<Receipt> {
+        let mut database = self.lock()?;
+        let tx = database.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        require_org(&tx, org)?;
+        let connection = event.connection.as_deref().ok_or(Fault::Internal)?;
+        let fingerprint = Sha256::digest(verified_signature);
+        let replay: Option<String> = tx.query_row(
+            "SELECT receipt FROM signed_deliveries WHERE org=?1 AND connection=?2 AND fingerprint=?3",
+            params![org,connection,fingerprint.as_slice()], |row| row.get(0)
+        ).optional()?;
+        if let Some(receipt) = replay {
+            return known_receipt(&tx, receipt);
+        }
+        let result = admit(&tx, org, None, delivery, &event, now_ms())?;
+        tx.execute(
+            "INSERT INTO signed_deliveries VALUES(?1,?2,?3,?4)",
+            params![org, connection, fingerprint.as_slice(), result.receipt_id],
+        )?;
+        tx.commit()?;
+        Ok(result)
+    }
+
+    pub fn webhook(
+        &self,
+        org: &str,
+        route: &str,
+        auth: &str,
+        delivery: &str,
+        event: Event,
+    ) -> Result<Receipt> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let verifier: Option<Vec<u8>> = tx
+            .query_row(
+                "SELECT webhook_verifier FROM triggers WHERE org=?1 AND name=?2",
+                params![org, route],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten();
+        if !verifier.is_some_and(|v| verify(&v, auth)) {
+            return Err(Fault::Unauthorized);
+        }
+        if let Some(result) = duplicate(&tx, org, "webhook.received", route, delivery)? {
+            return Ok(result);
+        }
+        let (_, trigger) = active_trigger(&tx, org, route)?.ok_or(Fault::Unauthorized)?;
+        if !trigger.enabled || !trigger.on.contains_key("webhook.received") {
+            return Err(Fault::Conflict("webhook trigger is disabled".into()));
+        }
+        let now = now_ms();
+        let count: i64 = tx.query_row("SELECT count(*) FROM receipts WHERE org=?1 AND source='webhook.received' AND route=?2 AND received_ms>?3",
+            params![org,route,now-60_000], |r| r.get(0))?;
+        if count >= WEBHOOK_LIMIT {
+            return Err(Fault::RateLimit);
+        }
+        let result = admit(&tx, org, Some(route), delivery, &event, now)?;
+        tx.commit()?;
+        Ok(result)
+    }
+
+    pub fn claim(&self, worker: &str, auth: &str, now: i64) -> Result<Option<Job>> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (org, workspaces) = worker_grant(&tx, worker, auth)?;
+        expire(&tx, now)?;
+        tx.execute(
+            "UPDATE workers SET last_seen_ms=?2 WHERE id=?1",
+            params![worker, now],
+        )?;
+        // Jobs never move to a different daemon once claimed. The pinned worker may recover
+        // an expired lease and must remember the stable run ID before sending the prompt.
+        let mut result: Option<Job> = tx.query_row(
+            "SELECT id,workspace,agent,prompt,deadline_ms,attempts
+             FROM runs WHERE org=?1 AND workspace IN (SELECT value FROM json_each(?2))
+               AND (state='queued' OR (state IN ('leased','running') AND worker=?3 AND lease_until_ms<=?4))
+             ORDER BY created_ms,id LIMIT 1",
+            params![org,workspaces,worker,now], |r| Ok((
+              r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,i64>(4)?,r.get::<_,i64>(5)?
+            ))
+        ).optional()?.map(|(run_id,workspace,agent,prompt,deadline_ms,attempts)| -> Result<Job> {
+            Ok(Job{run_id,workspace,agent:serde_json::from_str(&agent)?,prompt,deadline_ms,
+                lease_token:token(),attempt:attempts+1})
+        }).transpose()?;
+        if let Some(job) = result.as_mut() {
+            tx.execute("UPDATE runs SET state='leased',worker=?2,lease_verifier=?3,lease_until_ms=?4,attempts=?5,status_changed_ms=?6 WHERE id=?1",
+                params![job.run_id,worker,digest(&job.lease_token).as_slice(),(now+LEASE_MS).min(job.deadline_ms),job.attempt,now])?;
+        }
+        tx.commit()?;
+        Ok(result)
+    }
+
+    pub fn report(
+        &self,
+        worker: &str,
+        run: &str,
+        auth: &str,
+        report: Report,
+        now: i64,
+    ) -> Result<()> {
+        if !["running", "succeeded", "failed", "interrupted"].contains(&report.status.as_str()) {
+            return Err(Fault::Invalid("invalid worker run status".into()));
+        }
+        let details = report
+            .output
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()?;
+        if details.as_ref().is_some_and(|d| d.len() > 65_536) {
+            return Err(Fault::Invalid("report output exceeds 64 KiB".into()));
+        }
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (org, _) = worker_grant(&tx, worker, auth)?;
+        expire(&tx, now)?;
+        let prior: Option<ExistingLease> = tx.query_row(
+            "SELECT state,lease_verifier,lease_until_ms,deadline_ms,details FROM runs WHERE org=?1 AND worker=?2 AND id=?3",
+            params![org,worker,run], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))
+        ).optional()?;
+        let (state, verifier, lease, deadline, previous) = prior.ok_or(Fault::NotFound)?;
+        if !verify(&verifier, &report.lease_token) {
+            return Err(Fault::Conflict("run lease was replaced".into()));
+        }
+        if !matches!(state.as_str(), "leased" | "running") {
+            if state == report.status && details == previous {
+                return Ok(());
+            }
+            return Err(Fault::Conflict("run is already terminal".into()));
+        }
+        if now >= lease {
+            return Err(Fault::Conflict("run lease expired".into()));
+        }
+        tx.execute("UPDATE runs SET state=?2,details=?3,status_changed_ms=?4,lease_until_ms=?5 WHERE id=?1",
+            params![run,report.status,details,now,(now+LEASE_MS).min(deadline)])?;
+        tx.execute(
+            "UPDATE workers SET last_seen_ms=?2 WHERE id=?1",
+            params![worker, now],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn tick(&self, now: i64) -> Result<usize> {
+        let mut connection = self.lock()?;
+        let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        expire(&tx, now)?;
+        let due = {
+            let mut query = tx.prepare(
+                "SELECT org,name,next_schedule_ms,schedule_interval_ms FROM triggers
+                WHERE enabled=1 AND next_schedule_ms<=?1 ORDER BY next_schedule_ms LIMIT 100",
+            )?;
+            query
+                .query_map([now], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, i64>(2)?,
+                        r.get::<_, i64>(3)?,
+                    ))
+                })?
+                .collect::<std::result::Result<Vec<_>, _>>()?
+        };
+        let mut accepted = 0;
+        for (org, name, due, interval) in due {
+            let active: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM runs r JOIN receipts e ON e.id=r.receipt
+                WHERE r.org=?1 AND r.trigger_name=?2 AND r.state IN ('queued','leased','running') AND e.source='schedule.tick')",
+                params![org,name], |r| r.get(0))?;
+            if !active {
+                let event = Event {
+                    source: "schedule.tick".into(),
+                    connection: None,
+                    actor: None,
+                    resource: None,
+                    channel: None,
+                    label: None,
+                    labels: BTreeSet::new(),
+                    body: String::new(),
+                    inputs: BTreeMap::new(),
+                    context: Some(
+                        serde_json::json!({"schedule":{"trigger_id":name,"scheduled_at_ms":due}}),
+                    ),
+                };
+                let result = admit(&tx, &org, Some(&name), &due.to_string(), &event, now)?;
+                accepted += result.run_ids.len();
+            }
+            let next = due + (((now - due) / interval) + 1) * interval;
+            tx.execute(
+                "UPDATE triggers SET next_schedule_ms=?3 WHERE org=?1 AND name=?2",
+                params![org, name, next],
+            )?;
+        }
+        tx.commit()?;
+        Ok(accepted)
+    }
+
+    pub fn activity(
+        &self,
+        org: &str,
+        limit: i64,
+        offset: i64,
+        status: Option<&str>,
+    ) -> Result<Activity> {
+        let conn = self.lock()?;
+        require_org(&conn, org)?;
+        let mut statement = conn.prepare(
+            "SELECT r.id,r.trigger_name,r.trigger_revision,r.workspace,r.state,
+            r.created_ms,r.deadline_ms,r.status_changed_ms,r.attempts,r.details,e.source FROM runs r
+            JOIN receipts e ON r.receipt=e.id WHERE r.org=?1 AND (?4 IS NULL OR r.state=?4)
+            ORDER BY r.created_ms DESC,r.id LIMIT ?2 OFFSET ?3",
+        )?;
+        let runs = statement.query_map(params![org,limit,offset,status], |row| Ok(serde_json::json!({
+            "run_id":row.get::<_,String>(0)?, "trigger":row.get::<_,String>(1)?,"revision":row.get::<_,i64>(2)?,
+            "workspace":row.get::<_,String>(3)?,"status":row.get::<_,String>(4)?,"created_ms":row.get::<_,i64>(5)?,
+            "deadline_ms":row.get::<_,i64>(6)?,"status_changed_ms":row.get::<_,i64>(7)?,
+            "attempts":row.get::<_,i64>(8)?,"details":row.get::<_,Option<String>>(9)?,"source":row.get::<_,String>(10)?
+        })))?.collect::<std::result::Result<Vec<_>,_>>()?;
+        let mut unmatched = conn.prepare("SELECT id,source,received_ms,disposition FROM receipts WHERE org=?1 AND disposition IS NOT NULL ORDER BY received_ms DESC,id LIMIT ?2 OFFSET ?3")?;
+        let unmatched = unmatched
+            .query_map(params![org, limit, offset], |row| {
+                Ok(serde_json::json!({
+                    "receipt_id":row.get::<_,String>(0)?,"source":row.get::<_,String>(1)?,
+                    "received_ms":row.get::<_,i64>(2)?,"reason":row.get::<_,String>(3)?
+                }))
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(Activity { runs, unmatched })
+    }
+}
+
+fn audit(tx: &Transaction<'_>, org: &str, action: &str, subject: &str, now: i64) -> Result<()> {
+    tx.execute(
+        "INSERT INTO audit(org, action, subject, time_ms) VALUES(?1,?2,?3,?4)",
+        params![org, action, subject, now],
+    )?;
+    Ok(())
+}
+
+fn require_org(conn: &Connection, org: &str) -> Result<()> {
+    if !conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM organizations WHERE id=?1)",
+        [org],
+        |r| r.get::<_, bool>(0),
+    )? {
+        return Err(Fault::NotFound);
+    }
+    Ok(())
+}
+
+fn worker_grant(conn: &Connection, worker: &str, auth: &str) -> Result<(String, String)> {
+    if auth.len() != 64 {
+        return Err(Fault::Unauthorized);
+    }
+    let grant: Option<(String, String, Vec<u8>)> = conn
+        .query_row(
+            "SELECT org,workspaces,verifier FROM workers WHERE id=?1 AND revoked_ms IS NULL",
+            [worker],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    match grant {
+        Some((org, spaces, proof)) if verify(&proof, auth) => Ok((org, spaces)),
+        _ => Err(Fault::Unauthorized),
+    }
+}
+
+fn expire(conn: &Connection, now: i64) -> Result<()> {
+    conn.execute(
+        "UPDATE runs SET state='timed_out',status_changed_ms=?1,details='run deadline reached'
+        WHERE state IN ('queued','leased','running') AND deadline_ms<=?1",
+        [now],
+    )?;
+    Ok(())
+}
+
+fn active_trigger(conn: &Connection, org: &str, name: &str) -> Result<Option<(i64, Trigger)>> {
+    conn.query_row("SELECT t.active_revision,r.compiled FROM triggers t JOIN trigger_revisions r
+        ON r.org=t.org AND r.name=t.name AND r.version=t.active_revision WHERE t.org=?1 AND t.name=?2",
+        params![org,name], |r| Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?))
+    ).optional()?.map(|(v,raw)| Ok((v,serde_json::from_str(&raw)?))).transpose()
+}
+
+fn duplicate(
+    conn: &Connection,
+    org: &str,
+    source: &str,
+    route: &str,
+    delivery: &str,
+) -> Result<Option<Receipt>> {
+    let known: Option<String> = conn
+        .query_row(
+            "SELECT id FROM receipts WHERE org=?1 AND source=?2 AND route=?3 AND delivery_key=?4",
+            params![org, source, route, delivery],
+            |r| r.get(0),
+        )
+        .optional()?;
+    known
+        .map(|receipt| known_receipt(conn, receipt))
+        .transpose()
+}
+
+fn known_receipt(conn: &Connection, receipt_id: String) -> Result<Receipt> {
+    let disposition: Option<String> = conn.query_row(
+        "SELECT disposition FROM receipts WHERE id=?1",
+        [&receipt_id],
+        |r| r.get(0),
+    )?;
+    let mut stmt = conn.prepare("SELECT id FROM runs WHERE receipt=?1 ORDER BY trigger_name")?;
+    let run_ids = stmt
+        .query_map([&receipt_id], |r| r.get(0))?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    Ok(Receipt {
+        receipt_id,
+        run_ids,
+        duplicate: true,
+        disposition,
+    })
+}
+
+fn admit(
+    tx: &Transaction<'_>,
+    org: &str,
+    route: Option<&str>,
+    delivery: &str,
+    event: &Event,
+    now: i64,
+) -> Result<Receipt> {
+    if delivery.is_empty()
+        || delivery.len() > 200
+        || !delivery.bytes().all(|b| b.is_ascii_graphic())
+    {
+        return Err(Fault::Invalid(
+            "delivery key must have 1 to 200 printable ASCII characters without spaces".into(),
+        ));
+    }
+    if !model::SOURCES.contains(&event.source.as_str()) {
+        return Err(Fault::Invalid("unsupported event source".into()));
+    }
+    if event.body.len() > model::MAX_PROMPT_BYTES {
+        return Err(Fault::Invalid("event body exceeds 64 KiB".into()));
+    }
+    let route_key = route.unwrap_or(event.connection.as_deref().unwrap_or(""));
+    if let Some(result) = duplicate(tx, org, &event.source, route_key, delivery)? {
+        return Ok(result);
+    }
+    let trigger_rows = if let Some(route) = route {
+        let (revision, trigger) = active_trigger(tx, org, route)?.ok_or(Fault::NotFound)?;
+        vec![(revision, trigger)]
+    } else {
+        let mut stmt = tx.prepare("SELECT t.active_revision,r.compiled FROM triggers t JOIN trigger_revisions r
+            ON t.org=r.org AND t.name=r.name AND t.active_revision=r.version WHERE t.org=?1 AND t.enabled=1 ORDER BY t.name")?;
+        stmt.query_map([org], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?
+            .collect::<std::result::Result<Vec<_>, _>>()?
+            .into_iter()
+            .map(|(v, data)| Ok((v, serde_json::from_str(&data)?)))
+            .collect::<Result<Vec<_>>>()?
+    };
+    let mut seen_source = false;
+    let receipt_id = id();
+    let mut run_ids = Vec::new();
+    tx.execute("INSERT INTO receipts(id,org,source,route,delivery_key,received_ms,request) VALUES(?1,?2,?3,?4,?5,?6,?7)",
+        params![receipt_id,org,event.source,route_key,delivery,now,serde_json::to_string(event)?])?;
+    for (revision, trigger) in trigger_rows {
+        seen_source |= trigger.enabled && trigger.on.contains_key(&event.source);
+        if !trigger.matches(event) {
+            continue;
+        }
+        let (state, prompt, details) = match trigger.render(event) {
+            Ok(prompt) => ("queued", prompt, None),
+            Err(message) => ("rejected", String::new(), Some(message)),
+        };
+        let run_id = id();
+        let deadline = now + model::runtime_ms(&trigger.run.max_runtime).map_err(Fault::Invalid)?;
+        tx.execute("INSERT INTO runs(id,org,receipt,trigger_name,trigger_revision,workspace,agent,prompt,state,
+            created_ms,deadline_ms,status_changed_ms,details) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?10,?12)",
+            params![run_id,org,receipt_id,trigger.name,revision,trigger.run.target.workspace,
+              serde_json::to_string(&trigger.run.agent)?,prompt,state,now,deadline,details])?;
+        run_ids.push(run_id);
+    }
+    let disposition = if run_ids.is_empty() {
+        Some(
+            if seen_source {
+                "trigger_filters_rejected"
+            } else {
+                "no_trigger_for_source"
+            }
+            .to_owned(),
+        )
+    } else {
+        None
+    };
+    if let Some(reason) = &disposition {
+        tx.execute(
+            "UPDATE receipts SET disposition=?2 WHERE id=?1",
+            params![receipt_id, reason],
+        )?;
+    }
+    Ok(Receipt {
+        receipt_id,
+        run_ids,
+        duplicate: false,
+        disposition,
+    })
+}
