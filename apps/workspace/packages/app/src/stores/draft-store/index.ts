@@ -21,7 +21,6 @@ import {
   collectReferencedAttachmentIdsFromState,
   DRAFT_STORE_VERSION,
   DraftRecordSchema,
-  DraftStoreStateSchema,
   isAttachmentMetadata,
   isCanonicalDraftInput,
   isLegacyDraftImage,
@@ -38,12 +37,15 @@ import {
   migrateDraftInput,
   migratePersistedState,
   type MigrateLegacyImages,
-  PersistedDraftRecordSchema,
-  PersistedDraftStoreSchema,
 } from "./migration";
 import { createDraftPersistStorage } from "./persistence";
 import { recoverDraftEnvelope } from "./recovery";
-import { createValidatedPersistStorage } from "@/storage/validated-persist-storage";
+import {
+  createDraftCheckpoint,
+  DRAFT_RECOVERY_STORAGE_KEY,
+  DRAFT_STORE_STORAGE_KEY,
+  parseCurrentDraftCheckpoint,
+} from "./checkpoint";
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
 import { AfterPaintPublication } from "@/composer/after-paint-publication";
 import { applyMetadataPatch } from "@/composer/draft/metadata";
@@ -112,28 +114,17 @@ function cancelStagedDraftText(draftKey: string): void {
   stagedDraftText.delete(draftKey);
 }
 
-const DRAFT_STORE_STORAGE_KEY = "paseo-drafts";
-
 let gcScheduled = false;
 let checkpointAfterHydration = false;
-const validatedDraftStorage = createValidatedPersistStorage(AsyncStorage, PersistedDraftStoreSchema, {
-  recover: (value) => recoverDraftEnvelope(value, PersistedDraftRecordSchema),
-});
-const draftPersistStorage = createDraftPersistStorage({
-  ...validatedDraftStorage,
-  async getItem(name) {
-    const loaded = await validatedDraftStorage.getItem(name);
-    if (loaded &&
-      (loaded.version === undefined || loaded.version === DRAFT_STORE_VERSION) &&
-      !DraftStoreStateSchema.safeParse(loaded.state).success
-    ) {
-      // Some older checkpoints carried a current or omitted envelope version.
-      // They still need the existing migration before the canonical merge.
-      return { ...loaded, version: DRAFT_STORE_VERSION - 1 };
-    }
-    return loaded;
+const draftPersistStorage = createDraftPersistStorage(createDraftCheckpoint(AsyncStorage, {
+  migrateLegacyImages: (images) => migrateLegacyImages(images),
+  repair: () => { checkpointAfterHydration = true; },
+  lock: async (operation) => {
+    const locks = isWeb && typeof navigator !== "undefined" ? navigator.locks : undefined;
+    if (locks) await locks.request(DRAFT_STORE_STORAGE_KEY, operation);
+    else await operation();
   },
-});
+}));
 
 export function flushDraftPersistStorage(): Promise<void> {
   for (const publication of stagedDraftText.values()) publication.flush();
@@ -560,7 +551,7 @@ export const useDraftStore = create<DraftStore>()(
         if (!decoded) return current;
         const merged = mergeDraftStoreStates(current, decoded.state);
         // Writes made while the initial storage read was pending were suppressed.
-        checkpointAfterHydration = Object.keys(current.drafts).length > 0 || !!current.createModalDraft;
+        checkpointAfterHydration ||= Object.keys(current.drafts).length > 0 || !!current.createModalDraft;
         return { ...current, ...merged };
       },
       onRehydrateStorage: () => {
@@ -593,16 +584,7 @@ function parsePersistedDraftEnvelope(rawValue: string | null): DraftStoreState |
   } catch {
     return null;
   }
-  if (
-    typeof parsedEnvelope !== "object" ||
-    parsedEnvelope === null ||
-    !("version" in parsedEnvelope) ||
-    parsedEnvelope.version !== DRAFT_STORE_VERSION ||
-    !("state" in parsedEnvelope)
-  ) {
-    return null;
-  }
-  return recoverDraftEnvelope(parsedEnvelope, DraftRecordSchema)?.state ?? null;
+  return parseCurrentDraftCheckpoint(parsedEnvelope);
 }
 
 /**
@@ -666,7 +648,7 @@ export function applyPersistedDraftStorageUpdate(rawValue: string | null): boole
 
 if (isWeb && typeof window !== "undefined" && typeof window.addEventListener === "function") {
   window.addEventListener("storage", (event) => {
-    if (event.key !== DRAFT_STORE_STORAGE_KEY) {
+    if (event.key !== DRAFT_STORE_STORAGE_KEY && event.key !== DRAFT_RECOVERY_STORAGE_KEY) {
       return;
     }
     applyPersistedDraftStorageUpdate(event.newValue);
