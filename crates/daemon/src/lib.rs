@@ -64,7 +64,22 @@ impl Host {
     }
 }
 async fn upgrade(State(host): State<Arc<Host>>, ws: WebSocketUpgrade) -> impl IntoResponse {
-    ws.max_message_size(100 * 1024 * 1024)
+    // Browser clients offer a bearer subprotocol for legacy servers. Admission still
+    // requires a matching hello credential; only negotiate the configured password.
+    let protocol = host
+        .config
+        .read()
+        .await
+        .password()
+        .ok()
+        .flatten()
+        .filter(|pw| {
+            pw.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_|~".contains(&b))
+        })
+        .map(|pw| format!("paseo.bearer.{pw}"));
+    ws.protocols(protocol)
+        .max_message_size(100 * 1024 * 1024)
         .on_upgrade(move |socket| wire::session(socket, host))
 }
 
