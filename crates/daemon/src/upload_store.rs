@@ -478,7 +478,10 @@ mod tests {
     const OWNER: &str = "owner-hash";
 
     fn home() -> (TempDir, PathBuf) {
-        let temp = TempDir::new().unwrap();
+        let temp = tempfile::Builder::new()
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir()
+            .unwrap();
         let root = fs::canonicalize(temp.path()).unwrap();
         (temp, root)
     }
