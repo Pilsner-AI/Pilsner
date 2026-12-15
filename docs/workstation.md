@@ -17,7 +17,12 @@ From the checkout or a registered worktree, run commands through the absolute
 launcher. It checks the mount and device before creating state and makes the
 boot filesystem read-only inside the command. A slot is a short identifier,
 such as core, application, engine, business or export02. Keep one slot per
-concurrent build tree. For example:
+concurrent build tree.
+
+Use a dedicated slot for each independent Cargo workspace or feature set.
+In particular, do not build isolated Community packages in the managed-host
+slot. Its native client-engine library has a shared filename and a different
+dependency graph. For example:
 
     cd /srv/meshify/pilsner/checkout
     scripts/meshify-run core cargo build --locked --workspace

@@ -57,3 +57,19 @@ the scheduler is over 15 seconds late. A request whose outcome is unknown is
 recorded as `unknown` and is not retried. Inspect the target agent before
 manually retrying such a request. Pausing future runs does not cancel work
 already accepted by the daemon.
+
+The graphical client and CLI use the same database. The host serves the
+schedule lifecycle and last 100 dispatch records over the session protocol.
+A successful dispatch means the host accepted the prompt or agent; it is
+not a provider completion receipt. An interrupted attempt remains uncertain
+and consumes a run slot. Retrying a manual request with the same request ID
+returns the stored job without submitting a second prompt.
+
+Graphical creation accepts local new-agent jobs and existing agent targets,
+five-field cron with an IANA timezone, and whole-second intervals. The
+optional run limit and absolute expiry are checked before dispatch. Pause
+before editing or deleting. Changing the target, expiry or run limit requires
+a new job. Worktree isolation and advanced provider settings are refused.
+Recurring dispatch requires the local service described above. On a managed
+host only the local execution identity may create, edit or resume recurring
+work. Manual requests retain the current caller's authorization.

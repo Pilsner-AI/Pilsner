@@ -1,0 +1,177 @@
+//! Receipts are reserved under the dispatch lock before calling a host.
+use super::*;
+use sha2::{Digest, Sha256};
+
+#[derive(Clone, Copy, Default, Debug, Serialize)]
+pub struct Limits {
+    pub max_runs: Option<u32>,
+    pub expires_at: Option<i64>,
+}
+impl Limits {
+    pub(super) fn validate(&self, now: i64) -> Result<()> {
+        ensure!(
+            self.max_runs.is_none_or(|n| (1..=1_000_000).contains(&n)),
+            "invalid run limit"
+        );
+        ensure!(
+            self.expires_at.is_none_or(|end| end > now),
+            "schedule already expired"
+        );
+        Ok(())
+    }
+}
+
+impl Schedule {
+    pub fn completed(&self, now: i64) -> bool {
+        self.expires_at.is_some_and(|end| end <= now)
+            || self.max_runs.is_some_and(|n| self.run_count >= n)
+    }
+}
+
+pub struct Invocation {
+    pub schedule: Schedule,
+    pub key: String,
+    _lock: ScheduleLock,
+}
+
+#[derive(Debug)]
+pub struct Run {
+    pub key: String,
+    pub scheduled_for: i64,
+    pub started: i64,
+    pub ended: Option<i64>,
+    pub status: String,
+    pub agent_id: Option<String>,
+    pub workspace_id: Option<String>,
+}
+
+pub(super) fn creation(
+    tx: &Connection,
+    key: &str,
+    id: &str,
+    spec: &Spec,
+    enabled: bool,
+    limits: &Limits,
+) -> Result<Option<String>> {
+    ensure!(!key.is_empty() && key.len() <= 512, "invalid creation key");
+    let digest = Sha256::digest(serde_json::to_vec(&(spec, enabled, limits))?).to_vec();
+    let existing: Option<(Vec<u8>, String)> = tx
+        .query_row(
+            "SELECT digest,schedule_id FROM schedule_receipts WHERE request_key=?1",
+            [key],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    if let Some((saved, resource)) = existing {
+        ensure!(
+            digest == saved,
+            "schedule creation key already used for different input"
+        );
+        return Ok(Some(resource));
+    }
+    tx.execute(
+        "INSERT INTO schedule_receipts VALUES (?1,?2,?3)",
+        params![key, digest, id],
+    )?;
+    Ok(None)
+}
+
+impl Store {
+    pub fn runs(&self, id: &str) -> Result<Vec<Run>> {
+        self.get(id)?;
+        let mut stmt=self.db.prepare("SELECT invocation,scheduled_for,started,ended,status,agent_id,workspace_id FROM schedule_runs WHERE schedule_id=?1 ORDER BY started DESC,rowid DESC LIMIT 100")?;
+        Ok(stmt
+            .query_map([id], |r| {
+                Ok(Run {
+                    key: r.get(0)?,
+                    scheduled_for: r.get(1)?,
+                    started: r.get(2)?,
+                    ended: r.get(3)?,
+                    status: r.get(4)?,
+                    agent_id: r.get(5)?,
+                    workspace_id: r.get(6)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn begin_manual(
+        &mut self,
+        id: &str,
+        request_key: Option<&str>,
+        now: i64,
+    ) -> Result<Option<Invocation>> {
+        let lock = self.lock("dispatch.lock")?;
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        mark_uncertain(&tx)?;
+        let schedule = get(&tx, id)?;
+        let specific = if let Some(token) = request_key {
+            ensure!(
+                !token.is_empty() && token.len() <= 512,
+                "invalid dispatch key"
+            );
+            let key = format!(
+                "automation-{:x}",
+                Sha256::digest(serde_json::to_vec(&(id, token))?)
+            );
+            if tx
+                .prepare("SELECT 1 FROM schedule_runs WHERE invocation=?1")?
+                .exists([&key])?
+            {
+                tx.commit()?;
+                return Ok(None);
+            }
+            Some(key)
+        } else {
+            None
+        };
+        let key = reserve(&tx, &schedule, now, now, specific)?;
+        tx.commit()?;
+        Ok(Some(Invocation {
+            schedule,
+            key,
+            _lock: lock,
+        }))
+    }
+
+    pub fn finish(
+        &mut self,
+        invocation: Invocation,
+        outcome: Option<&Value>,
+        now: i64,
+    ) -> Result<()> {
+        self.complete_dispatch(&invocation.schedule, &invocation.key, outcome, now)
+    }
+    pub(super) fn complete_dispatch(
+        &mut self,
+        schedule: &Schedule,
+        key: &str,
+        outcome: Option<&Value>,
+        now: i64,
+    ) -> Result<()> {
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let status = if outcome.is_some() {
+            "accepted"
+        } else {
+            "unknown"
+        };
+        let (agent, workspace) = match &schedule.spec.target {
+            Target::Agent { id } => (Some(id.as_str()), None),
+            Target::Workspace { id, .. } | Target::WorkspaceAgent { id, .. } => {
+                (outcome.and_then(|v| v["id"].as_str()), Some(id.as_str()))
+            }
+        };
+        ensure!(tx.execute("UPDATE schedule_runs SET ended=?1,status=?2,agent_id=?3,workspace_id=?4 WHERE invocation=?5 AND schedule_id=?6 AND status='started'",
+            params![now,status,agent,workspace,key,schedule.id])?==1,"run already closed or missing");
+        tx.execute(
+            "UPDATE schedules SET last_status=?1 WHERE id=?2 AND last_run=?3",
+            params![status, schedule.id, key],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+}

@@ -20,9 +20,8 @@ const inbox=[];
 const binary=[];
 let active=false,ws;
 const timer=setTimeout(()=>{console.error("No reply from the daemon");ws?.terminate()},30000);
-async function rpc(type,params={}){
+async function rpc(type,params={},requestId=randomUUID()){
   const reports=[];
-  const requestId=randomUUID();
   const v={type:"session",message:{type,requestId,...params}};
   WSInboundMessageSchema.parse(v);
   ws.send(JSON.stringify(v));
@@ -35,7 +34,7 @@ async function rpc(type,params={}){
         reports.push(frame.message.payload.report);
         continue;
       }
-      const expected=type==="create_agent_request" ? "status" : type.replace(/request$/,"response");
+      const expected=type==="create_agent_request" ? "status" : type.startsWith("schedule/") ? type+"/response" : type.replace(/request$/,"response");
       assert.equal(frame.message.type,expected,type);
       if(type==="usage.list_reports.request")return {...frame.message.payload,reports};
       return frame.message.payload;
@@ -218,6 +217,37 @@ try{
   assert.equal(switched.success,true,JSON.stringify(switched.error));
   assert.equal((await rpc("checkout_status_request",{cwd:tree})).currentBranch,"review-ready");
   assert.equal((await rpc("fetch_workspace_request",{workspaceId:branch.workspaceId})).workspace.branch,"review-ready");
+  const scheduled={name:"Orchard review",prompt:"scheduled prompt",maxRuns:1,
+    target:{type:"new-agent",config:{cwd:tree,provider:"codex",isolation:"local"}},
+    cadence:{type:"cron",expression:"15 9 * * MON",timezone:"America/New_York"}};
+  const createKey=randomUUID();
+  const scheduledJob=await rpc("schedule/create",scheduled,createKey);
+  assert.equal(scheduledJob.error,null);
+  const scheduleId=scheduledJob.schedule.id;
+  assert.equal((await rpc("schedule/create",scheduled,createKey)).schedule.id,scheduleId);
+  assert.equal((await rpc("schedule/list")).schedules.length,1);
+  assert.equal((await rpc("schedule/pause",{scheduleId})).schedule.status,"paused");
+  const changed=await rpc("schedule/update",{scheduleId,prompt:"revised scheduled prompt",cadence:{type:"every",everyMs:60000}});
+  assert.equal(changed.schedule.prompt,"revised scheduled prompt");
+  assert.equal(changed.schedule.status,"paused");
+  assert.equal((await rpc("schedule/resume",{scheduleId})).schedule.status,"active");
+  const invocation=randomUUID();
+  const run=await rpc("schedule/run-once",{scheduleId},invocation);
+  assert.equal(run.error,null);
+  assert.equal(run.schedule.status,"completed");
+  assert.equal((await rpc("schedule/run-once",{scheduleId},invocation)).schedule.runs.length,1);
+  assert.match((await rpc("schedule/run-once",{scheduleId})).error,/completed/);
+  const history=await rpc("schedule/logs",{scheduleId});
+  assert.equal(history.runs.length,1);
+  assert.equal(history.runs[0].status,"succeeded");
+  assert.equal((await rpc("schedule/inspect",{scheduleId})).schedule.runs[0].id,history.runs[0].id);
+  const runs=cli("agent","list").filter(a=>a.workspaceId===branch.workspaceId);
+  assert.equal(runs.length,1);
+  assert.equal(cli("wait",runs[0].id).status,"idle");
+  assert.equal(cli("logs",runs[0].id).filter(e=>e.kind==="user_message").length,1);
+  assert.equal((await rpc("schedule/delete",{scheduleId})).error,null);
+  assert.deepEqual((await rpc("schedule/list")).schedules,[]);
+  console.log("PASS: schedule create/retry, edit, run limits, durable logs and one user prompt.");
   for(const method of ["workspace_setup_status_request","workspace.setup.subscribe.request"]){
     const {snapshot}=await rpc(method,{workspaceId:branch.workspaceId});
     assert.equal(snapshot.status,"completed");

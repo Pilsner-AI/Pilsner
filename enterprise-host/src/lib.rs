@@ -169,6 +169,17 @@ impl Deployment {
             );
             return Ok(());
         }
+        // Recurring work is executed later by the local scheduler identity.
+        // A user session must not delegate a prompt to that identity.
+        if matches!(
+            method,
+            "schedule/create" | "schedule/update" | "schedule/resume"
+        ) {
+            ensure!(
+                matches!(origin, Origin::Local | Origin::ManagedLocal),
+                "recurring automation requires the local execution identity"
+            );
+        }
         let permission = permission_callback(method, args)?;
         let action = match &permission {
             Some(reply) if reply.grants => Action::PermissionGrant,
@@ -423,6 +434,9 @@ fn classify(method: &str) -> Option<Action> {
         | "fs.entry.delete.request" => Action::ToolRequest,
         "provider.refresh" | "refresh_providers_snapshot_request" => Action::ProviderChoice,
         "agent.turn" => Action::AgentTurn,
+        "schedule/create" | "schedule/update" | "schedule/delete" | "schedule/resume"
+        | "schedule/pause" | "schedule/run-once" => Action::ScheduleDispatch,
+        "schedule/list" | "schedule/inspect" | "schedule/logs" => Action::WorkspaceOpen,
         "tunnel.list" | "tunnel.status" => Action::WorkspaceOpen,
         "tunnel.open" | "tunnel.close" => Action::ToolRequest,
         "provider.list"

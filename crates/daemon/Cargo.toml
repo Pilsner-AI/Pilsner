@@ -7,6 +7,8 @@ license-file.workspace = true
 publish.workspace = true
 
 [dependencies]
+pilsner-automation = {path="../automation"}
+chrono = "0.4"
 pilsner-tunnels = {path="../tunnels"}
 pilsner-usage = {path="../usage"}
 pilsner-forge = {path="../forge"}

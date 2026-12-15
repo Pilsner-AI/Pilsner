@@ -3,6 +3,7 @@ use crate::access::Origin;
 mod directory;
 pub(super) mod managed;
 mod queue;
+mod schedules;
 mod subscriptions;
 mod timeline;
 use axum::extract::ws::{Message, WebSocket};
@@ -141,6 +142,7 @@ async fn handle(
         session_frame(typ, payload)
     };
     match kind {
+        name if schedules::handles(name) => Ok(schedules::handle(h, principal, m).await),
         "pilsner.request" => {
             let action = m["action"].as_str().context("missing action")?;
             let result = match action {

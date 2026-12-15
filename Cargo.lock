@@ -2148,6 +2148,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "chrono",
+ "chrono-tz",
  "clap",
  "croner",
  "rusqlite",
@@ -2238,8 +2239,10 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
+ "chrono",
  "fs2",
  "futures-util",
+ "pilsner-automation",
  "pilsner-catalog",
  "pilsner-client",
  "pilsner-client-engine",

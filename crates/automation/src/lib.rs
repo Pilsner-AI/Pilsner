@@ -1,6 +1,8 @@
 //! Local persisted schedules executed through the host's authenticated CLI.
+mod history;
 pub mod imports;
 pub mod local_cli;
+pub use history::{Invocation, Limits, Run};
 
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Utc};
@@ -23,14 +25,29 @@ const MISSED_AFTER: i64 = 15;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Trigger {
-    Cron { expression: String },
-    Heartbeat { seconds: u32 },
+    Cron {
+        expression: String,
+    },
+    ZonedCron {
+        expression: String,
+        timezone: String,
+    },
+    Heartbeat {
+        seconds: u32,
+    },
 }
 
 impl Trigger {
     pub fn next(&self, after: i64) -> Result<i64> {
         match self {
-            Self::Cron { expression } => {
+            Self::Cron { expression } | Self::ZonedCron { expression, .. } => {
+                let zone = if let Self::ZonedCron { timezone, .. } = self {
+                    timezone
+                        .parse::<chrono_tz::Tz>()
+                        .context("invalid schedule timezone")?
+                } else {
+                    chrono_tz::UTC
+                };
                 ensure!(
                     expression.len() <= 128 && expression.split_whitespace().count() == 5,
                     "cron requires five fields (minute, hour, day, month, weekday)"
@@ -39,7 +56,7 @@ impl Trigger {
                     .context("invalid schedule timestamp")?;
                 Ok(Cron::from_str(expression)
                     .context("invalid cron expression")?
-                    .find_next_occurrence(&current, false)
+                    .find_next_occurrence(&current.with_timezone(&zone), false)
                     .context("cron could not find a future occurrence")?
                     .timestamp())
             }
@@ -126,7 +143,7 @@ impl Spec {
         Ok(())
     }
 
-    fn request(&self) -> (&'static str, Value) {
+    pub fn request(&self) -> (&'static str, Value) {
         match &self.target {
             Target::Agent { id } => ("agent.send", json!({"id":id,"prompt":self.prompt})),
             Target::Workspace {
@@ -162,6 +179,12 @@ pub struct Schedule {
     pub last_run: Option<String>,
     pub last_status: Option<String>,
     pub last_attempt_at: Option<i64>,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub paused_at: Option<i64>,
+    pub run_count: u32,
+    pub max_runs: Option<u32>,
+    pub expires_at: Option<i64>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -216,7 +239,7 @@ impl Store {
         db.busy_timeout(Duration::from_secs(5))?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let version: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        ensure!(version <= 2, "automation database requires a newer version");
+        ensure!(version <= 3, "automation database requires a newer version");
         if version == 0 {
             tx.execute_batch(
                 "CREATE TABLE schedules(
@@ -236,30 +259,49 @@ impl Store {
                  PRAGMA user_version=2;",
             )?;
         }
+        if version < 3 {
+            tx.execute_batch(include_str!("003-history.sql"))?;
+        }
         tx.commit()?;
         Ok(Self { db, dir })
     }
 
     pub fn add(&mut self, spec: Spec, enabled: bool, now: i64) -> Result<Schedule> {
+        Ok(self.create(spec, enabled, now, Limits::default(), None)?.0)
+    }
+    pub fn create(
+        &mut self,
+        spec: Spec,
+        enabled: bool,
+        now: i64,
+        limits: Limits,
+        request: Option<&str>,
+    ) -> Result<(Schedule, bool)> {
         spec.validate()?;
         let next = spec.trigger.next(now)?;
         let id = format!("sch_{}", Uuid::new_v4().simple());
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if let Some(key) = request
+            && let Some(known) = history::creation(&tx, key, &id, &spec, enabled, &limits)?
+        {
+            return Ok((get(&tx, &known)?, false));
+        }
+        limits.validate(now)?;
         let count: i64 = tx.query_row("SELECT count(*) FROM schedules", [], |r| r.get(0))?;
         ensure!(count < MAX_JOBS, "schedule limit reached");
         tx.execute(
-            "INSERT INTO schedules(id,spec,enabled,next_at) VALUES (?1,?2,?3,?4)",
+            "INSERT INTO schedules(id,spec,enabled,next_at,created_at,updated_at,paused_at,max_runs,expires_at) VALUES (?1,?2,?3,?4,?5,?5,?6,?7,?8)",
             params![
                 id,
                 serde_json::to_string(&spec)?,
                 enabled,
-                enabled.then_some(next)
+                enabled.then_some(next),now,(!enabled).then_some(now),limits.max_runs,limits.expires_at
             ],
         )?;
         tx.commit()?;
-        self.get(&id)
+        Ok((self.get(&id)?, true))
     }
 
     pub fn list(&self) -> Result<Vec<Schedule>> {
@@ -307,8 +349,8 @@ impl Store {
         schedule.spec.validate()?;
         schedule.spec.trigger.next(now)?;
         tx.execute(
-            "UPDATE schedules SET spec=?1 WHERE id=?2",
-            params![serde_json::to_string(&schedule.spec)?, id],
+            "UPDATE schedules SET spec=?1,updated_at=?3 WHERE id=?2",
+            params![serde_json::to_string(&schedule.spec)?, id, now],
         )?;
         tx.commit()?;
         self.get(id)
@@ -334,6 +376,10 @@ impl Store {
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let current = get(&tx, id)?;
+        ensure!(
+            !enabled || !current.completed(now),
+            "schedule has completed"
+        );
         if current.enabled != enabled {
             let next = if enabled {
                 Some(current.spec.trigger.next(now)?)
@@ -341,8 +387,8 @@ impl Store {
                 None
             };
             tx.execute(
-                "UPDATE schedules SET enabled=?1,next_at=?2 WHERE id=?3",
-                params![enabled, next, id],
+                "UPDATE schedules SET enabled=?1,next_at=?2,updated_at=?4,paused_at=?5 WHERE id=?3",
+                params![enabled, next, id, now, (!enabled).then_some(now)],
             )?;
         }
         tx.commit()?;
@@ -374,6 +420,7 @@ impl Store {
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         mark_uncertain(&tx)?;
+        tx.execute("UPDATE schedules SET enabled=0,next_at=NULL,updated_at=?1 WHERE enabled=1 AND (expires_at<=?1 OR run_count>=max_runs)",[now])?;
         let missed = {
             let mut query =
                 tx.prepare("SELECT * FROM schedules WHERE enabled=1 AND next_at<=?1")?;
@@ -395,15 +442,10 @@ impl Store {
     }
 
     pub async fn run_once(&mut self, cli: &LocalCli, id: &str, now: i64) -> Result<Receipt> {
-        let _dispatch = self.lock("dispatch.lock")?;
-        let tx = self
-            .db
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        mark_uncertain(&tx)?;
-        let job = get(&tx, id)?;
-        let key = reserve(&tx, &job.id, now)?;
-        tx.commit()?;
-        self.dispatch(cli, job, key).await
+        let run = self
+            .begin_manual(id, None, now)?
+            .context("manual dispatch unavailable")?;
+        self.dispatch(cli, run.schedule, run.key).await
     }
 
     pub async fn tick(&mut self, cli: &LocalCli, now: i64) -> Result<Option<Receipt>> {
@@ -424,6 +466,14 @@ impl Store {
             return Ok(None);
         };
         let job = get(&tx, &id)?;
+        if job.completed(now) {
+            tx.execute(
+                "UPDATE schedules SET enabled=0,next_at=NULL,updated_at=?1 WHERE id=?2",
+                params![now, id],
+            )?;
+            tx.commit()?;
+            return Ok(None);
+        }
         let missed = job.next_at.context("due schedule missing next time")? < now - MISSED_AFTER;
         tx.execute(
             "UPDATE schedules SET next_at=?1 WHERE id=?2",
@@ -433,7 +483,13 @@ impl Store {
             tx.commit()?;
             return Ok(None);
         }
-        let key = reserve(&tx, &id, now)?;
+        let key = reserve(
+            &tx,
+            &job,
+            job.next_at.context("due schedule missing next time")?,
+            now,
+            None,
+        )?;
         tx.commit()?;
         self.dispatch(cli, job, key).await.map(Some)
     }
@@ -446,10 +502,7 @@ impl Store {
         } else {
             "unknown"
         };
-        self.db.execute(
-            "UPDATE schedules SET last_status=?1 WHERE id=?2 AND last_run=?3",
-            params![status, job.id, key],
-        )?;
+        self.complete_dispatch(&job, &key, result.as_ref().ok(), Utc::now().timestamp())?;
         if let Err(error) = result {
             anyhow::bail!(
                 "schedule {} outcome unknown ({error}); invocation {key} was not retried",
@@ -467,16 +520,31 @@ impl Store {
 
 fn mark_uncertain(tx: &Connection) -> Result<()> {
     tx.execute(
+        "UPDATE schedule_runs SET status='unknown' WHERE status='started'",
+        [],
+    )?;
+    tx.execute(
         "UPDATE schedules SET last_status='unknown' WHERE last_status='started'",
         [],
     )?;
     Ok(())
 }
 
-fn reserve(tx: &Connection, id: &str, now: i64) -> Result<String> {
-    let key = format!("automation-{id}-{}", Uuid::new_v4().simple());
+fn reserve(
+    tx: &Connection,
+    schedule: &Schedule,
+    due: i64,
+    now: i64,
+    specific: Option<String>,
+) -> Result<String> {
+    ensure!(!schedule.completed(now), "schedule has completed");
+    let id = &schedule.id;
+    let key = specific.unwrap_or_else(|| format!("automation-{id}-{}", Uuid::new_v4().simple()));
+    tx.execute("INSERT INTO schedule_runs(invocation,schedule_id,scheduled_for,started,status) VALUES(?1,?2,?3,?4,'started')",params![key,id,due,now])?;
     tx.execute(
-        "UPDATE schedules SET last_run=?1,last_status='started',last_attempt_at=?2 WHERE id=?3",
+        "UPDATE schedules SET last_run=?1,last_status='started',last_attempt_at=?2,updated_at=?2,run_count=run_count+1,
+         enabled=CASE WHEN run_count+1>=max_runs THEN 0 ELSE enabled END,
+         next_at=CASE WHEN run_count+1>=max_runs THEN NULL ELSE next_at END WHERE id=?3",
         params![key, now, id],
     )?;
     Ok(key)
@@ -489,6 +557,10 @@ fn get(conn: &Connection, id: &str) -> Result<Schedule> {
 }
 
 fn decode(row: &rusqlite::Row<'_>) -> Result<Schedule> {
+    // Read-only import review can open a v2 ledger before a writable upgrade.
+    let legacy = row.as_ref().column_count() == 7;
+    let last_attempt_at: Option<i64> = row.get(6)?;
+    let fallback = last_attempt_at.unwrap_or_default();
     Ok(Schedule {
         id: row.get(0)?,
         spec: serde_json::from_str(&row.get::<_, String>(1)?)?,
@@ -496,6 +568,16 @@ fn decode(row: &rusqlite::Row<'_>) -> Result<Schedule> {
         next_at: row.get(3)?,
         last_run: row.get(4)?,
         last_status: row.get(5)?,
-        last_attempt_at: row.get(6)?,
+        last_attempt_at,
+        created_at: if legacy { fallback } else { row.get(7)? },
+        updated_at: if legacy { fallback } else { row.get(8)? },
+        paused_at: if legacy { None } else { row.get(9)? },
+        run_count: if legacy {
+            u32::from(last_attempt_at.is_some())
+        } else {
+            row.get(10)?
+        },
+        max_runs: if legacy { None } else { row.get(11)? },
+        expires_at: if legacy { None } else { row.get(12)? },
     })
 }

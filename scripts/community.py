@@ -16,7 +16,7 @@ ALLOW = [
     "tests/pairing.py", "tests/tunnel_journey.py", "docs/upstream.md", "docs/recovery.md",
     "docs/architecture.md", "docs/protocol.md", "docs/security.md",
     "docs/data-model.md", "docs/licensing.md", "sdk/typescript",
-    "docs/client-engine.md", "docs/git-bridge.md", "docs/workspace-config.md",
+    "docs/client-engine.md", "docs/git-bridge.md", "docs/workspace-config.md", "docs/drafts.md",
     "docs/terminal-scripts.md", "docs/hub-events.md", "docs/hub-scheduling.md",
     "deploy/community",
 ]

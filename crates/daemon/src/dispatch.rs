@@ -98,6 +98,9 @@ impl Host {
         if super::index::handles_rpc(action) {
             return self.index_rpc(action, &args).await;
         }
+        if key.starts_with("automation-") && matches!(action, "agent.create" | "agent.send") {
+            principal.check(self.policy.as_ref(), "schedule/run-once", &args)?;
+        }
         let grants = self.grants.clone();
         let principal = principal.clone();
         let opt = |key: &str| args[key].as_str().map(str::to_owned);

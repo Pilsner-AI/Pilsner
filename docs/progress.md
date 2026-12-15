@@ -31,6 +31,10 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 | 2ac98c7 | Eight PTY, worker and bridge tests, including reconnect, script tracking, exit code, replay and old worker compatibility | crates/terminal/tests/scripts.rs |
 | 395301c | Production Chromium: queue twice, withdraw, edit, pause visibly on stop, edit from CLI while disconnected, reconnect and send one held draft | apps/workspace/scripts/smoke-queue.mjs |
 | 7289fda | 16 Enterprise tests with managed hooks, including authenticated per-machine policy reconciliation, interrupted connectivity and lease expiration | enterprise/tests/http_lifecycle.rs |
+| 862557e | Clean Community export: 6,291 checksums and 27 local package manifests, offline build, 112 tests and five CLI/worker journeys; four PostgreSQL cases require their own fixture | scripts/community.py and docs/release.md |
+| 014bba4 | Graphical branch search, validation, occupied-branch refusal, local switch and refreshed branch in the workspace descriptor | apps/workspace/scripts/contract-host.mjs |
+| 4ee25d9 | Lost reply between separate billing and issuer processes, redelivery and verified offline Enterprise install | commercial/billing/tests/fulfillment.rs |
+| 57289c4 | Partial draft checkpoint recovery and stale-write rejection, including WASM and fallback | docs/drafts.md |
 
 The Rust tests and WebSocket contract run against synthetic providers, temporary
 worktrees and loopback services. The SSH fixture does not contact a real SSH server.

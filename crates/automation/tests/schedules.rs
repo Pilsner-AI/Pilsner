@@ -41,6 +41,85 @@ fn spec(name: &str, interval: u32) -> Spec {
 }
 
 #[test]
+fn deadlines_and_manual_receipts_survive_restarts() {
+    use pilsner_automation::Limits;
+    let root = TempDir::new().unwrap();
+    let mut store = Store::open(root.path()).unwrap();
+    let limits = Limits {
+        max_runs: Some(2),
+        expires_at: Some(150),
+    };
+    let (first, new) = store
+        .create(spec("counted", 10), true, 100, limits, Some("create"))
+        .unwrap();
+    assert!(new);
+    let id = &first.id;
+    let (retry, new) = store
+        .create(spec("counted", 10), true, 101, limits, Some("create"))
+        .unwrap();
+    assert!(!new);
+    assert_eq!(&retry.id, id);
+    assert!(
+        store
+            .create(spec("different", 10), true, 101, limits, Some("create"))
+            .is_err()
+    );
+    let operation = store.begin_manual(id, Some("lost"), 102).unwrap().unwrap();
+    let key = operation.key.clone();
+    drop(operation);
+    drop(store);
+    let mut store = Store::open(root.path()).unwrap();
+    assert!(store.begin_manual(id, Some("lost"), 103).unwrap().is_none());
+    let records = store.runs(id).unwrap();
+    assert_eq!(records[0].key, key);
+    assert_eq!(records[0].status, "unknown");
+    let final_run = store.begin_manual(id, Some("last"), 104).unwrap().unwrap();
+    store
+        .finish(final_run, Some(&serde_json::json!({"accepted":true})), 105)
+        .unwrap();
+    let done = store.get(id).unwrap();
+    assert!(done.completed(105) && !done.enabled && done.next_at.is_none());
+    assert!(store.begin_manual(id, Some("extra"), 106).is_err());
+    assert!(store.enable(id, true, 106).is_err());
+    assert_eq!(store.runs(id).unwrap().len(), 2);
+    let (expires, _) = store
+        .create(spec("expires", 10), false, 100, limits, None)
+        .unwrap();
+    assert!(!expires.completed(149));
+    assert!(store.begin_manual(&expires.id, None, 150).is_err());
+    assert!(store.enable(&expires.id, true, 150).is_err());
+    assert!(store.runs(&expires.id).unwrap().is_empty());
+}
+
+#[test]
+fn upgrade_preserves_paused_jobs_without_reissuing_old_attempts() {
+    let root = TempDir::new().unwrap();
+    let dir = root.path().join("automation");
+    fs::create_dir(&dir).unwrap();
+    let db = Connection::open(dir.join("schedules.db")).unwrap();
+    db.execute_batch("CREATE TABLE schedules(id TEXT PRIMARY KEY, spec TEXT NOT NULL, enabled INTEGER NOT NULL,next_at INTEGER,last_run TEXT,last_status TEXT,last_attempt_at INTEGER);
+        CREATE TABLE imported_schedules(host_id TEXT, source_id TEXT, review_key TEXT,schedule_id TEXT);
+        PRAGMA user_version=2;").unwrap();
+    db.execute(
+        "INSERT INTO schedules VALUES('old',?1,0,NULL,'previous','started',70)",
+        [serde_json::to_string(&spec("legacy", 120)).unwrap()],
+    )
+    .unwrap();
+    drop(db);
+    for _ in 0..2 {
+        let mut store = Store::open(root.path()).unwrap();
+        let _lock = store.start_service(80).unwrap();
+        let job = store.get("old").unwrap();
+        assert!(!job.enabled && job.next_at.is_none());
+        assert_eq!(job.last_status.as_deref(), Some("unknown"));
+        let history = store.runs("old").unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].key, "previous");
+        assert_eq!(history[0].status, "unknown");
+    }
+}
+
+#[test]
 fn cron_understands_calendar_fields_and_rejects_bad_inputs() {
     let starting = Utc.with_ymd_and_hms(2026, 12, 14, 10, 7, 5).unwrap();
     let friday = Utc.with_ymd_and_hms(2026, 12, 18, 9, 30, 0).unwrap();
