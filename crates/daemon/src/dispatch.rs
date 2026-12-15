@@ -744,6 +744,9 @@ impl Host {
                         .await?
                 ))
             }
+            method if agent_lifecycle::handles(method) => {
+                self.agent_lifecycle(&principal, method, args).await
+            }
             "agent.stop" => {
                 let id = string(&args, "id")?;
                 Ok(json!({"stopped":self.stop_agent(&id, None).await?}))

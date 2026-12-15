@@ -3,6 +3,7 @@ pub mod access;
 mod activity;
 mod agent_completion;
 mod agent_config;
+mod agent_lifecycle;
 mod agent_sender;
 mod agent_switch;
 mod attachments;

@@ -1,5 +1,6 @@
 //! Pilsner host supervisor and command line client.
 mod agent_inspect;
+mod agent_lifecycle;
 mod agent_list;
 mod agent_mode;
 mod launch_scope;
@@ -137,9 +138,7 @@ enum Command {
         id: String,
     },
     Send(SendPrompt),
-    Stop {
-        id: String,
-    },
+    Stop(agent_lifecycle::Stop),
     Logs {
         id: String,
         #[arg(long, default_value_t = 0)]
@@ -357,12 +356,8 @@ enum Agent {
     Rewind(Rewind),
     /// Show detailed information about an agent.
     Inspect(agent_inspect::Inspect),
-    Stop {
-        id: String,
-    },
-    Archive {
-        id: String,
-    },
+    Stop(agent_lifecycle::Stop),
+    Archive(agent_lifecycle::Archive),
     Restore {
         id: String,
     },
@@ -606,11 +601,39 @@ async fn execute(mut cli: Cli) -> Result<()> {
                 | Command::Terminal(_)
                 | Command::Usage(_)
                 | Command::Ls(_)
-                | Command::Agent(Agent::Ls(_) | Agent::Inspect(_))
+                | Command::Stop(_)
+                | Command::Agent(
+                    Agent::Ls(_) | Agent::Inspect(_) | Agent::Stop(_) | Agent::Archive(_)
+                )
         ) || (!cli.quiet && cli.output_format.is_none()),
         "--format and --quiet apply to agent views, project, worktree, terminal and usage commands only"
     );
+    let lifecycle_format = agent_lifecycle::Format {
+        output: cli.output(),
+        quiet: cli.quiet,
+        raw_json: cli.json && cli.output_format.is_none(),
+    };
     match command {
+        Command::Stop(op) | Command::Agent(Agent::Stop(op)) => {
+            return agent_lifecycle::execute(
+                &home,
+                cli.host.as_deref(),
+                agent_lifecycle::Command::Stop(op),
+                lifecycle_format,
+                cli.key.as_deref(),
+            )
+            .await;
+        }
+        Command::Agent(Agent::Archive(op)) => {
+            return agent_lifecycle::execute(
+                &home,
+                cli.host.as_deref(),
+                agent_lifecycle::Command::Archive(op),
+                lifecycle_format,
+                cli.key.as_deref(),
+            )
+            .await;
+        }
         Command::Agent(Agent::Inspect(options)) => {
             return agent_inspect::execute(
                 &home,
@@ -781,7 +804,6 @@ async fn execute(mut cli: Cli) -> Result<()> {
         Command::Attach { id } => Command::Agent(Agent::Attach { id }),
         Command::Wait(options) => Command::Agent(Agent::Wait(options)),
         Command::Send(send) => Command::Agent(Agent::Send(send)),
-        Command::Stop { id } => Command::Agent(Agent::Stop { id }),
         Command::Logs { id, after } => Command::Agent(Agent::Logs { id, after }),
         cmd => cmd,
     };
@@ -908,8 +930,7 @@ async fn connected(
                 ensure!(config != json!({}), "specify at least one provider setting");
                 ("agent.configure", json!({"agentId":id,"config":config}))
             }
-            Agent::Stop { id } => ("agent.stop", json!({"id":id})),
-            Agent::Archive { id } => ("agent.archive", json!({"id":id})),
+            Agent::Stop(_) | Agent::Archive(_) => unreachable!(),
             Agent::Restore { id } => ("agent.restore", json!({"id":id})),
             Agent::Logs { id, after } => ("agent.logs", json!({"id":id,"after":after})),
             Agent::Rewind(command) => match command {

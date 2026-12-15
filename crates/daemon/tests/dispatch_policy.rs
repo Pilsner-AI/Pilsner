@@ -277,6 +277,16 @@ async fn automation_policy_uses_the_resolved_agent_id_before_editing() -> Result
             "{rejected:#}"
         );
     }
+    for method in ["agent.lifecycle.stop", "agent.lifecycle.archive"] {
+        let rejected = client
+            .request(method, json!({"args":{"id":prefix}}))
+            .await
+            .unwrap_err();
+        assert!(
+            rejected.to_string().contains("agent action denied"),
+            "{rejected:#}"
+        );
+    }
     let pending = client.request("queue.list", json!({"id":id})).await?;
     assert_eq!(pending, json!([]));
     let record = client.request("agent.get", json!({"id":id})).await?;
