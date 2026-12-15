@@ -1,0 +1,865 @@
+use crate::{Source, iso};
+use chrono::{DateTime, NaiveDate, Utc};
+use serde_json::{Value, json};
+
+const ITEMS: usize = 32;
+
+pub(crate) fn normalize(source: Source, raw: &Value) -> Value {
+    if !raw.is_object() {
+        return json!({"status":"error","error":"Usage response must be a JSON object."});
+    }
+    let mut out = Output::default();
+    match source {
+        Source::Codex => codex(raw, &mut out),
+        Source::Claude => claude(raw, &mut out),
+        Source::Copilot => copilot(raw, &mut out),
+        Source::Omp | Source::Amp => omp(source, raw, &mut out),
+        Source::Cursor => cursor(raw, &mut out),
+        Source::Grok => grok(raw, &mut out),
+        Source::Kimi => kimi(raw, &mut out),
+        Source::Minimax => minimax(raw, &mut out),
+        Source::Zai => {
+            if raw["success"] == false && matches!(raw["code"].as_u64(), Some(401 | 403)) {
+                return rejected(&raw["code"]);
+            }
+            zai(raw, &mut out);
+        }
+        Source::OpenrouterHost => router(raw, &mut out),
+        Source::OpencodeGo => go(raw, &mut out),
+    }
+    out.finish()
+}
+
+#[derive(Default)]
+struct Output {
+    plan: Option<String>,
+    observed: Option<String>,
+    windows: Vec<Value>,
+    balances: Vec<Value>,
+    details: Vec<Value>,
+}
+
+#[derive(Default)]
+struct Window {
+    used: Option<f64>,
+    resets: Option<String>,
+    duration: Option<u64>,
+    short: Option<String>,
+    summary: bool,
+    tone: Option<&'static str>,
+}
+
+impl Output {
+    fn window(&mut self, id: &str, label: &str, data: Window) {
+        if data.used.is_none() && data.resets.is_none() {
+            return;
+        }
+        let used = data
+            .used
+            .filter(|n| n.is_finite())
+            .map(|n| n.clamp(0., 100.));
+        let mut entry = json!({"id":id,"label":label,"usedPct":used,
+            "remainingPct":used.map(|p| 100. - p),"resetsAt":data.resets,
+            "tone":data.tone.unwrap_or_else(|| tone(used))});
+        if let Some(short) = data.short {
+            entry["shortLabel"] = json!(short);
+        }
+        if let Some(duration) = data.duration {
+            entry["durationSeconds"] = json!(duration);
+        }
+        if data.summary {
+            entry["summary"] = json!(true);
+        }
+        push(&mut self.windows, id, entry);
+    }
+
+    fn detail(&mut self, id: &str, label: &str, value: Option<String>) {
+        if let Some(value) = value {
+            push(
+                &mut self.details,
+                id,
+                json!({"id":id,"label":label,"value":value}),
+            );
+        }
+    }
+
+    fn balance(&mut self, id: &str, label: &str, unit: &str, counts: Counts) {
+        if counts.used.is_none() && counts.left.is_none() && counts.limit.is_none() {
+            return;
+        }
+        let mut entry = json!({"id":id,"label":label,"unit":unit});
+        for (key, value) in [
+            ("used", counts.used),
+            ("remaining", counts.left),
+            ("limit", counts.limit),
+        ] {
+            if let Some(value) = value.filter(|v| v.is_finite()) {
+                entry[key] = json!(value);
+            }
+        }
+        if let Some(reset) = counts.reset {
+            entry["resetsAt"] = json!(reset);
+        }
+        if let Some(short) = counts.short {
+            entry["shortLabel"] = json!(short);
+        }
+        entry["tone"] = json!(
+            counts
+                .tone
+                .unwrap_or_else(|| tone(percent(counts.used, counts.limit)))
+        );
+        push(&mut self.balances, id, entry);
+    }
+
+    fn finish(self) -> Value {
+        if self.windows.is_empty()
+            && self.balances.is_empty()
+            && self.details.is_empty()
+            && self.plan.is_none()
+        {
+            return json!({"status":"unavailable","problem":{"kind":"no_quota","detail":"No usage or quota was reported."}});
+        }
+        let mut report = json!({"status":"available","windows":self.windows});
+        if let Some(plan) = self.plan {
+            report["planLabel"] = json!(plan);
+        }
+        if let Some(at) = self.observed {
+            report["observedAt"] = json!(at);
+        }
+        if !self.balances.is_empty() {
+            report["balances"] = json!(self.balances);
+        }
+        if !self.details.is_empty() {
+            report["details"] = json!(self.details);
+        }
+        report
+    }
+}
+
+#[derive(Default)]
+struct Counts {
+    used: Option<f64>,
+    left: Option<f64>,
+    limit: Option<f64>,
+    reset: Option<String>,
+    short: Option<&'static str>,
+    tone: Option<&'static str>,
+}
+
+fn push(rows: &mut Vec<Value>, id: &str, mut row: Value) {
+    if rows.len() >= ITEMS {
+        return;
+    }
+    let mut unique = id.to_owned();
+    let mut suffix = 2;
+    while rows.iter().any(|old| old["id"] == unique.as_str()) {
+        unique = format!("{id}_{suffix}");
+        suffix += 1;
+    }
+    row["id"] = json!(unique);
+    rows.push(row);
+}
+
+fn rejected(status: &Value) -> Value {
+    json!({"status":"unavailable","problem":{"kind":"rejected","status":status}})
+}
+
+fn text(value: &Value) -> Option<String> {
+    let text = value.as_str()?.trim();
+    if text.is_empty() || text.len() > 128 || text.chars().any(char::is_control) {
+        return None;
+    }
+    Some(text.to_owned())
+}
+
+fn number(value: &Value) -> Option<f64> {
+    value
+        .as_f64()
+        .or_else(|| value.as_str()?.trim().parse().ok())
+        .filter(|n| n.is_finite())
+}
+
+fn percent(used: Option<f64>, total: Option<f64>) -> Option<f64> {
+    let total = total.filter(|t| *t > 0.)?;
+    Some(used? / total * 100.)
+}
+
+fn stamp(value: &Value) -> Option<String> {
+    let text = value.as_str()?;
+    if let Ok(date) = DateTime::parse_from_rfc3339(text) {
+        return Some(iso(date.to_utc()));
+    }
+    let date = NaiveDate::parse_from_str(text, "%Y-%m-%d").ok()?;
+    Some(iso(date.and_hms_opt(0, 0, 0)?.and_utc()))
+}
+
+fn epoch(value: &Value, multiplier: f64) -> Option<String> {
+    let millis = number(value)? * multiplier;
+    if !(1. ..=253_402_300_799_999.).contains(&millis) {
+        return None;
+    }
+    DateTime::<Utc>::from_timestamp_millis(millis.round() as i64).map(iso)
+}
+
+fn tone(used: Option<f64>) -> &'static str {
+    match used {
+        Some(n) if n > 90. => "danger",
+        Some(n) if n >= 70. => "warning",
+        Some(_) => "ok",
+        None => "default",
+    }
+}
+
+fn slug(value: &str) -> String {
+    let mut output = String::new();
+    for c in value.bytes().take(96) {
+        if c.is_ascii_alphanumeric() {
+            output.push(c.to_ascii_lowercase() as char);
+        } else if !output.is_empty() && !output.ends_with('_') {
+            output.push('_');
+        }
+    }
+    output.trim_end_matches('_').to_string()
+}
+
+fn url_component(value: &str) -> String {
+    let mut output = String::new();
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
+            output.push(byte as char);
+        } else {
+            use std::fmt::Write;
+            let _ = write!(output, "%{byte:02X}");
+        }
+    }
+    output
+}
+
+fn items(value: &Value) -> impl Iterator<Item = &Value> {
+    value.as_array().into_iter().flatten().take(ITEMS)
+}
+
+fn secs(value: &Value) -> Option<u64> {
+    let n = number(value)?;
+    (n > 0. && n <= u32::MAX as f64)
+        .then(|| n.round() as u64)
+        .filter(|n| *n > 0)
+}
+
+fn duration(n: u64) -> (String, String, String) {
+    if n == 604800 {
+        return ("weekly".into(), "Weekly".into(), "wk".into());
+    }
+    let id = if n == 18000 {
+        "five_hour".into()
+    } else {
+        format!("{n}s")
+    };
+    for (divisor, unit, short) in [
+        (86400, "day", "d"),
+        (3600, "hour", "h"),
+        (60, "minute", "m"),
+        (1, "second", "s"),
+    ] {
+        if n.is_multiple_of(divisor) {
+            let count = n / divisor;
+            return (id, format!("{count}-{unit}"), format!("{count}{short}"));
+        }
+    }
+    unreachable!()
+}
+
+fn codex(raw: &Value, out: &mut Output) {
+    out.plan = text(&raw["plan_type"]);
+    let mut groups = vec![(None, &raw["rate_limit"])];
+    for extra in items(&raw["additional_rate_limits"]) {
+        if let Some(label) = text(&extra["limit_name"]).or_else(|| text(&extra["metered_feature"]))
+        {
+            let label_id = text(&extra["metered_feature"]).unwrap_or_else(|| label.clone());
+            groups.push((
+                Some((format!("limit:{}", url_component(&label_id)), label)),
+                &extra["rate_limit"],
+            ));
+        }
+    }
+    groups.push((
+        Some(("code_review".into(), "Code review".into())),
+        &raw["code_review_rate_limit"],
+    ));
+    for (scope, group) in groups {
+        for (slot, label) in [
+            ("primary", "Primary limit"),
+            ("secondary", "Secondary limit"),
+        ] {
+            let window = &group[format!("{slot}_window")];
+            let seconds = secs(&window["limit_window_seconds"]);
+            let (mut id, mut label, mut short) = seconds
+                .map(duration)
+                .unwrap_or_else(|| (format!("unknown_{slot}"), label.into(), String::new()));
+            if let Some((scope_id, scope_label)) = &scope {
+                id = format!("{scope_id}:{id}");
+                label = format!("{scope_label} \u{b7} {label}");
+                short = if short.is_empty() {
+                    scope_label.clone()
+                } else {
+                    format!("{scope_label} {short}")
+                };
+            }
+            out.window(
+                &id,
+                &label,
+                Window {
+                    used: number(&window["used_percent"]),
+                    resets: epoch(&window["reset_at"], 1000.),
+                    duration: seconds,
+                    short: Some(short),
+                    summary: scope.is_none(),
+                    ..Window::default()
+                },
+            );
+        }
+    }
+    let spend = &raw["spend_control"]["individual_limit"];
+    out.window(
+        "individual_limit",
+        "Individual spend limit",
+        Window {
+            used: number(&spend["used_percent"])
+                .or_else(|| number(&spend["remaining_percent"]).map(|p| 100. - p)),
+            resets: epoch(&spend["reset_at"], 1000.),
+            summary: true,
+            ..Window::default()
+        },
+    );
+    let unit = spend["unit"]
+        .as_str()
+        .map(str::trim)
+        .map(str::to_ascii_lowercase);
+    if let Some(unit @ ("usd" | "credit" | "credits")) = unit.as_deref() {
+        let unit = if unit == "credit" { "credits" } else { unit };
+        out.balance(
+            &format!("individual_limit_{unit}"),
+            "Spend limit",
+            unit,
+            Counts {
+                short: Some(if unit == "usd" { "spend" } else { "cr" }),
+                used: number(&spend["used"]),
+                left: number(&spend["remaining"]),
+                limit: number(&spend["limit"]),
+                reset: epoch(&spend["reset_at"], 1000.),
+                ..Counts::default()
+            },
+        );
+    }
+    let left = number(&raw["credits"]["balance"]);
+    out.balance(
+        "credits",
+        "Credits",
+        "credits",
+        Counts {
+            left,
+            short: Some("cr"),
+            tone: left.map(|n| if n > 0. { "ok" } else { "danger" }),
+            ..Counts::default()
+        },
+    );
+}
+
+fn claude(raw: &Value, out: &mut Output) {
+    out.plan = text(&raw["planLabel"]);
+    for (key, id, label, short, seconds) in [
+        ("five_hour", "five_hour", "Session", "5h", 18000),
+        ("seven_day", "weekly", "Weekly", "wk", 604800),
+    ] {
+        out.window(
+            id,
+            label,
+            Window {
+                used: number(&raw[key]["utilization"]),
+                resets: stamp(&raw[key]["resets_at"]),
+                duration: Some(seconds),
+                short: Some(short.into()),
+                summary: true,
+                ..Window::default()
+            },
+        );
+    }
+    let mut covered = Vec::new();
+    for limit in items(&raw["limits"]) {
+        if limit["kind"] != "weekly_scoped" {
+            continue;
+        }
+        for dimension in ["model", "surface"] {
+            let scope = &limit["scope"][dimension];
+            let Some(label) = text(&scope["display_name"]).or_else(|| text(&scope["id"])) else {
+                continue;
+            };
+            let key = text(&scope["id"]).unwrap_or_else(|| slug(&label));
+            let used = number(&limit["percent"]);
+            let resets = stamp(&limit["resets_at"]);
+            if used.is_none() && resets.is_none() {
+                continue;
+            }
+            out.window(
+                &format!("weekly_{dimension}_{key}"),
+                &format!("Weekly \u{b7} {label}"),
+                Window {
+                    used,
+                    resets,
+                    duration: Some(604800),
+                    short: Some(format!("wk {label}")),
+                    ..Window::default()
+                },
+            );
+            if dimension == "model" {
+                covered.push(slug(&label));
+            }
+            break;
+        }
+    }
+    for (key, label) in [("opus", "Opus"), ("omelette", "Omelette")] {
+        if covered.iter().any(|name| name == key) {
+            continue;
+        }
+        let v = &raw[format!("seven_day_{key}")];
+        out.window(
+            &format!("weekly_model_{key}"),
+            &format!("Weekly \u{b7} {label}"),
+            Window {
+                used: number(&v["utilization"]),
+                resets: stamp(&v["resets_at"]),
+                duration: Some(604800),
+                short: Some(format!("wk {label}")),
+                ..Window::default()
+            },
+        );
+    }
+    let extra = &raw["extra_usage"];
+    if extra.is_object() && extra["is_enabled"] != false {
+        let used = number(&extra["used_credits"]);
+        let limit = number(&extra["monthly_limit"]);
+        out.window(
+            "extra_usage_monthly",
+            "Monthly spend",
+            Window {
+                used: percent(used, limit),
+                short: Some("mo".into()),
+                summary: true,
+                ..Window::default()
+            },
+        );
+        if extra["currency"]
+            .as_str()
+            .is_some_and(|c| c.eq_ignore_ascii_case("usd"))
+        {
+            out.balance(
+                "extra_usage_monthly",
+                "Extra usage",
+                "usd",
+                Counts {
+                    used: used.map(|x| x / 100.),
+                    limit: limit.map(|x| x / 100.),
+                    short: Some("extra"),
+                    left: limit.zip(used).map(|(total, n)| (total - n).max(0.) / 100.),
+                    ..Counts::default()
+                },
+            );
+        }
+    }
+}
+
+fn copilot(raw: &Value, out: &mut Output) {
+    out.plan = text(&raw["copilot_plan"]);
+    let premium = &raw["quota_snapshots"]["premium_interactions"];
+    if premium["unlimited"] != true {
+        let reset = stamp(&raw["quota_reset_date_utc"]).or_else(|| stamp(&raw["quota_reset_date"]));
+        if let Some(left) = number(&premium["percent_remaining"]) {
+            out.window(
+                "premium_interactions",
+                "Premium requests",
+                Window {
+                    used: Some(100. - left),
+                    resets: reset,
+                    summary: true,
+                    ..Window::default()
+                },
+            );
+        }
+        out.detail(
+            "premium_remaining",
+            "Premium requests remaining",
+            number(&premium["remaining"])
+                .zip(number(&premium["entitlement"]))
+                .map(|(left, total)| format!("{} / {total}", left.max(0.))),
+        );
+    }
+    out.detail("reset", "Quota reset", text(&raw["quota_reset_date"]));
+}
+
+fn omp(source: Source, raw: &Value, out: &mut Output) {
+    let raw = if raw["reports"].is_array() {
+        let mut reports =
+            items(&raw["reports"]).filter(|r| source != Source::Amp || r["provider"] == "amp");
+        let Some(first) = reports.next() else { return };
+        // Pin one account snapshot per configured key; do not combine unrelated quota pools.
+        if reports.next().is_some() {
+            return;
+        }
+        first
+    } else {
+        raw
+    };
+    if source == Source::Amp && raw.get("provider").is_some_and(|value| value != "amp") {
+        return;
+    }
+    let metadata = &raw["metadata"];
+    out.plan = ["subscriptionPlan", "planType", "plan"]
+        .iter()
+        .find_map(|k| text(&metadata[*k]));
+    out.observed = epoch(&raw["fetchedAt"], 1.);
+    for limit in items(&raw["limits"]) {
+        let Some(id) = text(&limit["id"]) else {
+            continue;
+        };
+        let label = text(&limit["label"])
+            .or_else(|| text(&limit["window"]["label"]))
+            .unwrap_or_else(|| id.clone());
+        let amount = &limit["amount"];
+        let w = &limit["window"];
+        let reset = epoch(&w["resetsAt"], 1.);
+        let seconds = number(&w["durationMs"])
+            .map(|n| (n / 1000.).round())
+            .filter(|n| (1. ..=u32::MAX as f64).contains(n))
+            .map(|n| n as u64);
+        let used = number(&amount["used"]);
+        let total = number(&amount["limit"]);
+        let unit = amount["unit"].as_str();
+        let usage = number(&amount["usedFraction"])
+            .map(|n| n * 100.)
+            .or_else(|| percent(used, total))
+            .or_else(|| unit.filter(|u| *u == "percent").and(used))
+            .or_else(|| number(&amount["remainingFraction"]).map(|n| (1. - n) * 100.));
+        let tone = match limit["status"].as_str() {
+            Some("exhausted") => Some("danger"),
+            Some("warning") => Some("warning"),
+            _ => None,
+        };
+        if let Some(unit @ ("usd" | "credits" | "requests" | "tokens")) = unit {
+            out.balance(
+                &id,
+                &label,
+                unit,
+                Counts {
+                    used,
+                    limit: total,
+                    left: number(&amount["remaining"]),
+                    reset: reset.clone(),
+                    tone,
+                    ..Counts::default()
+                },
+            );
+        }
+        if w.is_object() || unit.is_none_or(|u| u == "percent") || out.windows.is_empty() {
+            out.window(
+                &id,
+                &label,
+                Window {
+                    used: usage,
+                    resets: reset,
+                    duration: seconds,
+                    summary: out.windows.is_empty(),
+                    tone,
+                    ..Window::default()
+                },
+            );
+        }
+    }
+    if source == Source::Amp && out.windows.is_empty() && out.balances.is_empty() {
+        let credit = &raw["credits"];
+        let unit = if credit["unit"] == "usd" {
+            "usd"
+        } else {
+            "credits"
+        };
+        out.balance(
+            "credits",
+            "Credits",
+            unit,
+            Counts {
+                used: number(&credit["used"]),
+                left: number(&credit["remaining"]),
+                limit: number(&credit["limit"]),
+                ..Counts::default()
+            },
+        );
+    }
+}
+
+fn cursor(raw: &Value, out: &mut Output) {
+    let reset = stamp(&raw["billingCycleEnd"]).or_else(|| {
+        epoch(
+            &raw["billingCycleEnd"],
+            if number(&raw["billingCycleEnd"]).is_some_and(|n| n.abs() < 10_000_000_000.) {
+                1000.
+            } else {
+                1.
+            },
+        )
+    });
+    let plan = &raw["planUsage"];
+    for (key, id, label) in [
+        ("totalPercentUsed", "plan_usage", "Total"),
+        ("autoPercentUsed", "cursor_usage", "Cursor"),
+        ("apiPercentUsed", "third_party_usage", "Third Party"),
+    ] {
+        if let Some(used) = number(&plan[key]) {
+            out.window(
+                id,
+                label,
+                Window {
+                    used: Some(used),
+                    resets: reset.clone(),
+                    summary: id == "plan_usage",
+                    ..Window::default()
+                },
+            );
+        }
+    }
+    if out.windows.is_empty() {
+        let cents = |key| number(&plan[key]).map(|n| n / 100.);
+        out.balance(
+            "plan_usage",
+            "Plan usage",
+            "usd",
+            Counts {
+                used: cents("totalSpend"),
+                left: cents("remaining"),
+                limit: cents("limit"),
+                reset,
+                short: Some(""),
+                ..Counts::default()
+            },
+        );
+    }
+}
+
+fn grok(raw: &Value, out: &mut Output) {
+    let config = &raw["config"];
+    let used = number(&config["used"]["val"]).or_else(|| number(&raw["usage"]["creditUsage"]));
+    let total = number(&config["monthlyLimit"]["val"]);
+    out.balance(
+        if total.is_some() {
+            "monthly_credits"
+        } else {
+            "credits"
+        },
+        "Credits",
+        "credits",
+        Counts {
+            used,
+            limit: total,
+            left: used.zip(total).map(|(u, t)| (t - u).max(0.)),
+            ..Counts::default()
+        },
+    );
+    let period = &config["currentPeriod"];
+    let (id, label, short) = match period["type"].as_str() {
+        Some("USAGE_PERIOD_TYPE_WEEKLY") => ("weekly", "Weekly", "wk"),
+        Some("USAGE_PERIOD_TYPE_MONTHLY") => ("monthly", "Monthly", "mo"),
+        _ => ("period:unknown", "Usage window", ""),
+    };
+    out.window(
+        id,
+        label,
+        Window {
+            used: number(&config["creditUsagePercent"]),
+            resets: stamp(&period["end"]),
+            short: Some(short.into()),
+            summary: true,
+            ..Window::default()
+        },
+    );
+}
+
+fn kimi(raw: &Value, out: &mut Output) {
+    fn label(value: &Value) -> Option<String> {
+        ["name", "title", "scope"]
+            .iter()
+            .find_map(|k| text(&value[*k]))
+    }
+    fn reset(value: &Value) -> Option<String> {
+        ["resetTime", "resetAt", "reset_time", "reset_at"]
+            .iter()
+            .find_map(|k| stamp(&value[*k]))
+    }
+    fn usage(value: &Value) -> Option<f64> {
+        let total = number(&value["limit"]);
+        percent(
+            number(&value["used"]).or_else(|| Some(total? - number(&value["remaining"])?)),
+            total,
+        )
+    }
+    let v = &raw["usage"];
+    out.window(
+        "coding_usage",
+        &label(v).unwrap_or_else(|| "Usage limit".into()),
+        Window {
+            used: usage(v),
+            resets: reset(v),
+            summary: true,
+            ..Window::default()
+        },
+    );
+    for (index, limit) in items(&raw["limits"]).enumerate() {
+        let fields = if limit["detail"].is_object() {
+            &limit["detail"]
+        } else {
+            limit
+        };
+        let w = &limit["window"];
+        let unit = text(&w["timeUnit"]).or_else(|| text(&limit["timeUnit"]));
+        let count = number(&w["duration"]).or_else(|| number(&limit["duration"]));
+        let mut name = label(limit).or_else(|| label(fields));
+        let id = if let Some((count, unit)) = count.zip(unit) {
+            if name.is_none() {
+                name = Some(format!(
+                    "{count} {}",
+                    unit.trim_start_matches("TIME_UNIT_").to_ascii_lowercase()
+                ));
+            }
+            format!("coding_limit_{}_{}", slug(&count.to_string()), slug(&unit))
+        } else {
+            format!(
+                "coding_limit_{}",
+                name.as_deref()
+                    .map(slug)
+                    .unwrap_or_else(|| (index + 1).to_string())
+            )
+        };
+        out.window(
+            &id,
+            &name.unwrap_or_else(|| format!("Limit {}", index + 1)),
+            Window {
+                used: usage(fields).or_else(|| usage(limit)),
+                resets: reset(fields).or_else(|| reset(limit)),
+                ..Window::default()
+            },
+        );
+    }
+}
+
+fn minimax(raw: &Value, out: &mut Output) {
+    if number(&raw["base_resp"]["status_code"]).is_some_and(|n| n != 0.) {
+        return;
+    }
+    for model in items(&raw["model_remains"]) {
+        let name = text(&model["model_name"]).unwrap_or_else(|| "token-plan".into());
+        for (kind, label, reset) in [
+            ("interval", "Interval", "end_time"),
+            ("weekly", "Weekly", "weekly_end_time"),
+        ] {
+            let field = |suffix: &str| number(&model[format!("current_{kind}_{suffix}")]);
+            let used = field("remaining_percent").map(|p| 100. - p).or_else(|| {
+                let total = field("total_count");
+                percent(Some(total? - field("usage_count")?), total)
+            });
+            let Some(used) = used else { continue };
+            let tone = match field("status") {
+                Some(2.) => Some("danger"),
+                Some(3.) => Some("default"),
+                _ => None,
+            };
+            out.window(
+                &format!("{kind}_{name}"),
+                &format!("{name} / {label}"),
+                Window {
+                    used: Some(used),
+                    resets: epoch(&model[reset], 1.),
+                    tone,
+                    ..Window::default()
+                },
+            );
+        }
+    }
+}
+
+fn zai(raw: &Value, out: &mut Output) {
+    let sub = &raw["data"][0];
+    out.plan = text(&sub["productName"]);
+    for (key, id, label) in [
+        ("status", "status", "Status"),
+        ("valid", "valid", "Valid"),
+        ("purchaseTime", "purchase_time", "Purchased"),
+    ] {
+        out.detail(id, label, text(&sub[key]));
+    }
+}
+
+fn router(raw: &Value, out: &mut Output) {
+    let data = &raw["data"];
+    if let Some((limit, used)) = number(&data["total_credits"]).zip(number(&data["total_usage"])) {
+        let left = limit - used;
+        out.balance(
+            "credits",
+            "Credits",
+            "usd",
+            Counts {
+                left: Some(left),
+                short: Some(""),
+                tone: Some(if left > 0. { "ok" } else { "danger" }),
+                ..Counts::default()
+            },
+        );
+    } else {
+        for (key, id, label, short) in [
+            ("usage_daily", "spend_daily", "Spent today (UTC)", "today"),
+            (
+                "usage_weekly",
+                "spend_weekly",
+                "Spent this week (UTC)",
+                "wk",
+            ),
+            (
+                "usage_monthly",
+                "spend_monthly",
+                "Spent this month (UTC)",
+                "mo",
+            ),
+        ] {
+            out.balance(
+                id,
+                label,
+                "usd",
+                Counts {
+                    used: number(&data[key]),
+                    short: Some(short),
+                    ..Counts::default()
+                },
+            );
+        }
+    }
+}
+
+fn go(raw: &Value, out: &mut Output) {
+    for (id, label, short) in [
+        ("rolling", "Rolling", ""),
+        ("weekly", "Weekly", "wk"),
+        ("monthly", "Monthly", "mo"),
+    ] {
+        let value = &raw["usage"][id];
+        out.window(
+            id,
+            label,
+            Window {
+                used: number(&value["percent"]),
+                resets: stamp(&value["resetsAt"]),
+                short: Some(short.into()),
+                tone: (value["status"] == "rate-limited").then_some("danger"),
+                ..Window::default()
+            },
+        );
+    }
+    if !out.windows.is_empty() {
+        out.plan = Some("Go".into());
+    }
+}
