@@ -7,10 +7,11 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
-import time
+
+from mcp_fixture import FixtureHost
 
 
-TOOL_NAMES = {"list_providers", "list_models", "inspect_provider"}
+TOOL_NAMES = {"list_providers", "list_profiles", "list_models", "inspect_provider"}
 PRIVATE = "synthetic-private-catalog-token"
 PROBE = r"""
 import json
@@ -155,9 +156,8 @@ def exercise(binary: Path, root: Path) -> None:
         assert json.loads(result["content"][0]["text"]) == data
         return data
 
-    endpoint = home / "runtime/endpoint.json"
-    try:
-        cli("daemon", "start")
+    with FixtureHost(binary, home, env) as daemon:
+        daemon.start()
         workspace = cli("workspace", "create", cwd)["id"]
         cli("workspace", "create", other)
         orphan = cli("workspace", "create", foreign)["id"]
@@ -167,6 +167,46 @@ def exercise(binary: Path, root: Path) -> None:
         found = [tool for tool in tools if tool["name"] in TOOL_NAMES]
         assert len(found) == len(TOOL_NAMES)
         assert all(tool["annotations"]["readOnlyHint"] for tool in found)
+        assert not any(path.exists() for path in logs.values())
+
+        assert call("list_profiles") == {"profiles": []}
+        call("list_profiles", fail=True, provider="synthetic")
+        config_path = home / "config.json"
+        config = json.loads(config_path.read_text())
+        reviewer = {"id": "review", "name": "Review", "provider": "synthetic",
+                    "model": "vendor/main", "modeId": "readonly", "notes": "Review local changes",
+                    "featureValues": {"plan_mode": True}, "thinkingOptionId": "medium"}
+        alternate = {"id": "second", "name": "Second", "provider": "synthetic"}
+        unrelated = {"id": "other", "name": "Other", "provider": "other"}
+        config["agentProfiles"] = [reviewer, alternate, unrelated]
+        config_path.write_text(json.dumps(config))
+        assert cli("daemon", "reload")["reloaded"]
+        source = home / "data/usage-sources.json"
+        source.write_text(json.dumps({"version": 1, "accounts": [
+            {"source": "codex", "provider": "synthetic", "key": "work", "label": "Work",
+             "fixture": {"email": PRIVATE, "rate_limit": {"primary_window": {"used_percent": 22}}}},
+            {"source": "codex", "provider": "other", "key": "private", "agentId": "other",
+             "label": PRIVATE, "fixture": {}},
+        ]}))
+        bundles = call("list_profiles")
+        profiles = bundles["profiles"]
+        assert [p["id"] for p in profiles] == ["review", "second", "other"]
+        assert profiles[0]["options"] == {"plan_mode": True} and "featureValues" not in profiles[0]
+        assert profiles[0]["usageReportIds"] == profiles[1]["usageReportIds"] == ["codex:work"]
+        assert profiles[2] == unrelated and set(bundles["usage"]) == {"codex:work"}
+        assert bundles["usage"]["codex:work"]["windows"][0]["usedPct"] == 22
+        assert not any(path.exists() for path in logs.values())
+        for bad in [reviewer, {**alternate, "id": "third", "env": {"TOKEN": PRIVATE}}]:
+            config_path.write_text(json.dumps({**config, "agentProfiles": [reviewer, bad]}))
+            assert subprocess.run([binary, "--home", home, "--json", "daemon", "reload"],
+                                  capture_output=True, env=env, timeout=30).returncode != 0
+            assert call("list_profiles") == bundles
+        config_path.write_text(json.dumps(config))
+        source.write_text("not json")
+        profiles_only = call("list_profiles")
+        assert "usage" not in profiles_only and len(profiles_only["profiles"]) == 3
+        assert not any("usageReportIds" in p for p in profiles_only["profiles"])
+        source.unlink()
         assert not any(path.exists() for path in logs.values())
 
         models = call("list_models", provider="synthetic")
@@ -246,13 +286,6 @@ def exercise(binary: Path, root: Path) -> None:
         assert "structuredContent" not in legacy
         assert json.loads(legacy["content"][0]["text"]) == models
         print("PASS: provider MCP summaries, selective probes, model lists, scoped draft features and error redaction")
-    finally:
-        if endpoint.exists():
-            cli("daemon", "stop")
-            deadline = time.monotonic() + 5
-            while endpoint.exists() and time.monotonic() < deadline:
-                time.sleep(0.05)
-            assert not endpoint.exists(), "Fixture daemon did not stop"
 
 
 if __name__ == "__main__":

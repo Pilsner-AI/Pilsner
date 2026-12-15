@@ -76,6 +76,23 @@ limits are 100,000 updates, 8 MiB of selected input and 64 KiB of output.
 `set_agent_mode` applies the same between-turn policy checks as `update_agent`.
 
 Use `list_providers` and `list_models` to discover enabled catalogs.
+`list_profiles` returns the named launch settings in config.json's
+`agentProfiles` array, in configuration order. For example:
+
+```json
+{"agentProfiles":[{"id":"review","name":"Code review","provider":"codex",
+  "model":"my-model","options":{"plan_mode":true},"notes":"Review changes"}]}
+```
+
+Profiles are shown to the local companion, including any notes and
+systemPrompt. They must not contain credentials. The daemon accepts the
+older featureValues spelling for options. Only supported provider options
+are allowed. The profile list does not launch or probe executables.
+When usage is authorized, matching host accounts appear once in usage,
+linked by usageReportIds. The usage source's provider field overrides
+its source ID for matching. Agent-specific accounts are excluded.
+Listing never forces a manual refresh. Usage failures do not hide profiles.
+
 `inspect_provider` accepts a provider ID or provider/model, plus optional
 draft settings. Choose a registered cwd or use the launch workspace.
 Supplying both requires matching directories. Probes never return provider

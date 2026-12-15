@@ -26,6 +26,50 @@ fn entry(messages: &[Value], i: usize) -> &Value {
 }
 
 #[tokio::test]
+async fn launch_profiles_use_only_matching_host_accounts_and_reuse_manual_results() {
+    let home = TempDir::new().unwrap();
+    configure(
+        &home,
+        json!([
+            {"source":"codex","key":"main","provider":"work","label":"Review",
+             "fixture":{"email":"private@example.invalid","rate_limit":{"primary_window":{"used_percent":22,"limit_window_seconds":18000}}}},
+            {"source":"codex","key":"main","provider":"work","agentId":"private_agent",
+             "fixture":{"rate_limit":{"primary_window":{"used_percent":94}}}},
+            {"source":"codex","key":"default","fixture":{"rate_limit":{"primary_window":{"used_percent":31}}}},
+            {"source":"claude","key":"personal","manual":true,"fixture":{"five_hour":{"utilization":44}}}
+        ]),
+    );
+    let usage = UsageService::new(home.path(), true);
+    let providers = ["work", "claude"].into_iter().collect();
+    let reports = usage.for_profiles(&providers).await;
+    assert_eq!(reports.len(), 2);
+    assert_eq!(reports[0].1, "claude:personal");
+    assert_eq!(reports[0].2["status"], "not_fetched");
+    assert_eq!(reports[1].0, "work");
+    assert_eq!(reports[1].1, "codex:main");
+    assert_eq!(reports[1].2["windows"][0]["usedPct"], 22.0);
+    assert_eq!(reports[1].2["account"], "Review");
+    for field in [
+        "private",
+        "tone",
+        "shortLabel",
+        "durationSeconds",
+        "summary",
+    ] {
+        assert!(!json!(reports).to_string().contains(field), "{field}");
+    }
+    let _ = list(
+        &usage,
+        json!({"reportIds":["claude:personal"],"forceRefresh":true}),
+        None,
+    )
+    .await;
+    let refreshed = usage.for_profiles(&providers).await;
+    assert_eq!(refreshed[0].2["status"], "available");
+    assert_eq!(refreshed[1].2["fetchedAt"], reports[1].2["fetchedAt"]);
+}
+
+#[tokio::test]
 async fn modern_and_legacy_requests_keep_agent_scopes_separate() {
     let home = TempDir::new().unwrap();
     configure(

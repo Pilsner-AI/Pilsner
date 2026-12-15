@@ -3,6 +3,11 @@ use serde_json::{Value, json};
 
 const TOOLS: &[(&str, &str, &str)] = &[
     (
+        "list_profiles",
+        "List named launch settings and matching host usage. Use the provider, model and supported settings in create_agent.",
+        "provider.tools.profiles",
+    ),
+    (
         "list_providers",
         "List configured agent providers, availability, and their modes.",
         "provider.tools.list",
@@ -36,7 +41,7 @@ pub(super) fn definitions() -> Vec<Value> {
         .iter()
         .map(|&(name, description, _)| {
             let (properties, required) = match name {
-                "list_providers" => (json!({}), json!([])),
+                "list_providers" | "list_profiles" => (json!({}), json!([])),
                 "list_models" => (json!({"provider":text_schema(MAX_PROVIDER)}), json!(["provider"])),
                 _ => (
                     json!({
@@ -97,7 +102,7 @@ pub(super) fn prepare(name: &str, mut args: Value) -> Result<(&'static str, Valu
         .find(|(tool, _, _)| *tool == name)
         .ok_or("unknown tool")?;
     let allowed = match name {
-        "list_providers" => &[][..],
+        "list_providers" | "list_profiles" => &[][..],
         "list_models" => &["provider"][..],
         _ => &["provider", "cwd", "settings"][..],
     };
@@ -105,7 +110,7 @@ pub(super) fn prepare(name: &str, mut args: Value) -> Result<(&'static str, Valu
     if obj.keys().any(|k| !allowed.contains(&k.as_str())) {
         return Err("unknown tool argument");
     }
-    if name == "list_providers" {
+    if matches!(name, "list_providers" | "list_profiles") {
         return Ok((rpc, args));
     }
     let provider = text(

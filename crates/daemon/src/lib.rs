@@ -15,6 +15,7 @@ mod inline_images;
 mod mcp_actions;
 mod mcp_create;
 mod permissions;
+mod profiles;
 mod prompts;
 mod provider_options;
 mod provider_tools;

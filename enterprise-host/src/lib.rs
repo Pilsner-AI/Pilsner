@@ -482,6 +482,7 @@ fn classify(method: &str) -> Option<Action> {
         "tunnel.open" | "tunnel.close" => Action::ToolRequest,
         "provider.list"
         | "provider.tools.list"
+        | "provider.tools.profiles"
         | "provider.tools.models"
         | "provider.tools.inspect"
         | "project.list"
@@ -601,6 +602,7 @@ mod tests {
     fn automation_workspace_tools_inherit_the_existing_read_and_write_policy() {
         for method in [
             "workspace.discover",
+            "provider.tools.profiles",
             "workspace.inspect",
             "agent.status",
             "agent.discover",

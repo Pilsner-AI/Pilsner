@@ -1,5 +1,6 @@
 //! Host-owned usage sources and the Paseo v0.21.3 usage wire contract.
 mod normalize;
+mod profiles;
 mod transport;
 
 use anyhow::{Result, ensure};
