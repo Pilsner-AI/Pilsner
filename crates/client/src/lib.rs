@@ -1,5 +1,7 @@
 //! Rust SDK for Pilsner's direct development host protocol.
+mod hello;
 mod ssh;
+pub use hello::ConnectionError;
 pub use ssh::{SshTarget, serve_ssh_stdio};
 
 use anyhow::{Context, Result, ensure};
@@ -24,33 +26,17 @@ pub struct Client {
     pub info: Value,
 }
 pub enum Auth {
+    None,
     Local(String),
     Password(String),
 }
 impl Client {
     pub async fn connect(url: &str, auth: Auth) -> Result<Self> {
-        let (ws, _) = timeout(
-            Duration::from_secs(8),
-            tokio_tungstenite::connect_async(url),
-        )
-        .await??;
-        let mut client = Self {
+        let (ws, info) = hello::connect(url, auth).await?;
+        Ok(Self {
             transport: Transport::Direct(Box::new(ws)),
-            info: Value::Null,
-        };
-        let credentials = match auth {
-            Auth::Local(token) => json!({"kind":"localCredential","token":token}),
-            Auth::Password(password) => json!({"kind":"password","password":password}),
-        };
-        client.send(json!({"type":"hello","clientId":Uuid::new_v4(),"clientType":"cli","protocolVersion":1,"auth":credentials})).await?;
-        let hello = timeout(Duration::from_secs(10), client.recv()).await??;
-        ensure!(
-            hello["message"]["payload"]["status"] == "server_info",
-            "connection refused: {}",
-            hello["reason"].as_str().unwrap_or("missing server_info")
-        );
-        client.info = hello["message"]["payload"].clone();
-        Ok(client)
+            info,
+        })
     }
 
     /// Connect via OpenSSH and the remote account's local Pilsner CLI.
@@ -83,10 +69,27 @@ impl Client {
     }
     async fn send(&mut self, v: Value) -> Result<()> {
         match &mut self.transport {
-            Transport::Direct(ws) => ws.send(Message::Text(v.to_string().into())).await?,
+            Transport::Direct(ws) => {
+                let text = v.to_string();
+                ensure!(
+                    text.len() <= hello::MAX_MESSAGE_SIZE,
+                    "session message exceeds the 100 MiB WebSocket limit"
+                );
+                ws.send(Message::Text(text.into())).await?;
+            }
             Transport::Ssh(channel) => channel.send(&v).await?,
         }
         Ok(())
+    }
+    /// Send an implementation-specific inner session message; read replies with `recv`.
+    pub async fn send_session(&mut self, message: Value) -> Result<()> {
+        ensure!(
+            message["type"]
+                .as_str()
+                .is_some_and(|kind| !kind.is_empty()),
+            "session message requires a type"
+        );
+        self.send(json!({"type":"session","message":message})).await
     }
     pub async fn recv(&mut self) -> Result<Value> {
         let Transport::Direct(ws) = &mut self.transport else {
@@ -96,7 +99,7 @@ impl Client {
             unreachable!()
         };
         while let Some(m) = ws.next().await {
-            match m? {
+            match m.map_err(hello::transport_error)? {
                 Message::Text(t) => return Ok(serde_json::from_str(&t)?),
                 Message::Close(_) => break,
                 _ => {}
