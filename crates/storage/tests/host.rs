@@ -24,6 +24,8 @@ fn prepare(db: &mut Store) -> anyhow::Result<Agent> {
         mode_id: None,
         thinking_option_id: None,
         last_usage: None,
+        archived_at: None,
+        labels: Default::default(),
         session_id: None,
         parent_id: None,
         background: false,
@@ -36,6 +38,51 @@ fn prepare(db: &mut Store) -> anyhow::Result<Agent> {
     assert!(!db.create_agent("a-create", a.clone(), Some("review"))?.1);
     assert!(db.create_agent("a-create", a, Some("other")).is_err());
     Ok(record)
+}
+
+#[test]
+fn archived_history_paging_survives_restoring_the_previous_boundary() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("host.db");
+    let mut db = Store::open(&path)?;
+    let mut seed = prepare(&mut db)?;
+    db.claim(&seed.id)?;
+    db.record(&seed.id, "completed", json!({}))?;
+    let mut ids = vec![];
+    for i in 0..4 {
+        seed.title = format!("Archive {i}");
+        seed.parent_id = (i == 3).then(|| seed.id.clone());
+        let (row, _) = db.create_agent(&format!("item-{i}"), seed.clone(), None)?;
+        let archived = db.archive_agent(&row.id, true)?;
+        assert!(archived.archived_at.is_some());
+        assert_eq!(
+            db.archive_agent(&row.id, true)?.archived_at,
+            archived.archived_at
+        );
+        ids.push(row.id);
+    }
+    drop(db);
+    let mut db = Store::open(&path)?;
+    let mut request = json!({"filter":{"archivedOnly":true,"workspaceId":seed.workspace_id,
+        "excludeSubagents":true},"search":"archIVE",
+        "sort":[{"key":"title","direction":"asc"}],"page":{"limit":1}});
+    for (i, id) in ids.iter().take(3).enumerate() {
+        let page = db.history(&request)?;
+        assert_eq!(page.entries.len(), 1);
+        assert_eq!(page.entries[0].agent.id, *id);
+        assert_eq!(page.next.is_some(), i < 2);
+        if let Some(cursor) = page.next {
+            request["page"]["cursor"] = json!(cursor);
+            let mut foreign = request.clone();
+            foreign["filter"]["workspaceId"] = json!("another");
+            assert!(db.history(&foreign).is_err());
+        }
+        assert!(db.archive_agent(id, false)?.archived_at.is_none());
+    }
+    let page = db.history(&json!({"filter":{"archivedOnly":true}}))?;
+    assert_eq!(page.entries.len(), 1);
+    assert_eq!(page.entries[0].agent.id, ids[3]);
+    Ok(())
 }
 
 #[test]

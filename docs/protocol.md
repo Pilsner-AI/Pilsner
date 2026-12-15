@@ -54,6 +54,17 @@ capability receives `agent.timeline.replacement` and must reload history.
 Native recovery actions are `agent.rewind.status` and
 `agent.rewind.keep-original`; the latter requires the unresolved request ID.
 
+`archive_agent_request` returns `agent_archived` with a stable archive time.
+Use `fetch_agent_history_request` with `filter.workspaceId`, `archivedOnly`
+and `excludeSubagents` for the workspace archive. Pass `pageInfo.nextCursor`
+as `page.cursor` with the original filters and sort. Pages contain at most
+200 entries. `refresh_agent_request` makes an archived agent active again
+and returns `agent_refreshed`. The provider resumes on the next prompt.
+Archive and restore operate on agents in active workspaces.
+
+The daemon negotiates compact catalog bodies and hash references separately
+per socket. See provider-snapshots.md for cache validation and push shapes.
+
 When server_info.features.agentMessageQueue is true, send agent.queue.sync.request
 with args.agentId, optionally subscribe and the last sync cursor. Each socket
 owns up to 32 queue subscriptions. An exact cursor returns empty changes;

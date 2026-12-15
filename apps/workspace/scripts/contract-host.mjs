@@ -8,7 +8,7 @@ import {fileURLToPath} from "node:url";
 import assert from "node:assert/strict";
 import {WebSocket} from "ws";
 import {once} from "node:events";
-import {queueContract} from "./test-support/queue-contract.mjs";
+import {queueContract,snapshotContract} from "./test-support/queue-contract.mjs";
 import {scriptsContract} from "./test-support/scripts-contract.mjs";
 
 const home=mkdtempSync(join(tmpdir(),"pilsner-contract-"));
@@ -58,6 +58,7 @@ try{
   assert.equal((await rpc("project.list.request")).projects[0].projectRootPath,cwd);
   assert.equal((await rpc("fetch_workspaces_request")).entries[0].id,workspace.id);
   await queueContract({listen,hello,cwd,workspaceId:workspace.id,cli});
+  await snapshotContract({listen,hello,cwd,rpc});
   await scriptsContract({rpc,cli,home,cwd,workspaceId:workspace.id});
   await rpc("checkout_status_request",{cwd});
   const status=await rpc("checkout_pr_status_request",{cwd});

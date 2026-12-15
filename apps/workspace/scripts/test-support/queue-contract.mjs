@@ -5,7 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { WebSocket } from "ws";
 import { WSInboundMessageSchema, WSOutboundMessageSchema } from "../../packages/protocol/dist/messages.js";
 
-async function connection(listen, hello) {
+async function connection(listen, hello, capabilities = {}) {
   const ws = new WebSocket("ws://" + listen + "/ws");
   const inbox = [];
   ws.on("message", data => inbox.push(JSON.parse(data)));
@@ -20,7 +20,7 @@ async function connection(listen, hello) {
     }
     throw new Error("Queue fixture timed out: " + inbox.map(x => x.message?.type).join(", "));
   };
-  send({ ...hello, capabilities: { owned_subscriptions: true, explicit_event_subscriptions: true } });
+  send({ ...hello, capabilities: { owned_subscriptions: true, explicit_event_subscriptions: true, ...capabilities } });
   assert.equal((await take(x => x.message?.type === "status")).payload.features.agentMessageQueue, true);
   const rpc = async (type, args) => {
     const requestId = randomUUID();
@@ -37,6 +37,45 @@ async function connection(listen, hello) {
     noUpdates: () => assert.equal(inbox.some(isUpdate), false),
     close: () => ws.terminate(),
   };
+}
+
+export async function snapshotContract({ listen, hello, cwd, rpc }) {
+  const owner = await connection(listen, hello, {
+    compact_provider_snapshots: true, provider_snapshot_references: true,
+  });
+  try {
+    const get = "get_providers_snapshot_request";
+    const first = await owner.rpc(get, { cwd });
+    assert.equal(first.cwd, cwd);
+    assert.ok(first.compactSnapshot.entries.some(entry => entry.provider === "codex"));
+    assert.deepEqual(first.entries, []);
+    const hash = first.snapshotHash;
+    assert.ok(hash);
+    for (const condition of [{ ifNoneMatch: hash }, { knownHashes: ["other", hash] }]) {
+      const cached = await owner.rpc(get, { cwd, ...condition });
+      assert.equal(cached.notModified, true);
+      assert.equal(cached.compactSnapshot, undefined);
+      assert.equal(cached.snapshotHash, hash);
+    }
+    const legacy = await rpc(get, { cwd, ifNoneMatch: hash });
+    assert.ok(legacy.entries.some(entry => entry.provider === "codex"));
+    assert.equal(legacy.compactSnapshot, undefined);
+    const { subscriptionId } = await owner.rpc("session.events.set_subscription.request", {
+      events: ["providers_snapshot_update"],
+    });
+    assert.ok(subscriptionId);
+    const refreshed = await owner.rpc("refresh_providers_snapshot_request", { cwd, providers: ["codex"] });
+    assert.equal(refreshed.acknowledged, true);
+    const { payload } = await owner.take(x => x.message?.type === "providers_snapshot_update");
+    assert.equal(payload.subscriptionId, subscriptionId);
+    assert.equal(payload.snapshotHash, hash);
+    assert.equal(payload.compactSnapshot, undefined);
+    assert.deepEqual(payload.entries, []);
+    assert.equal((await owner.rpc(get, {})).cwd, undefined);
+    console.log("PASS: per-socket provider catalog, two cache validators and scoped reference update.");
+  } finally {
+    owner.close();
+  }
 }
 
 export async function queueContract({ listen, hello, cwd, workspaceId, cli }) {

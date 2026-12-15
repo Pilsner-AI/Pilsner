@@ -387,8 +387,9 @@ fn classify(method: &str) -> Option<Action> {
         "project.create" | "workspace.create" | "workspace.create.request" => {
             Action::WorkspaceCreate
         }
-        "workspace.archive" | "agent.archive" => Action::WorkspaceArchive,
+        "workspace.archive" | "agent.archive" | "archive_agent_request" => Action::WorkspaceArchive,
         "agent.restore"
+        | "refresh_agent_request"
         | "workspace.restore"
         | "agent.rewind"
         | "agent.rewind.request"
@@ -477,6 +478,7 @@ fn classify(method: &str) -> Option<Action> {
         | "fetch_agents_request"
         | "fetch_agent_request"
         | "fetch_agent_timeline_request"
+        | "fetch_agent_history_request"
         | "agent.timeline.set_subscription.request"
         | "agent.timeline.search.request"
         | "agent.timeline.list_prompts.request"

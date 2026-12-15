@@ -222,9 +222,12 @@
     "capability": "provider_snapshot_references",
     "source": "paseo/packages/protocol/src/client-capabilities.ts",
     "target": "transport",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Old and new handshake",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/test-support/queue-contract.mjs",
+      "crates/catalog/tests/compact.rs"
+    ]
   },
   {
     "id": "CAP-40421C2F225E",
@@ -402,9 +405,12 @@
     "capability": "compact_provider_snapshots",
     "source": "paseo/packages/protocol/src/client-capabilities.ts",
     "target": "transport",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Old and new handshake",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/test-support/queue-contract.mjs",
+      "crates/catalog/tests/compact.rs"
+    ]
   },
   {
     "id": "CAP-E1D045BDC042",
@@ -10071,9 +10077,11 @@
     "capability": "agent_archived",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/smoke-agent-archive.mjs"
+    ]
   },
   {
     "id": "WIRE-0D67FC46D88A",
@@ -10701,9 +10709,11 @@
     "capability": "fetch_agent_history_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/smoke-agent-archive.mjs"
+    ]
   },
   {
     "id": "WIRE-379A7B2D3215",
@@ -10889,9 +10899,11 @@
     "capability": "fetch_agent_history_response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/smoke-agent-archive.mjs"
+    ]
   },
   {
     "id": "WIRE-45D4E856AFEF",
@@ -10945,9 +10957,11 @@
     "capability": "refresh_agent_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/smoke-agent-archive.mjs"
+    ]
   },
   {
     "id": "WIRE-47F0A687EBD5",
@@ -11081,9 +11095,11 @@
     "capability": "refresh_providers_snapshot_response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/test-support/queue-contract.mjs"
+    ]
   },
   {
     "id": "WIRE-4DB0297EB37F",
@@ -11242,9 +11258,11 @@
     "capability": "refresh_providers_snapshot_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/test-support/queue-contract.mjs"
+    ]
   },
   {
     "id": "WIRE-55EAFF6043BA",
@@ -11911,7 +11929,8 @@
     "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
-      "apps/workspace/scripts/contract-host.mjs"
+      "apps/workspace/scripts/contract-host.mjs",
+      "apps/workspace/scripts/test-support/queue-contract.mjs"
     ]
   },
   {
@@ -12061,7 +12080,8 @@
     "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
-      "apps/workspace/scripts/contract-host.mjs"
+      "apps/workspace/scripts/contract-host.mjs",
+      "apps/workspace/scripts/test-support/queue-contract.mjs"
     ]
   },
   {
@@ -13066,9 +13086,11 @@
     "capability": "providers_snapshot_update",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/test-support/queue-contract.mjs"
+    ]
   },
   {
     "id": "WIRE-AC97F657D22F",
@@ -14699,9 +14721,11 @@
     "capability": "archive_agent_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/smoke-agent-archive.mjs"
+    ]
   },
   {
     "id": "WIRE-FBA3BCA8F5CE",

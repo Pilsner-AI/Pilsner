@@ -18,6 +18,14 @@ The host and migration crates share the following numbered schema transitions:
 | 5 | Durable Codex rewind receipts, one unresolved request per agent, retirement markers and active timeline index |
 | 6 | Nullable latest provider usage per agent and an index on retained usage samples |
 | 7 | Optional provider thinking selection; omission preserves earlier agent creation receipts |
+| 8 | Durable archive time, labels and internal visibility, with workspace and host archive indexes |
+
+An older archived record without an exact archive time uses its last recorded
+update. New Paseo imports retain the source archive date. Archived agents keep
+their native reference, timeline and settings. Internal imported helpers stay
+out of the agent directory and history. The history cursor contains the last
+row's ordering values and a digest of the filter, search and sort. A later
+restore does not move the boundary or invalidate unrelated pages.
 
 Each native usage update commits the latest public counters alongside its
 timeline row. Missing counters stay absent. A turn without a new sample keeps

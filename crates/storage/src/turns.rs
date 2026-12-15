@@ -12,24 +12,28 @@ pub(super) fn append(tx: &Transaction<'_>, agent: &str, kind: &str, data: &Value
 
 impl Store {
     pub fn timeline_binding(&self, id: &str) -> Result<(String, String)> {
-        Ok(self
-            .0
-            .query_row("SELECT provider,epoch FROM agents WHERE id=?1", [id], |r| {
-                Ok((r.get(0)?, format!("ep-{id}-{}", r.get::<_, i64>(1)?)))
-            })?)
+        Ok(self.0.query_row(
+            "SELECT provider,epoch FROM agents WHERE id=?1 AND internal=0",
+            [id],
+            |r| Ok((r.get(0)?, format!("ep-{id}-{}", r.get::<_, i64>(1)?))),
+        )?)
     }
 
     pub fn agents(&self, archive: bool) -> Result<Vec<Agent>> {
-        let mut q = self
-            .0
-            .prepare("SELECT * FROM agents WHERE archived=?1 ORDER BY updated DESC,id")?;
+        let mut q = self.0.prepare(
+            "SELECT * FROM agents WHERE archived=?1 AND internal=0 ORDER BY updated DESC,id",
+        )?;
         Ok(q.query_map([archive], records::agent)?
             .collect::<rusqlite::Result<_>>()?)
     }
 
     pub fn agent(&self, id: &str) -> Result<Agent> {
         self.0
-            .query_row("SELECT * FROM agents WHERE id=?1", [id], records::agent)
+            .query_row(
+                "SELECT * FROM agents WHERE id=?1 AND internal=0",
+                [id],
+                records::agent,
+            )
             .context("agent not found")
     }
 
@@ -377,9 +381,19 @@ impl Store {
         }
         Ok(affected.len())
     }
-    pub fn archive_agent(&mut self, agent: &str, archived: bool) -> Result<()> {
-        ensure!(self.0.execute("UPDATE agents SET archived=?1 WHERE id=?2 AND status NOT IN ('running','initializing')",params![archived,agent])?==1,"agent is busy or missing");
-        Ok(())
+    pub fn archive_agent(&mut self, agent: &str, archived: bool) -> Result<Agent> {
+        self.0
+            .query_row(
+                "UPDATE agents SET archived=?1, archived_at=CASE WHEN ?1 THEN
+                coalesce(archived_at,strftime('%Y-%m-%dT%H:%M:%fZ','now')) ELSE NULL END
+             WHERE id=?2 AND internal=0 AND status NOT IN ('running','initializing')
+               AND EXISTS(SELECT 1 FROM workspaces WHERE id=agents.workspace_id AND archived=0)
+             RETURNING *",
+                params![archived, agent],
+                records::agent,
+            )
+            .optional()?
+            .context("agent busy, missing or in an archived workspace")
     }
 }
 

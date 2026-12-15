@@ -48,6 +48,9 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 | 33a2202 | 1,000 distinct signed enrollments, local policy caches, expiry, over-capacity denial and replacement. 417.31 s in one unoptimized loopback run. | docs/fleet-qualification.md |
 | 098daee | Chromium discovered a synthetic ACP profile from an empty cache, applied model/mode/thinking, signed in afresh, and resumed with the three selected values. Pinned codec also verified bundle errors and clear behavior. | apps/workspace/scripts/smoke-agent-config.mjs and apps/workspace/scripts/contract-host.mjs |
 | 4148ab5 | 133 Community tests, five managed-host tests, 20 Enterprise tests after adjusting the recovery fixture's timeout to include the HTTP budget and retry. Rebuilt production Chromium passed host, rewind and ACP journeys. The repeated 1,000-machine run passed; only the isolated verification read probe demonstrated a consistent improvement. | docs/fleet-qualification.md and enterprise/tests/http_lifecycle.rs |
+| 660a5c3 | Read-only policy simulation through the CLI and scoped HTTP API. 22 Enterprise tests and five managed-host tests passed. | docs/policy-simulation.md |
+| Agent archive | Chromium archived via /exit, located the read-only transcript from a fresh profile, and resumed the same native session. Storage pagination survived removal of the previous page boundary. | apps/workspace/scripts/smoke-agent-archive.mjs and crates/storage/tests/host.rs |
+| Catalog negotiation | Full and compact sockets, both cache validators, home scope and subscription-scoped reference updates were decoded by the pinned protocol client. | apps/workspace/scripts/test-support/queue-contract.mjs and crates/catalog/tests/compact.rs |
 
 The Rust tests and WebSocket contract run against synthetic providers, temporary
 worktrees and loopback services. The SSH fixture does not contact a real SSH server.

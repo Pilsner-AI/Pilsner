@@ -92,6 +92,7 @@ pub fn migrate(options: &MigrationOptions) -> Result<MigrationReport> {
     tx.execute_batch(include_str!("../../storage/src/005-rewind.sql"))?;
     tx.execute_batch(include_str!("../../storage/src/006-agent-usage.sql"))?;
     tx.execute_batch(include_str!("../../storage/src/007-thinking.sql"))?;
+    tx.execute_batch(include_str!("../../storage/src/008-archive.sql"))?;
     tx.execute_batch(
         "CREATE TABLE paseo_import_marker (format TEXT NOT NULL, host_id TEXT NOT NULL, source_snapshot TEXT NOT NULL);
          CREATE TABLE paseo_import_configuration (singleton INTEGER PRIMARY KEY CHECK(singleton=1), config TEXT NOT NULL);

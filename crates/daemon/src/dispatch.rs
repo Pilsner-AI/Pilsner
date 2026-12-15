@@ -322,6 +322,8 @@ impl Host {
                                 mode_id,
                                 thinking_option_id,
                                 last_usage: None,
+                                archived_at: None,
+                                labels: Default::default(),
                                 title,
                                 status: "idle".into(),
                                 session_id: None,
@@ -436,11 +438,15 @@ impl Host {
                 let id = string(&args, "id")?;
                 let archived = action.ends_with("archive");
                 let changed = id.clone();
-                self.db
+                let updated = self
+                    .db
                     .call(move |db| db.archive_agent(&id, archived))
                     .await?;
                 let _=self.events.send(json!({"agentId":changed,"kind":if archived{"agent_archived"}else{"agent_created"}}));
-                Ok(json!({"archived":archived}))
+                let _ = self
+                    .events
+                    .send(json!({"workspaceChanged":updated.workspace_id}));
+                Ok(json!({"archived":archived,"archivedAt":updated.archived_at}))
             }
             "terminal.list" => Ok(json!(self.terminal().await?.list().await?)),
             "terminal.create" => {

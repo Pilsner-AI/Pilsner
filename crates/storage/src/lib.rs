@@ -1,5 +1,7 @@
 //! SQLite state for a single host. Commands hold no transaction across external work.
 mod backup;
+mod history;
+pub use history::{HistoryPage, HistoryRow};
 mod records;
 mod rewind;
 pub use rewind::{Rewind, RewindOutcome};
@@ -17,7 +19,7 @@ use std::{path::Path, time::Duration};
 pub use turns::{SteerResult, Window};
 
 pub struct Store(Connection);
-const SCHEMA_VERSION: i64 = 7;
+const SCHEMA_VERSION: i64 = 8;
 
 /// A caller supplies the same key and body when retrying a lost response.
 fn receipt(
@@ -124,6 +126,9 @@ impl Store {
             }
             if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 6 {
                 tx.execute_batch(include_str!("007-thinking.sql"))?;
+            }
+            if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 7 {
+                tx.execute_batch(include_str!("008-archive.sql"))?;
             }
             ensure!(
                 tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?

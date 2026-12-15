@@ -8,6 +8,7 @@ mod schedules;
 mod subscriptions;
 mod timeline;
 use axum::extract::ws::{Message, WebSocket};
+use pilsner_catalog::compact::{self, Capabilities, Delivery, Scope};
 use pilsner_storage::{Agent, Project, Workspace};
 use pilsner_terminal_bridge::{Frame, TerminalBridge};
 use std::collections::HashSet;
@@ -20,12 +21,24 @@ fn catalog_frame(
     kind: &str,
     request: &Value,
     snapshot: pilsner_catalog::ProviderSnapshot,
+    caps: Capabilities,
 ) -> Value {
-    let mut payload = json!(snapshot);
-    if request["cwd"].as_str().is_none_or(str::is_empty) {
-        payload.as_object_mut().unwrap().remove("cwd");
+    let scope = if request["cwd"].as_str().is_none_or(str::is_empty) {
+        Scope::Global
+    } else {
+        Scope::Workspace
+    };
+    let delivery = if kind == "providers_snapshot_update" {
+        Delivery::Update {
+            subscription_id: None,
+        }
+    } else {
+        Delivery::Get(request)
+    };
+    match compact::payload(&snapshot, caps, scope, delivery) {
+        Ok(body) => session_frame(kind, body),
+        Err(_) => protocol_error(&request["requestId"], "could not encode provider snapshot"),
     }
-    session_frame(kind, payload)
 }
 fn project(p: &Project) -> Value {
     json!({"projectId":p.id,"projectDisplayName":p.name,"projectRootPath":p.root,"projectKind":p.kind,"projectKey":p.id})
@@ -43,7 +56,7 @@ fn snapshot(a: &Agent, w: &Workspace) -> Value {
        "supportsSessionPersistence":true,"supportsDynamicModes":false,"supportsMcpServers":false,
        "supportsReasoningStream":true,"supportsToolInvocations":true},"currentModeId":a.mode_id,
        "thinkingOptionId":a.thinking_option_id,
-       "availableModes":[],"pendingPermissions":[],"persistence":null,"labels":{}});
+       "availableModes":[],"pendingPermissions":[],"persistence":null,"labels":a.labels,"archivedAt":a.archived_at});
     if let Some(usage) = &a.last_usage {
         result["lastUsage"] = usage.clone();
     }
@@ -136,7 +149,7 @@ async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<(Value, Origin,
     );
     send(ws,session_frame("status",json!({"status":"server_info","protocolVersion":1,"serverId":host.server_id,
        "hostname":"Pilsner","version":env!("CARGO_PKG_VERSION"),"localCredentialAuth":true,"passwordConfigured":pass.is_some(),
-       "features":{"rewind":true,"timelineRewindOperations":hello["capabilities"]["timeline_rewind_operations"]==true,"ownedSubscriptions":true,"explicitEventSubscriptions":true,"agentMessageQueue":true,"nonAgentMessageQueue":true,"providerUsageList":true,"selectiveAgentTimeline":true,"workspaceMultiplicity":true,"projectList":true,"pilsnerProjection":true,"providersSnapshot":true,"terminalCollection":true,"terminal-restore-modes":true}}))).await?;
+       "features":{"archivedAgentsFilter":true,"agentHistorySearch":true,"rewind":true,"timelineRewindOperations":hello["capabilities"]["timeline_rewind_operations"]==true,"ownedSubscriptions":true,"explicitEventSubscriptions":true,"agentMessageQueue":true,"nonAgentMessageQueue":true,"providerUsageList":true,"selectiveAgentTimeline":true,"workspaceMultiplicity":true,"projectList":true,"pilsnerProjection":true,"providersSnapshot":true,"terminalCollection":true,"terminal-restore-modes":true}}))).await?;
     Ok((hello["capabilities"].clone(), origin, session))
 }
 async fn handle(
@@ -290,6 +303,57 @@ async fn handle(
                 result["modes"] = json!(entry.modes);
             }
             Ok(frame(&kind.replace("_request", "_response"), result))
+        }
+        "archive_agent_request" | "refresh_agent_request" => {
+            let id = super::dispatch::string(m, "agentId")?;
+            let archive = kind == "archive_agent_request";
+            let method = if archive {
+                "agent.archive"
+            } else {
+                "agent.restore"
+            };
+            let result = h.dispatch(principal, method, json!({"id":id}), key).await;
+            Ok(match result {
+                Ok(receipt) if archive => frame(
+                    "agent_archived",
+                    json!({"agentId":id, "archivedAt":receipt["archivedAt"]}),
+                ),
+                Ok(_) => frame("status", json!({"status":"agent_refreshed", "agentId":id})),
+                Err(e) => frame(
+                    "rpc_error",
+                    json!({"requestType":kind,"error":e.to_string()}),
+                ),
+            })
+        }
+        "fetch_agent_history_request" => {
+            let request = m.clone();
+            let result = h.db.call(move |db| db.history(&request)).await;
+            let history = match result {
+                Ok(page) => page,
+                Err(e) => {
+                    return Ok(frame(
+                        "rpc_error",
+                        json!({"requestType":kind,"error":e.to_string()}),
+                    ));
+                }
+            };
+            let mut entries = Vec::with_capacity(history.entries.len());
+            for row in history.entries {
+                let mut agent = snapshot(&row.agent, &row.workspace);
+                h.decorate(&mut agent).await;
+                let git = row.project.kind == "git";
+                entries.push(json!({"agent":agent,"project":{
+                    "projectKey":row.project.id,"projectName":row.project.name,"workspaceName":row.workspace.name,
+                    "checkout":{"cwd":row.workspace.cwd,"isGit":git,"currentBranch":row.branch.filter(|_|git),
+                    "remoteUrl":null,"isPaseoOwnedWorktree":false,"mainRepoRoot":null}
+                }}));
+            }
+            principal.check(h.policy.as_ref(), kind, m)?;
+            Ok(frame(
+                "fetch_agent_history_response",
+                json!({"entries":entries,
+                "pageInfo":{"hasMore":history.next.is_some(),"nextCursor":history.next,"prevCursor":null}}),
+            ))
         }
         "fetch_agent_request" | "cancel_agent_request" => {
             let id = super::dispatch::string(m, "agentId")?;
@@ -488,6 +552,7 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
     };
     let mut updates = h.events.subscribe();
     let mut probes = tokio::task::JoinSet::<Value>::new();
+    let catalog_caps = Capabilities::from_client(&capabilities);
     let mut usage = tokio::task::JoinSet::<Vec<Value>>::new();
     let mut watches = HashSet::new();
     let mut subs = subscriptions::Subscriptions {
@@ -612,7 +677,7 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                             } else { Discovery::Cached };
                             probes.spawn(async move {
                                 match host.provider_snapshot(&msg,discovery).await {
-                                    Ok(snapshot)=>catalog_frame("get_providers_snapshot_response",&msg,snapshot),
+                                    Ok(snapshot)=>catalog_frame("get_providers_snapshot_response",&msg,snapshot,catalog_caps),
                                     Err(e)=>protocol_error(&msg["requestId"],&e.to_string()),
                                 }
                             });
@@ -625,7 +690,7 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                                 let msg=m.clone();
                                 probes.spawn(async move {
                                     match host.provider_snapshot(&msg,Discovery::Refresh).await {
-                                        Ok(snapshot)=>catalog_frame("providers_snapshot_update",&msg,snapshot),
+                                        Ok(snapshot)=>catalog_frame("providers_snapshot_update",&msg,snapshot,catalog_caps),
                                         Err(e)=>protocol_error(&msg["requestId"],&e.to_string()),
                                     }
                                 });
