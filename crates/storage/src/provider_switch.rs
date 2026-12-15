@@ -61,6 +61,12 @@ pub fn switch_target(current: &Agent, target: &Value) -> Result<Agent> {
         .filter(|provider| !provider.is_empty())
         .context("missing target provider")?;
     let mut next = current.clone();
+    if target.get("sessionModeOnly") == Some(&Value::Bool(true)) {
+        anyhow::ensure!(
+            provider == current.provider,
+            "queued mode belongs to a different provider"
+        );
+    }
     if next.provider != provider {
         next.provider = provider.into();
         next.model = None;

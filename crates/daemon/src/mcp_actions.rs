@@ -30,6 +30,7 @@ struct Target {
 struct Prompt {
     agent_id: String,
     prompt: String,
+    session_mode: Option<String>,
     active_turn_behavior: Option<SendBehavior>,
     notify_on_finish: Option<bool>,
 }
@@ -97,10 +98,9 @@ impl Host {
         } = serde_json::from_value(request)?;
         let (method, target, prompt) = match action {
             "mcp.agent.send" => {
-                ensure!(
-                    args.get("sessionMode").is_none(),
-                    "sessionMode with send_agent_prompt is unsupported"
-                );
+                if let Some(mode) = args.get("sessionMode") {
+                    agent_config::choice(mode)?.context("invalid session mode")?;
+                }
                 ensure!(
                     args.get("activeTurnBehavior")
                         .is_none_or(|value| !value.is_null()),
@@ -194,6 +194,9 @@ impl Host {
             );
             let mut events = self.events.subscribe();
             let mut args = json!({"id":id,"prompt":prompt.prompt,"activeTurnBehavior":behavior});
+            if let Some(mode) = prompt.session_mode {
+                args["sessionMode"] = json!(mode);
+            }
             if let Some(sender) = &sender {
                 args["sourceAgentId"] = json!(sender.caller);
             }

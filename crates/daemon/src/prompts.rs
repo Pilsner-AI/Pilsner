@@ -139,6 +139,28 @@ impl Host {
         };
         let worker = self.lock_worker(&id).await;
         let worker = worker.as_ref().map(|(worker, _)| worker);
+        if let Some(mode) = args.get("sessionMode") {
+            ensure!(
+                detailed && action == "agent.send",
+                "session mode requires MCP delivery"
+            );
+            let mode = agent_config::choice(mode)?.context("invalid session mode")?;
+            let aid = id.clone();
+            let receipt = key.clone();
+            let (current, replay) = self
+                .db
+                .call(move |db| Ok((db.agent(&aid)?, db.has_message_receipt(&receipt)?)))
+                .await?;
+            let target = json!({
+                "provider":current.provider, "modeId":mode,
+                "sessionModeOnly":true, "delegated":source.is_some()
+            });
+            if !replay {
+                self.prepare_switch(&principal, &current, &target, false)
+                    .await?;
+            }
+            parts.provider_switch = Some(target);
+        }
         let grants = self.grants.clone();
         let completion = self.completion.clone();
         let agent = id.clone();

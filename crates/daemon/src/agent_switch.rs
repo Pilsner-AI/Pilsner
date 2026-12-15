@@ -26,7 +26,7 @@ pub(super) fn scope(a: &Agent, launch: &LaunchRequest) -> Value {
 }
 
 impl Host {
-    async fn prepare_switch(
+    pub(super) async fn prepare_switch(
         &self,
         actor: &Principal,
         current: &Agent,
@@ -34,6 +34,34 @@ impl Host {
         images: bool,
     ) -> Result<(LaunchRequest, Value)> {
         let next = switch_target(current, target)?;
+        let mode_only = target["sessionModeOnly"] == true;
+        if mode_only {
+            let mode = next.mode_id.as_ref().context("missing session mode")?;
+            let settings = self.config.read().await;
+            let profile = settings.providers.get(&current.provider);
+            if target["delegated"] == true {
+                let source = current.mode_id.as_ref().or_else(|| {
+                    if current.session_id.is_none() {
+                        profile?.default_mode_id.as_ref()
+                    } else {
+                        None
+                    }
+                });
+                ensure!(
+                    source == Some(mode)
+                        || source
+                            .and_then(|id| profile?.agent_mode_transitions.get(id))
+                            .is_some_and(|allowed| allowed.contains(mode)),
+                    "agent cannot request this mode transition"
+                );
+            }
+            actor.check(
+                self.policy.as_ref(),
+                "agent.configure",
+                &json!({"agentId":current.id,"id":current.id,"workspaceId":current.workspace_id,
+                    "config":{"modeId":mode}}),
+            )?;
+        }
         if images {
             prompts::check_adapter(&self.config.read().await.catalog, &next.provider)?;
         }
@@ -44,14 +72,16 @@ impl Host {
             "agent.configure.effective",
             &effective,
         )?;
-        self.validate_options(
-            actor,
-            &effective,
-            &next.provider,
-            next.model.as_deref(),
-            &next.provider_options,
-        )
-        .await?;
+        if !mode_only {
+            self.validate_options(
+                actor,
+                &effective,
+                &next.provider,
+                next.model.as_deref(),
+                &next.provider_options,
+            )
+            .await?;
+        }
         Ok((launch, effective))
     }
 
@@ -200,6 +230,15 @@ impl Host {
         else {
             return Ok(None);
         };
+        let mode_revision = if head
+            .target
+            .as_ref()
+            .is_some_and(|t| t["sessionModeOnly"] == true)
+        {
+            Some(self.config.read().await.launch_revision.clone())
+        } else {
+            None
+        };
         let (template, effective) = if let Some(target) = &head.target {
             self.prepare_switch(&actor, &current, target, head.has_images)
                 .await?
@@ -217,6 +256,18 @@ impl Host {
         let policy = self.policy.clone();
         let principal = actor.clone();
         let checked = effective.clone();
+        // Keep the validated mode arguments and transition rules pinned
+        // until the same queue head is committed.
+        let settings = if let Some(revision) = mode_revision {
+            let settings = self.config.read().await;
+            ensure!(
+                Arc::ptr_eq(&settings.launch_revision, &revision),
+                "session mode configuration changed"
+            );
+            Some(settings)
+        } else {
+            None
+        };
         let claim = self
             .db
             .call(move |db| {
@@ -224,6 +275,7 @@ impl Host {
                 db.claim_authorized(&aid, &head.id)
             })
             .await?;
+        drop(settings);
         let Some(claim) = claim else { return Ok(None) };
         worker.runtime.rebind_idle(template).await?;
         worker.set_scope(effective);

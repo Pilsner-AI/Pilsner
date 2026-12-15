@@ -22,7 +22,10 @@ use std::{
 };
 use tokio::time::{sleep, timeout};
 
-struct HostPolicy(AtomicBool);
+struct HostPolicy {
+    allowed: AtomicBool,
+    gate: &'static str,
+}
 impl AccessPolicy for HostPolicy {
     fn authorize(
         &self,
@@ -37,7 +40,15 @@ impl AccessPolicy for HostPolicy {
                 input["provider"] == "codex" && input["model"] == "review-model",
                 "expected resolved provider and model"
             );
-            ensure!(self.0.load(Ordering::SeqCst), "turn no longer permitted");
+        }
+        if method == self.gate {
+            if method == "agent.configure.effective" {
+                ensure!(input["modeId"] == "audit", "missing effective mode");
+            }
+            ensure!(
+                self.allowed.load(Ordering::SeqCst),
+                "turn no longer permitted"
+            );
         }
         Ok(())
     }
@@ -45,6 +56,15 @@ impl AccessPolicy for HostPolicy {
 
 #[tokio::test]
 async fn accepted_prompt_is_held_when_turn_authority_changes() -> Result<()> {
+    check_held_prompt("agent.turn").await
+}
+
+#[tokio::test]
+async fn queued_mode_revocation_leaves_the_original_mode_and_holds_the_prompt() -> Result<()> {
+    check_held_prompt("agent.configure.effective").await
+}
+
+async fn check_held_prompt(gate: &'static str) -> Result<()> {
     let dir = tempfile::tempdir()?;
     let home = dir.path().join("home");
     pilsner_daemon::init_home(&home)?;
@@ -55,10 +75,14 @@ async fn accepted_prompt_is_held_when_turn_authority_changes() -> Result<()> {
         serde_json::to_vec(&json!({
             "listen":"127.0.0.1:0","providers":{"codex":{"command":"python3",
             "args":[fixture,"codex"],"env":{"PILSNER_PERMISSION_FIXTURE":"file"},
+            "modes":[{"id":"audit","label":"Audit"}],
             "models":[{"id":"review-model","aliases":["review"]}],"defaultModel":"review"}}
         }))?,
     )?;
-    let policy = Arc::new(HostPolicy(AtomicBool::new(true)));
+    let policy = Arc::new(HostPolicy {
+        allowed: AtomicBool::new(true),
+        gate,
+    });
     let daemon = DaemonFixture::start(
         &home,
         serve_with_policy(home.clone(), None, None, policy.clone()),
@@ -85,10 +109,16 @@ async fn accepted_prompt_is_held_when_turn_authority_changes() -> Result<()> {
         }
     })
     .await??;
-    let receipt = client
-        .request("agent.send", json!({"id":id,"prompt":"second"}))
-        .await?;
-    policy.0.store(false, Ordering::SeqCst);
+    let receipt = if gate == "agent.turn" {
+        client
+            .request("agent.send", json!({"id":id,"prompt":"second"}))
+            .await?
+    } else {
+        client.request("mcp.agent.send", json!({"args":{
+            "agentId":id,"prompt":"second","sessionMode":"audit","activeTurnBehavior":"queue"
+        }})).await?
+    };
+    policy.allowed.store(false, Ordering::SeqCst);
     client
         .request(
             "permission.resolve",
@@ -108,6 +138,8 @@ async fn accepted_prompt_is_held_when_turn_authority_changes() -> Result<()> {
     let queued = client.request("queue.list", json!({"id":id})).await?;
     assert_eq!(queued[0]["id"], receipt["messageId"]);
     assert_eq!(queued[0]["held"], true);
+    let after = client.request("agent.get", json!({"id":id})).await?;
+    assert_eq!(after["modeId"], agent["modeId"]);
     let logs = client.request("agent.logs", json!({"id":id})).await?;
     let rows = logs.as_array().unwrap();
     assert_eq!(
