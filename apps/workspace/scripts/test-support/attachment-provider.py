@@ -1,12 +1,17 @@
 """Record synthetic Codex native requests; a single selected prompt waits for interruption."""
+import base64
+import hashlib
 import json
 from pathlib import Path
+import stat
 import sys
 from uuid import uuid4
 
 journal = Path(sys.argv[1])
 held_prompt = sys.argv[2]
-assert sys.argv[3:] == ["app-server"]
+expected_png = base64.b64decode(sys.argv[3], validate=True)
+assert expected_png.startswith(b"\x89PNG\r\n\x1a\n")
+assert sys.argv[4:] == ["app-server"]
 thread = "attachment-fixture-thread"
 held_turn = None
 
@@ -24,8 +29,24 @@ for line in sys.stdin:
     method, params = request["method"], request.get("params", {})
     if method == "initialized":
         continue
+    images = []
+    if method == "turn/start":
+        for block in params["input"]:
+            if block["type"] != "localImage":
+                assert block["type"] == "text", block["type"]
+                continue
+            path = Path(block["path"])
+            assert path.is_absolute()
+            info = path.lstat()
+            parent_mode = path.parent.stat().st_mode
+            assert stat.S_ISREG(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o600
+            assert stat.S_IMODE(parent_mode) == 0o700
+            image = path.read_bytes()
+            assert image == expected_png
+            images.append({"path": str(path), "size": len(image), "mode": stat.S_IMODE(info.st_mode),
+                           "parentMode": stat.S_IMODE(parent_mode), "sha256": hashlib.sha256(image).hexdigest()})
     with journal.open("a", encoding="utf-8") as output:
-        print(json.dumps({"method": method, "params": params}), file=output)
+        print(json.dumps({"method": method, "params": params, "images": images}), file=output)
     request_id = request["id"]
     if method == "initialize":
         result = {"userAgent": "codex/0.159.0"}
@@ -38,7 +59,7 @@ for line in sys.stdin:
         turn = uuid4().hex
         emit({"id": request_id, "result": {"turn": {"id": turn}}})
         event("turn/started", turn={"id": turn})
-        if params["input"][0].get("text") == held_prompt:
+        if any(block.get("text") == held_prompt for block in params["input"]):
             held_turn = turn
             event("item/agentMessage/delta", turnId=turn, delta="Fixture is holding this turn")
         else:

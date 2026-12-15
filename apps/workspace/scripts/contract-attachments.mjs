@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -41,6 +41,10 @@ const png = {
   mimeType: "image/png",
   data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
 };
+const expectedImage = Buffer.from(png.data, "base64");
+const expectedSha256 = createHash("sha256").update(expectedImage).digest("hex");
+const missingFile = join(root, "does-not-exist.png");
+const forgedFile = join(root, "forged-upload.png");
 const malformed = { ...png, data: "not a Base64 image!" };
 const wrongBytes = {
   ...png,
@@ -49,10 +53,11 @@ const wrongBytes = {
 const upload = {
   type: "uploaded_file",
   id: "fixture-file",
-  fileName: "fake.txt",
-  mimeType: "text/plain",
-  size: 4,
-  path: join(root, "does-not-exist.txt"),
+  fileName: "forged-upload.png",
+  mimeType: "image/png",
+  size: expectedImage.length,
+  path: forgedFile,
+  role: "image",
 };
 const text = (value, contextKind) => ({
   type: "text",
@@ -74,6 +79,7 @@ const issue = {
 
 mkdirSync(home, { mode: 0o700 });
 mkdirSync(cwd, { mode: 0o700 });
+writeFileSync(forgedFile, expectedImage, { mode: 0o600 });
 writeFileSync(
   join(home, "config.json"),
   JSON.stringify({
@@ -87,7 +93,7 @@ writeFileSync(
       ),
       codex: {
         command: process.env.PILSNER_TEST_PYTHON ?? "/usr/bin/python3",
-        args: ["-B", fixture, journal, heldPrompt],
+        args: ["-B", fixture, journal, heldPrompt, png.data],
         probe: false,
       },
     },
@@ -149,17 +155,51 @@ function rejected(reply, why) {
   assert.notEqual(reply.accepted, true);
 }
 
-function richInput(turn, prompt, markers) {
+const imagePaths = () =>
+  turns().flatMap((turn) => turn.images.map((image) => image.path));
+
+function assertNoImageLeak(value) {
+  const encoded = JSON.stringify(value);
+  for (const secret of [png.data, forgedFile, missingFile, ...imagePaths()]) {
+    assert.ok(
+      !encoded.includes(secret),
+      "An image or host file path escaped into the client projection",
+    );
+  }
+}
+
+async function richInput(turn, prompt, markers, hasImage = true) {
   assert.equal(turn.params.threadId, thread);
   const input = turn.params.input;
-  const images = input.filter(({ type }) => type === "image");
-  assert.deepEqual(images, [
-    { type: "image", url: "data:image/png;base64," + png.data },
-  ]);
-  assert.equal(input.at(-1).type, "image");
+  const images = input.filter(({ type }) => type === "localImage");
+  if (hasImage) {
+    assert.equal(images.length, 1);
+    const { path } = images[0];
+    assert.equal(input.at(-1).type, "localImage");
+    assert.deepEqual(turn.images, [
+      {
+        path,
+        size: expectedImage.length,
+        mode: 0o600,
+        parentMode: 0o700,
+        sha256: expectedSha256,
+      },
+    ]);
+    const deadline = Date.now() + 8_000;
+    while (existsSync(path)) {
+      assert.ok(
+        Date.now() < deadline,
+        "Native image file remained after its provider exited",
+      );
+      await delay(20);
+    }
+  } else {
+    assert.deepEqual(images, []);
+    assert.deepEqual(turn.images, []);
+  }
   const context = input
     .filter(({ type }) => type === "text")
-    .map((item) => item.text)
+    .map(({ text }) => text)
     .join("\n");
   let next = 0;
   for (const marker of markers) {
@@ -168,7 +208,8 @@ function richInput(turn, prompt, markers) {
     assert.ok(at >= next, JSON.stringify({ marker, context }));
     next = at + marker.length;
   }
-  assert.equal(context.split(prompt).length, 2, context);
+  if (prompt) assert.equal(context.split(prompt).length, 2, context);
+  return context;
 }
 
 try {
@@ -201,7 +242,7 @@ try {
   assert.equal(cli("wait", agentId).status, "idle");
   assert.equal(cli("agent", "inspect", agentId).sessionId, thread);
   assert.equal(turns().length, 1);
-  richInput(turns()[0], create.initialPrompt, [
+  await richInput(turns()[0], create.initialPrompt, [
     history.text,
     note.text,
     issue.title,
@@ -239,9 +280,25 @@ try {
     /image|png/i,
   );
   rejected(
-    await send({ ...invalidMessage, attachments: [upload] }),
+    await send({ ...invalidMessage, images: [], attachments: [upload] }),
     /unsupported|upload|attachment/i,
   );
+  rejected(
+    await send({
+      ...invalidMessage,
+      images: [{ ...png, mimeType: "image/svg+xml" }],
+    }),
+    /mime|image|type/i,
+  );
+  rejected(
+    await send({
+      ...invalidMessage,
+      images: [],
+      attachments: [{ ...upload, path: missingFile }],
+    }),
+    /unsupported|upload|attachment|file/i,
+  );
+  assert.deepEqual(readFileSync(forgedFile), expectedImage);
   assert.deepEqual((await sync()).snapshot.items, []);
   assert.equal(turns().length, 1);
 
@@ -270,6 +327,7 @@ try {
   const queuedView = async (held) => {
     const response = await sync();
     assert.equal(response.error, null);
+    assertNoImageLeak(response);
     const pending = response.snapshot.items
       .map(({ value }) => value)
       .filter((row) => row.state === "queued");
@@ -299,18 +357,44 @@ try {
   const promotion = await socket.rpc("agent.queue.promote.request", {
     agentId,
     messageId: queued.messageId,
+    activeTurnBehavior: "steer",
   });
   assert.equal(promotion.promoted, true, JSON.stringify(promotion));
   assert.equal(cli("wait", agentId).status, "idle");
   assert.deepEqual((await sync()).snapshot.items, []);
   assert.equal(turns().length, 3);
-  richInput(turns()[2], queued.text, [queuedText.text]);
+  await richInput(turns()[2], queued.text, [queuedText.text]);
+
+  const imageOnly = await send({
+    messageId: randomUUID(),
+    text: "",
+    images: [png],
+  });
+  assert.equal(imageOnly.accepted, true, JSON.stringify(imageOnly));
+  assert.equal(cli("wait", agentId).status, "idle");
+  assert.equal(turns().length, 4);
+  assert.equal((await richInput(turns()[3], "", [])).trim(), "");
+
+  const contextOnly = text("fixture-context-only-71");
+  const contextAdmission = await send({
+    messageId: randomUUID(),
+    text: "",
+    attachments: [contextOnly],
+  });
+  assert.equal(
+    contextAdmission.accepted,
+    true,
+    JSON.stringify(contextAdmission),
+  );
+  assert.equal(cli("wait", agentId).status, "idle");
+  assert.equal(turns().length, 5);
+  await richInput(turns()[4], "", [contextOnly.text], false);
 
   const ordinary = "One ordinary follow-up without attachments";
   cli("send", agentId, ordinary);
   assert.equal(cli("wait", agentId).status, "idle");
-  assert.equal(turns().length, 4);
-  const ordinaryInput = turns()[3].params.input;
+  assert.equal(turns().length, 6);
+  const ordinaryInput = turns()[5].params.input;
   assert.deepEqual(
     ordinaryInput.map(({ type, text }) => ({ type, text })),
     [{ type: "text", text: ordinary }],
@@ -325,13 +409,29 @@ try {
         event.method === "thread/resume" && event.params.threadId === thread,
     ),
   );
-  const prompts = cli("logs", agentId)
+  const logs = cli("logs", agentId);
+  assertNoImageLeak(logs);
+  for (const item of [
+    history.text,
+    note.text,
+    issue.body,
+    queuedText.text,
+    contextOnly.text,
+  ]) {
+    assert.ok(
+      !JSON.stringify(logs).includes(item),
+      "Provider-only context escaped into CLI logs",
+    );
+  }
+  const prompts = logs
     .filter((event) => event.kind === "user_message")
     .map((event) => event.data.text);
   assert.deepEqual(prompts, [
     create.initialPrompt,
     heldPrompt,
     queued.text,
+    "",
+    "",
     ordinary,
   ]);
   console.log(
