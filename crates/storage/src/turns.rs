@@ -105,10 +105,7 @@ impl Store {
                 "INSERT INTO queue(id,agent_id,prompt,client_id) VALUES(?1,?2,?3,?4)",
                 params![id, agent, prompt, client_id],
             )?;
-            tx.execute(
-                "UPDATE queue SET held=0 WHERE agent_id=?1 AND dispatch='pending'",
-                [agent],
-            )?;
+            // A new submission is not permission to replay imported or cancelled work.
             tx.execute(
                 "UPDATE agents SET status='initializing' WHERE id=?1 AND status!='running'",
                 [agent],
@@ -161,10 +158,13 @@ impl Store {
         Ok(())
     }
     pub fn hold(&mut self, agent: &str) -> Result<()> {
-        self.0.execute(
+        let tx = self.0.transaction()?;
+        tx.execute(
             "UPDATE queue SET held=1 WHERE agent_id=?1 AND dispatch='pending'",
             [agent],
         )?;
+        tx.execute("UPDATE agents SET status='idle' WHERE id=?1 AND status='initializing' AND NOT EXISTS(SELECT 1 FROM queue WHERE agent_id=?1 AND dispatch='started')", [agent])?;
+        tx.commit()?;
         Ok(())
     }
 

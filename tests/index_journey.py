@@ -88,6 +88,8 @@ with tempfile.TemporaryDirectory(prefix="pilsner-index-") as directory:
         second = cli("--key", "ws-second", "workspace", "create", checkout)["id"]
         assert first != second
         assert index("search", first, "autumnsignal")[0]["path"] == "Orchard notes/orchard.txt"
+        assert cli("search", first, "autumnsignal", "--limit", "1")[0]["path"] == "Orchard notes/orchard.txt"
+        assert cli("search", first, "orchard", "--scope", "paths")
         assert index("quick_open", second, "orchard")[0]["path"].startswith("Orchard notes")
         assert not index("search", first, "privateexclusionmarker")
         assert not index("quick_open", first, "exclude-me")
@@ -119,6 +121,7 @@ with tempfile.TemporaryDirectory(prefix="pilsner-index-") as directory:
         agent = cli("run", "--workspace", first, "firstconversationmarker")["id"]
         assert any(row["conversationId"] == agent for row in index("conversations", first, "firstconversationmarker"))
         assert not index("conversations", second, "firstconversationmarker")
+        assert not cli("search", second, "firstconversationmarker", "--scope", "conversations")
         cli("send", agent, "secondconversationmarker")
         cli("wait", agent)
         assert any(row["conversationId"] == agent for row in index("conversations", first, "secondconversationmarker"))

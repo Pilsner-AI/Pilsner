@@ -66,6 +66,15 @@ enum Command {
     Queue(Queue),
     #[command(subcommand)]
     Provider(Provider),
+    /// Search workspace content, paths or agent conversations using the host index.
+    Search {
+        workspace: String,
+        query: String,
+        #[arg(long, default_value="files", value_parser=["files","paths","conversations"])]
+        scope: String,
+        #[arg(long, default_value_t=25, value_parser=clap::value_parser!(u16).range(1..=100))]
+        limit: u16,
+    },
     /// Inspect and decide one-time requests from a running provider.
     #[command(subcommand)]
     Permission(Permission),
@@ -638,6 +647,19 @@ async fn execute(cli: Cli) -> Result<()> {
         }) => (
             "permission.resolve",
             json!({"id":agent,"requestId":request,"choice":choice.replace('-',"_")}),
+        ),
+        Command::Search {
+            workspace,
+            query,
+            scope,
+            limit,
+        } => (
+            match scope.as_str() {
+                "paths" => "index.quick_open",
+                "conversations" => "index.conversations",
+                _ => "index.search",
+            },
+            json!({"workspaceId":workspace,"query":query,"limit":limit}),
         ),
         Command::Queue(q) => match q {
             Queue::List { id } => ("queue.list", json!({"id":id})),

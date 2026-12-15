@@ -71,6 +71,31 @@ fn accepted_work_is_never_automatically_resent_after_crash() -> anyhow::Result<(
 }
 
 #[test]
+fn new_messages_do_not_release_held_prompts() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("host.db");
+    let mut db = Store::open(&file)?;
+    let id = prepare(&mut db)?.id;
+    db.hold(&id)?;
+    assert_eq!(db.agent(&id)?.status, "idle");
+    let held = db.pending(&id)?[0].id.clone();
+    drop(db);
+    let mut db = Store::open(&file)?;
+    db.enqueue_with_message(&id, "fresh", "new work", Some("browser-msg"))?;
+    drop(db);
+    let mut db = Store::open(&file)?;
+    let (text, event) = db.claim(&id)?.unwrap();
+    assert_eq!(text, "new work");
+    assert_eq!(event.data["clientMessageId"], "browser-msg");
+    db.record(&id, "completed", json!({}))?;
+    assert!(db.claim(&id)?.is_none());
+    assert!(db.pending(&id)?[0].held);
+    db.update_pending(&id, &held, "promote", None)?;
+    assert_eq!(db.claim(&id)?.unwrap().0, "review");
+    Ok(())
+}
+
+#[test]
 fn newer_database_is_not_replaced() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("host.db");
