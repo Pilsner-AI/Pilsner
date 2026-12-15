@@ -255,6 +255,25 @@ run:
     await preview.click();
     await page.getByText("Enter a valid IANA time zone", { exact: false }).waitFor();
     assert.equal(await editor.inputValue(), draft);
+    const extraTimes = page.getByLabel("Additional local times");
+    const diagonal = Array.from({ length: 24 }, (_, n) => {
+      const part = String(n).padStart(2, "0");
+      return part + ":" + part;
+    });
+    await zone.fill("UTC");
+    await page.getByLabel("Local time", { exact: true }).fill(diagonal[0]);
+    await extraTimes.fill(diagonal.slice(1).join(", "));
+    await preview.click();
+    await page.getByRole("heading", { name: "Next occurrences in UTC", exact: true }).waitFor();
+    const wideRule = await page.locator("#schedule-fragment").textContent();
+    assert.match(wideRule, /FREQ=DAILY;BYDAY=MO,FR;/);
+    assert.match(wideRule, /BYSETPOS=[^"]*,-1"/);
+    for (const row of await page.locator("#schedule-occurrences time").evaluateAll(items => items.map(item => item.dateTime))) {
+      assert.ok(diagonal.includes(row.slice(11, 16)), row);
+      assert.ok([1, 5].includes(new Date(row).getUTCDay()));
+    }
+    await page.getByLabel("Local time", { exact: true }).fill("08:15");
+    await extraTimes.fill("16:45");
     await zone.fill("America/New_York");
     await preview.click();
     await page.getByRole("heading", { name: "Next occurrences in America/New_York" }).waitFor();

@@ -71,10 +71,8 @@ struct Occurrence {
 }
 
 fn preset_times(time: &str, additional: &[String]) -> Result<Vec<NaiveTime>, String> {
-    // Seven times on seven days need at most 343 candidate positions; RFC 5545
-    // limits BYSETPOS to 366, even when every hour and minute differs.
-    if additional.len() >= 7 {
-        return Err("Choose no more than seven local times.".into());
+    if additional.len() >= 24 {
+        return Err("Choose no more than 24 local times.".into());
     }
     let mut times = std::iter::once(time)
         .chain(additional.iter().map(String::as_str))
@@ -92,9 +90,29 @@ fn preset_times(time: &str, additional: &[String]) -> Result<Vec<NaiveTime>, Str
     Ok(times)
 }
 
-fn add_time_pairs(rule: &mut String, times: &[NaiveTime], days: usize) {
+fn selection_positions(
+    positions: &[usize],
+    size: usize,
+    days: usize,
+    limit: usize,
+) -> Option<Vec<i32>> {
+    let total = size * days;
+    (0..days)
+        .flat_map(|day| positions.iter().map(move |pos| day * size + pos))
+        .map(|position| {
+            if position <= limit {
+                Some(position as i32)
+            } else {
+                let from_end = total - position + 1;
+                (from_end <= limit).then_some(-(from_end as i32))
+            }
+        })
+        .collect()
+}
+
+fn add_time_pairs(rule: &mut String, times: &[NaiveTime], days: usize) -> Result<(), String> {
     if times.len() == 1 {
-        return;
+        return Ok(());
     }
     let hours = times.iter().map(NaiveTime::hour).collect::<BTreeSet<_>>();
     let minutes = times.iter().map(NaiveTime::minute).collect::<BTreeSet<_>>();
@@ -121,17 +139,28 @@ fn add_time_pairs(rule: &mut String, times: &[NaiveTime], days: usize) {
                 times.binary_search(&time).is_ok().then_some(index + 1)
             })
             .collect::<Vec<_>>();
-        let all = (0..days)
-            .flat_map(|day| {
-                positions
-                    .iter()
-                    .map(move |pos| (day * size + pos).to_string())
+        let selected = if rule.starts_with("FREQ=WEEKLY;") {
+            // The recurrence library accepts only +/-53 for weekly positions.
+            // These presets repeat every week, so a daily rule with the same
+            // BYDAY filter is equivalent and selects positions within each day.
+            selection_positions(&positions, size, days, 53).or_else(|| {
+                rule.replace_range(.."FREQ=WEEKLY".len(), "FREQ=DAILY");
+                selection_positions(&positions, size, 1, 366)
             })
-            .collect::<Vec<_>>()
-            .join(",");
+        } else {
+            selection_positions(&positions, size, 1, 366)
+        }
+        .ok_or("These times cannot be represented in a single recurrence.")?;
         rule.push_str(";BYSETPOS=");
-        rule.push_str(&all);
+        rule.push_str(
+            &selected
+                .iter()
+                .map(i32::to_string)
+                .collect::<Vec<_>>()
+                .join(","),
+        );
     }
+    Ok(())
 }
 
 pub(crate) fn preview(input: PresetInput, now: i64) -> Result<PresetPreview, String> {
@@ -160,7 +189,7 @@ pub(crate) fn preview(input: PresetInput, now: i64) -> Result<PresetPreview, Str
         (Preset::Weekly, None, _) => return Err("Choose a day for the weekly preset.".into()),
         _ => return Err("Choose a day only for the weekly preset.".into()),
     };
-    add_time_pairs(&mut rule, &times, days);
+    add_time_pairs(&mut rule, &times, days)?;
     let recurrence = ScheduleRecurrence {
         start: start.format("%Y-%m-%dT%H:%M:%S").to_string(),
         timezone: zone.name().into(),
@@ -351,6 +380,61 @@ mod tests {
     }
 
     #[test]
+    fn accepts_24_exact_times_without_crossing_pairs_or_weekday_filters() {
+        let times: Vec<_> = (0..24).map(|n| format!("{n:02}:{n:02}")).collect();
+        let result = at(
+            json!({"preset":"weekly","weekdays":["friday","monday"],"time":times[0],
+                "additional_times":times[1..],"timezone":"UTC"}),
+            "2026-01-04T21:00:00Z",
+        )
+        .unwrap();
+        let recurrence: ScheduleRecurrence =
+            serde_json::from_value(result["recurrence"].clone()).unwrap();
+        assert!(recurrence.rule.starts_with("FREQ=DAILY;BYDAY=MO,FR;"));
+        assert!(recurrence.rule.contains(",-1"));
+        let schedule = Schedule::parse(&EventRule {
+            recurrence: Some(recurrence),
+            ..Default::default()
+        })
+        .unwrap();
+        let mut cursor = DateTime::parse_from_rfc3339("2026-01-04T21:00:00Z")
+            .unwrap()
+            .timestamp_millis();
+        for date in ["2026-01-05", "2026-01-09", "2026-01-12"] {
+            for time in &times {
+                cursor = schedule.next(cursor, None).unwrap();
+                assert_eq!(
+                    DateTime::from_timestamp_millis(cursor)
+                        .unwrap()
+                        .to_rfc3339_opts(SecondsFormat::Secs, true),
+                    format!("{date}T{time}:00Z"),
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn wide_selections_keep_compact_native_rules_when_possible() {
+        let hourly = at(
+            json!({"preset":"weekdays","time":"00:00",
+                "additional_times":(1..24).map(|h|format!("{h:02}:00")).collect::<Vec<_>>(),"timezone":"UTC"}),
+            "2026-01-04T21:00:00Z",
+        ).unwrap();
+        let rule = hourly["recurrence"]["rule"].as_str().unwrap();
+        assert!(rule.starts_with("FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;"));
+        assert!(!rule.contains("BYSETPOS"));
+
+        let diagonal = at(
+            json!({"preset":"weekly","weekday":"monday","time":"00:00",
+                "additional_times":(1..8).map(|n|format!("{n:02}:{n:02}")).collect::<Vec<_>>(),"timezone":"UTC"}),
+            "2026-01-04T21:00:00Z",
+        ).unwrap();
+        let rule = diagonal["recurrence"]["rule"].as_str().unwrap();
+        assert!(rule.starts_with("FREQ=WEEKLY;BYDAY=MO;"));
+        assert!(rule.ends_with("BYSETPOS=1,10,19,28,37,46,-10,-1"));
+    }
+
+    #[test]
     fn rejects_invalid_preset_inputs() {
         for input in [
             json!({"preset":"daily","time":"24:00","timezone":"UTC"}),
@@ -360,7 +444,7 @@ mod tests {
             json!({"preset":"weekly","weekdays":["monday","monday"],"time":"09:00","timezone":"UTC"}),
             json!({"preset":"weekly","weekday":"monday","weekdays":["tuesday"],"time":"09:00","timezone":"UTC"}),
             json!({"preset":"daily","time":"09:00","additional_times":["09:00"],"timezone":"UTC"}),
-            json!({"preset":"daily","time":"09:00","additional_times":["18:00","19:00","20:00","21:00","22:00","23:00","23:30"],"timezone":"UTC"}),
+            json!({"preset":"daily","time":"23:01","additional_times":(0..24).map(|h|format!("{h:02}:00")).collect::<Vec<_>>(),"timezone":"UTC"}),
             json!({"preset":"weekdays","weekday":"monday","time":"09:00","timezone":"UTC"}),
         ] {
             assert!(at(input, "2025-01-01T00:00:00Z").is_err());
