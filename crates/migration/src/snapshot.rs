@@ -74,7 +74,12 @@ fn manifest(root: &Path) -> Result<BTreeMap<PathBuf, Metadata>> {
         }
     }
     if directory(&root.join("projects"))?.is_some() {
-        for name in ["projects/projects.json", "projects/workspaces.json"] {
+        for name in [
+            "projects/projects.json",
+            "projects/workspaces.json",
+            "projects/workspace-labels.json",
+            "projects/workspace-labels.transaction.json",
+        ] {
             add(name.into())?;
         }
     }

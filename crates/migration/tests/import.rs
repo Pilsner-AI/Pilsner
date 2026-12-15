@@ -491,3 +491,171 @@ fn reimport_never_overwrites_a_populated_destination_or_a_different_snapshot() {
     let updated = migrate(&opts).unwrap();
     assert_ne!(updated.source_snapshot, original.source_snapshot);
 }
+
+#[test]
+fn imports_workspace_and_agent_annotations_without_activating_helpers() {
+    let root = TempDir::new().unwrap();
+    let mut opts = fixture(root.path());
+    let source = &opts.source_home;
+    let catalog = "projects/workspace-labels.json";
+    write(
+        source,
+        catalog,
+        json!([
+            {"name": "Needs Review", "color": "violet"},
+            {"name": "Waiting", "color": "sky"},
+        ]),
+    );
+    let workspace_path = "projects/workspaces.json";
+    let mut workspaces: Value =
+        serde_json::from_slice(&fs::read(source.join(workspace_path)).unwrap()).unwrap();
+    workspaces[0]["title"] = json!("Renamed workspace");
+    workspaces[0]["pinnedAt"] = json!(NOW);
+    workspaces[0]["labels"] = json!([" needs  REVIEW ", "Needs Review", "Legacy"]);
+    workspaces[0]["metadata"] = json!({"fixture": {"nested": [true, null, 42]}});
+    let archived = json!({
+        "workspaceId": "wks_archive", "projectId": "prj_source",
+        "cwd": "/some/previous-checkout", "kind": "local_checkout",
+        "displayName": "Archived checkout", "title": "Past review",
+        "createdAt": NOW, "updatedAt": NOW, "archivedAt": NOW,
+        "pinnedAt": null, "labels": ["Waiting"], "metadata": {"fixture": "archive"}
+    });
+    workspaces.as_array_mut().unwrap().push(archived);
+    write(source, workspace_path, workspaces);
+
+    for (path, private) in [
+        ("agents/agt_a.json", false),
+        ("agents/project-digest/agt_b.json", true),
+    ] {
+        let mut agent: Value =
+            serde_json::from_slice(&fs::read(source.join(path)).unwrap()).unwrap();
+        agent["internal"] = json!(private);
+        agent["metadata"] = json!({"fixture": {"internal": private, "tags": ["one", "two"]}});
+        write(source, path, agent);
+    }
+
+    let journal = "projects/workspace-labels.transaction.json";
+    write(
+        source,
+        journal,
+        json!({"phase": "committed", "beforeLabels": [],
+        "afterLabels": [], "beforeWorkspaces": [], "afterWorkspaces": []}),
+    );
+    opts.dry_run = true;
+    let preview = migrate(&opts).unwrap();
+    assert!(
+        preview
+            .warnings
+            .iter()
+            .any(|w| w.contains("without catalog definitions"))
+    );
+    assert!(!opts.destination.exists());
+    opts.dry_run = false;
+    let first = migrate(&opts).unwrap();
+    assert_eq!(first.source_snapshot, preview.source_snapshot);
+
+    let db = Connection::open(&opts.destination).unwrap();
+    let labels = db
+        .prepare("SELECT key,name,color FROM workspace_labels ORDER BY key")
+        .unwrap()
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(
+        labels,
+        vec![
+            (
+                String::from("needs review"),
+                String::from("Needs Review"),
+                String::from("violet"),
+            ),
+            (
+                String::from("waiting"),
+                String::from("Waiting"),
+                String::from("sky")
+            ),
+        ]
+    );
+    let workspace = |id: &str| {
+        let (archived, data): (bool, String) = db
+            .query_row(
+                "SELECT archived,metadata FROM workspaces WHERE id=?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        (archived, serde_json::from_str::<Value>(&data).unwrap())
+    };
+    let (archived, data) = workspace("wks_source");
+    assert!(!archived);
+    assert_eq!(data["worktreeRoot"], "/some/repo-branch");
+    assert_eq!(data["title"], "Renamed workspace");
+    assert_eq!(data["pinnedAt"], NOW);
+    assert_eq!(data["labels"], json!(["Needs Review", "Legacy"]));
+    assert_eq!(
+        data["metadata"],
+        json!({"fixture": {"nested": [true, null, 42]}})
+    );
+    let (archived, data) = workspace("wks_archive");
+    assert!(archived);
+    assert_eq!(data["title"], "Past review");
+    assert!(data["pinnedAt"].is_null());
+    assert_eq!(data["labels"], json!(["Waiting"]));
+    assert_eq!(data["metadata"], json!({"fixture": "archive"}));
+
+    for (id, private) in [("agt_a", false), ("agt_b", true)] {
+        let (archived, internal, status, metadata): (bool, bool, String, String) = db
+            .query_row(
+                "SELECT archived,internal,status,metadata FROM agents WHERE id=?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            (archived, internal, status.as_str()),
+            (private, private, "idle")
+        );
+        assert_eq!(
+            serde_json::from_str::<Value>(&metadata).unwrap(),
+            json!({"fixture": {"internal": private, "tags": ["one", "two"]}})
+        );
+    }
+    drop(db);
+    assert!(migrate(&opts).unwrap().already_imported);
+    write(
+        source,
+        catalog,
+        json!([{"name": "Needs Review", "color": "amber"}]),
+    );
+    assert!(
+        migrate(&opts)
+            .unwrap_err()
+            .to_string()
+            .contains("exact snapshot")
+    );
+}
+
+#[test]
+fn refuses_workspace_annotation_snapshot_with_unresolved_transaction() {
+    let root = TempDir::new().unwrap();
+    let opts = fixture(root.path());
+    write(
+        &opts.source_home,
+        "projects/workspace-labels.transaction.json",
+        json!({"phase": "prepared", "beforeLabels": [], "afterLabels": [],
+            "beforeWorkspaces": [], "afterWorkspaces": []}),
+    );
+    let error = migrate(&opts).unwrap_err().to_string();
+    assert!(
+        error.contains("unresolved workspace label transaction"),
+        "{error}"
+    );
+    assert!(!opts.destination.exists());
+}

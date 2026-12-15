@@ -5,7 +5,7 @@ use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     fs::File,
     io::BufReader,
     path::Path,
@@ -336,6 +336,136 @@ pub fn import(
         report.warnings.push(format!(
             "Skipped {skipped_parents} missing, external or invalid agent parent links"
         ));
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct LabelDefinition {
+    name: String,
+    color: String,
+}
+
+#[derive(Deserialize)]
+struct LabelTransaction {
+    phase: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkspaceAnnotations {
+    workspace_id: String,
+    title: Option<String>,
+    pinned_at: Option<String>,
+    labels: Option<Vec<String>>,
+    metadata: Option<serde_json::Map<String, Value>>,
+}
+
+#[derive(Deserialize)]
+struct AgentAnnotations {
+    id: String,
+    metadata: Option<serde_json::Map<String, Value>>,
+}
+
+fn normalized_label(name: &str) -> String {
+    // Paseo follows ECMAScript whitespace when normalizing label names.
+    name.split(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}')
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+pub(super) fn import_annotations(
+    snapshot: &Snapshot,
+    tx: &Transaction<'_>,
+    report: &mut MigrationReport,
+) -> Result<()> {
+    let journal = snapshot
+        .path()
+        .join("projects/workspace-labels.transaction.json");
+    if journal.exists() {
+        let transaction: LabelTransaction = read(&journal)?;
+        ensure!(
+            transaction.phase == "committed",
+            "Paseo has an unresolved workspace label transaction; start and stop Paseo cleanly before importing"
+        );
+    }
+
+    let mut catalog = HashMap::new();
+    for label in registry::<LabelDefinition>(snapshot, "projects/workspace-labels.json")? {
+        let name = normalized_label(&label.name);
+        valid_key(&name, "workspace label")?;
+        let key = name.to_lowercase();
+        ensure!(
+            matches!(
+                label.color.as_str(),
+                "violet"
+                    | "sky"
+                    | "emerald"
+                    | "orange"
+                    | "pink"
+                    | "indigo"
+                    | "teal"
+                    | "red"
+                    | "amber"
+                    | "blue"
+            ),
+            "invalid Paseo workspace label color"
+        );
+        ensure!(
+            !catalog.contains_key(&key),
+            "duplicate Paseo workspace label"
+        );
+        tx.execute(
+            "INSERT INTO workspace_labels(key,name,color) VALUES (?1,?2,?3)",
+            params![key, name, label.color],
+        )?;
+        catalog.insert(key, name);
+    }
+
+    let mut uncatalogued = 0usize;
+    for ws in registry::<WorkspaceAnnotations>(snapshot, "projects/workspaces.json")? {
+        let mut seen = HashSet::new();
+        let mut labels = Vec::new();
+        for assigned in ws.labels.into_iter().flatten() {
+            let name = normalized_label(&assigned);
+            valid_key(&name, "workspace label assignment")?;
+            let key = name.to_lowercase();
+            if seen.insert(key.clone()) {
+                labels.push(if let Some(display_name) = catalog.get(&key) {
+                    display_name.clone()
+                } else {
+                    uncatalogued += 1;
+                    name
+                });
+            }
+        }
+        tx.execute(
+            "UPDATE workspaces SET metadata=json_set(metadata, '$.title', ?2, '$.pinnedAt', ?3,
+               '$.labels', json(?4), '$.metadata', json(?5)) WHERE id=?1",
+            params![
+                ws.workspace_id,
+                ws.title,
+                ws.pinned_at,
+                serde_json::to_string(&labels)?,
+                serde_json::to_string(&ws.metadata.unwrap_or_default())?,
+            ],
+        )?;
+    }
+    if uncatalogued > 0 {
+        report.warnings.push(format!(
+            "Preserved {uncatalogued} workspace label assignments without catalog definitions"
+        ));
+    }
+
+    for path in snapshot.files.iter().filter(|p| p.starts_with("agents")) {
+        let agent: AgentAnnotations = read(&snapshot.path().join(path))?;
+        if let Some(metadata) = agent.metadata {
+            tx.execute(
+                "UPDATE agents SET metadata=?2 WHERE id=?1",
+                params![agent.id, serde_json::to_string(&metadata)?],
+            )?;
+        }
     }
     Ok(())
 }
