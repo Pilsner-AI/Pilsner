@@ -201,10 +201,14 @@ impl Delivery {
         let caller = scope(&request.caller, &request.workspace);
         actor.check(self.policy.as_ref(), "agent.get", &caller)?;
         actor.check(self.policy.as_ref(), "agent.send", &caller)?;
-        // All interpolated values are host-generated IDs or host-defined
-        // outcomes. Never turn provider output, titles or errors into a prompt.
-        let text =
-            format!("Agent completion notice: agent {target} {outcome} (message {message}).");
+        // Imported agent identifiers need not be UUIDs. Keep arbitrary legacy
+        // strings out of the notice; the host message ID still identifies the work.
+        let subject = if safe_agent_id(&target) {
+            format!("agent {target}")
+        } else {
+            "the delegated agent".to_owned()
+        };
+        let text = format!("Agent completion notice: {subject} {outcome} (message {message}).");
         let key = format!("agent-completion-{message}");
         let (id, fresh) = db.enqueue_with_message(&request.caller, &key, &text, Some(&key))?;
         if fresh {
@@ -213,6 +217,18 @@ impl Delivery {
         }
         Ok(())
     }
+}
+
+fn safe_agent_id(id: &str) -> bool {
+    let hex = |text: &str, size| text.len() == size && text.bytes().all(|b| b.is_ascii_hexdigit());
+    if let Some(id) = id.strip_prefix("agt_") {
+        return hex(id, 32);
+    }
+    let mut fields = id.split('-');
+    [8, 4, 4, 4, 12]
+        .into_iter()
+        .all(|size| fields.next().is_some_and(|field| hex(field, size)))
+        && fields.next().is_none()
 }
 
 fn scope(agent: &str, workspace: &str) -> Value {
