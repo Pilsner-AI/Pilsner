@@ -57,6 +57,7 @@ case "$mode" in
     if [[ "$workspace" == core ]]; then
         cargo +1.97.1 build --locked -p pilsner-cli -p pilsner-terminal-worker -p pilsner-relay -p pilsner-mcp -p pilsner-automation
         python3 tests/host_journey.py target/debug/pilsner
+        python3 -B tests/daemon_status_cli_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/prompt_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/wait_cli_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/send_cli_journey.py "$PWD/target/debug/pilsner"

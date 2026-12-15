@@ -10,7 +10,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 JOURNEYS = (
-    "host_journey", "workspace_annotations", "mcp_workspace_journey",
+    "host_journey", "daemon_status_cli_journey", "workspace_annotations", "mcp_workspace_journey",
     "mcp_scripts_journey", "script_cli_journey", "mcp_provider_journey", "mcp_activity_journey",
     "mcp_schedules_journey", "mcp_terminal_journey", "prompt_journey",
     "wait_cli_journey", "send_cli_journey", "agent_attach_cli_journey",

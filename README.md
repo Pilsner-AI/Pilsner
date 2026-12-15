@@ -30,6 +30,12 @@ separate installations. The default is ~/.pilsner; the default bind address is
 127.0.0.1:0 to choose an available port. The local CLI reads its actual endpoint.
 Use --json for script output and --key to preserve operation identity on retry.
 
+Use `pilsner daemon status --format json` to check the selected home without
+starting the host. `localDaemon` differentiates a stopped instance, a locked
+instance that is not ready, and a published endpoint. `connectedDaemon`
+reports whether that endpoint answered the authenticated identity check.
+Bare `--json daemon status` retains the existing live status response.
+
 The local owner can run `pilsner --json daemon diagnostics` to check host
 memory on Linux, queue depth, prompts on hold, unresolved rewinds and running
 terminals or services. The report omits prompts, paths, commands and session
