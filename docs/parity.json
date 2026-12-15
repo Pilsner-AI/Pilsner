@@ -544,9 +544,12 @@
     "capability": "schedule/create.ts",
     "source": "paseo/packages/cli/src/commands/schedule/create.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/schedule_cli_journey.py",
+      "crates/cli/src/schedule.rs"
+    ]
   },
   {
     "id": "CLI-133F9DF46C4F",
@@ -670,9 +673,12 @@
     "capability": "schedule/inspect.ts",
     "source": "paseo/packages/cli/src/commands/schedule/inspect.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/schedule_cli_journey.py",
+      "crates/cli/src/schedule.rs"
+    ]
   },
   {
     "id": "CLI-2D5148EAD0A8",
@@ -724,9 +730,12 @@
     "capability": "schedule/delete.ts",
     "source": "paseo/packages/cli/src/commands/schedule/delete.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/schedule_cli_journey.py",
+      "crates/cli/src/schedule.rs"
+    ]
   },
   {
     "id": "CLI-385B6C3C8F16",
@@ -825,9 +834,12 @@
     "capability": "schedule/update.ts",
     "source": "paseo/packages/cli/src/commands/schedule/update.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/schedule_cli_journey.py",
+      "crates/cli/src/schedule.rs"
+    ]
   },
   {
     "id": "CLI-599F9A4D54A1",
@@ -843,9 +855,12 @@
     "capability": "schedule/run-once.ts",
     "source": "paseo/packages/cli/src/commands/schedule/run-once.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/schedule_cli_journey.py",
+      "crates/cli/src/schedule.rs"
+    ]
   },
   {
     "id": "CLI-5AAFAD338CC5",
@@ -987,9 +1002,12 @@
     "capability": "schedule/types.ts",
     "source": "paseo/packages/cli/src/commands/schedule/types.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/schedule_cli_journey.py",
+      "crates/cli/src/schedule.rs"
+    ]
   },
   {
     "id": "CLI-70B6746FD3FE",
@@ -1176,18 +1194,24 @@
     "capability": "schedule/resume.ts",
     "source": "paseo/packages/cli/src/commands/schedule/resume.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/schedule_cli_journey.py",
+      "crates/cli/src/schedule.rs"
+    ]
   },
   {
     "id": "CLI-A1D604045641",
     "capability": "schedule/schema.ts",
     "source": "paseo/packages/cli/src/commands/schedule/schema.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/schedule_cli_journey.py",
+      "crates/cli/src/schedule.rs"
+    ]
   },
   {
     "id": "CLI-A736AD355DCE",
@@ -1266,9 +1290,12 @@
     "capability": "schedule/pause.ts",
     "source": "paseo/packages/cli/src/commands/schedule/pause.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/schedule_cli_journey.py",
+      "crates/cli/src/schedule.rs"
+    ]
   },
   {
     "id": "CLI-B95106AC205C",
@@ -1284,9 +1311,12 @@
     "capability": "schedule/shared.ts",
     "source": "paseo/packages/cli/src/commands/schedule/shared.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/schedule_cli_journey.py",
+      "crates/cli/src/schedule.rs"
+    ]
   },
   {
     "id": "CLI-BAC450A904E3",
@@ -1313,9 +1343,12 @@
     "capability": "schedule/ls.ts",
     "source": "paseo/packages/cli/src/commands/schedule/ls.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/schedule_cli_journey.py",
+      "crates/cli/src/schedule.rs"
+    ]
   },
   {
     "id": "CLI-BDA76B1D8949",
@@ -1439,9 +1472,12 @@
     "capability": "schedule/index.ts",
     "source": "paseo/packages/cli/src/commands/schedule/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/schedule_cli_journey.py",
+      "crates/cli/src/schedule.rs"
+    ]
   },
   {
     "id": "CLI-DAE537B1C3C6",
@@ -1583,9 +1619,12 @@
     "capability": "schedule/logs.ts",
     "source": "paseo/packages/cli/src/commands/schedule/logs.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/schedule_cli_journey.py",
+      "crates/cli/src/schedule.rs"
+    ]
   },
   {
     "id": "CLI-F48DB176EEE6",
@@ -3311,9 +3350,12 @@
     "capability": "schedule/index.ts: --prompt <text>",
     "source": "paseo/packages/cli/src/commands/schedule/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/schedule_cli_journey.py",
+      "crates/cli/src/schedule.rs"
+    ]
   },
   {
     "id": "FLAG-02639C995A69",
@@ -3419,9 +3461,12 @@
     "capability": "schedule/index.ts: --no-archive-on-finish",
     "source": "paseo/packages/cli/src/commands/schedule/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/schedule_cli_journey.py",
+      "crates/cli/src/schedule.rs"
+    ]
   },
   {
     "id": "FLAG-0E1C7D17CBD7",
@@ -3500,9 +3545,12 @@
     "capability": "schedule/index.ts: --provider <provider>",
     "source": "paseo/packages/cli/src/commands/schedule/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/schedule_cli_journey.py",
+      "crates/cli/src/schedule.rs"
+    ]
   },
   {
     "id": "FLAG-18AC7D3AFB4A",
@@ -3545,9 +3593,12 @@
     "capability": "schedule/index.ts: --no-max-runs",
     "source": "paseo/packages/cli/src/commands/schedule/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/schedule_cli_journey.py",
+      "crates/cli/src/schedule.rs"
+    ]
   },
   {
     "id": "FLAG-283921EA8740",
@@ -3646,18 +3697,24 @@
     "capability": "schedule/index.ts: --timezone <iana>",
     "source": "paseo/packages/cli/src/commands/schedule/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/schedule_cli_journey.py",
+      "crates/cli/src/schedule.rs"
+    ]
   },
   {
     "id": "FLAG-3E90CE0346AA",
     "capability": "schedule/index.ts: --every <duration>",
     "source": "paseo/packages/cli/src/commands/schedule/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/schedule_cli_journey.py",
+      "crates/cli/src/schedule.rs"
+    ]
   },
   {
     "id": "FLAG-4163B7FFD00C",
@@ -3801,9 +3858,12 @@
     "capability": "schedule/index.ts: --cwd <path>",
     "source": "paseo/packages/cli/src/commands/schedule/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/schedule_cli_journey.py",
+      "crates/cli/src/schedule.rs"
+    ]
   },
   {
     "id": "FLAG-591BA369A0C2",
@@ -3981,18 +4041,24 @@
     "capability": "schedule/index.ts: --archive-on-finish",
     "source": "paseo/packages/cli/src/commands/schedule/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/schedule_cli_journey.py",
+      "crates/cli/src/schedule.rs"
+    ]
   },
   {
     "id": "FLAG-78CED1452BF5",
     "capability": "schedule/index.ts: --expires-in <duration>",
     "source": "paseo/packages/cli/src/commands/schedule/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/schedule_cli_journey.py",
+      "crates/cli/src/schedule.rs"
+    ]
   },
   {
     "id": "FLAG-7A9B8F07E166",
@@ -4143,9 +4209,12 @@
     "capability": "schedule/index.ts: --target <target>",
     "source": "paseo/packages/cli/src/commands/schedule/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/schedule_cli_journey.py",
+      "crates/cli/src/schedule.rs"
+    ]
   },
   {
     "id": "FLAG-97E08720B14E",
@@ -4170,18 +4239,24 @@
     "capability": "schedule/index.ts: --max-runs <n>",
     "source": "paseo/packages/cli/src/commands/schedule/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/schedule_cli_journey.py",
+      "crates/cli/src/schedule.rs"
+    ]
   },
   {
     "id": "FLAG-98908B90997C",
     "capability": "schedule/index.ts: --thinking <id>",
     "source": "paseo/packages/cli/src/commands/schedule/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/schedule_cli_journey.py",
+      "crates/cli/src/schedule.rs"
+    ]
   },
   {
     "id": "FLAG-99C96E13CE70",
@@ -4215,9 +4290,12 @@
     "capability": "schedule/index.ts: --mode <mode>",
     "source": "paseo/packages/cli/src/commands/schedule/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/schedule_cli_journey.py",
+      "crates/cli/src/schedule.rs"
+    ]
   },
   {
     "id": "FLAG-9E238B540866",
@@ -4251,9 +4329,12 @@
     "capability": "schedule/index.ts: --cron <expr>",
     "source": "paseo/packages/cli/src/commands/schedule/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/schedule_cli_journey.py",
+      "crates/cli/src/schedule.rs"
+    ]
   },
   {
     "id": "FLAG-ACB0EE8C268F",
@@ -4449,18 +4530,24 @@
     "capability": "schedule/index.ts: --model <model>",
     "source": "paseo/packages/cli/src/commands/schedule/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/schedule_cli_journey.py",
+      "crates/cli/src/schedule.rs"
+    ]
   },
   {
     "id": "FLAG-CF98A11C0126",
     "capability": "schedule/index.ts: --no-expires-in",
     "source": "paseo/packages/cli/src/commands/schedule/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/schedule_cli_journey.py",
+      "crates/cli/src/schedule.rs"
+    ]
   },
   {
     "id": "FLAG-D089D7574E7A",
@@ -4485,9 +4572,12 @@
     "capability": "schedule/index.ts: --all",
     "source": "paseo/packages/cli/src/commands/schedule/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/schedule_cli_journey.py",
+      "crates/cli/src/schedule.rs"
+    ]
   },
   {
     "id": "FLAG-D8D0BD6602C4",
@@ -4503,9 +4593,12 @@
     "capability": "schedule/index.ts: --run-now",
     "source": "paseo/packages/cli/src/commands/schedule/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/schedule_cli_journey.py",
+      "crates/cli/src/schedule.rs"
+    ]
   },
   {
     "id": "FLAG-DAD9872845CD",
@@ -4788,9 +4881,12 @@
     "capability": "schedule/index.ts: --name <name>",
     "source": "paseo/packages/cli/src/commands/schedule/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/schedule_cli_journey.py",
+      "crates/cli/src/schedule.rs"
+    ]
   },
   {
     "id": "FLAG-FB5150576554",

@@ -53,6 +53,7 @@ def exercise(binary, root):
         )
         if fail:
             assert reply.returncode != 0, (args, reply.stdout, reply.stderr)
+            assert not reply.stdout and reply.stderr.strip(), (args, reply.stdout, reply.stderr)
             return None
         assert reply.returncode == 0, (args, reply.stdout, reply.stderr)
         return json.loads(reply.stdout)
@@ -92,6 +93,7 @@ def exercise(binary, root):
             "--cwd", checkout, "--provider", "codex", fail=True,
         )
         assert schedule("ls", "--all") == []
+        schedule("create", "Bad cadence", "--every", "2d", "--provider", "codex", fail=True)
 
         created = schedule(*create_args, key="schedule-cli-create")
         job_id = created["id"]
@@ -165,6 +167,28 @@ def exercise(binary, root):
         assert schedule("delete", job_id) == {"id": job_id, "status": "deleted"}
         assert schedule("ls") == []
         schedule("inspect", job_id, fail=True)
+
+        heartbeat = schedule("create", "Heartbeat", "--target", agent_id, "--every", "1d")
+        assert schedule("list") == []
+        assert schedule("ls", "--all") == [heartbeat]
+        schedule("run-once", heartbeat["id"], fail=True)
+        assert schedule("delete", heartbeat["id"])["status"] == "deleted"
+        immediate = ("create", "Immediate isolated review", "--every", "1d",
+                     "--provider", "codex/fixture", "--isolation", "worktree",
+                     "--thinking", "high", "--archive-on-finish", "--run-now",
+                     "--expires-in", "2d", "--max-runs", "1")
+        once = schedule(*immediate, key="immediate-checkout")
+        assert schedule(*immediate, key="immediate-checkout") == once
+        result = schedule("inspect", once["id"])
+        assert len(result["runs"]) == 1 and result["status"] == "completed", result
+        assert result["target"]["config"]["isolation"] == "worktree", result
+        assert result["target"]["config"]["model"] == "fixture", result
+        saved = schedule("update", once["id"], "--model", "fixture/updated",
+                         "--mode", "", "--expires-in", "3d", key="relative-edit")
+        assert saved["target"]["config"]["model"] == "fixture/updated", saved
+        assert saved == schedule("update", once["id"], "--model", "fixture/updated",
+                                 "--mode", "", "--expires-in", "3d", key="relative-edit")
+        assert schedule("delete", once["id"])["status"] == "deleted"
         print("PASS: schedule CLI rows, validation, updates, manual dispatch, and durable replay")
 
 
