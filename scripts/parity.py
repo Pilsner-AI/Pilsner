@@ -37,6 +37,10 @@ def discover(base, previous):
 
     p = base / "paseo"
     h = base / "hub"
+    collections = p / "packages/protocol/src/sync/resources.ts"
+    for prefix in re.findall(r'^\s*prefix: "([^"]+)"', collections.read_text(), re.M):
+        for suffix in ("sync.request", "sync.response", "update"):
+            add("WIRE", f"{prefix}.{suffix}", collections, "Cross-version codec roundtrip", "protocol")
     for kind, file, pattern, target, test in [
         ("WIRE", p/"packages/protocol/src/messages.ts", r'type: z.literal\("([^"]+)"\)', "protocol", "Cross-version codec roundtrip"),
         ("CAP", p/"packages/protocol/src/client-capabilities.ts", r'^\s+\w+: "([^"]+)"', "transport", "Old and new handshake"),

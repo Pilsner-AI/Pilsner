@@ -64,4 +64,7 @@ pub struct Pending {
     pub agent_id: String,
     pub prompt: String,
     pub held: bool,
+    pub enqueued_at: String,
+    #[serde(default)]
+    pub dispatching: bool,
 }

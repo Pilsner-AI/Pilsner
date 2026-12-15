@@ -2,12 +2,14 @@ use super::*;
 use pilsner_providers::{LaunchRequest, ProviderEvent};
 use pilsner_runtime::{AgentRuntime, RuntimeEvent, SendBehavior};
 use pilsner_storage::Agent;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::Notify;
 #[derive(Clone)]
 pub(super) struct Worker {
     pub wake: Arc<Notify>,
     pub runtime: AgentRuntime,
     pub dispatch: Arc<Mutex<()>>,
+    pub replacing: Arc<AtomicBool>,
     pub launch: Value,
     pub pending: permissions::Pending,
 }
@@ -60,6 +62,7 @@ impl Host {
                 self.db
                     .call(move |db| db.record(&aid, "failed", json!({"message":message})))
                     .await?;
+                self.queue_changed(&a.id);
                 return Err(e);
             }
         };
@@ -68,6 +71,7 @@ impl Host {
         let listener = pilsner_runtime::PermissionListener::new(requests, Duration::from_secs(300));
         let worker = Worker {
             dispatch: Default::default(),
+            replacing: Default::default(),
             launch: json!({"id":a.id,"workspaceId":a.workspace_id,"provider":a.provider,"model":template.model,"modeId":a.mode_id}),
             pending: Default::default(),
             wake: Arc::new(Notify::new()),
@@ -93,6 +97,7 @@ impl Host {
                     .db
                     .call(move |db| db.record(&id, "failed", json!({"message":error.to_string()})))
                     .await;
+                host.queue_changed(&a.id);
             }
             let mut workers = host.workers.lock().await;
             if workers
@@ -148,6 +153,7 @@ impl Host {
                     }
                 }
             };
+            self.queue_changed(id);
             let _ = self.events.send(serde_json::to_value(event)?);
             worker.runtime.send(prompt, SendBehavior::Queue).await?;
             drop(dispatch);
@@ -179,13 +185,24 @@ impl Host {
                     ProviderEvent::Failed { .. } => "failed",
                 };
                 let terminal = event.is_terminal();
+                // A terminal event can race the control acknowledgment. Finish
+                // the SQLite decision before releasing the next dispatch.
+                let _terminal_guard = if terminal {
+                    Some(worker.dispatch.lock().await)
+                } else {
+                    None
+                };
+                let replacing = terminal && worker.replacing.swap(false, Ordering::SeqCst);
                 let agent = id.to_owned();
                 let row = self
                     .db
-                    .call(move |db| db.record(&agent, kind, serde_json::to_value(event)?))
+                    .call(move |db| {
+                        db.record_turn(&agent, kind, serde_json::to_value(event)?, replacing)
+                    })
                     .await?;
                 let _ = self.events.send(serde_json::to_value(row)?);
                 if terminal {
+                    self.queue_changed(id);
                     break;
                 }
             }

@@ -96,6 +96,8 @@ enum Command {
     Send {
         id: String,
         prompt: String,
+        #[arg(long,default_value="queue",value_parser=["queue","steer","interrupt"])]
+        active_turn_behavior: String,
     },
     Stop {
         id: String,
@@ -219,6 +221,8 @@ enum Agent {
     Send {
         id: String,
         prompt: String,
+        #[arg(long,default_value="queue",value_parser=["queue","steer","interrupt"])]
+        active_turn_behavior: String,
     },
     Logs {
         id: String,
@@ -285,6 +289,8 @@ enum Queue {
     Promote {
         id: String,
         message: String,
+        #[arg(long,default_value="steer",value_parser=["steer","interrupt"])]
+        active_turn_behavior: String,
     },
 }
 #[derive(Subcommand)]
@@ -593,7 +599,15 @@ async fn execute(cli: Cli) -> Result<()> {
         Command::Ls { archived } => Command::Agent(Agent::List { archived }),
         Command::Attach { id } => Command::Agent(Agent::Attach { id }),
         Command::Wait { id } => Command::Agent(Agent::Wait { id }),
-        Command::Send { id, prompt } => Command::Agent(Agent::Send { id, prompt }),
+        Command::Send {
+            id,
+            prompt,
+            active_turn_behavior,
+        } => Command::Agent(Agent::Send {
+            id,
+            prompt,
+            active_turn_behavior,
+        }),
         Command::Stop { id } => Command::Agent(Agent::Stop { id }),
         Command::Logs { id, after } => Command::Agent(Agent::Logs { id, after }),
         cmd => cmd,
@@ -629,7 +643,14 @@ async fn execute(cli: Cli) -> Result<()> {
             Agent::Archive { id } => ("agent.archive", json!({"id":id})),
             Agent::Restore { id } => ("agent.restore", json!({"id":id})),
             Agent::Logs { id, after } => ("agent.logs", json!({"id":id,"after":after})),
-            Agent::Send { id, prompt } => ("agent.send", json!({"id":id,"prompt":prompt})),
+            Agent::Send {
+                id,
+                prompt,
+                active_turn_behavior,
+            } => (
+                "agent.send",
+                json!({"id":id,"prompt":prompt,"activeTurnBehavior":active_turn_behavior}),
+            ),
             Agent::Attach { id } => {
                 wait(&mut client, &id, true, cli.json).await?;
                 return Ok(());
@@ -713,9 +734,14 @@ async fn execute(cli: Cli) -> Result<()> {
                 json!({"id":id,"messageId":message,"prompt":prompt}),
             ),
             Queue::Remove { id, message } => ("queue.remove", json!({"id":id,"messageId":message})),
-            Queue::Promote { id, message } => {
-                ("queue.promote", json!({"id":id,"messageId":message}))
-            }
+            Queue::Promote {
+                id,
+                message,
+                active_turn_behavior,
+            } => (
+                "queue.promote",
+                json!({"id":id,"messageId":message,"activeTurnBehavior":active_turn_behavior}),
+            ),
         },
         Command::Terminal(t) => match t {
             Terminal::List => ("terminal.list", json!({})),

@@ -22,6 +22,16 @@ agent.timeline.set_subscription.request and page from the last confirmed cursor.
 Browser canonical history can be projected by the Rust worker. Requests to
 refresh provider snapshots acknowledge first and later return the catalog.
 
+When server_info.features.agentMessageQueue is true, send agent.queue.sync.request
+with args.agentId, optionally subscribe and the last sync cursor. Each socket
+owns up to 32 queue subscriptions. An exact cursor returns empty changes;
+a missing, stale or foreign cursor gets a bounded snapshot. Live deltas use
+the persistent agent revision as their watermark, independent of the positive
+display position. Release by subscription ID on the owning socket. A queued
+message can be withdrawn or promoted; active deliveries cannot be withdrawn.
+The native CLI accepts --active-turn-behavior queue, steer or interrupt on
+send. A rejected steer stays queued; an uncertain one requires review.
+
 A live permission uses agent_permission_request and a matching
 agent_permission_response. Requests are scoped to a running provider and an
 agent. Supported decisions are allow once, deny and cancel. A resolved ID cannot

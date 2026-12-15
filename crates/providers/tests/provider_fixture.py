@@ -42,7 +42,11 @@ if provider == "codex":
             sys.exit(0)
         if req["method"] == "turn/steer":
             assert req["params"]["expectedTurnId"] == "t1"
-            response(req, {"turnId": "t1"})
+            guidance = req["params"]["input"][0]["text"]
+            if guidance == "reject-steer":
+                out({"jsonrpc": "2.0", "id": req["id"], "error": {"code": -1, "message": "rejected"}})
+            elif guidance != "lost-steer":
+                response(req, {"turnId": "t1"})
             status = "completed"
         else:
             assert req["method"] == "turn/interrupt"

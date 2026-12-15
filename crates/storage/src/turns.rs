@@ -95,7 +95,7 @@ impl Store {
             ensure!(tx.prepare("SELECT 1 FROM agents a JOIN workspaces w ON a.workspace_id=w.id WHERE a.id=?1 AND a.archived=0 AND w.archived=0")?.exists([agent])?,"inactive agent or workspace");
             ensure!(
                 tx.query_row(
-                    "SELECT count(*) FROM queue WHERE agent_id=?1",
+                    "SELECT count(*) FROM queue WHERE agent_id=?1 AND dispatch != 'imported'",
                     [agent],
                     |r| r.get::<_, i64>(0)
                 )? < 128,
@@ -115,16 +115,24 @@ impl Store {
         Ok((id, new))
     }
     pub fn pending(&self, agent: &str) -> Result<Vec<Pending>> {
-        let mut q=self.0.prepare("SELECT id,agent_id,prompt,held FROM queue WHERE agent_id=?1 AND dispatch='pending' ORDER BY ordinal")?;
+        let mut q=self.0.prepare("SELECT id,agent_id,prompt,held,enqueued_at,dispatch='steering' FROM queue WHERE agent_id=?1 AND dispatch IN ('pending','steering') ORDER BY ordinal")?;
         Ok(q.query_map([agent], |r| {
             Ok(Pending {
                 id: r.get(0)?,
                 agent_id: r.get(1)?,
                 prompt: r.get(2)?,
                 held: r.get(3)?,
+                enqueued_at: r.get(4)?,
+                dispatching: r.get(5)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?)
+    }
+    pub fn queue_revision(&self, agent: &str) -> Result<i64> {
+        self.0.query_row("SELECT a.queue_revision FROM agents a JOIN workspaces w ON a.workspace_id=w.id WHERE a.id=?1 AND a.archived=0 AND w.archived=0", [agent],|row|row.get(0)).context("inactive agent or workspace")
+    }
+    pub fn dispatching(&self, agent: &str, msg: &str) -> Result<bool> {
+        Ok(self.0.prepare_cached("SELECT 1 FROM queue WHERE agent_id=?1 AND id=?2 AND dispatch IN ('started','steering')")?.exists(params![agent,msg])?)
     }
     pub fn update_pending(
         &mut self,
@@ -133,6 +141,7 @@ impl Store {
         change: &str,
         text: Option<&str>,
     ) -> Result<()> {
+        self.queue_revision(agent)?;
         let tx = self.0.transaction()?;
         ensure!(
             tx.prepare("SELECT 1 FROM queue WHERE agent_id=?1 AND id=?2 AND dispatch='pending'")?
@@ -148,9 +157,14 @@ impl Store {
             }
             "remove" => {
                 tx.execute("DELETE FROM queue WHERE id=?1", [msg])?;
+                tx.execute("UPDATE agents SET status='idle' WHERE id=?1 AND status='initializing' AND NOT EXISTS(SELECT 1 FROM queue WHERE agent_id=?1 AND held=0 AND dispatch != 'imported')",[agent])?;
             }
             "promote" => {
                 tx.execute("UPDATE queue SET ordinal=(SELECT min(ordinal) FROM queue)-1,held=0 WHERE id=?1",[msg])?;
+                tx.execute(
+                    "UPDATE agents SET status='initializing' WHERE id=?1 AND status!='running'",
+                    [agent],
+                )?;
             }
             _ => anyhow::bail!("unknown queue action"),
         }
@@ -192,7 +206,59 @@ impl Store {
         Ok(Some((prompt, event)))
     }
 
+    /// Reserve the item before crossing the process boundary. Recovery must
+    /// never infer a rejection from the absence of an acknowledgement.
+    pub fn begin_steer(&mut self, agent: &str, msg: &str) -> Result<String> {
+        Ok(self.0.query_row("UPDATE queue SET dispatch='steering' WHERE agent_id=?1 AND id=?2 AND dispatch='pending' AND held=0 AND EXISTS(SELECT 1 FROM queue WHERE agent_id=?1 AND dispatch='started') RETURNING prompt",
+            params![agent,msg], |row|row.get(0))?)
+    }
+    pub fn finish_steer(
+        &mut self,
+        agent: &str,
+        msg: &str,
+        result: SteerResult,
+    ) -> Result<Option<Event>> {
+        let tx = self.0.transaction()?;
+        let event = match result {
+            SteerResult::Delivered => {
+                let (text,client_id):(String,String)=tx.query_row("DELETE FROM queue WHERE agent_id=?1 AND id=?2 AND dispatch='steering' RETURNING prompt,coalesce(client_id,id)",
+                    params![agent,msg],|row|Ok((row.get(0)?,row.get(1)?)))?;
+                Some(append(
+                    &tx,
+                    agent,
+                    "user_message",
+                    &json!({"text":text,"clientMessageId":client_id,"steered":true}),
+                )?)
+            }
+            SteerResult::Rejected | SteerResult::Unknown => {
+                let unknown = matches!(result, SteerResult::Unknown);
+                ensure!(tx.execute("UPDATE queue SET dispatch='pending',held=?3 WHERE agent_id=?1 AND id=?2 AND dispatch='steering'",params![agent,msg,unknown])?==1,"steer no longer pending");
+                if unknown {
+                    Some(append(
+                        &tx,
+                        agent,
+                        "steer_uncertain",
+                        &json!({"messageId":msg,"message":"Provider did not confirm delivery. Check the session before retrying."}),
+                    )?)
+                } else {
+                    None
+                }
+            }
+        };
+        tx.commit()?;
+        Ok(event)
+    }
+
     pub fn record(&mut self, agent: &str, kind: &str, data: Value) -> Result<Event> {
+        self.record_turn(agent, kind, data, false)
+    }
+    pub fn record_turn(
+        &mut self,
+        agent: &str,
+        kind: &str,
+        data: Value,
+        replacing: bool,
+    ) -> Result<Event> {
         let tx = self.0.transaction()?;
         let ev = append(&tx, agent, kind, &data)?;
         match kind {
@@ -210,8 +276,8 @@ impl Store {
                     "DELETE FROM queue WHERE agent_id=?1 AND dispatch='started'",
                     [agent],
                 )?;
-                if kind != "completed" {
-                    tx.execute("UPDATE queue SET held=1 WHERE agent_id=?1", [agent])?;
+                if kind != "completed" && !(kind == "cancelled" && replacing) {
+                    tx.execute("UPDATE queue SET held=1,dispatch='pending' WHERE agent_id=?1 AND dispatch IN ('pending','steering')", [agent])?;
                 }
                 let next = tx
                     .prepare("SELECT 1 FROM queue WHERE agent_id=?1 AND held=0")?
@@ -258,6 +324,13 @@ impl Store {
         ensure!(self.0.execute("UPDATE agents SET archived=?1 WHERE id=?2 AND status NOT IN ('running','initializing')",params![archived,agent])?==1,"agent is busy or missing");
         Ok(())
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SteerResult {
+    Delivered,
+    Rejected,
+    Unknown,
 }
 
 pub struct Window {

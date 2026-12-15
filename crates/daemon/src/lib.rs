@@ -5,6 +5,7 @@ mod dispatch;
 mod execution;
 mod index;
 mod permissions;
+mod prompts;
 mod usage;
 mod wire;
 use anyhow::{Context, Result, ensure};

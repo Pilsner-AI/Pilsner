@@ -8,6 +8,7 @@ import {fileURLToPath} from "node:url";
 import assert from "node:assert/strict";
 import {WebSocket} from "ws";
 import {once} from "node:events";
+import {queueContract} from "./test-support/queue-contract.mjs";
 
 const home=mkdtempSync(join(tmpdir(),"pilsner-contract-"));
 const cli=(...args)=>JSON.parse(execFileSync(resolve(process.argv[2]),["--json","--home",home,...args],{timeout:15000,env:{PATH:process.env.PATH,HOME:home}}));
@@ -17,7 +18,7 @@ writeFileSync(join(home,"config.json"),JSON.stringify({listen:"127.0.0.1:0",prov
 const inbox=[];
 const binary=[];
 let active=false,ws;
-const timer=setTimeout(()=>{console.error("No reply from the daemon");ws?.terminate()},15000);
+const timer=setTimeout(()=>{console.error("No reply from the daemon");ws?.terminate()},30000);
 async function rpc(type,params={}){
   const reports=[];
   const requestId=randomUUID();
@@ -56,6 +57,7 @@ try{
   const {workspace}=await rpc("workspace.create.request",{source:{kind:"directory",path:cwd}});
   assert.equal((await rpc("project.list.request")).projects[0].projectRootPath,cwd);
   assert.equal((await rpc("fetch_workspaces_request")).entries[0].id,workspace.id);
+  await queueContract({listen,hello,cwd,workspaceId:workspace.id,cli});
   await rpc("checkout_status_request",{cwd});
   const status=await rpc("checkout_pr_status_request",{cwd});
   assert.equal(status.status,null);

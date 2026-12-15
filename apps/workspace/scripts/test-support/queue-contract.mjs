@@ -1,0 +1,129 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
+import { WebSocket } from "ws";
+import { WSInboundMessageSchema, WSOutboundMessageSchema } from "../../packages/protocol/dist/messages.js";
+
+async function connection(listen, hello) {
+  const ws = new WebSocket("ws://" + listen + "/ws");
+  const inbox = [];
+  ws.on("message", data => inbox.push(JSON.parse(data)));
+  await once(ws, "open");
+  const send = frame => ws.send(JSON.stringify(WSInboundMessageSchema.parse(frame)));
+  const take = async predicate => {
+    const deadline = Date.now() + 6000;
+    while (Date.now() < deadline) {
+      const index = inbox.findIndex(predicate);
+      if (index >= 0) return WSOutboundMessageSchema.parse(inbox.splice(index, 1)[0]).message;
+      await delay(5);
+    }
+    throw new Error("Queue fixture timed out: " + inbox.map(x => x.message?.type).join(", "));
+  };
+  send(hello);
+  assert.equal((await take(x => x.message?.type === "status")).payload.features.agentMessageQueue, true);
+  const rpc = async (type, args) => {
+    const requestId = randomUUID();
+    send({ type: "session", message: { type, requestId, ...args } });
+    const reply = await take(x => x.message?.payload?.requestId === requestId);
+    assert.equal(reply.type, type.replace(/request$/, "response"), JSON.stringify(reply));
+    return reply.payload;
+  };
+  const isUpdate = x => x.message?.type === "agent.queue.update";
+  return {
+    rpc,
+    update: async () => (await take(isUpdate)).payload,
+    noUpdates: () => assert.equal(inbox.some(isUpdate), false),
+    close: () => ws.terminate(),
+  };
+}
+
+export async function queueContract({ listen, hello, cwd, workspaceId, cli }) {
+  let owner = await connection(listen, hello);
+  const other = await connection(listen, hello);
+  try {
+    const { agent } = await owner.rpc("agent.create.request", { config: { cwd, provider: "codex" }, workspaceId });
+    const agentId = agent.id;
+    const args = { agentId };
+    const sync = extra => owner.rpc("agent.queue.sync.request", { args, ...extra });
+    const send = (text, activeTurnBehavior, messageId = randomUUID()) =>
+      other.rpc("send_agent_message_request", { agentId, text, activeTurnBehavior, messageId });
+    const withdraw = messageId => other.rpc("agent.queue.withdraw.request", { agentId, messageId });
+    const promote = (messageId, activeTurnBehavior) =>
+      other.rpc("agent.queue.promote.request", { agentId, messageId, activeTurnBehavior });
+    const history = () => other.rpc("fetch_agent_timeline_request", { agentId });
+    const start = async () => {
+      const active = await send("hold", "queue");
+      for (let attempt = 0; attempt < 100; attempt++) {
+        const last = (await history()).entries.at(-1)?.item;
+        if (last?.type === "assistant_message" && last.text === "hold") return active;
+        await delay(10);
+      }
+      throw new Error("Synthetic Codex failed to start a held turn");
+    };
+    const active = await start();
+    assert.equal((await withdraw(active.messageId)).reason, "already_dispatching");
+    const initial = await sync({ subscribe: {} });
+    const subscriptionId = initial.subscriptionId;
+    assert.equal(initial.sync.reason, "no_cursor");
+    assert.deepEqual(initial.snapshot.items, []);
+    const cursor = { epoch: initial.sync.epoch, afterSeq: initial.sync.headSeq };
+    assert.equal((await sync({ sync: cursor })).sync.mode, "changes");
+    const queued = await send("remove me", "queue");
+    assert.equal(queued.deliveryStatus, "queued");
+    const admitted = await owner.update();
+    assert.equal(admitted.subscriptionId, subscriptionId);
+    assert.equal(admitted.prevSeq, cursor.afterSeq);
+    assert.equal(admitted.event.upserts[0].value.id, queued.messageId);
+    assert.equal(admitted.event.upserts[0].value.text, "remove me");
+    assert.equal((await sync({ sync: cursor })).sync.reason, "cursor_expired");
+    assert.equal((await sync({ sync: { epoch: "old", afterSeq: 1 } })).sync.reason, "epoch_changed");
+    const withdrawn = await withdraw(queued.messageId);
+    assert.equal(withdrawn.withdrawn, true);
+    assert.equal(withdrawn.item.text, "remove me");
+    assert.equal((await owner.update()).event.removals[0].id, queued.messageId);
+    assert.equal((await withdraw(queued.messageId)).reason, "not_found");
+    await other.rpc("subscription.release.request", { subscriptionId });
+    const held = await send("review after stop", "queue");
+    assert.equal((await owner.update()).event.upserts[0].value.id, held.messageId);
+    await other.rpc("cancel_agent_request", { agentId });
+    cli("wait", agentId);
+    const paused = await owner.update();
+    assert.equal(paused.event.meta.held, true);
+    assert.equal(paused.event.upserts[0].value.held, true);
+    other.noUpdates();
+    owner.close();
+    owner = await connection(listen, hello);
+    const restored = await sync({ subscribe: {}, sync: cursor });
+    assert.notEqual(restored.subscriptionId, subscriptionId);
+    assert.equal(restored.snapshot.items[0].value.held, true);
+    await owner.rpc("subscription.release.request", { subscriptionId: restored.subscriptionId });
+    assert.equal((await promote(held.messageId, "steer")).promoted, true);
+    cli("wait", agentId);
+    assert.deepEqual((await sync()).snapshot.items, []);
+    owner.noUpdates();
+
+    await start();
+    const steerId = randomUUID();
+    const steer = await send("use the new direction", "steer", steerId);
+    assert.equal(steer.deliveryStatus, undefined);
+    assert.equal((await send("use the new direction", "steer", steerId)).messageId, steer.messageId);
+    cli("wait", agentId);
+    await start();
+    const next = await send("replace the current turn", "queue");
+    assert.equal((await promote(next.messageId, "interrupt")).promoted, true);
+    cli("wait", agentId);
+    const entries = (await history()).entries.map(x => x.item);
+    assert.equal(entries.filter(x => x.clientMessageId === steerId).length, 1);
+    assert.equal(entries.filter(x => x.text === "use the new direction").length, 1);
+    assert.equal(entries.filter(x => x.text === "remove me").length, 0);
+    assert.equal(entries.at(-1).text, "replace the current turn");
+    assert.deepEqual((await sync()).snapshot.items, []);
+    for (let i = 0; i < 32; i++) assert.equal((await sync({ subscribe: {} })).error, null);
+    assert.match((await sync({ subscribe: {} })).error, /limit/);
+    console.log("PASS: bounded queue subscriptions, cursors, withdrawal, stop, recovery, steer and interrupt.");
+  } finally {
+    owner.close();
+    other.close();
+  }
+}

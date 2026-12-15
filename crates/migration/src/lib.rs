@@ -88,6 +88,7 @@ pub fn migrate(options: &MigrationOptions) -> Result<MigrationReport> {
     tx.execute_batch(include_str!("001-host.sql"))?;
     tx.execute_batch(include_str!("002-provider-mode.sql"))?;
     tx.execute_batch(include_str!("003-message-identity.sql"))?;
+    tx.execute_batch(include_str!("../../storage/src/004-queue-sync.sql"))?;
     tx.execute_batch(
         "CREATE TABLE paseo_import_marker (format TEXT NOT NULL, host_id TEXT NOT NULL, source_snapshot TEXT NOT NULL);
          CREATE TABLE paseo_import_configuration (singleton INTEGER PRIMARY KEY CHECK(singleton=1), config TEXT NOT NULL);

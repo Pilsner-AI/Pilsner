@@ -10,7 +10,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{path::Path, time::Duration};
-pub use turns::Window;
+pub use turns::{SteerResult, Window};
 
 pub struct Store(Connection);
 
@@ -53,7 +53,7 @@ impl Store {
         db.pragma_update(None, "foreign_keys", true)?;
         let version: i64 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
         ensure!(
-            version <= 3,
+            version <= 4,
             "unsupported schema version {version}; use a newer Pilsner"
         );
         if version == 0 {
@@ -65,14 +65,17 @@ impl Store {
             tx.commit()?;
         }
         let reader: i64 = db.query_row("SELECT min_reader FROM host", [], |r| r.get(0))?;
-        ensure!(reader <= 3, "database needs reader {reader}");
-        if version < 3 {
+        ensure!(reader <= 4, "database needs reader {reader}");
+        if version < 4 {
             let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 1 {
                 tx.execute_batch(include_str!("002-provider-mode.sql"))?;
             }
             if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 2 {
                 tx.execute_batch(include_str!("003-message-identity.sql"))?;
+            }
+            if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 3 {
+                tx.execute_batch(include_str!("004-queue-sync.sql"))?;
             }
             tx.commit()?;
         }

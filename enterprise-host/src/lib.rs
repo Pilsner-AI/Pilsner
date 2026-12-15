@@ -365,10 +365,14 @@ fn permission_callback<'a>(
 fn classify(method: &str) -> Option<Action> {
     Some(match method {
         "agent.create" | "agent.create.request" | "create_agent_request" => Action::AgentCreate,
-        "agent.send" | "send_agent_message_request" | "queue.promote" | "queue.edit" => {
-            Action::AgentPrompt
+        "agent.send"
+        | "send_agent_message_request"
+        | "queue.promote"
+        | "queue.edit"
+        | "agent.queue.promote.request" => Action::AgentPrompt,
+        "agent.stop" | "cancel_agent_request" | "queue.remove" | "agent.queue.withdraw.request" => {
+            Action::AgentCancel
         }
-        "agent.stop" | "cancel_agent_request" | "queue.remove" => Action::AgentCancel,
         "project.create" | "workspace.create" | "workspace.create.request" => {
             Action::WorkspaceCreate
         }
@@ -418,6 +422,7 @@ fn classify(method: &str) -> Option<Action> {
         | "agent.logs"
         | "watch"
         | "queue.list"
+        | "agent.queue.sync.request"
         | "terminal.list"
         | "terminal.capture"
         | "git.status"

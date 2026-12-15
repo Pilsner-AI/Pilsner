@@ -67,6 +67,49 @@ async fn stop_holds_existing_prompts_and_new_admission_resumes_in_order() {
 }
 
 #[tokio::test]
+async fn durable_steer_reports_rejection_or_lost_ack_without_internal_replay() {
+    for guidance in ["reject-steer", "lost-steer"] {
+        let dir = TempDir::new().unwrap();
+        let (sink, mut events) = mpsc::channel(32);
+        let runtime = AgentRuntime::spawn_durable(template(dir.path()), sink);
+        assert!(!runtime.steer_active("inactive".into()).await.unwrap());
+        runtime
+            .send("hold".into(), SendBehavior::Queue)
+            .await
+            .unwrap();
+        wait_for(&mut events, |e| {
+            matches!(
+                e,
+                RuntimeEvent::Provider {
+                    event: ProviderEvent::TextDelta { .. },
+                    ..
+                }
+            )
+        })
+        .await;
+        let result = runtime.steer_active(guidance.into()).await;
+        if guidance == "reject-steer" {
+            assert!(!result.unwrap());
+        } else {
+            assert!(result.is_err());
+        }
+        wait_for(&mut events, |e| {
+            matches!(
+                e,
+                RuntimeEvent::Provider {
+                    event: ProviderEvent::Completed,
+                    ..
+                }
+            )
+        })
+        .await;
+        let snapshot = runtime.snapshot().await.unwrap();
+        assert!(snapshot.queue.is_empty() && snapshot.active_turn.is_none());
+        runtime.shutdown().await.unwrap();
+    }
+}
+
+#[tokio::test]
 async fn acknowledged_steer_is_not_replayed_as_another_turn() {
     let dir = TempDir::new().unwrap();
     let (sink, mut events) = mpsc::channel(32);

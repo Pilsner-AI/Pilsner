@@ -65,6 +65,7 @@ pub struct AgentRuntime {
 }
 
 enum Command {
+    SteerActive(String, oneshot::Sender<Result<bool, RuntimeError>>),
     Send {
         prompt: String,
         behavior: SendBehavior,
@@ -81,6 +82,7 @@ enum Command {
 }
 
 enum InFlight {
+    SteerActive(oneshot::Sender<Result<bool, RuntimeError>>),
     Steer {
         item: PendingPrompt,
         reply: oneshot::Sender<Result<u64, RuntimeError>>,
@@ -170,6 +172,17 @@ impl AgentRuntime {
                 behavior,
                 reply,
             })
+            .await
+            .map_err(|_| RuntimeError::Closed)?;
+        result.await.map_err(|_| RuntimeError::Closed)?
+    }
+
+    /// Attempt only an in-turn delivery. An external durable queue owns all
+    /// fallback work. False means no guidance was applied, never a new turn.
+    pub async fn steer_active(&self, prompt: String) -> Result<bool, RuntimeError> {
+        let (reply, result) = oneshot::channel();
+        self.commands
+            .send(Command::SteerActive(prompt, reply))
             .await
             .map_err(|_| RuntimeError::Closed)?;
         result.await.map_err(|_| RuntimeError::Closed)?
@@ -312,6 +325,19 @@ impl Actor {
             tokio::select! {
                 command = commands.recv() => match command {
                     Some(Command::Send { prompt, behavior, reply }) => self.send(prompt, behavior, reply, &done).await,
+                    Some(Command::SteerActive(prompt,reply)) => {
+                        if let Some(turn)=self.active.as_mut().filter(|t|t.action.is_none() && t.terminal.is_none()){
+                            let control=turn.control.clone();
+                            let id=turn.id;
+                            turn.action=Some(InFlight::SteerActive(reply));
+                            let done=done.clone();
+                            tokio::spawn(async move {
+                                let _=done.send((id,control.steer(prompt).await)).await;
+                            });
+                        } else {
+                            let _=reply.send(Ok(false));
+                        }
+                    },
                     Some(Command::Stop(reply)) => self.stop(reply, &done).await,
                     Some(Command::Permission { id, choice, reply }) => {
                         if let Some(active) = self.active.as_ref().filter(|active| {
@@ -431,6 +457,13 @@ impl Actor {
             return;
         };
         match action {
+            InFlight::SteerActive(reply) => {
+                let _ = reply.send(match result {
+                    Ok(()) => Ok(true),
+                    Err(ProviderError::Unsupported(_) | ProviderError::Protocol(_)) => Ok(false),
+                    Err(error) => Err(error.into()),
+                });
+            }
             InFlight::Steer { item, reply } => {
                 let response = if result.is_ok() {
                     self.emit(RuntimeEvent::Steered {
@@ -439,8 +472,13 @@ impl Actor {
                     })
                     .await;
                     Ok(item.id)
-                } else {
+                } else if matches!(
+                    &result,
+                    Err(ProviderError::Unsupported(_) | ProviderError::Protocol(_))
+                ) {
                     self.enqueue(item).await
+                } else {
+                    result.map(|()| item.id).map_err(RuntimeError::from)
                 };
                 if response.is_ok() {
                     self.set_held(false).await;

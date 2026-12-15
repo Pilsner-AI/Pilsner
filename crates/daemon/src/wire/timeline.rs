@@ -9,7 +9,9 @@ fn item(ev: &Event) -> Option<Value> {
         }
         "text_delta" => json!({"type":"assistant_message","text":data["text"]}),
         "reasoning_delta" => json!({"type":"reasoning","text":data["text"]}),
-        "interrupted" | "failed" => json!({"type":"error","message":data["message"]}),
+        "interrupted" | "failed" | "steer_uncertain" => {
+            json!({"type":"error","message":data["message"]})
+        }
         _ => return None,
     })
 }

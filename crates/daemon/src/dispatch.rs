@@ -293,30 +293,12 @@ impl Host {
                     })
                     .await?;
                 if start && new {
+                    self.queue_changed(&a.id);
                     self.kick(a.clone()).await?
                 }
                 Ok(json!(a))
             }
-            "agent.send" => {
-                let id = string(&args, "id")?;
-                let text = string(&args, "prompt")?;
-                let client_id = opt("clientMessageId");
-                let (a, msg, new) = self
-                    .db
-                    .call(move |db| {
-                        let (msg, new) =
-                            db.enqueue_with_message(&id, &key, &text, client_id.as_deref())?;
-                        if new {
-                            grants.assign(&id, &msg, principal);
-                        }
-                        Ok((db.agent(&id)?, msg, new))
-                    })
-                    .await?;
-                if new {
-                    self.kick(a).await?;
-                }
-                Ok(json!({"messageId":msg,"accepted":true}))
-            }
+            "agent.send" => self.prompt_action(principal, action, &args, key).await,
             "permission.list" => {
                 let id = string(&args, "id")?;
                 Ok(json!(self.pending_permissions(&id).await))
@@ -347,6 +329,7 @@ impl Host {
             }
             "agent.stop" => {
                 let id = string(&args, "id")?;
+                let agent = id.clone();
                 let worker = self.workers.lock().await.get(&id).cloned();
                 let _dispatch = if let Some(w) = &worker {
                     Some(w.dispatch.clone().lock_owned().await)
@@ -361,7 +344,10 @@ impl Host {
                         Ok(())
                     })
                     .await?;
+                self.queue_changed(&agent);
                 let stopped = if let Some(w) = worker {
+                    w.replacing
+                        .store(false, std::sync::atomic::Ordering::SeqCst);
                     w.runtime.stop().await?
                 } else {
                     false
@@ -370,28 +356,18 @@ impl Host {
             }
             "queue.list" => {
                 let id = string(&args, "id")?;
-                Ok(json!(self.db.call(move |db| db.pending(&id)).await?))
+                Ok(json!(
+                    self.db
+                        .call(move |db| {
+                            db.queue_revision(&id)?;
+                            db.pending(&id)
+                        })
+                        .await?
+                ))
             }
             "queue.edit" | "queue.remove" | "queue.promote" => {
-                let id = string(&args, "id")?;
-                let msg = string(&args, "messageId")?;
-                let change = action[6..].to_string();
-                let text = opt("prompt");
-                let a = self
-                    .db
-                    .call(move |db| {
-                        db.update_pending(&id, &msg, &change, text.as_deref())?;
-                        if change == "remove" {
-                            grants.take(&id, &msg);
-                        } else {
-                            grants.assign(&id, &msg, principal);
-                        }
-                        db.agent(&id)
-                    })
-                    .await?;
-                if action == "queue.promote" {
-                    self.kick(a).await?;
-                }
+                let result = self.prompt_action(principal, action, &args, key).await?;
+                ensure!(result["ok"] == true, "message is no longer queued");
                 Ok(json!({"ok":true}))
             }
             "agent.archive" | "agent.restore" => {

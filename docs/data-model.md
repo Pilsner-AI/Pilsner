@@ -12,6 +12,7 @@ The host and migration crates share the following numbered schema transitions:
 | 1 | Host reader version, lexical project roots, workspaces, agents, timeline, queue, operations, pairings, schedules and import receipts |
 | 2 | Nullable agent mode; absent values do not alter legacy creation hashes |
 | 3 | Optional external client message ID distinct from the internal dispatch ID |
+| 4 | Per-agent queue revision and enqueue time; existing rows use the last known agent update time |
 
 Operation receipts bind kind and caller key to a body digest and a resource ID.
 A matching retry recovers the ID; a different body conflicts. A dispatch claims
@@ -20,6 +21,13 @@ terminal result retires the started row. Cancellation, failure and recovery
 hold remaining work. A new prompt does not unhold existing messages. A
 previously started external action is ambiguous after a crash. Never infer
 exactly-once external execution from an internal receipt.
+
+For an active steer, a committed steering row reserves the prompt while the
+provider is deciding. An acknowledgement deletes the row and appends one
+canonical user event in a single transaction. A definite rejection returns it
+to the queue. An uncertain outcome or interrupted process leaves it held.
+Explicit replacement preserves subsequent work on confirmed cancellation;
+Stop instead revokes the grants and holds every pending prompt.
 
 Imported pending records have a distinct inactive dispatch state. Original
 queue JSON, recipient counters and imported settings remain in import metadata.

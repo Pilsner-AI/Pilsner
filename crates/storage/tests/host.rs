@@ -96,6 +96,76 @@ fn new_messages_do_not_release_held_prompts() -> anyhow::Result<()> {
 }
 
 #[test]
+fn queue_revision_survives_restart_and_every_visible_mutation() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("host.db");
+    let mut db = Store::open(&file)?;
+    let id = prepare(&mut db)?.id;
+    let start = db.queue_revision(&id)?;
+    assert!(start > 0);
+    let first = db.pending(&id)?[0].clone();
+    assert!(first.enqueued_at.ends_with('Z'));
+    db.claim(&id)?;
+    let dispatched = db.queue_revision(&id)?;
+    assert!(dispatched > start && db.dispatching(&id, &first.id)?);
+    let (msg, _) = db.enqueue_with_message(&id, "item", "first", Some("original"))?;
+    let admitted = db.queue_revision(&id)?;
+    assert!(admitted > dispatched);
+    assert!(
+        !db.enqueue_with_message(&id, "item", "first", Some("original"))?
+            .1
+    );
+    assert_eq!(db.queue_revision(&id)?, admitted);
+    let time = db.pending(&id)?[0].enqueued_at.clone();
+    db.update_pending(&id, &msg, "edit", Some("second"))?;
+    let edited = db.queue_revision(&id)?;
+    assert!(edited > admitted);
+    assert_eq!(db.begin_steer(&id, &msg)?, "second");
+    assert!(db.pending(&id)?[0].dispatching);
+    assert!(db.update_pending(&id, &msg, "remove", None).is_err());
+    drop(db);
+    let mut db = Store::open(&file)?;
+    assert_eq!(db.recover()?, 1);
+    let recovered = db.pending(&id)?[0].clone();
+    assert_eq!(recovered.enqueued_at, time);
+    assert!(recovered.held && !recovered.dispatching);
+    assert!(db.claim(&id)?.is_none());
+    let restored = db.queue_revision(&id)?;
+    assert!(restored > edited);
+    db.update_pending(&id, &msg, "remove", None)?;
+    assert!(db.queue_revision(&id)? > restored);
+    Ok(())
+}
+
+#[test]
+fn rejected_steer_can_dispatch_but_ambiguous_steer_stays_held() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut db = Store::open(&dir.path().join("host.db"))?;
+    let id = prepare(&mut db)?.id;
+    db.claim(&id)?;
+    for (key, result) in [
+        ("unknown", SteerResult::Unknown),
+        ("rejected", SteerResult::Rejected),
+        ("ok", SteerResult::Delivered),
+    ] {
+        let (msg, _) = db.enqueue_with_message(&id, key, key, Some(key))?;
+        db.begin_steer(&id, &msg)?;
+        let event = db.finish_steer(&id, &msg, result)?;
+        if result == SteerResult::Delivered {
+            assert_eq!(event.unwrap().data["clientMessageId"], key);
+            assert!(db.finish_steer(&id, &msg, result).is_err());
+        }
+    }
+    db.record(&id, "completed", json!({}))?;
+    assert_eq!(db.claim(&id)?.unwrap().0, "rejected");
+    db.record(&id, "completed", json!({}))?;
+    assert!(db.claim(&id)?.is_none());
+    assert_eq!(db.pending(&id)?[0].prompt, "unknown");
+    assert!(db.pending(&id)?[0].held);
+    Ok(())
+}
+
+#[test]
 fn newer_database_is_not_replaced() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("host.db");

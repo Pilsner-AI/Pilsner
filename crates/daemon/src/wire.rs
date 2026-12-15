@@ -1,6 +1,7 @@
 use super::*;
 use crate::access::Origin;
 mod directory;
+mod queue;
 mod timeline;
 use axum::extract::ws::{Message, WebSocket};
 use pilsner_storage::{Agent, Project, Workspace};
@@ -114,7 +115,7 @@ async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<(Value, Origin,
     );
     send(ws,session_frame("status",json!({"status":"server_info","protocolVersion":1,"serverId":host.server_id,
        "hostname":"Pilsner","version":env!("CARGO_PKG_VERSION"),"localCredentialAuth":true,"passwordConfigured":pass.is_some(),
-       "features":{"providerUsageList":true,"selectiveAgentTimeline":true,"workspaceMultiplicity":true,"projectList":true,"pilsnerProjection":true,"providersSnapshot":true,"terminalCollection":true,"terminal-restore-modes":true}}))).await?;
+       "features":{"agentMessageQueue":true,"providerUsageList":true,"selectiveAgentTimeline":true,"workspaceMultiplicity":true,"projectList":true,"pilsnerProjection":true,"providersSnapshot":true,"terminalCollection":true,"terminal-restore-modes":true}}))).await?;
     Ok((hello["capabilities"].clone(), origin, session))
 }
 async fn handle(
@@ -298,8 +299,14 @@ async fn handle(
                     .all(|k| m[k].as_array().is_none_or(|a| a.is_empty())),
                 "this adapter does not support attachments"
             );
-            let args =
-                json!({"id":m["agentId"],"prompt":m["text"],"clientMessageId":m["messageId"]});
+            let behavior = m.get("activeTurnBehavior").cloned().unwrap_or_else(|| {
+                if m.get("sourceAgentId").is_some() {
+                    json!("queue")
+                } else {
+                    json!("interrupt")
+                }
+            });
+            let args = json!({"id":m["agentId"],"prompt":m["text"],"clientMessageId":m["messageId"],"activeTurnBehavior":behavior});
             let result = h
                 .dispatch(
                     principal,
@@ -308,10 +315,13 @@ async fn handle(
                     m["messageId"].as_str().map(str::to_owned).unwrap_or(key),
                 )
                 .await?;
-            Ok(frame(
-                "send_agent_message_response",
-                json!({"agentId":m["agentId"],"accepted":true,"messageId":result["messageId"],"error":null}),
-            ))
+            let mut reply = json!({"agentId":m["agentId"],"accepted":true,"messageId":result["messageId"],"error":null});
+            for field in ["deliveryStatus", "activeTurnBehavior"] {
+                if let Some(value) = result.get(field) {
+                    reply[field] = value.clone();
+                }
+            }
+            Ok(frame("send_agent_message_response", reply))
         }
         "project.list.request" => {
             let projects = h.db.call(|db| db.projects()).await?;
@@ -387,6 +397,7 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
     };
     let mut terminals: Option<TerminalBridge> = None;
     let mut files = pilsner_workspace_bridge::Session::default();
+    let mut queues = queue::Queues::default();
     let mut refresh = tokio::time::interval(Duration::from_secs(2));
     refresh.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut revalidate = tokio::time::interval(Duration::from_secs(5));
@@ -425,6 +436,11 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
             },
             next=updates.recv()=>{
                 let Ok(ev)=next else{break};
+                if let Some(id)=ev["queueChanged"].as_str(){
+                    if queues.watches(id) && (authorized("agent.queue.sync.request",&json!({"args":{"agentId":id}})).is_err()
+                        || queues.updates(&h,id,&mut ws).await.is_err()){break;}
+                    continue;
+                }
                 if let Some(id)=ev["agentId"].as_str(){
                     if let Some(event)=ev.get("permission"){
                         if let Some(provider)=viewed.get(id)
@@ -496,7 +512,12 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                             if send(&mut ws,session_frame("refresh_providers_snapshot_response",json!({"requestId":m["requestId"],"acknowledged":admitted}))).await.is_err(){break;}
                             continue;
                         }
-                        if kind=="subscription.release.request" && let Some(id)=m["subscriptionId"].as_str(){files.release(id);}
+                        if matches!(kind,"agent.queue.sync.request"|"agent.queue.promote.request"|"agent.queue.withdraw.request"){
+                            let reply=queues.request(&h,&principal,m).await;
+                            if send(&mut ws,reply).await.is_err(){break;}
+                            continue;
+                        }
+                        if kind=="subscription.release.request" && let Some(id)=m["subscriptionId"].as_str(){files.release(id);queues.release(id);}
                         if kind.starts_with("fs.")||kind.starts_with("diff.")||kind.contains("checkout_diff")||matches!(kind,"file_explorer_request"|"checkout.diff.get.request"){
                             let Ok(roots)=workspace_roots(&h).await else {break;};
                             if let Some(frames)=h.files.handle(&mut files,&roots,std::slice::from_ref(&h.home),m,capabilities["binary_chunking_v1"]==true).await{
