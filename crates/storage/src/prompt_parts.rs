@@ -7,6 +7,7 @@ use serde_json::json;
 pub struct PromptParts {
     pub attachments: Vec<Value>,
     pub images: Vec<Value>,
+    pub sender: Option<Value>,
 }
 
 pub struct ClaimedPrompt {
@@ -21,6 +22,14 @@ impl PromptParts {
     }
 
     pub(super) fn bind(&self, body: &mut Value) -> Result<()> {
+        if let Some(sender) = &self.sender {
+            // A renamed agent retains its original message identity.
+            body.as_array_mut()
+                .context("invalid receipt payload")?
+                .push(json!({
+                    "sourceAgentId":sender["agentId"], "sourceAgentServerId":sender["serverId"]
+                }));
+        }
         if !self.is_empty() {
             // Preserve pre-migration digests byte for byte for ordinary prompts.
             // Hash the private payload separately to keep the outer receipt small.
@@ -46,13 +55,14 @@ impl PromptParts {
             "prompt is empty"
         );
         tx.execute(
-            "INSERT INTO queue(id,agent_id,prompt,client_id,attachments) VALUES(?1,?2,?3,?4,?5)",
+            "INSERT INTO queue(id,agent_id,prompt,client_id,attachments,sender) VALUES(?1,?2,?3,?4,?5,?6)",
             params![
                 id,
                 agent,
                 text,
                 client_id,
-                serde_json::to_string(&self.attachments)?
+                serde_json::to_string(&self.attachments)?,
+                self.sender.as_ref().map(serde_json::to_string).transpose()?
             ],
         )?;
         if !self.images.is_empty() {
@@ -73,7 +83,7 @@ impl PromptParts {
 // insert rolls back with its receipt and any queue revision changes.
 pub(super) fn check_budget(tx: &Transaction<'_>, agent: &str) -> Result<()> {
     let bytes: i64 = tx.query_row(
-        "SELECT coalesce(sum(octet_length(json_quote(q.prompt)) + octet_length(q.attachments)
+        "SELECT coalesce(sum(octet_length(json_quote(q.prompt)) + octet_length(q.attachments) + coalesce(octet_length(q.sender),0)
             + coalesce(octet_length(i.images),0)),0)
          FROM queue q LEFT JOIN queue_images i ON i.message_id=q.id
          WHERE q.agent_id=?1 AND q.dispatch!='imported'",

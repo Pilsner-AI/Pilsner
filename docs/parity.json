@@ -375,9 +375,11 @@
     "capability": "agent_active_turn_behaviors",
     "source": "paseo/packages/protocol/src/client-capabilities.ts",
     "target": "transport",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Old and new handshake",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-senders.mjs"
+    ]
   },
   {
     "id": "CAP-C9FAF59AEBDA",
@@ -10831,7 +10833,8 @@
     "test": "Cross-version codec roundtrip",
     "evidence": [
       "apps/workspace/scripts/contract-host.mjs",
-      "apps/workspace/scripts/contract-attachments.mjs"
+      "apps/workspace/scripts/contract-attachments.mjs",
+      "apps/workspace/scripts/contract-senders.mjs"
     ]
   },
   {
@@ -13093,7 +13096,8 @@
     "test": "Cross-version codec roundtrip",
     "evidence": [
       "apps/workspace/scripts/test-support/queue-contract.mjs",
-      "apps/workspace/scripts/contract-attachments.mjs"
+      "apps/workspace/scripts/contract-attachments.mjs",
+      "apps/workspace/scripts/contract-senders.mjs"
     ]
   },
   {
@@ -13396,7 +13400,8 @@
     "test": "Cross-version codec roundtrip",
     "evidence": [
       "apps/workspace/scripts/contract-host.mjs",
-      "apps/workspace/scripts/contract-attachments.mjs"
+      "apps/workspace/scripts/contract-attachments.mjs",
+      "apps/workspace/scripts/contract-senders.mjs"
     ]
   },
   {
@@ -14275,7 +14280,8 @@
     "test": "Cross-version codec roundtrip",
     "evidence": [
       "apps/workspace/scripts/test-support/queue-contract.mjs",
-      "apps/workspace/scripts/contract-attachments.mjs"
+      "apps/workspace/scripts/contract-attachments.mjs",
+      "apps/workspace/scripts/contract-senders.mjs"
     ]
   },
   {

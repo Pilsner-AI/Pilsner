@@ -29,7 +29,7 @@ use std::{path::Path, time::Duration};
 pub use turns::{SteerResult, Window};
 
 pub struct Store(Connection);
-const SCHEMA_VERSION: i64 = 11;
+const SCHEMA_VERSION: i64 = 12;
 
 /// A caller supplies the same key and body when retrying a lost response.
 fn receipt(
@@ -148,6 +148,9 @@ impl Store {
             }
             if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 10 {
                 tx.execute_batch(include_str!("011-prompt-parts.sql"))?;
+            }
+            if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 11 {
+                tx.execute_batch(include_str!("012-queue-sender.sql"))?;
             }
             ensure!(
                 tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?

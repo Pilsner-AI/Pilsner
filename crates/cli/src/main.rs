@@ -93,12 +93,7 @@ enum Command {
     Attach {
         id: String,
     },
-    Send {
-        id: String,
-        prompt: String,
-        #[arg(long,default_value="queue",value_parser=["queue","steer","interrupt"])]
-        active_turn_behavior: String,
-    },
+    Send(SendPrompt),
     Stop {
         id: String,
     },
@@ -187,6 +182,39 @@ enum Workspace {
     },
 }
 #[derive(Args)]
+struct SendPrompt {
+    id: String,
+    prompt: String,
+    /// Attribute a message to another agent on this host.
+    #[arg(long, env = "PILSNER_AGENT_ID")]
+    from_agent: Option<String>,
+    #[arg(long, alias="behavior", value_parser=["queue","steer","interrupt"])]
+    active_turn_behavior: Option<String>,
+}
+
+impl SendPrompt {
+    fn request(self) -> Result<Value> {
+        let mut value = json!({"id":self.id,"prompt":self.prompt});
+        let default_behavior = if let Some(source) = self.from_agent {
+            ensure!(!source.trim().is_empty(), "empty source agent ID");
+            value["sourceAgentId"] = json!(source);
+            if let Ok(host) = std::env::var("PILSNER_AGENT_SERVER_ID") {
+                value["sourceAgentServerId"] = json!(host);
+            }
+            "steer"
+        } else {
+            "queue"
+        };
+        value["activeTurnBehavior"] = json!(
+            self.active_turn_behavior
+                .as_deref()
+                .unwrap_or(default_behavior)
+        );
+        Ok(value)
+    }
+}
+
+#[derive(Args)]
 struct Run {
     #[arg(long, default_value = "codex")]
     provider: String,
@@ -271,12 +299,7 @@ enum Agent {
     Restore {
         id: String,
     },
-    Send {
-        id: String,
-        prompt: String,
-        #[arg(long,default_value="queue",value_parser=["queue","steer","interrupt"])]
-        active_turn_behavior: String,
-    },
+    Send(SendPrompt),
     Logs {
         id: String,
         #[arg(long, default_value_t = 0)]
@@ -437,6 +460,8 @@ async fn start_host(home: &Path, start: Start) -> Result<Value> {
         .arg(home)
         .args(["daemon", "run"])
         .env_remove("PILSNER_HOST")
+        .env_remove("PILSNER_AGENT_ID")
+        .env_remove("PILSNER_AGENT_SERVER_ID")
         .env_remove("PILSNER_PASSWORD");
     if let Some(listen) = start.listen {
         cmd.arg("--listen").arg(listen);
@@ -678,15 +703,7 @@ async fn execute(cli: Cli) -> Result<()> {
         Command::Ls { archived } => Command::Agent(Agent::List { archived }),
         Command::Attach { id } => Command::Agent(Agent::Attach { id }),
         Command::Wait { id } => Command::Agent(Agent::Wait { id }),
-        Command::Send {
-            id,
-            prompt,
-            active_turn_behavior,
-        } => Command::Agent(Agent::Send {
-            id,
-            prompt,
-            active_turn_behavior,
-        }),
+        Command::Send(send) => Command::Agent(Agent::Send(send)),
         Command::Stop { id } => Command::Agent(Agent::Stop { id }),
         Command::Logs { id, after } => Command::Agent(Agent::Logs { id, after }),
         cmd => cmd,
@@ -761,14 +778,7 @@ async fn execute(cli: Cli) -> Result<()> {
                     json!({"id":id,"requestId":request_id}),
                 ),
             },
-            Agent::Send {
-                id,
-                prompt,
-                active_turn_behavior,
-            } => (
-                "agent.send",
-                json!({"id":id,"prompt":prompt,"activeTurnBehavior":active_turn_behavior}),
-            ),
+            Agent::Send(send) => ("agent.send", send.request()?),
             Agent::Attach { id } => {
                 wait(&mut client, &id, true, cli.json).await?;
                 return Ok(());

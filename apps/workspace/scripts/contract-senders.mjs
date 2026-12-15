@@ -53,6 +53,7 @@ writeFileSync(
       codex: {
         command: process.env.PILSNER_TEST_PYTHON ?? "/usr/bin/python3",
         args: ["-B", fixture, journal, held, fixturePng],
+        env: { PILSNER_TEST_MESSENGER: binary },
         probe: false,
       },
     },
@@ -308,7 +309,9 @@ try {
   cli("wait", target.id);
 
   const edited = { ...sendArgs, text: "Edited attributed message" };
-  cli("queue", "edit", target.id, edited.messageId, edited.text);
+  const [stored] = cli("queue", "list", target.id);
+  assert.equal(stored.sender.agentId, source.id);
+  cli("queue", "edit", target.id, stored.id, edited.text);
   check((await queued())[0], edited, true);
   await stop();
   const after = start();
@@ -341,8 +344,45 @@ try {
       .map((event) => event.data.text),
     [held, edited.text, plain],
   );
+  cli("send", target.id, held);
+  await until(
+    () => cli("logs", target.id).filter(
+      (row) => row.data.text === "Fixture is holding this turn",
+    ).length === 2,
+    "The second recipient turn did not start",
+  );
+  const steer = {
+    sourceAgentId: source.id,
+    messageId: randomUUID(),
+    text: "Use the revised plan",
+  };
+  const applied = await send(owner, steer);
+  assert.equal(applied.accepted, true, JSON.stringify(applied));
+  assert.equal(cli("wait", target.id).status, "idle");
+  assert.equal((await send(owner, steer)).accepted, true);
+  const steerCalls = native().filter(({ method }) => method === "turn/steer");
+  assert.equal(steerCalls.length, 1);
+  senderMarker(steerCalls[0].params.input[0].text,
+    { ...restored[0], id: steer.messageId }, steer.text, after.serverId);
+  const delivered = cli("logs", target.id).filter(
+    ({ data }) => data.clientMessageId === steer.messageId,
+  );
+  assert.equal(delivered.length, 1);
+  assert.equal(delivered[0].data.steered, true);
+  assert.equal(delivered[0].data.sender.agentId, source.id);
+  assert.deepEqual(await queued(), []);
+  cli("send", source.id, "handoff " + [source.id, target.id, after.serverId].join(" "));
+  assert.equal(cli("wait", source.id).status, "idle");
+  assert.equal(cli("wait", target.id).status, "idle");
+  const handoff = cli("logs", target.id).filter(
+    ({ kind, data }) => kind === "user_message" && data.text === "Sent from inside the provider",
+  );
+  assert.equal(handoff.length, 1);
+  assert.equal(handoff[0].data.sender.agentId, source.id);
+  senderMarker(prompts().at(-1), { ...restored[0], id: handoff[0].data.clientMessageId },
+    handoff[0].data.text, after.serverId);
   console.log(
-    "PASS: local sender attribution, legacy queueing, edited held restart and promotion, and plain follow-up.",
+    "PASS: sender attribution, legacy queueing, held edit recovery, native steer and provider CLI handoff.",
   );
 } finally {
   await stop();

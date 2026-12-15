@@ -38,6 +38,16 @@ impl Host {
             },
         )?;
         request.select_thinking(a.thinking_option_id.clone())?;
+        // CLI commands launched by a provider must address this exact host and
+        // conversation, even if the daemon was started from another agent.
+        request.env.insert("PILSNER_AGENT_ID".into(), a.id.clone());
+        request
+            .env
+            .insert("PILSNER_AGENT_SERVER_ID".into(), self.server_id.clone());
+        request.env.insert(
+            "PILSNER_HOME".into(),
+            self.home.to_str().context("invalid host home")?.to_owned(),
+        );
         if !a.provider_options.is_empty() {
             ensure!(
                 request.provider == pilsner_providers::Provider::Codex,
@@ -173,6 +183,10 @@ impl Host {
                 }
             };
             self.queue_changed(id);
+            let message_id = claim.event.data["clientMessageId"]
+                .as_str()
+                .context("missing message identity")?
+                .to_owned();
             let _ = self.events.send(serde_json::to_value(claim.event)?);
             let _ = self
                 .events
@@ -180,6 +194,11 @@ impl Host {
             let mut context = claim.parts.attachments;
             context.retain(|part| part["type"] != "uploaded_file");
             let prompt = attachments::render(&claim.text, &context)?;
+            let prompt = if let Some(sender) = claim.parts.sender {
+                agent_sender::render(&sender, &prompt, &message_id)
+            } else {
+                prompt
+            };
             let images = claim
                 .parts
                 .images

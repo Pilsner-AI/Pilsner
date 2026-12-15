@@ -77,6 +77,8 @@ pub struct Pending {
     pub attachments: Vec<serde_json::Value>,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub image_count: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sender: Option<serde_json::Value>,
     pub held: bool,
     pub enqueued_at: String,
     #[serde(default)]

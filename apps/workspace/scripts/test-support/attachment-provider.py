@@ -2,8 +2,10 @@
 import base64
 import hashlib
 import json
+import os
 from pathlib import Path
 import stat
+import subprocess
 import sys
 from uuid import uuid4
 
@@ -59,12 +61,32 @@ for line in sys.stdin:
         turn = uuid4().hex
         emit({"id": request_id, "result": {"turn": {"id": turn}}})
         event("turn/started", turn={"id": turn})
+        text = params["input"][0].get("text", "")
+        if os.environ.get("PILSNER_TEST_MESSENGER") and text.startswith("handoff "):
+            _, source, target, server = text.split()
+            assert os.environ["PILSNER_AGENT_ID"] == source
+            assert os.environ["PILSNER_AGENT_SERVER_ID"] == server
+            assert Path(os.environ["PILSNER_HOME"]) == journal.parent / "home"
+            command = [os.environ["PILSNER_TEST_MESSENGER"], "--json", "send",
+                       target, "Sent from inside the provider"]
+            mismatch = subprocess.run(command, env={**os.environ, "PILSNER_AGENT_SERVER_ID": "other"},
+                                      capture_output=True, timeout=10)
+            assert mismatch.returncode != 0 and b"source agent server" in mismatch.stderr
+            accepted = subprocess.run(command, capture_output=True, check=True, timeout=10)
+            assert json.loads(accepted.stdout)["accepted"]
         if any(block.get("text") == held_prompt for block in params["input"]):
             held_turn = turn
             event("item/agentMessage/delta", turnId=turn, delta="Fixture is holding this turn")
         else:
             event("item/agentMessage/delta", turnId=turn, delta="Fixture completed")
             event("turn/completed", turn={"id": turn, "status": "completed"})
+        continue
+    elif method == "turn/steer" and held_turn:
+        assert params["threadId"] == thread and params["expectedTurnId"] == held_turn
+        assert all(item["type"] == "text" for item in params["input"])
+        emit({"id": request_id, "result": {"turnId": held_turn}})
+        event("turn/completed", turn={"id": held_turn, "status": "completed"})
+        held_turn = None
         continue
     elif method == "turn/interrupt":
         assert held_turn and params == {"threadId": thread, "turnId": held_turn}
@@ -73,7 +95,6 @@ for line in sys.stdin:
         held_turn = None
         continue
     else:
-        # Record any attempted steer even though this fixture declines it.
         emit({"id": request_id, "error": {"code": -32601, "message": "Unsupported method: " + method}})
         continue
     emit({"id": request_id, "result": result})

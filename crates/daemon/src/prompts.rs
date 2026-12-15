@@ -47,6 +47,7 @@ pub(super) async fn prepare(host: &Host, actor: &Principal, args: &Value) -> Res
     Ok(PromptParts {
         attachments,
         images,
+        sender: None,
     })
 }
 
@@ -74,12 +75,44 @@ impl Host {
         key: String,
     ) -> Result<Value> {
         let id = string(args, "id")?;
-        let parts = if action == "agent.send" {
+        let mut parts = if action == "agent.send" {
             ensure!(args["prompt"].is_string(), "missing prompt");
             prepare(self, &principal, args).await?
         } else {
             PromptParts::default()
         };
+        let source = if action == "agent.send" {
+            agent_sender::parse(args)?
+        } else {
+            None
+        };
+        if let Some(sender) = &source {
+            ensure!(
+                matches!(
+                    principal.origin,
+                    access::Origin::Local
+                        | access::Origin::ManagedLocal
+                        | access::Origin::RecoveryLocal
+                ),
+                "local agent attribution requires local owner access"
+            );
+            ensure!(
+                sender
+                    .server_id
+                    .as_ref()
+                    .is_none_or(|server| server == &self.server_id),
+                "unverified source agent server"
+            );
+            ensure!(
+                sender.agent_id != id,
+                "an agent cannot send a message to itself"
+            );
+            principal.check(
+                self.policy.as_ref(),
+                "agent.get",
+                &json!({"id":sender.agent_id}),
+            )?;
+        }
         let catalog = if parts.images.is_empty() {
             None
         } else {
@@ -110,6 +143,17 @@ impl Host {
                 let id = agent;
                 db.queue_revision(&id)?;
                 let record = db.agent(&id)?;
+                if let Some(mut sender) = source {
+                    let source = db.agent(&sender.agent_id).context("unknown source agent")?;
+                    ensure!(
+                        !source.archived && !db.workspace(&source.workspace_id)?.archived,
+                        "source agent is archived"
+                    );
+                    // Explicitly naming this host is equivalent to omitting it.
+                    sender.server_id = None;
+                    let title: String = source.title.chars().take(512).collect();
+                    parts.sender = Some(sender.queued(Some(&title)));
+                }
                 if let Some(catalog) = &catalog {
                     check_adapter(catalog, &record.provider)?;
                 }
@@ -232,7 +276,12 @@ impl Host {
                 if db.pending_has_parts(&a, &m)? {
                     return Ok(None);
                 }
-                db.begin_steer(&a, &m).map(Some)
+                let (text, id, sender) = db.begin_attributed_steer(&a, &m)?;
+                Ok(Some(if let Some(sender) = sender {
+                    agent_sender::render(&sender, &text, &id)
+                } else {
+                    text
+                }))
             })
             .await?;
         let Some(prompt) = prompt else {

@@ -207,7 +207,7 @@ impl Store {
     }
     fn queue_rows(&self, agent: &str, external: bool) -> Result<Vec<Pending>> {
         let mut q=self.0.prepare("SELECT CASE WHEN ?2 THEN coalesce(client_id,id) ELSE id END,
-            agent_id,prompt,held,enqueued_at,dispatch='steering',attachments,coalesce(i.image_count,0)
+            agent_id,prompt,held,enqueued_at,dispatch='steering',attachments,coalesce(i.image_count,0),sender
             FROM queue q LEFT JOIN queue_images i ON i.message_id=q.id
             WHERE agent_id=?1 AND dispatch IN ('pending','steering') ORDER BY ordinal")?;
         Ok(q.query_map(params![agent, external], |r| {
@@ -226,6 +226,17 @@ impl Store {
                     )
                 })?,
                 image_count: usize::from(r.get::<_, u8>(7)?),
+                sender: r
+                    .get::<_, Option<String>>(8)?
+                    .map(|s| serde_json::from_str(&s))
+                    .transpose()
+                    .map_err(|e| {
+                        rusqlite::Error::FromSqlConversionFailure(
+                            8,
+                            rusqlite::types::Type::Text,
+                            Box::new(e),
+                        )
+                    })?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?)
@@ -310,9 +321,9 @@ impl Store {
         {
             return Ok(None);
         }
-        let Some((msg, text, client_id, attachments, images)) = tx
+        let Some((msg, text, client_id, attachments, images, sender)) = tx
             .query_row(
-                "SELECT id,prompt,COALESCE(client_id,id),attachments,coalesce(i.images,'[]')
+                "SELECT id,prompt,COALESCE(client_id,id),attachments,coalesce(i.images,'[]'),sender
              FROM queue q LEFT JOIN queue_images i ON i.message_id=q.id
              WHERE agent_id=?1 AND held=0 AND dispatch='pending' ORDER BY ordinal LIMIT 1",
                 [agent],
@@ -323,6 +334,7 @@ impl Store {
                         r.get::<_, String>(2)?,
                         r.get::<_, String>(3)?,
                         r.get::<_, String>(4)?,
+                        r.get::<_, Option<String>>(5)?,
                     ))
                 },
             )
@@ -333,14 +345,18 @@ impl Store {
         let parts = PromptParts {
             attachments: serde_json::from_str(&attachments)?,
             images: serde_json::from_str(&images)?,
+            sender: sender.map(|s| serde_json::from_str(&s)).transpose()?,
         };
         ensure!(
-            accept_parts || parts.is_empty(),
+            accept_parts || (parts.is_empty() && parts.sender.is_none()),
             "rich prompt requires attachment-aware dispatch"
         );
         tx.execute("UPDATE queue SET dispatch='started' WHERE id=?1", [&msg])?;
         tx.execute("UPDATE agents SET status='running' WHERE id=?1", [agent])?;
         let mut data = json!({"text":text,"clientMessageId":client_id});
+        if let Some(sender) = &parts.sender {
+            data["sender"] = sender.clone();
+        }
         if !parts.is_empty() {
             let previews: Vec<_> = parts
                 .attachments
@@ -365,10 +381,31 @@ impl Store {
     /// Reserve the item before crossing the process boundary. Recovery must
     /// never infer a rejection from the absence of an acknowledgement.
     pub fn begin_steer(&mut self, agent: &str, msg: &str) -> Result<String> {
-        Ok(self.0.query_row("UPDATE queue SET dispatch='steering' WHERE agent_id=?1 AND id=?2 AND dispatch='pending' AND held=0
-            AND attachments='[]' AND NOT EXISTS(SELECT 1 FROM queue_images WHERE message_id=?2)
-            AND EXISTS(SELECT 1 FROM queue WHERE agent_id=?1 AND dispatch='started') RETURNING prompt",
-            params![agent,msg], |row|row.get(0))?)
+        self.reserve_steer(agent, msg, false)
+            .map(|(text, _, _)| text)
+    }
+    pub fn begin_attributed_steer(
+        &mut self,
+        agent: &str,
+        msg: &str,
+    ) -> Result<(String, String, Option<Value>)> {
+        self.reserve_steer(agent, msg, true)
+    }
+    fn reserve_steer(
+        &mut self,
+        agent: &str,
+        msg: &str,
+        attributed: bool,
+    ) -> Result<(String, String, Option<Value>)> {
+        let tx = self.0.transaction()?;
+        let (text,client,sender):(String,String,Option<String>)=tx.query_row(
+            "UPDATE queue SET dispatch='steering' WHERE agent_id=?1 AND id=?2 AND dispatch='pending' AND held=0
+            AND (?3 OR sender IS NULL) AND attachments='[]' AND NOT EXISTS(SELECT 1 FROM queue_images WHERE message_id=?2)
+            AND EXISTS(SELECT 1 FROM queue WHERE agent_id=?1 AND dispatch='started') RETURNING prompt,coalesce(client_id,id),sender",
+            params![agent,msg,attributed], |row|Ok((row.get(0)?,row.get(1)?,row.get(2)?)))?;
+        let sender = sender.map(|s| serde_json::from_str(&s)).transpose()?;
+        tx.commit()?;
+        Ok((text, client, sender))
     }
     pub fn finish_steer(
         &mut self,
@@ -379,14 +416,13 @@ impl Store {
         let tx = self.0.transaction()?;
         let event = match result {
             SteerResult::Delivered => {
-                let (text,client_id):(String,String)=tx.query_row("DELETE FROM queue WHERE agent_id=?1 AND id=?2 AND dispatch='steering' RETURNING prompt,coalesce(client_id,id)",
-                    params![agent,msg],|row|Ok((row.get(0)?,row.get(1)?)))?;
-                Some(append(
-                    &tx,
-                    agent,
-                    "user_message",
-                    &json!({"text":text,"clientMessageId":client_id,"steered":true}),
-                )?)
+                let (text,client_id,sender):(String,String,Option<String>)=tx.query_row("DELETE FROM queue WHERE agent_id=?1 AND id=?2 AND dispatch='steering' RETURNING prompt,coalesce(client_id,id),sender",
+                    params![agent,msg],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?)))?;
+                let mut data = json!({"text":text,"clientMessageId":client_id,"steered":true});
+                if let Some(sender) = sender {
+                    data["sender"] = serde_json::from_str(&sender)?;
+                }
+                Some(append(&tx, agent, "user_message", &data)?)
             }
             SteerResult::Rejected | SteerResult::Unknown => {
                 let unknown = matches!(result, SteerResult::Unknown);

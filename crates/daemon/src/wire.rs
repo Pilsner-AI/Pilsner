@@ -132,7 +132,7 @@ async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<(Value, Origin,
     }
     send(ws,session_frame("status",json!({"status":"server_info","protocolVersion":1,"serverId":host.server_id,
        "hostname":"Pilsner","version":env!("CARGO_PKG_VERSION"),"localCredentialAuth":local,"passwordConfigured":pass.is_some(),
-       "features":{"uploadedImageAttachments":cfg!(unix),"providerOptionControls":true,"agentConfigApply":true,"archiveHeads":true,"workspaceArchiveList":true,"workspaceRecovery":true,"workspaceArchiveUndo":true,
+       "features":{"agentActiveTurnBehaviors":true,"uploadedImageAttachments":cfg!(unix),"providerOptionControls":true,"agentConfigApply":true,"archiveHeads":true,"workspaceArchiveList":true,"workspaceRecovery":true,"workspaceArchiveUndo":true,
        "archivedAgentsFilter":true,"agentHistorySearch":true,"rewind":true,"timelineRewindOperations":hello["capabilities"]["timeline_rewind_operations"]==true,"ownedSubscriptions":true,"explicitEventSubscriptions":true,"agentMessageQueue":true,"nonAgentMessageQueue":true,"providerUsageList":true,"selectiveAgentTimeline":true,"workspaceMultiplicity":true,"projectList":true,"pilsnerProjection":true,"providersSnapshot":true,"terminalCollection":true,"terminal-restore-modes":true}}))).await?;
     Ok((hello["capabilities"].clone(), origin, session))
 }
@@ -141,6 +141,7 @@ async fn handle(
     principal: &access::Principal,
     m: &Value,
     watch: &mut HashSet<String>,
+    agent_behaviors: bool,
 ) -> Result<Value> {
     if let Some(frame) = h.index_wire(m).await? {
         return Ok(frame);
@@ -458,15 +459,21 @@ async fn handle(
             Ok(frame("workspace.create.response", response))
         }
         "send_agent_message_request" => {
-            let behavior = m.get("activeTurnBehavior").cloned().unwrap_or_else(|| {
-                if m.get("sourceAgentId").is_some() {
-                    json!("queue")
-                } else {
-                    json!("interrupt")
-                }
-            });
-            let args = json!({"id":m["agentId"],"prompt":m["text"],"clientMessageId":m["messageId"],
+            let source = m.get("sourceAgentId").is_some();
+            let behavior = match (source, agent_behaviors, m.get("activeTurnBehavior")) {
+                (true, false, Some(request)) if request == "steer" => json!("queue"),
+                (_, _, Some(request)) => request.clone(),
+                (true, true, None) => json!("steer"),
+                (true, false, None) => json!("queue"),
+                (false, _, None) => json!("interrupt"),
+            };
+            let mut args = json!({"id":m["agentId"],"prompt":m["text"],"clientMessageId":m["messageId"],
                 "activeTurnBehavior":behavior,"images":m["images"],"attachments":m["attachments"]});
+            for field in ["sourceAgentId", "sourceAgentServerId"] {
+                if let Some(value) = m.get(field) {
+                    args[field] = value.clone();
+                }
+            }
             let result = h
                 .dispatch(
                     principal,
@@ -485,6 +492,11 @@ async fn handle(
                 }
             };
             let mut reply = json!({"agentId":m["agentId"],"accepted":true,"messageId":m.get("messageId").unwrap_or(&result["messageId"]),"error":null});
+            if source && result["deliveryStatus"] == "queued" {
+                reply["guidance"] = json!(
+                    "Queued for the recipient. Check the queue before retrying or promoting the message."
+                );
+            }
             for field in ["deliveryStatus", "activeTurnBehavior"] {
                 if let Some(value) = result.get(field) {
                     reply[field] = value.clone();
@@ -818,7 +830,7 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                             if send(&mut ws,session_frame("agent.timeline.set_subscription.response",response)).await.is_err(){break;}
                             continue;
                         }
-                        let mut reply=match handle(&h,&principal,m,&mut watches).await{
+                        let mut reply=match handle(&h,&principal,m,&mut watches,capabilities["agent_active_turn_behaviors"]==true).await{
                             Ok(v)=>v,
                             Err(e)=>protocol_error(&m["requestId"],&e.to_string())
                         };

@@ -174,6 +174,16 @@ permission or timeout snapshot. Disconnect drops the wait without stopping
 the turn. The host searches at most 4,096 visible events for the last reply,
 returning up to 256 KiB of its UTF-8 suffix and up to 8 KiB of error detail.
 
+Agent-sourced sends require a local owner connection and the exact ID of a
+visible, active source agent. An explicit sourceAgentServerId must match
+this host. The sender is an attribution, not a grant of access. The queue
+stores the title as it was at admission. The creation receipt binds the source
+ID independently of the title. A client negotiating agent_active_turn_behaviors
+can steer an active provider; source messages default to steer on that
+connection. Older clients queue source messages unless they explicitly
+interrupt. The raw event preserves user text separately from the sender;
+the pinned timeline and provider receive the escaped attribution marker.
+
 A live permission uses agent_permission_request and a matching
 agent_permission_response. Requests are scoped to a running provider and an
 agent. Supported decisions are allow once, deny and cancel. A resolved ID cannot

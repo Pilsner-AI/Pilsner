@@ -20,6 +20,9 @@ fn item(row: &Pending, position: usize) -> Value {
     if !row.attachments.is_empty() {
         result["attachments"] = json!(row.attachments);
     }
+    if let Some(sender) = &row.sender {
+        result["sender"] = sender.clone();
+    }
     result
 }
 
@@ -40,6 +43,11 @@ impl View {
             let mut digest = Sha256::new();
             digest.update([index as u8, row.held as u8, row.dispatching as u8]);
             digest.update(row.prompt.as_bytes());
+            if let Some(sender) = &row.sender {
+                digest.update([1]);
+                serde_json::to_writer(&mut digest, sender)
+                    .expect("JSON sender serializes to digest");
+            }
             if !row.attachments.is_empty() {
                 digest.update([0]);
                 serde_json::to_writer(&mut digest, &row.attachments)

@@ -21,6 +21,13 @@ fn item(ev: &Event) -> Option<Value> {
             }
             if let Some(client) = data["clientMessageId"].as_str() {
                 item["clientMessageId"] = json!(client);
+                if let Some(sender) = data.get("sender") {
+                    item["text"] = json!(agent_sender::render(
+                        sender,
+                        data["text"].as_str().unwrap_or_default(),
+                        client
+                    ));
+                }
             }
             if data["steered"] != true {
                 item["messageId"] = json!(format!("prompt:{}", ev.seq));

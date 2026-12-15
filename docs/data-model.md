@@ -22,6 +22,7 @@ The host and migration crates share the following numbered schema transitions:
 | 9 | Workspace archive dates, independent host and per-workspace archive revisions, and a partial index on non-retired user turns |
 | 10 | Per-agent provider options. Existing agents and imports start with an empty object; the empty object is omitted from historical creation digests. |
 | 11 | Normalized queue attachments and private queue_images rows, deleted with their message. Pre-upgrade prompts retain their identity. Minimum reader 11. |
+| 12 | Optional queue sender metadata. Unsourced rows and historical operation digests are unchanged. Minimum reader 12. |
 
 Workspace archive and restore update the date and visibility in one
 transaction. A repeated archive keeps its original date. Earlier imports

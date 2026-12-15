@@ -48,6 +48,11 @@ agent with `pilsner agent configure AGENT_ID --plan-mode false`, or remove
 both overrides with `pilsner agent configure AGENT_ID --clear-options`.
 See [provider commands and controls](docs/provider-commands.md).
 
+Send a local handoff with `pilsner send RECIPIENT_ID "Review this change" --from-agent SOURCE_ID`.
+The host sets `PILSNER_AGENT_ID`, `PILSNER_AGENT_SERVER_ID` and `PILSNER_HOME`
+on provider processes, so a CLI started by an agent inherits its attribution.
+Use `--active-turn-behavior queue` to wait until the recipient finishes its turn.
+
 Each key under `providers` in config.json describes a launch profile. For example:
 
     {"providers":{"team":{"adapter":"acp","command":"/opt/team/agent",
