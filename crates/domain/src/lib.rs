@@ -1,0 +1,64 @@
+//! Stable identities and serializable development records. No OS or database types.
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+pub fn id(prefix: &str) -> String {
+    format!("{}_{}", prefix, Uuid::new_v4().simple())
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Project {
+    pub id: String,
+    pub name: String,
+    pub root: String,
+    pub kind: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Workspace {
+    pub id: String,
+    pub project_id: String,
+    pub name: String,
+    pub cwd: String,
+    pub kind: String,
+    pub archived: bool,
+    pub background: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Agent {
+    pub id: String,
+    pub workspace_id: String,
+    pub provider: String,
+    pub model: Option<String>,
+    pub title: String,
+    pub status: String,
+    pub session_id: Option<String>,
+    pub parent_id: Option<String>,
+    pub background: bool,
+    pub archived: bool,
+    pub created: String,
+    pub updated: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Event {
+    pub agent_id: String,
+    pub seq: i64,
+    pub kind: String,
+    pub data: serde_json::Value,
+    pub at: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Pending {
+    pub id: String,
+    pub agent_id: String,
+    pub prompt: String,
+    pub held: bool,
+}
