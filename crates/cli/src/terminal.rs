@@ -1,3 +1,4 @@
+use crate::launch_scope::Scope;
 use crate::output::{Output, RenderedError, structured};
 use anyhow::{Context, Result, bail, ensure};
 use clap::Subcommand;
@@ -203,19 +204,17 @@ fn require_feature(client: &Client) -> Result<()> {
     Ok(())
 }
 
-async fn list(client: &mut Client, workspace: Option<&str>, args: Value) -> Result<Vec<Row>> {
+async fn list(client: &mut Client, scope: &Scope, args: Value) -> Result<Vec<Row>> {
     const ACTION: &str = "cli.terminal.list";
-    let value = client
-        .request(ACTION, json!({"workspace":workspace,"args":args}))
-        .await?;
+    let value = client.request(ACTION, scope.request(args)).await?;
     let mut rows: Vec<Row> = serde_json::from_value(value["terminals"].clone())
         .context("invalid workspace terminal list from host")?;
     rows.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(rows)
 }
 
-async fn find(client: &mut Client, workspace: Option<&str>, selector: &str) -> Result<String> {
-    let rows = list(client, workspace, json!({"all":true})).await?;
+async fn find(client: &mut Client, scope: &Scope, selector: &str) -> Result<String> {
+    let rows = list(client, scope, json!({"all":true})).await?;
     Ok(select(&rows, selector)?.to_owned())
 }
 
@@ -301,217 +300,225 @@ async fn run(
     quiet: bool,
 ) -> Result<()> {
     let key = key.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-    let legacy =
-        match operation {
-            Terminal::List => ("terminal.list", json!({})),
-            Terminal::Create {
-                cwd,
-                program,
-                command,
-                legacy,
-                ..
-            } if legacy || program.is_some() || command.is_some() => (
-                "terminal.create",
-                json!({"cwd":crate::path_arg(cwd, remote)?,"program":program,"command":command}),
-            ),
-            Terminal::Input {
-                id,
-                mut text,
-                enter,
-            } => {
-                if enter {
-                    text.push('\r');
-                }
-                ("terminal.input", json!({"id":id,"text":text}))
+    let mut scope = Scope::from_env()?;
+    let requested = match &operation {
+        Terminal::Ls { workspace, .. }
+        | Terminal::Create { workspace, .. }
+        | Terminal::Capture { workspace, .. }
+        | Terminal::SendKeys { workspace, .. }
+        | Terminal::Kill { workspace, .. } => workspace.as_ref(),
+        _ => None,
+    };
+    if let Some(id) = requested {
+        ensure!(
+            scope
+                .workspace
+                .as_ref()
+                .is_none_or(|inherited| inherited == id),
+            "terminal selection is outside the launch workspace"
+        );
+        scope.workspace = Some(id.clone());
+    }
+    let scoped = scope.workspace.is_some() || scope.agent.is_some();
+    let legacy = match operation {
+        Terminal::List => ("terminal.list", json!({})),
+        Terminal::Create {
+            cwd,
+            program,
+            command,
+            legacy,
+            ..
+        } if legacy || program.is_some() || command.is_some() => (
+            "terminal.create",
+            json!({"cwd":crate::path_arg(cwd, remote)?,"program":program,"command":command}),
+        ),
+        Terminal::Input {
+            id,
+            mut text,
+            enter,
+        } => {
+            if enter {
+                text.push('\r');
             }
-            Terminal::SendKeys {
-                id,
-                keys,
-                enter,
-                legacy,
-                ..
-            } if enter || legacy => {
-                ensure!(
-                    keys.len() == 1,
-                    "legacy terminal input requires exactly one text argument"
+            ("terminal.input", json!({"id":id,"text":text}))
+        }
+        Terminal::SendKeys {
+            id,
+            keys,
+            enter,
+            legacy,
+            ..
+        } if enter || legacy => {
+            ensure!(
+                keys.len() == 1,
+                "legacy terminal input requires exactly one text argument"
+            );
+            let mut text = keys.into_iter().next().expect("checked argument count");
+            if enter {
+                text.push('\r');
+            }
+            ("terminal.input", json!({"id":id,"text":text}))
+        }
+        Terminal::Close { id } => ("terminal.close", json!({"id":id})),
+        Terminal::Resize { id, rows, cols } => {
+            ("terminal.resize", json!({"id":id,"rows":rows,"cols":cols}))
+        }
+        Terminal::Capture {
+            id, legacy: true, ..
+        } => {
+            ensure!(
+                !scoped,
+                "legacy terminal operations require an unscoped session"
+            );
+            print_legacy(&legacy_capture(client, &id, &key).await?, output);
+            return Ok(());
+        }
+        Terminal::Ls {
+            all,
+            workspace,
+            cwd,
+        } => {
+            require_feature(client)?;
+            let cwd = if all || (workspace.is_some() && cwd.is_none()) {
+                None
+            } else {
+                cwd_arg(cwd, workspace.as_deref(), remote)?
+            };
+            let rows = list(client, &scope, scope_args(cwd, true)).await?;
+            if matches!(output, Output::Table) {
+                print_rows(&rows, output, quiet);
+            } else {
+                println!("{}", structured(output, &json!(rows)));
+            }
+            return Ok(());
+        }
+        Terminal::Create {
+            cwd,
+            workspace,
+            name,
+            ..
+        } => {
+            require_feature(client)?;
+            let mut args = json!({});
+            if let Some(cwd) = cwd_arg(cwd, workspace.as_deref(), remote)? {
+                args["cwd"] = json!(cwd);
+            }
+            if let Some(name) = name {
+                args["name"] = json!(name);
+            }
+            let value = client
+                .request_keyed("cli.terminal.create", scope.request(args), &key)
+                .await?;
+            let row: Row =
+                serde_json::from_value(value).context("invalid created terminal from host")?;
+            if matches!(output, Output::Table) {
+                print_rows(&[row], output, quiet);
+            } else {
+                println!("{}", structured(output, &json!(row)));
+            }
+            return Ok(());
+        }
+        Terminal::Kill { id, .. } => {
+            require_feature(client)?;
+            let id = find(client, &scope, &id).await?;
+            let value = client
+                .request_keyed(
+                    "cli.terminal.kill",
+                    scope.request(json!({"terminalId":id})),
+                    &key,
+                )
+                .await?;
+            ensure!(value["success"] == true, "terminal was not killed");
+            match output {
+                Output::Table if quiet => println!("{id}"),
+                Output::Table => println!(
+                    "ID        SUCCESS\n{:<8}  true",
+                    id.chars().take(8).collect::<String>()
+                ),
+                _ => println!(
+                    "{}",
+                    structured(output, &json!({"terminalId":id,"success":true}))
+                ),
+            }
+            return Ok(());
+        }
+        Terminal::SendKeys {
+            id, keys, literal, ..
+        } => {
+            require_feature(client)?;
+            let id = find(client, &scope, &id).await?;
+            let text = key_text(keys, literal);
+            let count = text.encode_utf16().count();
+            let args = scope.request(json!({"terminalId":id,"keys":text,"literal":true}));
+            let value = client
+                .request_keyed("cli.terminal.keys", args, &key)
+                .await?;
+            ensure!(value["success"] == true, "terminal input was not sent");
+            if !matches!(output, Output::Table) {
+                println!(
+                    "{}",
+                    structured(output, &json!({"terminalId":id,"keysSent":count}))
                 );
-                let mut text = keys.into_iter().next().expect("checked argument count");
-                if enter {
-                    text.push('\r');
-                }
-                ("terminal.input", json!({"id":id,"text":text}))
             }
-            Terminal::Close { id } => ("terminal.close", json!({"id":id})),
-            Terminal::Resize { id, rows, cols } => {
-                ("terminal.resize", json!({"id":id,"rows":rows,"cols":cols}))
+            return Ok(());
+        }
+        Terminal::Capture {
+            id,
+            start,
+            end,
+            scrollback,
+            ansi,
+            ..
+        } => {
+            let unscoped = !scoped && start.is_none() && end.is_none() && !scrollback && !ansi;
+            let supported = client.info["features"]["pilsnerTerminalCommands"] == true;
+            if !supported {
+                if unscoped && is_exact_unbound(client, &id).await? {
+                    print_legacy(&legacy_capture(client, &id, &key).await?, output);
+                    return Ok(());
+                }
+                bail!("update the host to use workspace terminal commands");
             }
-            Terminal::Capture {
-                id, legacy: true, ..
-            } => {
-                print_legacy(&legacy_capture(client, &id, &key).await?, output);
-                return Ok(());
+            let target = match find(client, &scope, &id).await {
+                Ok(target) => target,
+                Err(error)
+                    if unscoped
+                        && error
+                            .downcast_ref::<LookupError>()
+                            .is_some_and(|error| error.0 == "TERMINAL_NOT_FOUND")
+                        && is_exact_unbound(client, &id).await? =>
+                {
+                    print_legacy(&legacy_capture(client, &id, &key).await?, output);
+                    return Ok(());
+                }
+                Err(error) => return Err(error),
+            };
+            let mut args = json!({"terminalId":target,"scrollback":scrollback,"stripAnsi":!ansi});
+            if let Some(start) = start {
+                args["start"] = json!(start);
             }
-            Terminal::Ls {
-                all,
-                workspace,
-                cwd,
-            } => {
-                require_feature(client)?;
-                let cwd = if all || (workspace.is_some() && cwd.is_none()) {
-                    None
-                } else {
-                    cwd_arg(cwd, workspace.as_deref(), remote)?
-                };
-                let rows = list(client, workspace.as_deref(), scope_args(cwd, true)).await?;
-                if matches!(output, Output::Table) {
-                    print_rows(&rows, output, quiet);
-                } else {
-                    println!("{}", structured(output, &json!(rows)));
-                }
-                return Ok(());
+            if let Some(end) = end {
+                args["end"] = json!(end);
             }
-            Terminal::Create {
-                cwd,
-                workspace,
-                name,
-                ..
-            } => {
-                require_feature(client)?;
-                let mut args = json!({});
-                if let Some(cwd) = cwd_arg(cwd, workspace.as_deref(), remote)? {
-                    args["cwd"] = json!(cwd);
+            let result = client
+                .request_keyed("cli.terminal.capture", scope.request(args), &key)
+                .await?;
+            if matches!(output, Output::Table) {
+                let lines: Vec<String> = serde_json::from_value(result["lines"].clone())
+                    .context("invalid terminal capture from host")?;
+                if !lines.is_empty() {
+                    println!("{}", lines.join("\n"));
                 }
-                if let Some(name) = name {
-                    args["name"] = json!(name);
-                }
-                let value = client
-                    .request_keyed(
-                        "cli.terminal.create",
-                        json!({"workspace":workspace,"args":args}),
-                        &key,
-                    )
-                    .await?;
-                let row: Row =
-                    serde_json::from_value(value).context("invalid created terminal from host")?;
-                if matches!(output, Output::Table) {
-                    print_rows(&[row], output, quiet);
-                } else {
-                    println!("{}", structured(output, &json!(row)));
-                }
-                return Ok(());
+            } else {
+                println!("{}", structured(output, &result));
             }
-            Terminal::Kill { id, workspace } => {
-                require_feature(client)?;
-                let id = find(client, workspace.as_deref(), &id).await?;
-                let value = client
-                    .request_keyed(
-                        "cli.terminal.kill",
-                        json!({"workspace":workspace,"args":{"terminalId":id}}),
-                        &key,
-                    )
-                    .await?;
-                ensure!(value["success"] == true, "terminal was not killed");
-                match output {
-                    Output::Table if quiet => println!("{id}"),
-                    Output::Table => println!(
-                        "ID        SUCCESS\n{:<8}  true",
-                        id.chars().take(8).collect::<String>()
-                    ),
-                    _ => println!(
-                        "{}",
-                        structured(output, &json!({"terminalId":id,"success":true}))
-                    ),
-                }
-                return Ok(());
-            }
-            Terminal::SendKeys {
-                id,
-                keys,
-                literal,
-                workspace,
-                ..
-            } => {
-                require_feature(client)?;
-                let id = find(client, workspace.as_deref(), &id).await?;
-                let text = key_text(keys, literal);
-                let count = text.encode_utf16().count();
-                let value = client.request_keyed("cli.terminal.keys", json!({
-                "workspace":workspace,"args":{"terminalId":id,"keys":text,"literal":true}
-            }), &key).await?;
-                ensure!(value["success"] == true, "terminal input was not sent");
-                if !matches!(output, Output::Table) {
-                    println!(
-                        "{}",
-                        structured(output, &json!({"terminalId":id,"keysSent":count}))
-                    );
-                }
-                return Ok(());
-            }
-            Terminal::Capture {
-                id,
-                workspace,
-                start,
-                end,
-                scrollback,
-                ansi,
-                ..
-            } => {
-                let unscoped = workspace.is_none()
-                    && start.is_none()
-                    && end.is_none()
-                    && !scrollback
-                    && !ansi
-                    && std::env::var_os("PILSNER_WORKSPACE_ID").is_none()
-                    && std::env::var_os("PILSNER_AGENT_ID").is_none();
-                let supported = client.info["features"]["pilsnerTerminalCommands"] == true;
-                if !supported {
-                    if unscoped && is_exact_unbound(client, &id).await? {
-                        print_legacy(&legacy_capture(client, &id, &key).await?, output);
-                        return Ok(());
-                    }
-                    bail!("update the host to use workspace terminal commands");
-                }
-                let target = match find(client, workspace.as_deref(), &id).await {
-                    Ok(target) => target,
-                    Err(error)
-                        if unscoped
-                            && error
-                                .downcast_ref::<LookupError>()
-                                .is_some_and(|error| error.0 == "TERMINAL_NOT_FOUND")
-                            && is_exact_unbound(client, &id).await? =>
-                    {
-                        print_legacy(&legacy_capture(client, &id, &key).await?, output);
-                        return Ok(());
-                    }
-                    Err(error) => return Err(error),
-                };
-                let mut args =
-                    json!({"terminalId":target,"scrollback":scrollback,"stripAnsi":!ansi});
-                if let Some(start) = start {
-                    args["start"] = json!(start);
-                }
-                if let Some(end) = end {
-                    args["end"] = json!(end);
-                }
-                let result = client
-                    .request_keyed(
-                        "cli.terminal.capture",
-                        json!({"workspace":workspace,"args":args}),
-                        &key,
-                    )
-                    .await?;
-                if matches!(output, Output::Table) {
-                    let lines: Vec<String> = serde_json::from_value(result["lines"].clone())
-                        .context("invalid terminal capture from host")?;
-                    if !lines.is_empty() {
-                        println!("{}", lines.join("\n"));
-                    }
-                } else {
-                    println!("{}", structured(output, &result));
-                }
-                return Ok(());
-            }
-        };
+            return Ok(());
+        }
+    };
+    ensure!(
+        !scoped,
+        "legacy terminal operations require an unscoped session"
+    );
     let result = client.request_keyed(legacy.0, legacy.1, &key).await?;
     print_legacy(&result, output);
     Ok(())

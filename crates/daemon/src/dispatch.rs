@@ -348,18 +348,23 @@ impl Host {
             "agent.activity" => self.agent_activity(&principal, &args).await,
             "agent.status" | "agent.update" => {
                 let identifier = string(&args, "agentId")?;
-                let workspace = if action == "agent.update" && args.get("settings").is_some() {
+                let workspace = if action == "agent.status" || args.get("settings").is_some() {
                     crate::activity::workspace_scope(&args)?
                 } else {
                     None
                 };
-                let id = self
+                let (id, workspace_id) = self
                     .db
-                    .call(move |db| db.resolve_tool_agent(&identifier, workspace.as_deref()))
+                    .call(move |db| {
+                        let id = db.resolve_tool_agent(&identifier, workspace.as_deref())?;
+                        let workspace_id = db.agent(&id)?.workspace_id;
+                        Ok((id, workspace_id))
+                    })
                     .await?;
                 let mut scope = args.clone();
                 scope["agentId"] = json!(id);
                 scope["id"] = json!(id);
+                scope["workspaceId"] = json!(workspace_id);
                 principal.check(self.policy.as_ref(), action, &scope)?;
                 if action == "agent.status" {
                     let snapshot = crate::wire::automation_agent_snapshot(self, id).await?;

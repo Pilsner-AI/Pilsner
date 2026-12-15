@@ -1,5 +1,6 @@
 //! Pilsner host supervisor and command line client.
 mod agent_mode;
+mod launch_scope;
 mod links;
 mod output;
 mod permit;

@@ -75,6 +75,7 @@ def exercise(binary, root):
         scope = {"PILSNER_AGENT_ID": agent, "PILSNER_WORKSPACE_ID": workspace}
 
         assert cli("agent", "mode", "--list", prefix.upper(), scope=scope) == MODES
+        assert cli("agent", "mode", "--list", "agt_", scope=scope) == MODES
         human = cli("agent", "mode", "--list", agent, human=True)
         assert all(text in human for text in
                    ("MODE", "LABEL", "DESCRIPTION", "Review an existing change")), human
@@ -82,8 +83,8 @@ def exercise(binary, root):
         assert "ambiguous" in cli("agent", "mode", "agt_", "review", fail=True).lower()
         assert "not found" in cli("agent", "mode", "--list", "missing-agent", fail=True).lower()
         assert "requires configured arguments" in cli("agent", "mode", agent, "missing-mode", fail=True)
-        assert "outside" in cli("agent", "mode", "--list", peer, scope=scope, fail=True)
-        assert "outside" in cli("agent", "mode", peer, "review", scope=scope, fail=True)
+        assert "not found" in cli("agent", "mode", "--list", peer, scope=scope, fail=True).lower()
+        assert "not found" in cli("agent", "mode", peer, "review", scope=scope, fail=True).lower()
         assert "cannot change its own mode" in cli("agent", "mode", agent, "audit", scope=scope, fail=True)
         assert cli("agent", "inspect", agent).get("modeId") is None
         assert cli("agent", "inspect", peer).get("modeId") is None

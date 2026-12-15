@@ -1,9 +1,9 @@
 //! List and change modes through the host's scoped agent operations.
-use anyhow::{Context, Result, bail, ensure};
+use crate::launch_scope::Scope;
+use anyhow::{Context, Result, ensure};
 use pilsner_client::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::env::{VarError, var};
 
 #[derive(clap::Args)]
 pub(super) struct Mode {
@@ -23,23 +23,6 @@ fn mode_id(input: &str) -> Result<String, &'static str> {
         return Err("invalid mode ID");
     }
     Ok(mode.to_owned())
-}
-
-fn binding(key: &str) -> Result<Option<String>> {
-    match var(key) {
-        Ok(value) => {
-            ensure!(
-                !value.is_empty()
-                    && value.len() <= 256
-                    && value.trim() == value
-                    && !value.chars().any(char::is_control),
-                "invalid {key} mode scope"
-            );
-            Ok(Some(value))
-        }
-        Err(VarError::NotPresent) => Ok(None),
-        Err(_) => bail!("invalid {key} mode scope"),
-    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -66,11 +49,15 @@ pub(super) async fn execute(
     json_output: bool,
     key: Option<&str>,
 ) -> Result<()> {
-    let workspace = binding("PILSNER_WORKSPACE_ID")?;
-    let caller = binding("PILSNER_AGENT_ID")?;
-    let status = client
-        .request("agent.status", json!({"agentId":options.id}))
-        .await?;
+    let Scope {
+        workspace,
+        agent: caller,
+    } = Scope::from_env()?;
+    let mut query = json!({"agentId":options.id});
+    if let Some(workspace) = &workspace {
+        query["workspaceId"] = json!(workspace);
+    }
+    let status = client.request("agent.status", query).await?;
     let snapshot = &status["snapshot"];
     let id = snapshot["id"]
         .as_str()

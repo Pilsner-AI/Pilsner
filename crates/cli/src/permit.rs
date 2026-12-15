@@ -1,13 +1,11 @@
 //! One-time permission decisions using the host's redacted, scoped RPCs.
+use crate::launch_scope::{Scope, valid_id};
 use anyhow::{Context, Result, bail, ensure};
 use clap::Subcommand;
 use pilsner_client::Client;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
-use std::{
-    env::{VarError, var},
-    io::{self, Write},
-};
+use serde_json::json;
+use std::io::{self, Write};
 use uuid::Uuid;
 
 #[derive(Subcommand)]
@@ -118,48 +116,6 @@ impl Permit {
             request,
             decision,
         }))
-    }
-}
-
-fn valid_id(value: &str, max: usize) -> bool {
-    !value.is_empty()
-        && value.len() <= max
-        && value.trim() == value
-        && !value.chars().any(char::is_control)
-}
-
-struct Scope {
-    agent: Option<String>,
-    workspace: Option<String>,
-}
-
-impl Scope {
-    fn from_env() -> Result<Self> {
-        fn binding(name: &str) -> Result<Option<String>> {
-            match var(name) {
-                Ok(value) => {
-                    ensure!(valid_id(&value, 256), "invalid {name} permission scope");
-                    Ok(Some(value))
-                }
-                Err(VarError::NotPresent) => Ok(None),
-                Err(_) => bail!("invalid {name} permission scope"),
-            }
-        }
-        Ok(Self {
-            agent: binding("PILSNER_AGENT_ID")?,
-            workspace: binding("PILSNER_WORKSPACE_ID")?,
-        })
-    }
-
-    fn request(&self, args: Value) -> Value {
-        let mut request = json!({"args":args});
-        if let Some(agent) = &self.agent {
-            request["agent"] = json!(agent);
-        }
-        if let Some(workspace) = &self.workspace {
-            request["workspace"] = json!(workspace);
-        }
-        request
     }
 }
 

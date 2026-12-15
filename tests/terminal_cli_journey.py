@@ -64,6 +64,12 @@ def exercise(cli, root):
         assert beta["workspaceId"] == second and beta["cwd"] == str(child)
         assert data("terminal", "ls", "--workspace", first) == [alpha]
         assert data("terminal", "ls", "--workspace", second) == [beta]
+        inherited = {"PILSNER_WORKSPACE_ID": first}
+        assert json.loads(call("--json", "terminal", "ls", "--all", extra_env=inherited).stdout) == [alpha]
+        fail("terminal", "kill", beta["id"], extra_env=inherited, code="TERMINAL_NOT_FOUND")
+        fail("terminal", "capture", beta["id"], "--workspace", second, extra_env=inherited)
+        fail("terminal", "list", extra_env=inherited)
+        assert data("terminal", "ls", "--workspace", second) == [beta]
         assert data("terminal", "ls") == [alpha]
         assert data("terminal", "ls", "--cwd", str(child)) == [beta]
         assert {r["id"] for r in data("terminal", "ls", "--all")} == {alpha["id"], beta["id"]}
