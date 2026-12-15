@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise scoped MCP speech and pinned voice frames over local WebSockets."""
 
+import argparse
 import base64
 from contextlib import contextmanager
 import hashlib
@@ -20,14 +21,19 @@ import wave
 from mcp_fixture import FixtureHost
 
 
+VOICE_INBOUND = {"set_voice_mode", "audio_played", "abort_request"}
+VOICE_OUTBOUND = {"set_voice_mode_response", "audio_output"}
+
+
 class Wire:
     """Small client for the unfragmented text frames sent by the local fixture."""
 
-    def __init__(self, listen, token, client_id):
+    def __init__(self, listen, token, client_id, capture=None):
         host, port = listen.split(":")
         assert host == "127.0.0.1"
         self.sock = socket.create_connection((host, int(port)), timeout=5)
         self.buffer = bytearray()
+        self.capture = capture
         try:
             key = base64.b64encode(os.urandom(16)).decode("ascii")
             self.sock.sendall((
@@ -113,7 +119,10 @@ class Wire:
                 assert first != 0x88, f"Fixture WebSocket rejected or closed: {data!r}"
 
     def send(self, kind, **fields):
-        self._send_json({"type": "session", "message": {"type": kind, **fields}})
+        frame = {"type": "session", "message": {"type": kind, **fields}}
+        self._send_json(frame)
+        if self.capture is not None and kind in VOICE_INBOUND:
+            self.capture.append(["inbound", frame])
 
     def receive(self, kind, request_id=None, timeout=5):
         deadline = time.monotonic() + timeout
@@ -123,6 +132,8 @@ class Wire:
             if frame["type"] != "session":
                 continue
             message = frame["message"]
+            if self.capture is not None and message["type"] in VOICE_OUTBOUND:
+                self.capture.append(["outbound", frame])
             body = message.get("payload", {})
             if message["type"] == kind and (request_id is None or body.get("requestId") == request_id):
                 return body
@@ -214,7 +225,14 @@ def assert_spoken(child):
     assert reply["result"]["structuredContent"] == {"ok": True}, reply
 
 
-def exercise(binary, root):
+def validate_voice_frames(capture, codec):
+    validator = (Path(__file__).resolve().parents[1]
+                 / "apps/workspace/scripts/test-support/voice-frames.mjs")
+    subprocess.run(["node", validator, codec], input=json.dumps(capture),
+                   text=True, check=True, timeout=30)
+
+
+def exercise(binary, root, codec=None):
     mcp = binary.with_name("pilsner-mcp")
     assert mcp.is_file(), "Build pilsner-mcp alongside the CLI"
     home = root / "host"
@@ -285,8 +303,12 @@ os.execv({str(binary)!r}, [{str(binary)!r}, *sys.argv[1:]])
 
     # Unique markers let the fixture detect leakage without using user data.
     marker = f"private-speech-{uuid4().hex}"
-    phrases = [f"{marker} {name} \u00e9" for name in ("played", "disabled", "lost", "reattached")]
+    phrases = {
+        name: f"{marker} {name} \u00e9"
+        for name in ("played", "aborted", "after abort", "disabled", "lost", "reattached")
+    }
     emitted = []
+    capture = [] if codec is not None else None
     with FixtureHost(binary, home, env) as daemon:
         endpoint = daemon.start()
         workspace = cli("--key", "voice-workspace", "workspace", "create", workspace_path)["id"]
@@ -309,18 +331,19 @@ os.execv({str(binary)!r}, [{str(binary)!r}, *sys.argv[1:]])
         client_id = str(uuid4())
 
         def connect():
-            return Wire(endpoint["listen"], token, client_id)
+            return Wire(endpoint["listen"], token, client_id, capture)
 
         with connect() as owner, connect() as unrelated:
             owner.mode(agent, True)
             unrelated.mode(agent, True, accepted=False)
             unrelated.mode(other_agent, True)
-            for arguments in ({}, {"text": 1}, {"text": " \t\n "}):
+            oversized = "\U0001f680" * 2001  # 4,002 UTF-16 code units.
+            for arguments in ({}, {"text": 1}, {"text": " \t\n "}, {"text": oversized}):
                 assert_error(call_speak(arguments, workspace, agent))
             assert_error(call_speak({"text": marker}, other_workspace, agent))
             assert not synth_audit.exists(), "Invalid or unowned speech invoked the synthesizer"
 
-            with speak({"text": f"  {phrases[0]}\n"}, workspace, agent) as child:
+            with speak({"text": f"  {phrases['played']}\n"}, workspace, agent) as child:
                 playback_id, audio = owner.playback()
                 emitted.append(audio)
                 unrelated.assert_no_audio()
@@ -333,7 +356,23 @@ os.execv({str(binary)!r}, [{str(binary)!r}, *sys.argv[1:]])
                 owner.send("audio_played", id=playback_id)
                 assert_spoken(child)
 
-            with speak({"text": phrases[1]}, workspace, agent) as child:
+            with speak({"text": phrases["aborted"]}, workspace, agent) as child:
+                aborted_id, audio = owner.playback()
+                emitted.append(audio)
+                owner.send("abort_request")
+                assert_error(response(child))
+
+            # Aborting playback keeps the socket's voice mode bound to the same agent.
+            with speak({"text": phrases["after abort"]}, workspace, agent) as child:
+                next_id, audio = owner.playback()
+                emitted.append(audio)
+                assert next_id != aborted_id
+                owner.send("audio_played", id=aborted_id)
+                assert_pending(child)
+                owner.send("audio_played", id=next_id)
+                assert_spoken(child)
+
+            with speak({"text": phrases["disabled"]}, workspace, agent) as child:
                 _, audio = owner.playback()
                 emitted.append(audio)
                 owner.mode(agent, False)
@@ -342,7 +381,7 @@ os.execv({str(binary)!r}, [{str(binary)!r}, *sys.argv[1:]])
             unrelated.assert_no_audio()
 
             owner.mode(agent, True)
-            with speak({"text": phrases[2]}, workspace, agent) as child:
+            with speak({"text": phrases["lost"]}, workspace, agent) as child:
                 stale_id, audio = owner.playback()
                 emitted.append(audio)
                 owner.close()
@@ -351,7 +390,7 @@ os.execv({str(binary)!r}, [{str(binary)!r}, *sys.argv[1:]])
             with connect() as reconnected:
                 assert_error(call_speak({"text": marker}, workspace, agent))
                 reconnected.mode(agent, True)
-                with speak({"text": phrases[3]}, workspace, agent) as child:
+                with speak({"text": phrases["reattached"]}, workspace, agent) as child:
                     fresh_id, audio = reconnected.playback()
                     emitted.append(audio)
                     assert fresh_id != stale_id
@@ -364,15 +403,24 @@ os.execv({str(binary)!r}, [{str(binary)!r}, *sys.argv[1:]])
     records = [json.loads(line) for line in synth_audit.read_text(encoding="utf-8").splitlines()]
     assert records == [
         {"args": [str(synth_audit)], "digest": hashlib.sha256(phrase.encode("utf-8")).hexdigest()}
-        for phrase in phrases
+        for phrase in phrases.values()
     ], records
     assert marker not in cli_audit.read_text(encoding="utf-8"), "Speech text leaked into CLI argv"
     host_log = daemon.log.read_text(encoding="utf-8")
     assert marker not in host_log, "Speech text leaked into daemon output"
     assert all(audio not in host_log for audio in emitted), "Speech audio leaked into daemon output"
-    print("MCP voice: opt-in, scoping, exclusive playback, cancellation, reconnect and privacy passed")
+    if capture is not None:
+        validate_voice_frames(capture, codec)
+    print("MCP voice: opt-in, input bounds, exclusive playback, cancellation, reconnect and privacy passed")
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("--voice-codec", type=Path, metavar="MESSAGES_JS",
+                        help="validate captured frames using Node and the built protocol dist/messages.js")
+    args = parser.parse_args()
+    if args.voice_codec is not None and not args.voice_codec.is_file():
+        parser.error("--voice-codec must point to the built protocol dist/messages.js")
     with tempfile.TemporaryDirectory(prefix="pilsner-mcp-voice-") as temp:
-        exercise(Path(sys.argv[1]).resolve(), Path(temp).resolve())
+        exercise(args.binary.resolve(), Path(temp).resolve(), args.voice_codec)
