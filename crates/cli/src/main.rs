@@ -3,6 +3,7 @@ mod agent_inspect;
 mod agent_lifecycle;
 mod agent_list;
 mod agent_mode;
+mod agent_update;
 mod directory;
 mod launch_scope;
 mod links;
@@ -339,6 +340,8 @@ enum Agent {
     Run(Run),
     /// List or change an agent's mode.
     Mode(agent_mode::Mode),
+    /// Update an agent's name, labels, or thinking option.
+    Update(agent_update::Update),
     /// Change an idle agent's provider settings together.
     Configure {
         id: String,
@@ -900,6 +903,9 @@ async fn connected(
             Agent::Inspect(_) => unreachable!(),
             Agent::Mode(options) => {
                 return agent_mode::execute(client, options, cli.json, cli.key.as_deref()).await;
+            }
+            Agent::Update(options) => {
+                return agent_update::execute(client, options, cli.json, cli.key.as_deref()).await;
             }
             Agent::Configure {
                 id,
