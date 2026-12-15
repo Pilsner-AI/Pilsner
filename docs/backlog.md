@@ -7,7 +7,7 @@ are not a percent-complete estimate.
 
 | Milestone | Remaining work, in dependency order |
 | --- | --- |
-| M0 | Check the next Dependabot Cargo run after excluding generated GPUI paths. Complete reference captures, attribution inventory and upstream baselines. |
+| M0 | Verify the integrated dependency updates on GitHub. Complete reference captures, attribution inventory and upstream baselines. |
 | M1 | Complete capability negotiation, migration and execution beyond the two releases' verified discovery and inspection paths. Validate physical-socket fairness under concurrent large transfers, relocated worktrees on restore and crash during initial resource reservation. |
 | M2 | Connect remaining provider-specific options, OpenCode variants, ACP extensions and account usage sources. Verify non-image uploads, Windows private previews, upload retention controls, cross-host senders, handoff tool summaries, additional switch adapters, non-Codex rewind, file restoration, child sessions, runtime resumption and permission coverage. Close graphical worktree/service and forge gaps. Qualify Codex rewind and other providers on separate test accounts. |
 | M3 | Complete native bindings, draft/cache recovery, Markdown, tabs, browser surfaces, source control review and remaining desktop/mobile interaction paths. Profile representative projects. |
@@ -24,6 +24,12 @@ reference hardware. Verify native clients and very large paginated fallbacks.
 Daemon configuration: check non-Unix edits and the full desktop supervisor
 lifecycle. Dynamic listener replacement is not supported: reload reports a
 restart instead. Retain explicit scope checks and local identity validation.
+
+Worktree setup: qualify remote and non-Unix execution, change-request
+approval and archival during interruption. The trusted local worktree path
+never replays a failed or uncertain command. Explicit setup is unavailable
+over the SSH bridge. Hub trigger validation accepts Pilsner YAML only;
+resource resolution and lifecycle parity with the pinned Hub remain open.
 
 Dependency remediation: preserve the historical measurements and use the
 separate patched-transport-3 track for new runs. The benchmark alerts cleared

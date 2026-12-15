@@ -5,6 +5,58 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Community export 22 at 1aa8d6b built from 27 independent manifests and
+passed 396 Rust tests, 56 offline journeys and 6,592 exact source checksums.
+See evidence/community-22-1aa8d6b.log. This export predates Hub schema 6.
+The permission suite added in 8f89a28 passed in the isolated worker tree:
+both denied operations left the checkout untouched, and an authorized
+copy and setup ran only once.
+
+Hub schema 6 at 6bb1b5f and 2c62924 passed SQLite migration and listing
+checks plus all seven PostgreSQL cases, including a v5 upgrade with
+260 trigger identities and 520 stored revisions across two organizations.
+Reopening preserved all IDs and active versions. See evidence/hub-db-upgrade-build-01.log
+and evidence/hub-postgres-upgrade-02.log. The temporary engine was stopped.
+
+At e90eef5, a clean graphical install, app and relay typechecks, 34 targeted
+unit tests, three Chrome checks and Playwright test discovery passed in
+the worker. At 2083201, the active desktop build and native/Wasm contract
+passed. Electron 44.12.2 and Playwright 1.66.0 launched the exported UI on
+Linux in Xvfb, checked the window preferences and exercised the native
+projection bridge before and after reload. The archive's SUID helper was
+not configured. This test ran with Electron's own OS sandbox disabled
+inside the isolated offline workstation sandbox. It does not qualify a
+sandboxed production installation. See evidence/desktop-build-main-01.log
+and evidence/desktop-electron-smoke-04.log. The inherited wrapper still
+references the old Node server; Pilsner packages the separate active shell.
+
+At 1aa8d6b, 396 Rust tests passed, seven opt-in tests were skipped, and
+eight CLI, MCP and graphical journeys passed. Setup required both trust
+grants, refused archival during execution, emitted two ordered state
+changes and ran once under repeat delivery. The restart fixture interrupted
+a real checkout script after its first write and confirmed a failed state
+without repeat execution. See evidence/setup-admission-checks-02.log and
+evidence/workspace-setup-recovery-01.log. At e5a04ad the Hub validation
+contract and 34 other tests passed along with Chrome. Five opt-in SQL
+cases are separate. See evidence/hub-public-validation-01.log.
+
+At 0ac81ff, notify 9 and vt100 0.18.1 passed 386 Rust tests, six journeys
+and six managed-host tests (evidence/terminal-watcher-01.log and
+evidence/managed-terminal-watcher-01.log). At bae53c3 the pinned status
+request checks identity, configured probes and provider authorization;
+a catalog denial leaves basic status usable. See evidence/status-wire-integrated-01.log.
+
+The 710e79a direct Base64 and Ed25519 upgrades resolved across five
+workspaces. Core passed 390 tests. A Z.ai empty-fixture regression in the
+subsequent CLI run was fixed in ca86c47: missing usage data is distinct
+from an empty subscription list. Nine usage tests and nine further journeys
+passed. The private runs passed 26 Enterprise, six managed-host, two issuer
+and two billing checks including the separately invoked lost-reply case.
+See evidence/cargo-direct-{core,managed,enterprise,issuer,billing}-01.log
+and evidence/cargo-direct-cli-02.log. These used local test keys and
+synthetic responses. GitHub's production Cargo update job 49668116548
+completed successfully at 7f9044c.
+
 The integrated calendar and reload build at f5c03ee passed 383 Rust
 tests and the Hub Chrome journey (seven separate opt-in tests skipped).
 Monthly and yearly schedules use real calendar dates, including last-day

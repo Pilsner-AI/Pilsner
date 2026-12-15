@@ -30,6 +30,17 @@ error leaves the checkout available for inspection. The reader also exposes
 teardown commands and terminal presets for host integrations. It does not
 launch them itself.
 
+If a newly created managed worktree was blocked for lack of trust, inspect
+the checkout and its setup commands. The host owner can add both the
+source checkout ID and the worktree ID to `trustedWorkspaces` in the host's
+`config.json`, then run `pilsner daemon reload` and
+`pilsner workspace setup WORKSPACE_ID`. Setup requires copy and script
+permission. The command returns `started` when accepted; use the setup
+view to check completion. A second request reports `already_allowed`.
+An interrupted or failed setup requires manual inspection and never runs
+again through this command. Change-request checkouts remain ineligible.
+The command is unavailable from an agent launch or through the SSH bridge.
+
 `pilsner_workspaces::config::read` reports the selected file, conflict status,
 and the parsed configuration or error. `script.list` returns script and service
 metadata without command text. `service.list` includes configured services

@@ -33,6 +33,25 @@ only on edits since the last successful reload. A remote listener retains
 its active password file when a saved edit removes remote access. Failed
 validation leaves the live settings and comparison baseline intact.
 
+`daemon.get_status.request` returns the authenticated server's identity,
+actual bound address, process start time and optional provider summary.
+The native process has no Node executable, so its required `nodePath` is
+empty. With `includeProviders:false` only basic status authority is needed.
+The default summary reads the catalog without running provider commands.
+An explicit `forceRefresh` also requires refresh authority and probes only
+enabled profiles that opted in. Refusal is correlated and keeps the
+connection usable for authorized requests.
+
+With `workspaceSetupRun`, send `workspace.setup.run.request` with a request
+ID and workspace ID. The response's `started` field records acceptance,
+not completion. A non-null error indicates refusal. A duplicate can
+return false with no error. Negotiate `owned_subscriptions` and
+`workspace_setup_observation` for `workspace.setup.subscribe.request`.
+The initial snapshot and later `workspace_setup_progress` messages are
+scoped to that physical socket and workspace. Release the subscription
+when leaving. See [workspace configuration](workspace-config.md) for
+trust and interruption rules.
+
 Clients advertising owned_subscriptions get socket-local timeline and
 directory handles. The session event stream selects named updates. Release
 each with subscription.release.request; another socket with the same clientId

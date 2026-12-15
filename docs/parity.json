@@ -96,9 +96,13 @@
     "capability": "zai-usage-source",
     "source": "paseo/packages/server/src/server/plugins/builtin/index.ts",
     "target": "providers/workspaces",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "First-party path with plugin loading disabled",
-    "evidence": []
+    "evidence": [
+      "crates/usage/src/transport.rs",
+      "crates/usage/tests/usage.rs",
+      "tests/usage_cli_journey.py"
+    ]
   },
   {
     "id": "BUNDLE-A0A06ACF7514",
@@ -323,9 +327,12 @@
     "capability": "workspace_setup_observation",
     "source": "paseo/packages/protocol/src/client-capabilities.ts",
     "target": "transport",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Old and new handshake",
-    "evidence": []
+    "evidence": [
+      "crates/daemon/src/wire/subscriptions.rs",
+      "apps/workspace/scripts/test-support/setup-contract.mjs"
+    ]
   },
   {
     "id": "CAP-71D8ACAF60C7",
@@ -364,9 +371,12 @@
     "capability": "workspace_setup_blocked",
     "source": "paseo/packages/protocol/src/client-capabilities.ts",
     "target": "transport",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Old and new handshake",
-    "evidence": []
+    "evidence": [
+      "crates/daemon/src/wire/subscriptions.rs",
+      "apps/workspace/scripts/test-support/setup-contract.mjs"
+    ]
   },
   {
     "id": "CAP-962C116B3120",
@@ -541,9 +551,14 @@
     "capability": "workspace/setup.ts",
     "source": "paseo/packages/cli/src/commands/workspace/setup.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/workspace_setup.rs",
+      "tests/workspace_setup_cli_journey.py",
+      "apps/workspace/scripts/test-support/setup-contract.mjs",
+      "crates/daemon/tests/workspace_setup_policy.rs"
+    ]
   },
   {
     "id": "CLI-0F6CAFAB67C6",
@@ -5480,9 +5495,13 @@
     "capability": "/api/v1/triggers",
     "source": "hub/src/public-api/operation-manifest.ts",
     "target": "hub",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "API contract, auth and idempotency",
-    "evidence": []
+    "evidence": [
+      "crates/hub/src/http/public_validate.rs",
+      "crates/hub/tests/public_triggers.rs",
+      "scripts/ci/hub_postgres.py"
+    ]
   },
   {
     "id": "HUB-595809A279F7",
@@ -5552,9 +5571,12 @@
     "capability": "/api/v1/triggers/validate",
     "source": "hub/src/public-api/operation-manifest.ts",
     "target": "hub",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "API contract, auth and idempotency",
-    "evidence": []
+    "evidence": [
+      "crates/hub/src/http/public_validate.rs",
+      "crates/hub/tests/hub.rs"
+    ]
   },
   {
     "id": "HUB-DD0F25DD4947",
@@ -11948,9 +11970,13 @@
     "capability": "daemon.get_status.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-host.mjs",
+      "crates/daemon/src/daemon_status.rs",
+      "crates/daemon/tests/daemon_status.rs"
+    ]
   },
   {
     "id": "WIRE-516ECF356456",
@@ -12683,9 +12709,13 @@
     "capability": "workspace.setup.run.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/test-support/setup-contract.mjs",
+      "crates/daemon/src/workspace_setup.rs",
+      "apps/workspace/scripts/contract-host.mjs"
+    ]
   },
   {
     "id": "WIRE-6F9FADC61DA9",
@@ -12960,9 +12990,13 @@
     "capability": "workspace_setup_progress",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/test-support/setup-contract.mjs",
+      "crates/daemon/src/workspace_setup.rs",
+      "apps/workspace/scripts/contract-host.mjs"
+    ]
   },
   {
     "id": "WIRE-7E53442257DE",
@@ -13649,7 +13683,9 @@
     "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
-      "apps/workspace/scripts/contract-host.mjs"
+      "apps/workspace/scripts/contract-host.mjs",
+      "apps/workspace/scripts/test-support/setup-contract.mjs",
+      "crates/daemon/src/workspace_setup.rs"
     ]
   },
   {
@@ -15521,7 +15557,9 @@
     "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
-      "apps/workspace/scripts/contract-host.mjs"
+      "apps/workspace/scripts/contract-host.mjs",
+      "apps/workspace/scripts/test-support/setup-contract.mjs",
+      "crates/daemon/src/workspace_setup.rs"
     ]
   },
   {
@@ -15580,9 +15618,13 @@
     "capability": "daemon.get_status.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-host.mjs",
+      "crates/daemon/src/daemon_status.rs",
+      "crates/daemon/tests/daemon_status.rs"
+    ]
   },
   {
     "id": "WIRE-F47813DB27CF",
@@ -15763,9 +15805,13 @@
     "capability": "workspace.setup.run.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/test-support/setup-contract.mjs",
+      "crates/daemon/src/workspace_setup.rs",
+      "apps/workspace/scripts/contract-host.mjs"
+    ]
   },
   {
     "id": "WIRE-FC471A3225A4",
