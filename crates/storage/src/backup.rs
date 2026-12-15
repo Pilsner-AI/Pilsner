@@ -2,7 +2,11 @@
 use super::*;
 use std::fs;
 
-fn snapshot(source: &Connection, destination: &Path) -> Result<()> {
+fn snapshot(
+    source: &Connection,
+    destination: &Path,
+    check: impl FnOnce(&Store) -> Result<()>,
+) -> Result<()> {
     let parent = destination
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -16,6 +20,7 @@ fn snapshot(source: &Connection, destination: &Path) -> Result<()> {
             staging.path(),
             rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
         )?;
+        copy.pragma_update(None, "trusted_schema", false)?;
         let mode: String = copy.query_row("PRAGMA journal_mode=DELETE", [], |row| row.get(0))?;
         ensure!(mode == "delete", "backup still depends on a WAL");
         let ok: String = copy.query_row("PRAGMA quick_check(1)", [], |row| row.get(0))?;
@@ -30,6 +35,7 @@ fn snapshot(source: &Connection, destination: &Path) -> Result<()> {
                 == source.query_row("SELECT id FROM host", [], |r| r.get::<_, String>(0))?,
             "backup host mismatch"
         );
+        check(&Store(copy))?;
     }
     staging.as_file().sync_all()?;
     staging.persist_noclobber(destination)?;
@@ -66,13 +72,22 @@ pub(super) fn before_upgrade(path: &Path, directory: &Path, version: i64) -> Res
         "before-v{version}-to-v{SCHEMA_VERSION}-{}.db",
         id("snapshot")
     );
-    snapshot(&source, &directory.join(name))
+    snapshot(&source, &directory.join(name), |_| Ok(()))
 }
 
 impl Store {
     /// Read a consistent snapshot from a running or stopped local host without
     /// upgrading, creating, or taking ownership of the source.
     pub fn copy_host(source: &Path, destination: &Path) -> Result<String> {
+        Self::copy_host_checked(source, destination, |_| Ok(()))
+    }
+
+    /// Validate the exact backup image while it is still staged and can be discarded.
+    pub fn copy_host_checked(
+        source: &Path,
+        destination: &Path,
+        check: impl FnOnce(&Store) -> Result<()>,
+    ) -> Result<String> {
         ensure!(
             source.symlink_metadata()?.is_file(),
             "expected a local host database file"
@@ -114,12 +129,12 @@ impl Store {
             !tx.prepare("PRAGMA foreign_key_check")?.exists([])?,
             "invalid database references"
         );
-        snapshot(&tx, destination)?;
+        snapshot(&tx, destination, check)?;
         Ok(id)
     }
 
     pub fn backup(&self, path: &Path) -> Result<()> {
         ensure!(!path.try_exists()?, "backup already exists");
-        snapshot(&self.0, path)
+        snapshot(&self.0, path, |_| Ok(()))
     }
 }

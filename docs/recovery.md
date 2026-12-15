@@ -101,9 +101,20 @@ mv "$restored_project" "$project"
 
 Keep the original and backup until validation passes.
 The database stores absolute workspace paths, and Git worktree metadata can
-also point to the old path. Simply starting a copy under a different
-`--home` does not relocate these paths. Never run two copies of the same
-host identity at the same time.
+also point to the old path. Starting a copy under a different `--home` does not relocate these paths.
+Before publishing its endpoint, the daemon refuses host-created worktree
+registrations that point outside the selected home or whose existing Git links
+conflict with the registered checkout. Database restore applies the same check
+before installing the snapshot. Neither operation rewrites a path, a checkout,
+or Git metadata.
+
+A missing checkout or repository at the expected location is reported without
+blocking unrelated workspaces. Database restore reports affected workspace IDs
+in `missingManagedWorktrees` when present. Restore the missing files at the
+recorded paths before using those workspaces. A refusal names the conflicting
+managed workspace; leave the original parked, restore the checkout and Git
+administration at the paths recorded in the backup, and retry. Never run two
+copies of the same host identity at the same time.
 
 Start only the daemon for the first inspection. Temporarily keep remote
 access isolated if the backup predates device removals or permission changes:

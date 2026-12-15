@@ -143,6 +143,7 @@ def exercise(binary, root):
         assert (home / "identities/links/owner.db").is_file()
         assert (home / "automation/schedules.db").is_file()
 
+        database_backup = Path(cli("daemon", "backup")["path"])
         archive, repo_archive = root / "host.tar", root / "project.tar"
         pack(home, archive, "--exclude=./runtime")
         pack(repo, repo_archive)
@@ -152,6 +153,19 @@ def exercise(binary, root):
         assert not (restored / "runtime").exists()
         assert json.loads((restored / "config.json").read_text()) == config
         assert stat.S_IMODE((restored / "identities/links/owner.db").stat().st_mode) == 0o600
+        # The source still exists at its original location. Neither restore may use it.
+        original_git_link = (tree / ".git").read_bytes()
+        relocated = cli("daemon", "run", at=restored, fail=True)
+        assert wtree["id"] in relocated and "registered outside this home" in relocated, relocated
+        assert not (restored / "runtime/endpoint.json").exists()
+        assert not (restored / "runtime/local-credential").exists()
+        db_destination = root / "relocated-database"
+        refused = cli("daemon", "restore", database_backup, at=db_destination, fail=True)
+        assert wtree["id"] in refused and "registered outside this home" in refused, refused
+        assert not list((db_destination / "data").iterdir())
+        assert (tree / ".git").read_bytes() == original_git_link
+        assert provider_calls.read_bytes() == before
+
         # The new directories replace the old locations while the source stays parked.
         home.rename(root / "parked-host")
         repo.rename(root / "parked-project")
@@ -164,6 +178,36 @@ def exercise(binary, root):
         assert "must be private" in cli("daemon", "run", fail=True)
         assert not credential.exists()
         home.chmod(0o700)
+
+        # A checkout parked at the same home does not keep other work offline.
+        parked_tree = tree.with_name(".disposable-parked-checkout")
+        tree.rename(parked_tree)
+        try:
+            readable = daemon.start()
+            assert readable["serverId"] == server["serverId"]
+            assert any(item["id"] == workspace["id"] for item in cli("workspace", "list"))
+            assert "managed worktree or repository is missing" in daemon.log.read_text()
+            assert wire("workspace_setup_status_request", workspaceId=wtree["id"])["error"]
+            assert provider_calls.read_bytes() == before
+        finally:
+            daemon.stop()
+            parked_tree.rename(tree)
+
+        # Corrupt only the stopped copy, then put its fixture link back unchanged.
+        restored_git_link = tree / ".git"
+        saved_link = restored_git_link.read_bytes()
+        wrong_link = saved_link.replace(os.fsencode(repo), os.fsencode(root / "parked-project"))
+        assert wrong_link != saved_link
+        restored_git_link.write_bytes(wrong_link)
+        try:
+            conflict = cli("daemon", "run", fail=True)
+            assert wtree["id"] in conflict and "conflicting Git identity" in conflict, conflict
+            assert not (home / "runtime/endpoint.json").exists()
+            assert restored_git_link.read_bytes() == wrong_link
+            assert provider_calls.read_bytes() == before
+        finally:
+            restored_git_link.write_bytes(saved_link)
+
         restarted = daemon.start()
         assert restarted["serverId"] == server["serverId"]
         assert credential.read_bytes() != token_before

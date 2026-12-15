@@ -2,6 +2,26 @@
 use super::*;
 
 impl Store {
+    /// Enumerate host-created worktrees, including archived registrations which can return to service.
+    pub fn managed_worktree_registrations(&self) -> Result<Vec<(Workspace, String)>> {
+        const LIMIT: usize = 1024;
+        let mut query = self.0.prepare(
+            "SELECT w.*, p.root AS repository FROM workspaces w JOIN projects p ON p.id=w.project_id
+            WHERE w.kind='worktree' AND w.id IN (SELECT resource_id FROM operations WHERE phase='created')
+            ORDER BY w.id LIMIT ?1",
+        )?;
+        let entries = query
+            .query_map([(LIMIT + 1) as i64], |row| {
+                Ok((records::workspace(row)?, row.get("repository")?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        ensure!(
+            entries.len() <= LIMIT,
+            "too many managed worktree registrations to verify"
+        );
+        Ok(entries)
+    }
+
     /// Resolve one repository without loading workspace metadata or agent histories.
     pub fn worktree_project(&self, cwd: &str) -> Result<Project> {
         let mut stmt = self.0.prepare(

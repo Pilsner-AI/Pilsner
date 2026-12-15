@@ -167,8 +167,16 @@ pub async fn serve_with_policy(
         addr.ip().is_loopback() || config.allow_remote,
         "remote binding needs allowRemote in config.json and an authenticated transport"
     );
-    let listener = tokio::net::TcpListener::bind(addr).await?;
     let mut store = Store::open_with_backups(&home.join("data/pilsner.db"), &home.join("backups"))?;
+    let missing = recovery::check_worktrees(&home, &store)?;
+    if !missing.is_empty() {
+        eprintln!(
+            "Warning: managed worktree or repository is missing for {} registration(s): {:?}; restore affected paths before use",
+            missing.len(),
+            &missing[..missing.len().min(16)]
+        );
+    }
+    let listener = tokio::net::TcpListener::bind(addr).await?;
     let server_id = store.server_id()?;
     let count = store.recover()?;
     if count > 0 {

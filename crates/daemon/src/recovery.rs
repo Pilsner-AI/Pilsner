@@ -28,6 +28,146 @@ pub fn restore_database(home: &Path, source: &Path) -> Result<Value> {
         "restore requires an empty data directory"
     );
     let path = data.join("pilsner.db");
-    let server = Store::copy_host(source, &path)?;
-    Ok(json!({"serverId":server, "path":path}))
+    let mut missing = Vec::new();
+    let server = Store::copy_host_checked(source, &path, |store| {
+        missing = check_worktrees(home, store)?;
+        Ok(())
+    })?;
+    let mut restored = json!({"serverId":server, "path":path});
+    if !missing.is_empty() {
+        restored["missingManagedWorktrees"] = json!(missing);
+    }
+    Ok(restored)
+}
+
+const MAX_LINK: u64 = 4096;
+
+/// A relocated registration is actionable even if the old checkout still exists.
+/// Never follow its path outside the destination home.
+pub(super) fn check_worktrees(home: &Path, store: &Store) -> Result<Vec<String>> {
+    let home = home.canonicalize()?;
+    let mut missing = Vec::new();
+    for (worktree, project) in store.managed_worktree_registrations()? {
+        ensure!(
+            wire::managed::is_managed(&home, &worktree),
+            "managed worktree {} is registered outside this home at {}; restore at the original paths (see docs/recovery.md)",
+            worktree.id,
+            worktree.cwd,
+        );
+        match check_checkout(&home, Path::new(&worktree.cwd), Path::new(&project)) {
+            Ok(Checkout::Present) => {}
+            Ok(Checkout::Missing) => missing.push(worktree.id),
+            Err(error) => {
+                return Err(error.context(format!(
+                    "managed worktree {} has conflicting Git identity at {}; check the restored paths (see docs/recovery.md)",
+                    worktree.id, worktree.cwd,
+                )));
+            }
+        }
+    }
+    Ok(missing)
+}
+
+enum Checkout {
+    Present,
+    Missing,
+}
+
+fn check_checkout(home: &Path, checkout: &Path, project: &Path) -> Result<Checkout> {
+    let Some(meta) = metadata(checkout)? else {
+        return Ok(Checkout::Missing);
+    };
+    ensure!(
+        meta.is_dir() && checkout.canonicalize()? == checkout && checkout.starts_with(home),
+        "managed checkout is redirected or is not a directory"
+    );
+
+    let project_meta = metadata(project)?;
+    let gitfile = checkout.join(".git");
+    let worktree_git = link(&gitfile, Some("gitdir: "))?;
+    ensure!(
+        !worktree_git.starts_with(home),
+        "managed checkout points to Git administration inside the private home"
+    );
+    if project_meta.is_none() || metadata(&worktree_git)?.is_none() {
+        return Ok(Checkout::Missing);
+    }
+    ensure!(
+        project_meta.is_some_and(|m| m.is_dir()) && worktree_git.is_dir(),
+        "invalid repository or worktree Git directory"
+    );
+
+    let admin = worktree_git.canonicalize()?;
+    let worktree_common = link(&admin.join("commondir"), None)?.canonicalize()?;
+    let project_common = common_dir(project)?;
+    ensure!(
+        worktree_common == project_common
+            && admin.parent() == Some(worktree_common.join("worktrees").as_path()),
+        "managed checkout belongs to a different Git repository"
+    );
+    let backlink = link(&admin.join("gitdir"), None)?;
+    ensure!(
+        backlink.canonicalize().ok().as_deref() == Some(gitfile.as_path()),
+        "Git administration points to a different checkout"
+    );
+    Ok(Checkout::Present)
+}
+
+fn common_dir(project: &Path) -> Result<std::path::PathBuf> {
+    let entry = project.join(".git");
+    let meta = entry.symlink_metadata()?;
+    let gitdir = if meta.is_dir() {
+        entry.canonicalize()?
+    } else {
+        link(&entry, Some("gitdir: "))?.canonicalize()?
+    };
+    let commondir = gitdir.join("commondir");
+    Ok(if metadata(&commondir)?.is_some() {
+        link(&commondir, None)?.canonicalize()?
+    } else {
+        gitdir
+    })
+}
+
+fn metadata(path: &Path) -> Result<Option<fs::Metadata>> {
+    match path.symlink_metadata() {
+        Ok(metadata) => Ok(Some(metadata)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn link(path: &Path, prefix: Option<&str>) -> Result<std::path::PathBuf> {
+    use std::io::Read;
+    let meta = path.symlink_metadata()?;
+    ensure!(
+        meta.is_file() && meta.len() <= MAX_LINK,
+        "invalid worktree link file"
+    );
+    let mut bytes = Vec::new();
+    fs::File::open(path)?
+        .take(MAX_LINK + 1)
+        .read_to_end(&mut bytes)?;
+    ensure!(
+        bytes.len() as u64 <= MAX_LINK,
+        "worktree link file is too long"
+    );
+    let value = std::str::from_utf8(&bytes)?.trim_end_matches(['\r', '\n']);
+    let value = match prefix {
+        Some(prefix) => value.strip_prefix(prefix).context("invalid Git link")?,
+        None => value,
+    };
+    ensure!(
+        !value.is_empty() && !value.chars().any(char::is_control),
+        "invalid Git link path"
+    );
+    let target = Path::new(value);
+    if target.is_absolute() {
+        Ok(target.to_owned())
+    } else {
+        Ok(path
+            .parent()
+            .context("invalid Git link location")?
+            .join(target))
+    }
 }
