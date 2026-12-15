@@ -62,6 +62,16 @@ pub struct EventRule {
     pub rrule: Option<String>,
     pub timezone: Option<String>,
     pub start: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recurrence: Option<ScheduleRecurrence>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScheduleRecurrence {
+    pub start: String,
+    pub rule: String,
+    pub timezone: String,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
@@ -201,7 +211,7 @@ impl Trigger {
                 return Err("invalid connection slug".into());
             }
             if source == "schedule.tick" {
-                crate::schedule::Schedule::parse(rule)?;
+                crate::schedule::Schedule::parse(rule)?.validate()?;
                 if rule.connection.is_some() || rule.filters != Filters::default() {
                     return Err("schedule.tick forbids filters and connection".into());
                 }
@@ -209,6 +219,7 @@ impl Trigger {
                 || rule.rrule.is_some()
                 || rule.timezone.is_some()
                 || rule.start.is_some()
+                || rule.recurrence.is_some()
             {
                 return Err("schedule fields belong under schedule.tick".into());
             }

@@ -68,20 +68,19 @@ Editing the trigger does not affect existing runs. Active scheduled work,
 including work waiting for a daemon, blocks further ticks; missed time produces
 at most one catch-up.
 
-For a calendar schedule, replace `every_seconds` with an RFC 5545 recurrence,
-an IANA time zone, and a local start:
+For a calendar schedule, replace `every_seconds` with a recurrence:
 
 ```yaml
   schedule.tick:
-    rrule: "FREQ=WEEKLY;BYDAY=MO,WE,FR"
-    timezone: America/New_York
-    start: "20270104T090000"
+    recurrence:
+      rule: "FREQ=WEEKLY;BYDAY=MO,WE,FR"
+      timezone: America/New_York
+      start: "2027-01-04T09:00:00"
 ```
 
-Calendar schedules support daily through yearly rules with one clock time per
-day, including `COUNT` or UTC `UNTIL`. The clock time follows daylight saving
-time: nonexistent local times are skipped, and duplicated local times run once
-at the first occurrence. Expansion is bounded to 60,000 candidate dates.
+Calendar schedules follow local time across daylight saving transitions.
+See [Hub scheduling](../../docs/hub-scheduling.md) for rule examples, supported
+fields, timing behavior and upgrade compatibility.
 
 For native GitHub intake, set `PILSNER_HUB_GITHUB_ORG` and
 `PILSNER_HUB_GITHUB_SECRET` and configure the sender at

@@ -705,7 +705,7 @@ impl Store {
         expire(&tx, now)?;
         let due = tx.query("SELECT t.org,t.name,t.next_schedule_ms,r.compiled FROM triggers t
                 JOIN trigger_revisions r ON r.org=t.org AND r.name=t.name AND r.version=t.active_revision
-                WHERE t.enabled=TRUE AND t.next_schedule_ms<=?1 ORDER BY t.next_schedule_ms LIMIT 100",
+                WHERE t.enabled=TRUE AND t.next_schedule_ms<=?1 ORDER BY t.next_schedule_ms,t.org,t.name LIMIT 100",
             params![now], |r| Ok((r.get::<String>(0)?,r.get::<String>(1)?,r.get::<i64>(2)?,r.get::<String>(3)?)))?;
         let mut accepted = 0;
         for (org, name, due, compiled) in due {
@@ -726,12 +726,12 @@ impl Store {
                     labels: BTreeSet::new(),
                     body: String::new(),
                     inputs: BTreeMap::new(),
-                    context: Some(
-                        serde_json::json!({"schedule":{"trigger_id":name,"scheduled_at_ms":due}}),
-                    ),
+                    context: Some(schedule.context(&name, due)),
                 };
                 let result = admit(&tx, &org, Some(&name), &due.to_string(), &event, now)?;
-                accepted += result.run_ids.len();
+                if !result.duplicate {
+                    accepted += result.run_ids.len();
+                }
             }
             let next = schedule.next(now, Some(due));
             tx.execute(
