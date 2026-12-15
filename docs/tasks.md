@@ -7,14 +7,21 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
-| M2.18 Launch instructions | Active | Coordinator / provider and MCP workers | Preserve configured Codex instructions, private launch settings, creation receipts, restart and policy. Exercise real adapter wire paths with a synthetic peer. |
-| M4.08 Partial dictation | Active | Coordinator / PCM and wire workers | Verify optional interim transcripts from contiguous PCM, socket ownership, cancellation and a single authoritative final result. |
-| M4.04 Host directory | Integrating | Coordinator | Worker 731799b passed seven host-link tests. Verify label, current observations, restart, removal and redaction via CLI and MCP. |
+| M2.18 Launch instructions | Integrating | Coordinator | Integrated synthetic Codex start, resume, metadata privacy, receipts and scope checks passed. Finish workspace and export builds. |
+| M2.02 Change request worktrees | Active | Coordinator / Git and MCP workers | Fetch a pinned change head only from the registered origin, isolate untrusted checkout contents, exercise policy denial and replay after the remote moves. |
+| M2.12 Prompt mode | Active | Coordinator / MCP worker | Bind the mode to one queue receipt, apply at dispatch, and prevent stale or unauthorized mode changes. |
 | M9.10 Community export | Pending | Coordinator | Repeat the independent build after integrating live voice. Require 29 journeys and a matching source manifest. |
 | M0.08 GitHub administration | External | Owner | Current development uses direct main pushes. Organization migration, GitHub App and PR workflow follow the core build. |
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
+
+- M4.14 `ed80cbf`: the recovery fixture now owns the daemon through both shutdowns. The full archive, restore, held queue and cleanup passed. Worktree creation has its own test deadline consistent with Git. See evidence/restore-owned-daemon-02.log.
+
+- M4.04 `7a41d7f`: seven host-link tests, directory policy revocation, label changes, re-pair, 60-second expiry, connection failure, relay pairing and scope tests passed. See evidence/partial-and-hosts-01.log.
+- M4.08 `a161f1c`: 16 dictation tests, voice authorization and all three pinned codec journeys passed. Preview failure, cancellation and finish priority preserve the complete recording. See evidence/partial-and-hosts-01.log.
+- M2.18 `324c2b3`: all MCP arguments use stdin. Both stdio tests and the parity ledger passed. See evidence/mcp-private-stdio-01.log.
+- M1.03 `a3930cd`: the private instruction receipt, restored backup and three database upgrade tests passed. See evidence/instruction-storage-01.log.
 
 - M4.08 `f8bb4ed`: 13 Rust voice tests, scoped policy regression, three authenticated journeys and pinned codecs passed. Denied speech cannot be revived, and selecting the same agent picks up a reloaded transcriber. See evidence/live-voice-bindings-03.log.
 

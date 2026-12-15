@@ -280,6 +280,38 @@ for binary, directory and relay contracts. The Hub HTTP API is documented in
 crates/hub/README.md. The compatibility ledger records individual frame tests;
 passing one codec case does not qualify every client or the entire workflow.
 
+## Private launch instructions
+
+Supply `settings.systemPrompt` on the MCP `create_agent` tool,
+`config.systemPrompt` in a graphical agent creation request, or
+`systemPrompt` to `agent.create`. Use `pilsner rpc agent.create -` to
+supply the JSON via stdin. The host trims surrounding whitespace and
+rejects empty text, NUL bytes, input over 32 KiB and non-Codex adapters.
+
+The host stores the text alongside the agent in the private database.
+Ordinary listings, queue entries and creation replies omit it. Reusing a
+creation key with changed instructions conflicts. A different provider
+profile cannot inherit them. For a configured agent, the Codex adapter
+reads the workspace's resolved developer instructions before start,
+resume or rewind and places them before the additional text. If it cannot
+read that configuration, the launch fails. An agent without custom
+instructions skips this lookup. The provider receives this text;
+it is not a place for passwords.
+
+## Registered destinations
+
+Use `pilsner host pair --name DEVICE --label DESTINATION` with the invitation
+on stdin. The granting host sees the device name; the destination label is
+local. To rename or remove the label use `pilsner host label ID LABEL` or
+`pilsner host label ID --clear`. Pairing again without a label keeps the
+old one and clears the previous connection result.
+
+The MCP `list_hosts` tool reads registrations without dialing, creating
+a registry or upgrading its schema. It omits endpoints and device details.
+For 60 seconds after an actual connection or request it can report
+`recently_reachable` or `recent_attempt_failed`. The latter does not prove
+that a machine is offline. An unknown, expired or future result is null.
+
 ## Voice output
 
 Speech is opt-in. Configure the executable in the owner's home config.json,

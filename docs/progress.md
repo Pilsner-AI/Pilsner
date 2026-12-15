@@ -5,6 +5,33 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+The restored-home rerun at ed80cbf passed both process exits and endpoint
+removals, private home restoration, paired viewer access, workspace trust,
+uncommitted files, paused schedules and replay of held work. The recovery
+fixture now waits for the actual foreground child to finish. Worktree
+creation has a separate deadline from the WebSocket hello. No production
+deadline changed. See evidence/restore-owned-daemon-02.log.
+
+The integrated Codex creation journey at 5fffe8d passed owner-first
+developer instruction composition, scoped creation, changed-key refusal,
+privacy of ordinary responses and native thread resume after restart.
+Action and local notification journeys passed too. See
+evidence/system-prompts-combined-02.log. Live account qualification remains open.
+
+The combined run through a161f1c passed strict Clippy, 16 dictation tests,
+the two scoped policy regressions and all three pinned voice journeys.
+An out-of-order prefix produced no partial before gap repair. Cancellation
+reaped a held preview, and both an interrupted and a failed preview still
+allowed an authoritative final. The companion and relay fixtures verified
+local labels, a fresh grant on re-pair, filtered host discovery, expiry,
+observer scope and revocation. Full-home restore assertions passed but
+the cleanup poll timed out. See evidence/partial-and-hosts-01.log.
+
+At a3930cd the restored and original SQLite databases both honored private
+agent instruction receipts. Changed input conflicted, invalid requests left
+no receipt and no agent or queue listing returned private instructions.
+Three upgrade cases passed. See evidence/instruction-storage-01.log.
+
 At f8bb4ed the Rust host passed formatting, strict Clippy, 13 voice
 unit tests and the scoped live speech policy test. Synthetic PCM over two
 sockets exercised speech onset, quiet and explicit endings, authorized

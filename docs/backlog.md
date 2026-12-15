@@ -24,16 +24,17 @@ reference hardware. Verify native clients and very large paginated fallbacks.
 MCP lifecycle: qualify live provider launches, durable cross-host completion observation, creation
 system prompts and session mode changes. Cover remote PR checkout, worktree
 setup, teardown and recovery. Archive currently keeps the directory and
-refuses active scripts and agents. Registered destinations have no stored
-label or reachability history. Profile usage matches configured host accounts
+refuses active scripts and agents. Registered destinations have local labels
+and a last-attempt result; qualify long-lived availability with remote peers.
+Profile usage matches configured host accounts
 by provider; model-specific accounts and vendor qualification remain open.
 
 MCP watches: qualify live forges, verify activity under sustained churn
 and decide how to handle histories beyond the bounded page budget. Test closing a worker during loss of
 its provider and ensure already closed sessions retain their native thread.
-M4.08: verify partial transcripts, real microphone capture, noisy rooms,
-vendor transcription and native device playback. Hands-free detection,
-final dictation and output playback have synthetic wire evidence.
+M4.08: verify real microphone capture, noisy rooms, vendor transcription
+and native playback. Hands-free detection, interim and final dictation
+and output playback have synthetic wire evidence.
 
 MCP scheduling: finish automatic archival and worktree targets. Verify
 non-cron intervals and scheduled launches with vendor accounts. MCP terminal coverage is Linux only. Recheck native key modes
