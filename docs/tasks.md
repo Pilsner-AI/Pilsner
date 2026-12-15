@@ -20,10 +20,13 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M8.09 Website | Ready for preview | Coordinator | Public export and embedded site checked. Use the private repo and a separate deployable static artifact. Production launch remains a release task. |
 | M2.13, M2.17 Permission options | Pending | Coordinator | Qualify live vendors and additional providers. Protect secret entries; Claude interactive permission support is separate. |
 | M0.09 Cargo updates | Blocked | Coordinator | Job 152695052728 lost the updater image after pulling it. GitHub declined a rerun of this dynamic workflow. Confirm the next Cargo job resolves all configured roots. |
-| M0.08 GitHub Actions | Blocked | Owner / coordinator | Runner storage repair in progress. Both attempts of 49625077062 failed before tests in managed-host, billing and issuer jobs. Check runner health and new main after repair. |
+| M0.08 GitHub Actions | Active | Coordinator | After runner repair, billing and issuer passed. Managed-host twice missed root files inside Docker. Verify all jobs with the committed-source volumes on main. |
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
+
+- M0.08: all six source selections passed the isolated Docker test with read-only volumes. Helm lint and both renders, seven routing checks and three package tests passed. See evidence/ci-source-volume-01.log and evidence/ci-docker-source-gates-01.log.
+- M9.10 `d1aeed2`: 364 Rust tests, 47 journeys across two invocations and 6,561 checksums. The initial pairing startup timed out at 20 seconds; unchanged pairing and tunnel fixtures passed on the same snapshot. See evidence/community-18-d1aeed2.log and evidence/community-18-pairing-resume-01.log.
 
 - M3.08 `b2b3868`: five draft suites and 33 tests passed with Rust WASM. See evidence/draft-recovery-b2b3868-01.log.
 - M1.09, M4.10 `f3b730d`: all 11 client tests, strict Clippy and 3,000 multiplexed PTY replies passed. See evidence/client-binary-01.log and [performance](performance.md).

@@ -1,0 +1,29 @@
+#!/bin/bash
+# The Docker daemon may be on a different filesystem from the Actions runner.
+set -euo pipefail
+image=${1:?expected job image}
+volume=${2:?expected empty source volume}
+job=${3:?expected job name}
+root=(Cargo.toml Cargo.lock LICENSE LICENSE-APACHE NOTICE rust-toolchain.toml crates)
+inputs=(scripts/ci/rust.sh)
+case "$job" in
+    core) inputs+=("${root[@]}" tests apps/workspace/scripts/test-support/options-provider.py) ;;
+    managed-host) inputs+=("${root[@]}" enterprise enterprise-host) ;;
+    enterprise) inputs+=(enterprise) ;;
+    issuer) inputs+=(enterprise commercial/issuer) ;;
+    billing) inputs+=(enterprise commercial/billing commercial/issuer commercial/site) ;;
+    web)
+        inputs=(scripts/ci/web.sh apps/workspace)
+        if [[ "${CHECK_WEB:-false}" == true ]]; then inputs+=("${root[@]}" apps/desktop tests); fi
+        if [[ "${CHECK_BILLING_WEB:-false}" == true ]]; then inputs+=(enterprise commercial/billing commercial/site); fi
+        ;;
+    *) echo "Unknown CI workspace: $job" >&2; exit 64 ;;
+esac
+revision=$(git rev-parse --verify 'HEAD^{commit}')
+if [[ -n "${GITHUB_SHA:-}" && "$revision" != "$GITHUB_SHA" ]]; then
+    echo 'Checkout does not match the requested CI revision' >&2
+    exit 1
+fi
+git archive --format=tar "$revision" -- "${inputs[@]}" |
+    docker run --rm -i --network none --mount "type=volume,source=$volume,target=/source,volume-nocopy" \
+        "$image" tar -xf - -C /source

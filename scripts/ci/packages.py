@@ -31,14 +31,22 @@ def docker(*args, check=True, **options):
 def validate():
     files = [value for compose in COMPOSE for value in ("-f", compose)]
     docker("compose", *files, "--profile", "host", "--profile", "managed-host", "config", "--quiet")
-    chart = (ROOT / "deploy/helm/pilsner").resolve()
-    helm = ("run", "--rm", "--network", "none", "-v", f"{chart}:/chart:ro", "alpine/helm:3.19.5")
-    docker(*helm, "lint", "/chart", "--strict")
-    docker(*helm, "template", "fixture", "/chart", stdout=subprocess.DEVNULL)
-    docker(*helm, "template", "fixture", "/chart", "--set",
-           "hub.storage.mode=postgres,management.ssoKey=sso.json,management.hookTrustKey=hook.json,"
-           "hub.ingress.enabled=true,hub.ingress.host=hub.example.invalid,hub.ingress.tlsSecret=fixture-tls",
-           stdout=subprocess.DEVNULL)
+    image = "alpine/helm:3.19.5"
+    chart = subprocess.check_output(["git", "archive", "HEAD:deploy/helm/pilsner"], cwd=ROOT)
+    volume = docker("volume", "create", text=True, capture_output=True).stdout.strip()
+    mount = f"type=volume,source={volume},target=/chart,volume-nocopy"
+    try:
+        docker("run", "--rm", "--network", "none", "-i", "--mount", mount,
+               "--entrypoint", "/bin/tar", image, "-xf", "-", "-C", "/chart", input=chart)
+        helm = ("run", "--rm", "--network", "none", "--mount", mount + ",readonly", image)
+        docker(*helm, "lint", "/chart", "--strict")
+        docker(*helm, "template", "fixture", "/chart", stdout=subprocess.DEVNULL)
+        docker(*helm, "template", "fixture", "/chart", "--set",
+               "hub.storage.mode=postgres,management.ssoKey=sso.json,management.hookTrustKey=hook.json,"
+               "hub.ingress.enabled=true,hub.ingress.host=hub.example.invalid,hub.ingress.tlsSecret=fixture-tls",
+               stdout=subprocess.DEVNULL)
+    finally:
+        docker("volume", "rm", volume, stdout=subprocess.DEVNULL)
 
 
 def archive(path, paths):

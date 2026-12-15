@@ -5,6 +5,22 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Run 49625077062 passed billing and issuer after the runner repair. The
+managed-host job reached Docker twice but its source bind mount lacked the
+root manifests and notices. Rust and browser jobs now send the selected
+Git archive to a temporary volume, which the checking containers mount
+read-only. The Helm chart uses the Docker API too. All six source selections,
+seven routing tests, three packaging checks, Helm lint and both renders
+passed locally. The fixtures removed their volumes and the private engine
+was stopped. See evidence/ci-source-volume-01.log and
+evidence/ci-docker-source-gates-01.log.
+
+At d1aeed2 the clean export passed 364 Rust tests with five PostgreSQL
+tests separate and 27 internal manifests. Pairing timed out during daemon
+startup after 45 journeys. The unchanged pairing and tunnel checks passed
+on the same immutable export, with all 6,561 files verified again. See
+evidence/community-18-d1aeed2.log and evidence/community-18-pairing-resume-01.log.
+
 At f3b730d the Rust SDK preserved interleaved direct binary and JSON frames.
 All 11 client tests and a ten-terminal release measurement passed. All 3,000
 measured replies were complete. See [performance](performance.md).
