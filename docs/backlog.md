@@ -7,14 +7,14 @@ are not a percent-complete estimate.
 
 | Milestone | Remaining work, in dependency order |
 | --- | --- |
-| M0 | Verify the five-manifest dependency submission on GitHub. Check the next Dependabot Cargo run after excluding generated GPUI paths. Complete reference captures, attribution inventory and upstream baselines. |
+| M0 | Check the next Dependabot Cargo run after excluding generated GPUI paths. Complete reference captures, attribution inventory and upstream baselines. |
 | M1 | Complete capability negotiation, migration and execution beyond the two releases' verified discovery and inspection paths. Validate physical-socket fairness under concurrent large transfers, relocated worktrees on restore and crash during initial resource reservation. |
 | M2 | Connect remaining provider-specific options, OpenCode variants, ACP extensions and account usage sources. Verify non-image uploads, Windows private previews, upload retention controls, cross-host senders, handoff tool summaries, additional switch adapters, non-Codex rewind, file restoration, child sessions, runtime resumption and permission coverage. Close graphical worktree/service and forge gaps. Qualify Codex rewind and other providers on separate test accounts. |
 | M3 | Complete native bindings, draft/cache recovery, Markdown, tabs, browser surfaces, source control review and remaining desktop/mobile interaction paths. Profile representative projects. |
-| M4 | Finish bundled usage/tunnel equivalents, voice, notifications, mobile packaging, SDK compatibility, cross-host workflows and background helpers. Validate very large, interrupted, and mixed-provider imports, including client exports and unsupported native references. |
+| M4 | Finish bundled usage/tunnel equivalents, voice, notifications, mobile packaging, SDK compatibility, cross-host workflows and background helpers. Qualify client exports and unsupported native references beyond the large mixed-provider and interrupted-import fixtures. |
 | M5 | Finish provider-specific Hub outbound workflows, OAuth, gateway integrations, advanced calendar choices, cross-page activity navigation, membership, legacy import and deployment restoration. Qualify real integrations and shared PostgreSQL. |
 | M6 | Qualify staggered rollout and recovery across enrolled fleets. Complete organization bootstrap, delegated role coverage, central PostgreSQL, identity-provider qualification and console workflows. Verify cross-host authority changes. |
-| M7 | Enforce the complete hook event list and controlled rollout, review policy simulator coverage, content auditing and preservation holds. Qualify required audit streams with external collectors. Repeat fleet qualification on production builds and dedicated hardware. |
+| M7 | Enforce the complete hook event list and controlled rollout, review policy simulator coverage, content auditing and preservation holds. Qualify required audit streams with external collectors. Repeat the optimized synthetic fleet run on dedicated hardware with PostgreSQL and distributed refresh. |
 | M8 | Connect independent automatic fulfillment, customer onboarding/recovery and invoice workflows. Verify paid revisions and machine replacement across offline installations, Stripe test mode and end-to-end renewal/cancellation. No live purchases. |
 | M9 | Run all performance and durability gates, native OS/device qualification and signed update rehearsal. Close remaining parity and licensing evidence; confirm pricing, seller, branding and distribution before publishing. |
 

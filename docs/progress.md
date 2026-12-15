@@ -5,6 +5,33 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+GitHub [run 49654058338](https://github.com/Pilsner-AI/Pilsner-Private/actions/runs/49654058338)
+at 0575683 passed both dependency resolution and submission for all five
+production Rust workspaces. The optimized Enterprise fleet fixture at the
+same revision passed enrollment, policy enforcement, exact offline expiry,
+restart and machine replacement with 1,000 simulated clients. See
+[fleet qualification](fleet-qualification.md) for timings and limitations.
+
+At c88c237, a child process importing four years of synthetic data (120,000
+rows, five providers and 2,000 held prompts) was killed before commit, before
+publication and after publication. Source digests remained unchanged and each
+retry produced the expected bytes despite abandoned staging artifacts.
+At 5b4fe3a, the negotiated agent log projection preserves every batched
+Claude result within a single sequence. History, filtered tails and follow
+preserve order, keep private fields out and avoid duplicates on reconnect.
+The combined checks passed 104 test invocations and three journeys.
+See evidence/batch-and-recovery-01.log.
+
+At 2b73e4b, each frozen benchmark lock changed one SemVer resolution to
+7.8.6. Both 312-package installs and one isolated startup, reconnect and
+terminal comparison across all three binaries passed. This is a smoke
+test of `patched-transport-3`, separate from historical performance results.
+See evidence/semver-bench-locks-02.log, evidence/semver-bench-stage-01.log
+and evidence/patched-transport-3-smoke-01.json. At 8e51e5b, the graphical
+install checked 2,454 packages, 15 patches, 22 physical SemVer copies and
+74 consumer edges. All 1,210 protocol tests, source maps, Expo configuration
+and EAS CLI checks passed. Native packaging is a separate gate.
+
 The repaired gaming PC completed all ten jobs in run 49642626017 at
 896f59f, including managed-host, packaging, browser, billing and the
 independent Community export. The final result is success. A separate
@@ -27,8 +54,8 @@ closure, allowing fixture cleanup. Both terminal replay formats passed.
 Dependency resolution at a84bc6f staged committed sources through Docker.
 The five independent all-feature graphs contained 439 Community, 385
 Enterprise, 452 managed-host, 197 billing and 197 issuer registry entries.
-Every reference resolved in the corresponding graph. Remote submission
-is checked separately. See evidence/dependency-graphs-docker-01.log.
+Every reference resolved in the corresponding graph. See
+evidence/dependency-graphs-docker-01.log.
 
 The integrated Rust and SSH changes through 346110d passed 370 workspace
 tests and six managed-host tests. The five external PostgreSQL cases passed

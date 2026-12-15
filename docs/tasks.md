@@ -7,19 +7,20 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
-| M0.09 Dependency remediation | Active | Coordinator | At 896f59f: 44 open alerts (0 critical, 22 high, 20 medium, 2 low), down from 369 at intake. Recheck security, graph submission and outstanding PRs following the next push. |
-| M0.10 Dependency reporting | Active | Coordinator | Verify GitHub accepts the five-manifest snapshot after pushing. Docker and local resolution match. |
+| M0.09 Dependency remediation | Active | Coordinator / hub_filters | 46 open at 0575683 (0 critical, 22 high, 23 medium, 1 low), including six new SemVer findings. Verify SemVer and PR #48 after pushing. Check compatible graphical parent upgrades. |
 | M9.10 Community export | Pending | Coordinator | Requalify the combined SQLite and SHA-2 changes in the next independent CI export. |
-| M4.13 Large host import | Active | graphical_deps | Four years of synthetic history passed. Qualify process interruption at scale. |
+| M4.13 Large host import | Pending | Coordinator | Forced-interruption fixture passed. Qualify supported native handles and additional source formats. |
 | M4.05 SSH command parity | Pending | Coordinator | Test the negotiated terminal extension and live log follow on a real remote account before claiming OpenSSH interoperability. |
 | M0.09 Private dependency scope | Pending | Coordinator | Monitor the remaining OpenID Connect parent for RSA 0.10 support and qualify on the management identity suite. |
 | M1.13, M4.14 Worktree recovery | Pending | Coordinator | Automatic relocation remains unsupported. Qualify explicit rebinding and moved repositories on native platforms before allowing it. |
 | M3.08 Draft recovery | Pending | Coordinator | Qualify platform storage faults and cross-window recovery in packaged native and mobile clients. |
 | M1.09, M4.10 Rust transport | Pending | Coordinator | Qualify desktop terminal rendering under concurrent agent streams. The SSH terminal extension requires peer negotiation. |
-| M2.17 Agent update and logs | Active | log_activity | Preserve multiple Claude results at one source sequence. Qualify native thinking changes and log projections on vendor accounts. |
+| M2.17 Agent update and logs | Pending | Coordinator | Qualify native thinking changes and log projections on vendor accounts. |
+| M2.17 Agent send and wait | Active | Coordinator | Integrate scoped, typed send, wait and non-destructive workspace archive. Exercise queue transitions, replay, policy, legacy output and independent export. |
+| M2.17 Agent attachment | Active | log_activity | Verify the frozen attach and detach commands, launch scope and stream compatibility. |
 | M2.17 Agent lifecycle | Pending | Coordinator | Verify names and real provider interruption. Additional requests racing an archive must remain recoverable. |
 | M2.02, M2.17 Worktree commands | Pending | Coordinator | Live forge qualification and recovery after interrupted project setup. Archive keeps dirty files; forced removal is unavailable. |
-| M5.15 Hub activity | Pending | Coordinator | Qualify navigation across pages and controlled bookmarks. Keep private identifiers out of public links. |
+| M5.15 Hub activity | Active | graphical_deps | Qualify navigation across pages and controlled bookmarks. Keep private identifiers out of public links. |
 | M4.13 Client import | Blocked | Coordinator | Neither pinned release exposes a supported draft or layout export. Keep both stores intact and define a verified export path before import. |
 | Operations: Hermes | Deferred | Owner | Provision bot access on a separate machine when requested. No agent or Send As grant is currently required. |
 | M8.09 Website | Ready for preview | Coordinator | Public export and embedded site checked. Use the private repo and a separate deployable static artifact. Production launch remains a release task. |
@@ -29,6 +30,11 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
+
+- M0.10 `0575683`: GitHub [run 49654058338](https://github.com/Pilsner-AI/Pilsner-Private/actions/runs/49654058338) resolved and submitted all five production Cargo graphs.
+- M4.13, M2.17 `c88c237`, `5b4fe3a`: forced exits at three publication checkpoints on the large import and multi-result Claude log projection passed. See evidence/batch-and-recovery-01.log.
+- M7.16 `0575683`: 1,000 simulated machines passed the release-profile enrollment, expiry and replacement fixture. See [fleet qualification](fleet-qualification.md).
+- M0.09 `2b73e4b`, `8e51e5b`: both frozen dependency graphs and all installed graphical SemVer consumers checked. Remote alert closure pending.
 
 - M0.08 `896f59f`: all ten jobs in [run 49642626017](https://github.com/Pilsner-AI/Pilsner-Private/actions/runs/49642626017) passed, including managed host and the final result on the repaired gaming PC.
 - M0.10 `a84bc6f`: the read-only Docker resolver emitted complete dependency graphs from five workspaces with no path dependency in the registry graph. See evidence/dependency-graphs-docker-01.log.

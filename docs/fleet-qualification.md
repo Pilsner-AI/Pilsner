@@ -99,3 +99,21 @@ It does not test 1,000 operating system instances, WAN/TLS, central
 PostgreSQL, a simultaneous 1,000-host refresh storm, or a fleet-wide
 redistribution after retirement. Test times are observations, not release
 targets or service guarantees.
+
+## Optimized build
+
+At `0575683`, adding `--release` to the command above produced the following
+single run with Rust 1.97.1, 16 concurrent lanes and 1,000 simulated machines.
+The source log is `evidence/fleet-1000-0575683-01.log`.
+
+| Phase | Wall time | Machines/s | p50 | p95 | p99 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Mint and enroll | 15.64 s | 63.9 | 224.2 ms | 521.3 ms | 777.8 ms |
+| Install signed policies | 8.61 s | 116.1 | 115.8 ms | 242.5 ms | 512.1 ms |
+| Authenticate and fetch | 7.84 s | 127.6 | 115.5 ms | 206.4 ms | 465.2 ms |
+| Offline install, reopen and expiry | 20.83 s | 48.0 | 315.5 ms | 475.3 ms | 685.5 ms |
+
+The restart, retirement and replacement sample took 0.08 s. Total scenario
+time was 53.08 s, excluding compilation. This confirms functional behavior
+under optimization. Build profile and host load differed between runs;
+the times cannot establish a speedup or predict production fleet capacity.
