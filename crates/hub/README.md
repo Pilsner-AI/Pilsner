@@ -59,6 +59,20 @@ run:
   max_runtime: 20m
 ```
 
+For clients using the Paseo Hub 0.12.0 validation contract, send
+`POST /api/v1/triggers/validate` with `Content-Type: application/json` and
+`{"yaml":"<self-contained trigger YAML>"}`. Use an active Pilsner organization
+key with the `configure` scope. Hub derives the organization from the key.
+The response is `{"name":"review","valid":true}` on success; errors use
+`application/problem+json`. Both include `X-Request-Id`. Validation does not
+save a trigger or enqueue a run. The JSON body is limited to 256 KiB and the
+YAML string to 128 KiB.
+
+This route validates the Pilsner trigger format shown here, including workspace
+targets, agent providers, and Pilsner's supported events and schedules. It
+does not resolve Paseo Hub projects, daemons, integrations, or prompt partials.
+Use the native organization API to save triggers.
+
 Use `POST .../dispatch` with `{delivery_key,prompt,actor?,inputs?}` for a manual
 run. Use `POST .../webhook` to obtain the trigger's path and bearer secret.
 Webhook POSTs accept a 32 KiB UTF-8 body and an optional `Idempotency-Key`;

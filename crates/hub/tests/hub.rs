@@ -64,6 +64,238 @@ async fn send(
 }
 
 #[tokio::test]
+async fn public_trigger_validation_uses_the_pinned_route_and_does_not_write() {
+    let (directory, store) = init();
+    store.create_org("other", "Other").unwrap();
+    let configure = store.issue_key("demo", vec!["configure".into()]).unwrap();
+    let foreign = store.issue_key("other", vec!["configure".into()]).unwrap();
+    let unscoped = store.issue_key("demo", vec!["activity".into()]).unwrap();
+    let revoked = store.issue_key("demo", vec!["configure".into()]).unwrap();
+    store.revoke_key("demo", &revoked.id).unwrap();
+    let worker = store
+        .enroll("demo", "worker", [WORKSPACE.into()].into())
+        .unwrap();
+    // A same-name trigger in another organization must not affect validation.
+    store
+        .save_trigger("other", "check", TRIGGER, Some(0))
+        .unwrap();
+    let db = rusqlite::Connection::open(directory.path().join("hub.sqlite")).unwrap();
+    let snapshot = || -> (i64, i64, i64, i64, i64, i64) {
+        db.query_row(
+            "SELECT (SELECT COUNT(*) FROM triggers), (SELECT COUNT(*) FROM trigger_revisions),
+                    (SELECT COUNT(*) FROM runs), (SELECT COUNT(*) FROM audit),
+                    (SELECT COUNT(*) FROM receipts), (SELECT COUNT(*) FROM reply_outbox)",
+            [],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            },
+        )
+        .unwrap()
+    };
+    let baseline = snapshot();
+    let app = app(store);
+    let call = |method: Method,
+                token: Option<&str>,
+                content_type: &'static str,
+                request_id: Option<&'static str>,
+                input: String| {
+        let mut request = Request::builder()
+            .method(method)
+            .uri("/api/v1/triggers/validate")
+            .header(header::CONTENT_TYPE, content_type);
+        if let Some(token) = token {
+            request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+        }
+        if let Some(id) = request_id {
+            request = request.header("x-request-id", id);
+        }
+        app.clone()
+            .oneshot(request.body(Body::from(input)).unwrap())
+    };
+    let document = json!({"yaml": TRIGGER}).to_string();
+    for (key, id) in [
+        (&configure.token, Some("fixture-correlation")),
+        (&foreign.token, None),
+    ] {
+        let response = call(
+            Method::POST,
+            Some(key),
+            "application/json; charset=utf-8",
+            id,
+            document.clone(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::CONTENT_TYPE], "application/json");
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        let actual = response.headers()["x-request-id"].to_str().unwrap();
+        match id {
+            Some(id) => assert_eq!(actual, id),
+            None => assert!(uuid::Uuid::parse_str(actual).is_ok()),
+        }
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap();
+        assert_eq!(body, json!({"name":"check","valid":true}));
+    }
+
+    let assert_problem = |response: axum::response::Response,
+                          status: StatusCode,
+                          code: &'static str| async move {
+        assert_eq!(response.status(), status);
+        assert_eq!(
+            response.headers()[header::CONTENT_TYPE],
+            "application/problem+json"
+        );
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        assert_eq!(response.headers()["x-request-id"], "fixture-problem");
+        if status == StatusCode::UNAUTHORIZED {
+            assert_eq!(response.headers()[header::WWW_AUTHENTICATE], "Bearer");
+        }
+        if status == StatusCode::METHOD_NOT_ALLOWED {
+            assert_eq!(response.headers()[header::ALLOW], "POST");
+        }
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap();
+        assert_eq!(body["status"], status.as_u16());
+        assert_eq!(body["code"], code);
+        assert_eq!(body["requestId"], "fixture-problem");
+        assert_eq!(
+            body["type"],
+            format!("https://paseo.sh/problems/{}", code.replace('_', "-"))
+        );
+        for field in ["title", "detail"] {
+            assert!(!body[field].as_str().unwrap().is_empty());
+        }
+        if matches!(code, "invalid_request" | "invalid_trigger")
+            && status != StatusCode::PAYLOAD_TOO_LARGE
+        {
+            assert!(body["issues"][0]["path"].is_array());
+            assert!(!body["issues"][0]["message"].as_str().unwrap().is_empty());
+        }
+    };
+    let id = Some("fixture-problem");
+    let unknown = "f".repeat(64);
+    for bad in [
+        None,
+        Some(unknown.as_str()),
+        Some(ADMIN),
+        Some(worker.token.as_str()),
+        Some(revoked.token.as_str()),
+    ] {
+        assert_problem(
+            call(Method::POST, bad, "application/json", id, "{".into())
+                .await
+                .unwrap(),
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+        )
+        .await;
+    }
+    assert_problem(
+        call(
+            Method::POST,
+            Some(&unscoped.token),
+            "application/json",
+            id,
+            document.clone(),
+        )
+        .await
+        .unwrap(),
+        StatusCode::FORBIDDEN,
+        "insufficient_scope",
+    )
+    .await;
+    let key = Some(configure.token.as_str());
+    let invalid_recurrence = TRIGGER.replace("  manual.run: {}", "  schedule.tick:\n    recurrence: { rule: 'FREQ=SECONDLY', timezone: UTC, start: '2027-01-01T00:00:00' }");
+    let unsupported_target = TRIGGER.replace(
+        "    workspace: integration-workspace",
+        "    daemon: daemon-demo\n    cwd: /tmp/demo",
+    );
+    for (content_type, input, status, code) in [
+        (
+            "text/plain",
+            document.clone(),
+            StatusCode::BAD_REQUEST,
+            "invalid_json",
+        ),
+        (
+            "application/json",
+            "{".into(),
+            StatusCode::BAD_REQUEST,
+            "invalid_json",
+        ),
+        (
+            "application/json",
+            json!({"yaml": TRIGGER, "organization": "other"}).to_string(),
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+        ),
+        (
+            "application/json",
+            r#"{"yaml":"a","yaml":"b"}"#.into(),
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+        ),
+        (
+            "application/json",
+            json!({"yaml": 42}).to_string(),
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+        ),
+        (
+            "application/json",
+            json!({"yaml": invalid_recurrence}).to_string(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_trigger",
+        ),
+        (
+            "application/json",
+            json!({"yaml": unsupported_target}).to_string(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_trigger",
+        ),
+        (
+            "application/json",
+            json!({"yaml": "x".repeat(128 * 1024 + 1)}).to_string(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_trigger",
+        ),
+        (
+            "application/json",
+            json!({"yaml": "x".repeat(256 * 1024)}).to_string(),
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "invalid_request",
+        ),
+    ] {
+        assert_problem(
+            call(Method::POST, key, content_type, id, input)
+                .await
+                .unwrap(),
+            status,
+            code,
+        )
+        .await;
+    }
+    assert_problem(
+        call(Method::GET, key, "application/json", id, document)
+            .await
+            .unwrap(),
+        StatusCode::METHOD_NOT_ALLOWED,
+        "method_not_allowed",
+    )
+    .await;
+    assert_eq!(snapshot(), baseline);
+}
+
+#[tokio::test]
 async fn activity_cursor_pages_are_scoped_filtered_and_stable_across_inserts() {
     let (directory, store) = init();
     store.create_org("other", "Other").unwrap();

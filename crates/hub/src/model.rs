@@ -213,13 +213,22 @@ impl Event {
 
 impl Trigger {
     pub fn parse(name: &str, yaml: &str) -> Result<Self, String> {
+        Self::parse_document(yaml, Some(name))
+    }
+
+    pub(crate) fn parse_document(yaml: &str, expected_name: Option<&str>) -> Result<Self, String> {
         if yaml.len() > 128 * 1024 {
             return Err("trigger YAML exceeds 128 KiB".into());
         }
         let t: Self =
             serde_yaml::from_str(yaml).map_err(|e| format!("invalid trigger YAML: {e}"))?;
-        if name != t.name || !valid_slug(name) {
-            return Err("name must match the trigger URL and use a lowercase slug".into());
+        if expected_name.is_some_and(|name| name != t.name) || !valid_slug(&t.name) {
+            return Err(if expected_name.is_some() {
+                "name must match the trigger URL and use a lowercase slug"
+            } else {
+                "name must use a lowercase slug"
+            }
+            .into());
         }
         if t.on.is_empty() {
             return Err("on must declare at least one event".into());

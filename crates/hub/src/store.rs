@@ -232,6 +232,26 @@ impl Store {
         self.require_scopes(&conn, org, auth, &[scope])
     }
 
+    pub(crate) fn public_validation_org(&self, auth: &str) -> Result<String> {
+        if auth.len() != 64 {
+            return Err(Fault::Unauthorized);
+        }
+        let conn = self.lock()?;
+        let (org, scopes): (String, String) = conn
+            .query_row(
+                "SELECT org,scopes FROM organization_keys WHERE verifier=?1 AND revoked_ms IS NULL",
+                params![digest(auth).as_slice()],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?
+            .ok_or(Fault::Unauthorized)?;
+        let scopes: Vec<String> = serde_json::from_str(&scopes)?;
+        if !scopes.iter().any(|scope| scope == "configure") {
+            return Err(Fault::Forbidden);
+        }
+        Ok(org)
+    }
+
     fn require_scopes(
         &self,
         conn: &Connection,

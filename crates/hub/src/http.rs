@@ -17,6 +17,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod public_validate;
+
 #[derive(Clone)]
 pub struct AppState {
     pub store: Store,
@@ -40,6 +42,10 @@ pub fn router_with_integrations(state: AppState, native: NativeIngress) -> Route
         .route("/hub.css", get(stylesheet))
         .route("/hub.js", get(script))
         .route("/healthz", get(|| async { Json(json!({"status":"ok"})) }))
+        .route(
+            "/api/v1/triggers/validate",
+            post(public_validate::validate).fallback(public_validate::method_not_allowed),
+        )
         .route("/v1/organizations", post(create_org))
         .route("/v1/organizations/{org}/keys", post(issue_key))
         .route("/v1/organizations/{org}/keys/{id}", delete(revoke_key))
