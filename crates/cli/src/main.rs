@@ -4,6 +4,7 @@ mod launch_scope;
 mod links;
 mod output;
 mod permit;
+mod project;
 mod prompt_input;
 mod provider_views;
 mod rpc_input;
@@ -45,10 +46,10 @@ struct Cli {
     host: Option<String>,
     #[arg(long, global = true)]
     json: bool,
-    /// Output format for terminal and usage commands.
+    /// Output format for project, terminal and usage commands.
     #[arg(short = 'o', long = "format", global = true, value_enum)]
     output_format: Option<output::Output>,
-    /// Print only IDs for terminal or usage reports.
+    /// Print only IDs for project, terminal or usage reports.
     #[arg(short = 'q', long, global = true)]
     quiet: bool,
     #[arg(long, global = true)]
@@ -81,7 +82,7 @@ enum Command {
     #[command(subcommand)]
     Daemon(Daemon),
     #[command(subcommand)]
-    Project(Project),
+    Project(project::Project),
     #[command(subcommand)]
     Workspace(Workspace),
     #[command(subcommand)]
@@ -181,22 +182,6 @@ enum Daemon {
     /// Show aggregate queue, recovery, storage and process statistics.
     Diagnostics,
     Reload,
-}
-#[derive(Subcommand)]
-enum Project {
-    #[command(alias = "ls")]
-    List,
-    Create {
-        path: Option<PathBuf>,
-    },
-    /// Set a display name or return to the original project name.
-    Rename {
-        id: String,
-        #[arg(required_unless_present = "reset", conflicts_with = "reset")]
-        name: Option<String>,
-        #[arg(long)]
-        reset: bool,
-    },
 }
 #[derive(Subcommand)]
 enum Workspace {
@@ -602,11 +587,26 @@ async fn execute(mut cli: Cli) -> Result<()> {
         .take()
         .unwrap_or(Command::Daemon(Daemon::Start(Start::default())));
     ensure!(
-        matches!(&command, Command::Terminal(_) | Command::Usage(_))
-            || (!cli.quiet && cli.output_format.is_none()),
-        "--format and --quiet apply to terminal and usage commands only"
+        matches!(
+            &command,
+            Command::Project(_) | Command::Terminal(_) | Command::Usage(_)
+        ) || (!cli.quiet && cli.output_format.is_none()),
+        "--format and --quiet apply to project, terminal and usage commands only"
     );
     match command {
+        Command::Project(op) => {
+            let output = cli.output();
+            return project::execute(
+                &home,
+                cli.host.as_deref(),
+                op,
+                cli.key,
+                output,
+                cli.quiet,
+                cli.json && cli.output_format.is_none(),
+            )
+            .await;
+        }
         Command::Usage(options) => {
             return usage::execute(&home, cli.host.as_deref(), options, cli.output(), cli.quiet)
                 .await;
@@ -792,17 +792,6 @@ async fn connected(
         Command::Daemon(Daemon::Diagnostics) => ("daemon.diagnostics", json!({})),
         Command::Daemon(Daemon::Stop) => ("daemon.stop", json!({})),
         Command::Daemon(Daemon::Reload) => ("reload", json!({})),
-        Command::Project(Project::List) => ("project.list", json!({})),
-        Command::Project(Project::Create { path }) => {
-            ("project.create", json!({"cwd":path_arg(path,remote)?}))
-        }
-        Command::Project(Project::Rename { id, name, reset }) => {
-            ensure!(
-                reset || name.as_deref().is_some_and(|s| !s.trim().is_empty()),
-                "project name cannot be empty; use --reset to clear it"
-            );
-            ("project.rename", json!({"projectId":id,"customName":name}))
-        }
         Command::Workspace(w) => match w {
             Workspace::List { archived } => ("workspace.list", json!({"archived":archived})),
             Workspace::Create {
