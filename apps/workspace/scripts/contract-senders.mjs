@@ -54,6 +54,7 @@ writeFileSync(
         command: process.env.PILSNER_TEST_PYTHON ?? "/usr/bin/python3",
         args: ["-B", fixture, journal, held, fixturePng],
         env: { PILSNER_TEST_MESSENGER: binary },
+        modes: [{ id: "review", label: "Review" }],
         probe: false,
       },
     },
@@ -381,6 +382,19 @@ try {
   assert.equal(handoff[0].data.sender.agentId, source.id);
   senderMarker(prompts().at(-1), { ...restored[0], id: handoff[0].data.clientMessageId },
     handoff[0].data.text, after.serverId);
+  const withMode = {
+    messageId: randomUUID(),
+    text: "Run this turn in review mode",
+    sessionMode: "review",
+  };
+  const count = prompts().length;
+  assert.equal((await send(owner, { ...withMode, sessionMode: "missing" })).accepted, false);
+  assert.equal(prompts().length, count);
+  assert.equal((await send(owner, withMode)).accepted, true);
+  assert.equal(cli("wait", target.id).status, "idle");
+  assert.equal(cli("agent", "inspect", target.id).modeId, "review");
+  assert.equal((await send(owner, withMode)).accepted, true);
+  assert.deepEqual(prompts().slice(count), [withMode.text]);
   console.log(
     "PASS: sender attribution, legacy queueing, held edit recovery, native steer and provider CLI handoff.",
   );

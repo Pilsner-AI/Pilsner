@@ -140,10 +140,7 @@ impl Host {
         let worker = self.lock_worker(&id).await;
         let worker = worker.as_ref().map(|(worker, _)| worker);
         if let Some(mode) = args.get("sessionMode") {
-            ensure!(
-                detailed && action == "agent.send",
-                "session mode requires MCP delivery"
-            );
+            ensure!(action == "agent.send", "session mode requires a prompt");
             let mode = agent_config::choice(mode)?.context("invalid session mode")?;
             let aid = id.clone();
             let receipt = key.clone();

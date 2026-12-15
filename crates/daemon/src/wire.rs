@@ -592,7 +592,7 @@ async fn handle(
             };
             let mut args = json!({"id":m["agentId"],"prompt":m["text"],"clientMessageId":m["messageId"],
                 "activeTurnBehavior":behavior,"images":m["images"],"attachments":m["attachments"]});
-            for field in ["sourceAgentId", "sourceAgentServerId"] {
+            for field in ["sourceAgentId", "sourceAgentServerId", "sessionMode"] {
                 if let Some(value) = m.get(field) {
                     args[field] = value.clone();
                 }
