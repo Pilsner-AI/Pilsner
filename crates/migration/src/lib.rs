@@ -169,6 +169,11 @@ fn migrate_with(
     records::import_annotations(&capture, &tx, &mut report)?;
     tx.execute_batch(include_str!("../../storage/src/015-project-names.sql"))?;
     records::import_project_names(&capture, &tx)?;
+    tx.execute_batch(include_str!("../../storage/src/016-agent-instructions.sql"))?;
+    tx.execute_batch(include_str!(
+        "../../storage/src/017-scheduled-workspaces.sql"
+    ))?;
+    tx.execute_batch(include_str!("../../storage/src/018-send-outcomes.sql"))?;
     ensure!(
         !tx.prepare("PRAGMA foreign_key_check")?.exists([])?,
         "foreign key verification failed"

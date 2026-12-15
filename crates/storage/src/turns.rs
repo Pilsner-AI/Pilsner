@@ -50,6 +50,20 @@ impl Store {
             .prepare_cached("SELECT 1 FROM operations WHERE kind='message' AND key=?1")?
             .exists([key])?)
     }
+
+    /// A settled agent may still have held or withdrawn sends. Never derive
+    /// the outcome of an individual message from the agent's idle flag.
+    pub fn send_outcome(&self, agent: &str, message: &str) -> Result<Option<String>> {
+        Ok(self
+            .0
+            .prepare_cached(
+                "SELECT CASE WHEN q.held=1 THEN 'held' ELSE o.state END
+             FROM send_outcomes o LEFT JOIN queue q ON q.id=o.message_id AND q.agent_id=o.agent_id
+             WHERE o.message_id=?1 AND o.agent_id=?2",
+            )?
+            .query_row(params![message, agent], |row| row.get(0))
+            .optional()?)
+    }
     pub fn has_agent_receipt(&self, key: &str) -> Result<bool> {
         Ok(self
             .0
@@ -339,6 +353,12 @@ impl Store {
                 "queue full"
             );
             parts.insert(&tx, &id, agent, prompt, client_id)?;
+            if intent.is_some() {
+                tx.execute(
+                    "INSERT INTO send_outcomes(message_id,agent_id,state) VALUES (?1,?2,'queued')",
+                    params![id, agent],
+                )?;
+            }
             // A new submission is not permission to replay imported or cancelled work.
             tx.execute(
                 "UPDATE agents SET status='initializing' WHERE id=?1 AND status!='running'",
@@ -413,6 +433,10 @@ impl Store {
                 prompt_parts::check_budget(&tx, agent)?;
             }
             "remove" => {
+                tx.execute(
+                    "UPDATE send_outcomes SET state='withdrawn' WHERE message_id=?1",
+                    [msg],
+                )?;
                 tx.execute("DELETE FROM queue WHERE id=?1", [msg])?;
                 tx.execute("UPDATE agents SET status='idle' WHERE id=?1 AND status='initializing' AND NOT EXISTS(SELECT 1 FROM queue WHERE agent_id=?1 AND held=0 AND dispatch != 'imported')",[agent])?;
             }
@@ -530,6 +554,10 @@ impl Store {
             (None, None)
         };
         tx.execute("UPDATE queue SET dispatch='started' WHERE id=?1", [&msg])?;
+        tx.execute(
+            "UPDATE send_outcomes SET state='running' WHERE message_id=?1",
+            [&msg],
+        )?;
         tx.execute("UPDATE agents SET status='running' WHERE id=?1", [agent])?;
         let mut data = json!({"text":text,"clientMessageId":client_id});
         if let Some(sender) = &parts.sender {
@@ -601,6 +629,12 @@ impl Store {
         let tx = self.0.transaction()?;
         let event = match result {
             SteerResult::Delivered => {
+                tx.execute(
+                    "UPDATE send_outcomes SET state=CASE WHEN EXISTS(
+                    SELECT 1 FROM queue WHERE agent_id=?1 AND dispatch='started'
+                ) THEN 'running' ELSE 'interrupted' END WHERE message_id=?2",
+                    params![agent, msg],
+                )?;
                 let (text,client_id,sender):(String,String,Option<String>)=tx.query_row("DELETE FROM queue WHERE agent_id=?1 AND id=?2 AND dispatch='steering' RETURNING prompt,coalesce(client_id,id),sender",
                     params![agent,msg],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?)))?;
                 let mut data = json!({"text":text,"clientMessageId":client_id,"steered":true});
@@ -658,6 +692,10 @@ impl Store {
                 )?;
             }
             "completed" | "cancelled" | "failed" | "interrupted" => {
+                tx.execute(
+                    "UPDATE send_outcomes SET state=?2 WHERE agent_id=?1 AND state='running'",
+                    params![agent, kind],
+                )?;
                 tx.execute(
                     "DELETE FROM queue WHERE agent_id=?1 AND dispatch='started'",
                     [agent],
@@ -731,6 +769,10 @@ impl Store {
     /// Retain the native session reference and history after its runtime exits.
     pub fn close_agent(&mut self, agent: &str) -> Result<Option<Event>> {
         let tx = self.0.transaction()?;
+        tx.execute(
+            "UPDATE send_outcomes SET state='cancelled' WHERE agent_id=?1 AND state='running'",
+            [agent],
+        )?;
         let terminal = if tx.execute(
             "DELETE FROM queue WHERE agent_id=?1 AND dispatch='started'",
             [agent],

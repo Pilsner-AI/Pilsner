@@ -494,6 +494,46 @@ fn accepted_work_is_never_automatically_resent_after_crash() -> anyhow::Result<(
 }
 
 #[test]
+fn delivery_outcomes_survive_steering_interruption_and_recovery() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("host.db");
+    let mut db = Store::open(&file)?;
+    let id = prepare(&mut db)?.id;
+    db.claim(&id)?;
+    let send = |db: &mut Store, key: &str| {
+        db.enqueue_with_intent(&id, key, key, None, &PromptParts::default(), Some("steer"))
+    };
+    let (steer, _) = send(&mut db, "steer")?;
+    db.begin_steer(&id, &steer)?;
+    db.finish_steer(&id, &steer, SteerResult::Delivered)?;
+    let (interrupted, _) = send(&mut db, "follow-up")?;
+    db.record(&id, "completed", json!({}))?;
+    db.claim(&id)?;
+    let (held, _) = send(&mut db, "held")?;
+    drop(db);
+    let mut db = Store::open(&file)?;
+    assert_eq!(db.recover()?, 1);
+    assert_eq!(db.send_outcome(&id, &steer)?.as_deref(), Some("completed"));
+    assert_eq!(
+        db.send_outcome(&id, &interrupted)?.as_deref(),
+        Some("interrupted")
+    );
+    assert_eq!(db.send_outcome(&id, &held)?.as_deref(), Some("held"));
+    assert_eq!(db.send_outcome("different-agent", &held)?, None);
+    assert!(!send(&mut db, "held")?.1);
+    assert!(db.claim(&id)?.is_none());
+    db.update_pending(&id, &held, "promote", None)?;
+    assert_eq!(db.claim(&id)?.unwrap().0, "held");
+    db.record(&id, "completed", json!({}))?;
+    assert_eq!(db.send_outcome(&id, &held)?.as_deref(), Some("completed"));
+    assert_eq!(
+        db.send_outcome(&id, &interrupted)?.as_deref(),
+        Some("interrupted")
+    );
+    Ok(())
+}
+
+#[test]
 fn new_messages_do_not_release_held_prompts() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     let file = dir.path().join("host.db");

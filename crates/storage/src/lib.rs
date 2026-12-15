@@ -62,7 +62,7 @@ pub fn update_json_digest(
 }
 
 pub struct Store(Connection);
-const SCHEMA_VERSION: i64 = 17;
+const SCHEMA_VERSION: i64 = 18;
 
 /// A caller supplies the same key and body when retrying a lost response.
 fn receipt(
@@ -211,6 +211,9 @@ impl Store {
             }
             if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 16 {
                 tx.execute_batch(include_str!("017-scheduled-workspaces.sql"))?;
+            }
+            if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 17 {
+                tx.execute_batch(include_str!("018-send-outcomes.sql"))?;
             }
             ensure!(
                 tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?

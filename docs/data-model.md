@@ -28,6 +28,13 @@ The host and migration crates share the following numbered schema transitions:
 | 15 | Optional project name override and archive revision invalidation. Minimum reader 15. |
 | 16 | Provider-bound private agent instructions saved atomically with creation. Minimum reader 16. |
 | 17 | Scheduled run workspaces, source ownership, initial message identity and archive settlement. Minimum reader 17. |
+| 18 | Indexed outcomes for individual sends with a recorded turn behavior. Minimum reader 18. |
+
+The send outcome stores only the message ID, agent ID and state. It changes
+in the queue transaction at admission, claim, accepted steering, withdrawal
+and turn settlement. A hold is read from the live queue so promotion and
+recovery do not conflict. Previously accepted messages without an outcome
+are never backfilled as successful. Imported prompts remain inactive.
 
 Project registration keeps the original name and lexical root. A rename
 sets only `custom_name`; a reset clears that column. Fresh Paseo imports
