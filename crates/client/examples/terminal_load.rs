@@ -1,7 +1,7 @@
 //! Exercise one physical connection with multiple active terminal slots.
 //! The fixture launcher supplies only a disposable loopback host and working directory.
 use anyhow::{Context, Result, bail, ensure};
-use pilsner_client::{Auth, Client, Incoming};
+use pilsner_client::{Auth, Client, Incoming, SshTarget};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -169,10 +169,23 @@ async fn main() -> Result<()> {
         .context("missing endpoint")?
         .parse()?;
     ensure!(addr.ip().is_loopback(), "benchmark requires loopback");
-    let auth = Auth::Local(std::fs::read_to_string(
-        root.join("host/runtime/local-credential"),
-    )?);
-    let mut client = Client::connect(&format!("ws://{addr}/ws"), auth).await?;
+    let mut client = match args.next().as_deref() {
+        None => {
+            let auth = Auth::Local(std::fs::read_to_string(
+                root.join("host/runtime/local-credential"),
+            )?);
+            Client::connect(&format!("ws://{addr}/ws"), auth).await?
+        }
+        Some("--stdio-fixture") => {
+            let peer = SshTarget::parse("ssh://terminal-fixture")?;
+            Client::connect_ssh(&peer, &root.join("fixture-ssh")).await?
+        }
+        _ => bail!("unexpected transport"),
+    };
+    ensure!(
+        client.supports_terminal_frames(),
+        "terminal transport unavailable"
+    );
     ensure!(
         client.info["serverId"] == endpoint["serverId"],
         "wrong fixture host"

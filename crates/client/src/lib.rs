@@ -56,9 +56,12 @@ impl Client {
     pub async fn connect_ssh(target: &SshTarget, executable: &std::path::Path) -> Result<Self> {
         let mut channel = ssh::Channel::connect(target, executable)?;
         let ready = async {
-            let ready = timeout(Duration::from_secs(12), channel.receive())
+            let Incoming::Json(ready) = timeout(Duration::from_secs(12), channel.receive())
                 .await
-                .context("SSH Pilsner startup timed out")??;
+                .context("SSH Pilsner startup timed out")??
+            else {
+                anyhow::bail!("SSH peer did not send a readiness record");
+            };
             ensure!(
                 ready["type"] == "pilsner.ssh.ready"
                     && ready["version"] == 1
@@ -66,6 +69,9 @@ impl Client {
                     && ready["serverInfo"]["serverId"].is_string(),
                 "remote command did not negotiate the Pilsner SSH protocol"
             );
+            if ready["terminalBinary"] == 1 {
+                channel.enable_terminals().await?;
+            }
             Ok(ready)
         }
         .await;
@@ -115,12 +121,21 @@ impl Client {
         );
         self.send(json!({"type":"session","message":message})).await
     }
-    /// Send a complete binary protocol message over a direct connection.
+    /// Whether the transport can carry terminal frames. Host permissions still apply.
+    pub fn supports_terminal_frames(&self) -> bool {
+        match &self.transport {
+            Transport::Direct(_) => true,
+            Transport::Ssh(channel) => channel.terminals(),
+        }
+    }
+
+    /// Send a binary protocol message. Negotiated SSH sessions accept terminal input and resize.
     pub async fn send_binary(&mut self, frame: impl Into<Bytes>) -> Result<()> {
-        let Transport::Direct(ws) = &mut self.transport else {
-            anyhow::bail!("SSH protocol v1 does not carry binary frames");
-        };
         let frame = frame.into();
+        let ws = match &mut self.transport {
+            Transport::Ssh(channel) => return channel.send_binary(&frame).await,
+            Transport::Direct(ws) => ws,
+        };
         ensure!(
             frame.len() <= hello::MAX_MESSAGE_SIZE,
             "binary message exceeds the 100 MiB WebSocket limit"
@@ -134,11 +149,9 @@ impl Client {
     /// Read JSON and binary messages in wire order without copying binary payloads.
     /// Use a dedicated connection for streams: JSON-only RPC helpers consume intervening frames.
     pub async fn recv_frame(&mut self) -> Result<Incoming> {
-        let Transport::Direct(ws) = &mut self.transport else {
-            if let Transport::Ssh(channel) = &mut self.transport {
-                return channel.receive().await.map(Incoming::Json);
-            }
-            unreachable!()
+        let ws = match &mut self.transport {
+            Transport::Ssh(channel) => return channel.receive().await,
+            Transport::Direct(ws) => ws,
         };
         while let Some(m) = ws.next().await {
             match m.map_err(hello::transport_error)? {

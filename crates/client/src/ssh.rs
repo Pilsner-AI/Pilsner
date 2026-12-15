@@ -1,4 +1,4 @@
-use crate::{Client, Transport, finish};
+use crate::{Client, Incoming, Transport, finish};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -14,6 +14,7 @@ use tokio::{
 use url::Url;
 
 const MAX_FRAME: usize = 4 * 1024 * 1024;
+const BINARY: u32 = 1 << 31;
 const WRITE_DEADLINE: Duration = Duration::from_secs(8);
 const CLOSE_WAIT: Duration = Duration::from_secs(2);
 
@@ -156,9 +157,36 @@ impl Channel {
         })
     }
 
+    pub(crate) async fn enable_terminals(&mut self) -> Result<()> {
+        self.send(&terminal_offer()).await?;
+        self.output.terminals = true;
+        Ok(())
+    }
+
+    pub(crate) fn terminals(&self) -> bool {
+        self.output.terminals
+    }
+
     pub(crate) async fn send(&mut self, value: &Value) -> Result<()> {
+        ensure!(
+            self.terminals() || !terminal_request(&value["message"]),
+            "SSH peer does not support terminal frames"
+        );
+        self.send_frame(&serde_json::to_vec(value)?, false).await
+    }
+
+    pub(crate) async fn send_binary(&mut self, bytes: &[u8]) -> Result<()> {
+        ensure!(
+            self.terminals(),
+            "SSH peer does not support terminal frames"
+        );
+        ensure!(terminal_input(bytes), "invalid SSH terminal input frame");
+        self.send_frame(bytes, true).await
+    }
+
+    async fn send_frame(&mut self, bytes: &[u8], binary: bool) -> Result<()> {
         let output = self.input.as_mut().context("SSH channel is closed")?;
-        let sent = write(output, value).await;
+        let sent = write_frame(output, bytes, binary).await;
         if sent.is_err() {
             self.input.take();
             let _ = self.child.start_kill();
@@ -166,7 +194,7 @@ impl Channel {
         sent
     }
 
-    pub(crate) async fn receive(&mut self) -> Result<Value> {
+    pub(crate) async fn receive(&mut self) -> Result<Incoming> {
         match self.output.next().await {
             Ok(Some(value)) => Ok(value),
             Ok(None) => {
@@ -198,6 +226,18 @@ impl Channel {
     }
 }
 
+fn terminal_offer() -> Value {
+    json!({"type":"pilsner.ssh.enable","terminalBinary":1})
+}
+
+fn terminal_input(bytes: &[u8]) -> bool {
+    match bytes {
+        [2, _, data @ ..] => !data.is_empty() && data.len() <= 256 * 1024,
+        [3, _, data @ ..] => !data.is_empty() && data.len() <= 256,
+        _ => false,
+    }
+}
+
 /// Forward authenticated local host frames to an OpenSSH stdio session.
 /// The caller owns and must initialize the loopback client.
 pub async fn serve_ssh_stdio(
@@ -212,9 +252,10 @@ pub async fn serve_ssh_stdio(
     let mut input = Reader::new(input);
     write(
         &mut output,
-        &json!({"type":"pilsner.ssh.ready","version":1,"serverInfo":client.info}),
+        &json!({"type":"pilsner.ssh.ready","version":1,"terminalBinary":1,"serverInfo":client.info}),
     )
     .await?;
+    let mut first = true;
     loop {
         tokio::select! {
             incoming=input.next()=>{
@@ -223,25 +264,68 @@ pub async fn serve_ssh_stdio(
                     timeout(CLOSE_WAIT,output.shutdown()).await??;
                     return Ok(());
                 };
-                let msg=&frame["message"];
-                ensure!(frame["type"]=="session" && valid_request(msg), "invalid Pilsner SSH request");
-                timeout(WRITE_DEADLINE,client.send(frame)).await??;
+                let opening = std::mem::take(&mut first);
+                match frame {
+                    Incoming::Json(frame) if opening && frame == terminal_offer() => {
+                        input.terminals = true;
+                    }
+                    Incoming::Json(frame) => {
+                        let msg=&frame["message"];
+                        ensure!(frame["type"]=="session" && (valid_request(msg)
+                            || (input.terminals && terminal_request(msg))), "invalid Pilsner SSH request");
+                        timeout(WRITE_DEADLINE,client.send(frame)).await??;
+                    }
+                    Incoming::Binary(bytes) => {
+                        ensure!(terminal_input(&bytes), "invalid SSH terminal input frame");
+                        timeout(WRITE_DEADLINE,client.send_binary(bytes)).await??;
+                    }
+                }
             }
-            received=client.recv()=>{
-                let frame=received?;
-                write(&mut output,&frame).await?;
+            received=client.recv_frame()=>{
+                match received? {
+                    Incoming::Json(frame) => write(&mut output,&frame).await?,
+                    Incoming::Binary(bytes) if input.terminals => {
+                        ensure!(matches!(bytes.as_ref(), [1 | 5..=8, _, ..]), "unexpected SSH terminal output");
+                        write_frame(&mut output,&bytes,true).await?;
+                    }
+                    Incoming::Binary(_) => {}
+                }
             }
         }
     }
 }
 
-fn valid_request(msg: &Value) -> bool {
-    // Stdio has no background subscription consumer. Keep the allowed operations finite.
+fn terminal_request(msg: &Value) -> bool {
+    if msg["type"] == "unsubscribe_terminal_request" {
+        return lookup(msg, "terminalId");
+    }
+    correlated(msg)
+        && match msg["type"].as_str() {
+            Some("create_terminal_request" | "list_terminals_request") => true,
+            Some(
+                "subscribe_terminal_request"
+                | "capture_terminal_request"
+                | "kill_terminal_request"
+                | "terminal.rename.request",
+            ) => lookup(msg, "terminalId"),
+            Some("subscription.release.request") => msg["subscriptionId"]
+                .as_str()
+                .is_some_and(|id| id.starts_with("term_bridge_") && id.len() <= 128),
+            _ => false,
+        }
+}
+
+fn correlated(msg: &Value) -> bool {
+    // Directory and timeline subscriptions are not part of the terminal extension.
     msg.get("subscribe").is_none()
         && msg.get("sync").is_none()
         && msg["requestId"]
             .as_str()
             .is_some_and(|s| !s.trim().is_empty() && s.len() <= 256)
+}
+
+fn valid_request(msg: &Value) -> bool {
+    correlated(msg)
         && match msg["type"].as_str() {
             Some("pilsner.request") => {
                 msg["idempotencyKey"]
@@ -318,14 +402,22 @@ fn lookup(msg: &Value, key: &str) -> bool {
 }
 
 async fn write(output: &mut (impl AsyncWrite + Unpin), value: &Value) -> Result<()> {
-    let bytes = serde_json::to_vec(value)?;
+    write_frame(output, &serde_json::to_vec(value)?, false).await
+}
+
+async fn write_frame(
+    output: &mut (impl AsyncWrite + Unpin),
+    bytes: &[u8],
+    binary: bool,
+) -> Result<()> {
     ensure!(
         !bytes.is_empty() && bytes.len() <= MAX_FRAME,
         "Pilsner SSH frame exceeds size limit"
     );
     timeout(WRITE_DEADLINE, async {
-        output.write_u32(bytes.len() as u32).await?;
-        output.write_all(&bytes).await?;
+        let length = bytes.len() as u32 | if binary { BINARY } else { 0 };
+        output.write_u32(length).await?;
+        output.write_all(bytes).await?;
         output.flush().await
     })
     .await
@@ -336,6 +428,7 @@ async fn write(output: &mut (impl AsyncWrite + Unpin), value: &Value) -> Result<
 /// Keep partial headers and bodies across cancellation of the read by select.
 struct Reader<R> {
     input: R,
+    terminals: bool,
     header: [u8; 4],
     position: usize,
     body: Vec<u8>,
@@ -346,6 +439,7 @@ impl<R: AsyncRead + Unpin> Reader<R> {
     fn new(input: R) -> Self {
         Self {
             input,
+            terminals: false,
             header: [0; 4],
             position: 0,
             body: Vec::new(),
@@ -353,7 +447,7 @@ impl<R: AsyncRead + Unpin> Reader<R> {
         }
     }
 
-    async fn next(&mut self) -> Result<Option<Value>> {
+    async fn next(&mut self) -> Result<Option<Incoming>> {
         while self.position < 4 {
             let n = self.input.read(&mut self.header[self.position..]).await?;
             if n == 0 {
@@ -362,7 +456,13 @@ impl<R: AsyncRead + Unpin> Reader<R> {
             }
             self.position += n;
         }
-        let size = u32::from_be_bytes(self.header) as usize;
+        let header = u32::from_be_bytes(self.header);
+        let binary = header & BINARY != 0;
+        ensure!(
+            !binary || self.terminals,
+            "SSH binary frames were not negotiated"
+        );
+        let size = (header & !BINARY) as usize;
         ensure!(
             (1..=MAX_FRAME).contains(&size),
             "invalid Pilsner SSH frame length"
@@ -377,9 +477,16 @@ impl<R: AsyncRead + Unpin> Reader<R> {
         }
         self.position = 0;
         self.body_pos = 0;
-        Ok(Some(serde_json::from_slice(&self.body).map_err(|_| {
-            anyhow::anyhow!("invalid Pilsner SSH JSON frame")
-        })?))
+        if binary {
+            Ok(Some(Incoming::Binary(
+                std::mem::take(&mut self.body).into(),
+            )))
+        } else {
+            Ok(Some(Incoming::Json(
+                serde_json::from_slice(&self.body)
+                    .map_err(|_| anyhow::anyhow!("invalid Pilsner SSH JSON frame"))?,
+            )))
+        }
     }
 }
 
@@ -471,6 +578,51 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn binary_frames_require_negotiation_and_survive_an_interrupted_read() {
+        let (mut tx, rx) = tokio::io::duplex(32);
+        let mut legacy = Reader::new(rx);
+        tx.write_u32(BINARY | 4).await.unwrap();
+        assert!(
+            legacy
+                .next()
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("not negotiated")
+        );
+
+        let (mut tx, rx) = tokio::io::duplex(32);
+        let mut reader = Reader::new(rx);
+        reader.terminals = true;
+        tx.write_u32(BINARY | 4).await.unwrap();
+        tx.write_all(&[1, 7]).await.unwrap();
+        assert!(
+            timeout(Duration::from_millis(10), reader.next())
+                .await
+                .is_err()
+        );
+        tx.write_all(&[0, 255]).await.unwrap();
+        write(&mut tx, &json!({"ok":true})).await.unwrap();
+        assert_eq!(
+            reader.next().await.unwrap(),
+            Some(Incoming::Binary(vec![1, 7, 0, 255].into()))
+        );
+        assert_eq!(
+            reader.next().await.unwrap(),
+            Some(Incoming::Json(json!({"ok":true})))
+        );
+        tx.write_u32(BINARY | (MAX_FRAME as u32 + 1)).await.unwrap();
+        assert!(
+            reader
+                .next()
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("length")
+        );
+    }
+
+    #[tokio::test]
     async fn bounded_reader_survives_partial_reads_and_refuses_oversized_frames() {
         let (mut tx, rx) = tokio::io::duplex(32);
         let mut receive = Reader::new(rx);
@@ -487,7 +639,10 @@ mod tests {
                 .is_err()
         );
         tx.write_all(b"}").await.unwrap();
-        assert_eq!(receive.next().await.unwrap(), Some(json!({})));
+        assert_eq!(
+            receive.next().await.unwrap(),
+            Some(Incoming::Json(json!({})))
+        );
         tx.write_u32((MAX_FRAME + 1) as u32).await.unwrap();
         assert!(
             receive

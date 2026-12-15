@@ -19,7 +19,7 @@ The SDK accepts `SshTarget::parse(uri)` and
 allows multiple authenticated RPCs over one SSH connection.
 `Client::close().await` sends EOF and waits, then terminates a child which
 does not exit. Dropping the client also terminates the child. Frames use
-a big endian four byte length and at most 4 MiB of UTF-8 JSON. The first
+a big endian four byte length and at most 4 MiB per message. The first
 message is a versioned readiness record; requests retain their original
 request IDs and operation keys. There is no automatic retry.
 
@@ -32,8 +32,19 @@ an absolute remote `--cwd` when creating a schedule. The daemon resolves
 the registered workspace and rejects an ambiguous path. For a creation
 or manual dispatch with an uncertain outcome, inspect the remote state
 and reuse the same `--key` and arguments to recover the original receipt.
-Directory subscriptions, synchronization and binary traffic are not
-part of this JSON protocol.
+Directory subscriptions and synchronization are not part of this protocol.
+
+The optional terminal extension keeps the version 1 JSON handshake. A
+server advertises `terminalBinary:1` in its ready record. A supporting
+client selects it with `{"type":"pilsner.ssh.enable","terminalBinary":1}`
+as its first frame. Otherwise the session stays JSON-only. After selection
+the high bit of the length marks a terminal frame; the remaining 31 bits
+count the payload bytes. JSON frames retain their original encoding.
+Use `Client::supports_terminal_frames()` before attaching. Only terminal
+input (256 KiB) and resize (256 bytes) are accepted on the binary input
+path. Output and replay travel in order with JSON acknowledgments.
+Read streams with `recv_frame()` on a dedicated client. This extension
+does not forward file uploads, diffs or arbitrary binary messages.
 
 The pinned Paseo client uses OpenSSH's `-W` WebSocket relay. Pilsner uses
 the same OpenSSH trust path but serves an explicit stdio protocol so it

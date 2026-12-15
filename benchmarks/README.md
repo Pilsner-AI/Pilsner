@@ -14,6 +14,12 @@ burst size are discarded. The report includes raw microseconds, binary
 digests and nearest-rank quantiles. The measurement stops at SDK receipt;
 it excludes rendering and does not qualify desktop keystroke latency.
 
+Add `--stdio-fixture` to exercise the negotiated SSH terminal framing on
+the same workload. The SDK launches a disposable executable that checks
+the expected destination and runs the local `ssh-stdio` endpoint over
+pipes. This includes the extra process and framing, without an OpenSSH
+server, network round trip or remote machine. Reports identify the transport.
+
 This measures local daemon readiness, authenticated reconnect, idle process-tree
 memory, and PTY round trip. The benchmark uses the existing Pilsner release
 binary and its matching `pilsner-terminal-worker`, and the published Paseo CLI

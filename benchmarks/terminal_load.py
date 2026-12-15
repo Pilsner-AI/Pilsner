@@ -21,7 +21,7 @@ def checksum(path):
         return sha256(stream.read()).hexdigest()
 
 
-def run(release, samples, padding):
+def run(release, samples, padding, stdio):
     binary = release / "pilsner"
     probe = release / "examples" / "terminal_load"
     with tempfile.TemporaryDirectory(prefix="terminal-load-") as scratch:
@@ -37,11 +37,23 @@ def run(release, samples, padding):
         env = {"HOME": str(home), "PATH": os.defpath, "TMPDIR": scratch,
                "LANG": "C", "SHELL": "/bin/sh", "ENV": os.devnull,
                "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+        args = [probe, root, str(samples), str(padding)]
+        if stdio:
+            endpoint = root / "fixture-ssh"
+            endpoint.write_text(
+                "#!/usr/bin/python3\n"
+                "import os, sys\n"
+                "assert sys.argv[-3:] == ['--', 'terminal-fixture', 'pilsner ssh-stdio']\n"
+                "binary = os.environ['PILSNER_FIXTURE_BINARY']\n"
+                "os.execv(binary, [binary, '--home', os.environ['HOME'], 'ssh-stdio'])\n"
+            )
+            endpoint.chmod(0o700)
+            env["PILSNER_FIXTURE_BINARY"] = str(binary)
+            args.append("--stdio-fixture")
         try:
             with FixtureHost(binary, home, env) as host:
                 host.start()
-                measured = subprocess.check_output(
-                    [probe, root, str(samples), str(padding)], env=env, cwd=root, timeout=240)
+                measured = subprocess.check_output(args, env=env, cwd=root, timeout=240)
         finally:
             stop_owned_worker(home / "runtime" / "worker.json")
         record = json.loads(measured)
@@ -56,6 +68,8 @@ def main():
     parser.add_argument("release", type=Path, help="release directory containing the host, worker and example")
     parser.add_argument("output", type=Path)
     parser.add_argument("--samples", type=int, default=100)
+    parser.add_argument("--stdio-fixture", action="store_true",
+                        help="exercise SSH framing via local pipes, without an SSH server")
     args = parser.parse_args()
     if not sys.platform.startswith("linux") or not 1 <= args.samples <= 1000:
         parser.error("use Linux and 1 to 1000 samples")
@@ -64,6 +78,7 @@ def main():
     release = args.release.resolve(strict=True)
     report = {
         "schema": 1, "os": platform.platform(), "cpuCount": os.cpu_count(),
+        "transport": "local-ssh-stdio" if args.stdio_fixture else "direct-websocket",
         "revision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
         "binaries": {path: checksum(release / path) for path in
                      ("pilsner", "pilsner-terminal-worker", "examples/terminal_load")},
@@ -71,7 +86,7 @@ def main():
         "trials": [],
     }
     for padding in (1, 4096, 65536):
-        record = run(release, args.samples, padding)
+        record = run(release, args.samples, padding, args.stdio_fixture)
         report["trials"].append(record)
         print({key: value for key, value in record.items() if key != "latencyUs"}, flush=True)
     with args.output.open("x") as stream:

@@ -22,7 +22,7 @@ if sys.platform == "linux":
 
 binary = Path(sys.argv[1]).resolve()
 fixture = """#!/usr/bin/python3
-import os, pathlib, shlex, sys
+import json, os, pathlib, shlex, sys
 args = sys.argv[1:]
 assert '-T' in args and '-W' not in args
 assert 'BatchMode=yes' in args and 'StrictHostKeyChecking=yes' in args
@@ -38,6 +38,21 @@ if os.environ.get("PILSNER_SSH_FIXTURE_INVALID"):
     sys.stdout.buffer.write((2).to_bytes(4, "big") + b"{}")
     sys.stdout.buffer.flush()
     sys.stdin.buffer.read()
+    sys.exit(0)
+if os.environ.get("PILSNER_SSH_FIXTURE_LEGACY"):
+    def write(value):
+        body = json.dumps(value).encode()
+        sys.stdout.buffer.write(len(body).to_bytes(4, "big") + body)
+        sys.stdout.buffer.flush()
+    write({"type": "pilsner.ssh.ready", "version": 1,
+           "serverInfo": {"status": "server_info", "serverId": "older-bridge"}})
+    size = int.from_bytes(sys.stdin.buffer.read(4), "big")
+    assert 0 < size <= 4096
+    request = json.loads(sys.stdin.buffer.read(size))["message"]
+    assert request["type"] == "pilsner.request" and request["action"] == "status"
+    write({"type": "session", "message": {"type": "pilsner.response", "payload": {
+        "requestId": request["requestId"], "result": {"serverId": "older-bridge"}}}})
+    assert sys.stdin.buffer.read() == b""
     sys.exit(0)
 os.execv(os.environ['PILSNER_SSH_FIXTURE_BINARY'],
          [os.environ['PILSNER_SSH_FIXTURE_BINARY'], *remote[1:]])
@@ -247,6 +262,9 @@ with tempfile.TemporaryDirectory(prefix="pilsner-ssh-") as path:
         env["PILSNER_SSH_FIXTURE_INVALID"] = "1"
         assert "negotiate" in execute("daemon", "status", remote=True, fail=True)
         del env["PILSNER_SSH_FIXTURE_INVALID"]
+        env["PILSNER_SSH_FIXTURE_LEGACY"] = "1"
+        assert execute("daemon", "status", remote=True)["serverId"] == "older-bridge"
+        del env["PILSNER_SSH_FIXTURE_LEGACY"]
         stream_journey(ws["id"], remote=False)
         stream_journey(ws["id"], remote=True)
         schedule_journey()
