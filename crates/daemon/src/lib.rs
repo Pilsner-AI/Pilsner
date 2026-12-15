@@ -169,7 +169,7 @@ pub async fn serve_with_policy(
         .open(runtime.join("host.lock"))?;
     lock.try_lock_exclusive()
         .context("another daemon is using this home")?;
-    let config = config::Settings::read(&home)?;
+    let config = config::Settings::for_launch(&home, web.as_deref())?;
     let overridden_listen = listen.as_ref().map(|_| config.listen.clone());
     let addr: std::net::SocketAddr = listen.unwrap_or_else(|| config.listen.clone()).parse()?;
     ensure!(
@@ -272,10 +272,6 @@ pub async fn serve_with_policy(
         )
         .with_state(host.clone());
     if let Some(dir) = web {
-        ensure!(
-            dir.join("index.html").is_file(),
-            "web directory has no index.html"
-        );
         router = router
             .fallback_service(ServeDir::new(&dir).fallback(ServeFile::new(dir.join("index.html"))));
     }

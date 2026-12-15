@@ -124,6 +124,11 @@ impl Default for Config {
     }
 }
 impl Config {
+    /// Preflight all operator configuration before stopping a working daemon.
+    pub fn for_launch(home: &Path, web: Option<&Path>) -> Result<Self> {
+        Ok(Settings::for_launch(home, web)?.config)
+    }
+
     pub fn read(home: &Path) -> Result<Self> {
         let file = home.join("config.json");
         if !file.try_exists()? {
@@ -287,6 +292,20 @@ impl std::ops::Deref for Settings {
     }
 }
 impl Settings {
+    pub(super) fn for_launch(home: &Path, web: Option<&Path>) -> Result<Self> {
+        let settings = Self::read(home)?;
+        if let Some(url) = &settings.relay_url {
+            pilsner_host_links::RelayEndpoint::parse(url)?;
+        }
+        if let Some(dir) = web {
+            ensure!(
+                dir.join("index.html").is_file(),
+                "web directory has no index.html"
+            );
+        }
+        Ok(settings)
+    }
+
     pub fn read(home: &Path) -> Result<Self> {
         let config = Config::read(home)?;
         let catalog = config.catalog()?;

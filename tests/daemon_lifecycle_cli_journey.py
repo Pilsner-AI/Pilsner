@@ -119,6 +119,11 @@ def exercise(binary, root):
 
             # Reject an invalid replacement before stopping the verified daemon.
             run("restart", "--listen", SECRET, error="DAEMON_START_FAILED")
+            run("restart", "--web", str(root / "missing"), error="DAEMON_START_FAILED")
+            tunnels = home / "data/tunnel-profiles.json"
+            tunnels.write_text(SECRET)
+            run("restart", error="DAEMON_START_FAILED")
+            tunnels.unlink()
             assert report("status", flags=("--json",)) == raw
             restarted = report("restart")
             assert restarted["action"] == "restarted" and restarted["target"] == str(home)

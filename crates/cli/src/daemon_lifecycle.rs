@@ -485,7 +485,8 @@ fn same_endpoint(a: &Endpoint, b: &Endpoint) -> bool {
 }
 
 fn check_launch(home: &Path, start: &Launch) -> Outcome<()> {
-    let config = pilsner_daemon::Config::read(home).map_err(|_| START_FAILED)?;
+    let config =
+        pilsner_daemon::Config::for_launch(home, start.web.as_deref()).map_err(|_| START_FAILED)?;
     let listen = start.listen.as_deref().unwrap_or(&config.listen);
     let addr = listen.parse::<SocketAddr>().map_err(|_| START_FAILED)?;
     if local_socket(addr).is_none() || (!addr.ip().is_loopback() && !config.allow_remote) {
@@ -562,7 +563,10 @@ fn private_dir(meta: &Metadata) -> Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        ensure!(meta.permissions().mode() & 0o077 == 0);
+        ensure!(
+            meta.permissions().mode() & 0o077 == 0,
+            "Pilsner home and runtime directories must be private (0700)"
+        );
     }
     #[cfg(not(unix))]
     let _ = meta;
