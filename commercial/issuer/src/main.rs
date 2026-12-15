@@ -12,8 +12,10 @@ use pilsner_enterprise::{
 };
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeSet, fs, path::PathBuf, time::Duration};
+use std::{collections::BTreeSet, fs, io::Write, path::PathBuf, time::Duration};
 use zeroize::Zeroizing;
+
+mod fulfillment;
 
 #[derive(Parser)]
 #[command(about = "Pilsner offline commercial issuer")]
@@ -64,6 +66,11 @@ enum Command {
     ApplyReceipt {
         receipt: PathBuf,
     },
+    Fulfill {
+        request: PathBuf,
+        #[arg(long)]
+        handoff_key_file: PathBuf,
+    },
     Policy {
         organization: String,
         machine: String,
@@ -113,7 +120,7 @@ fn open(path: PathBuf) -> Result<Connection> {
     Ok(db)
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Receipt {
     invoice_id: String,
@@ -279,9 +286,34 @@ fn main() -> Result<()> {
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
     let terms = match cli.command {
+        Command::Fulfill {
+            request,
+            handoff_key_file,
+        } => {
+            let handoff = fulfillment::read_key(&handoff_key_file)?;
+            let request: fulfillment::Request = serde_json::from_slice(&fulfillment::read_file(
+                &request,
+                fulfillment::MAX_REQUEST,
+            )?)
+            .context("invalid fulfillment request")?;
+            request.verify(&handoff)?;
+            let signed = apply_receipt(&tx, request.receipt.clone(), now, &cli.key_id, &key)?;
+            let reply = fulfillment::Reply::create(request.receipt, signed, &handoff)?;
+            let bytes = serde_json::to_vec(&reply)?;
+            ensure!(
+                bytes.len() <= fulfillment::MAX_REPLY,
+                "fulfillment reply too large"
+            );
+            // Commit before exporting so a lost reply can be reproduced from the ledger.
+            tx.commit()?;
+            let mut output = std::io::stdout().lock();
+            output.write_all(&bytes)?;
+            output.write_all(b"\n")?;
+            return Ok(());
+        }
         Command::ApplyReceipt { receipt } => {
-            let raw = fs::read(receipt).context("could not read fulfillment receipt")?;
-            ensure!(raw.len() <= 4096, "receipt is too large");
+            let raw = fulfillment::read_file(&receipt, fulfillment::MAX_REQUEST)
+                .context("could not read fulfillment receipt")?;
             let receipt = serde_json::from_slice(&raw).context("invalid fulfillment receipt")?;
             let signed = apply_receipt(&tx, receipt, now, &cli.key_id, &key)?;
             tx.commit()?;

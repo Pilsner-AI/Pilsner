@@ -5,6 +5,7 @@ use clap::{Parser, Subcommand};
 use pilsner_billing::{
     Db,
     api::{App, Download, router},
+    fulfillment,
     stripe::{Client, Price, Pricing},
 };
 use pilsner_enterprise::{http::hex32, license::LicenseVerifier};
@@ -48,6 +49,27 @@ enum Command {
         config: PathBuf,
     },
     ExportReceipt {
+        organization: String,
+    },
+    PendingFulfillment {
+        #[arg(long, default_value = "")]
+        after: String,
+        #[arg(long, default_value_t = 100)]
+        limit: u32,
+    },
+    ExportFulfillment {
+        organization: String,
+        #[arg(long)]
+        handoff_key_file: PathBuf,
+    },
+    ImportFulfillment {
+        reply: PathBuf,
+        #[arg(long)]
+        handoff_key_file: PathBuf,
+        #[arg(long)]
+        trust_file: PathBuf,
+    },
+    ExportLicense {
         organization: String,
     },
     ImportLicense {
@@ -146,6 +168,16 @@ fn preview(listen: SocketAddr) -> Result<Config> {
     })
 }
 
+fn verifier(path: &Path) -> Result<LicenseVerifier> {
+    let encoded: BTreeMap<String, String> =
+        serde_json::from_slice(&fulfillment::read_file(path, 64 * 1024)?)?;
+    let keys = encoded
+        .into_iter()
+        .map(|(k, v)| Ok((k, hex32(&v)?)))
+        .collect::<Result<_>>()?;
+    Ok(LicenseVerifier::new(keys)?)
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
@@ -221,18 +253,54 @@ async fn main() -> Result<()> {
                 )?
             );
         }
+        Command::PendingFulfillment { after, limit } => {
+            println!(
+                "{}",
+                serde_json::to_string(&db.pending_fulfillment(&after, limit)?)?
+            );
+        }
+        Command::ExportFulfillment {
+            organization,
+            handoff_key_file,
+        } => {
+            let handoff = fulfillment::read_key(&handoff_key_file)?;
+            let receipt = db
+                .receipt(&organization)?
+                .context("no reconciled invoice")?;
+            println!(
+                "{}",
+                serde_json::to_string(&fulfillment::Request::create(receipt, &handoff)?)?
+            );
+        }
+        Command::ImportFulfillment {
+            reply,
+            handoff_key_file,
+            trust_file,
+        } => {
+            let handoff = fulfillment::read_key(&handoff_key_file)?;
+            let reply: fulfillment::Reply =
+                serde_json::from_slice(&fulfillment::read_file(&reply, fulfillment::MAX_REPLY)?)
+                    .context("invalid fulfillment reply")?;
+            let status = db.import_fulfillment(&reply, &handoff, &verifier(&trust_file)?)?;
+            println!("{}", serde_json::to_string(&status)?);
+        }
+        Command::ExportLicense { organization } => {
+            println!(
+                "{}",
+                db.license(&organization)?.context("no published license")?
+            );
+        }
         Command::ImportLicense {
             organization,
             file,
             trust_file,
         } => {
-            let encoded: BTreeMap<String, String> = serde_json::from_slice(&fs::read(trust_file)?)?;
-            let keys = encoded
-                .into_iter()
-                .map(|(k, v)| Ok((k, hex32(&v)?)))
-                .collect::<Result<_>>()?;
-            let verifier = LicenseVerifier::new(keys)?;
-            db.import(&organization, fs::read_to_string(file)?.trim(), &verifier)?;
+            let raw = fulfillment::read_file(&file, fulfillment::MAX_REPLY)?;
+            db.import(
+                &organization,
+                std::str::from_utf8(&raw)?.trim(),
+                &verifier(&trust_file)?,
+            )?;
         }
         Command::Sales { after } => {
             for record in db.sales(after)? {

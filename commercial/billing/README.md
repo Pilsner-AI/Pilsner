@@ -33,7 +33,8 @@ Set up the test Customer Portal for cancellation, payment methods, and invoice h
 
 Configure the webhook for `invoice.paid` at `/api/stripe/webhook`. Grant the restricted key only the permissions for Checkout Sessions, subscriptions, invoices and invoice lines, and Customer Portal sessions. Webhook signatures are checked against the exact bytes with a five-minute time tolerance. No Checkout redirect, webhook alone, unpaid invoice, or client-supplied price grants seats. A duplicate webhook for the same invoice does not produce another entitlement. Schedule `pilsner-billing --db billing.sqlite reconcile --config PRIVATE_CONFIG` to process queued invoices. The worker confirms invoice status and validates the Stripe subscription, line price, quantity, and paid interval. For billing cycles paid before an existing term ends, the paid period end extends coverage without a gap. Retry failed runs; an invalid or unrelated invoice cannot create a license. Monitor worker status and protect the invoice metadata from arbitrary changes.
 
-After reconciliation:
+For repeatable fulfillment by the isolated issuer, use the [authenticated
+file handoff](../../docs/fulfillment.md). The manual fallback is:
 
 1. In billing, run `pilsner-billing --db billing.sqlite export-receipt ORG > receipt.json`.
 2. Transfer the receipt to the isolated issuer over an authenticated operator-controlled channel, then run `pilsner-issuer --ledger ISSUER_DB --key-id LICENSE_KEY --key-file PRIVATE_KEY apply-receipt receipt.json > license.json`. The receipt is not itself a proof of payment. Verify the transfer and expected terms. Repeated fulfillment of the same receipt returns the same signed file.

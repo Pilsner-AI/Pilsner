@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod api;
+pub mod fulfillment;
 pub mod stripe;
 
 use anyhow::{Context, Result, ensure};
@@ -57,6 +58,13 @@ pub struct Attempt {
     pub session: Option<String>,
 }
 
+#[derive(Debug, Serialize)]
+pub struct FulfillmentStatus {
+    pub invoice_id: String,
+    pub published: bool,
+    pub duplicate: bool,
+}
+
 pub struct Db(Mutex<Connection>);
 
 pub fn valid_id(value: &str) -> bool {
@@ -110,6 +118,9 @@ impl Db {
             ) STRICT;
             CREATE TABLE IF NOT EXISTS receipts (
                 invoice TEXT PRIMARY KEY, org TEXT NOT NULL REFERENCES accounts(org), receipt TEXT NOT NULL
+            ) STRICT;
+            CREATE TABLE IF NOT EXISTS fulfillment_replies (
+                invoice TEXT PRIMARY KEY REFERENCES receipts(invoice), signed TEXT NOT NULL
             ) STRICT;
             CREATE TABLE IF NOT EXISTS sales (
                 id INTEGER PRIMARY KEY, created_at INTEGER NOT NULL, email TEXT NOT NULL, message TEXT NOT NULL
@@ -402,6 +413,94 @@ impl Db {
             .map(|invoice| Self::lookup(&db, invoice))
             .transpose()
             .map(Option::flatten)
+    }
+
+    pub fn pending_fulfillment(&self, after: &str, limit: u32) -> Result<Vec<Receipt>> {
+        ensure!(
+            after.is_empty() || valid_id(after),
+            "invalid organization cursor"
+        );
+        let db = self.conn()?;
+        let mut query = db.prepare(
+            "SELECT r.receipt FROM accounts a JOIN receipts r ON r.invoice=a.current_invoice
+            WHERE a.org>?1 AND a.license_invoice IS NOT a.current_invoice
+            ORDER BY a.org LIMIT ?2",
+        )?;
+        query
+            .query_map(params![after, limit.clamp(1, 100)], |row| {
+                row.get::<_, String>(0)
+            })?
+            .map(|row| Ok(serde_json::from_str(&row?)?))
+            .collect()
+    }
+
+    pub fn import_fulfillment(
+        &self,
+        reply: &fulfillment::Reply,
+        handoff: &[u8; 32],
+        verifier: &LicenseVerifier,
+    ) -> Result<FulfillmentStatus> {
+        reply.verify(handoff)?;
+        let terms = verifier.verify(&reply.signed_license)?;
+        let receipt = &reply.receipt;
+        let invoice = &receipt.invoice_id;
+        ensure!(
+            terms.organization_id == receipt.organization
+                && terms.license_id == receipt.license_id
+                && !terms.revoked
+                && terms.expires_at == receipt.expires_at
+                && terms.max_machines == receipt.quantity,
+            "license does not match paid receipt"
+        );
+        let mut db = self.conn()?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        ensure!(
+            Self::lookup(&tx, invoice)?.as_ref() == Some(receipt),
+            "unknown or mismatched paid receipt"
+        );
+        let prior: Option<String> = tx
+            .query_row(
+                "SELECT signed FROM fulfillment_replies WHERE invoice=?1",
+                [invoice],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(prior) = &prior {
+            ensure!(
+                prior == &reply.signed_license,
+                "invoice already acknowledged with a different license"
+            );
+        }
+        let (current, old_invoice, old_revision, old_signed): (Option<String>, Option<String>, Option<i64>, Option<String>) =
+            tx.query_row(
+                "SELECT current_invoice,license_invoice,license_revision,signed_license FROM accounts WHERE org=?1",
+                [&receipt.organization], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )?;
+        let current = current.as_ref() == Some(invoice);
+        let revision = i64::try_from(terms.revision)?;
+        if current && old_revision.is_none_or(|old| old < revision) {
+            tx.execute(
+                "UPDATE accounts SET license_revision=?2,license_invoice=?3,signed_license=?4 WHERE org=?1",
+                params![receipt.organization, revision, invoice, reply.signed_license],
+            )?;
+        } else if current && old_invoice.as_ref() != Some(invoice) {
+            anyhow::bail!("current paid invoice needs a newer license revision");
+        } else if current && old_revision == Some(revision) {
+            ensure!(
+                old_signed.as_ref() == Some(&reply.signed_license),
+                "conflicting license revision"
+            );
+        }
+        tx.execute(
+            "INSERT INTO fulfillment_replies (invoice,signed) VALUES (?1,?2) ON CONFLICT DO NOTHING",
+            params![invoice, reply.signed_license],
+        )?;
+        tx.commit()?;
+        Ok(FulfillmentStatus {
+            invoice_id: invoice.clone(),
+            published: current,
+            duplicate: prior.is_some(),
+        })
     }
 
     pub fn import(&self, org: &str, signed: &str, verifier: &LicenseVerifier) -> Result<()> {
