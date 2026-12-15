@@ -1,6 +1,7 @@
 //! Human-authored launch bundles, distinct from executable provider configuration.
 use super::*;
 use crate::access::{Origin, Principal};
+use pilsner_usage::{ProfileReport, ProfileTarget};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 
@@ -77,6 +78,23 @@ pub(crate) fn validate(profiles: &[AgentProfile]) -> Result<()> {
     Ok(())
 }
 
+fn usage_model(profile: &AgentProfile, settings: &config::Settings) -> Option<String> {
+    if !settings.catalog.enabled(&profile.provider) {
+        return None;
+    }
+    let provider = settings.providers.get(&profile.provider);
+    let model = profile
+        .model
+        .as_ref()
+        .or_else(|| provider.and_then(|p| p.default_model.as_ref()))?;
+    // Match launch's configured aliases without starting a provider or probing for defaults.
+    Some(
+        provider
+            .and_then(|p| p.models.iter().find(|m| m.aliases.contains(model)))
+            .map_or_else(|| model.clone(), |m| m.id.clone()),
+    )
+}
+
 impl Host {
     pub(super) async fn list_profiles(&self, actor: &Principal, args: &Value) -> Result<Value> {
         ensure!(
@@ -90,7 +108,18 @@ impl Host {
             args.as_object().is_some_and(|m| m.is_empty()),
             "list_profiles takes no arguments"
         );
-        let profiles = self.config.read().await.agent_profiles.clone();
+        let (profiles, targets) = {
+            let settings = self.config.read().await;
+            let targets = settings
+                .agent_profiles
+                .iter()
+                .map(|p| ProfileTarget {
+                    provider: p.provider.clone(),
+                    model: usage_model(p, &settings),
+                })
+                .collect::<Vec<_>>();
+            (settings.agent_profiles.clone(), targets)
+        };
         let mut result = json!({"profiles":profiles});
         if profiles.is_empty()
             || actor
@@ -99,11 +128,7 @@ impl Host {
         {
             return Ok(result);
         }
-        let providers = profiles
-            .iter()
-            .map(|p| p.provider.as_str())
-            .collect::<HashSet<_>>();
-        let reports = self.usage.for_profiles(&providers).await;
+        let reports = self.usage.for_profiles(&targets).await;
         actor.check(self.policy.as_ref(), "provider.tools.profiles", args)?;
         if reports.is_empty()
             || actor
@@ -113,16 +138,19 @@ impl Host {
             return Ok(result);
         }
         let mut usage = BTreeMap::new();
-        for (provider, id, report) in reports {
-            for (i, p) in profiles.iter().enumerate() {
-                if p.provider == provider {
-                    let ids = result["profiles"][i]
-                        .as_object_mut()
-                        .unwrap()
-                        .entry("usageReportIds")
-                        .or_insert_with(|| json!([]));
-                    ids.as_array_mut().unwrap().push(json!(id));
-                }
+        for ProfileReport {
+            targets,
+            id,
+            report,
+        } in reports
+        {
+            for i in targets {
+                let ids = result["profiles"][i]
+                    .as_object_mut()
+                    .unwrap()
+                    .entry("usageReportIds")
+                    .or_insert_with(|| json!([]));
+                ids.as_array_mut().unwrap().push(json!(id));
             }
             usage.insert(id, report);
         }

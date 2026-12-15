@@ -88,8 +88,12 @@ def exercise(binary: Path, root: Path) -> None:
             "modes": [{"id": "readonly", "label": "Read only"}],
         }
 
+    providers = {n: profile(n) for n in names}
+    providers["synthetic"]["models"] = [{"id": "vendor/main", "aliases": ["review-alias"]}]
+    providers["other"]["models"] = [{"id": "vendor/main", "aliases": ["other-default"]}]
+    providers["other"]["defaultModel"] = "other-default"
     (home / "config.json").write_text(
-        json.dumps({"listen": "127.0.0.1:0", "providers": {n: profile(n) for n in names}}),
+        json.dumps({"listen": "127.0.0.1:0", "providers": providers}),
         encoding="utf-8",
     )
     env = {
@@ -177,8 +181,11 @@ def exercise(binary: Path, root: Path) -> None:
                     "model": "vendor/main", "modeId": "readonly", "notes": "Review local changes",
                     "featureValues": {"plan_mode": True}, "thinkingOptionId": "medium"}
         alternate = {"id": "second", "name": "Second", "provider": "synthetic"}
-        unrelated = {"id": "other", "name": "Other", "provider": "other"}
-        config["agentProfiles"] = [reviewer, alternate, unrelated]
+        other_default = {"id": "other", "name": "Other", "provider": "other"}
+        basic = {"id": "basic", "name": "Basic", "provider": "synthetic", "model": "vendor/basic"}
+        alias = {**reviewer, "id": "alias", "name": "Alias", "model": "review-alias"}
+        disabled = {"id": "off", "name": "Off", "provider": "disabled", "model": "vendor/main"}
+        config["agentProfiles"] = [reviewer, alternate, other_default, basic, alias, disabled]
         config_path.write_text(json.dumps(config))
         assert cli("daemon", "reload")["reloaded"]
         source = home / "data/usage-sources.json"
@@ -187,14 +194,35 @@ def exercise(binary: Path, root: Path) -> None:
              "fixture": {"email": PRIVATE, "rate_limit": {"primary_window": {"used_percent": 22}}}},
             {"source": "codex", "provider": "other", "key": "private", "agentId": "other",
              "label": PRIVATE, "fixture": {}},
+            {"source": "openrouter-host", "provider": "synthetic", "key": "main",
+             "models": ["vendor/main"], "fixture": {"data": {"usage_daily": 3}}},
+            {"source": "openrouter-host", "provider": "synthetic", "key": "basic",
+             "models": ["vendor/basic"], "fixture": {"data": {"usage_daily": 8}}},
+            {"source": "openrouter-host", "provider": "other", "key": "other",
+             "models": ["vendor/main"], "fixture": {"data": {"usage_daily": 17}}},
+            {"source": "openrouter-host", "provider": "disabled", "key": "off",
+             "models": ["vendor/main"], "label": PRIVATE, "fixture": {}},
         ]}))
         bundles = call("list_profiles")
         profiles = bundles["profiles"]
-        assert [p["id"] for p in profiles] == ["review", "second", "other"]
+        assert [p["id"] for p in profiles] == ["review", "second", "other", "basic", "alias", "off"]
         assert profiles[0]["options"] == {"plan_mode": True} and "featureValues" not in profiles[0]
-        assert profiles[0]["usageReportIds"] == profiles[1]["usageReportIds"] == ["codex:work"]
-        assert profiles[2] == unrelated and set(bundles["usage"]) == {"codex:work"}
-        assert bundles["usage"]["codex:work"]["windows"][0]["usedPct"] == 22
+        assert [p.get("usageReportIds") for p in profiles] == [
+            ["codex:work", "openrouter-host:main"],
+            ["codex:work"],
+            ["openrouter-host:other"],
+            ["codex:work", "openrouter-host:basic"],
+            ["codex:work", "openrouter-host:main"],
+            None,
+        ]
+        assert profiles[2].get("model") is None and profiles[4]["model"] == "review-alias"
+        assert profiles[5] == disabled
+        usage = bundles["usage"]
+        assert set(usage) == {"codex:work", "openrouter-host:main", "openrouter-host:basic",
+                              "openrouter-host:other"}
+        assert usage["codex:work"]["windows"][0]["usedPct"] == 22
+        for key, spent in [("main", 3), ("basic", 8), ("other", 17)]:
+            assert usage[f"openrouter-host:{key}"]["balances"][0]["used"] == spent
         assert not any(path.exists() for path in logs.values())
         for bad in [reviewer, {**alternate, "id": "third", "env": {"TOKEN": PRIVATE}}]:
             config_path.write_text(json.dumps({**config, "agentProfiles": [reviewer, bad]}))
@@ -204,7 +232,7 @@ def exercise(binary: Path, root: Path) -> None:
         config_path.write_text(json.dumps(config))
         source.write_text("not json")
         profiles_only = call("list_profiles")
-        assert "usage" not in profiles_only and len(profiles_only["profiles"]) == 3
+        assert "usage" not in profiles_only and len(profiles_only["profiles"]) == 6
         assert not any("usageReportIds" in p for p in profiles_only["profiles"])
         source.unlink()
         assert not any(path.exists() for path in logs.values())
@@ -285,7 +313,7 @@ def exercise(binary: Path, root: Path) -> None:
         }, protocol="2024-11-05")["result"]
         assert "structuredContent" not in legacy
         assert json.loads(legacy["content"][0]["text"]) == models
-        print("PASS: provider MCP summaries, selective probes, model lists, scoped draft features and error redaction")
+        print("PASS: provider MCP summaries, model-scoped profile usage, selective probes, draft features and redaction")
 
 
 if __name__ == "__main__":

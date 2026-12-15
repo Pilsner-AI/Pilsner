@@ -42,6 +42,18 @@ to the host list (omit `agentId`) or to one exact agent ID. An optional
 `source:key`; entries with the same report ID in separate scopes are cached
 separately. `label` and `planLabel` are optional display overrides.
 
+Host accounts can add `"models": ["vendor/model", "vendor/second-model"]`
+to link the report only to launch profiles for those exact model IDs.
+An account's `provider` selects the exact Pilsner provider ID and defaults to
+its source ID. Set it explicitly when the usage source and launch provider
+differ. Model matching is case sensitive and uses the configured model ID
+after resolving local aliases and the provider's configured default. If the
+provider is disabled or unknown, or the model is unknown without probing,
+only accounts that omit `models` can match.
+Model selectors must contain 1 to 32 distinct IDs and cannot be combined with
+`agentId`. Use distinct account keys for separate quotas, even if their model
+lists do not overlap. Host usage lists still show configured host accounts.
+
 Each account specifies exactly one input:
 
 - `native` reads only the explicitly named `PILSNER_USAGE_*` environment

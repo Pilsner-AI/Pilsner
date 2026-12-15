@@ -1,9 +1,22 @@
 //! Compact reports for launch profiles; never use another agent's quota.
 use super::*;
 
+pub struct ProfileTarget {
+    pub provider: String,
+    /// Effective model ID for the launch, when known without probing.
+    pub model: Option<String>,
+}
+
+pub struct ProfileReport {
+    /// Indexes in the caller's target list that share this account.
+    pub targets: Vec<usize>,
+    pub id: String,
+    pub report: Value,
+}
+
 impl UsageService {
-    pub async fn for_profiles(&self, providers: &HashSet<&str>) -> Vec<(String, String, Value)> {
-        if !self.enabled || providers.is_empty() {
+    pub async fn for_profiles(&self, targets: &[ProfileTarget]) -> Vec<ProfileReport> {
+        if !self.enabled || targets.is_empty() {
             return vec![];
         }
         let Ok(_permit) = self.requests.try_acquire() else {
@@ -19,12 +32,23 @@ impl UsageService {
                 .provider
                 .as_deref()
                 .unwrap_or(account.source.identity().0);
-            if account.agent_id.is_some() || !providers.contains(provider) {
+            if account.agent_id.is_some() {
                 return None;
             }
-            Some((provider.to_owned(), account))
+            let matched: Vec<_> = targets
+                .iter()
+                .enumerate()
+                .filter_map(|(index, target)| {
+                    (target.provider == provider
+                        && account.models.as_ref().is_none_or(|models| {
+                            target.model.as_ref().is_some_and(|id| models.contains(id))
+                        }))
+                    .then_some(index)
+                })
+                .collect();
+            (!matched.is_empty()).then_some((matched, account))
         }))
-        .map(|(provider, account)| async move {
+        .map(|(targets, account)| async move {
             let id = account.id();
             let (source, label) = account.source.identity();
             let pending = json!({"sourceId":source,"sourceLabel":label,"status":"pending"});
@@ -33,12 +57,16 @@ impl UsageService {
                     Ok(entry) => compact(&entry),
                     Err(_) => pending,
                 };
-            (provider, id, report)
+            ProfileReport {
+                targets,
+                id,
+                report,
+            }
         })
         .buffer_unordered(4)
         .collect()
         .await;
-        reports.sort_by(|a, b| a.1.cmp(&b.1));
+        reports.sort_by(|a, b| a.id.cmp(&b.id));
         reports
     }
 }

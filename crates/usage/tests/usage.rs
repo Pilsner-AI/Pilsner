@@ -1,4 +1,4 @@
-use pilsner_usage::{AgentScope, UsageService};
+use pilsner_usage::{AgentScope, ProfileTarget, UsageService};
 use serde_json::{Value, json};
 use std::fs;
 use tempfile::TempDir;
@@ -36,19 +36,49 @@ async fn launch_profiles_use_only_matching_host_accounts_and_reuse_manual_result
             {"source":"codex","key":"main","provider":"work","agentId":"private_agent",
              "fixture":{"rate_limit":{"primary_window":{"used_percent":94}}}},
             {"source":"codex","key":"default","fixture":{"rate_limit":{"primary_window":{"used_percent":31}}}},
-            {"source":"claude","key":"personal","manual":true,"fixture":{"five_hour":{"utilization":44}}}
+            {"source":"claude","key":"personal","manual":true,"fixture":{"five_hour":{"utilization":44}}},
+            {"source":"openrouter-host","key":"review","provider":"work",
+             "models":["vendor/review","vendor/review-fast"],"label":"Review key",
+             "fixture":{"data":{"usage_daily":3}}},
+            {"source":"openrouter-host","key":"basic","provider":"work","models":["vendor/basic"],
+             "label":"Basic key","fixture":{"data":{"usage_daily":8}}},
+            {"source":"openrouter-host","key":"unrelated","provider":"other","models":["vendor/review"],
+             "label":"private account","fixture":{"data":{"usage_daily":99}}},
+            {"source":"openrouter-host","key":"different-id","provider":"work","models":["vendor/review-v2"],
+             "label":"private model","fixture":{"data":{"usage_daily":99}}}
         ]),
     );
     let usage = UsageService::new(home.path(), true);
-    let providers = ["work", "claude"].into_iter().collect();
-    let reports = usage.for_profiles(&providers).await;
-    assert_eq!(reports.len(), 2);
-    assert_eq!(reports[0].1, "claude:personal");
-    assert_eq!(reports[0].2["status"], "not_fetched");
-    assert_eq!(reports[1].0, "work");
-    assert_eq!(reports[1].1, "codex:main");
-    assert_eq!(reports[1].2["windows"][0]["usedPct"], 22.0);
-    assert_eq!(reports[1].2["account"], "Review");
+    let targets = [
+        ("work", Some("vendor/review")),
+        ("work", Some("vendor/basic")),
+        ("work", None),
+        ("claude", Some("vendor/review")),
+        ("work", Some("vendor/review-fast")),
+        ("work", Some("vendor/Review")),
+    ]
+    .map(|(provider, model)| ProfileTarget {
+        provider: provider.into(),
+        model: model.map(str::to_owned),
+    });
+    let reports = usage.for_profiles(&targets).await;
+    assert_eq!(
+        reports
+            .iter()
+            .map(|r| (r.id.as_str(), r.targets.as_slice()))
+            .collect::<Vec<_>>(),
+        [
+            ("claude:personal", &[3][..]),
+            ("codex:main", &[0, 1, 2, 4, 5]),
+            ("openrouter-host:basic", &[1]),
+            ("openrouter-host:review", &[0, 4]),
+        ],
+    );
+    assert_eq!(reports[0].report["status"], "not_fetched");
+    assert_eq!(reports[1].report["windows"][0]["usedPct"], 22.0);
+    assert_eq!(reports[1].report["account"], "Review");
+    assert_eq!(reports[2].report["balances"][0]["used"], 8.0);
+    assert_eq!(reports[3].report["balances"][0]["used"], 3.0);
     for field in [
         "private",
         "tone",
@@ -56,7 +86,12 @@ async fn launch_profiles_use_only_matching_host_accounts_and_reuse_manual_result
         "durationSeconds",
         "summary",
     ] {
-        assert!(!json!(reports).to_string().contains(field), "{field}");
+        assert!(
+            reports
+                .iter()
+                .all(|r| !r.report.to_string().contains(field)),
+            "{field}"
+        );
     }
     let _ = list(
         &usage,
@@ -64,9 +99,62 @@ async fn launch_profiles_use_only_matching_host_accounts_and_reuse_manual_result
         None,
     )
     .await;
-    let refreshed = usage.for_profiles(&providers).await;
-    assert_eq!(refreshed[0].2["status"], "available");
-    assert_eq!(refreshed[1].2["fetchedAt"], reports[1].2["fetchedAt"]);
+    let refreshed = usage.for_profiles(&targets).await;
+    assert_eq!(refreshed[0].report["status"], "available");
+    assert_eq!(
+        refreshed[1].report["fetchedAt"],
+        reports[1].report["fetchedAt"]
+    );
+}
+
+#[tokio::test]
+async fn malformed_model_scopes_and_duplicate_host_ids_cannot_attach_reports() {
+    let home = TempDir::new().unwrap();
+    let service = UsageService::new(home.path(), true);
+    let targets = [ProfileTarget {
+        provider: "codex".into(),
+        model: Some("vendor/review".into()),
+    }];
+    let fixture = |scopes: Value| {
+        let mut account = json!({
+            "source":"codex", "key":"review",
+            "fixture":{"rate_limit":{"primary_window":{"used_percent":22}}},
+        });
+        account
+            .as_object_mut()
+            .unwrap()
+            .extend(scopes.as_object().unwrap().clone());
+        account
+    };
+    for scopes in [
+        json!({"models":[]}),
+        json!({"models":null}),
+        json!({"models":[""]}),
+        json!({"models":[" vendor/review"]}),
+        json!({"models":["vendor/review","vendor/review"]}),
+        json!({"models":["vendor/review"],"agentId":"agt_one"}),
+    ] {
+        configure(&home, json!([fixture(scopes)]));
+        assert!(service.for_profiles(&targets).await.is_empty());
+        assert!(list(&service, json!({}), None).await[0]["payload"]["error"].is_string());
+    }
+
+    configure(&home, json!([fixture(json!({"models":["vendor/review"]}))]));
+    let reports = service.for_profiles(&targets).await;
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0].id, "codex:review");
+    configure(
+        &home,
+        json!([
+            fixture(json!({"models":["vendor/review"]})),
+            fixture(json!({"models":["vendor/other"]})),
+        ]),
+    );
+    assert!(service.for_profiles(&targets).await.is_empty());
+    assert_eq!(
+        list(&service, json!({}), None).await[0]["payload"]["error"],
+        "Duplicate usage report ID in the same scope."
+    );
 }
 
 #[tokio::test]

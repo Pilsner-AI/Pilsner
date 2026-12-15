@@ -3,6 +3,8 @@ mod normalize;
 mod profiles;
 mod transport;
 
+pub use profiles::{ProfileReport, ProfileTarget};
+
 use anyhow::{Result, ensure};
 use chrono::{DateTime, SecondsFormat, Utc};
 use futures_util::{StreamExt, stream};
@@ -83,12 +85,26 @@ struct Account {
     label: Option<String>,
     agent_id: Option<String>,
     provider: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_models",
+        skip_serializing_if = "Option::is_none"
+    )]
+    models: Option<Vec<String>>,
     plan_label: Option<String>,
     #[serde(default)]
     manual: bool,
     #[serde(default)]
     fixture: Option<Value>,
     native: Option<Native>,
+}
+
+// Omission retains provider-wide matching; null must not silently widen a selector.
+fn deserialize_models<'de, D>(input: D) -> Result<Option<Vec<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Vec::deserialize(input).map(Some)
 }
 
 #[derive(Deserialize, Serialize)]
@@ -126,6 +142,23 @@ impl Account {
         ensure!(identifier(&self.key), "invalid usage account key");
         for value in [&self.agent_id, &self.provider].into_iter().flatten() {
             ensure!(identifier(value), "invalid usage scope");
+        }
+        if let Some(models) = &self.models {
+            ensure!(
+                self.agent_id.is_none() && (1..=32).contains(&models.len()),
+                "usage model selectors require a host account and 1 to 32 model IDs"
+            );
+            let mut seen = HashSet::new();
+            for model in models {
+                ensure!(
+                    !model.is_empty()
+                        && model.len() <= 512
+                        && model.trim() == model
+                        && !model.chars().any(char::is_control)
+                        && seen.insert(model),
+                    "invalid or duplicate usage model ID"
+                );
+            }
         }
         for value in [&self.label, &self.plan_label].into_iter().flatten() {
             ensure!(
