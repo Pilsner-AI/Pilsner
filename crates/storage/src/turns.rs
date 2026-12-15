@@ -180,11 +180,51 @@ impl Store {
         client_id: Option<&str>,
         parts: &PromptParts,
     ) -> Result<(Agent, bool)> {
+        self.create_agent_with_instructions(key, agent, initial, client_id, parts, None)
+    }
+
+    pub fn agent_instructions(&self, id: &str, provider: &str) -> Result<Option<String>> {
+        let row = self
+            .0
+            .query_row(
+                "SELECT provider,instructions FROM agent_instructions WHERE agent_id=?1",
+                [id],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            )
+            .optional()?;
+        let Some((owner, text)) = row else {
+            return Ok(None);
+        };
+        ensure!(
+            owner == provider,
+            "cannot transfer private launch instructions to a different provider"
+        );
+        Ok(Some(text))
+    }
+
+    pub fn create_agent_with_instructions(
+        &mut self,
+        key: &str,
+        agent: Agent,
+        initial: Option<&str>,
+        client_id: Option<&str>,
+        parts: &PromptParts,
+        instructions: Option<&str>,
+    ) -> Result<(Agent, bool)> {
         ensure!(
             initial.is_some() || parts.is_empty(),
             "missing initial prompt"
         );
         let mut body = json!([agent, initial]);
+        if let Some(text) = instructions {
+            ensure!(
+                !text.trim().is_empty() && text.len() <= 32 * 1024 && !text.contains('\0'),
+                "invalid system prompt"
+            );
+            body.as_array_mut()
+                .unwrap()
+                .push(json!({"systemPrompt":text}));
+        }
         if let Some(id) = client_id {
             ensure!(
                 !id.is_empty() && id.len() <= 512,
@@ -204,6 +244,12 @@ impl Store {
             tx.execute("INSERT INTO agents(id,workspace_id,provider,model,title,status,parent_id,background,mode_id,thinking_option_id,provider_options,metadata,labels)
                 VALUES(?1,?2,?3,?4,?5,'idle',?6,?7,?8,?9,?10,?11,?12)",
                 params![id,agent.workspace_id,agent.provider,agent.model,agent.title,agent.parent_id,agent.background,agent.mode_id,agent.thinking_option_id,serde_json::to_string(&agent.provider_options)?,serde_json::to_string(&agent.metadata)?,serde_json::to_string(&agent.labels)?])?;
+            if let Some(text) = instructions {
+                tx.execute(
+                    "INSERT INTO agent_instructions(agent_id,provider,instructions) VALUES(?1,?2,?3)",
+                    params![id, agent.provider, text],
+                )?;
+            }
             if let Some(text) = initial {
                 parts.insert(&tx, &pilsner_domain::id("msg"), &id, text, client_id)?;
                 tx.execute("UPDATE agents SET status='initializing' WHERE id=?1", [&id])?;

@@ -43,6 +43,56 @@ fn prepare(db: &mut Store) -> anyhow::Result<Agent> {
 }
 
 #[test]
+fn private_instructions_are_atomic_bound_to_the_provider_and_not_projected() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("host.db");
+    let mut db = Store::open(&path)?;
+    let mut draft = prepare(&mut db)?;
+    assert!(db.agent_instructions(&draft.id, "codex")?.is_none());
+    draft.id.clear();
+    let instructions = "stay private\nsecond line";
+    let create = |db: &mut Store, text: Option<&str>| {
+        db.create_agent_with_instructions(
+            "private-agent",
+            draft.clone(),
+            Some("hello"),
+            None,
+            &PromptParts::default(),
+            text,
+        )
+    };
+    assert!(create(&mut db, Some("  ")).is_err());
+    assert!(create(&mut db, Some(&"x".repeat(32769))).is_err());
+    assert!(!db.has_agent_receipt("private-agent")?);
+    let (agent, created) = create(&mut db, Some(instructions))?;
+    assert!(created);
+    let backup = dir.path().join("copy.db");
+    db.backup(&backup)?;
+    drop(db);
+    for path in [path, backup] {
+        let mut db = Store::open(&path)?;
+        let (same, created) = create(&mut db, Some(instructions))?;
+        assert!(!created);
+        assert_eq!(agent.id, same.id);
+        assert!(create(&mut db, None).is_err());
+        assert!(create(&mut db, Some("changed")).is_err());
+        assert_eq!(
+            db.agent_instructions(&agent.id, "codex")?.as_deref(),
+            Some(instructions)
+        );
+        assert!(db.agent_instructions(&agent.id, "another-profile").is_err());
+        let projection = json!([
+            db.agents(false)?,
+            db.agent(&agent.id)?,
+            db.pending(&agent.id)?
+        ]);
+        assert!(!projection.to_string().contains("stay private"));
+        assert_eq!(db.pending(&agent.id)?.len(), 1);
+    }
+    Ok(())
+}
+
+#[test]
 fn annotation_receipts_survive_edits_and_limits_leave_prior_state_intact() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("host.db");
