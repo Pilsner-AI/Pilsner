@@ -438,6 +438,12 @@ pub(super) async fn execute(
         Delete { id } => ("delete", id_arg(&id)?, Output::Deleted),
         RunOnce { id } => ("run-once", id_arg(&id)?, Output::Row),
     };
+    // Older hosts ignore unknown fields. Losing expiry would permit unbounded recurring work.
+    ensure!(
+        request.get("expiresIn").is_none()
+            || client.info["features"]["pilsnerScheduleRelativeExpiry"] == true,
+        "this host does not support --expires-in; upgrade the daemon before scheduling"
+    );
     if matches!(action, "logs" | "pause" | "resume" | "run-once" | "update") {
         inspect(
             client,

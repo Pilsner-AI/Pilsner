@@ -5,6 +5,12 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+The relative-expiry compatibility test used a disposable older host with
+no feature bit. The CLI returned an explicit error before sending a
+schedule request. The supported host completed the CLI journey and pinned
+codec contract. The locked workspace build, formatting and strict Clippy
+passed. See evidence/schedule-expiry-negotiation-01.log.
+
 At 0f28ebf the complete Rust workspace passed 338 tests, with five
 PostgreSQL cases separate. Formatting, strict Clippy and the CLI, graphical
 and MCP schedule journeys passed together. The CLI checks exercised all

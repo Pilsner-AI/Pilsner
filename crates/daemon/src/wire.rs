@@ -148,6 +148,7 @@ async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<(Value, Origin,
         )
     };
     let features = json!({"pilsnerVoiceOutput":voice_output,
+        "pilsnerScheduleRelativeExpiry":true,
         "directorySync":true,
         "workspaceLabels":true,
         "workspacePinning":true,

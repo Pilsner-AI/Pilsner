@@ -7,12 +7,13 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
-| M1.07 Relative expiry negotiation | Active | Coordinator | Refuse relative expiry before sending a new schedule to older hosts that ignore unknown fields. |
+| M4.02 Heartbeat CLI | Active | Coordinator | Support create, cadence editing and owner-scoped deletion for an existing agent. Test rejected ownership and durable replay. |
 | M0.08 GitHub Actions | Active | Coordinator | Verify the revised browser archive contract and full integration on the transferred repository. |
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
 
+- M1.07 The CLI rejected a host lacking relative expiry support before sending a schedule request. The supported-host CLI journey, pinned client contract, workspace formatting and strict Clippy passed. See evidence/schedule-expiry-negotiation-01.log.
 - M2.17, M4.01 `0f28ebf`: 338 Rust tests, all three schedule journeys, formatting and strict Clippy passed. Five PostgreSQL cases separate. See evidence/schedule-cli-integrated-02.log.
 - M4.01 `39f51b1`: six managed-host tests, formatting and strict Clippy passed. See evidence/managed-schedule-39f51b1.log.
 - M1.07 Directory suggestions: the pinned client and real host agreed on directory results, file suffixes, limits and unregistered scope. Search, shared-root isolation and archive/restore also passed. See evidence/directory-schema-01.log.

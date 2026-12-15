@@ -313,6 +313,12 @@ cleared with null. The daemon validates the entire patch and checks
 permissions on resolved resources before writing. A request ID cannot be
 reused with different input. Changes do not modify previously created agents.
 
+Hosts advertising `pilsnerScheduleRelativeExpiry` accept `expiresIn` on
+schedule creation and update. Supply either this duration or an absolute
+`expiresAt`, never both. Because the host sets the deadline once when it
+commits the request, replay with the same key cannot extend the deadline.
+The CLI refuses relative expiry on older hosts before sending a mutation.
+
 The legacy MCP `every` update is accepted only when the interval maps
 exactly to five-field cron. A blank `every` or `cron` counts as omitted.
 Editing the cadence preserves the previous IANA time zone unless the caller
