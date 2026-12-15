@@ -110,6 +110,8 @@ pub struct RunSpec {
     pub target: Target,
     pub agent: Agent,
     pub prompt: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reply: bool,
     #[serde(default)]
     pub continuation: Continuation,
     #[serde(default = "default_runtime")]

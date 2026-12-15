@@ -1,5 +1,6 @@
 use crate::database::{self, Connection, OptionalExtension, Transaction, params};
 use crate::model::{self, Agent, Event, Trigger};
+use crate::replies::{Delivery, ReplyTarget, Service};
 use crate::schedule::Schedule;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -24,7 +25,7 @@ type ExistingLease = (
     bool,
 );
 pub const LEASE_MS: i64 = 30_000;
-const VERSION: i64 = 3;
+const VERSION: i64 = 4;
 const WEBHOOK_LIMIT: i64 = 60;
 const SCOPES: [&str; 4] = ["configure", "dispatch", "workers", "activity"];
 
@@ -158,6 +159,10 @@ impl Store {
             if version < 3 {
                 migration.batch(include_str!("run_order.sql"))?;
             }
+            if version < 4 {
+                migration.batch(include_str!("reply_outbox.sql"))?;
+                migration.batch("PRAGMA user_version = 4")?;
+            }
         } else {
             migration.batch(
                 "CREATE TABLE IF NOT EXISTS pilsner_hub_schema_version (
@@ -172,7 +177,15 @@ impl Store {
                 )
                 .optional()?;
             match version {
-                None => migration.batch(include_str!("schema_postgres.sql"))?,
+                None | Some(3) => {
+                    if version.is_none() {
+                        migration.batch(include_str!("schema_postgres.sql"))?;
+                    }
+                    migration.batch(include_str!("reply_outbox.sql"))?;
+                    migration.batch(
+                        "UPDATE pilsner_hub_schema_version SET version=4 WHERE singleton=TRUE",
+                    )?;
+                }
                 Some(VERSION) => (),
                 Some(version) => {
                     anyhow::bail!("unsupported Hub PostgreSQL database version {version}")
@@ -441,6 +454,17 @@ impl Store {
         verified_signature: &[u8],
         event: Event,
     ) -> Result<Receipt> {
+        self.ingest_signed_with_reply(org, delivery, verified_signature, event, None)
+    }
+
+    pub(crate) fn ingest_signed_with_reply(
+        &self,
+        org: &str,
+        delivery: &str,
+        verified_signature: &[u8],
+        event: Event,
+        target: Option<ReplyTarget>,
+    ) -> Result<Receipt> {
         let mut database = self.lock()?;
         let tx = database.transaction()?;
         require_org(&tx, org)?;
@@ -453,7 +477,7 @@ impl Store {
         if let Some(receipt) = replay {
             return known_receipt(&tx, receipt);
         }
-        let result = admit(&tx, org, None, delivery, &event, now_ms())?;
+        let result = admit_with_reply(&tx, org, None, delivery, &event, target.as_ref(), now_ms())?;
         tx.execute(
             "INSERT INTO signed_deliveries VALUES(?1,?2,?3,?4)",
             params![org, connection, fingerprint.as_slice(), result.receipt_id],
@@ -623,7 +647,55 @@ impl Store {
             "UPDATE workers SET last_seen_ms=?2 WHERE id=?1",
             params![worker, now],
         )?;
+        if report.status != "running" {
+            ready_reply(&tx, run, now)?;
+        }
         tx.commit()?;
+        Ok(())
+    }
+
+    pub(crate) fn claim_reply(
+        &self,
+        org: &str,
+        connection: &str,
+        service: Service,
+        now: i64,
+    ) -> Result<Option<Delivery>> {
+        let mut db = self.lock()?;
+        let tx = db.transaction()?;
+        let entry: Option<(String, String, String, i64)> = tx.query_row(
+            "SELECT o.run_id,o.target,r.state,o.attempts FROM reply_outbox o JOIN runs r ON r.id=o.run_id
+             WHERE o.org=?1 AND o.connection=?2 AND o.service=?3 AND o.state='ready' AND o.due_ms<=?4
+             ORDER BY o.due_ms,o.run_id LIMIT 1",
+            params![org,connection,service.as_str(),now],
+            |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)),
+        ).optional()?;
+        let Some((run_id, target, status, attempts)) = entry else {
+            tx.commit()?;
+            return Ok(None);
+        };
+        let generation = id();
+        tx.execute(
+            "UPDATE reply_outbox SET state='sending',due_ms=?2,generation=?3,attempts=attempts+1 WHERE run_id=?1",
+            params![run_id,now.saturating_add(crate::replies::CLAIM_MS),generation],
+        )?;
+        tx.commit()?;
+        Ok(Some(Delivery {
+            run_id,
+            generation,
+            target: serde_json::from_str(&target)?,
+            status,
+            attempts: attempts + 1,
+        }))
+    }
+
+    pub(crate) fn finish_reply(&self, job: &Delivery, state: &str, due: i64) -> Result<()> {
+        let db = self.lock()?;
+        db.execute(
+            "UPDATE reply_outbox SET state=?3,due_ms=?4,generation=NULL
+             WHERE run_id=?1 AND generation=?2 AND state='sending'",
+            params![job.run_id, job.generation, state, due],
+        )?;
         Ok(())
     }
 
@@ -682,14 +754,15 @@ impl Store {
         require_org(&conn, org)?;
         let runs = conn.query(
             "SELECT r.id,r.trigger_name,r.trigger_revision,r.workspace,r.state,
-            r.created_ms,r.deadline_ms,r.status_changed_ms,r.attempts,r.details,e.source FROM runs r
-            JOIN receipts e ON r.receipt=e.id WHERE r.org=?1 AND (CAST(?4 AS TEXT) IS NULL OR r.state=?4)
+            r.created_ms,r.deadline_ms,r.status_changed_ms,r.attempts,r.details,e.source,o.state,o.attempts FROM runs r
+            JOIN receipts e ON r.receipt=e.id LEFT JOIN reply_outbox o ON o.run_id=r.id WHERE r.org=?1 AND (CAST(?4 AS TEXT) IS NULL OR r.state=?4)
             ORDER BY r.created_ms DESC,r.id LIMIT ?2 OFFSET ?3",
             params![org,limit,offset,status], |row| Ok(serde_json::json!({
             "run_id":row.get::<String>(0)?, "trigger":row.get::<String>(1)?,"revision":row.get::<i64>(2)?,
             "workspace":row.get::<String>(3)?,"status":row.get::<String>(4)?,"created_ms":row.get::<i64>(5)?,
             "deadline_ms":row.get::<i64>(6)?,"status_changed_ms":row.get::<i64>(7)?,
-            "attempts":row.get::<i64>(8)?,"details":row.get::<Option<String>>(9)?,"source":row.get::<String>(10)?
+            "attempts":row.get::<i64>(8)?,"details":row.get::<Option<String>>(9)?,"source":row.get::<String>(10)?,
+            "reply_state":row.get::<Option<String>>(11)?,"reply_attempts":row.get::<Option<i64>>(12)?
         })))?;
         let unmatched = conn.query("SELECT id,source,received_ms,disposition FROM receipts WHERE org=?1 AND disposition IS NOT NULL ORDER BY received_ms DESC,id LIMIT ?2 OFFSET ?3",
             params![org, limit, offset], |row| {
@@ -738,10 +811,27 @@ fn worker_grant(conn: &Connection, worker: &str, auth: &str) -> Result<(String, 
     }
 }
 
+fn ready_reply(conn: &Connection, run: &str, now: i64) -> Result<()> {
+    conn.execute(
+        "UPDATE reply_outbox SET state='ready',due_ms=?2 WHERE run_id=?1 AND state='waiting'",
+        params![run, now],
+    )?;
+    Ok(())
+}
+
 fn expire(conn: &Connection, now: i64) -> Result<()> {
+    conn.execute(
+        "UPDATE reply_outbox SET state='uncertain',generation=NULL WHERE state='sending' AND due_ms<=?1",
+        params![now],
+    )?;
     conn.execute(
         "UPDATE runs SET state='timed_out',status_changed_ms=?1,details='run deadline reached'
         WHERE state IN ('queued','leased','running') AND deadline_ms<=?1",
+        params![now],
+    )?;
+    conn.execute(
+        "UPDATE reply_outbox SET state='ready',due_ms=?1 WHERE state='waiting' AND EXISTS
+         (SELECT 1 FROM runs WHERE runs.id=reply_outbox.run_id AND runs.state='timed_out')",
         params![now],
     )?;
     Ok(())
@@ -800,6 +890,18 @@ fn admit(
     event: &Event,
     now: i64,
 ) -> Result<Receipt> {
+    admit_with_reply(tx, org, route, delivery, event, None, now)
+}
+
+fn admit_with_reply(
+    tx: &Transaction<'_>,
+    org: &str,
+    route: Option<&str>,
+    delivery: &str,
+    event: &Event,
+    target: Option<&ReplyTarget>,
+    now: i64,
+) -> Result<Receipt> {
     if delivery.is_empty()
         || delivery.len() > 200
         || !delivery.bytes().all(|b| b.is_ascii_graphic())
@@ -850,6 +952,23 @@ fn admit(
              (SELECT COALESCE(MAX(run_order), 0) + 1 FROM runs))",
             params![run_id,org,receipt_id,trigger.name,revision,trigger.run.target.workspace,
               serde_json::to_string(&trigger.run.agent)?,prompt,state,now,deadline,details,trigger.run.continuation == model::Continuation::SameRevision])?;
+        if state == "queued"
+            && trigger.run.reply
+            && let Some(target) = target
+        {
+            tx.execute(
+                "INSERT INTO reply_outbox(run_id,org,connection,service,target,state,due_ms)
+                 VALUES(?1,?2,?3,?4,?5,'waiting',?6)",
+                params![
+                    run_id,
+                    org,
+                    route_key,
+                    target.service().as_str(),
+                    serde_json::to_string(target)?,
+                    now
+                ],
+            )?;
+        }
         run_ids.push(run_id);
     }
     let disposition = if run_ids.is_empty() {

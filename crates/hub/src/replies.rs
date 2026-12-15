@@ -1,0 +1,430 @@
+//! Operator-configured replies to authenticated inbound destinations.
+use crate::{
+    model::valid_slug,
+    store::{Store, now_ms},
+};
+use anyhow::{Context, Result, ensure};
+use reqwest::{Client, RequestBuilder, StatusCode, Url, header};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{collections::BTreeSet, path::Path, time::Duration};
+use uuid::Uuid;
+
+pub(crate) const CLAIM_MS: i64 = 60_000;
+const ATTEMPTS: i64 = 6;
+const MAX_RESPONSE: usize = 32_768;
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Service {
+    GitHub,
+    Slack,
+    Linear,
+    Discord,
+}
+
+impl Service {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::GitHub => "github",
+            Self::Slack => "slack",
+            Self::Linear => "linear",
+            Self::Discord => "discord",
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "service", rename_all = "snake_case")]
+pub(crate) enum ReplyTarget {
+    Github {
+        owner: String,
+        repo: String,
+        number: u64,
+    },
+    Slack {
+        channel: String,
+        thread: String,
+    },
+    Linear {
+        issue: Uuid,
+        parent: Option<Uuid>,
+    },
+    Discord {
+        thread: String,
+    },
+}
+
+fn part(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 100
+        && !matches!(value, "." | "..")
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+}
+
+impl ReplyTarget {
+    pub(crate) fn github(repository: &str, number: u64) -> Option<Self> {
+        let (owner, repo) = repository.split_once('/')?;
+        (part(owner) && part(repo) && number > 0).then(|| Self::Github {
+            owner: owner.into(),
+            repo: repo.into(),
+            number,
+        })
+    }
+
+    pub(crate) fn slack(channel: &str, thread: &str) -> Option<Self> {
+        let (seconds, fraction) = thread.split_once('.')?;
+        (part(channel) && numeric(seconds) && fraction.len() == 6 && numeric(fraction)).then(|| {
+            Self::Slack {
+                channel: channel.into(),
+                thread: thread.into(),
+            }
+        })
+    }
+
+    pub(crate) fn linear(issue: &str, parent: Option<&str>) -> Option<Self> {
+        Some(Self::Linear {
+            issue: issue.parse().ok()?,
+            parent: match parent {
+                Some(id) => Some(id.parse().ok()?),
+                None => None,
+            },
+        })
+    }
+
+    pub(crate) fn discord(thread: &str) -> Option<Self> {
+        numeric(thread).then(|| Self::Discord {
+            thread: thread.into(),
+        })
+    }
+
+    pub(crate) fn service(&self) -> Service {
+        match self {
+            Self::Github { .. } => Service::GitHub,
+            Self::Slack { .. } => Service::Slack,
+            Self::Linear { .. } => Service::Linear,
+            Self::Discord { .. } => Service::Discord,
+        }
+    }
+}
+
+fn numeric(value: &str) -> bool {
+    !value.is_empty() && value.len() <= 20 && value.bytes().all(|b| b.is_ascii_digit())
+}
+
+pub(crate) fn is_completion(body: &str) -> bool {
+    let Some((summary, id)) = body.split_once(". Reference: ") else {
+        return false;
+    };
+    matches!(
+        summary,
+        "Pilsner run completed successfully"
+            | "Pilsner run failed"
+            | "Pilsner run was interrupted"
+            | "Pilsner run timed out"
+    ) && Uuid::parse_str(id).is_ok()
+}
+
+pub(crate) struct Delivery {
+    pub run_id: String,
+    pub generation: String,
+    pub target: ReplyTarget,
+    pub status: String,
+    pub attempts: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Connection {
+    org: String,
+    connection: String,
+    service: Service,
+    endpoint: String,
+    token_env: String,
+}
+
+struct Sender {
+    org: String,
+    connection: String,
+    service: Service,
+    endpoint: Url,
+    authorization: header::HeaderValue,
+}
+
+pub struct ReplyWorker {
+    client: Client,
+    senders: Vec<Sender>,
+}
+
+impl ReplyWorker {
+    pub fn open(path: &Path) -> Result<Self> {
+        let mut data = std::fs::File::open(path).context("cannot open Hub reply config")?;
+        let mut bytes = Vec::new();
+        use std::io::Read;
+        data.by_ref().take(65_537).read_to_end(&mut bytes)?;
+        ensure!(bytes.len() <= 65_536, "Hub reply config exceeds 64 KiB");
+        let configs = serde_json::from_slice(&bytes)
+            .map_err(|_| anyhow::anyhow!("invalid Hub reply config"))?;
+        Self::configure(configs, |name| std::env::var(name).ok())
+    }
+
+    fn configure(
+        connections: Vec<Connection>,
+        token: impl Fn(&str) -> Option<String>,
+    ) -> Result<Self> {
+        ensure!(
+            !connections.is_empty() && connections.len() <= 64,
+            "Hub reply config needs 1 to 64 connections"
+        );
+        let mut seen = BTreeSet::new();
+        let mut senders = Vec::new();
+        for c in connections {
+            ensure!(
+                valid_slug(&c.org) && valid_slug(&c.connection),
+                "invalid reply connection scope"
+            );
+            ensure!(
+                seen.insert((c.org.clone(), c.connection.clone(), c.service)),
+                "duplicate reply connection"
+            );
+            let endpoint =
+                Url::parse(&c.endpoint).map_err(|_| anyhow::anyhow!("invalid reply endpoint"))?;
+            let loopback = endpoint.host_str().is_some_and(|host| {
+                host.trim_matches(['[', ']'])
+                    .parse::<std::net::IpAddr>()
+                    .is_ok_and(|ip| ip.is_loopback())
+            });
+            ensure!(
+                endpoint.host().is_some()
+                    && (endpoint.scheme() == "https" || (endpoint.scheme() == "http" && loopback))
+                    && endpoint.username().is_empty()
+                    && endpoint.password().is_none()
+                    && endpoint.query().is_none()
+                    && endpoint.fragment().is_none(),
+                "reply endpoints must be HTTPS or numeric loopback HTTP without credentials, query or fragment"
+            );
+            ensure!(
+                !c.token_env.is_empty()
+                    && c.token_env.len() <= 100
+                    && c.token_env
+                        .bytes()
+                        .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_'),
+                "invalid reply token environment variable"
+            );
+            let value =
+                token(&c.token_env).context("reply token environment variable is missing")?;
+            ensure!(
+                (1..=4096).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_graphic()),
+                "invalid reply token"
+            );
+            let prefix = match c.service {
+                Service::Discord => "Bot ",
+                Service::Linear => "",
+                _ => "Bearer ",
+            };
+            let mut authorization = header::HeaderValue::from_str(&format!("{prefix}{value}"))
+                .map_err(|_| anyhow::anyhow!("invalid reply token"))?;
+            authorization.set_sensitive(true);
+            senders.push(Sender {
+                org: c.org,
+                connection: c.connection,
+                service: c.service,
+                endpoint,
+                authorization,
+            });
+        }
+        let client = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
+            .no_proxy()
+            .connect_timeout(Duration::from_secs(4))
+            .timeout(Duration::from_secs(10))
+            .user_agent("pilsner-hub")
+            .build()?;
+        Ok(Self { client, senders })
+    }
+
+    /// Deliver at most one job for each configured service per poll.
+    pub async fn tick(&self, store: &Store) -> Result<()> {
+        for sender in &self.senders {
+            let db = store.clone();
+            let org = sender.org.clone();
+            let connection = sender.connection.clone();
+            let service = sender.service;
+            let Some(job) = tokio::task::spawn_blocking(move || {
+                db.claim_reply(&org, &connection, service, now_ms())
+            })
+            .await??
+            else {
+                continue;
+            };
+            let outcome = sender.send(&self.client, &job).await;
+            let retry = match outcome {
+                Outcome::Retry(delay) if job.attempts < ATTEMPTS => {
+                    let backoff = 1_000 * 2_i64.pow(job.attempts.clamp(1, ATTEMPTS) as u32);
+                    (
+                        "ready",
+                        delay.unwrap_or_default().clamp(0, 300_000).max(backoff),
+                    )
+                }
+                Outcome::Retry(_) | Outcome::Failed => ("failed", 0),
+                Outcome::Sent => ("sent", 0),
+                Outcome::Uncertain => ("uncertain", 0),
+            };
+            let db = store.clone();
+            tokio::task::spawn_blocking(move || {
+                db.finish_reply(&job, retry.0, now_ms().saturating_add(retry.1))
+            })
+            .await??;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum Outcome {
+    Sent,
+    Retry(Option<i64>),
+    Failed,
+    Uncertain,
+}
+
+impl Sender {
+    fn request(&self, client: &Client, job: &Delivery) -> Option<RequestBuilder> {
+        if job.target.service() != self.service {
+            return None;
+        }
+        let status = match job.status.as_str() {
+            "succeeded" => "completed successfully",
+            "failed" => "failed",
+            "interrupted" => "was interrupted",
+            "timed_out" => "timed out",
+            _ => return None,
+        };
+        let message = format!(
+            "Pilsner run {status}. Reference: {}",
+            Uuid::parse_str(&job.run_id).ok()?
+        );
+        let mut url = self.endpoint.clone();
+        let payload = match &job.target {
+            ReplyTarget::Github {
+                owner,
+                repo,
+                number,
+            } => {
+                if !part(owner) || !part(repo) || *number == 0 {
+                    return None;
+                }
+                url.path_segments_mut().ok()?.pop_if_empty().extend([
+                    "repos",
+                    owner,
+                    repo,
+                    "issues",
+                    &number.to_string(),
+                    "comments",
+                ]);
+                json!({"body":message})
+            }
+            ReplyTarget::Slack { channel, thread } => {
+                ReplyTarget::slack(channel, thread)?;
+                json!({"channel":channel,"thread_ts":thread,"text":message,"mrkdwn":false,"unfurl_links":false,"unfurl_media":false})
+            }
+            ReplyTarget::Linear { issue, parent } => {
+                let mut input = json!({"issueId":issue,"body":message});
+                if let Some(parent) = parent {
+                    input["parentId"] = json!(parent);
+                }
+                json!({
+                    "query":"mutation HubReply($input: CommentCreateInput!) { commentCreate(input: $input) { success } }",
+                    "variables":{"input":input}
+                })
+            }
+            ReplyTarget::Discord { thread } => {
+                ReplyTarget::discord(thread)?;
+                url.path_segments_mut()
+                    .ok()?
+                    .pop_if_empty()
+                    .extend(["channels", thread, "messages"]);
+                let nonce = job.run_id.replace('-', "");
+                json!({"content":message, "nonce":&nonce[..24], "enforce_nonce":true, "allowed_mentions":{"parse":[]}})
+            }
+        };
+        Some(
+            client
+                .post(url)
+                .header(header::AUTHORIZATION, self.authorization.clone())
+                .header("Idempotency-Key", &job.run_id)
+                .json(&payload),
+        )
+    }
+
+    async fn send(&self, client: &Client, job: &Delivery) -> Outcome {
+        let Some(request) = self.request(client, job) else {
+            return Outcome::Failed;
+        };
+        let mut response = match request.send().await {
+            Ok(response) => response,
+            Err(error) if error.is_connect() => return Outcome::Retry(None),
+            Err(_) => return Outcome::Uncertain,
+        };
+        let code = response.status();
+        if code == StatusCode::TOO_MANY_REQUESTS {
+            return Outcome::Retry(
+                response
+                    .headers()
+                    .get(header::RETRY_AFTER)
+                    .and_then(|value| value.to_str().ok())
+                    .and_then(|value| value.parse::<i64>().ok())
+                    .map(|seconds| seconds.saturating_mul(1000)),
+            );
+        }
+        if code.is_server_error() || code == StatusCode::REQUEST_TIMEOUT {
+            return Outcome::Uncertain;
+        }
+        if !code.is_success() {
+            return Outcome::Failed;
+        }
+        if matches!(self.service, Service::GitHub | Service::Discord) {
+            return Outcome::Sent;
+        }
+        let mut body = Vec::new();
+        loop {
+            match response.chunk().await {
+                Ok(Some(chunk)) if body.len() + chunk.len() <= MAX_RESPONSE => {
+                    body.extend_from_slice(&chunk)
+                }
+                Ok(None) => break,
+                _ => return Outcome::Uncertain,
+            }
+        }
+        let Ok(body) = serde_json::from_slice::<Value>(&body) else {
+            return Outcome::Uncertain;
+        };
+        match self.service {
+            Service::Slack if body["ok"] == true => Outcome::Sent,
+            Service::Slack if body["error"] == "ratelimited" => Outcome::Retry(None),
+            Service::Slack
+                if body["ok"] == false
+                    && matches!(
+                        body["error"].as_str(),
+                        Some(
+                            "invalid_auth"
+                                | "missing_scope"
+                                | "channel_not_found"
+                                | "not_in_channel"
+                                | "thread_not_found"
+                        )
+                    ) =>
+            {
+                Outcome::Failed
+            }
+            Service::Linear if body["data"]["commentCreate"]["success"] == true => Outcome::Sent,
+            _ => Outcome::Uncertain,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

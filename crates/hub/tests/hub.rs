@@ -173,7 +173,14 @@ async fn webhooks_rotate_and_pin_revision_across_database_reopen() {
 async fn scoped_api_and_native_github_signature_gate() {
     let (_directory, store) = init();
     store.create_org("other", "Other").unwrap();
-    store.save_trigger("demo", "check", TRIGGER, None).unwrap();
+    store
+        .save_trigger(
+            "demo",
+            "check",
+            &TRIGGER.replace("run:\n", "run:\n  reply: true\n"),
+            None,
+        )
+        .unwrap();
     let key = store.issue_key("demo", vec!["activity".into()]).unwrap();
     let app = app(store.clone());
     let (status, _) = send(
@@ -265,6 +272,7 @@ async fn scoped_api_and_native_github_signature_gate() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(activity["runs"][0]["status"], "queued");
+    assert_eq!(activity["runs"][0]["reply_state"], "waiting");
     store.revoke_key("demo", &key.id).unwrap();
     assert!(matches!(
         store.require("demo", &key.token, "activity"),
