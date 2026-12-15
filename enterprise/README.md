@@ -47,6 +47,9 @@ Use `pilsner_enterprise::gate::Gate::managed` at managed operation boundaries, s
 
 Rules tagged as organization, group, repository, and machine scopes combine as an intersection in that order. Any matching denial wins. The organization must authorize an operation, and later scopes may narrow the allowed resource set. Rules tagged for live approval and intrinsically sensitive membership, policy, and permission changes are never authorized by an offline lease alone.
 
+Use [policy simulation](../docs/policy-simulation.md) to explain an example
+managed request without dispatching work or consuming an approval.
+
 Apply `hook_execute` at every managed hook dispatch, with a resource such as `repo/REPOSITORY_ID/hook/CONTENT_SHA256` derived from the actual hook and repository by the caller. An allow rule can then grant execution of that exact hook. Hook installation changes trust and always requires verified live approval. The adaptor records typed authorization decisions in the local audit, including missing or expired leases on an active seat. It does not capture command lines, prompt or tool contents, environment variables, subject or group IDs, or resource strings. Local Community authorization on license expiry is outside the managed audit boundary.
 
 ## Audit collector delivery

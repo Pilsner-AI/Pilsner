@@ -118,6 +118,60 @@ pub struct ManagedRequest<'a> {
     pub resource: &'a str,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PolicyReason {
+    InvalidContext,
+    ExplicitDeny,
+    OrganizationGrantMissing,
+    OutsideAllowList,
+    IntrinsicApproval,
+    RuleApproval,
+    MatchingGrants,
+    LicenseInactive,
+    LicenseInvalid,
+    LeaseMissing,
+    LeaseInvalid,
+    LeaseMisaligned,
+    LeaseNotYetEffective,
+    LeaseExpired,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RuleSource {
+    Rules,
+    Restrictions,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct RuleReference {
+    pub source: RuleSource,
+    pub index: usize,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct PolicyExplanation {
+    pub decision: Decision,
+    pub reason: PolicyReason,
+    pub scope: Option<Scope>,
+    pub rule: Option<RuleReference>,
+}
+
+fn explain(
+    decision: Decision,
+    reason: PolicyReason,
+    scope: Option<Scope>,
+    rule: Option<RuleReference>,
+) -> PolicyExplanation {
+    PolicyExplanation {
+        decision,
+        reason,
+        scope,
+        rule,
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Access {
@@ -177,19 +231,32 @@ pub(crate) fn combine(
     restrictions: &[Restriction],
     machine: &str,
     request: &ManagedRequest<'_>,
-) -> Decision {
+) -> PolicyExplanation {
     let action = request.action.as_str();
     if !valid_id(request.subject)
         || !valid_resource(request.resource)
         || request.repository.is_some_and(|repo| !valid_id(repo))
     {
-        return Decision::Deny;
+        return explain(Decision::Deny, PolicyReason::InvalidContext, None, None);
     }
-    let mut layers: BTreeMap<Scope, Vec<(&Rule, bool)>> = BTreeMap::from([(
+    let mut layers: BTreeMap<Scope, Vec<(&Rule, bool, RuleReference)>> = BTreeMap::from([(
         Scope::Organization,
-        legacy.iter().map(|rule| (rule, false)).collect(),
+        legacy
+            .iter()
+            .enumerate()
+            .map(|(index, rule)| {
+                (
+                    rule,
+                    false,
+                    RuleReference {
+                        source: RuleSource::Rules,
+                        index,
+                    },
+                )
+            })
+            .collect(),
     )]);
-    for restriction in restrictions {
+    for (index, restriction) in restrictions.iter().enumerate() {
         let relevant = match &restriction.scope {
             Scope::Organization => true,
             Scope::Group(group) => request.groups.contains(group),
@@ -197,38 +264,78 @@ pub(crate) fn combine(
             Scope::Machine(target) => machine == target,
         };
         if relevant {
-            layers
-                .entry(restriction.scope.clone())
-                .or_default()
-                .push((&restriction.rule, restriction.live_approval));
+            layers.entry(restriction.scope.clone()).or_default().push((
+                &restriction.rule,
+                restriction.live_approval,
+                RuleReference {
+                    source: RuleSource::Restrictions,
+                    index,
+                },
+            ));
         }
     }
-    let mut require_live = request.action.intrinsically_live();
+    let mut approval = None;
+    let mut grant = None;
     for (scope, rules) in layers {
-        let mut explicit_allow_list = false;
-        let mut accepted = false;
-        for (rule, live) in rules {
+        let mut candidate = None;
+        let mut accepted = None;
+        for (rule, live, reference) in rules {
             if !(rule.subject == "*" || rule.subject == request.subject)
                 || !(rule.action == "*" || rule.action == action)
             {
                 continue;
             }
-            explicit_allow_list |= rule.effect == Effect::Allow;
+            if rule.effect == Effect::Allow {
+                candidate.get_or_insert_with(|| reference.clone());
+            }
             if rule_matches(rule, request.subject, action, request.resource) {
                 if rule.effect == Effect::Deny {
-                    return Decision::Deny;
+                    return explain(
+                        Decision::Deny,
+                        PolicyReason::ExplicitDeny,
+                        Some(scope),
+                        Some(reference),
+                    );
                 }
-                accepted = true;
-                require_live |= live;
+                if live && approval.is_none() {
+                    approval = Some((scope.clone(), reference.clone()));
+                }
+                accepted.get_or_insert(reference);
             }
         }
-        if !accepted && (scope == Scope::Organization || explicit_allow_list) {
-            return Decision::Deny;
+        if let Some(reference) = accepted {
+            grant = Some((scope, reference));
+        } else if scope == Scope::Organization || candidate.is_some() {
+            let reason = if scope == Scope::Organization && candidate.is_none() {
+                PolicyReason::OrganizationGrantMissing
+            } else {
+                PolicyReason::OutsideAllowList
+            };
+            return explain(Decision::Deny, reason, Some(scope), candidate);
         }
     }
-    if require_live {
-        Decision::LiveApprovalRequired
-    } else {
-        Decision::Allow
+    let (scope, reference) =
+        grant.expect("a decision without an organization grant already returned");
+    if request.action.intrinsically_live() {
+        return explain(
+            Decision::LiveApprovalRequired,
+            PolicyReason::IntrinsicApproval,
+            Some(scope),
+            Some(reference),
+        );
     }
+    if let Some((scope, reference)) = approval {
+        return explain(
+            Decision::LiveApprovalRequired,
+            PolicyReason::RuleApproval,
+            Some(scope),
+            Some(reference),
+        );
+    }
+    explain(
+        Decision::Allow,
+        PolicyReason::MatchingGrants,
+        Some(scope),
+        Some(reference),
+    )
 }

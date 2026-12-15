@@ -479,7 +479,10 @@ fn machine_enrollment_is_one_time_bound_to_key_and_removed_with_slot() {
 
 #[test]
 fn layered_policy_restricts_in_order_and_cannot_approve_sensitive_actions_offline() {
-    use pilsner_enterprise::gate::{Access, Action, Gate, ManagedRequest, Restriction, Scope};
+    use pilsner_enterprise::{
+        gate::{Access, Action, Gate, ManagedRequest, PolicyReason, Restriction, Scope},
+        simulation::SimulationRequest,
+    };
 
     let tmp = tempfile::tempdir().unwrap();
     let db = store(&tmp.path().join("gate.sqlite"));
@@ -561,6 +564,70 @@ fn layered_policy_restricts_in_order_and_cannot_approve_sensitive_actions_offlin
     ];
     db.install_policy("alpha", "one", &envelope(Domain::PolicyLease, &signed), 100)
         .unwrap();
+    let audit_before = db.audit_events("alpha", 0, 100).unwrap();
+    for (action, resource, now, reason, index) in [
+        (
+            Action::AgentPrompt,
+            "repo/agent",
+            100,
+            PolicyReason::MatchingGrants,
+            Some(6),
+        ),
+        (
+            Action::AgentPrompt,
+            "repo/secret",
+            100,
+            PolicyReason::ExplicitDeny,
+            Some(1),
+        ),
+        (
+            Action::AgentPrompt,
+            "repo/elsewhere",
+            100,
+            PolicyReason::OutsideAllowList,
+            Some(3),
+        ),
+        (
+            Action::AgentPrompt,
+            "repo/live",
+            100,
+            PolicyReason::RuleApproval,
+            Some(3),
+        ),
+        (
+            Action::PermissionGrant,
+            "repo/agent",
+            100,
+            PolicyReason::IntrinsicApproval,
+            Some(0),
+        ),
+        (
+            Action::AgentPrompt,
+            "repo/agent",
+            150,
+            PolicyReason::LeaseExpired,
+            None,
+        ),
+    ] {
+        let report = db
+            .simulate_policy(
+                "alpha",
+                "one",
+                &SimulationRequest {
+                    subject: "member".into(),
+                    groups: groups.clone(),
+                    repository: Some("repo".into()),
+                    action,
+                    resource: resource.into(),
+                },
+                now,
+            )
+            .unwrap();
+        assert_eq!(report.policy_revision, Some(1));
+        assert_eq!(report.evaluation.reason, reason);
+        assert_eq!(report.evaluation.rule.map(|rule| rule.index), index);
+    }
+    assert_eq!(db.audit_events("alpha", 0, 100).unwrap(), audit_before);
     assert_eq!(
         gate.managed(100, &request(Action::AgentPrompt, "repo/agent")),
         Access::AllowManaged
@@ -679,6 +746,21 @@ fn administrator_approval_is_one_use_and_does_not_replace_current_policy() {
     };
     let good = mint("repo/selected", 20);
     assert_eq!(good.expires_at, 120);
+    let preview = db
+        .simulate_policy(
+            "alpha",
+            "one",
+            &pilsner_enterprise::simulation::SimulationRequest {
+                subject: "member".into(),
+                groups: BTreeSet::new(),
+                repository: Some("selected".into()),
+                action: Action::PermissionGrant,
+                resource: "repo/selected".into(),
+            },
+            105,
+        )
+        .unwrap();
+    assert_eq!(preview.evaluation.decision, Decision::LiveApprovalRequired);
     assert_eq!(
         gate.managed_with_approval(
             105,
@@ -734,6 +816,148 @@ fn administrator_approval_is_one_use_and_does_not_replace_current_policy() {
     let audit = serde_json::to_string(&db.audit_events("alpha", 0, 100).unwrap()).unwrap();
     assert!(audit.contains("approved_live"));
     assert!(!audit.contains(&good.token) && !audit.contains("repo/selected"));
+}
+
+#[tokio::test]
+async fn simulation_http_is_scoped_and_has_no_audit_side_effect() {
+    use serde_json::{Value, json};
+    let directory = tempfile::tempdir().unwrap();
+    let store = Arc::new(store(&directory.path().join("sim.sqlite")));
+    store
+        .install_license("alpha", &envelope(Domain::License, &terms()), 100)
+        .unwrap();
+    install_wildcard_policy(&store, 1, 100);
+    let initial = store.audit_events("alpha", 0, 100).unwrap();
+    let reader = "synthetic-simulator-reader-key-123456789";
+    let provisioner = "synthetic-simulator-provisioner-key-12345";
+    let credential = |role, key: &str| {
+        ScopedCredential::new("alpha".into(), role, &format!("{:x}", Sha256::digest(key))).unwrap()
+    };
+    let router = Management::with_clock(
+        store.clone(),
+        vec![
+            credential(Role::Reader, reader),
+            credential(Role::Provisioner, provisioner),
+        ],
+        || 105,
+    )
+    .unwrap()
+    .router();
+    let request = |org: &str, key: Option<&str>, data: &Value| {
+        let mut request = Request::post(format!(
+            "/v1/organizations/{org}/machines/one/simulate-policy"
+        ))
+        .header("content-type", "application/json");
+        if let Some(key) = key {
+            request = request.header("authorization", format!("Bearer {key}"));
+        }
+        request.body(Body::from(data.to_string())).unwrap()
+    };
+    let example =
+        json!({"subject":"member", "action":"permission_grant", "resource":"repo/selected"});
+    for (org, key, expected) in [
+        ("alpha", None, StatusCode::UNAUTHORIZED),
+        ("beta", Some(reader), StatusCode::FORBIDDEN),
+        ("alpha", Some(provisioner), StatusCode::FORBIDDEN),
+    ] {
+        assert_eq!(
+            router
+                .clone()
+                .oneshot(request(org, key, &example))
+                .await
+                .unwrap()
+                .status(),
+            expected
+        );
+    }
+    let mut forbidden_token = example.clone();
+    forbidden_token["approval"] = json!("must-not-consume");
+    assert_eq!(
+        router
+            .clone()
+            .oneshot(request("alpha", Some(reader), &forbidden_token))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let response = router
+        .oneshot(request("alpha", Some(reader), &example))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["cache-control"], "no-store");
+    let body: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 12 * 1024).await.unwrap()).unwrap();
+    assert_eq!(body["decision"], "live_approval_required");
+    assert_eq!(body["reason"], "intrinsic_approval");
+    assert_eq!(body["policy_revision"], 1);
+    assert_eq!(body["rule"]["source"], "rules");
+    assert_eq!(store.audit_events("alpha", 0, 100).unwrap(), initial);
+}
+
+#[test]
+fn simulation_cli_opens_the_existing_database_read_only() {
+    use serde_json::{Value, json};
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("simulation.sqlite");
+    let missing = directory.path().join("missing.sqlite");
+    let trust = directory.path().join("trust.json");
+    let example = directory.path().join("example.json");
+    let key = signer()
+        .verifying_key()
+        .to_bytes()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    std::fs::write(
+        &trust,
+        json!({"license_keys":{"synthetic":key},"policy_keys":{"synthetic":key}}).to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        &example,
+        json!({"subject":"member","action":"permission_grant","resource":"repo/selected"})
+            .to_string(),
+    )
+    .unwrap();
+    let run = |path: &Path| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_pilsner-enterprise"))
+            .arg("--db")
+            .arg(path)
+            .arg("--trust-file")
+            .arg(&trust)
+            .args(["simulate-policy", "alpha", "one", "--example-file"])
+            .arg(&example)
+            .output()
+            .unwrap()
+    };
+    assert!(!run(&missing).status.success());
+    assert!(!missing.exists());
+    let db = store(&path);
+    let now = pilsner_enterprise::http::utc_seconds();
+    let mut license = terms();
+    license.not_before = now - 1;
+    license.expires_at = now + 300;
+    db.install_license("alpha", &envelope(Domain::License, &license), now)
+        .unwrap();
+    let mut policy = lease();
+    policy.issued_at = now;
+    policy.expires_at = now + 120;
+    policy.rules[0].action = "*".into();
+    db.install_policy("alpha", "one", &envelope(Domain::PolicyLease, &policy), now)
+        .unwrap();
+    let initial = db.audit_events("alpha", 0, 100).unwrap();
+    let report = run(&path);
+    assert!(
+        report.status.success(),
+        "{}",
+        String::from_utf8_lossy(&report.stderr)
+    );
+    let report: Value = serde_json::from_slice(&report.stdout).unwrap();
+    assert_eq!(report["decision"], "live_approval_required");
+    assert_eq!(report["reason"], "intrinsic_approval");
+    assert_eq!(db.audit_events("alpha", 0, 100).unwrap(), initial);
 }
 
 #[cfg(feature = "managed-hooks")]

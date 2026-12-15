@@ -1,6 +1,6 @@
 use crate::{
     Domain, LicenseError, Trust,
-    gate::{ManagedRequest, Restriction, combine},
+    gate::{ManagedRequest, PolicyExplanation, Restriction, combine},
     valid_id,
 };
 use serde::{Deserialize, Serialize};
@@ -143,6 +143,10 @@ impl PolicyLease {
     }
 
     pub fn managed_decision(&self, request: &ManagedRequest<'_>) -> Decision {
+        self.managed_explanation(request).decision
+    }
+
+    pub fn managed_explanation(&self, request: &ManagedRequest<'_>) -> PolicyExplanation {
         combine(&self.rules, &self.restrictions, &self.machine_id, request)
     }
 }

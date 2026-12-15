@@ -15,6 +15,7 @@ pub mod license;
 pub mod policy;
 mod scim;
 pub mod siem;
+pub mod simulation;
 pub mod sso;
 pub mod store;
 

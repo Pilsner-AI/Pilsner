@@ -1,12 +1,14 @@
 use crate::{
     LicenseError,
     approval::{ApprovalRequest, consume_approval},
-    gate::ManagedRequest,
+    gate::{ManagedRequest, PolicyReason},
     license::{LicenseReason, LicenseStatus, LicenseTerms, LicenseVerifier},
     policy::{Decision, PolicyLease, PolicyVerifier},
     valid_id,
 };
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{
+    Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::VecDeque,
@@ -29,6 +31,16 @@ pub struct Store {
     pub(crate) license: LicenseVerifier,
     verified_licenses: Mutex<VecDeque<VerifiedLicense>>,
     pub(crate) policy: PolicyVerifier,
+}
+
+pub(crate) enum EffectivePolicy {
+    Inactive(LicenseStatus),
+    Unavailable {
+        license: LicenseStatus,
+        policy_revision: Option<u64>,
+        reason: PolicyReason,
+    },
+    Active(LicenseStatus, PolicyLease),
 }
 
 #[derive(Debug, Error)]
@@ -77,6 +89,8 @@ pub enum StoreError {
     InvalidApproval,
     #[error("managed operation denied by policy")]
     PolicyDenied,
+    #[error("invalid policy simulation context")]
+    InvalidSimulation,
     #[error("managed hook is invalid or unavailable")]
     InvalidHook,
 }
@@ -231,13 +245,27 @@ impl Store {
                 DROP TABLE audit_checkpoints;")?;
         }
         tx.commit()?;
-        Ok(Self {
+        Ok(Self::from_connection(db, license, policy))
+    }
+
+    pub fn open_read_only(
+        path: impl AsRef<Path>,
+        license: LicenseVerifier,
+        policy: PolicyVerifier,
+    ) -> Result<Self, StoreError> {
+        let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        db.busy_timeout(Duration::from_secs(5))?;
+        Ok(Self::from_connection(db, license, policy))
+    }
+
+    fn from_connection(db: Connection, license: LicenseVerifier, policy: PolicyVerifier) -> Self {
+        Self {
             db: Mutex::new(db),
             directory_writes: Mutex::new(()),
             license,
             verified_licenses: Mutex::new(VecDeque::new()),
             policy,
-        })
+        }
     }
 
     pub(crate) fn conn(&self) -> Result<MutexGuard<'_, Connection>, StoreError> {
@@ -587,23 +615,46 @@ impl Store {
         now: i64,
         evaluate: impl FnOnce(&PolicyLease) -> Decision,
     ) -> Result<(Decision, u64), StoreError> {
-        let Some(license) = self.read_license(tx, org_id)? else {
-            return Ok((Decision::Community, 0));
+        Ok(match self.effective_policy(tx, org_id, machine_id, now)? {
+            EffectivePolicy::Inactive(_) => (Decision::Community, 0),
+            EffectivePolicy::Unavailable { .. } => (Decision::LeaseUnavailable, 0),
+            EffectivePolicy::Active(_, lease) => (evaluate(&lease), lease.revision),
+        })
+    }
+
+    pub(crate) fn effective_policy(
+        &self,
+        tx: &Transaction<'_>,
+        org_id: &str,
+        machine_id: &str,
+        now: i64,
+    ) -> Result<EffectivePolicy, StoreError> {
+        let Some(terms) = self.read_license(tx, org_id)? else {
+            return Ok(EffectivePolicy::Inactive(LicenseStatus::community(
+                LicenseReason::Missing,
+            )));
         };
-        if !license.status(org_id, machine_id, now).is_enterprise() {
-            return Ok((Decision::Community, 0));
+        let license = terms.status(org_id, machine_id, now);
+        if !license.is_enterprise() {
+            return Ok(EffectivePolicy::Inactive(license));
         }
+        let unavailable = |reason, policy_revision| EffectivePolicy::Unavailable {
+            license,
+            policy_revision,
+            reason,
+        };
         let lease = match self.read_policy(tx, org_id, machine_id) {
             Ok(Some(lease)) => lease,
-            Ok(None) | Err(StoreError::Signature(_) | StoreError::WrongScope) => {
-                return Ok((Decision::LeaseUnavailable, 0));
+            Ok(None) => return Ok(unavailable(PolicyReason::LeaseMissing, None)),
+            Err(StoreError::Signature(_) | StoreError::WrongScope) => {
+                return Ok(unavailable(PolicyReason::LeaseInvalid, None));
             }
             Err(error) => return Err(error),
         };
-        if !lease_matches_license(&lease, &license, now) {
-            return Ok((Decision::LeaseUnavailable, 0));
+        if let Some(reason) = lease_issue(&lease, &terms, now) {
+            return Ok(unavailable(reason, Some(lease.revision)));
         }
-        Ok((evaluate(&lease), lease.revision))
+        Ok(EffectivePolicy::Active(license, lease))
     }
 
     pub(crate) fn audit(
@@ -716,10 +767,21 @@ impl Store {
 }
 
 pub(crate) fn lease_matches_license(lease: &PolicyLease, license: &LicenseTerms, now: i64) -> bool {
-    lease.license_id == license.license_id
-        && lease.license_revision == license.revision
-        && lease.issued_at >= license.not_before
-        && lease.issued_at <= now
-        && lease.expires_at > now
-        && lease.expires_at <= license.expires_at
+    lease_issue(lease, license, now).is_none()
+}
+
+fn lease_issue(lease: &PolicyLease, license: &LicenseTerms, now: i64) -> Option<PolicyReason> {
+    if lease.license_id != license.license_id
+        || lease.license_revision != license.revision
+        || lease.issued_at < license.not_before
+        || lease.expires_at > license.expires_at
+    {
+        Some(PolicyReason::LeaseMisaligned)
+    } else if now < lease.issued_at {
+        Some(PolicyReason::LeaseNotYetEffective)
+    } else if now >= lease.expires_at {
+        Some(PolicyReason::LeaseExpired)
+    } else {
+        None
+    }
 }

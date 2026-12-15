@@ -3,6 +3,7 @@ use crate::{
     audit_policy::AuditPolicy,
     enrollment::EnrollmentProof,
     fleet::MachineProof,
+    simulation::SimulationRequest,
     store::{Store, StoreError},
     valid_id,
 };
@@ -155,6 +156,10 @@ impl Management {
                 "/v1/organizations/{org}/machines/{machine}/evaluate",
                 post(evaluate),
             )
+            .route(
+                "/v1/organizations/{org}/machines/{machine}/simulate-policy",
+                post(simulate_policy).layer(DefaultBodyLimit::max(12 * 1024)),
+            )
             .route("/v1/organizations/{org}/audit", get(audit))
             .route(
                 "/v1/organizations/{org}/audit-policy",
@@ -305,6 +310,7 @@ impl IntoResponse for ApiError {
                 | StoreError::InvalidEnrollment
                 | StoreError::InvalidIdentity
                 | StoreError::InvalidApproval
+                | StoreError::InvalidSimulation
                 | StoreError::InvalidHook,
             ) => (StatusCode::BAD_REQUEST, "invalid_request"),
             Self::Unavailable | Self::Store(_) => (StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
@@ -495,6 +501,19 @@ struct Paging {
     #[serde(default)]
     after: i64,
     limit: Option<u32>,
+}
+
+async fn simulate_policy(
+    State(state): State<Management>,
+    Path((org, machine)): Path<(String, String)>,
+    headers: HeaderMap,
+    Json(body): Json<SimulationRequest>,
+) -> Result<impl IntoResponse, ApiError> {
+    state.authorize(&headers, &org, false)?;
+    let result = state
+        .db(move |store, now| store.simulate_policy(&org, &machine, &body, now))
+        .await?;
+    Ok(([(axum::http::header::CACHE_CONTROL, "no-store")], result))
 }
 
 async fn audit(

@@ -69,6 +69,12 @@ enum Command {
         action: String,
         resource: String,
     },
+    SimulatePolicy {
+        organization: String,
+        machine: String,
+        #[arg(long)]
+        example_file: PathBuf,
+    },
     Audit {
         organization: String,
         #[arg(long, default_value_t = 0)]
@@ -296,11 +302,13 @@ async fn main() -> Result<()> {
         serde_json::from_str(&read(&cli.trust_file.context("--trust-file is required")?)?)
             .context("invalid trust configuration")?;
     let database = cli.db.context("--db is required")?;
-    let store = Store::open(
-        &database,
-        LicenseVerifier::new(keys(trust.license_keys)?)?,
-        PolicyVerifier::new(keys(trust.policy_keys)?, trust.max_lease_seconds)?,
-    )?;
+    let license = LicenseVerifier::new(keys(trust.license_keys)?)?;
+    let policy = PolicyVerifier::new(keys(trust.policy_keys)?, trust.max_lease_seconds)?;
+    let store = if matches!(&cli.command, Command::SimulatePolicy { .. }) {
+        Store::open_read_only(&database, license, policy)?
+    } else {
+        Store::open(&database, license, policy)?
+    };
     let now = utc_seconds();
     match cli.command {
         Command::InstallLicense {
@@ -365,6 +373,24 @@ async fn main() -> Result<()> {
             action,
             resource,
         } => print(store.evaluate(&organization, &machine, &subject, &action, &resource, now)?),
+        Command::SimulatePolicy {
+            organization,
+            machine,
+            example_file,
+        } => {
+            use std::io::Read as _;
+            ensure!(
+                fs::metadata(&example_file)?.is_file(),
+                "example must be a regular JSON file"
+            );
+            let mut bytes = Vec::new();
+            fs::File::open(example_file)?
+                .take(12 * 1024 + 1)
+                .read_to_end(&mut bytes)?;
+            ensure!(bytes.len() <= 12 * 1024, "policy example exceeds 12 KiB");
+            let input = serde_json::from_slice(&bytes).context("invalid policy example")?;
+            print(store.simulate_policy(&organization, &machine, &input, now)?)
+        }
         Command::Audit {
             organization,
             after,
