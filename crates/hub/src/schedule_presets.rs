@@ -2,10 +2,11 @@ use crate::{
     model::{EventRule, ScheduleRecurrence},
     schedule::Schedule,
 };
-use chrono::{DateTime, NaiveTime, SecondsFormat};
+use chrono::{DateTime, NaiveTime, SecondsFormat, Timelike};
 use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
 use serde_yaml::Value;
+use std::collections::BTreeSet;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -15,7 +16,7 @@ enum Preset {
     Weekly,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Eq, Ord, PartialEq, PartialOrd)]
 #[serde(rename_all = "snake_case")]
 enum Weekday {
     Monday,
@@ -48,6 +49,9 @@ pub(crate) struct PresetInput {
     time: String,
     timezone: String,
     weekday: Option<Weekday>,
+    weekdays: Option<Vec<Weekday>>,
+    #[serde(default)]
+    additional_times: Vec<String>,
     draft: Option<String>,
 }
 
@@ -66,24 +70,97 @@ struct Occurrence {
     utc: String,
 }
 
+fn preset_times(time: &str, additional: &[String]) -> Result<Vec<NaiveTime>, String> {
+    // Seven times on seven days need at most 343 candidate positions; RFC 5545
+    // limits BYSETPOS to 366, even when every hour and minute differs.
+    if additional.len() >= 7 {
+        return Err("Choose no more than seven local times.".into());
+    }
+    let mut times = std::iter::once(time)
+        .chain(additional.iter().map(String::as_str))
+        .map(|raw| {
+            NaiveTime::parse_from_str(raw, "%H:%M")
+                .ok()
+                .filter(|time| time.format("%H:%M").to_string() == raw)
+                .ok_or_else(|| "Enter a time in HH:MM format.".to_owned())
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    times.sort_unstable();
+    if times.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err("Choose distinct local times.".into());
+    }
+    Ok(times)
+}
+
+fn add_time_pairs(rule: &mut String, times: &[NaiveTime], days: usize) {
+    if times.len() == 1 {
+        return;
+    }
+    let hours = times.iter().map(NaiveTime::hour).collect::<BTreeSet<_>>();
+    let minutes = times.iter().map(NaiveTime::minute).collect::<BTreeSet<_>>();
+    let list = |values: &BTreeSet<u32>| {
+        values
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    rule.push_str(&format!(
+        ";BYHOUR={};BYMINUTE={};BYSECOND=0",
+        list(&hours),
+        list(&minutes)
+    ));
+    let size = hours.len() * minutes.len();
+    if size != times.len() {
+        let positions = hours
+            .iter()
+            .flat_map(|hour| minutes.iter().map(move |minute| (*hour, *minute)))
+            .enumerate()
+            .filter_map(|(index, (hour, minute))| {
+                let time = NaiveTime::from_hms_opt(hour, minute, 0)?;
+                times.binary_search(&time).is_ok().then_some(index + 1)
+            })
+            .collect::<Vec<_>>();
+        let all = (0..days)
+            .flat_map(|day| {
+                positions
+                    .iter()
+                    .map(move |pos| (day * size + pos).to_string())
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        rule.push_str(";BYSETPOS=");
+        rule.push_str(&all);
+    }
+}
+
 pub(crate) fn preview(input: PresetInput, now: i64) -> Result<PresetPreview, String> {
-    let time = NaiveTime::parse_from_str(&input.time, "%H:%M")
-        .ok()
-        .filter(|time| time.format("%H:%M").to_string() == input.time)
-        .ok_or("Enter a time in HH:MM format.")?;
+    let times = preset_times(&input.time, &input.additional_times)?;
     let zone = input
         .timezone
         .parse::<Tz>()
         .map_err(|_| "Enter a valid IANA time zone, such as America/New_York.")?;
     let now_utc = DateTime::from_timestamp_millis(now).ok_or("Invalid preview clock")?;
-    let start = now_utc.with_timezone(&zone).date_naive().and_time(time);
-    let rule = match (input.preset, input.weekday) {
-        (Preset::Daily, None) => "FREQ=DAILY".into(),
-        (Preset::Weekdays, None) => "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR".into(),
-        (Preset::Weekly, Some(day)) => format!("FREQ=WEEKLY;BYDAY={}", day.code()),
-        (Preset::Weekly, None) => return Err("Choose a day for the weekly preset.".into()),
+    let start = now_utc.with_timezone(&zone).date_naive().and_time(times[0]);
+    let (mut rule, days) = match (input.preset, input.weekday, input.weekdays) {
+        (Preset::Daily, None, None) => ("FREQ=DAILY".into(), 1),
+        (Preset::Weekdays, None, None) => ("FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR".into(), 5),
+        (Preset::Weekly, Some(day), None) => (format!("FREQ=WEEKLY;BYDAY={}", day.code()), 1),
+        (Preset::Weekly, None, Some(mut days)) if !days.is_empty() => {
+            days.sort_unstable();
+            if days.windows(2).any(|pair| pair[0] == pair[1]) {
+                return Err("Choose distinct days for the weekly preset.".into());
+            }
+            let codes = days.iter().map(Weekday::code).collect::<Vec<_>>().join(",");
+            (format!("FREQ=WEEKLY;BYDAY={codes}"), days.len())
+        }
+        (Preset::Weekly, Some(_), Some(_)) => {
+            return Err("Choose either weekday or weekdays.".into());
+        }
+        (Preset::Weekly, None, _) => return Err("Choose a day for the weekly preset.".into()),
         _ => return Err("Choose a day only for the weekly preset.".into()),
     };
+    add_time_pairs(&mut rule, &times, days);
     let recurrence = ScheduleRecurrence {
         start: start.format("%Y-%m-%dT%H:%M:%S").to_string(),
         timezone: zone.name().into(),
@@ -222,11 +299,68 @@ mod tests {
     }
 
     #[test]
+    fn selected_weekdays_keep_exact_time_pairs_and_calendar_order() {
+        let result = at(
+            json!({"preset":"weekly","weekdays":["friday","monday"],"time":"16:45",
+                "additional_times":["08:15"],"timezone":"Europe/Berlin"}),
+            "2026-01-05T07:20:00Z",
+        )
+        .unwrap();
+        assert_eq!(result["recurrence"]["start"], "2026-01-05T08:15:00");
+        assert_eq!(
+            result["recurrence"]["rule"],
+            "FREQ=WEEKLY;BYDAY=MO,FR;BYHOUR=8,16;BYMINUTE=15,45;BYSECOND=0;BYSETPOS=1,4,5,8"
+        );
+        let times = result["occurrences"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|occurrence| occurrence["utc"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            times,
+            [
+                "2026-01-05T15:45:00Z",
+                "2026-01-09T07:15:00Z",
+                "2026-01-09T15:45:00Z"
+            ]
+        );
+    }
+
+    #[test]
+    fn extra_daily_time_does_not_fill_a_daylight_saving_gap() {
+        let result = at(
+            json!({"preset":"daily","time":"16:45","additional_times":["02:30"],"timezone":"America/New_York"}),
+            "2025-03-09T05:00:00Z",
+        )
+        .unwrap();
+        let times = result["occurrences"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|occurrence| occurrence["local"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            times,
+            [
+                "2025-03-09T16:45:00-04:00",
+                "2025-03-10T02:30:00-04:00",
+                "2025-03-10T16:45:00-04:00"
+            ]
+        );
+    }
+
+    #[test]
     fn rejects_invalid_preset_inputs() {
         for input in [
             json!({"preset":"daily","time":"24:00","timezone":"UTC"}),
             json!({"preset":"daily","time":"09:00","timezone":"UTC-0400"}),
             json!({"preset":"weekly","time":"09:00","timezone":"UTC"}),
+            json!({"preset":"weekly","weekdays":[],"time":"09:00","timezone":"UTC"}),
+            json!({"preset":"weekly","weekdays":["monday","monday"],"time":"09:00","timezone":"UTC"}),
+            json!({"preset":"weekly","weekday":"monday","weekdays":["tuesday"],"time":"09:00","timezone":"UTC"}),
+            json!({"preset":"daily","time":"09:00","additional_times":["09:00"],"timezone":"UTC"}),
+            json!({"preset":"daily","time":"09:00","additional_times":["18:00","19:00","20:00","21:00","22:00","23:00","23:30"],"timezone":"UTC"}),
             json!({"preset":"weekdays","weekday":"monday","time":"09:00","timezone":"UTC"}),
         ] {
             assert!(at(input, "2025-01-01T00:00:00Z").is_err());

@@ -27,10 +27,18 @@
 <summary>Schedule presets</summary>
 <div class="schedule-fields">
 <label>Repeat<select id="schedule-preset"><option value="daily">Every day</option><option value="weekdays">Weekdays</option><option value="weekly">Every week</option></select></label>
-<label id="schedule-weekday-label" hidden>Day of the week<select id="schedule-weekday">
-<option value="monday">Monday</option><option value="tuesday">Tuesday</option><option value="wednesday">Wednesday</option><option value="thursday">Thursday</option><option value="friday">Friday</option><option value="saturday">Saturday</option><option value="sunday">Sunday</option>
-</select></label>
+<fieldset id="schedule-weekdays" hidden>
+<legend>Days of the week</legend>
+<label><input type="checkbox" value="monday" checked> Monday</label>
+<label><input type="checkbox" value="tuesday"> Tuesday</label>
+<label><input type="checkbox" value="wednesday"> Wednesday</label>
+<label><input type="checkbox" value="thursday"> Thursday</label>
+<label><input type="checkbox" value="friday"> Friday</label>
+<label><input type="checkbox" value="saturday"> Saturday</label>
+<label><input type="checkbox" value="sunday"> Sunday</label>
+</fieldset>
 <label>Local time<input id="schedule-time" type="time" value="09:00"></label>
+<label>Additional local times<input id="schedule-additional-times" placeholder="16:45, 18:00" autocomplete="off" maxlength="48"></label>
 <label>Time zone<input id="schedule-zone" value="UTC" placeholder="America/New_York" autocomplete="off" maxlength="64"></label>
 </div>
 <button type="button" id="schedule-preview" class="quiet">Preview schedule</button>

@@ -254,5 +254,8 @@ and existing rules stay in the editor.
 The preview endpoint is `POST /v1/organizations/{org}/schedule-presets/preview`
 with `configure` access. It takes `preset` (`daily`, `weekdays`, or `weekly`),
 `time` (`HH:MM`), an IANA `timezone`, and `weekday` (for example `monday`)
-for a weekly preset. Optional `draft` YAML enables a safe insertion preview.
+or a `weekdays` array (for example, `["monday", "friday"]`) for a weekly preset.
+Optional `additional_times` lists up to six more distinct local times. The
+preview keeps the exact HH:MM pairs on each selected day. Optional `draft`
+YAML enables a safe insertion preview.
 The endpoint never saves a trigger.

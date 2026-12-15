@@ -470,11 +470,11 @@ function clearSchedule() {
   field("schedule-insert").hidden = true;
   text("schedule-status", "");
 }
-for (const id of ["schedule-preset", "schedule-weekday", "schedule-time", "schedule-zone", "yaml", "org", "token"]) {
+for (const id of ["schedule-preset", "schedule-weekdays", "schedule-time", "schedule-additional-times", "schedule-zone", "yaml", "org", "token"]) {
   field(id).addEventListener("input", clearSchedule);
 }
 field("schedule-preset").addEventListener("change", () => {
-  field("schedule-weekday-label").hidden = field("schedule-preset").value !== "weekly";
+  field("schedule-weekdays").hidden = field("schedule-preset").value !== "weekly";
 });
 handle("schedule-preview","click",async () => {
   clearSchedule();
@@ -482,7 +482,9 @@ handle("schedule-preview","click",async () => {
   const preset = field("schedule-preset").value;
   const draft = field("yaml").value;
   const input = { preset, draft, time: field("schedule-time").value, timezone: field("schedule-zone").value.trim() };
-  if (preset === "weekly") input.weekday = field("schedule-weekday").value;
+  if (preset === "weekly") input.weekdays = checkedValues("schedule-weekdays");
+  const additional = field("schedule-additional-times").value.trim();
+  if (additional) input.additional_times = additional.split(",").map(time => time.trim());
   text("schedule-status", "Calculating the next occurrences...");
   try {
     const preview = await request(withinOrg("/schedule-presets/preview"), {

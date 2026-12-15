@@ -53,7 +53,10 @@ td{font-size:.91rem}
 .schedule-presets{border:1px solid var(--line);border-radius:5px;padding:.6rem .8rem;margin:1rem 0}
 .schedule-presets summary{cursor:pointer;color:var(--accent);font-weight:bold}
 .schedule-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr));column-gap:.8rem}
-.schedule-presets label[hidden]{display:none}
+.schedule-presets fieldset[hidden]{display:none}
+.schedule-fields fieldset{min-width:0;border:0;padding:0;margin:0 0 .65rem}
+.schedule-fields fieldset label{display:flex;gap:.35rem;align-items:center;margin:.2rem 0}
+.schedule-fields fieldset input{width:auto;margin:0}
 .schedule-presets ol{padding-left:1.65rem}
 .schedule-presets li,.schedule-presets pre{overflow-wrap:anywhere;font:13px/1.55 ui-monospace,monospace}
 .schedule-presets pre{white-space:pre-wrap;background:var(--paper);border:1px solid var(--line);border-radius:5px;padding:.6rem}

@@ -248,7 +248,9 @@ run:
     const draft = (await editor.inputValue()).replace("on:\n", "on: # Preserve this comment\n");
     await editor.fill(draft);
     await choosePreset.selectOption("weekly");
-    await page.getByLabel("Day of the week").selectOption("friday");
+    await page.getByRole("group", { name: "Days of the week" }).getByRole("checkbox", { name: "Friday" }).check();
+    await page.getByLabel("Local time", { exact: true }).fill("08:15");
+    await page.getByLabel("Additional local times").fill("16:45");
     await zone.fill("Invalid/Zone");
     await preview.click();
     await page.getByText("Enter a valid IANA time zone", { exact: false }).waitFor();
@@ -260,12 +262,12 @@ run:
       items.map(item => ({ local: item.textContent, utc: item.dateTime })));
     assert.equal(next.length, 3);
     for (let i = 0; i < next.length; i++) {
-      assert.match(next[i].local, / 09:00:00-0[45]:00 /);
-      assert.equal(new Date(next[i].utc).getUTCDay(), 5);
+      assert.match(next[i].local, / (08:15|16:45):00-0[45]:00 /);
+      assert.ok([1, 5].includes(new Date(next[i].utc).getUTCDay()));
       if (i) assert.ok(next[i].utc > next[i - 1].utc);
     }
     const fragment = await page.locator("#schedule-fragment").textContent();
-    assert.match(fragment, /FREQ=WEEKLY;BYDAY=FR/);
+    assert.match(fragment, /FREQ=WEEKLY;BYDAY=MO,FR;BYHOUR=8,16;BYMINUTE=15,45;BYSECOND=0;BYSETPOS=1,4,5,8/);
     assert.equal(await editor.inputValue(), draft);
     await insert.click();
     const inserted = await editor.inputValue();
