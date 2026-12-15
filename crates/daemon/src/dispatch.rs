@@ -731,6 +731,77 @@ impl Host {
                 .await?;
                 Ok(json!({"resolved":true,"requestId":request}))
             }
+            "agent.logs.resolve" => {
+                let request = args.as_object().context("invalid scoped logs request")?;
+                ensure!(
+                    request
+                        .keys()
+                        .all(|key| matches!(key.as_str(), "agent" | "workspace" | "args")),
+                    "invalid scoped logs request"
+                );
+                let selection = args["args"]
+                    .as_object()
+                    .context("invalid scoped logs selection")?;
+                ensure!(
+                    selection
+                        .keys()
+                        .all(|key| matches!(key.as_str(), "id" | "since")),
+                    "invalid scoped logs selection"
+                );
+                let id = string(&args["args"], "id")?;
+                let binding = |key: &str| -> Result<Option<String>> {
+                    request
+                        .get(key)
+                        .map(|v| {
+                            v.as_str()
+                                .filter(|s| {
+                                    !s.trim().is_empty()
+                                        && s.trim() == *s
+                                        && s.len() <= 256
+                                        && !s.chars().any(char::is_control)
+                                })
+                                .with_context(|| format!("invalid {key} launch scope"))
+                                .map(str::to_owned)
+                        })
+                        .transpose()
+                };
+                let mut workspace = binding("workspace")?;
+                let caller = binding("agent")?;
+                let since = selection
+                    .get("since")
+                    .map(|since| {
+                        let supplied = since
+                            .as_str()
+                            .filter(|s| s.len() <= 80)
+                            .context("invalid --since timestamp")?;
+                        let time = chrono::DateTime::parse_from_rfc3339(supplied)
+                            .context("invalid --since timestamp; use RFC 3339")?;
+                        Ok::<_, anyhow::Error>(
+                            time.with_timezone(&chrono::Utc)
+                                .to_rfc3339_opts(chrono::SecondsFormat::Nanos, true),
+                        )
+                    })
+                    .transpose()?;
+                let policy = self.policy.clone();
+                self.db.call(move |db| {
+                    if let Some(caller) = caller {
+                        let record = db.agent(&caller).context("unknown launch agent")?;
+                        ensure!(!record.archived && workspace.as_ref().is_none_or(|id| *id == record.workspace_id),
+                            "launch agent is outside the inherited workspace");
+                        principal.check(policy.as_ref(), "agent.get", &json!({"id":record.id,"agentId":record.id,"workspaceId":record.workspace_id}))?;
+                        workspace = Some(record.workspace_id);
+                    }
+                    if let Some(workspace) = &workspace {
+                        ensure!(!db.workspace(workspace)?.archived, "launch workspace is archived");
+                    }
+                    let id = db.resolve_tool_agent(&id, workspace.as_deref())?;
+                    let agent = db.agent(&id)?;
+                    let scope = json!({"id":id,"agentId":id,"workspaceId":agent.workspace_id});
+                    principal.check(policy.as_ref(), "agent.get", &scope)?;
+                    principal.check(policy.as_ref(), "agent.logs", &scope)?;
+                    Ok(json!({"id":id,"since":since}))
+                }).await
+            }
             "agent.logs" => {
                 let id = string(&args, "id")?;
                 let after = args["after"].as_i64().unwrap_or_default();

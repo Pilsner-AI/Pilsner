@@ -2,6 +2,7 @@
 mod agent_inspect;
 mod agent_lifecycle;
 mod agent_list;
+mod agent_logs;
 mod agent_mode;
 mod agent_update;
 mod directory;
@@ -142,11 +143,7 @@ enum Command {
     },
     Send(SendPrompt),
     Stop(agent_lifecycle::Stop),
-    Logs {
-        id: String,
-        #[arg(long, default_value_t = 0)]
-        after: i64,
-    },
+    Logs(agent_logs::Logs),
     Wait(wait::Wait),
     /// Execute a host operation with JSON parameters.
     Rpc {
@@ -368,11 +365,7 @@ enum Agent {
         id: String,
     },
     Send(SendPrompt),
-    Logs {
-        id: String,
-        #[arg(long, default_value_t = 0)]
-        after: i64,
-    },
+    Logs(agent_logs::Logs),
     Wait(wait::Wait),
     Attach {
         id: String,
@@ -609,8 +602,13 @@ async fn execute(mut cli: Cli) -> Result<()> {
                 | Command::Usage(_)
                 | Command::Ls(_)
                 | Command::Stop(_)
+                | Command::Logs(_)
                 | Command::Agent(
-                    Agent::Ls(_) | Agent::Inspect(_) | Agent::Stop(_) | Agent::Archive(_)
+                    Agent::Ls(_)
+                        | Agent::Inspect(_)
+                        | Agent::Stop(_)
+                        | Agent::Archive(_)
+                        | Agent::Logs(_)
                 )
         ) || (!cli.quiet && cli.output_format.is_none()),
         "--format and --quiet require a supported view or action"
@@ -621,6 +619,19 @@ async fn execute(mut cli: Cli) -> Result<()> {
         raw_json: cli.json && cli.output_format.is_none(),
     };
     match command {
+        Command::Logs(op) | Command::Agent(Agent::Logs(op)) => {
+            return agent_logs::execute(
+                &home,
+                cli.host.as_deref(),
+                op,
+                agent_logs::Format {
+                    output: cli.output(),
+                    quiet: cli.quiet,
+                    raw_json: cli.json && cli.output_format.is_none(),
+                },
+            )
+            .await;
+        }
         Command::Stop(op) | Command::Agent(Agent::Stop(op)) => {
             return agent_lifecycle::execute(
                 &home,
@@ -811,7 +822,6 @@ async fn execute(mut cli: Cli) -> Result<()> {
         Command::Attach { id } => Command::Agent(Agent::Attach { id }),
         Command::Wait(options) => Command::Agent(Agent::Wait(options)),
         Command::Send(send) => Command::Agent(Agent::Send(send)),
-        Command::Logs { id, after } => Command::Agent(Agent::Logs { id, after }),
         cmd => cmd,
     };
     let stdin_rpc = match &command {
@@ -936,7 +946,7 @@ async fn connected(
             }
             Agent::Stop(_) | Agent::Archive(_) => unreachable!(),
             Agent::Restore { id } => ("agent.restore", json!({"id":id})),
-            Agent::Logs { id, after } => ("agent.logs", json!({"id":id,"after":after})),
+            Agent::Logs(_) => unreachable!(),
             Agent::Rewind(command) => match command {
                 Rewind::From { id, sequence } => (
                     "agent.rewind",
