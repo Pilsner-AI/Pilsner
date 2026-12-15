@@ -11,8 +11,17 @@ pub(super) struct Worker {
     pub dispatch: Arc<Mutex<()>>,
     pub replacing: Arc<AtomicBool>,
     pub retired: Arc<AtomicBool>,
-    pub launch: Value,
+    launch: Arc<std::sync::RwLock<Value>>,
     pub pending: permissions::Pending,
+}
+
+impl Worker {
+    pub(super) fn scope(&self) -> Value {
+        self.launch.read().unwrap().clone()
+    }
+    pub(super) fn set_scope(&self, next: Value) {
+        *self.launch.write().unwrap() = next;
+    }
 }
 
 impl Host {
@@ -79,14 +88,24 @@ impl Host {
             w.wake.notify_one();
             return Ok(());
         }
-        let template = match self.launch_spec(&a).await {
+        // A switch away from a disabled profile must not require the old
+        // executable. The idle template cannot run until dispatch authorizes it.
+        let aid = a.id.clone();
+        let head = self.db.call(move |db| db.next_dispatch(&aid)).await?;
+        let initial = match head.and_then(|h| h.target) {
+            Some(target) => pilsner_storage::switch_target(&a, &target)?,
+            None => a.clone(),
+        };
+        let template = match self.launch_spec(&initial).await {
             Ok(t) => t,
             Err(e) => {
                 let aid = a.id.clone();
                 let message = e.to_string();
-                self.db
+                let event = self
+                    .db
                     .call(move |db| db.record(&aid, "failed", json!({"message":message})))
                     .await?;
+                let _ = self.events.send(json!(event));
                 self.queue_changed(&a.id);
                 return Err(e);
             }
@@ -98,7 +117,9 @@ impl Host {
             dispatch: Default::default(),
             replacing: Default::default(),
             retired: Default::default(),
-            launch: json!({"id":a.id,"workspaceId":a.workspace_id,"provider":a.provider,"model":template.model,"modeId":a.mode_id,"thinkingOptionId":a.thinking_option_id,"options":a.provider_options}),
+            launch: Arc::new(std::sync::RwLock::new(agent_switch::scope(
+                &initial, &template,
+            ))),
             pending: Default::default(),
             wake: Arc::new(Notify::new()),
             runtime: AgentRuntime::spawn_durable_with_permissions(template, send, listener),
@@ -121,10 +142,13 @@ impl Host {
             if let Err(error) = host.drive(&a.id, worker, recv).await {
                 tracing::error!(%error,agent_id=%a.id,"agent execution failed");
                 let id = a.id.clone();
-                let _ = host
+                if let Ok(event) = host
                     .db
                     .call(move |db| db.record(&id, "failed", json!({"message":error.to_string()})))
-                    .await;
+                    .await
+                {
+                    let _ = host.events.send(json!(event));
+                }
                 host.queue_changed(&a.id);
             }
             let mut workers = host.workers.lock().await;
@@ -146,27 +170,26 @@ impl Host {
     ) -> Result<()> {
         let mut shutdown = self.stop.subscribe();
         while !*shutdown.borrow() {
-            let agent = id.to_owned();
             let dispatch = worker.dispatch.lock().await;
             if worker.retired.load(Ordering::Acquire) {
                 return Ok(());
             }
-            let policy = self.policy.clone();
-            let grants = self.grants.clone();
-            let launch = worker.launch.clone();
-            let ready = self
-                .db
-                .call(move |db| {
-                    let Some(next) = db.next_pending(&agent)? else {
-                        return Ok(None);
-                    };
-                    let actor = grants
-                        .take(&agent, &next)
-                        .context("queued prompt requires fresh authorization")?;
-                    actor.check(policy.as_ref(), "agent.turn", &launch)?;
-                    Ok(db.claim_with_parts(&agent)?.map(|claim| (claim, actor)))
-                })
-                .await?;
+            let ready = match self.authorized_claim(id, &worker).await {
+                Ok(ready) => ready,
+                Err(error) => {
+                    let agent = id.to_owned();
+                    let row = self
+                        .db
+                        .call(move |db| {
+                            db.record(&agent, "failed", json!({"message":error.to_string()}))
+                        })
+                        .await?;
+                    self.grants.clear(id);
+                    let _ = self.events.send(json!(row));
+                    self.queue_changed(id);
+                    continue;
+                }
+            };
             let Some((claim, actor)) = ready else {
                 drop(dispatch);
                 tokio::select! {
@@ -187,13 +210,27 @@ impl Host {
                 .as_str()
                 .context("missing message identity")?
                 .to_owned();
+            if let Some(marker) = claim.switch_marker {
+                let _ = self.events.send(json!(marker));
+            }
             let _ = self.events.send(serde_json::to_value(claim.event)?);
+            let scope = worker.scope();
             let _ = self
                 .events
-                .send(json!({"workspaceChanged":worker.launch["workspaceId"]}));
+                .send(json!({"workspaceChanged":scope["workspaceId"]}));
             let mut context = claim.parts.attachments;
             context.retain(|part| part["type"] != "uploaded_file");
             let prompt = attachments::render(&claim.text, &context)?;
+            let prompt = match claim.handoff {
+                Some(summary)
+                    if !context
+                        .iter()
+                        .any(|part| part["contextKind"] == "chat_history") =>
+                {
+                    format!("{summary}\n\n{prompt}")
+                }
+                _ => prompt,
+            };
             let prompt = if let Some(sender) = claim.parts.sender {
                 agent_sender::render(&sender, &prompt, &message_id)
             } else {
@@ -267,7 +304,7 @@ impl Host {
                 if terminal {
                     let _ = self
                         .events
-                        .send(json!({"workspaceChanged":worker.launch["workspaceId"]}));
+                        .send(json!({"workspaceChanged":scope["workspaceId"]}));
                     self.queue_changed(id);
                     break;
                 }

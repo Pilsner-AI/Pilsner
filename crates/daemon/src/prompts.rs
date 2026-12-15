@@ -48,6 +48,7 @@ pub(super) async fn prepare(host: &Host, actor: &Principal, args: &Value) -> Res
         attachments,
         images,
         sender: None,
+        provider_switch: None,
     })
 }
 
@@ -136,7 +137,7 @@ impl Host {
             "clientMessageId":args["clientMessageId"],"clientQueueId":args["clientQueueId"]});
         let method = action.to_owned();
         let policy = self.policy.clone();
-        let launch = worker.as_ref().map(|w| w.launch.clone());
+        let launch = worker.as_ref().map(Worker::scope);
         let (record, mut receipt) = self
             .db
             .call(move |db| {

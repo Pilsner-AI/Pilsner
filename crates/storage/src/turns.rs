@@ -1,6 +1,25 @@
 use super::*;
 use serde_json::json;
 
+pub struct DispatchHead {
+    pub id: String,
+    pub target: Option<Value>,
+    pub has_images: bool,
+}
+
+fn optional_json(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<Option<Value>> {
+    row.get::<_, Option<String>>(index)?
+        .map(|s| serde_json::from_str(&s))
+        .transpose()
+        .map_err(|e| {
+            rusqlite::Error::FromSqlConversionFailure(
+                index,
+                rusqlite::types::Type::Text,
+                Box::new(e),
+            )
+        })
+}
+
 pub(super) fn append(tx: &Transaction<'_>, agent: &str, kind: &str, data: &Value) -> Result<Event> {
     let event=tx.query_row("INSERT INTO timeline(agent_id,seq,kind,data) VALUES (?1,1+coalesce((SELECT max(seq) FROM timeline WHERE agent_id=?1),0),?2,?3) RETURNING *",params![agent,kind,data.to_string()],records::event)?;
     tx.execute(
@@ -11,6 +30,12 @@ pub(super) fn append(tx: &Transaction<'_>, agent: &str, kind: &str, data: &Value
 }
 
 impl Store {
+    pub fn has_message_receipt(&self, key: &str) -> Result<bool> {
+        Ok(self
+            .0
+            .prepare_cached("SELECT 1 FROM operations WHERE kind='message' AND key=?1")?
+            .exists([key])?)
+    }
     pub fn has_agent_receipt(&self, key: &str) -> Result<bool> {
         Ok(self
             .0
@@ -207,7 +232,7 @@ impl Store {
     }
     fn queue_rows(&self, agent: &str, external: bool) -> Result<Vec<Pending>> {
         let mut q=self.0.prepare("SELECT CASE WHEN ?2 THEN coalesce(client_id,id) ELSE id END,
-            agent_id,prompt,held,enqueued_at,dispatch='steering',attachments,coalesce(i.image_count,0),sender
+            agent_id,prompt,held,enqueued_at,dispatch='steering',attachments,coalesce(i.image_count,0),sender,provider_switch
             FROM queue q LEFT JOIN queue_images i ON i.message_id=q.id
             WHERE agent_id=?1 AND dispatch IN ('pending','steering') ORDER BY ordinal")?;
         Ok(q.query_map(params![agent, external], |r| {
@@ -226,17 +251,8 @@ impl Store {
                     )
                 })?,
                 image_count: usize::from(r.get::<_, u8>(7)?),
-                sender: r
-                    .get::<_, Option<String>>(8)?
-                    .map(|s| serde_json::from_str(&s))
-                    .transpose()
-                    .map_err(|e| {
-                        rusqlite::Error::FromSqlConversionFailure(
-                            8,
-                            rusqlite::types::Type::Text,
-                            Box::new(e),
-                        )
-                    })?,
+                sender: optional_json(r, 8)?,
+                provider_switch: optional_json(r, 9)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?)
@@ -299,21 +315,43 @@ impl Store {
     pub fn next_pending(&self, agent: &str) -> Result<Option<String>> {
         Ok(self.0.query_row("SELECT id FROM queue WHERE agent_id=?1 AND held=0 AND dispatch='pending' ORDER BY ordinal LIMIT 1",[agent], |r|r.get(0)).optional()?)
     }
+    pub fn next_dispatch(&self, agent: &str) -> Result<Option<DispatchHead>> {
+        Ok(self.0.prepare_cached(
+            "SELECT id,provider_switch,EXISTS(SELECT 1 FROM queue_images WHERE message_id=q.id)
+             FROM queue q WHERE agent_id=?1 AND held=0 AND dispatch='pending' ORDER BY ordinal LIMIT 1"
+        )?.query_row([agent], |r| Ok(DispatchHead {
+            id: r.get(0)?, target: optional_json(r, 1)?, has_images: r.get(2)?
+        })).optional()?)
+    }
     pub fn pending_has_parts(&self, agent: &str, msg: &str) -> Result<bool> {
         Ok(self.0.query_row(
-            "SELECT attachments!='[]' OR EXISTS(SELECT 1 FROM queue_images WHERE message_id=q.id)
+            "SELECT provider_switch IS NOT NULL OR attachments!='[]' OR EXISTS(SELECT 1 FROM queue_images WHERE message_id=q.id)
             FROM queue q WHERE agent_id=?1 AND id=?2 AND dispatch='pending'",
             params![agent, msg],
             |r| r.get(0),
         )?)
     }
     pub fn claim(&mut self, agent: &str) -> Result<Option<(String, Event)>> {
-        Ok(self.claim_inner(agent, false)?.map(|p| (p.text, p.event)))
+        Ok(self
+            .claim_inner(agent, false, None)?
+            .map(|p| (p.text, p.event)))
     }
     pub fn claim_with_parts(&mut self, agent: &str) -> Result<Option<ClaimedPrompt>> {
-        self.claim_inner(agent, true)
+        self.claim_inner(agent, true, None)
     }
-    fn claim_inner(&mut self, agent: &str, accept_parts: bool) -> Result<Option<ClaimedPrompt>> {
+    pub fn claim_authorized(
+        &mut self,
+        agent: &str,
+        expected: &str,
+    ) -> Result<Option<ClaimedPrompt>> {
+        self.claim_inner(agent, true, Some(expected))
+    }
+    fn claim_inner(
+        &mut self,
+        agent: &str,
+        accept_parts: bool,
+        expected: Option<&str>,
+    ) -> Result<Option<ClaimedPrompt>> {
         let tx = self.0.transaction()?;
         if tx
             .prepare("SELECT 1 FROM queue WHERE agent_id=?1 AND dispatch='started'")?
@@ -321,9 +359,9 @@ impl Store {
         {
             return Ok(None);
         }
-        let Some((msg, text, client_id, attachments, images, sender)) = tx
+        let Some((msg, text, client_id, attachments, images, sender, provider_switch)) = tx
             .query_row(
-                "SELECT id,prompt,COALESCE(client_id,id),attachments,coalesce(i.images,'[]'),sender
+                "SELECT id,prompt,COALESCE(client_id,id),attachments,coalesce(i.images,'[]'),sender,provider_switch
              FROM queue q LEFT JOIN queue_images i ON i.message_id=q.id
              WHERE agent_id=?1 AND held=0 AND dispatch='pending' ORDER BY ordinal LIMIT 1",
                 [agent],
@@ -334,7 +372,8 @@ impl Store {
                         r.get::<_, String>(2)?,
                         r.get::<_, String>(3)?,
                         r.get::<_, String>(4)?,
-                        r.get::<_, Option<String>>(5)?,
+                        optional_json(r, 5)?,
+                        optional_json(r, 6)?,
                     ))
                 },
             )
@@ -342,15 +381,27 @@ impl Store {
         else {
             return Ok(None);
         };
+        ensure!(
+            expected.is_none_or(|id| id == msg),
+            "queue head changed during authorization"
+        );
         let parts = PromptParts {
             attachments: serde_json::from_str(&attachments)?,
             images: serde_json::from_str(&images)?,
-            sender: sender.map(|s| serde_json::from_str(&s)).transpose()?,
+            sender,
+            provider_switch,
         };
         ensure!(
-            accept_parts || (parts.is_empty() && parts.sender.is_none()),
+            accept_parts
+                || (parts.is_empty() && parts.sender.is_none() && parts.provider_switch.is_none()),
             "rich prompt requires attachment-aware dispatch"
         );
+        let (switch_marker, handoff) = if let Some(target) = &parts.provider_switch {
+            let (_, marker, text) = provider_switch::apply(&tx, agent, target)?;
+            (marker, text)
+        } else {
+            (None, None)
+        };
         tx.execute("UPDATE queue SET dispatch='started' WHERE id=?1", [&msg])?;
         tx.execute("UPDATE agents SET status='running' WHERE id=?1", [agent])?;
         let mut data = json!({"text":text,"clientMessageId":client_id});
@@ -375,7 +426,13 @@ impl Store {
         }
         let event = append(&tx, agent, "user_message", &data)?;
         tx.commit()?;
-        Ok(Some(ClaimedPrompt { text, event, parts }))
+        Ok(Some(ClaimedPrompt {
+            text,
+            event,
+            parts,
+            switch_marker,
+            handoff,
+        }))
     }
 
     /// Reserve the item before crossing the process boundary. Recovery must
@@ -400,7 +457,7 @@ impl Store {
         let tx = self.0.transaction()?;
         let (text,client,sender):(String,String,Option<String>)=tx.query_row(
             "UPDATE queue SET dispatch='steering' WHERE agent_id=?1 AND id=?2 AND dispatch='pending' AND held=0
-            AND (?3 OR sender IS NULL) AND attachments='[]' AND NOT EXISTS(SELECT 1 FROM queue_images WHERE message_id=?2)
+            AND (?3 OR sender IS NULL) AND provider_switch IS NULL AND attachments='[]' AND NOT EXISTS(SELECT 1 FROM queue_images WHERE message_id=?2)
             AND EXISTS(SELECT 1 FROM queue WHERE agent_id=?1 AND dispatch='started') RETURNING prompt,coalesce(client_id,id),sender",
             params![agent,msg,attributed], |row|Ok((row.get(0)?,row.get(1)?,row.get(2)?)))?;
         let sender = sender.map(|s| serde_json::from_str(&s)).transpose()?;

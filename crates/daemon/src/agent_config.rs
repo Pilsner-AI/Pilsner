@@ -85,8 +85,7 @@ impl Host {
             .await?;
         }
         let launch = self.launch_spec(&next).await?;
-        let scope = json!({"id":id, "workspaceId":next.workspace_id, "provider":next.provider,
-            "model":launch.model, "modeId":next.mode_id, "thinkingOptionId":next.thinking_option_id,"options":next.provider_options});
+        let scope = agent_switch::scope(&next, &launch);
         actor.check(self.policy.as_ref(), "agent.configure.effective", &scope)?;
         let updated = self
             .db

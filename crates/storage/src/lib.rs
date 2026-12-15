@@ -6,8 +6,11 @@ mod backup;
 mod diagnostics;
 mod directory;
 mod finish;
+mod handoff;
+mod provider_switch;
 pub use directory::{WorkspacePage, WorkspaceRow};
 pub use finish::FinishState;
+pub use provider_switch::switch_target;
 mod history;
 mod prompt_parts;
 pub use history::{HistoryPage, HistoryRow};
@@ -26,10 +29,10 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{path::Path, time::Duration};
-pub use turns::{SteerResult, Window};
+pub use turns::{DispatchHead, SteerResult, Window};
 
 pub struct Store(Connection);
-const SCHEMA_VERSION: i64 = 12;
+const SCHEMA_VERSION: i64 = 13;
 
 /// A caller supplies the same key and body when retrying a lost response.
 fn receipt(
@@ -151,6 +154,9 @@ impl Store {
             }
             if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 11 {
                 tx.execute_batch(include_str!("012-queue-sender.sql"))?;
+            }
+            if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 12 {
+                tx.execute_batch(include_str!("013-provider-switch.sql"))?;
             }
             ensure!(
                 tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?

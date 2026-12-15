@@ -348,9 +348,11 @@
     "capability": "timeline_provider_switches",
     "source": "paseo/packages/protocol/src/client-capabilities.ts",
     "target": "transport",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Old and new handshake",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-switch.mjs"
+    ]
   },
   {
     "id": "CAP-9036DB0DE941",
@@ -10899,9 +10901,11 @@
     "capability": "agent.provider.switch.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-switch.mjs"
+    ]
   },
   {
     "id": "WIRE-43F6103995AD",
@@ -11125,9 +11129,11 @@
     "capability": "provider_switch",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-switch.mjs"
+    ]
   },
   {
     "id": "WIRE-4CEDFCA8FAFA",
@@ -12048,9 +12054,11 @@
     "capability": "agent.provider.switch.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-switch.mjs"
+    ]
   },
   {
     "id": "WIRE-74AC2F85C410",

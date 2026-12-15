@@ -146,6 +146,7 @@ pub fn migrate(options: &MigrationOptions) -> Result<MigrationReport> {
     tx.execute_batch(include_str!("../../storage/src/010-agent-options.sql"))?;
     tx.execute_batch(include_str!("../../storage/src/011-prompt-parts.sql"))?;
     tx.execute_batch(include_str!("../../storage/src/012-queue-sender.sql"))?;
+    tx.execute_batch(include_str!("../../storage/src/013-provider-switch.sql"))?;
     ensure!(
         !tx.prepare("PRAGMA foreign_key_check")?.exists([])?,
         "foreign key verification failed"

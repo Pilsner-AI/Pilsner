@@ -380,6 +380,7 @@ fn classify(method: &str) -> Option<Action> {
     Some(match method {
         "agent.create" | "agent.create.request" | "create_agent_request" => Action::AgentCreate,
         "agent.send"
+        | "agent.provider.switch.request"
         | "send_agent_message_request"
         | "queue.promote"
         | "queue.edit"

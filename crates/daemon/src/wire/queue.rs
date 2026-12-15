@@ -23,6 +23,9 @@ fn item(row: &Pending, position: usize) -> Value {
     if let Some(sender) = &row.sender {
         result["sender"] = sender.clone();
     }
+    if let Some(target) = &row.provider_switch {
+        result["providerSwitch"] = target.clone();
+    }
     result
 }
 
@@ -43,6 +46,11 @@ impl View {
             let mut digest = Sha256::new();
             digest.update([index as u8, row.held as u8, row.dispatching as u8]);
             digest.update(row.prompt.as_bytes());
+            if let Some(target) = &row.provider_switch {
+                digest.update([2]);
+                serde_json::to_writer(&mut digest, target)
+                    .expect("JSON switch target serializes to digest");
+            }
             if let Some(sender) = &row.sender {
                 digest.update([1]);
                 serde_json::to_writer(&mut digest, sender)

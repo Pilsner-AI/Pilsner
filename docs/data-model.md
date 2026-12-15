@@ -23,6 +23,7 @@ The host and migration crates share the following numbered schema transitions:
 | 10 | Per-agent provider options. Existing agents and imports start with an empty object; the empty object is omitted from historical creation digests. |
 | 11 | Normalized queue attachments and private queue_images rows, deleted with their message. Pre-upgrade prompts retain their identity. Minimum reader 11. |
 | 12 | Optional queue sender metadata. Unsourced rows and historical operation digests are unchanged. Minimum reader 12. |
+| 13 | Optional provider target on a queued prompt and a partial index on active switch markers. Minimum reader 13. |
 
 Workspace archive and restore update the date and visibility in one
 transaction. A repeated archive keeps its original date. Earlier imports
@@ -71,6 +72,13 @@ inactive imports. A rejected insert or edit rolls back its revision and
 receipt. The public queue includes context and an image count, never raw
 image bytes. Canonical user events preserve original text, client identity
 and counts. Provider-only context is assembled at dispatch.
+
+A provider change binds the target settings to the prompt receipt. The claim
+checks the authorized queue head, writes any new provider, resets obsolete
+native state, appends the segment boundary and stores the user message in one
+transaction. The marker records counts and source/target references. Handoff
+text only exists in memory. A same-provider update retains the native handle
+and does not open a new segment. A rewind cannot retire a prior segment.
 
 Imported pending records have a distinct inactive dispatch state. Original
 queue JSON, recipient counters and imported settings remain in import metadata.

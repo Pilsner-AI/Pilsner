@@ -487,20 +487,25 @@ async fn start_host(home: &Path, start: Start) -> Result<Value> {
         .stdout(log.try_clone()?)
         .stderr(log)
         .spawn()?;
-    for _ in 0..150 {
+    // Durable schema creation and pre-upgrade backups can outlast a short
+    // polling budget on a busy volume. Bound the handshake as well as retries.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    while tokio::time::Instant::now() < deadline {
         if let Some(exit) = child.try_wait()? {
             anyhow::bail!(
                 "daemon startup failed ({exit}); inspect {}",
                 home.join("logs/daemon.log").display()
             );
         }
-        if let Ok(mut client) = connect(home, None).await {
-            return client.request("status", json!({})).await;
+        if let Ok(Ok(mut client)) = tokio::time::timeout_at(deadline, connect(home, None)).await {
+            return tokio::time::timeout_at(deadline, client.request("status", json!({})))
+                .await
+                .context("daemon connected but did not report its status")?;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     anyhow::bail!(
-        "daemon did not report ready; inspect {}",
+        "daemon did not report ready within 30 seconds; check status before retrying and inspect {}",
         home.join("logs/daemon.log").display()
     )
 }

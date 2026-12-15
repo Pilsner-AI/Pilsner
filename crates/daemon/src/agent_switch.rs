@@ -1,0 +1,232 @@
+//! A switch is a durable prompt, not a change to the currently running turn.
+use super::*;
+use crate::{access::Principal, dispatch::string, execution::Worker};
+use pilsner_providers::LaunchRequest;
+use pilsner_storage::{Agent, ClaimedPrompt, switch_target};
+
+fn target(m: &Value) -> Result<Value> {
+    let provider = agent_config::choice(&m["provider"])?.context("missing provider")?;
+    let mut target = json!({"provider": provider});
+    for key in ["model", "modeId", "thinkingOptionId"] {
+        if let Some(value) = m.get(key) {
+            target[key] = json!(agent_config::choice(value)?);
+        }
+    }
+    if let Some(options) = m.get("providerOptions") {
+        provider_options::apply(&mut Default::default(), options)?;
+        target["providerOptions"] = options.clone();
+    }
+    Ok(target)
+}
+
+pub(super) fn scope(a: &Agent, launch: &LaunchRequest) -> Value {
+    json!({"id":a.id, "workspaceId":a.workspace_id, "provider":a.provider,
+        "model":launch.model, "modeId":a.mode_id, "thinkingOptionId":a.thinking_option_id,
+        "options":a.provider_options})
+}
+
+impl Host {
+    async fn prepare_switch(
+        &self,
+        actor: &Principal,
+        current: &Agent,
+        target: &Value,
+        images: bool,
+    ) -> Result<(LaunchRequest, Value)> {
+        let next = switch_target(current, target)?;
+        if images {
+            prompts::check_adapter(&self.config.read().await.catalog, &next.provider)?;
+        }
+        let launch = self.launch_spec(&next).await?;
+        let effective = scope(&next, &launch);
+        actor.check(
+            self.policy.as_ref(),
+            "agent.configure.effective",
+            &effective,
+        )?;
+        self.validate_options(
+            actor,
+            &effective,
+            &next.provider,
+            next.model.as_deref(),
+            &next.provider_options,
+        )
+        .await?;
+        Ok((launch, effective))
+    }
+
+    pub(super) async fn switch_provider(
+        self: &Arc<Self>,
+        actor: &Principal,
+        m: &Value,
+    ) -> Result<Value> {
+        let identifier = string(m, "agentId")?;
+        let key = string(m, "messageId")?;
+        ensure!(key.len() <= 256, "invalid message id");
+        let queued = m.get("activeTurnBehavior").is_some();
+        ensure!(
+            !queued || m["activeTurnBehavior"] == "queue",
+            "invalid switch behavior"
+        );
+        let text = m["text"].as_str().context("missing text")?.to_owned();
+        let target = target(m)?;
+        let id = self
+            .db
+            .call(move |db| db.resolve_agent_id(&identifier))
+            .await?;
+        actor.check(self.policy.as_ref(), "agent.get", &json!({"id":id}))?;
+        let mut parts = prompts::prepare(
+            self,
+            actor,
+            &json!({"prompt":text, "attachments":m["attachments"], "images":m["images"]}),
+        )
+        .await?;
+        let aid = id.clone();
+        let receipt = key.clone();
+        let (before, replay) = self
+            .db
+            .call(move |db| Ok((db.agent(&aid)?, db.has_message_receipt(&receipt)?)))
+            .await?;
+        if !replay {
+            self.prepare_switch(actor, &before, &target, !parts.images.is_empty())
+                .await?;
+        }
+        parts.provider_switch = Some(target);
+        let worker = self.workers.lock().await.get(&id).cloned();
+        let guard = if let Some(w) = &worker {
+            Some(w.dispatch.lock().await)
+        } else {
+            None
+        };
+        let mut events = self.events.subscribe();
+        let grants = self.grants.clone();
+        let principal = actor.clone();
+        let client_id = key.clone();
+        let (agent, new, pending) = self
+            .db
+            .call(move |db| {
+                let id = &before.id;
+                let agent = db.agent(id)?;
+                if !db.has_message_receipt(&key)? {
+                    db.queue_revision(id)?;
+                    ensure!(
+                        queued || matches!(agent.status.as_str(), "idle" | "error"),
+                        "agent is busy; queue the provider switch"
+                    );
+                    ensure!(
+                        agent.provider == before.provider
+                            && agent.model == before.model
+                            && agent.mode_id == before.mode_id
+                            && agent.thinking_option_id == before.thinking_option_id
+                            && agent.provider_options == before.provider_options,
+                        "agent configuration changed; retry the switch"
+                    );
+                }
+                let (msg, new) = db.enqueue_with_parts(id, &key, &text, Some(&key), &parts)?;
+                if new {
+                    grants.assign(id, &msg, principal);
+                }
+                let pending = !new
+                    && db.resolve_queue_id(id, &key)?.is_some()
+                    && !db.dispatching(id, &msg)?;
+                Ok((agent, new, pending))
+            })
+            .await?;
+        drop(guard);
+        if new {
+            self.queue_changed(&id);
+            self.kick(agent).await?;
+        }
+        let mut result = json!({"agentId":id,"accepted":true,"error":null});
+        if queued || pending {
+            result["deliveryStatus"] = json!("queued");
+            result["messageId"] = json!(client_id);
+        } else if new {
+            // The accepted work outlives this socket. Do not send an old provider
+            // snapshot while the worker is still checking the destination.
+            let started = tokio::time::timeout(Duration::from_secs(10), async {
+                while let Ok(event) = events.recv().await {
+                    if event["agentId"] != id {
+                        continue;
+                    }
+                    if event["kind"] == "user_message"
+                        && event["data"]["clientMessageId"] == client_id
+                    {
+                        return Ok(true);
+                    }
+                    if event["kind"] == "failed" {
+                        anyhow::bail!(
+                            "{}",
+                            event["data"]["message"]
+                                .as_str()
+                                .unwrap_or("provider switch failed")
+                        );
+                    }
+                }
+                Ok::<_, anyhow::Error>(false)
+            })
+            .await
+            .unwrap_or(Ok(false))?;
+            if !started {
+                result["deliveryStatus"] = json!("queued");
+                result["messageId"] = json!(client_id);
+            }
+        }
+        Ok(result)
+    }
+
+    // The worker dispatch gate remains held across preflight, claim and rebind.
+    // Never consult a provider or wait for discovery on the SQLite actor.
+    pub(super) async fn authorized_claim(
+        &self,
+        id: &str,
+        worker: &Worker,
+    ) -> Result<Option<(ClaimedPrompt, Principal)>> {
+        let aid = id.to_owned();
+        let grants = self.grants.clone();
+        let Some((head, actor, current)) = self
+            .db
+            .call(move |db| {
+                let Some(head) = db.next_dispatch(&aid)? else {
+                    return Ok(None);
+                };
+                let actor = grants
+                    .take(&aid, &head.id)
+                    .context("queued prompt requires fresh authorization")?;
+                let current = db.agent(&aid)?;
+                Ok(Some((head, actor, current)))
+            })
+            .await?
+        else {
+            return Ok(None);
+        };
+        let (template, effective) = if let Some(target) = &head.target {
+            self.prepare_switch(&actor, &current, target, head.has_images)
+                .await?
+        } else {
+            // The first pending switch may have been withdrawn or held after
+            // the worker was created. Never inherit its provisional template.
+            let template = self.launch_spec(&current).await?;
+            if head.has_images {
+                prompts::check_adapter(&self.config.read().await.catalog, &current.provider)?;
+            }
+            let effective = scope(&current, &template);
+            (template, effective)
+        };
+        let aid = id.to_owned();
+        let policy = self.policy.clone();
+        let principal = actor.clone();
+        let checked = effective.clone();
+        let claim = self
+            .db
+            .call(move |db| {
+                principal.check(policy.as_ref(), "agent.turn", &checked)?;
+                db.claim_authorized(&aid, &head.id)
+            })
+            .await?;
+        let Some(claim) = claim else { return Ok(None) };
+        worker.runtime.rebind_idle(template).await?;
+        worker.set_scope(effective);
+        Ok(Some((claim, actor)))
+    }
+}

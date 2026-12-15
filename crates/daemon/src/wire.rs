@@ -132,7 +132,7 @@ async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<(Value, Origin,
     }
     send(ws,session_frame("status",json!({"status":"server_info","protocolVersion":1,"serverId":host.server_id,
        "hostname":"Pilsner","version":env!("CARGO_PKG_VERSION"),"localCredentialAuth":local,"passwordConfigured":pass.is_some(),
-       "features":{"pilsnerFinishRecord":true,"agentActiveTurnBehaviors":true,"uploadedImageAttachments":cfg!(unix),"providerOptionControls":true,"agentConfigApply":true,"archiveHeads":true,"workspaceArchiveList":true,"workspaceRecovery":true,"workspaceArchiveUndo":true,
+       "features":{"providerSwitching":true,"pilsnerFinishRecord":true,"agentActiveTurnBehaviors":true,"uploadedImageAttachments":cfg!(unix),"providerOptionControls":true,"agentConfigApply":true,"archiveHeads":true,"workspaceArchiveList":true,"workspaceRecovery":true,"workspaceArchiveUndo":true,
        "archivedAgentsFilter":true,"agentHistorySearch":true,"rewind":true,"timelineRewindOperations":hello["capabilities"]["timeline_rewind_operations"]==true,"ownedSubscriptions":true,"explicitEventSubscriptions":true,"agentMessageQueue":true,"nonAgentMessageQueue":true,"providerUsageList":true,"selectiveAgentTimeline":true,"workspaceMultiplicity":true,"projectList":true,"pilsnerProjection":true,"providersSnapshot":true,"terminalCollection":true,"terminal-restore-modes":true}}))).await?;
     Ok((hello["capabilities"].clone(), origin, session))
 }
@@ -142,6 +142,7 @@ async fn handle(
     m: &Value,
     watch: &mut HashSet<String>,
     agent_behaviors: bool,
+    provider_switches: bool,
 ) -> Result<Value> {
     if let Some(frame) = h.index_wire(m).await? {
         return Ok(frame);
@@ -178,7 +179,15 @@ async fn handle(
             let result = match action {
                 "daemon.stop" => json!({"stopping":true}),
                 "watch" => {
-                    watch.insert(super::dispatch::string(&m["args"], "id")?);
+                    let id = super::dispatch::string(&m["args"], "id")?;
+                    ensure!(
+                        watch.len() < 1024 || watch.contains(&id),
+                        "watch limit reached"
+                    );
+                    principal.check(h.policy.as_ref(), "agent.logs", &json!({"id":id}))?;
+                    let aid = id.clone();
+                    h.db.call(move |db| db.timeline_binding(&aid)).await?;
+                    watch.insert(id);
                     json!({"subscribed":true})
                 }
                 _ => {
@@ -253,7 +262,7 @@ async fn handle(
         }
         "fetch_agent_timeline_request" => Ok(frame(
             "fetch_agent_timeline_response",
-            timeline::history(h, m).await?,
+            timeline::history(h, m, provider_switches).await?,
         )),
         action if pilsner_forge::ForgeBridge::handles_wire(action) => {
             let cwd = super::dispatch::string(m, "cwd")?;
@@ -458,6 +467,19 @@ async fn handle(
             }
             Ok(frame("workspace.create.response", response))
         }
+        "agent.provider.switch.request" => {
+            let mut payload = match h.switch_provider(principal, m).await {
+                Ok(receipt) => receipt,
+                Err(e) => json!({"agentId":m["agentId"],"accepted":false,"error":e.to_string()}),
+            };
+            if let Some(id) = payload["agentId"].as_str()
+                && payload["accepted"] == true
+                && let Ok(agent) = timeline::snapshot_for(h, id.to_owned()).await
+            {
+                payload["agent"] = agent;
+            }
+            Ok(frame("agent.provider.switch.response", payload))
+        }
         "send_agent_message_request" => {
             let source = m.get("sourceAgentId").is_some();
             let behavior = match (source, agent_behaviors, m.get("activeTurnBehavior")) {
@@ -561,6 +583,7 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
     let mut subs = subscriptions::Subscriptions {
         owned: capabilities["owned_subscriptions"] == true,
         rewind: capabilities["timeline_rewind_operations"] == true,
+        provider_switches: capabilities["timeline_provider_switches"] == true,
         ..Default::default()
     };
     loop {
@@ -631,6 +654,8 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                 }
                 if let Some(id)=ev["queueChanged"].as_str(){
                     if waits.update(&h,&principal,&mut ws,id).await.is_err(){break;}
+                    if watches.contains(id) && (authorized("agent.get",&json!({"id":id})).is_err()
+                        || send(&mut ws,session_frame("pilsner.event",json!({"agentId":id,"kind":"queue_changed"}))).await.is_err()){break;}
                     if queues.watches(id) && (authorized("agent.queue.sync.request",&json!({"args":{"agentId":id}})).is_err()
                         || queues.updates(&h,id,&mut ws).await.is_err()){break;}
                     continue;
@@ -640,7 +665,8 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                         && waits.update(&h,&principal,&mut ws,id).await.is_err(){break;}
                     if subs.agent(&h,&principal,&mut ws,id,&ev).await.is_err(){break;}
                     if ev.get("permission").is_some(){continue;}
-                    if watches.contains(id) && send(&mut ws,session_frame("pilsner.event",ev)).await.is_err(){break}
+                    if watches.contains(id) && (authorized("agent.logs",&json!({"id":id})).is_err()
+                        || send(&mut ws,session_frame("pilsner.event",ev)).await.is_err()){break}
                 }
             },
             next=ws.recv()=>{
@@ -823,14 +849,18 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                             let ids:Vec<String>=serde_json::from_value(m["agentIds"].clone()).unwrap_or_default();
                             if ids.len()>1024{break;}
                             let selected=ids.clone();
-                            let Ok(providers)=h.db.call(move|db|Ok(selected.into_iter().filter_map(|id|db.timeline_binding(&id).ok().map(|binding|(id,binding))).collect::<HashMap<_,_>>())).await else{break};
+                            let Ok(providers)=h.db.call(move|db|Ok(selected.into_iter().filter_map(|id|{
+                                let (provider, epoch) = db.timeline_binding(&id).ok()?;
+                                let segment = db.active_segment(&id).ok()?;
+                                Some((id,(provider,epoch,segment)))
+                            }).collect::<HashMap<_,_>>())).await else{break};
                             let mut response=json!({"requestId":m["requestId"],"agentIds":ids});
                             let sub=if subs.owned{let key=pilsner_domain::id("sub");response["subscriptionId"]=json!(key);key}else{String::new()};
                             subs.timelines.insert(sub,providers);
                             if send(&mut ws,session_frame("agent.timeline.set_subscription.response",response)).await.is_err(){break;}
                             continue;
                         }
-                        let mut reply=match handle(&h,&principal,m,&mut watches,capabilities["agent_active_turn_behaviors"]==true).await{
+                        let mut reply=match handle(&h,&principal,m,&mut watches,capabilities["agent_active_turn_behaviors"]==true,subs.provider_switches).await{
                             Ok(v)=>v,
                             Err(e)=>protocol_error(&m["requestId"],&e.to_string())
                         };

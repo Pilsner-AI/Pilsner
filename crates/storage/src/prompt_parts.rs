@@ -8,12 +8,15 @@ pub struct PromptParts {
     pub attachments: Vec<Value>,
     pub images: Vec<Value>,
     pub sender: Option<Value>,
+    pub provider_switch: Option<Value>,
 }
 
 pub struct ClaimedPrompt {
     pub text: String,
     pub event: Event,
     pub parts: PromptParts,
+    pub switch_marker: Option<Event>,
+    pub handoff: Option<String>,
 }
 
 impl PromptParts {
@@ -22,6 +25,11 @@ impl PromptParts {
     }
 
     pub(super) fn bind(&self, body: &mut Value) -> Result<()> {
+        if let Some(target) = &self.provider_switch {
+            body.as_array_mut()
+                .context("invalid receipt payload")?
+                .push(json!({"providerSwitch":target}));
+        }
         if let Some(sender) = &self.sender {
             // A renamed agent retains its original message identity.
             body.as_array_mut()
@@ -55,14 +63,15 @@ impl PromptParts {
             "prompt is empty"
         );
         tx.execute(
-            "INSERT INTO queue(id,agent_id,prompt,client_id,attachments,sender) VALUES(?1,?2,?3,?4,?5,?6)",
+            "INSERT INTO queue(id,agent_id,prompt,client_id,attachments,sender,provider_switch) VALUES(?1,?2,?3,?4,?5,?6,?7)",
             params![
                 id,
                 agent,
                 text,
                 client_id,
                 serde_json::to_string(&self.attachments)?,
-                self.sender.as_ref().map(serde_json::to_string).transpose()?
+                self.sender.as_ref().map(serde_json::to_string).transpose()?,
+                self.provider_switch.as_ref().map(serde_json::to_string).transpose()?
             ],
         )?;
         if !self.images.is_empty() {
@@ -84,7 +93,7 @@ impl PromptParts {
 pub(super) fn check_budget(tx: &Transaction<'_>, agent: &str) -> Result<()> {
     let bytes: i64 = tx.query_row(
         "SELECT coalesce(sum(octet_length(json_quote(q.prompt)) + octet_length(q.attachments) + coalesce(octet_length(q.sender),0)
-            + coalesce(octet_length(i.images),0)),0)
+            + coalesce(octet_length(i.images),0) + coalesce(octet_length(q.provider_switch),0)),0)
          FROM queue q LEFT JOIN queue_images i ON i.message_id=q.id
          WHERE q.agent_id=?1 AND q.dispatch!='imported'",
         [agent],

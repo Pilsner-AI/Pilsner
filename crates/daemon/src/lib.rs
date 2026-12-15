@@ -2,6 +2,7 @@
 pub mod access;
 mod agent_config;
 mod agent_sender;
+mod agent_switch;
 mod attachments;
 mod config;
 mod diagnostics;

@@ -65,6 +65,16 @@ Wait accepts an exact title or unique ID prefix. A timeout leaves the turn
 running. The JSON result includes `status` and `lastMessage`. When status
 is `permission`, inspect `pendingPermissions` before resolving the request.
 
+Use `pilsner attach AGENT_ID` to follow a running conversation. Both interactive
+`run` and `attach` replay saved output and then stream new events. They can
+resume on the same host after a short disconnect without resubmitting the prompt.
+Use `--json attach` to see the individual timeline rows.
+
+In the workspace composer, select a different provider and model before sending
+the next message to move a conversation. The target receives a bounded summary
+of earlier messages. Switching back starts a fresh native session. Stop holds
+pending switches along with the rest of the queue.
+
 Each key under `providers` in config.json describes a launch profile. For example:
 
     {"providers":{"team":{"adapter":"acp","command":"/opt/team/agent",

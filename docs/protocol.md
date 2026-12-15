@@ -184,6 +184,27 @@ connection. Older clients queue source messages unless they explicitly
 interrupt. The raw event preserves user text separately from the sender;
 the pinned timeline and provider receive the escaped attribution marker.
 
+When `features.providerSwitching` is true, send `agent.provider.switch.request`
+with `agentId`, `provider`, `text` and a stable `messageId`. The optional
+`activeTurnBehavior: "queue"` allows deferred delivery; direct changes require
+an idle or failed agent. Model, mode, thinking, provider options, images and
+context belong to that message. A queued response includes the client ID and
+`deliveryStatus: "queued"`. Dispatch rechecks permission for the resolved
+destination and holds the queue on refusal. The target gets at most 80 projected
+history items within 100,000 UTF-16 units from a suffix of at most 512 rows and
+512 KiB. An explicit chat-history attachment replaces this generated context.
+Raw tool payloads, reasoning and images are excluded from the history summary.
+
+Only sockets advertising `timeline_provider_switches` receive `provider_switch`
+markers. All clients receive original provider labels and the active segment's
+starting sequence, including on pages from older segments.
+
+The native CLI registers a socket-local `watch` before loading 250-row log
+pages. It emits contiguous live rows, fills gaps from storage and resumes from
+the last printed sequence after up to three reconnect attempts to the same
+server. `queue_changed` wakes status reconciliation without adding a row.
+Quiet connections reconcile after 30 seconds. JSON run uses the finish wait.
+
 A live permission uses agent_permission_request and a matching
 agent_permission_response. Requests are scoped to a running provider and an
 agent. Supported decisions are allow once, deny and cancel. A resolved ID cannot

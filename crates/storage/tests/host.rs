@@ -42,6 +42,65 @@ fn prepare(db: &mut Store) -> anyhow::Result<Agent> {
 }
 
 #[test]
+fn switched_claim_commits_one_segment_and_survives_lost_acknowledgement() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("host.db");
+    let mut db = Store::open(&path)?;
+    let id = prepare(&mut db)?.id;
+    db.claim(&id)?;
+    db.record(&id, "session_started", json!({"session_id":"old-session"}))?;
+    db.record(&id, "text_delta", json!({"text":"prior work"}))?;
+    let parts = PromptParts {
+        provider_switch: Some(json!({"provider":"pi","model":"review"})),
+        ..Default::default()
+    };
+    let (msg, _) =
+        db.enqueue_with_parts(&id, "switch", "continue", Some("client-switch"), &parts)?;
+    assert!(db.begin_attributed_steer(&id, &msg).is_err());
+    db.record(&id, "completed", json!({}))?;
+    assert!(db.claim(&id).is_err());
+    assert!(db.claim_authorized(&id, "stale-head").is_err());
+    assert_eq!(db.active_segment(&id)?, 0);
+    assert_eq!(db.agent(&id)?.session_id.as_deref(), Some("old-session"));
+    let claim = db.claim_authorized(&id, &msg)?.unwrap();
+    let seq = claim.switch_marker.unwrap().seq;
+    assert_eq!(claim.event.seq, seq + 1);
+    assert!(claim.handoff.unwrap().contains("prior work"));
+    drop(db);
+
+    let mut db = Store::open(&path)?;
+    assert_eq!(db.recover()?, 1);
+    let target = db.agent(&id)?;
+    assert_eq!(target.provider, "pi");
+    assert!(target.session_id.is_none());
+    assert_eq!(target.status, "error");
+    assert_eq!(db.active_segment(&id)?, seq);
+    assert_eq!(
+        db.enqueue_with_parts(&id, "switch", "continue", Some("client-switch"), &parts)?,
+        (msg, false)
+    );
+    let other = PromptParts {
+        provider_switch: Some(json!({"provider":"codex"})),
+        ..Default::default()
+    };
+    assert!(
+        db.enqueue_with_parts(&id, "switch", "continue", Some("client-switch"), &other)
+            .is_err()
+    );
+    assert!(db.next_dispatch(&id)?.is_none());
+    let history = db.timeline(&id, seq - 1, 20)?;
+    assert_eq!(
+        history
+            .iter()
+            .map(|row| row.kind.as_str())
+            .collect::<Vec<_>>(),
+        ["provider_switch", "user_message", "interrupted"]
+    );
+    assert!(!serde_json::to_string(&history)?.contains("prior work"));
+    Ok(())
+}
+
+#[test]
 fn rich_queue_edit_recovery_receipt_and_cleanup() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("host.db");
@@ -50,6 +109,7 @@ fn rich_queue_edit_recovery_receipt_and_cleanup() -> anyhow::Result<()> {
     db.claim(&agent)?;
     let mut parts = PromptParts {
         sender: None,
+        provider_switch: None,
         attachments: vec![json!({"type":"text","text":"private context","mimeType":"text/plain"})],
         images: vec![json!({"mimeType":"image/png","data":"opaque-fixture"})],
     };

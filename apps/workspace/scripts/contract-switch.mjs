@@ -27,7 +27,7 @@ const { WSInboundMessageSchema, WSOutboundMessageSchema } = await import(
   new URL("./packages/protocol/dist/messages.js", workspacePackage)
 );
 const fixture = fileURLToPath(
-  new URL("./test-support/switch-provider.py", import.meta.url),
+  new URL("./test-support/switch-provider.py", import.meta.url)
 );
 const root = mkdtempSync(join(tmpdir(), "pilsner-provider-switch-"));
 const home = join(root, "home");
@@ -45,7 +45,7 @@ writeFileSync(
         ["claude", "copilot", "omp", "opencode"].map((id) => [
           id,
           { disabled: true },
-        ]),
+        ])
       ),
       pi: {
         command: process.env.PILSNER_TEST_PYTHON ?? "/usr/bin/python3",
@@ -59,7 +59,7 @@ writeFileSync(
       },
     },
   }),
-  { mode: 0o600 },
+  { mode: 0o600 }
 );
 
 const cli = (...args) =>
@@ -68,7 +68,7 @@ const cli = (...args) =>
       env: { HOME: home, PATH: "/usr/bin:/bin", TMPDIR: tmpdir() },
       encoding: "utf8",
       timeout: 20_000,
-    }),
+    })
   );
 const sockets = new Set();
 let listen,
@@ -101,7 +101,7 @@ async function stop() {
   started = false;
 }
 
-async function connect() {
+async function connect(markers = true) {
   const ws = new WebSocket("ws://" + listen + "/ws");
   sockets.add(ws);
   const inbox = [];
@@ -125,14 +125,14 @@ async function connect() {
     const parsed = WSOutboundMessageSchema.safeParse(frame);
     assert.ok(
       parsed.success,
-      "Pinned codec refused frame: " + JSON.stringify(frame),
+      "Pinned codec refused frame: " + JSON.stringify(frame)
     );
     return parsed.data.message;
   };
   const reply = async (type, id) => {
     const message = await take(
       (frame) => frame?.payload?.requestId === id,
-      "Timed out waiting for " + type,
+      "Timed out waiting for " + type
     );
     assert.equal(message.type, type);
     return message.payload;
@@ -143,7 +143,7 @@ async function connect() {
     clientId: randomUUID(),
     clientType: "cli",
     capabilities: {
-      timeline_provider_switches: true,
+      ...(markers ? { timeline_provider_switches: true } : {}),
       owned_subscriptions: true,
       explicit_event_subscriptions: true,
     },
@@ -154,12 +154,18 @@ async function connect() {
   });
   const hello = await take(
     (frame) => frame?.type === "status",
-    "No server handshake",
+    "No server handshake"
   );
   assert.equal(hello.payload.features.providerSwitching, true);
   return {
     request,
     reply,
+    take,
+    seenMarker: () =>
+      inbox.some(
+        (frame) =>
+          frame.message?.payload?.event?.item?.type === "provider_switch"
+      ),
     rpc: (type, args) =>
       reply(type.replace(/request$/, "response"), request(type, args)),
     pending: (id) =>
@@ -189,13 +195,23 @@ function handoff(row, provider, prompt, prior, budget) {
   assert.equal(row.prompt.split(prompt).length, 2);
   const summaries = [
     ...row.prompt.matchAll(
-      /<chat-history-summary>([\s\S]*?)<\/chat-history-summary>/g,
+      /<chat-history-summary>([\s\S]*?)<\/chat-history-summary>/g
     ),
   ];
   assert.equal(summaries.length, 1, row.prompt);
   assert.ok(summaries[0][0].length <= budget + 512);
   const body = summaries[0][1];
-  for (const text of prior) assert.equal(body.split(text).length, 2, body);
+  // The provisional conversation title can equal the first prompt.
+  const transcript = body
+    .split("\n")
+    .filter((line) => /^\[(User|Assistant)\] /.test(line));
+  for (const text of prior) {
+    assert.equal(
+      transcript.filter((line) => line.endsWith("] " + text)).length,
+      1,
+      body
+    );
+  }
   assert.doesNotMatch(body, /raw-tool-|private-reasoning-sentinel/);
 }
 
@@ -205,6 +221,10 @@ try {
   const agent = cli("run", "--workspace", workspaceId, fixtures.initial);
   const id = agent.id;
   let wire = await connect();
+  const legacy = await connect(false);
+  const subscribe = (client) =>
+    client.rpc("agent.timeline.set_subscription.request", { agentIds: [id] });
+  const subscriptions = await Promise.all([subscribe(wire), subscribe(legacy)]);
   const timeline = (args = {}) =>
     wire.rpc("fetch_agent_timeline_request", { agentId: id, ...args });
   const directory = async () =>
@@ -223,7 +243,7 @@ try {
     const view = await timeline();
     assert.equal(view.error, null);
     const marks = view.entries.filter(
-      ({ item }) => item.type === "provider_switch",
+      ({ item }) => item.type === "provider_switch"
     );
     assert.equal(marks.length, count);
     const mark = marks.at(-1);
@@ -254,6 +274,35 @@ try {
   assert.equal((await directory()).provider, "pi");
   assert.deepEqual(await queued(), []);
   const piMarker = await segment("codex", "pi", 1);
+  const stream = (client, subscription, type) =>
+    client.take(
+      (m) =>
+        m?.type === "agent_stream" &&
+        m.payload.subscriptionId === subscription.subscriptionId &&
+        m.payload.event.item?.type === type,
+      "No live " + type
+    );
+  const liveMarker = await stream(wire, subscriptions[0], "provider_switch");
+  assert.equal(liveMarker.payload.event.provider, "pi");
+  assert.deepEqual(liveMarker.payload.event.item, piMarker);
+  const oldPrompt = await stream(legacy, subscriptions[1], "user_message");
+  assert.equal(oldPrompt.payload.event.provider, "pi");
+  assert.equal(oldPrompt.payload.event.item.text, fixtures.toPi);
+  assert.equal(legacy.seenMarker(), false);
+  const oldHistory = await legacy.rpc("fetch_agent_timeline_request", {
+    agentId: id,
+  });
+  assert.equal(
+    oldHistory.entries.some((e) => e.item.type === "provider_switch"),
+    false
+  );
+  assert.deepEqual(
+    oldHistory.entries
+      .filter((e) => e.item.type === "user_message")
+      .map((e) => e.provider),
+    ["codex", "pi"]
+  );
+  legacy.close();
   assert.equal(piMarker.fromSessionId, agent.sessionId);
   const [original, piFirst] = nativePrompts();
   assert.equal(original.provider, "codex");
@@ -264,12 +313,12 @@ try {
     "pi",
     fixtures.toPi,
     [fixtures.initial, "Codex fixture answer"],
-    piMarker.context.budgetChars,
+    piMarker.context.budgetChars
   );
   assert.equal((await change(piSwitch)).accepted, true);
   assert.equal(
     (await change({ ...piSwitch, text: "Changed replay" })).accepted,
-    false,
+    false
   );
   assert.equal(nativePrompts().length, 2);
   await segment("codex", "pi", 1);
@@ -287,7 +336,7 @@ try {
   await until(
     () =>
       cli("logs", id).some((row) => row.data.text === "Pi fixture is holding"),
-    "Pi turn never started",
+    "Pi turn never started"
   );
   const busy = await change({
     provider: "codex",
@@ -350,7 +399,7 @@ try {
     "codex",
     fixtures.toCodex,
     [fixtures.followPi],
-    codexMarker.context.budgetChars,
+    codexMarker.context.budgetChars
   );
 
   cli("send", id, fixtures.followCodex);
@@ -394,7 +443,7 @@ try {
   assert.equal(cli("agent", "inspect", id).sessionId, resumed.session);
   assert.equal(
     calls().filter(({ method }) => method === "thread/start").length,
-    2,
+    2
   );
   await segment("pi", "codex", 2);
   assert.equal((await timeline()).activeSegmentStartSeq, beforeSameProvider);
@@ -421,7 +470,7 @@ try {
   const entries = pages.flat();
   assert.equal(
     new Set(entries.map((entry) => entry.seqStart)).size,
-    entries.length,
+    entries.length
   );
   assert.deepEqual(
     entries
@@ -435,7 +484,7 @@ try {
       [fixtures.toCodex, "codex"],
       [fixtures.followCodex, "codex"],
       [fixtures.sameCodex, "codex"],
-    ],
+    ]
   );
   assert.ok(
     entries.some(
@@ -443,15 +492,15 @@ try {
         item.type === "assistant_message" &&
         item.text === "Pi fixture answer" &&
         provider === "pi" &&
-        seqEnd < beforeSameProvider,
-    ),
+        seqEnd < beforeSameProvider
+    )
   );
   assert.equal(
     entries.filter(({ item }) => item.type === "provider_switch").length,
-    2,
+    2
   );
   console.log(
-    "PASS: pinned provider handoffs, native session boundaries, held switch restart, and replay/refusal.",
+    "PASS: pinned provider handoffs, native session boundaries, held switch restart, and replay/refusal."
   );
 } finally {
   await stop();
