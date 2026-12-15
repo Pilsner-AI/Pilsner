@@ -61,9 +61,14 @@ def exercise(binary, root):
         aid = rpc("agent.create", workspaceId=workspace, provider="codex",
                   title="Original", labels={"keep": "yes"})["id"]
         peer = rpc("agent.create", workspaceId=away, provider="codex", title="Peer")["id"]
+        original_peer = rpc("agent.get", id=peer)
         scope = {"PILSNER_WORKSPACE_ID": workspace, "PILSNER_AGENT_ID": aid}
         assert "ambiguous" in update("agt_", "--name", "Ambiguous", fail=True).lower()
         assert "not found" in update(peer, "--label", "wrong=space", scope=scope, fail=True).lower()
+        update(peer, "--name", "Wrong", scope={"PILSNER_AGENT_ID": aid}, fail=True)
+        update(aid, "--name", "Wrong", scope={**scope, "PILSNER_AGENT_ID": peer}, fail=True)
+        update(aid, "--name", "Wrong", scope={**scope, "PILSNER_AGENT_SERVER_ID": "other"}, fail=True)
+        assert rpc("agent.get", id=peer)["title"] == "Peer"
         for change in [
             ("--name", "New", "--label", "good=1,malformed"),
             ("--name", "New", "--label", "Paseo.parent-agent-id=bad"),
@@ -80,7 +85,7 @@ def exercise(binary, root):
             "agentId": aid, "name": "Revised", "labels": "empty=,keep=yes,region=west,tag=a=b,team=prod",
             "thinkingOptionId": None, "noticeType": None, "notice": None,
         }, metadata
-        assert rpc("agent.get", id=peer)["labels"] == {}
+        assert rpc("agent.get", id=peer) == original_peer
         thought = update(aid[:-6], "--thinking", " high ", scope=scope)
         assert thought == {**metadata, "thinkingOptionId": "high"}, thought
         daemon.restart()
@@ -89,6 +94,9 @@ def exercise(binary, root):
         assert state["labels"] == {"empty": "", "keep": "yes", "region": "west", "tag": "a=b", "team": "prod"}, state
         human = update(aid, "--label", "region=east", human=True, scope=scope)
         assert "LABELS" in human and "region=east" in human and "high" in human, human
+        assert update(aid, "--name", "Final", "-q", human=True, scope=scope).strip() == aid
+        yaml = update(aid, "--label", "region=north", "-o", "yaml", human=True, scope=scope)
+        assert json.loads(yaml.removeprefix("---\n"))["name"] == "Final"
         assert not (root / "provider.jsonl").exists()
         print("PASS: agent update metadata, thinking, scoped lookup, atomic rejection, and restart")
 

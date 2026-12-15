@@ -606,6 +606,7 @@ async fn execute(mut cli: Cli) -> Result<()> {
                 | Command::Agent(
                     Agent::Ls(_)
                         | Agent::Inspect(_)
+                        | Agent::Update(_)
                         | Agent::Stop(_)
                         | Agent::Archive(_)
                         | Agent::Logs(_)
@@ -915,7 +916,7 @@ async fn connected(
                 return agent_mode::execute(client, options, cli.json, cli.key.as_deref()).await;
             }
             Agent::Update(options) => {
-                return agent_update::execute(client, options, cli.json, cli.key.as_deref()).await;
+                return agent_update::execute(client, options, &cli).await;
             }
             Agent::Configure {
                 id,

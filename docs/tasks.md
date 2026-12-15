@@ -8,8 +8,8 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
 | M0.09 Dependency remediation | Active | Coordinator / nested_updates | At c8ad964: 62 open alerts (0 critical, 30 high, 27 medium, 5 low), down from 369 at intake. Review 15 open updates, check remaining graphical transitives and refresh after the Electron and EAS updates. |
-| M2.17 CLI integration | Active | Coordinator | Qualify all 45 journeys including workspace listing and agent lifecycle from an independent checkout. |
-| M2.17 Agent update and logs | Active | Coordinator | Integrate scoped metadata and thinking updates, log paging, follow and legacy output; verify against a live synthetic host. |
+| M2.17 CLI integration | Active | Coordinator | Check the export with 47 journeys including agent update and logs. |
+| M2.17 Agent update and logs | Pending | Coordinator | Add permission and tool activity to projected logs, qualify native thinking changes and confirm follow behavior across reconnection. |
 | M2.17 Agent lifecycle | Pending | Coordinator | Verify names and real provider interruption. Additional requests racing an archive must remain recoverable. |
 | M2.02, M2.17 Worktree commands | Pending | Coordinator | Live forge qualification and recovery after interrupted project setup. Archive keeps dirty files; forced removal is unavailable. |
 | M5.15 Hub activity | Pending | Coordinator | Multi-select and activity detail navigation. Status and date sorts, shared views and sanitized history have browser and database evidence. |
@@ -22,6 +22,9 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
+
+- M9.10 `345be09`: 363 Rust tests, 45 offline journeys, 27 manifests and 6,554 before/after checksums passed. See evidence/community-16-345be09.log.
+- M2.17 `6f23f5f` plus scope checks: five synthetic agent, prompt and rewind journeys passed. See evidence/agent-logs-update-02.log.
 
 - M2.17: workspace creation through explicit local and worktree isolation, visibility inheritance, public view, ref selection, PR checkout and legacy positional scripts passed. See evidence/workspace-create-01.log and evidence/workspace-branch-02.log.
 - M6 `8833426`: all six managed-host tests, formatting and strict Clippy passed locally. See evidence/managed-host-8833426-01.log.

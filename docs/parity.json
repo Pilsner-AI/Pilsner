@@ -1123,9 +1123,12 @@
     "capability": "agent/logs.ts",
     "source": "paseo/packages/cli/src/commands/agent/logs.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/agent_logs.rs",
+      "tests/agent_logs_cli_journey.py"
+    ]
   },
   {
     "id": "CLI-7F1813A93FD4",
@@ -1553,9 +1556,12 @@
     "capability": "agent/update.ts",
     "source": "paseo/packages/cli/src/commands/agent/update.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/agent_update.rs",
+      "tests/agent_update_cli_journey.py"
+    ]
   },
   {
     "id": "CLI-D6709896B766",
@@ -3644,9 +3650,12 @@
     "capability": "agent/logs.ts: --tail <n>",
     "source": "paseo/packages/cli/src/commands/agent/logs.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/agent_logs.rs",
+      "tests/agent_logs_cli_journey.py"
+    ]
   },
   {
     "id": "FLAG-1001162DF210",
@@ -4176,9 +4185,12 @@
     "capability": "agent/logs.ts: --since <time>",
     "source": "paseo/packages/cli/src/commands/agent/logs.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/agent_logs.rs",
+      "tests/agent_logs_cli_journey.py"
+    ]
   },
   {
     "id": "FLAG-710E78FA6051",
@@ -4479,9 +4491,12 @@
     "capability": "agent/logs.ts: -f, --follow",
     "source": "paseo/packages/cli/src/commands/agent/logs.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/agent_logs.rs",
+      "tests/agent_logs_cli_journey.py"
+    ]
   },
   {
     "id": "FLAG-98178A49EEEB",
@@ -5085,9 +5100,12 @@
     "capability": "agent/logs.ts: --filter <type>",
     "source": "paseo/packages/cli/src/commands/agent/logs.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/agent_logs.rs",
+      "tests/agent_logs_cli_journey.py"
+    ]
   },
   {
     "id": "FLAG-F15C4F59738E",

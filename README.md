@@ -48,6 +48,14 @@ or `stop --all`. An inherited workspace still limits a bulk stop. Use
 `pilsner agent archive ID_OR_PREFIX` to archive an idle agent. Add `--force`
 to interrupt an active turn first; queued prompts stay on hold after restore.
 
+Use `pilsner agent update ID --name "Review" --label team=qa` to rename an
+agent and merge labels. Set `--thinking ID` in a separate update.
+`pilsner logs ID --tail 20 --follow` shows recent history and follows new
+turns. Filter with `--since TIMESTAMP` (RFC 3339) or `--filter user-message`.
+Use `--format json` for projected history, or plain `--json` without filters
+for the original raw records. A rewind ends follow mode; restart it to
+read the updated history.
+
 Use `pilsner workspace ls` to list visible workspaces. Add `--background`
 to include hidden workspaces, or `-q` for IDs only. Use `workspace list`
 for the original raw records or `workspace list --archived` for archived ones.

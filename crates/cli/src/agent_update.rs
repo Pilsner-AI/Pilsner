@@ -1,5 +1,6 @@
 //! Project a scoped host annotation or thinking update into CLI output.
 use crate::launch_scope::{Scope, valid_id};
+use crate::output::{Output, structured};
 use anyhow::{Context, Result, ensure};
 use pilsner_client::Client;
 use serde::{Deserialize, Serialize};
@@ -151,12 +152,7 @@ async fn snapshot(client: &mut Client, id: &str, workspace: Option<&str>) -> Res
     Ok(agent)
 }
 
-pub(super) async fn execute(
-    client: &mut Client,
-    change: Update,
-    json_output: bool,
-    key: Option<&str>,
-) -> Result<()> {
+pub(super) async fn execute(client: &mut Client, change: Update, cli: &crate::Cli) -> Result<()> {
     let changes = change.changes;
     let labels = changes
         .labels
@@ -168,7 +164,14 @@ pub(super) async fn execute(
         "labels exceed 64 KiB"
     );
     let scope = Scope::from_env()?;
-    let workspace = scope.workspace.as_deref();
+    let resolved = crate::directory::workspace(
+        client,
+        scope.clone(),
+        cli.host.is_some(),
+        tokio::time::Instant::now() + std::time::Duration::from_secs(60),
+    )
+    .await?;
+    let workspace = resolved.as_deref();
     let agent = snapshot(client, &change.id, workspace).await?;
     // Metadata updates take the exact ID returned by the scoped lookup.
     let mut args = json!({"agentId":agent.id});
@@ -188,7 +191,7 @@ pub(super) async fn execute(
             args["labels"] = json!(labels);
         }
     }
-    let answer = match key {
+    let answer = match cli.key.as_deref() {
         Some(key) => client.request_keyed("agent.update", args, key).await?,
         None => client.request("agent.update", args).await?,
     };
@@ -201,8 +204,10 @@ pub(super) async fn execute(
         "Host returned a different agent after the update"
     );
     let updated = Updated::from(updated);
-    if json_output {
-        println!("{}", serde_json::to_string(&updated)?);
+    if cli.quiet {
+        println!("{}", updated.agent_id);
+    } else if !matches!(cli.output(), Output::Table) {
+        println!("{}", structured(cli.output(), &json!(updated)));
     } else {
         println!("AGENT ID     NAME  LABELS  THINKING  NOTICE");
         println!(

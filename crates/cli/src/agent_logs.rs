@@ -107,20 +107,8 @@ async fn read(
     options: &Logs,
     format: Format,
 ) -> Result<()> {
-    let scoped = scope.workspace.is_some() || scope.agent.is_some();
-    if scoped {
-        match std::env::var("PILSNER_AGENT_SERVER_ID") {
-            Ok(server) => ensure!(
-                client.info["serverId"] == server,
-                "launch workspace belongs to a different host"
-            ),
-            Err(std::env::VarError::NotPresent) => ensure!(
-                !remote,
-                "cannot verify the launch workspace on a remote host"
-            ),
-            Err(_) => bail!("invalid PILSNER_AGENT_SERVER_ID launch scope"),
-        }
-    }
+    let scoped = scope.is_bound();
+    scope.verify_host(&client.info, remote)?;
     let raw = options.after.is_some()
         || (format.raw_json
             && !options.follow

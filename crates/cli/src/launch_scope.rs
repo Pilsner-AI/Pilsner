@@ -10,6 +10,7 @@ pub(crate) fn valid_id(value: &str, max: usize) -> bool {
         && !value.chars().any(char::is_control)
 }
 
+#[derive(Clone)]
 pub(crate) struct Scope {
     pub agent: Option<String>,
     pub workspace: Option<String>,

@@ -5,6 +5,17 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+The independent 345be09 export passed 363 Rust tests (five PostgreSQL
+checks run separately), 45 offline journeys, 27 internal manifests and
+6,554 before/after source checksums. See evidence/community-16-345be09.log.
+
+Agent update and log integration passed with the lifecycle, prompt and
+rewind journeys. The update test now compares the entire out-of-scope
+record before and after a denial; empty labels can be omitted on the wire.
+Scope tests cover agent-only launch bindings and an incorrect host ID.
+See evidence/agent-logs-update-01.log for strict Clippy and build results,
+and evidence/agent-logs-update-02.log for all five journeys.
+
 The Rust CLI built, passed strict Clippy and exercised creation in four
 workspace, worktree and lifecycle journeys. Tests covered background
 inheritance, explicit visibility, a named path, project-only local branch
