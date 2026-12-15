@@ -310,9 +310,9 @@ async fn inspect(
         .await
         .map_err(|e| {
             let message = e.to_string();
-            if message == "protected provider questions cannot be inspected or answered here" {
-                anyhow::anyhow!("{message}")
-            } else if message == "this permission request has no public questions" {
+            if message == "protected provider questions cannot be inspected or answered here"
+                || message == "this permission request has no public questions"
+            {
                 anyhow::anyhow!("{message}")
             } else {
                 anyhow::anyhow!("could not inspect a pending question in this scope")

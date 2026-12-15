@@ -184,8 +184,14 @@ for one request. Omitting the request ID on allow approves all requests in
 the current snapshot. Denying all requires `--all`. Add `--interrupt` to a
 denial to stop the requesting turn and hold queued prompts. This also
 requires permission to stop the agent. If confirmation is lost, inspect
-the list before retrying. Rewriting provider input and adding a denial
-message are not supported by this command.
+the list before retrying.
+
+Use `permit inspect AGENT_ID REQUEST_ID` to read a pending public Codex
+question. Pipe a JSON object such as `{"answers":{"Color":"Blue"}}` to
+`permit allow AGENT_ID REQUEST_ID --input -`. Use the exact displayed
+headers and answer every question. Protected questions cannot be displayed
+or answered here. For supported denials, `--message "Reason"` explains the
+decision to authorized live subscribers; the note is not saved for replay.
 
 Run `cargo test --locked --workspace` and
 `python3 tests/host_journey.py target/debug/pilsner` on Linux. The latter

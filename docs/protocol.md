@@ -284,6 +284,24 @@ agent. Supported decisions are allow once, deny and cancel. A resolved ID cannot
 be replayed. Updated provider policy or substituted tool inputs are unsupported.
 The response does not prove that a tool executed.
 
+With `pilsnerPermissionOptions`, the local permission listing can opt in
+to per-request `acceptsInput` and `acceptsMessage` flags. For Codex public
+questions only, an explicit allow uses `updatedInput.answers` keyed by
+question header. The adapter resolves the native IDs in memory. Other
+approvals cannot change tool inputs. Denial notes are for the authorized
+live resolution event; they do not change the native decline/cancel choice.
+`pilsnerPermissionQuestionInspect` enables `permission.question.inspect`
+for one pending agent and request in the caller's launch scope. Only public
+question text, headers, choice labels and selection mode are projected.
+Protected or mixed requests allow denial but not inspection or approval.
+
+`pilsnerManagedWorktrees` enables local-session `managed.worktree.create`,
+`managed.worktree.list` and `managed.worktree.archive`. These use the same
+launch context, resolved policy checks, journal and archive receipts as
+workspace tools. Lists intersect live Git checkouts with managed, active
+workspace IDs. Archive accepts an unambiguous directory name, branch or
+absolute path within the selected repository and retains working files.
+
 The `pilsnerPermissionInterrupt` feature negotiates a denial with
 `interrupt: true`. In addition to the permission decision, the host
 authorizes `agent.stop` on the resolved workspace and agent. The live

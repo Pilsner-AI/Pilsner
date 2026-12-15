@@ -1,4 +1,12 @@
-# Review unmatched events in Hub
+# Review activity and unmatched events in Hub
+
+Each Activity table has independent Previous and Next controls. Use
+provider and time range to narrow both lists. Use status, trigger and
+worker on runs, or the unmatched reason on receipts. Search matches literal
+text in operational fields such as the source, workspace and trigger.
+It does not search the original event body, prompts or worker output.
+The reply column reports delivery state and attempts separately from
+the run outcome. A successful run need not have a successful reply.
 
 Open an organization using a key with the `activity` scope. Under
 **Activity > Unmatched events**, select **Review** for a receipt. Hub shows
@@ -33,7 +41,6 @@ The API uses the same organization bearer key as the browser console:
 | `GET /v1/organizations/{org}/activity/unmatched/{receipt}` | `activity` | `200` with bounded diagnostic details |
 | `POST /v1/organizations/{org}/activity/unmatched/{receipt}/replay` | `activity`, `dispatch` | `202` for new runs or `200` for the stored result |
 
-The pinned Hub v0.12.0 reference has the unmatched receipt detail and
-routing guidance. Dispatching again is a Pilsner operator action. The admin
-console uses the existing activity list and does not add the reference's
-advanced search and paging controls.
+Dispatching again is a Pilsner operator action beyond the pinned Hub v0.12.0
+review workflow. See the [Hub API](../crates/hub/README.md) for cursor and
+filter parameters. The browser requests summary pages without worker output.
