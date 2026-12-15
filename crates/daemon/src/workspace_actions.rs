@@ -423,7 +423,7 @@ impl Host {
                     background,
                     archived: false,
                 };
-                let (w, new) = db.create_mcp_local_workspace(
+                let (w, new) = db.create_local_workspace(
                     &key,
                     w,
                     title,

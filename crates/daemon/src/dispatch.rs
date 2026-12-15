@@ -487,29 +487,55 @@ impl Host {
                 let metadata = args["metadata"].clone();
                 let background = bool_opt("background");
                 let project = action == "project.create";
+                let project_id = args
+                    .get("projectId")
+                    .map(|id| {
+                        ensure!(
+                            !project,
+                            "project.create does not select an existing project"
+                        );
+                        let id = id.as_str().context("invalid project ID")?;
+                        ensure!(
+                            !id.is_empty()
+                                && id.len() <= 256
+                                && id.trim() == id
+                                && !id.chars().any(char::is_control),
+                            "invalid project ID"
+                        );
+                        Ok::<_, anyhow::Error>(id.to_owned())
+                    })
+                    .transpose()?;
                 let events = self.events.clone();
                 let result = self
                     .db
                     .call(move |db| {
-                        let parent = register_project(db, &events, &cwd, git)?;
                         if project {
-                            return Ok(json!(parent));
+                            return Ok(json!(register_project(db, &events, &cwd, git)?));
                         }
+                        let directory_name = name(&cwd);
                         let ws = Workspace {
                             id: String::new(),
-                            project_id: parent.id,
+                            project_id: project_id.unwrap_or_default(),
                             cwd,
                             name: title,
                             background,
                             archived: false,
                             kind: if git { "local_checkout" } else { "directory" }.into(),
                         };
-                        Ok(json!(db.create_workspace_with_metadata(
+                        let (workspace, changed) = db.create_local_workspace(
                             &key,
                             ws,
                             override_name,
-                            &metadata
-                        )?))
+                            &metadata,
+                            None,
+                            &directory_name,
+                        )?;
+                        if changed {
+                            let _ = events.send(
+                                json!({"projectChanged":workspace.project_id,"registered":true}),
+                            );
+                        }
+                        Ok(json!(workspace))
                     })
                     .await?;
                 if !project {

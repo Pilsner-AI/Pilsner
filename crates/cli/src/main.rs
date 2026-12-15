@@ -192,6 +192,9 @@ enum Workspace {
     },
     Create {
         path: Option<PathBuf>,
+        /// Group this directory under an existing project ID.
+        #[arg(long)]
+        project: Option<String>,
         #[arg(long)]
         name: Option<String>,
         #[arg(long)]
@@ -796,12 +799,22 @@ async fn connected(
             Workspace::List { archived } => ("workspace.list", json!({"archived":archived})),
             Workspace::Create {
                 path,
+                project,
                 name,
                 background,
-            } => (
-                "workspace.create",
-                json!({"cwd":path_arg(path,remote)?,"name":name,"background":background}),
-            ),
+            } => {
+                let mut args =
+                    json!({"cwd":path_arg(path,remote)?,"name":name,"background":background});
+                if let Some(project) = project {
+                    ensure!(launch_scope::valid_id(&project, 256), "invalid project ID");
+                    ensure!(
+                        client.info["features"]["pilsnerWorkspaceProject"] == true,
+                        "Update the host to select an existing project."
+                    );
+                    args["projectId"] = json!(project);
+                }
+                ("workspace.create", args)
+            }
             Workspace::Inspect { id } => ("workspace.get", json!({"id":id})),
             Workspace::Rename { id, title, reset } => {
                 ensure!(

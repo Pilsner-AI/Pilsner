@@ -75,6 +75,27 @@ def exercise(binary: Path, root: Path) -> None:
             cli("project", "rename", project, *args, fail=True)
         cli("project", "rename", "unknown", "Ignored", fail=True)
         assert cli("project", "create", checkout)["name"] == "Working title"
+        separate = root / "Out of tree"
+        separate.mkdir()
+        projects = cli("project", "list")
+        before = cli("workspace", "list")
+        grouped = ("--key", "explicit-project", "workspace", "create", separate, "--project")
+        for invalid in ("", " ", "missing", project[:10]):
+            cli(*grouped, invalid, fail=True)
+        assert cli("project", "list") == projects
+        assert cli("workspace", "list") == before
+        selected = cli(*grouped, project)
+        assert selected["projectId"] == project and selected["cwd"] == str(separate)
+        assert cli(*grouped, project) == selected
+        assert cli("project", "list") == projects
+        # A conflicting receipt must roll back the automatic parent registration.
+        cli("--key", "explicit-project", "workspace", "create", separate, fail=True)
+        assert cli("project", "list") == projects
+        subprocess.run(["git", "init", "--quiet", checkout], env=env, check=True)
+        cli("--key", "refresh-project", "workspace", "create", checkout, "--project", project)
+        refreshed = cli("project", "list")
+        assert len(refreshed) == 1 and refreshed[0]["kind"] == "git", refreshed
+        assert refreshed[0]["name"] == "Working title"
         annotation(first, name=checkout.name)
         untouched = annotation(second, name=checkout.name)
 

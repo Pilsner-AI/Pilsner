@@ -200,6 +200,16 @@ try {
   }
 
   await expectNames("First project");
+  const controls = { kind: "directory", path: secondDir, projectId: firstProject };
+  const grouped = await request("workspace.create.request", { source: controls });
+  assert.equal(grouped.error, null);
+  assert.equal(grouped.workspace.projectId, firstProject);
+  assert.equal(grouped.workspace.workspaceDirectory, secondDir);
+  const absent = await request("workspace.create.request", {
+    source: { ...controls, projectId: "missing-project" },
+  });
+  assert.equal(absent.workspace, null);
+  assert.match(absent.error, /project not found/i);
   const name = "Renamed project";
   let result = await rename(firstProject, "  " + name + "  ", name);
   assert.equal(result.accepted, true);

@@ -179,6 +179,7 @@ async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<(Value, Origin,
         "providerUsageList":true,
         "usageSources":true,
         "pilsnerTerminalCommands":true,
+        "pilsnerWorkspaceProject":true,
         "selectiveAgentTimeline":true,
         "workspaceMultiplicity":true,
         "projectList":true,
@@ -572,11 +573,24 @@ async fn handle(
                 m["source"]["kind"] == "directory",
                 "use worktree.create for an isolated checkout"
             );
-            let args = json!({"cwd":m["source"]["path"],"name":m["title"],"background":m["background"],"metadata":m["metadata"]});
-            let w: Workspace = serde_json::from_value(
-                h.dispatch(principal, "workspace.create", args, key.clone())
-                    .await?,
-            )?;
+            let mut args = json!({"cwd":m["source"]["path"],"name":m["title"],"background":m["background"],"metadata":m["metadata"]});
+            if let Some(project) = m["source"].get("projectId") {
+                args["projectId"] = project.clone();
+            }
+            let w: Workspace = match h
+                .dispatch(principal, "workspace.create", args, key.clone())
+                .await
+            {
+                Ok(value) => serde_json::from_value(value)?,
+                Err(error) => {
+                    return Ok(frame(
+                        "workspace.create.response",
+                        json!({
+                            "workspace":null,"setupTerminalId":null,"error":error.to_string()
+                        }),
+                    ));
+                }
+            };
             let pid = w.project_id.clone();
             let id = w.id.clone();
             let (parent, fields) =

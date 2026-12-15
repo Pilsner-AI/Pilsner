@@ -5,7 +5,9 @@ use serde_json::json;
 const ARCHIVE: &str = "mcp_workspace_archive";
 
 impl Store {
-    pub fn create_mcp_local_workspace(
+    /// Register a missing project and create its workspace in a single commit.
+    /// An explicit project groups directories; it never changes their path.
+    pub fn create_local_workspace(
         &mut self,
         key: &str,
         mut ws: Workspace,
@@ -21,8 +23,35 @@ impl Store {
                 register_project(&tx, &ws.cwd, directory_name, ws.kind == "local_checkout")?;
             ws.project_id = project.id;
             registered = new;
+        } else {
+            ensure!(
+                tx.prepare("SELECT 1 FROM projects WHERE id=?1")?
+                    .exists([&ws.project_id])?,
+                "project not found"
+            );
+        }
+        let git = ws.kind == "local_checkout";
+        // Git initialization can change the inferred kind between a request
+        // and its retry. Compare against the kind at initial registration.
+        if let Some(kind) = tx
+            .query_row(
+                "SELECT w.kind FROM operations o JOIN workspaces w ON w.id=o.resource_id
+             WHERE o.kind='workspace' AND o.key=?1 AND w.project_id=?2 AND w.cwd=?3
+             AND w.kind IN ('directory', 'local_checkout')",
+                params![key, ws.project_id, ws.cwd],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?
+        {
+            ws.kind = kind;
         }
         let id = write_workspace(&tx, key, &ws, title, metadata, parent)?;
+        if git {
+            registered |= tx.execute(
+                "UPDATE projects SET kind='git' WHERE id=?1 AND root=?2 AND kind='directory'",
+                params![ws.project_id, ws.cwd],
+            )? != 0;
+        }
         tx.commit()?;
         Ok((self.workspace(&id)?, registered))
     }
