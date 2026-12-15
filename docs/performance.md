@@ -32,6 +32,15 @@ under the private evidence directory. See [method](../benchmarks/host_startup/RE
 
 ## Published packages under disk contention
 
+The `patched-transport-2` smoke used fresh script-free installs and the
+same Pilsner release binary. On 2026-12-15 all three products completed
+one startup, three authenticated reconnects and three checked PTY round
+trips each. The separate dependency checks verified the Express 4/5 split,
+UUID v4, Markdown search tokens and an in-memory MCP tool exchange on each
+reference. This single trial qualifies the fixtures, not performance.
+Evidence: `published-transport-01.json`, SHA-256
+`49a5ed24e5e0b1558b1379b93acb8f01ddd555d9f1b79156f8b548054cbc0f7c`.
+
 The measurements below predate the patched dependency track. A separate
 single-trial smoke on 2026-12-15 used the same Pilsner binaries and the
 two `patched-spawn-1` reference installations. It passed startup, authenticated

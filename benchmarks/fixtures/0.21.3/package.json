@@ -3,6 +3,16 @@
     "@getpaseo/cli": "0.21.3"
   },
   "overrides": {
+    "@ai-sdk/provider-utils": "3.0.28",
+    "@getpaseo/plugin": {
+      "i18next": "26.3.4"
+    },
+    "@getpaseo/server": {
+      "express@4.22.1": "4.22.3",
+      "markdown-it": "14.3.3",
+      "uuid": "11.1.1"
+    },
+    "@hono/node-server@^2": "2.1.13",
     "@opencode-ai/sdk": {
       "cross-spawn": "7.1.2"
     }

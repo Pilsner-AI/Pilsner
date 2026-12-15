@@ -14,12 +14,14 @@ mkdir -m 0700 -- "$destination"
 for version in 0.21.3 0.20.1; do
     fixture="$destination/$version"
     mkdir -m 0700 "$fixture" "$fixture/home" "$fixture/tmp"
+    # npm 10 rejects the same path for both layers, even /dev/null.
+    touch "$fixture/user.npmrc" "$fixture/global.npmrc"
     cp "$source/fixtures/$version/"{package.json,package-lock.json} "$fixture/"
     (
         cd "$fixture"
         env -i PATH=/usr/bin:/bin HOME="$fixture/home" TMPDIR="$fixture/tmp" \
             LC_ALL=C npm ci --ignore-scripts --no-audit --no-fund \
-            --userconfig=/dev/null --globalconfig=/dev/null \
+            --userconfig="$fixture/user.npmrc" --globalconfig="$fixture/global.npmrc" \
             --registry=https://registry.npmjs.org --cache="$fixture/npm-cache"
     )
     cmp "$fixture/package-lock.json" "$source/fixtures/$version/package-lock.json"
