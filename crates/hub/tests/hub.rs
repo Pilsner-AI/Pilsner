@@ -161,6 +161,64 @@ async fn activity_cursor_pages_are_scoped_filtered_and_stable_across_inserts() {
     assert_eq!(legacy["runs"].as_array().unwrap().len(), 1);
     assert_eq!(legacy["unmatched"].as_array().unwrap().len(), 1);
     assert!(legacy.get("next_cursor").is_none());
+    let worker = store
+        .enroll("demo", "page_worker", ["fixture".into()].into())
+        .unwrap();
+    let other_worker = store
+        .enroll("other", "page_worker", ["fixture".into()].into())
+        .unwrap();
+    let job = store
+        .claim(&worker.id, &worker.token, now_ms())
+        .unwrap()
+        .unwrap();
+    assert!(job.prompt.contains("PRIVATE-PAGING-PROMPT"));
+    store
+        .report(
+            &worker.id,
+            &job.run_id,
+            &worker.token,
+            Report {
+                lease_token: job.lease_token.clone(),
+                status: "failed".into(),
+                output: Some(json!({"output":"PRIVATE-PAGING-OUTPUT"})),
+                agent_id: None,
+                session_available: false,
+            },
+            now_ms(),
+        )
+        .unwrap();
+    let runs = "/v1/organizations/demo/activity?view=runs";
+    for criterion in [
+        "worker=page_worker".to_owned(),
+        format!("daemon={}", worker.id),
+        "q=PAGE_WORKER".to_owned(),
+        format!("q={}", &job.run_id[..12]),
+    ] {
+        let (status, result) = read(format!("{runs}&{criterion}")).await;
+        assert_eq!(status, StatusCode::OK, "{result}");
+        assert_eq!(result["runs"].as_array().unwrap().len(), 1, "{result}");
+        assert_eq!(result["runs"][0]["run_id"], job.run_id);
+        assert_eq!(result["runs"][0]["worker"], "page_worker");
+        assert!(result["runs"][0].get("details").is_none());
+        assert!(!result.to_string().contains(&worker.token));
+    }
+    for criterion in [
+        format!("daemon={}", other_worker.id),
+        "q=PRIVATE-PAGING-PROMPT".into(),
+        "q=PRIVATE-PAGING-OUTPUT".into(),
+        "q=PRIVATE-PAGING-BODY".into(),
+        "q=%25".into(),
+        "q=page%25worker".into(),
+        format!("q={}", &job.lease_token[..20]),
+    ] {
+        let (status, result) = read(format!("{runs}&{criterion}")).await;
+        assert_eq!(status, StatusCode::OK, "{result}");
+        assert_eq!(result["runs"], json!([]), "{criterion}");
+    }
+    let (_, filtered) = read(format!("{event_page}&q=GITHUB.ISSUE")).await;
+    assert_eq!(filtered["unmatched"][0]["receipt_id"], events[0]);
+    let (_, hidden) = read(format!("{event_page}&q=PRIVATE-PAGING-BODY")).await;
+    assert_eq!(hidden["unmatched"], json!([]));
 }
 
 #[tokio::test]

@@ -799,7 +799,15 @@ impl Store {
         let conn = self.lock()?;
         require_org(&conn, org)?;
         let page = activity::Window::legacy(limit, offset);
-        let runs = page.runs(&conn, org, status, None, summary)?;
+        let runs = page.runs(
+            &conn,
+            org,
+            &activity::Filters {
+                status,
+                ..Default::default()
+            },
+            summary,
+        )?;
         let unmatched = page.unmatched(&conn, org, None)?;
         Ok(Activity { runs, unmatched })
     }

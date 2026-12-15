@@ -143,6 +143,26 @@ run:
       assert.ok(!visible.includes(secret) && !JSON.stringify(summary).includes(secret));
     }
     assert.equal(await replyRow.getByRole("button").count(), 0);
+    const workerFilter = page.getByLabel("Worker name");
+    await workerFilter.fill("synthetic-worker");
+    await workerFilter.press("Tab");
+    await page.locator("#runs td").getByText("synthetic-worker", { exact: true }).waitFor();
+    assert.equal(await page.locator("#runs tr").count(), 1);
+    await workerFilter.fill("");
+    await workerFilter.press("Tab");
+    const search = page.getByRole("searchbox", { name: "Search activity" });
+    await search.fill("REPLY-FIXTURE");
+    await search.press("Enter");
+    await page.getByText("No unmatched events on this page.", { exact: true }).waitFor();
+    await replyRow.waitFor();
+    assert.equal(await page.locator("#runs tr").count(), 1);
+    await search.fill("PRIVATE-REPLY-ERROR");
+    await search.press("Enter");
+    await page.getByText("No runs on this page.", { exact: true }).waitFor();
+    assert.equal(await page.locator("#runs tr").count(), 0);
+    await search.fill("");
+    await search.press("Enter");
+    await replyRow.waitFor();
     await page.setViewportSize({ width: 1100, height: 900 });
     await page.getByRole("columnheader", { name: "Completion reply" }).waitFor();
     await page.setViewportSize({ width: 420, height: 900 });

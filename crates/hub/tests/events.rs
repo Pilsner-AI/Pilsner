@@ -222,6 +222,16 @@ async fn replay_journey(open: impl Fn() -> Store, upgrade: impl FnOnce()) {
     assert_eq!(list["runs"][0]["run_id"], one.1["run_ids"][0]);
     assert_eq!(list["runs"][0]["revision"], 2);
     assert!(list["runs"][0]["reply_state"].is_null());
+    let page = format!("{activity}?view=runs&q=FIXTURE&daemon={}", worker.id);
+    let (status, matched) = request(&restarted, Method::GET, &page, &reviewer.token).await;
+    assert_eq!(status, StatusCode::OK, "{matched}");
+    assert_eq!(matched["runs"][0]["run_id"], job.run_id);
+    assert_eq!(matched["runs"][0]["worker"], "worker");
+    assert!(matched["runs"][0].get("details").is_none());
+    let private = format!("{activity}?view=unmatched&q=private-event-body");
+    let (status, absent) = request(&restarted, Method::GET, &private, &reviewer.token).await;
+    assert_eq!(status, StatusCode::OK, "{absent}");
+    assert_eq!(absent["unmatched"], json!([]));
     let (_, again) = request(&restarted, Method::POST, &replay, &operator.token).await;
     assert_eq!(again["receipt_id"], one.1["receipt_id"]);
     assert_eq!(again["duplicate"], true);

@@ -16,12 +16,17 @@ pub(crate) struct Window {
     cursor: Option<(i64, String)>,
     source: Option<String>,
     since: Option<i64>,
+    search: Option<String>,
+    paged: bool,
 }
 
+#[derive(Default)]
 pub(crate) struct Filters<'a> {
     pub status: Option<&'a str>,
     pub trigger: Option<&'a str>,
     pub reason: Option<&'a str>,
+    pub daemon: Option<&'a str>,
+    pub worker: Option<&'a str>,
 }
 
 #[derive(Serialize)]
@@ -39,6 +44,8 @@ impl Window {
             cursor: None,
             source: None,
             since: None,
+            search: None,
+            paged: false,
         }
     }
 
@@ -47,6 +54,7 @@ impl Window {
         cursor: Option<&str>,
         provider: Option<&str>,
         range: Option<&str>,
+        search: Option<&str>,
     ) -> Result<Self> {
         let invalid = || Fault::Invalid("Invalid activity cursor.".into());
         let cursor = cursor
@@ -85,6 +93,8 @@ impl Window {
             cursor,
             source,
             since: days.map(|days| now_ms().saturating_sub(days * 86_400_000)),
+            search: search_pattern(search)?,
+            paged: true,
         })
     }
 
@@ -92,8 +102,7 @@ impl Window {
         &self,
         conn: &Connection,
         org: &str,
-        status: Option<&str>,
-        trigger: Option<&str>,
+        filters: &Filters<'_>,
         summary: bool,
     ) -> Result<Vec<Value>> {
         let after = self.cursor.as_ref().map(|(stamp, _)| *stamp);
@@ -101,15 +110,27 @@ impl Window {
         Ok(conn.query(
             "SELECT r.id,r.trigger_name,r.trigger_revision,r.workspace,r.state,
             r.created_ms,r.deadline_ms,r.status_changed_ms,r.attempts,
-            CASE WHEN ?5 THEN NULL ELSE r.details END,e.source,o.state,o.attempts FROM runs r
+            CASE WHEN ?5 THEN NULL ELSE r.details END,e.source,o.state,o.attempts,w.name FROM runs r
             JOIN receipts e ON r.receipt=e.id LEFT JOIN reply_outbox o ON o.run_id=r.id AND o.org=r.org
+            LEFT JOIN workers w ON ?14 AND w.id=r.worker AND w.org=r.org
             WHERE r.org=?1 AND (CAST(?4 AS TEXT) IS NULL OR r.state=?4)
                 AND (CAST(?6 AS BIGINT) IS NULL OR r.created_ms<?6 OR (r.created_ms=?6 AND r.id>?7))
                 AND (CAST(?8 AS TEXT) IS NULL OR e.source LIKE ?8)
                 AND (CAST(?9 AS BIGINT) IS NULL OR r.created_ms>=?9)
                 AND (CAST(?10 AS TEXT) IS NULL OR r.trigger_name=?10)
+                AND (CAST(?11 AS TEXT) IS NULL OR w.id=?11)
+                AND (CAST(?12 AS TEXT) IS NULL OR w.name=?12)
+                AND (CAST(?13 AS TEXT) IS NULL OR
+                    LOWER(r.id) LIKE LOWER(?13) ESCAPE '!' OR
+                    LOWER(e.id) LIKE LOWER(?13) ESCAPE '!' OR
+                    LOWER(r.trigger_name) LIKE LOWER(?13) ESCAPE '!' OR
+                    LOWER(r.workspace) LIKE LOWER(?13) ESCAPE '!' OR
+                    LOWER(r.state) LIKE LOWER(?13) ESCAPE '!' OR
+                    LOWER(e.source) LIKE LOWER(?13) ESCAPE '!' OR
+                    LOWER(w.name) LIKE LOWER(?13) ESCAPE '!')
             ORDER BY r.created_ms DESC,r.id LIMIT ?2 OFFSET ?3",
-            params![org,self.limit,self.offset,status,summary,after,id,self.source.as_deref(),self.since,trigger], |row| {
+            params![org,self.limit,self.offset,filters.status,summary,after,id,self.source.as_deref(),self.since,filters.trigger,
+                filters.daemon,filters.worker,self.search.as_deref(),self.paged], |row| {
                 let mut run = json!({
                     "run_id":row.get::<String>(0)?, "trigger":row.get::<String>(1)?,"revision":row.get::<i64>(2)?,
                     "workspace":row.get::<String>(3)?,"status":row.get::<String>(4)?,"created_ms":row.get::<i64>(5)?,
@@ -119,6 +140,9 @@ impl Window {
                 });
                 if !summary {
                     run["details"] = json!(row.get::<Option<String>>(9)?);
+                }
+                if self.paged {
+                    run["worker"] = json!(row.get::<Option<String>>(13)?);
                 }
                 Ok(run)
             },
@@ -141,8 +165,12 @@ impl Window {
                 AND (CAST(?6 AS TEXT) IS NULL OR r.source LIKE ?6)
                 AND (CAST(?7 AS BIGINT) IS NULL OR r.received_ms>=?7)
                 AND (CAST(?8 AS TEXT) IS NULL OR r.disposition=?8)
+                AND (CAST(?9 AS TEXT) IS NULL OR
+                    LOWER(r.id) LIKE LOWER(?9) ESCAPE '!' OR
+                    LOWER(r.source) LIKE LOWER(?9) ESCAPE '!' OR
+                    LOWER(r.disposition) LIKE LOWER(?9) ESCAPE '!')
             ORDER BY r.received_ms DESC,r.id LIMIT ?2 OFFSET ?3",
-            params![org,self.limit,self.offset,after,id,self.source.as_deref(),self.since,reason],
+            params![org,self.limit,self.offset,after,id,self.source.as_deref(),self.since,reason,self.search.as_deref()],
             |row| Ok(json!({
                 "receipt_id":row.get::<String>(0)?,"source":row.get::<String>(1)?,
                 "received_ms":row.get::<i64>(2)?,"reason":row.get::<Option<String>>(3)?,
@@ -163,6 +191,11 @@ impl Store {
         let valid = match view {
             View::Runs => {
                 filters.reason.is_none()
+                    && (filters.daemon.is_none() || filters.worker.is_none())
+                    && filters
+                        .daemon
+                        .is_none_or(|id| id.len() == 36 && Uuid::parse_str(id).is_ok())
+                    && filters.worker.is_none_or(model::valid_slug)
                     && filters.trigger.is_none_or(model::valid_slug)
                     && filters.status.is_none_or(|s| {
                         matches!(
@@ -181,6 +214,8 @@ impl Store {
             View::Unmatched => {
                 filters.trigger.is_none()
                     && filters.status.is_none()
+                    && filters.worker.is_none()
+                    && filters.daemon.is_none()
                     && filters.reason.is_none_or(|r| {
                         matches!(r, "no_trigger_for_source" | "trigger_filters_rejected")
                     })
@@ -195,7 +230,7 @@ impl Store {
         require_org(&conn, org)?;
         let (mut rows, stamp, id) = match view {
             View::Runs => (
-                window.runs(&conn, org, filters.status, filters.trigger, true)?,
+                window.runs(&conn, org, &filters, true)?,
                 "created_ms",
                 "run_id",
             ),
@@ -225,5 +260,45 @@ impl Store {
             unmatched,
             next_cursor,
         })
+    }
+}
+
+fn search_pattern(search: Option<&str>) -> Result<Option<String>> {
+    let Some(search) = search else {
+        return Ok(None);
+    };
+    if search.len() > 120 || search.chars().any(char::is_control) {
+        return Err(Fault::Invalid(
+            "Activity search must be at most 120 bytes without control characters.".into(),
+        ));
+    }
+    let search = search.trim();
+    if search.is_empty() {
+        return Ok(None);
+    }
+    let mut pattern = String::from("%");
+    for c in search.chars() {
+        if matches!(c, '%' | '_' | '!') {
+            pattern.push('!');
+        }
+        pattern.push(c);
+    }
+    pattern.push('%');
+    Ok(Some(pattern))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::search_pattern;
+
+    #[test]
+    fn search_escapes_pattern_syntax_and_rejects_excess_input() {
+        assert_eq!(
+            search_pattern(Some("  a_%!  ")).unwrap().as_deref(),
+            Some("%a!_!%!!%")
+        );
+        assert_eq!(search_pattern(Some("   ")).unwrap(), None);
+        assert!(search_pattern(Some(&"a".repeat(121))).is_err());
+        assert!(search_pattern(Some("a\nb")).is_err());
     }
 }

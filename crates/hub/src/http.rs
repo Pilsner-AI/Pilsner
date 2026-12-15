@@ -466,6 +466,9 @@ struct ActivityQuery {
     range: Option<String>,
     trigger: Option<String>,
     reason: Option<String>,
+    daemon: Option<String>,
+    worker: Option<String>,
+    q: Option<String>,
 }
 async fn activity(
     State(s): State<AppState>,
@@ -487,11 +490,14 @@ async fn activity(
                 query.cursor.as_deref(),
                 query.provider.as_deref(),
                 query.range.as_deref(),
+                query.q.as_deref(),
             )?;
             let filters = store::activity::Filters {
                 status: query.status.as_deref(),
                 trigger: query.trigger.as_deref(),
                 reason: query.reason.as_deref(),
+                daemon: query.daemon.as_deref(),
+                worker: query.worker.as_deref(),
             };
             return Ok(Json(serde_json::to_value(
                 s.store.activity_page(&org, view, window, filters)?,

@@ -9,6 +9,7 @@ let selectedEvent = null;
 let scheduleVersion = 0;
 let scheduleDraft = null;
 let accessVersion = 0;
+let activitySearch = "";
 const activityPages = Object.fromEntries(["runs", "unmatched"].map(view => [
   view, { version: 0, index: 0, cursors: [null], next: null, busy: false, loaded: false },
 ]));
@@ -170,10 +171,11 @@ function showPageControls(view) {
 
 function pageQuery(view, cursor) {
   const query = new URLSearchParams({ summary: "true", view, limit: "25" });
-  const filters = { provider: field("activity-provider").value, range: field("activity-range").value, cursor };
+  const filters = { provider: field("activity-provider").value, range: field("activity-range").value, cursor, q: activitySearch };
   if (view === "runs") {
     filters.status = field("filter").value;
     filters.trigger = field("activity-trigger").value.trim();
+    filters.worker = field("activity-worker").value.trim();
   } else {
     filters.reason = field("activity-reason").value;
   }
@@ -197,7 +199,7 @@ async function loadActivityPage(view, index = activityPages[view].index, cursor 
     page.loaded = true;
     const rows = activity[view];
     if (view === "runs") {
-      fillTable("runs", rows, ["trigger", "source", "workspace", "status", completionReply, "created_ms"]);
+      fillTable("runs", rows, ["trigger", "source", "workspace", row => row.worker ?? "Unassigned", "status", completionReply, "created_ms"]);
     } else {
       fillTable("unmatched", rows.map(row => ({ ...row, reason: explain(row.reason)[0] })),
         ["source", "reason", "received_ms"], reviewButton);
@@ -335,9 +337,14 @@ function filterActivity(views) {
     loadActivityPage(view).catch(() => {}); // Each page owns its error state.
   }
 }
+handle("activity-search-form", "submit", async () => {
+  activitySearch = field("activity-search").value.trim();
+  filterActivity(["runs", "unmatched"]);
+}, "activity-status");
 for (const [id, views] of [
   ["activity-provider", ["runs", "unmatched"]], ["activity-range", ["runs", "unmatched"]],
-  ["filter", ["runs"]], ["activity-trigger", ["runs"]], ["activity-reason", ["unmatched"]],
+  ["filter", ["runs"]], ["activity-trigger", ["runs"]], ["activity-worker", ["runs"]],
+  ["activity-reason", ["unmatched"]],
 ]) {
   field(id).addEventListener("change", () => filterActivity(views));
 }
