@@ -32,6 +32,10 @@ pub(super) async fn execute(
 ) -> anyhow::Result<()> {
     let result = if remote {
         Err("Daemon configuration is local only; remove --host or PILSNER_HOST.".into())
+    } else if !matches!(&op, Operation::Get { .. })
+        && !crate::launch_scope::Scope::from_env().is_ok_and(|scope| !scope.is_bound())
+    {
+        Err("Edit host settings outside an agent or workspace launch.".into())
     } else {
         local(home, op).await
     };

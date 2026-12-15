@@ -86,6 +86,11 @@ def exercise(binary, root):
     assert call("get", output=("--quiet",)) == "configuration\n"
     assert call("get", output=()) == json.dumps(call("get"), indent=2) + "\n"
     assert snapshot() == before and set(home.iterdir()) == {config}
+    for launch in ({"PILSNER_AGENT_ID": "agent"}, {"PILSNER_WORKSPACE_ID": "workspace"},
+                   {"PILSNER_AGENT_ID": ""}):
+        assert call("set", "trustedWorkspaces", '["new"]', extra=launch, fail=True)["error"]
+        assert call("unset", "trustedWorkspaces", extra=launch, fail=True)["error"]
+        assert snapshot() == before and set(home.iterdir()) == {config}
     print("PASS: read-only inspection, local targeting, output formats, and nested redaction")
 
     result = call("set", "providers.codex.disabled", "true")
