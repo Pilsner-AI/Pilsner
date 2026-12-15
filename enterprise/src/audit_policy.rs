@@ -98,16 +98,17 @@ fn prune(
     now: i64,
 ) -> Result<u64, StoreError> {
     let cutoff = now.saturating_sub(i64::from(policy.retention_days) * DAY);
+    let floor = crate::audit_outbox::protected_floor(tx, org)?;
     for sql in [
-        "DELETE FROM audit_targets WHERE sequence IN (SELECT sequence FROM audit WHERE organization_id=?1 AND at<?2)",
-        "DELETE FROM audit_decisions WHERE sequence IN (SELECT sequence FROM audit WHERE organization_id=?1 AND at<?2)",
-        "DELETE FROM audit_context WHERE sequence IN (SELECT sequence FROM audit WHERE organization_id=?1 AND at<?2)",
+        "DELETE FROM audit_targets WHERE sequence IN (SELECT sequence FROM audit WHERE organization_id=?1 AND at<?2 AND (?3 IS NULL OR sequence<=?3))",
+        "DELETE FROM audit_decisions WHERE sequence IN (SELECT sequence FROM audit WHERE organization_id=?1 AND at<?2 AND (?3 IS NULL OR sequence<=?3))",
+        "DELETE FROM audit_context WHERE sequence IN (SELECT sequence FROM audit WHERE organization_id=?1 AND at<?2 AND (?3 IS NULL OR sequence<=?3))",
     ] {
-        tx.execute(sql, params![org, cutoff])?;
+        tx.execute(sql, params![org, cutoff, floor])?;
     }
     Ok(tx.execute(
-        "DELETE FROM audit WHERE organization_id=?1 AND at<?2",
-        params![org, cutoff],
+        "DELETE FROM audit WHERE organization_id=?1 AND at<?2 AND (?3 IS NULL OR sequence<=?3)",
+        params![org, cutoff, floor],
     )? as u64)
 }
 

@@ -88,6 +88,16 @@ enum Command {
     AuditPrune {
         organization: String,
     },
+    AuditOutboxConfigure {
+        organization: String,
+        #[arg(long)]
+        max_pending: u32,
+        #[arg(long)]
+        required_sink: Vec<String>,
+    },
+    AuditOutboxStatus {
+        organization: String,
+    },
     MintEnrollment {
         organization: String,
         machine: String,
@@ -381,6 +391,12 @@ async fn main() -> Result<()> {
             print(sink.deliver(&store, &organization, limit).await?)
         }
         Command::AuditPrune { organization } => print(store.prune_audit(&organization, now)?),
+        Command::AuditOutboxConfigure {
+            organization,
+            max_pending,
+            required_sink,
+        } => print(store.configure_audit_outbox(&organization, max_pending, &required_sink)?),
+        Command::AuditOutboxStatus { organization } => print(store.audit_outbox(&organization)?),
         Command::MintEnrollment {
             organization,
             machine,

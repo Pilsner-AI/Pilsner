@@ -285,6 +285,7 @@ impl Config {
         organization: &str,
         limit: u32,
     ) -> Result<Delivery, DeliveryError> {
+        let _lock = store.lock_audit_delivery(organization, &self.sink)?;
         let after = store.audit_checkpoint(organization, &self.sink)?;
         let page = store.audit_events(organization, after, limit)?;
         let Some(last) = page.last() else {
@@ -334,6 +335,151 @@ mod tests {
         sync::{Arc, Mutex},
     };
     use tokio::net::TcpListener;
+
+    #[tokio::test]
+    async fn required_streams_preserve_accepted_events_at_capacity_through_restart() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("audit.sqlite");
+        let signing = SigningKey::from_bytes(&[92; 32]);
+        let keys = BTreeMap::from([("fixture".to_owned(), signing.verifying_key().to_bytes())]);
+        let open = || {
+            Store::open(
+                &path,
+                LicenseVerifier::new(keys.clone()).unwrap(),
+                PolicyVerifier::new(keys.clone(), None).unwrap(),
+            )
+            .unwrap()
+        };
+        let store = open();
+        let org = "protected";
+        let sinks = ["fixture-stream".into(), "archive-stream".into()];
+        store.configure_audit_outbox(org, 2, &sinks).unwrap();
+        for (scope, time) in [(org, 100), ("other", 101), (org, 102)] {
+            store
+                .set_audit_policy(scope, Default::default(), time)
+                .unwrap();
+        }
+        let changed = crate::audit_policy::AuditPolicy {
+            retention_days: 1,
+            ..Default::default()
+        };
+        assert!(matches!(
+            store.set_audit_policy(org, changed, 104),
+            Err(StoreError::AuditCapacity)
+        ));
+        assert_eq!(store.audit_policy(org).unwrap().retention_days, 90);
+        let pruning_time = 200 * 24 * 60 * 60;
+        assert_eq!(store.prune_audit(org, pruning_time).unwrap(), 0);
+        assert_eq!(store.prune_audit("other", pruning_time).unwrap(), 1);
+
+        let calls = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint: Url = format!("http://{}/audit", listener.local_addr().unwrap())
+            .parse()
+            .unwrap();
+        let router = Router::new().route("/audit", post(
+            |State(calls): State<Arc<Mutex<Vec<Value>>>>, Json(body): Json<Value>| async move {
+                let mut calls = calls.lock().unwrap();
+                let result = if calls.is_empty() { StatusCode::SERVICE_UNAVAILABLE } else { StatusCode::NO_CONTENT };
+                calls.push(body);
+                result
+            }
+        )).with_state(calls.clone());
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let config = |sink: &str| Config {
+            sink: sink.into(),
+            endpoint: endpoint.clone(),
+            bearer_token: None,
+            include_identifiers: false,
+            include_pseudonyms: false,
+            format: DestinationFormat::Batch,
+        };
+        let client = Client::builder().no_proxy().build().unwrap();
+        let main = config(&sinks[0]);
+        let archive = config(&sinks[1]);
+        let other_connection = open();
+        let held = other_connection
+            .lock_audit_delivery(org, &main.sink)
+            .unwrap();
+        assert!(matches!(
+            main.deliver_with(&client, &store, org, 1).await,
+            Err(DeliveryError::Store(StoreError::AuditDeliveryBusy))
+        ));
+        assert!(calls.lock().unwrap().is_empty());
+        drop(held);
+        assert!(matches!(
+            main.deliver_with(&client, &store, org, 1).await,
+            Err(DeliveryError::Http(StatusCode::SERVICE_UNAVAILABLE))
+        ));
+        drop(store);
+        drop(other_connection);
+
+        let store = open();
+        assert_eq!(store.audit_outbox(org).unwrap().unwrap().pending, 2);
+        assert_eq!(
+            main.deliver_with(&client, &store, org, 1)
+                .await
+                .unwrap()
+                .through,
+            1
+        );
+        assert_eq!(
+            main.deliver_with(&client, &store, org, 1)
+                .await
+                .unwrap()
+                .through,
+            3
+        );
+        assert_eq!(store.prune_audit(org, pruning_time).unwrap(), 0);
+        assert!(matches!(
+            store.set_audit_policy(org, changed, 104),
+            Err(StoreError::AuditCapacity)
+        ));
+        assert_eq!(
+            archive
+                .deliver_with(&client, &store, org, 1)
+                .await
+                .unwrap()
+                .through,
+            1
+        );
+        assert_eq!(store.prune_audit(org, pruning_time).unwrap(), 1);
+        store.set_audit_policy(org, changed, 104).unwrap();
+        assert_eq!(store.audit_outbox(org).unwrap().unwrap().pending, 2);
+        assert_eq!(
+            archive
+                .deliver_with(&client, &store, org, 1)
+                .await
+                .unwrap()
+                .through,
+            3
+        );
+        assert_eq!(
+            main.deliver_with(&client, &store, org, 1)
+                .await
+                .unwrap()
+                .through,
+            4
+        );
+        assert_eq!(
+            archive
+                .deliver_with(&client, &store, org, 1)
+                .await
+                .unwrap()
+                .through,
+            4
+        );
+        assert_eq!(store.audit_outbox(org).unwrap().unwrap().pending, 0);
+        assert_eq!(store.prune_audit(org, pruning_time).unwrap(), 2);
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls[0], calls[1]);
+        let sequences = calls
+            .iter()
+            .map(|page| page["events"][0]["sequence"].as_i64().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(sequences, [1, 1, 3, 1, 3, 4, 4]);
+        server.abort();
+    }
 
     #[tokio::test]
     async fn unsuccessful_delivery_retries_from_the_same_sequence_and_redacts_identifiers() {

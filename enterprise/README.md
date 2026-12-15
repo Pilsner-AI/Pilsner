@@ -55,6 +55,9 @@ The private sink JSON file contains `sink` (a stable stream ID unique to this de
 
 The collector should return 2xx only after durably accepting the whole batch. Pilsner advances the saved cursor only after 2xx, so retry after timeout or failure. The collector should deduplicate by `(stream, sequence)` to handle a restart after remote acceptance but before local checkpoint. Schedule repeated invocations to drain backlogs; each invocation sends at most one page. Use a new stream ID to export history to a replacement collector. Keep the local database and separate logs backed up if retention is required.
 
+For a bounded backlog that retains unacknowledged records during collector
+outages, configure [required audit streams](../docs/audit-recovery.md).
+
 ## Live approvals and signed managed hooks
 
 An administrator can issue a scoped, one-use approval at `POST /v1/organizations/{org}/machines/{machine}/approvals`. Send JSON with `scope` containing `subject`, optional `repository`, typed `action`, and `resource`, and optional `seconds` (1 to 300, no later than the installed lease expiry). Distribute the returned token only to the authorized subject through a protected channel. The daemon calls `Gate::managed_with_approval` with independently authenticated identity, current directory groups, and actual operation scope. Token possession alone cannot authorize anything; the current signed lease must allow the operation, the token is bound to the current license and policy revisions, and approval is consumed once. `DELETE` on the same route revokes all outstanding approvals for that machine.

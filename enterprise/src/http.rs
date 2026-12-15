@@ -282,6 +282,9 @@ impl IntoResponse for ApiError {
             Self::Forbidden => (StatusCode::FORBIDDEN, "forbidden"),
             Self::Store(StoreError::WrongScope) => (StatusCode::FORBIDDEN, "wrong_scope"),
             Self::Store(StoreError::PolicyDenied) => (StatusCode::FORBIDDEN, "policy_denied"),
+            Self::Store(StoreError::AuditCapacity) => {
+                (StatusCode::SERVICE_UNAVAILABLE, "audit_capacity_exhausted")
+            }
             Self::Store(StoreError::IdentityNotFound) => {
                 (StatusCode::NOT_FOUND, "identity_not_found")
             }

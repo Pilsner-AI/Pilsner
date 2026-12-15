@@ -44,6 +44,14 @@ pub enum StoreError {
     LeaseOutOfBounds,
     #[error("invalid audit paging request")]
     InvalidPaging,
+    #[error(
+        "audit outbox capacity exhausted; drain a required stream or raise its organization limit"
+    )]
+    AuditCapacity,
+    #[error("invalid audit outbox configuration")]
+    InvalidAuditOutbox,
+    #[error("another process is delivering this audit stream")]
+    AuditDeliveryBusy,
     #[error("invalid, expired or already consumed machine enrollment")]
     InvalidEnrollment,
     #[error("machine already enrolled")]
@@ -158,6 +166,13 @@ impl Store {
                 organization_id TEXT NOT NULL, sink TEXT NOT NULL,
                 sequence INTEGER NOT NULL,
                 PRIMARY KEY (organization_id, sink)
+             ) STRICT;
+             CREATE TABLE IF NOT EXISTS audit_outbox (
+                org TEXT PRIMARY KEY, max_pending INTEGER NOT NULL CHECK (max_pending > 0)
+             ) STRICT;
+             CREATE TABLE IF NOT EXISTS audit_required_streams (
+                org TEXT NOT NULL REFERENCES audit_outbox(org), sink TEXT NOT NULL,
+                PRIMARY KEY (org,sink)
              ) STRICT;
              CREATE TABLE IF NOT EXISTS audit_policies (
                 org TEXT PRIMARY KEY, retention_days INTEGER NOT NULL, redact_identifiers INTEGER NOT NULL,
@@ -573,6 +588,7 @@ impl Store {
         kind: &str,
         revision: u64,
     ) -> Result<(), StoreError> {
+        crate::audit_outbox::check_capacity(tx, org_id)?;
         tx.execute(
             "INSERT INTO audit (at, organization_id, machine_id, kind, revision)
              VALUES (?1, ?2, CASE WHEN EXISTS(SELECT 1 FROM audit_policies WHERE org=?2 AND redact_identifiers) THEN NULL ELSE ?3 END, ?4, ?5)",
