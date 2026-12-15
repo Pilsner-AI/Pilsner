@@ -437,7 +437,10 @@ async fn oidc_callback(
     ];
     let mut request = app.outbound.post(token_url.clone());
     if let Some(secret) = client_secret {
-        request = request.basic_auth(client_id, Some(secret));
+        let encode = |value: &str| {
+            url::form_urlencoded::byte_serialize(value.as_bytes()).collect::<String>()
+        };
+        request = request.basic_auth(encode(client_id), Some(encode(secret)));
     } else {
         params.push(("client_id", client_id));
     }
@@ -549,3 +552,6 @@ async fn sign_out(
     )?;
     Ok(response)
 }
+
+#[cfg(test)]
+mod tests;
