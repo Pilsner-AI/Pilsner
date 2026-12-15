@@ -119,7 +119,15 @@ impl Finder {
 /// and source ranges, so a projected page can still navigate to its source.
 pub fn project(rows: Vec<Value>) -> Vec<Value> {
     let mut out: Vec<Value> = Vec::with_capacity(rows.len());
+    let mut previous_source = None;
     for row in rows {
+        let source = row["seqStart"].as_u64().zip(row["seqEnd"].as_u64());
+        // Canonical pages are ordered by source sequence. An adjacent replay
+        // of an already delivered source range must not repeat visible text.
+        if source.is_some() && source == previous_source {
+            continue;
+        }
+        previous_source = source;
         let kind = row["item"]["type"].as_str().unwrap_or("");
         if matches!(kind, "assistant_message" | "reasoning")
             && let Some(last) = out.last_mut()
@@ -148,6 +156,35 @@ pub fn project(rows: Vec<Value>) -> Vec<Value> {
         out.push(row);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(seq: u64, text: &str) -> Value {
+        json!({
+            "seqStart": seq, "seqEnd": seq,
+            "provider": "codex",
+            "item": { "type": "assistant_message", "text": text },
+            "sourceSeqRanges": [{ "startSeq": seq, "endSeq": seq }],
+            "collapsed": [],
+        })
+    }
+
+    #[test]
+    fn replayed_chunks_do_not_duplicate_text_or_extend_over_a_gap() {
+        let a = row(4, "The seed");
+        let b = row(5, " sprouted.");
+        let projected = project(vec![a.clone(), a, b.clone(), b, row(8, "Later")]);
+        assert_eq!(projected.len(), 2);
+        assert_eq!(projected[0]["item"]["text"], "The seed sprouted.");
+        assert_eq!(
+            projected[0]["sourceSeqRanges"],
+            json!([{ "startSeq": 4, "endSeq": 5 }])
+        );
+        assert_eq!(projected[1]["seqStart"], 8);
+    }
 }
 
 #[cfg(target_arch = "wasm32")]

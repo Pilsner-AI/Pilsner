@@ -33,3 +33,12 @@ The browser implementation uses the inherited workspace, agent, terminal,
 Git, and settings views. Features depend on the daemon's RPC coverage.
 This frontend does not execute server-supplied plugins. The pinned protocol
 types and inert integration interfaces remain available for compatibility.
+
+After exporting the web app, run the browser journey against a built Rust
+daemon with `node apps/workspace/scripts/smoke-host.mjs /path/to/pilsner`.
+The test needs Chrome and Python 3 (set `PILSNER_TEST_PYTHON` to an absolute
+path if necessary). Use a short `TMPDIR` so the terminal worker's Unix socket
+fits the system path limit. The fixture creates its own daemon home, uses
+loopback only, and pauses a synthetic response while the browser reconnects.
+It verifies the recovered history and a follow-up prompt without using a live
+provider. Set `PILSNER_WEB_DIST` to point at a different export if needed.
