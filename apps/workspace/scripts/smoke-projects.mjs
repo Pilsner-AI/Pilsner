@@ -157,7 +157,9 @@ async function openEditor(page, currentName) {
 async function save(page, name, value) {
   await name.fill(value);
   await page.getByTestId("project-edit-save").click();
-  await expect(page.getByText("Project updated", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("Project updated", { exact: true })
+  ).toBeVisible();
 }
 
 async function acceptedRename(page, start, id, expected) {
