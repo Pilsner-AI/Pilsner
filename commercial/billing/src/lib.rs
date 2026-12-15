@@ -1,0 +1,470 @@
+#![forbid(unsafe_code)]
+
+pub mod api;
+pub mod stripe;
+
+use anyhow::{Context, Result, ensure};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use pilsner_enterprise::license::LicenseVerifier;
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    path::Path,
+    sync::{Mutex, MutexGuard},
+    time::Duration,
+};
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Interval {
+    Monthly,
+    Annual,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Receipt {
+    pub invoice_id: String,
+    pub organization: String,
+    pub license_id: String,
+    pub paid_at: i64,
+    pub expires_at: i64,
+    pub quantity: u32,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Account {
+    pub organization: String,
+    pub paid_until: Option<i64>,
+    pub paid_machines: Option<u32>,
+    pub license_available: bool,
+    pub license_current: bool,
+    pub has_subscription: bool,
+    pub purchased_invoice: Option<String>,
+}
+
+#[derive(Debug)]
+pub struct Subscription {
+    pub customer: String,
+    pub subscription: String,
+    pub item: String,
+}
+
+pub struct Attempt {
+    pub reference: String,
+    pub expires_at: i64,
+    pub session: Option<String>,
+}
+
+pub struct Db(Mutex<Connection>);
+
+pub fn valid_id(value: &str) -> bool {
+    (1..=120).contains(&value.len())
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
+pub fn stripe_id(value: &str, prefix: &str) -> bool {
+    value.starts_with(prefix) && value.len() > prefix.len() && valid_id(value)
+}
+
+pub fn token() -> Result<String> {
+    let mut bytes = [0; 32];
+    getrandom::fill(&mut bytes).map_err(|_| anyhow::anyhow!("system entropy unavailable"))?;
+    Ok(URL_SAFE_NO_PAD.encode(bytes))
+}
+
+pub fn digest(raw: &str) -> [u8; 32] {
+    Sha256::digest(raw.as_bytes()).into()
+}
+
+fn paid_order(receipt: &Receipt) -> (i64, i64) {
+    (receipt.expires_at, receipt.paid_at)
+}
+
+impl Db {
+    pub fn open(path: &Path) -> Result<Self> {
+        let db = Connection::open(path)?;
+        db.busy_timeout(Duration::from_secs(5))?;
+        db.execute_batch(
+            "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;
+            CREATE TABLE IF NOT EXISTS accounts (
+                org TEXT PRIMARY KEY, token_hash BLOB NOT NULL UNIQUE, customer TEXT UNIQUE,
+                subscription TEXT UNIQUE, item TEXT, current_invoice TEXT, license_revision INTEGER,
+                license_invoice TEXT, signed_license TEXT
+            ) STRICT;
+            CREATE TABLE IF NOT EXISTS checkout_attempts (
+                org TEXT PRIMARY KEY REFERENCES accounts(org), attempt TEXT NOT NULL,
+                interval TEXT NOT NULL, quantity INTEGER NOT NULL, expires_at INTEGER NOT NULL,
+                session TEXT
+            ) STRICT;
+            CREATE TABLE IF NOT EXISTS quantity_attempts (
+                org TEXT PRIMARY KEY REFERENCES accounts(org), attempt TEXT NOT NULL,
+                quantity INTEGER NOT NULL
+            ) STRICT;
+            CREATE TABLE IF NOT EXISTS inbox (
+                invoice TEXT PRIMARY KEY, state TEXT NOT NULL DEFAULT 'queued',
+                failure TEXT
+            ) STRICT;
+            CREATE TABLE IF NOT EXISTS receipts (
+                invoice TEXT PRIMARY KEY, org TEXT NOT NULL REFERENCES accounts(org), receipt TEXT NOT NULL
+            ) STRICT;
+            CREATE TABLE IF NOT EXISTS sales (
+                id INTEGER PRIMARY KEY, created_at INTEGER NOT NULL, email TEXT NOT NULL, message TEXT NOT NULL
+            ) STRICT;"
+        )?;
+        Ok(Self(Mutex::new(db)))
+    }
+
+    fn conn(&self) -> Result<MutexGuard<'_, Connection>> {
+        self.0
+            .lock()
+            .map_err(|_| anyhow::anyhow!("billing store unavailable"))
+    }
+
+    pub fn create_account(&self, org: &str) -> Result<String> {
+        ensure!(valid_id(org), "invalid organization ID");
+        let raw = token()?;
+        self.conn()?.execute(
+            "INSERT INTO accounts (org,token_hash) VALUES (?1,?2)",
+            params![org, digest(&raw)],
+        )?;
+        Ok(raw)
+    }
+
+    pub fn rotate_token(&self, org: &str) -> Result<String> {
+        let raw = token()?;
+        ensure!(
+            self.conn()?.execute(
+                "UPDATE accounts SET token_hash=?2 WHERE org=?1",
+                params![org, digest(&raw)]
+            )? == 1,
+            "unknown account"
+        );
+        Ok(raw)
+    }
+
+    pub fn authenticate(&self, raw: &str) -> Result<Option<String>> {
+        if raw.len() != 43 || !valid_id(raw) {
+            return Ok(None);
+        }
+        Ok(self
+            .conn()?
+            .query_row(
+                "SELECT org FROM accounts WHERE token_hash=?1",
+                [digest(raw)],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    pub fn account(&self, org: &str) -> Result<Account> {
+        let db = self.conn()?;
+        let (subscription, invoice, fulfilled): (Option<String>, Option<String>, Option<String>) =
+            db.query_row(
+                "SELECT subscription,current_invoice,license_invoice FROM accounts WHERE org=?1",
+                [org],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )?;
+        let receipt = invoice
+            .as_deref()
+            .map(|id| Self::lookup(&db, id))
+            .transpose()?
+            .flatten();
+        Ok(Account {
+            organization: org.into(),
+            paid_until: receipt.as_ref().map(|p| p.expires_at),
+            paid_machines: receipt.map(|p| p.quantity),
+            license_available: fulfilled.is_some(),
+            license_current: fulfilled.is_some() && fulfilled == invoice,
+            has_subscription: subscription.is_some(),
+            purchased_invoice: invoice,
+        })
+    }
+
+    pub fn subscription(&self, org: &str) -> Result<Option<Subscription>> {
+        let db = self.conn()?;
+        Ok(db.query_row(
+            "SELECT customer,subscription,item FROM accounts WHERE org=?1 AND subscription IS NOT NULL",
+            [org], |r| Ok(Subscription { customer: r.get(0)?, subscription: r.get(1)?, item: r.get(2)? })
+        ).optional()?)
+    }
+
+    pub fn checkout_attempt(
+        &self,
+        org: &str,
+        interval: Interval,
+        quantity: u32,
+        now: i64,
+    ) -> Result<Attempt> {
+        let mut db = self.conn()?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let subscribed: bool = tx.query_row(
+            "SELECT subscription IS NOT NULL FROM accounts WHERE org=?1",
+            [org],
+            |r| r.get(0),
+        )?;
+        ensure!(!subscribed, "already subscribed");
+        let name = match interval {
+            Interval::Monthly => "monthly",
+            Interval::Annual => "annual",
+        };
+        let attempt: Option<(String, String, u32, i64, Option<String>)> = tx.query_row(
+            "SELECT attempt,interval,quantity,expires_at,session FROM checkout_attempts WHERE org=?1",
+            [org], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))
+        ).optional()?;
+        if let Some((reference, existing_interval, existing_quantity, expires_at, session)) =
+            attempt
+        {
+            ensure!(
+                expires_at <= now || (name == existing_interval && quantity == existing_quantity),
+                "another Checkout attempt is open"
+            );
+            return Ok(Attempt {
+                reference,
+                expires_at,
+                session,
+            });
+        }
+        let attempt = token()?;
+        let expires_at = now.saturating_add(35 * 60);
+        tx.execute("INSERT INTO checkout_attempts (org,attempt,interval,quantity,expires_at) VALUES (?1,?2,?3,?4,?5)
+            ON CONFLICT (org) DO UPDATE SET attempt=excluded.attempt,interval=excluded.interval,quantity=excluded.quantity,expires_at=excluded.expires_at",
+            params![org, attempt, name, quantity, expires_at])?;
+        tx.commit()?;
+        Ok(Attempt {
+            reference: attempt,
+            expires_at,
+            session: None,
+        })
+    }
+
+    pub fn known_purchase(&self, org: &str, attempt: &str, subscription: &str) -> Result<bool> {
+        Ok(self.conn()?.query_row("SELECT EXISTS(SELECT 1 FROM accounts a WHERE a.org=?1 AND
+            (a.subscription=?3 OR (a.subscription IS NULL AND EXISTS(SELECT 1 FROM checkout_attempts c WHERE c.org=a.org AND c.attempt=?2))))",
+            params![org,attempt,subscription], |r| r.get(0))?)
+    }
+
+    pub fn save_checkout(&self, org: &str, attempt: &str, session: &str) -> Result<()> {
+        ensure!(self.conn()?.execute("UPDATE checkout_attempts SET session=?3 WHERE org=?1 AND attempt=?2 AND (session IS NULL OR session=?3)", params![org,attempt,session])? == 1, "checkout attempt changed");
+        Ok(())
+    }
+
+    pub fn clear_checkout(&self, org: &str, attempt: &str) -> Result<()> {
+        self.conn()?.execute(
+            "DELETE FROM checkout_attempts WHERE org=?1 AND attempt=?2",
+            params![org, attempt],
+        )?;
+        Ok(())
+    }
+
+    pub fn quantity_attempt(&self, org: &str, quantity: u32) -> Result<String> {
+        let mut db = self.conn()?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let active: Option<(String, u32)> = tx
+            .query_row(
+                "SELECT attempt,quantity FROM quantity_attempts WHERE org=?1",
+                [org],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        if let Some((id, existing)) = active {
+            ensure!(existing == quantity, "another quantity change is unsettled");
+            return Ok(id);
+        }
+        let id = token()?;
+        tx.execute(
+            "INSERT INTO quantity_attempts (org,attempt,quantity) VALUES (?1,?2,?3)",
+            params![org, id, quantity],
+        )?;
+        tx.commit()?;
+        Ok(id)
+    }
+
+    pub fn clear_quantity(&self, org: &str, attempt: &str) -> Result<()> {
+        self.conn()?.execute(
+            "DELETE FROM quantity_attempts WHERE org=?1 AND attempt=?2",
+            params![org, attempt],
+        )?;
+        Ok(())
+    }
+
+    pub fn enqueue(&self, invoice: &str) -> Result<()> {
+        ensure!(stripe_id(invoice, "in_"), "invalid invoice ID");
+        self.conn()?.execute(
+            "INSERT OR IGNORE INTO inbox (invoice) VALUES (?1)",
+            [invoice],
+        )?;
+        Ok(())
+    }
+
+    pub fn pending(&self) -> Result<Vec<String>> {
+        let db = self.conn()?;
+        let mut stmt =
+            db.prepare("SELECT invoice FROM inbox WHERE state='queued' ORDER BY rowid LIMIT 100")?;
+        Ok(stmt
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn ignore(&self, invoice: &str, reason: &str) -> Result<()> {
+        self.conn()?.execute(
+            "UPDATE inbox SET state='ignored', failure=?2 WHERE invoice=?1 AND state='queued'",
+            params![invoice, reason],
+        )?;
+        Ok(())
+    }
+
+    fn lookup(db: &Connection, invoice: &str) -> Result<Option<Receipt>> {
+        let payload: Option<String> = db
+            .query_row(
+                "SELECT receipt FROM receipts WHERE invoice=?1",
+                [invoice],
+                |r| r.get(0),
+            )
+            .optional()?;
+        payload
+            .map(|value| serde_json::from_str(&value).map_err(Into::into))
+            .transpose()
+    }
+
+    pub fn record(&self, receipt: &Receipt, stripe: &Subscription, recurring: bool) -> Result<()> {
+        let mut db = self.conn()?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (customer, subscription, existing): (Option<String>, Option<String>, Option<String>) =
+            tx.query_row(
+                "SELECT customer,subscription,current_invoice FROM accounts WHERE org=?1",
+                [&receipt.organization],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .context("invoice refers to an unknown account")?;
+        ensure!(
+            customer.as_deref().is_none_or(|id| id == stripe.customer)
+                && subscription
+                    .as_deref()
+                    .is_none_or(|id| id == stripe.subscription),
+            "invoice refers to a different subscription"
+        );
+        if let Some(prior) = Self::lookup(&tx, &receipt.invoice_id)? {
+            ensure!(prior == *receipt, "paid invoice terms changed");
+            return Ok(());
+        }
+        let prior = existing
+            .as_deref()
+            .map(|value| Self::lookup(&tx, value))
+            .transpose()?
+            .flatten();
+        let advance = match prior.as_ref() {
+            None => recurring,
+            Some(prior) if recurring => paid_order(receipt) > paid_order(prior),
+            Some(prior) => {
+                receipt.expires_at == prior.expires_at
+                    && receipt.paid_at >= prior.paid_at
+                    && receipt.quantity > prior.quantity
+            }
+        };
+        if advance {
+            tx.execute(
+                "INSERT INTO receipts (invoice,org,receipt) VALUES (?1,?2,?3)",
+                params![
+                    receipt.invoice_id,
+                    receipt.organization,
+                    serde_json::to_string(receipt)?
+                ],
+            )?;
+            tx.execute("UPDATE accounts SET customer=?2,subscription=?3,item=?4,current_invoice=?5 WHERE org=?1",
+                params![receipt.organization,stripe.customer,stripe.subscription,stripe.item,receipt.invoice_id])?;
+            tx.execute(
+                "DELETE FROM quantity_attempts WHERE org=?1 AND quantity=?2",
+                params![receipt.organization, receipt.quantity],
+            )?;
+        }
+        if prior.is_some() || recurring {
+            tx.execute(
+                "UPDATE inbox SET state='processed' WHERE invoice=?1",
+                [&receipt.invoice_id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn receipt(&self, org: &str) -> Result<Option<Receipt>> {
+        let db = self.conn()?;
+        let id: Option<String> = db.query_row(
+            "SELECT current_invoice FROM accounts WHERE org=?1",
+            [org],
+            |r| r.get(0),
+        )?;
+        id.as_deref()
+            .map(|invoice| Self::lookup(&db, invoice))
+            .transpose()
+            .map(Option::flatten)
+    }
+
+    pub fn import(&self, org: &str, signed: &str, verifier: &LicenseVerifier) -> Result<()> {
+        let terms = verifier.verify(signed)?;
+        let mut db = self.conn()?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (invoice, old_revision, old_signed): (String, Option<i64>, Option<String>) = tx
+            .query_row(
+                "SELECT current_invoice,license_revision,signed_license FROM accounts WHERE org=?1",
+                [org],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )?;
+        let receipt = Self::lookup(&tx, &invoice)?.context("no paid entitlement")?;
+        ensure!(
+            terms.organization_id == org
+                && terms.license_id == receipt.license_id
+                && !terms.revoked
+                && terms.expires_at == receipt.expires_at
+                && terms.max_machines == receipt.quantity,
+            "license does not match current paid terms"
+        );
+        if old_signed.as_deref() == Some(signed) {
+            return Ok(());
+        }
+        let revision = i64::try_from(terms.revision)?;
+        ensure!(
+            old_revision.is_none_or(|previous| revision > previous),
+            "license revision must advance"
+        );
+        tx.execute("UPDATE accounts SET license_revision=?2,license_invoice=?3,signed_license=?4 WHERE org=?1",
+            params![org,revision,invoice,signed])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn license(&self, org: &str) -> Result<Option<String>> {
+        Ok(self.conn()?.query_row(
+            "SELECT signed_license FROM accounts WHERE org=?1",
+            [org],
+            |r| r.get(0),
+        )?)
+    }
+
+    pub fn sale(&self, email: &str, message: &str, now: i64) -> Result<()> {
+        self.conn()?.execute(
+            "INSERT INTO sales (created_at,email,message) VALUES (?1,?2,?3)",
+            params![now, email, message],
+        )?;
+        Ok(())
+    }
+
+    pub fn sales(&self, after: i64) -> Result<Vec<serde_json::Value>> {
+        let db = self.conn()?;
+        let mut stmt = db.prepare(
+            "SELECT id,created_at,email,message FROM sales WHERE id>?1 ORDER BY id LIMIT 100",
+        )?;
+        let rows = stmt.query_map([after], |row| {
+            let id: i64 = row.get(0)?;
+            let at: i64 = row.get(1)?;
+            let email: String = row.get(2)?;
+            let message: String = row.get(3)?;
+            Ok(serde_json::json!({"id":id,"created_at":at,"email":email,"message":message}))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+}

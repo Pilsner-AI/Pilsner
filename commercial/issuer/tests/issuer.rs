@@ -147,3 +147,70 @@ fn offline_issuer_caps_slots_and_delivers_verified_artifacts() {
     );
     assert!(!invoke(&["activate", "alpha", "one"]).status.success());
 }
+
+#[test]
+fn billing_receipts_extend_early_without_changing_enrollment_and_retry_safely() {
+    let tmp = tempfile::tempdir().unwrap();
+    let key = SigningKey::from_bytes(&[67; 32]);
+    let seed = tmp.path().join("fixture.key");
+    fs::write(
+        &seed,
+        key.to_bytes()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>(),
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&seed, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let verify = LicenseVerifier::new(BTreeMap::from([(
+        "fixture".into(),
+        key.verifying_key().to_bytes(),
+    )]))
+    .unwrap();
+    let invoke = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_pilsner-issuer"))
+            .arg("--ledger")
+            .arg(tmp.path().join("ledger.sqlite"))
+            .arg("--key-id")
+            .arg("fixture")
+            .arg("--key-file")
+            .arg(&seed)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let now = utc_seconds();
+    let receipt_path = tmp.path().join("receipt.json");
+    let apply = |invoice: &str, end: i64, quantity: u32| {
+        fs::write(&receipt_path, serde_json::json!({"invoice_id":invoice,"organization":"fleet","license_id":"license_fleet",
+            "paid_at":now,"expires_at":end,"quantity":quantity}).to_string()).unwrap();
+        invoke(&["apply-receipt", receipt_path.to_str().unwrap()])
+    };
+    let verified = |output: &Output| {
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        verify
+            .verify(std::str::from_utf8(&output.stdout).unwrap().trim())
+            .unwrap()
+    };
+    let first = apply("in_initial", now + 3600, 2);
+    assert_eq!(verified(&first).revision, 1);
+    assert_eq!(apply("in_initial", now + 3600, 2).stdout, first.stdout);
+    assert!(!apply("in_initial", now + 3600, 3).status.success());
+    assert!(invoke(&["activate", "fleet", "machine"]).status.success());
+    let renewal = apply("in_renewal", now + 7200, 1);
+    let terms = verified(&renewal);
+    assert_eq!(terms.expires_at, now + 7200);
+    assert_eq!(terms.revision, 3);
+    assert_eq!(terms.max_machines, 1);
+    assert!(terms.machine_ids.contains("machine"));
+    assert!(!apply("in_old", now + 1800, 4).status.success());
+    assert_eq!(apply("in_renewal", now + 7200, 1).stdout, renewal.stdout);
+}

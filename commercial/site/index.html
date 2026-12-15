@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f7f0df">
+<title>Pilsner | A workbench for coding agents</title>
+<link rel="stylesheet" href="/site.css">
+<script src="/site.js" type="module"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast shell">
+  <a class="wordmark" href="/" aria-label="Pilsner home"><span class="mark" aria-hidden="true"><svg viewBox="0 0 28 28" width="27" height="27"><path d="M6 22V6h8.5a4.5 4.5 0 0 1 0 9H7m4 7v-3h7.5a3.5 3.5 0 0 0 3.5-3.5V11" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></span>Pilsner<span class="period">.</span></a>
+  <nav aria-label="Main navigation"><a href="/pricing">Pricing</a><a href="/docs">Docs</a><a href="/download">Download</a><a href="/account" class="nav-account">Account <span aria-hidden="true">&#8599;</span></a></nav>
+</header>
+<main id="main" class="shell">
+  <div data-page="/">
+    <section class="hero">
+      <div class="hero-copy"><p class="eyebrow"><span></span> THE LOCAL WORKBENCH</p>
+      <h1>A place to put<br>your agents<span class="period">.</span></h1>
+      <p class="intro">Keep coding agents, repositories, and worktrees in one workspace. Start with Community. Add Enterprise when you need to manage access across machines.</p>
+      <div class="actions"><a class="button primary" href="/download">Get Pilsner <span>&#8599;</span></a><a class="button ghost" href="/docs">Read the docs <span>&#8594;</span></a></div></div>
+      <figure class="diagram" aria-label="Illustration of two agents operating in separate worktrees">
+        <div class="fig-head"><span>FIG. 01</span><span>PILSNER / WORKSPACE</span></div>
+        <svg viewBox="0 0 480 340" role="presentation" preserveAspectRatio="xMidYMid meet">
+          <defs><pattern id="grid" width="16" height="16" patternUnits="userSpaceOnUse"><path d="M16 0H0V16" fill="none" stroke="#b39e82" stroke-width=".6"/></pattern></defs>
+          <rect x="0" y="0" width="480" height="340" fill="url(#grid)" opacity=".45"/>
+          <path d="M42 56h395v228H42z" stroke="#a44d30" stroke-width="1" fill="none" stroke-dasharray="3 5"/>
+          <path d="M241 128v51m0-19H132v37m109-37h109v37" fill="none" stroke="#542c23" stroke-width="2"/>
+          <circle cx="241" cy="160" r="4" fill="#a4422e"/>
+          <path d="M165 83h149v46H165z" fill="#292822" stroke="#292822"/>
+          <text x="183" y="111" fill="#f7f0df">REPOSITORY</text>
+          <path d="M62 196h140v67H62zM280 196h140v67H280z" fill="#fff5df" stroke="#542c23"/>
+          <text x="77" y="220" fill="#542c23">WORKTREE A</text><text x="295" y="220" fill="#542c23">WORKTREE B</text>
+          <text x="77" y="244" fill="#a4422e" class="fig-detail">agent / review</text><text x="295" y="244" fill="#a4422e" class="fig-detail">agent / build</text>
+          <path d="M35 56h14m-7-7v14m388-7h14m-7-7v14M35 284h14m-7-7v14m388-7h14m-7-7v14" stroke="#a4422e"/>
+        </svg>
+        <figcaption><span>WORKSPACE DIAGRAM</span><span>2 WORKTREES / 1 REPOSITORY</span></figcaption>
+      </figure>
+    </section>
+    <section class="field-guide">
+      <div class="section-head"><p class="eyebrow"><span></span> FIELD GUIDE / 01</p><h2>Room for the work.</h2></div>
+      <div class="three"><article><p class="index">01 / ORGANIZE</p><h3>Keep tasks apart.</h3><p>Use a separate worktree for each change so agents can work in parallel without sharing a checkout.</p></article>
+        <article><p class="index">02 / OPERATE</p><h3>Work on your machine.</h3><p>Use the local workbench for repository and agent operations. Provider connectivity depends on the tools you choose.</p></article>
+        <article><p class="index">03 / GOVERN</p><h3>Set the fleet policy.</h3><p>Enterprise adds managed identity, scoped rules, machine enrollment, and a record of managed decisions.</p></article>
+      </div>
+    </section>
+    <section class="strip"><div><p class="eyebrow">EXPLORING ENTERPRISE?</p><h2>Know what your fleet needs.</h2></div><a class="button light" href="/pricing">Compare editions <span>&#8594;</span></a></section>
+  </div>
+  <section data-page="/pricing" hidden class="subpage">
+    <header class="page-head"><p class="eyebrow"><span></span> EDITIONS / 02</p><h1>Choose your setup<span class="period">.</span></h1><p class="intro">Community is the local workbench. Enterprise adds policy and identity for the machines you enroll.</p></header>
+    <div class="plans">
+      <article class="plan"><p class="index">01 / COMMUNITY</p><h2>Community</h2><p class="price">Free</p><p class="note">For individuals and teams running the local workbench.</p><ul><li>Repositories and worktrees</li><li>Local agent sessions</li><li>Local owner authentication</li></ul><a class="button ghost" href="/download">Open downloads <span>&#8594;</span></a></article>
+      <article class="plan featured"><p class="index">02 / MANAGED FLEET</p><h2>Enterprise</h2>
+        <fieldset class="switch"><legend>Billing interval</legend><label><input type="radio" name="interval" value="monthly" checked> Monthly</label><label><input type="radio" name="interval" value="annual"> Annual</label></fieldset>
+        <p class="price" id="price">Contact sales</p><p class="note" id="price-note">Per enrolled machine</p>
+        <ul><li>OIDC, SAML, and SCIM provisioning</li><li>Signed offline licenses, with per-machine policy leases</li><li>Managed policy decisions and audit export</li></ul>
+        <form id="purchase"><label>Machines<input name="quantity" type="number" min="1" max="1000" value="1" required></label><label>Billing access key<input name="key" type="password" autocomplete="off" required></label><button class="button primary" type="submit" disabled>Continue to Stripe <span>&#8599;</span></button></form>
+        <p id="billing-mode" class="note">Checkout is unavailable in this preview.</p><p id="purchase-result" role="status"></p>
+      </article>
+    </div>
+    <p class="inset">Need a billing access key or a different arrangement? <a href="/sales">Send an inquiry &#8594;</a></p>
+  </section>
+  <section data-page="/docs" hidden class="subpage">
+    <header class="page-head"><p class="eyebrow"><span></span> REFERENCE / 03</p><h1>From desk to fleet<span class="period">.</span></h1><p class="intro">Understand what stays local, what the signed documents control, and how to keep owner access available.</p></header>
+    <div class="docs">
+      <nav aria-label="On this page"><a href="#local">01 / Community</a><a href="#enroll">02 / Enterprise</a><a href="#policy">03 / Policy and renewal</a><a href="#identity">04 / Identity</a></nav>
+      <div class="prose">
+        <article id="local"><h2>Start with Community.</h2><p>Open a repository in the local workbench. Create a worktree for an isolated change, then start or resume an agent in that workspace. The provider you select controls where model requests are sent.</p><a href="/download">See available downloads &#8594;</a></article>
+        <article id="enroll"><h2>Enroll a managed machine.</h2><p>Get your organization and machine IDs from your Enterprise administrator. Install the signed license and independently supplied trust configuration. Enrollment starts with a one-time token and requires a proof signed by the machine key.</p><pre><code>pilsner-enterprise --db DB --trust-file TRUST \
+  install-license ORG pilsner-license.json</code></pre></article>
+        <article id="policy"><h2>Install a policy lease.</h2><p>A lease belongs to one machine and the current license revision. If a lease is missing or expired while the license is active, managed actions are denied. At the exact license expiry, the machine returns to Community authorization. Renew before expiry and distribute the new license and leases.</p><pre><code>pilsner-enterprise --db DB --trust-file TRUST \
+  install-policy ORG MACHINE signed-policy.json</code></pre></article>
+        <article id="identity"><h2>Configure your directory.</h2><p>Use a scoped SCIM provisioning credential. Link a verified OIDC or SAML subject to a directory user ID; email alone does not create a link. Preserve local owner access so an administrator can recover when the identity provider is unavailable.</p></article>
+      </div>
+    </div>
+  </section>
+  <section data-page="/download" hidden class="subpage">
+    <header class="page-head"><p class="eyebrow"><span></span> BUILDS / 04</p><h1>Bring it local<span class="period">.</span></h1><p class="intro">Install Community on your machine. If you already have Enterprise, use your account for the signed license file.</p></header>
+    <div class="release-list" id="releases"><p class="inset">This preview has no published downloads.</p></div><a class="button ghost" href="/account">Open billing account <span>&#8594;</span></a>
+  </section>
+  <section data-page="/account" hidden class="subpage">
+    <header class="page-head"><p class="eyebrow"><span></span> SUBSCRIPTIONS / 05</p><h1>Your billing desk<span class="period">.</span></h1><p class="intro">Check paid machine seats, manage your subscription, and download the current signed license.</p></header>
+    <p id="account-return" class="inset" hidden>Returned from Checkout. Payment is confirmed by Stripe separately. Enter your key to see whether your license is ready.</p>
+    <div class="form-layout">
+      <form class="form-card" id="login"><h2>Open account</h2><label>Billing access key<input name="key" type="password" autocomplete="off" required></label><button class="button primary" type="submit">Check account <span>&#8594;</span></button><p class="note">An organization administrator provides your key.</p></form>
+      <div class="form-card" id="account-details" hidden><h2 id="account-org">Your account</h2><dl class="facts"><div><dt>Paid through</dt><dd id="paid-until">-</dd></div><div><dt>Paid machines</dt><dd id="paid-machines">-</dd></div><div><dt>License</dt><dd id="license-status">-</dd></div></dl>
+        <div class="actions"><button type="button" id="download-license" class="button primary">Download license <span>&#8595;</span></button><button type="button" id="portal" class="button ghost">Stripe portal <span>&#8599;</span></button></div>
+        <form id="quantity" class="quantity"><label>New machine quantity<input name="quantity" min="1" max="1000" type="number" required></label><button type="submit" class="button ghost">Update quantity <span>&#8594;</span></button></form><p class="note">Paid increases are reconciled after payment; reductions apply to the next paid term. Reclaim unused machine assignments before a reduction.</p>
+      </div>
+    </div>
+    <p id="account-result" role="status"></p>
+  </section>
+  <section data-page="/sales" hidden class="subpage">
+    <header class="page-head"><p class="eyebrow"><span></span> SALES / 06</p><h1>Tell us about your fleet<span class="period">.</span></h1><p class="intro">Share your approximate machine count and what you need from Enterprise. The team can follow up at your work email.</p></header>
+    <form class="form-card narrow" id="sales"><label>Work email<input name="email" type="email" autocomplete="email" maxlength="254" required></label><label>What do you need?<textarea name="message" required minlength="10" maxlength="3000" rows="6"></textarea></label><button class="button primary" type="submit">Submit inquiry <span>&#8594;</span></button><p class="note">Leave out payment information and credentials.</p><p id="sales-result" role="status"></p></form>
+  </section>
+</main>
+<footer class="footer shell"><span>Pilsner<span class="period">.</span> / A local workbench</span><nav aria-label="Footer navigation"><a href="/docs">Documentation</a><a href="/sales">Contact sales</a></nav></footer>
+</body>
+</html>
