@@ -303,12 +303,20 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
         return;
     };
     let mut terminals: Option<TerminalBridge> = None;
+    let mut files = pilsner_workspace_bridge::Session::default();
+    let mut refresh = tokio::time::interval(Duration::from_secs(2));
+    refresh.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut updates = h.events.subscribe();
     let mut watches = HashSet::new();
     let mut viewed = HashMap::<String, String>::new();
     loop {
         tokio::select! {
             _=stop.changed()=>break,
+            _=refresh.tick(),if !files.is_idle()=>{
+                let Ok(roots)=workspace_roots(&h).await else {break;};
+                let reports=h.files.refresh(&mut files,&roots,std::slice::from_ref(&h.home)).await;
+                if file_frames(&mut ws,reports).await.is_err(){break}
+            },
             next=async {terminals.as_mut().expect("guarded").recv().await}, if terminals.is_some()=>{
                 let Some(frame)=next else{break};
                 if output(&mut ws,frame).await.is_err(){break;}
@@ -336,6 +344,15 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                         if v["type"]!="session"{continue;}
                         let m=&v["message"];
                         if m["type"]=="client_heartbeat"{continue;}
+                        let kind=m["type"].as_str().unwrap_or("");
+                        if kind=="subscription.release.request" && let Some(id)=m["subscriptionId"].as_str(){files.release(id);}
+                        if kind.starts_with("fs.")||kind.starts_with("diff.")||kind.contains("checkout_diff")||matches!(kind,"file_explorer_request"|"checkout.diff.get.request"){
+                            let Ok(roots)=workspace_roots(&h).await else {break;};
+                            if let Some(frames)=h.files.handle(&mut files,&roots,std::slice::from_ref(&h.home),m,capabilities["binary_chunking_v1"]==true).await{
+                                if file_frames(&mut ws,frames).await.is_err(){break;}
+                                continue;
+                            }
+                        }
                         if TerminalBridge::json_access(m).is_some() && (m["type"]!="subscription.release.request" ||
                            terminals.as_ref().is_some_and(|t|t.owns_subscription(m["subscriptionId"].as_str().unwrap_or("")))){
                             let frames=terminal_request(&h,&mut terminals,m,capabilities["terminal_chunked_replay"]==true).await
@@ -411,4 +428,28 @@ async fn terminal_request(
         .context("terminal worker unavailable")?
         .handle_json(m, cwd.as_deref())
         .await
+}
+async fn workspace_roots(host: &Host) -> Result<Vec<PathBuf>> {
+    host.db
+        .call(|db| {
+            Ok(db
+                .workspaces(false)?
+                .into_iter()
+                .map(|w| PathBuf::from(w.cwd))
+                .collect())
+        })
+        .await
+}
+async fn file_frames(
+    ws: &mut WebSocket,
+    frames: Vec<pilsner_workspace_bridge::Frame>,
+) -> Result<()> {
+    use pilsner_workspace_bridge::Frame as FileFrame;
+    for frame in frames {
+        match frame {
+            FileFrame::Json(v) => send(ws, v).await?,
+            FileFrame::Binary(bytes) => output(ws, Frame::Binary(bytes)).await?,
+        }
+    }
+    Ok(())
 }

@@ -2001,6 +2001,7 @@ dependencies = [
  "pilsner-storage",
  "pilsner-terminal",
  "pilsner-terminal-bridge",
+ "pilsner-workspace-bridge",
  "pilsner-workspaces",
  "serde",
  "serde_json",
@@ -2183,6 +2184,26 @@ dependencies = [
  "pilsner-terminal",
  "tempfile",
  "tokio",
+]
+
+[[package]]
+name = "pilsner-workspace-bridge"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "cap-fs-ext",
+ "cap-std",
+ "chrono",
+ "mime_guess",
+ "pilsner-workspaces",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]

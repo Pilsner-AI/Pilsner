@@ -27,6 +27,9 @@ pub struct Session {
 }
 
 impl Session {
+    pub fn is_idle(&self) -> bool {
+        self.files.is_empty() && self.diffs.is_empty()
+    }
     pub fn release(&mut self, id: &str) {
         self.files.remove(id);
         self.diffs.remove(id);

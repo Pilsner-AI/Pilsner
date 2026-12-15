@@ -28,5 +28,6 @@ pilsner-terminal = {path="../terminal"}
 pilsner-workspaces = {path="../workspaces"}
 pilsner-client-engine = {path="../client-engine"}
 pilsner-terminal-bridge = {path="../terminal-bridge"}
+pilsner-workspace-bridge = {path="../workspace-bridge"}
 [dev-dependencies]
 tempfile.workspace = true

@@ -12,8 +12,7 @@ import {once} from "node:events";
 const home=mkdtempSync(join(tmpdir(),"pilsner-contract-"));
 const cli=(...args)=>JSON.parse(execFileSync(resolve(process.argv[2]),["--json","--home",home,...args],{timeout:15000,env:{PATH:process.env.PATH,HOME:home}}));
 const fixture=fileURLToPath(new URL("../../../crates/providers/tests/provider_fixture.py",import.meta.url));
-const cwd=join(home,"Orchard");
-mkdirSync(cwd);
+const cwd=mkdtempSync(join(tmpdir(),"pilsner-orchard-"));
 writeFileSync(join(home,"config.json"),JSON.stringify({listen:"127.0.0.1:0",providers:{codex:{command:"python3",args:[fixture,"codex"]}}}));
 const inbox=[];
 const binary=[];
@@ -51,6 +50,15 @@ try{
   assert.equal((await rpc("project.list.request")).projects[0].projectRootPath,cwd);
   assert.equal((await rpc("fetch_workspaces_request")).entries[0].id,workspace.id);
   await rpc("checkout_status_request",{cwd});
+  writeFileSync(join(cwd,"notes.txt"),"First draft");
+  const list=await rpc("file_explorer_request",{mode:"list",cwd});
+  assert.ok(list.directory.entries.some(e=>e.name==="notes.txt"));
+  const path="notes.txt";
+  const {initial}=await rpc("fs.file.subscribe.request",{cwd,path,subscriptionId:"editor"});
+  const edit={cwd,path,content:"Second draft",expectedModifiedAt:initial.modifiedAt,expectedRevision:initial.revision};
+  assert.equal((await rpc("fs.file.write.request",edit)).result.status,"written");
+  assert.equal((await rpc("fs.file.write.request",{...edit,content:"Lost update"})).result.status,"conflict");
+  assert.equal(readFileSync(join(cwd,path),"utf8"),"Second draft");
   await rpc("get_providers_snapshot_request",{cwd});
   const {agent}=await rpc("agent.create.request",{config:{cwd,provider:"codex"},workspaceId:workspace.id});
   assert.equal((await rpc("fetch_agents_request")).entries[0].agent.id,agent.id);
@@ -102,4 +110,5 @@ try{
     if(readFileSync("/proc/"+pid+"/cmdline","utf8").split("\0").includes(record))process.kill(pid,"SIGTERM");
   } catch (e) { if(e.code!=="ENOENT")throw e; }
   rmSync(home,{force:true,recursive:true});
+  rmSync(cwd,{force:true,recursive:true});
 }
