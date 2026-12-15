@@ -2,6 +2,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 mod chat_find;
+mod drafts;
 mod engine;
 mod timeline;
 pub mod workspace;

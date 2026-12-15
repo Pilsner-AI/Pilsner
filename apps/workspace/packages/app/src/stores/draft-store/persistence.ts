@@ -54,6 +54,26 @@ export function createDraftPersistStorage<T>(
   let pending: { name: string; value: Parameters<typeof storage.setItem>[1] } | null = null;
   let timer: unknown = null;
   let lastWriteAt = -Infinity;
+  let inFlight: Promise<void> | undefined;
+
+  const ordered = (operation: () => unknown): Promise<void> | undefined => {
+    const start = () => {
+      try {
+        const result = operation();
+        return result == null ? undefined : Promise.resolve(result).then(() => undefined);
+      } catch (error) {
+        return Promise.reject(error);
+      }
+    };
+    const previous = inFlight;
+    const running = previous ? previous.then(start, start) : start();
+    if (!running) return;
+    const settled = running.finally(() => {
+      if (inFlight === settled) inFlight = undefined;
+    });
+    inFlight = settled;
+    return settled;
+  };
 
   const cancelTimer = () => {
     if (timer !== null) {
@@ -66,11 +86,12 @@ export function createDraftPersistStorage<T>(
     const write = pending;
     pending = null;
     if (!write) {
+      await inFlight?.catch(() => undefined);
       return;
     }
     lastWriteAt = scheduler.now();
     try {
-      await storage.setItem(write.name, write.value);
+      await ordered(() => storage.setItem(write.name, write.value));
     } catch (error) {
       console.warn("[DraftStore] Failed to persist draft checkpoint", error);
     }
@@ -92,7 +113,7 @@ export function createDraftPersistStorage<T>(
       cancelTimer();
       pending = null;
       lastWriteAt = scheduler.now();
-      return storage.removeItem(name);
+      return ordered(() => storage.removeItem(name));
     },
     flush,
   };

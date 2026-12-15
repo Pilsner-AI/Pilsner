@@ -97,7 +97,7 @@ const FlatDraftRecordSchema = RawDraftInputSchema.extend({
   updatedAt: z.number().optional(),
   version: z.number().int().positive().optional(),
 });
-const PersistedDraftRecordSchema = z.union([NestedDraftRecordSchema, FlatDraftRecordSchema]);
+export const PersistedDraftRecordSchema = z.union([NestedDraftRecordSchema, FlatDraftRecordSchema]);
 export const PersistedDraftStoreSchema = z.strictObject({
   drafts: z.record(z.string(), PersistedDraftRecordSchema).optional(),
   createModalDraft: PersistedDraftRecordSchema.nullable().optional(),

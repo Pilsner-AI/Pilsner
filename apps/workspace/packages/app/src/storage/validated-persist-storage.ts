@@ -5,7 +5,7 @@ export function createValidatedPersistStorage<State>(
   backingStorage: StateStorage,
   stateSchema: z.ZodType<State>,
   // Opt in only when callers preserve state references until values change.
-  options: { skipUnchanged?: boolean } = {},
+  options: { skipUnchanged?: boolean; recover?: (decoded: unknown) => StorageValue<State> | null } = {},
 ): PersistStorage<State> {
   const envelopeSchema = z.strictObject({
     state: stateSchema,
@@ -29,6 +29,8 @@ export function createValidatedPersistStorage<State>(
 
     const result = envelopeSchema.safeParse(decoded);
     if (!result.success) {
+      const recovered = options.recover?.(decoded);
+      if (recovered) return recovered;
       await backingStorage.removeItem(name);
       return null;
     }

@@ -1,3 +1,4 @@
+// Modified for Pilsner: recover draft records independently of replica caches.
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -19,13 +20,13 @@ import {
   editDraftRecordText,
   collectReferencedAttachmentIdsFromState,
   DRAFT_STORE_VERSION,
+  DraftRecordSchema,
   DraftStoreStateSchema,
   isAttachmentMetadata,
   isCanonicalDraftInput,
   isLegacyDraftImage,
   mergeDraftStoreStates,
   normalizeComposerAttachment,
-  pruneFinalizedDraftRecords,
   toDraftInputIfReady,
   type DraftInput,
   type DraftLifecycleState,
@@ -37,9 +38,11 @@ import {
   migrateDraftInput,
   migratePersistedState,
   type MigrateLegacyImages,
+  PersistedDraftRecordSchema,
   PersistedDraftStoreSchema,
 } from "./migration";
 import { createDraftPersistStorage } from "./persistence";
+import { recoverDraftEnvelope } from "./recovery";
 import { createValidatedPersistStorage } from "@/storage/validated-persist-storage";
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
 import { AfterPaintPublication } from "@/composer/after-paint-publication";
@@ -112,11 +115,28 @@ function cancelStagedDraftText(draftKey: string): void {
 const DRAFT_STORE_STORAGE_KEY = "paseo-drafts";
 
 let gcScheduled = false;
-const draftPersistStorage = createDraftPersistStorage(
-  createValidatedPersistStorage(AsyncStorage, PersistedDraftStoreSchema),
-);
+let checkpointAfterHydration = false;
+const validatedDraftStorage = createValidatedPersistStorage(AsyncStorage, PersistedDraftStoreSchema, {
+  recover: (value) => recoverDraftEnvelope(value, PersistedDraftRecordSchema),
+});
+const draftPersistStorage = createDraftPersistStorage({
+  ...validatedDraftStorage,
+  async getItem(name) {
+    const loaded = await validatedDraftStorage.getItem(name);
+    if (loaded &&
+      (loaded.version === undefined || loaded.version === DRAFT_STORE_VERSION) &&
+      !DraftStoreStateSchema.safeParse(loaded.state).success
+    ) {
+      // Some older checkpoints carried a current or omitted envelope version.
+      // They still need the existing migration before the canonical merge.
+      return { ...loaded, version: DRAFT_STORE_VERSION - 1 };
+    }
+    return loaded;
+  },
+});
 
 export function flushDraftPersistStorage(): Promise<void> {
+  for (const publication of stagedDraftText.values()) publication.flush();
   return draftPersistStorage?.flush() ?? Promise.resolve();
 }
 
@@ -177,19 +197,6 @@ const migrateLegacyImages: MigrateLegacyImages = async (images) => {
 
 async function runAttachmentGc(): Promise<void> {
   gcScheduled = false;
-  const nowMs = Date.now();
-
-  useDraftStore.setState((state) => {
-    const prunedDrafts = pruneFinalizedDraftRecords({ drafts: state.drafts, nowMs });
-    if (prunedDrafts === state.drafts) {
-      return state;
-    }
-    return {
-      ...state,
-      drafts: prunedDrafts,
-    };
-  });
-
   const referencedIds = new Set<string>();
   for (const id of useDraftStore.getState().collectActiveAttachmentIds()) {
     referencedIds.add(id);
@@ -425,27 +432,15 @@ export const useDraftStore = create<DraftStore>()(
         cancelStagedDraftText(draftKey);
         set((state) => {
           const existing = state.drafts[draftKey];
-          if (!existing) {
-            return state;
-          }
           const cleared = applyClearDraftRecord({
             record: existing,
             lifecycle,
             nowMs: Date.now(),
           });
-          if (cleared) {
-            return {
-              drafts: {
-                ...state.drafts,
-                [draftKey]: cleared,
-              },
-            };
-          }
-          const nextDrafts = { ...state.drafts };
-          delete nextDrafts[draftKey];
-          return { drafts: nextDrafts };
+          return { drafts: { ...state.drafts, [draftKey]: cleared } };
         });
-
+        // A finalized draft must not wait behind the normal typing checkpoint timer.
+        void draftPersistStorage?.flush();
         scheduleAttachmentGc();
       },
 
@@ -474,6 +469,7 @@ export const useDraftStore = create<DraftStore>()(
         }
         if (!changed) return false;
         set({ drafts: nextDrafts });
+        void draftPersistStorage?.flush();
         scheduleAttachmentGc();
         return true;
       },
@@ -531,7 +527,7 @@ export const useDraftStore = create<DraftStore>()(
       saveCreateModalDraft: (draft) => {
         set((state) => {
           if (!draft) {
-            return { createModalDraft: null };
+            return { createModalDraft: applyClearDraftRecord({ record: state.createModalDraft, nowMs: Date.now() }) };
           }
           return {
             createModalDraft: createDraftRecord({
@@ -541,6 +537,7 @@ export const useDraftStore = create<DraftStore>()(
             }),
           };
         });
+        if (!draft) void draftPersistStorage?.flush();
         scheduleAttachmentGc();
       },
 
@@ -558,8 +555,25 @@ export const useDraftStore = create<DraftStore>()(
           migrateLegacyImages,
           nowMs: Date.now(),
         }),
+      merge: (saved, current) => {
+        const decoded = recoverDraftEnvelope({ state: saved }, DraftRecordSchema);
+        if (!decoded) return current;
+        const merged = mergeDraftStoreStates(current, decoded.state);
+        // Writes made while the initial storage read was pending were suppressed.
+        checkpointAfterHydration = Object.keys(current.drafts).length > 0 || !!current.createModalDraft;
+        return { ...current, ...merged };
+      },
       onRehydrateStorage: () => {
-        return () => {
+        checkpointAfterHydration = false;
+        return (state) => {
+          if (state && checkpointAfterHydration) {
+            checkpointAfterHydration = false;
+            draftPersistStorage?.setItem(DRAFT_STORE_STORAGE_KEY, {
+              version: DRAFT_STORE_VERSION,
+              state: { drafts: state.drafts, createModalDraft: state.createModalDraft },
+            });
+            void draftPersistStorage?.flush();
+          }
           void migrateAllLegacyDrafts().finally(() => {
             scheduleAttachmentGc();
           });
@@ -588,8 +602,7 @@ function parsePersistedDraftEnvelope(rawValue: string | null): DraftStoreState |
   ) {
     return null;
   }
-  const parsedState = DraftStoreStateSchema.safeParse(parsedEnvelope.state);
-  return parsedState.success ? parsedState.data : null;
+  return recoverDraftEnvelope(parsedEnvelope, DraftRecordSchema)?.state ?? null;
 }
 
 /**

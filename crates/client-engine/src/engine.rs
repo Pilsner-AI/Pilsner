@@ -1,5 +1,5 @@
 //! Shared JSON boundary for browser and native hosts.
-use crate::{chat_find, project, timeline, workspace};
+use crate::{chat_find, drafts, project, timeline, workspace};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -12,6 +12,9 @@ const MAX_WORKSPACE_ROWS: usize = 20_000;
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum WorkspaceRequest {
     TimelineBatch(timeline::Batch),
+    DraftMerge {
+        rows: Vec<(Option<drafts::Stamp>, drafts::Stamp)>,
+    },
     TimelineRetirements {
         ranges: Vec<(u64, u64)>,
     },
@@ -62,6 +65,9 @@ impl ClientEngine {
         }
         let request = serde_json::from_slice::<WorkspaceRequest>(input).ok()?;
         match request {
+            WorkspaceRequest::DraftMerge { rows } => {
+                serde_json::to_vec(&drafts::select(rows)?).ok()
+            }
             WorkspaceRequest::TimelineBatch(batch) => serde_json::to_vec(&batch.plan()?).ok(),
             WorkspaceRequest::TimelineRetirements { ranges } => {
                 serde_json::to_vec(&timeline::merge_retirements(ranges)?).ok()

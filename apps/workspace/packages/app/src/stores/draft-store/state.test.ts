@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   applyClearDraftRecord,
   mergeDraftStoreStates,
-  pruneFinalizedDraftRecords,
   toDraftInputIfReady,
   editDraftRecordText,
   type DraftRecord,
@@ -34,39 +33,6 @@ describe("draft-store lifecycle", () => {
     const cleared = editDraftRecordText(undefined, "", 1);
     expect(editDraftRecordText(cleared, "", 2)).toBe(cleared);
     expect(editDraftRecordText(cleared, "follow-up", 2).version).toBe(cleared.version + 1);
-  });
-
-  it("prunes finalized tombstones after TTL", () => {
-    const nowMs = 1_000_000;
-    const drafts = {
-      oldSent: {
-        input: { text: "", attachments: [] },
-        lifecycle: "sent" as const,
-        updatedAt: 0,
-        version: 2,
-      },
-      recentAbandoned: {
-        input: { text: "", attachments: [] },
-        lifecycle: "abandoned" as const,
-        updatedAt: nowMs + 2 * 60 * 1000,
-        version: 2,
-      },
-      active: {
-        input: { text: "a", attachments: [] },
-        lifecycle: "active" as const,
-        updatedAt: 0,
-        version: 1,
-      },
-    };
-
-    const pruned = pruneFinalizedDraftRecords({
-      drafts,
-      nowMs: nowMs + 6 * 60 * 1000,
-    });
-
-    expect(pruned.oldSent).toBeUndefined();
-    expect(pruned.recentAbandoned).toBeDefined();
-    expect(pruned.active).toBeDefined();
   });
 
   it("normalizes clear-with-lifecycle into a tombstone without attachments", () => {

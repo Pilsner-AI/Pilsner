@@ -1,3 +1,4 @@
+// Modified for Pilsner: independent draft recovery and durable finalization markers.
 import {
   NEW_WORKSPACE_PICKER_ATTACHMENT_OWNER,
   type AttachmentMetadata,
@@ -6,9 +7,9 @@ import {
 import { PluginResourceComposerAttachmentSchema } from "@/plugins/attachments";
 import { AgentAttachmentSchema } from "@getpaseo/protocol/messages";
 import { z } from "zod";
+import { readWorkspaceEngine, type WorkspaceEngine } from "@/runtime/workspace-engine";
 
 export const DRAFT_STORE_VERSION = 5;
-export const FINALIZED_DRAFT_TTL_MS = 5 * 60 * 1000;
 
 export interface LegacyDraftImage {
   uri: string;
@@ -131,7 +132,7 @@ export const CanonicalDraftInputSchema = z.strictObject({
   // COMPAT(draft-cwd): accept legacy persisted drafts that include cwd. Stop accepting after 2026-11-09.
   cwd: z.string().optional(),
 });
-const DraftRecordSchema: z.ZodType<DraftRecord> = z.strictObject({
+export const DraftRecordSchema: z.ZodType<DraftRecord> = z.strictObject({
   input: CanonicalDraftInputSchema,
   lifecycle: z.enum(["active", "abandoned", "sent"]),
   updatedAt: z.number(),
@@ -240,37 +241,16 @@ export function collectReferencedAttachmentIdsFromState(state: DraftStoreState):
   return referencedIds;
 }
 
-export function pruneFinalizedDraftRecords(input: {
-  drafts: Record<string, DraftRecord>;
-  nowMs: number;
-}): Record<string, DraftRecord> {
-  let changed = false;
-  const next: Record<string, DraftRecord> = {};
-  for (const [draftKey, record] of Object.entries(input.drafts)) {
-    if (record.lifecycle !== "active" && input.nowMs - record.updatedAt >= FINALIZED_DRAFT_TTL_MS) {
-      changed = true;
-      continue;
-    }
-    next[draftKey] = record;
-  }
-  return changed ? next : input.drafts;
-}
-
 export function applyClearDraftRecord(input: {
-  record: DraftRecord;
+  record?: DraftRecord | null;
   lifecycle?: Exclude<DraftLifecycleState, "active">;
   nowMs: number;
-}): DraftRecord | null {
-  if (!input.lifecycle) {
-    return null;
-  }
-
+}): DraftRecord {
   return {
-    ...input.record,
     input: { text: "", attachments: [] },
-    lifecycle: input.lifecycle,
-    updatedAt: input.nowMs,
-    version: input.record.version + 1,
+    lifecycle: input.lifecycle ?? "abandoned",
+    updatedAt: Math.max(input.nowMs, input.record?.updatedAt ?? 0),
+    version: (input.record?.version ?? 0) + 1,
   };
 }
 
@@ -284,7 +264,8 @@ function isIncomingDraftRecordNewer(
   if (incoming.updatedAt !== local.updatedAt) {
     return incoming.updatedAt > local.updatedAt;
   }
-  return incoming.version > local.version;
+  if (incoming.version !== local.version) return incoming.version > local.version;
+  return local.lifecycle === "active" && incoming.lifecycle !== "active";
 }
 
 /**
@@ -295,25 +276,40 @@ function isIncomingDraftRecordNewer(
 export function mergeDraftStoreStates(
   local: DraftStoreState,
   incoming: DraftStoreState,
+  engine?: WorkspaceEngine,
 ): DraftStoreState {
+  const entries = Object.entries(incoming.drafts);
+  const rows = entries.map(([key, incoming]) => [Object.hasOwn(local.drafts, key) ? local.drafts[key] : null, incoming] as const);
+  if (incoming.createModalDraft) rows.push([local.createModalDraft, incoming.createModalDraft]);
+  if (rows.length === 0) return local;
+  const stamp = ({ updatedAt, version, lifecycle }: DraftRecord) => ({
+    updatedAt, version, finalized: lifecycle !== "active",
+  });
+  const projection = (engine ?? readWorkspaceEngine())?.<unknown>({
+    kind: "draft_merge",
+    rows: rows.map(([local, incoming]) => [local ? stamp(local) : null, stamp(incoming)]),
+  });
+  const decisions = Array.isArray(projection) && projection.length === rows.length
+    && projection.every((decision) => typeof decision === "boolean") ? projection : null;
+  const take = (i: number) => decisions?.[i] ?? isIncomingDraftRecordNewer(...rows[i]!);
   let nextDrafts = local.drafts;
   let draftsChanged = false;
-  for (const [draftKey, incomingRecord] of Object.entries(incoming.drafts)) {
-    if (!isIncomingDraftRecordNewer(local.drafts[draftKey], incomingRecord)) {
+  for (const [index, [draftKey, incomingRecord]] of entries.entries()) {
+    if (!take(index)) {
       continue;
     }
     if (!draftsChanged) {
       nextDrafts = { ...local.drafts };
       draftsChanged = true;
     }
-    nextDrafts[draftKey] = incomingRecord;
+    Object.defineProperty(nextDrafts, draftKey, { value: incomingRecord, enumerable: true, configurable: true, writable: true });
   }
 
   let nextCreateModalDraft = local.createModalDraft;
   let createModalChanged = false;
   if (
     incoming.createModalDraft &&
-    isIncomingDraftRecordNewer(local.createModalDraft, incoming.createModalDraft)
+    take(entries.length)
   ) {
     nextCreateModalDraft = incoming.createModalDraft;
     createModalChanged = true;
