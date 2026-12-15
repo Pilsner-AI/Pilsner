@@ -1,0 +1,143 @@
+use pilsner_providers::{
+    CodexRewindEvidence, CodexRewindOutcome, LaunchRequest, Provider, rewind_codex,
+    verify_codex_source,
+};
+use serde_json::Value;
+use std::{path::Path, time::Duration};
+
+fn fixture(mode: &str, temp: &Path) -> LaunchRequest {
+    let mut request = LaunchRequest::new(Provider::Codex, temp, "must never be sent");
+    request.session_id = Some("fixture-original".into());
+    request.command = Some("python3".into());
+    request.args = vec![
+        "-B".into(),
+        format!(
+            "{}/tests/codex_rewind_fixture.py",
+            env!("CARGO_MANIFEST_DIR")
+        ),
+    ];
+    request
+        .env
+        .insert("CODEX_REWIND_FIXTURE_MODE".into(), mode.into());
+    request.env.insert(
+        "CODEX_REWIND_FIXTURE_LOG".into(),
+        temp.join("requests.jsonl").to_string_lossy().into_owned(),
+    );
+    request.timeout = Some(Duration::from_secs(10));
+    request
+}
+
+fn requests(temp: &Path) -> Vec<Value> {
+    std::fs::read_to_string(temp.join("requests.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|s| serde_json::from_str(s).unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn confirms_native_prefix_using_legacy_and_modern_wires() {
+    for mode in ["legacy", "new", "paginated"] {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(
+            rewind_codex(fixture(mode, dir.path()), 2, Some(3)).await,
+            CodexRewindOutcome::Confirmed(CodexRewindEvidence {
+                original_thread_id: "fixture-original".into(),
+                thread_id: "fixture-fork".into(),
+                turns_before: 3,
+                turns_after: 1
+            })
+        );
+        let records = requests(dir.path());
+        let writes: Vec<_> = records
+            .iter()
+            .filter(|msg| msg["method"] == "thread/fork" || msg["method"] == "thread/rollback")
+            .collect();
+        assert_eq!(writes[0]["params"]["threadId"], "fixture-original");
+        if mode == "legacy" {
+            assert_eq!(writes.len(), 2);
+            assert_eq!(
+                writes[1]["params"],
+                serde_json::json!({"threadId":"fixture-fork","numTurns":2})
+            );
+        } else {
+            assert_eq!(writes.len(), 1);
+            assert_eq!(writes[0]["params"]["beforeTurnId"], "turn-2");
+        }
+        assert!(!records.iter().any(|msg| msg["method"] == "turn/start"));
+    }
+}
+
+#[tokio::test]
+async fn rejects_stale_counts_and_active_native_threads_without_writing() {
+    for (mode, expected) in [("legacy", 4), ("active", 3)] {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(matches!(
+            rewind_codex(fixture(mode, dir.path()), 1, Some(expected)).await,
+            CodexRewindOutcome::NoEffect { .. }
+        ));
+        assert!(
+            !requests(dir.path())
+                .iter()
+                .any(|msg| msg["method"] == "thread/fork")
+        );
+    }
+    let dir = tempfile::tempdir().unwrap();
+    assert!(matches!(
+        rewind_codex(fixture("legacy", dir.path()), 0, Some(3)).await,
+        CodexRewindOutcome::NoEffect { .. }
+    ));
+    assert!(!dir.path().join("requests.jsonl").exists());
+}
+
+#[tokio::test]
+async fn never_retries_a_write_after_disconnect_or_wrong_evidence() {
+    for mode in ["disconnect", "reject", "wrong-prefix", "wrong-parent"] {
+        let dir = tempfile::tempdir().unwrap();
+        let outcome = rewind_codex(fixture(mode, dir.path()), 1, None).await;
+        assert!(
+            if mode == "reject" {
+                matches!(outcome, CodexRewindOutcome::NoEffect { .. })
+            } else {
+                matches!(outcome, CodexRewindOutcome::Unknown { .. })
+            },
+            "{mode}: {outcome:?}"
+        );
+        let records = requests(dir.path());
+        assert_eq!(
+            records
+                .iter()
+                .filter(|msg| msg["method"] == "thread/fork")
+                .count(),
+            1
+        );
+        let rollbacks: Vec<_> = records
+            .iter()
+            .filter(|msg| msg["method"] == "thread/rollback")
+            .collect();
+        assert_eq!(rollbacks.len(), usize::from(mode == "wrong-prefix"));
+        assert!(
+            rollbacks
+                .iter()
+                .all(|msg| msg["params"]["threadId"] == "fixture-fork")
+        );
+    }
+}
+
+#[tokio::test]
+async fn reconcile_verifies_original_by_read_only_requests() {
+    let dir = tempfile::tempdir().unwrap();
+    verify_codex_source(fixture("legacy", dir.path()), 3)
+        .await
+        .unwrap();
+    assert!(
+        verify_codex_source(fixture("legacy", dir.path()), 2)
+            .await
+            .is_err()
+    );
+    assert!(requests(dir.path()).iter().all(|msg| {
+        ["initialize", "initialized", "thread/read"]
+            .iter()
+            .any(|allowed| msg["method"] == *allowed)
+    }));
+}

@@ -1,7 +1,12 @@
 //! Process-backed adapters for installed coding agent tools.
+mod codex_rewind;
 mod permission;
 mod process;
 mod protocol;
+
+pub use codex_rewind::{
+    CodexRewindEvidence, CodexRewindOutcome, rewind_codex, verify_codex_source,
+};
 
 pub use permission::{
     PermissionChoice, PermissionEvent, PermissionId, PermissionKind, PermissionListener,

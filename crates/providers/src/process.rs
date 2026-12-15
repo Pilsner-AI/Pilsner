@@ -30,10 +30,10 @@ pub struct Control {
     pub reply: oneshot::Sender<Result<(), ProviderError>>,
 }
 
-pub async fn launch(
-    request: LaunchRequest,
-    listener: Option<PermissionListener>,
-) -> Result<ProviderRun, ProviderError> {
+pub(crate) fn spawn_provider(
+    request: &LaunchRequest,
+    stderr: Stdio,
+) -> Result<Child, ProviderError> {
     let program = request
         .command
         .clone()
@@ -73,7 +73,7 @@ pub async fn launch(
         .envs(&request.env)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stderr(stderr)
         .kill_on_drop(true);
     match request.provider {
         Provider::Codex => {
@@ -125,9 +125,15 @@ pub async fn launch(
         Provider::Acp => {}
     }
 
-    let mut child = cmd
-        .spawn()
-        .map_err(|source| ProviderError::Spawn { program, source })?;
+    cmd.spawn()
+        .map_err(|source| ProviderError::Spawn { program, source })
+}
+
+pub async fn launch(
+    request: LaunchRequest,
+    listener: Option<PermissionListener>,
+) -> Result<ProviderRun, ProviderError> {
+    let mut child = spawn_provider(&request, Stdio::piped())?;
     let input = child.stdin.take().expect("piped stdin");
     let output = child.stdout.take().expect("piped stdout");
     let mut diagnostics = BufReader::new(child.stderr.take().expect("piped stderr"));
@@ -189,7 +195,7 @@ pub async fn launch(
     })
 }
 
-async fn write_json(input: &mut ChildStdin, value: &Value) -> Result<(), ProviderError> {
+pub(crate) async fn write_json(input: &mut ChildStdin, value: &Value) -> Result<(), ProviderError> {
     let mut data =
         serde_json::to_vec(value).map_err(|err| ProviderError::Protocol(err.to_string()))?;
     if data.len() > MAX_LINE {
@@ -204,7 +210,7 @@ async fn write_json(input: &mut ChildStdin, value: &Value) -> Result<(), Provide
     Ok(())
 }
 
-async fn read_line(
+pub(crate) async fn read_line(
     reader: &mut (impl AsyncBufRead + Unpin),
     line: &mut Vec<u8>,
 ) -> Result<usize, ProviderError> {
