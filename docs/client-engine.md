@@ -47,3 +47,23 @@ of seven alternating measured runs after two warmups. The measurements
 include only local hit accounting and exclude daemon calls, scrolling,
 and rendering. To run it, add `PILSNER_PROFILE_CHAT_FIND=1` to the Vitest
 command above and filter tests with `-t 'pre-index Find loops'`.
+
+## Chat outline
+
+The transcript reports a reading position as the user scrolls. For outlines
+with at least 1,024 prompts, the client installs the ordered source sequences
+once when a new prompt index arrives. Rust returns the last prompt at or before
+the reading position with a binary search. While the position stays within
+that prompt's range, the UI reuses the answer without another bridge call.
+Prompt text stays in the client. Changing the prompt index or closing the chat
+releases the Rust model. Small outlines and unavailable engines use the
+TypeScript lookup.
+
+For 20,000 synthetic prompts and 2,000 reading positions, the previous
+TypeScript scan took a median 18.39 ms. Rust WASM and bridge calls took
+0.87 ms, plus 0.80 ms to install the index. Seven alternating measured runs
+followed two warmups. This measures prompt lookup only, not repaint time.
+To reproduce, run the unit project for
+`src/agent-stream/chat-outline/rust-index.test.ts` with
+`PILSNER_PROFILE_OUTLINE=1` and `PILSNER_TEST_WORKSPACE_WASM` pointing to the
+built WASM asset.

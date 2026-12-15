@@ -1,5 +1,5 @@
 //! Shared JSON boundary for browser and native hosts.
-use crate::{chat_find, drafts, project, timeline, workspace};
+use crate::{chat_find, drafts, outline, project, timeline, workspace};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -12,6 +12,14 @@ const MAX_WORKSPACE_ROWS: usize = 20_000;
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum WorkspaceRequest {
     TimelineBatch(timeline::Batch),
+    OutlineInstall {
+        id: u32,
+        seqs: Vec<u64>,
+    },
+    OutlineAt {
+        id: u32,
+        anchor: u64,
+    },
     DraftMerge {
         rows: Vec<(Option<drafts::Stamp>, drafts::Stamp)>,
     },
@@ -48,6 +56,7 @@ pub struct ClientEngine {
         std::collections::HashMap<u32, (workspace::SidebarIndex, Option<workspace::SidebarQuery>)>,
     searches: std::collections::HashMap<u32, workspace::SearchIndex>,
     chat_finds: std::collections::HashMap<u32, chat_find::Index>,
+    outlines: std::collections::HashMap<u32, outline::Outline>,
 }
 
 impl ClientEngine {
@@ -65,6 +74,16 @@ impl ClientEngine {
         }
         let request = serde_json::from_slice::<WorkspaceRequest>(input).ok()?;
         match request {
+            WorkspaceRequest::OutlineInstall { id, seqs } => {
+                if !self.outlines.contains_key(&id) && self.outlines.len() >= MAX_MODELS {
+                    return None;
+                }
+                self.outlines.insert(id, outline::Outline::new(seqs)?);
+                serde_json::to_vec(&true).ok()
+            }
+            WorkspaceRequest::OutlineAt { id, anchor } => {
+                serde_json::to_vec(&[self.outlines.get(&id)?.at(anchor)]).ok()
+            }
             WorkspaceRequest::DraftMerge { rows } => {
                 serde_json::to_vec(&drafts::select(rows)?).ok()
             }
@@ -139,6 +158,7 @@ impl ClientEngine {
                 self.sidebars.remove(&id);
                 self.searches.remove(&id);
                 self.chat_finds.remove(&id);
+                self.outlines.remove(&id);
                 serde_json::to_vec(&true).ok()
             }
         }

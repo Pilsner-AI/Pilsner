@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 mod chat_find;
 mod drafts;
 mod engine;
+mod outline;
 mod timeline;
 pub mod workspace;
 pub use engine::{ClientEngine, MAX_INPUT_BYTES};

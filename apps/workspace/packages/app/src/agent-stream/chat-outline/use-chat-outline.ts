@@ -1,8 +1,11 @@
+// Modified for Pilsner: use the Rust prompt index for long outline lookups.
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { AgentTimelinePromptIndexPayload } from "@getpaseo/client/internal/daemon-client";
 import { isWeb } from "@/constants/platform";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
+import { useWorkspaceEngine } from "@/runtime/workspace-engine";
+import { ChatOutlineIndex } from "./rust-index";
 import { planTimelinePromptJump } from "@/timeline/timeline-sync-plan";
 import type { StreamItem } from "@/types/stream";
 import type { StreamViewportHandle } from "../strategy";
@@ -78,13 +81,15 @@ export function useChatOutline({
   const [index, setIndex] = useState<AgentTimelinePromptIndexPayload | null>(null);
   const [pendingJump, setPendingJump] = useState<PendingPromptJump | null>(null);
   const [activePrompt] = useState(createActivePromptPublisher);
+  const engine = useWorkspaceEngine();
+  const promptLookup = useRef<{ prompts: ChatOutlinePrompt[]; index: ChatOutlineIndex } | null>(null);
   const readingSeqRef = useRef<number | null>(null);
   const nextJumpRequestIdRef = useRef(0);
   const nextIndexRequestIdRef = useRef(0);
   // A disabled outline (every native viewport) must not pay for the timeline per delta.
   const loadedTail = enabled ? tail : NO_STREAM_ITEMS;
   const loadedHead = enabled ? (head ?? NO_STREAM_ITEMS) : NO_STREAM_ITEMS;
-  const prompts = enabled ? (index?.prompts ?? NO_PROMPTS) : NO_PROMPTS;
+  const prompts = enabled && index?.epoch === timelineEpoch ? index.prompts : NO_PROMPTS;
 
   // The viewed timeline already owns live delivery and reconnect catch-up. Its complete
   // loaded items (including rows outside the mounted window) invalidate the prompt index.
@@ -132,7 +137,10 @@ export function useChatOutline({
   // The transcript resolves display rows (including Markdown blocks and plugin cards) to
   // timeline positions. The outline uses the complete index, including unloaded prompts.
   const publishActivePrompt = useStableEvent(() => {
-    activePrompt.publish(resolveActivePromptSeq(prompts, readingSeqRef.current));
+    const lookup = promptLookup.current;
+    activePrompt.publish(lookup?.prompts === prompts
+      ? lookup.index.at(readingSeqRef.current)
+      : resolveActivePromptSeq(prompts, readingSeqRef.current));
   });
 
   const reportReadingPosition = useStableEvent((seq: number | null) => {
@@ -150,8 +158,14 @@ export function useChatOutline({
   // The transcript reports its reading position long before the index arrives, and a reader
   // who never scrolls would otherwise sit on an unmarked rail.
   useEffect(() => {
+    const lookup = new ChatOutlineIndex(prompts, engine);
+    promptLookup.current = { prompts, index: lookup };
     publishActivePrompt();
-  }, [prompts, publishActivePrompt]);
+    return () => {
+      promptLookup.current = null;
+      lookup.dispose();
+    };
+  }, [engine, prompts, publishActivePrompt]);
 
   useEffect(() => {
     if (pendingJump === null) return;
