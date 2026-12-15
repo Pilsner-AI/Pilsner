@@ -1,5 +1,5 @@
 use crate::{
-    http::AppState,
+    http::{AppState, background},
     model::{self, Event},
     store::{Fault, now_ms},
 };
@@ -180,45 +180,48 @@ async fn slack(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, Fault> {
-    let cfg = config.slack.ok_or(Fault::NotFound)?;
-    let timestamp = header(&headers, "x-slack-request-timestamp")?;
-    recent_seconds(timestamp)?;
-    let signature: [u8; 32] = header(&headers, "x-slack-signature")?
-        .strip_prefix("v0=")
-        .and_then(parse_hex)
-        .ok_or(Fault::Unauthorized)?;
-    verify_hmac(
-        &cfg.key,
-        &[b"v0:", timestamp.as_bytes(), b":", &body],
-        &signature,
-    )?;
-    let raw = payload(&body)?;
-    if raw["type"] == "url_verification" {
-        let challenge = str_at(&raw, "/challenge")
-            .ok_or_else(|| Fault::Invalid("missing Slack verification challenge".into()))?;
-        return Ok(Json(json!({"challenge":challenge})).into_response());
-    }
-    if raw["type"] != "event_callback"
-        || raw["event"]["type"] != "app_mention"
-        || !raw["event"]["bot_id"].is_null()
-    {
-        return Ok(ignored());
-    }
-    let delivery = str_at(&raw, "/event_id")
-        .ok_or_else(|| Fault::Invalid("missing Slack event identifier".into()))?;
-    let event = event(
-        "slack.mention",
-        cfg.connection,
-        str_at(&raw, "/event/user"),
-        str_at(&raw, "/team_id"),
-        str_at(&raw, "/event/channel"),
-        str_at(&raw, "/event/text"),
-        json!({"slack":{"ts":raw["event"]["ts"],"thread_ts":raw["event"]["thread_ts"]}}),
-    );
-    let _receipt = s
-        .store
-        .ingest_signed(&cfg.org, delivery, &signature, event)?;
-    Ok(StatusCode::OK.into_response())
+    background(move || {
+        let cfg = config.slack.ok_or(Fault::NotFound)?;
+        let timestamp = header(&headers, "x-slack-request-timestamp")?;
+        recent_seconds(timestamp)?;
+        let signature: [u8; 32] = header(&headers, "x-slack-signature")?
+            .strip_prefix("v0=")
+            .and_then(parse_hex)
+            .ok_or(Fault::Unauthorized)?;
+        verify_hmac(
+            &cfg.key,
+            &[b"v0:", timestamp.as_bytes(), b":", &body],
+            &signature,
+        )?;
+        let raw = payload(&body)?;
+        if raw["type"] == "url_verification" {
+            let challenge = str_at(&raw, "/challenge")
+                .ok_or_else(|| Fault::Invalid("missing Slack verification challenge".into()))?;
+            return Ok(Json(json!({"challenge":challenge})).into_response());
+        }
+        if raw["type"] != "event_callback"
+            || raw["event"]["type"] != "app_mention"
+            || !raw["event"]["bot_id"].is_null()
+        {
+            return Ok(ignored());
+        }
+        let delivery = str_at(&raw, "/event_id")
+            .ok_or_else(|| Fault::Invalid("missing Slack event identifier".into()))?;
+        let event = event(
+            "slack.mention",
+            cfg.connection,
+            str_at(&raw, "/event/user"),
+            str_at(&raw, "/team_id"),
+            str_at(&raw, "/event/channel"),
+            str_at(&raw, "/event/text"),
+            json!({"slack":{"ts":raw["event"]["ts"],"thread_ts":raw["event"]["thread_ts"]}}),
+        );
+        let _receipt = s
+            .store
+            .ingest_signed(&cfg.org, delivery, &signature, event)?;
+        Ok(StatusCode::OK.into_response())
+    })
+    .await
 }
 
 async fn linear(
@@ -227,65 +230,68 @@ async fn linear(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, Fault> {
-    let cfg = config.linear.ok_or(Fault::NotFound)?;
-    let signature: [u8; 32] =
-        parse_hex(header(&headers, "linear-signature")?).ok_or(Fault::Unauthorized)?;
-    verify_hmac(&cfg.key, &[&body], &signature)?;
-    let raw = payload(&body)?;
-    recent_ms(
-        raw["webhookTimestamp"]
-            .as_i64()
-            .ok_or(Fault::Unauthorized)?,
-    )?;
-    let delivery = header(&headers, "linear-delivery")
-        .ok()
-        .map(str::to_owned)
-        .unwrap_or_else(|| format!("{:x}", Sha256::digest(&body)));
-    let create = raw["action"] == "create";
-    let update = raw["action"] == "update";
-    let is_issue = raw["type"] == "Issue";
-    let previous = &raw["updatedFrom"];
-    let mut sources = Vec::new();
-    if create && raw["type"] == "Comment" {
-        sources.push("linear.comment_created");
-    }
-    if is_issue
-        && raw["data"]["assigneeId"].is_string()
-        && (create || (update && previous.get("assigneeId").is_some()))
-    {
-        sources.push("linear.issue_assigned");
-    }
-    if is_issue
-        && (create
-            || (update
-                && ["teamId", "projectId", "stateId"]
-                    .iter()
-                    .any(|key| previous.get(*key).is_some())))
-    {
-        sources.push("linear.issue_entered_scope");
-    }
-    if sources.is_empty() {
-        return Ok(ignored());
-    }
-    for source in sources {
-        let event = event(
-            source,
-            cfg.connection.clone(),
-            str_at(&raw, "/actor/id").or_else(|| str_at(&raw, "/data/userId")),
-            str_at(&raw, "/data/projectId")
-                .or_else(|| str_at(&raw, "/data/issue/projectId"))
-                .or_else(|| str_at(&raw, "/data/teamId"))
-                .or_else(|| str_at(&raw, "/data/issue/teamId")),
-            None,
-            str_at(&raw, "/data/body").or_else(|| str_at(&raw, "/data/title")),
-            json!({"linear":{"id":raw["data"]["id"],"issue_id":raw["data"]["issueId"],
+    background(move || {
+        let cfg = config.linear.ok_or(Fault::NotFound)?;
+        let signature: [u8; 32] =
+            parse_hex(header(&headers, "linear-signature")?).ok_or(Fault::Unauthorized)?;
+        verify_hmac(&cfg.key, &[&body], &signature)?;
+        let raw = payload(&body)?;
+        recent_ms(
+            raw["webhookTimestamp"]
+                .as_i64()
+                .ok_or(Fault::Unauthorized)?,
+        )?;
+        let delivery = header(&headers, "linear-delivery")
+            .ok()
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("{:x}", Sha256::digest(&body)));
+        let create = raw["action"] == "create";
+        let update = raw["action"] == "update";
+        let is_issue = raw["type"] == "Issue";
+        let previous = &raw["updatedFrom"];
+        let mut sources = Vec::new();
+        if create && raw["type"] == "Comment" {
+            sources.push("linear.comment_created");
+        }
+        if is_issue
+            && raw["data"]["assigneeId"].is_string()
+            && (create || (update && previous.get("assigneeId").is_some()))
+        {
+            sources.push("linear.issue_assigned");
+        }
+        if is_issue
+            && (create
+                || (update
+                    && ["teamId", "projectId", "stateId"]
+                        .iter()
+                        .any(|key| previous.get(*key).is_some())))
+        {
+            sources.push("linear.issue_entered_scope");
+        }
+        if sources.is_empty() {
+            return Ok(ignored());
+        }
+        for source in sources {
+            let event = event(
+                source,
+                cfg.connection.clone(),
+                str_at(&raw, "/actor/id").or_else(|| str_at(&raw, "/data/userId")),
+                str_at(&raw, "/data/projectId")
+                    .or_else(|| str_at(&raw, "/data/issue/projectId"))
+                    .or_else(|| str_at(&raw, "/data/teamId"))
+                    .or_else(|| str_at(&raw, "/data/issue/teamId")),
+                None,
+                str_at(&raw, "/data/body").or_else(|| str_at(&raw, "/data/title")),
+                json!({"linear":{"id":raw["data"]["id"],"issue_id":raw["data"]["issueId"],
                 "assignee_id":raw["data"]["assigneeId"],"url":raw["url"]}}),
-        );
-        let fingerprint = [signature.as_slice(), source.as_bytes()].concat();
-        s.store
-            .ingest_signed(&cfg.org, &delivery, &fingerprint, event)?;
-    }
-    Ok(StatusCode::OK.into_response())
+            );
+            let fingerprint = [signature.as_slice(), source.as_bytes()].concat();
+            s.store
+                .ingest_signed(&cfg.org, &delivery, &fingerprint, event)?;
+        }
+        Ok(StatusCode::OK.into_response())
+    })
+    .await
 }
 
 async fn discord(
@@ -294,47 +300,50 @@ async fn discord(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, Fault> {
-    let cfg = config.discord.ok_or(Fault::NotFound)?;
-    let timestamp = header(&headers, "x-signature-timestamp")?;
-    recent_seconds(timestamp)?;
-    let signature =
-        parse_hex(header(&headers, "x-signature-ed25519")?).ok_or(Fault::Unauthorized)?;
-    let message = [timestamp.as_bytes(), &body].concat();
-    cfg.key
-        .verify_strict(&message, &Signature::from_bytes(&signature))
-        .map_err(|_| Fault::Unauthorized)?;
-    let raw = payload(&body)?;
-    if raw["type"] == 1 {
-        return Ok(Json(json!({"type":1})).into_response());
-    }
-    if raw["type"] != 2 || raw["data"]["name"] != "pilsner" {
-        return Ok(Json(
-            json!({"type":4,"data":{"content":"Unsupported Pilsner command","flags":64}}),
-        )
-        .into_response());
-    }
-    let id = str_at(&raw, "/id")
-        .ok_or_else(|| Fault::Invalid("missing Discord interaction identifier".into()))?;
-    let prompt = raw["data"]["options"]
-        .as_array()
-        .and_then(|opts| opts.iter().find(|option| option["name"] == "prompt"))
-        .and_then(|option| str_at(option, "/value"));
-    let event = event(
-        "discord.mention",
-        cfg.connection,
-        str_at(&raw, "/member/user/id").or_else(|| str_at(&raw, "/user/id")),
-        str_at(&raw, "/guild_id"),
-        str_at(&raw, "/channel_id"),
-        prompt,
-        json!({"discord":{"interaction_id":id}}),
-    );
-    let receipt = s.store.ingest_signed(&cfg.org, id, &signature, event)?;
-    let content = if receipt.run_ids.is_empty() {
-        "No Pilsner trigger matched."
-    } else {
-        "Pilsner run queued."
-    };
-    Ok(Json(json!({"type":4,"data":{"content":content,"flags":64}})).into_response())
+    background(move || {
+        let cfg = config.discord.ok_or(Fault::NotFound)?;
+        let timestamp = header(&headers, "x-signature-timestamp")?;
+        recent_seconds(timestamp)?;
+        let signature =
+            parse_hex(header(&headers, "x-signature-ed25519")?).ok_or(Fault::Unauthorized)?;
+        let message = [timestamp.as_bytes(), &body].concat();
+        cfg.key
+            .verify_strict(&message, &Signature::from_bytes(&signature))
+            .map_err(|_| Fault::Unauthorized)?;
+        let raw = payload(&body)?;
+        if raw["type"] == 1 {
+            return Ok(Json(json!({"type":1})).into_response());
+        }
+        if raw["type"] != 2 || raw["data"]["name"] != "pilsner" {
+            return Ok(Json(
+                json!({"type":4,"data":{"content":"Unsupported Pilsner command","flags":64}}),
+            )
+            .into_response());
+        }
+        let id = str_at(&raw, "/id")
+            .ok_or_else(|| Fault::Invalid("missing Discord interaction identifier".into()))?;
+        let prompt = raw["data"]["options"]
+            .as_array()
+            .and_then(|opts| opts.iter().find(|option| option["name"] == "prompt"))
+            .and_then(|option| str_at(option, "/value"));
+        let event = event(
+            "discord.mention",
+            cfg.connection,
+            str_at(&raw, "/member/user/id").or_else(|| str_at(&raw, "/user/id")),
+            str_at(&raw, "/guild_id"),
+            str_at(&raw, "/channel_id"),
+            prompt,
+            json!({"discord":{"interaction_id":id}}),
+        );
+        let receipt = s.store.ingest_signed(&cfg.org, id, &signature, event)?;
+        let content = if receipt.run_ids.is_empty() {
+            "No Pilsner trigger matched."
+        } else {
+            "Pilsner run queued."
+        };
+        Ok(Json(json!({"type":4,"data":{"content":content,"flags":64}})).into_response())
+    })
+    .await
 }
 
 #[cfg(test)]

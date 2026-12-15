@@ -15,6 +15,22 @@ it holds submitted event content, prompts, and run outputs. Use SQLite-aware
 backups for the live WAL database. There is no managed service or default
 external integration.
 
+For PostgreSQL, use a dedicated database and role with permission to create the
+initial Hub tables. Set `PILSNER_HUB_POSTGRES_URL` through the service's secret
+configuration, then run `cargo run -p pilsner-hub` without `--database` or
+`PILSNER_HUB_DATABASE`. The connection string can be a PostgreSQL URL or use
+PostgreSQL keyword syntax, for example:
+
+```text
+host=db.example.org dbname=pilsner_hub user=pilsner_hub sslmode=require
+```
+
+For a remote TCP database use `sslmode=require` and a server certificate
+trusted by the host. TCP numeric loopback and Unix sockets can use local
+authentication. Hub initializes the schema on first start; use PostgreSQL's
+backup tools for this database. SQLite and PostgreSQL are separate storage
+options; switching does not copy data.
+
 All control API calls use `Authorization: Bearer …`. The bootstrap credential
 creates organizations via `POST /v1/organizations` (`{id,title}`) and issues
 scoped credentials via `POST /v1/organizations/{org}/keys` (`{scopes: [...]}`).

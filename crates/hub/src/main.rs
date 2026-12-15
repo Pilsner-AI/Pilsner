@@ -12,7 +12,7 @@ struct Settings {
     #[arg(long, env = "PILSNER_HUB_BIND", default_value = "127.0.0.1:7880")]
     bind: SocketAddr,
     #[arg(long, env = "PILSNER_HUB_DATABASE")]
-    database: PathBuf,
+    database: Option<PathBuf>,
     #[arg(long, env = "PILSNER_HUB_GITHUB_ORG")]
     github_org: Option<String>,
     #[arg(long, env = "PILSNER_HUB_GITHUB_CONNECTION", default_value = "github")]
@@ -24,7 +24,17 @@ async fn main() -> anyhow::Result<()> {
     let settings = Settings::parse();
     let token = std::env::var("PILSNER_HUB_BOOTSTRAP_TOKEN")
         .map_err(|_| anyhow::anyhow!("set PILSNER_HUB_BOOTSTRAP_TOKEN to start Hub"))?;
-    let store = Store::open(&settings.database, &token)?;
+    let postgres = std::env::var_os("PILSNER_HUB_POSTGRES_URL");
+    let store = match (settings.database, postgres) {
+        (Some(path), None) => Store::open(&path, &token)?,
+        (None, Some(dsn)) => {
+            let dsn = dsn
+                .into_string()
+                .map_err(|_| anyhow::anyhow!("PILSNER_HUB_POSTGRES_URL must be valid UTF-8"))?;
+            Store::open_postgres(&dsn, &token)?
+        }
+        _ => anyhow::bail!("configure either --database (SQLite) or PILSNER_HUB_POSTGRES_URL"),
+    };
     let integration = match (
         settings.github_org,
         std::env::var("PILSNER_HUB_GITHUB_SECRET").ok(),
