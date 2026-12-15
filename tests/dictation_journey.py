@@ -26,7 +26,7 @@ INBOUND = {PREFIX + kind for kind in ("start", "chunk", "finish", "cancel")}
 OUTBOUND = {PREFIX + kind for kind in ("ack", "finish_accepted", "partial", "final", "error")}
 
 # The worker records only WAV metadata, the PCM digest, and argv. A hold file
-# lets the journey prove cancellation happened while the child was still live.
+# lets the journey prove the child was live; a fail file forces an unsuccessful exit.
 TRANSCRIBER = r"""import hashlib, io, json, os, sys, time, wave
 from pathlib import Path
 
@@ -46,6 +46,9 @@ while hold.exists():
     if time.monotonic() >= deadline:
         sys.exit(1)
     time.sleep(0.02)
+
+if (root / f"{digest}.fail").exists():
+    sys.exit(1)
 
 sys.stdout.buffer.write(f"fixture-transcript:{digest} \u00e9\n".encode("utf-8"))
 """
@@ -80,8 +83,13 @@ class DictationWire(Wire):
     def cancel(self, stream):
         self.send(PREFIX + "cancel", dictationId=stream)
 
+    def assert_partial(self, stream, pcm):
+        assert self.reply("partial", stream, timeout=10).get("text") == transcript(pcm), (
+            "Interim transcript did not match the contiguous PCM prefix"
+        )
+
     def assert_final(self, stream, pcm=None):
-        text = "" if pcm is None else f"{MARKER}{digest(pcm)} \u00e9"
+        text = "" if pcm is None else transcript(pcm)
         assert self.reply("final", stream, timeout=10).get("text") == text, "Unexpected final text"
 
     def assert_error(self, stream, *, retryable=None):
@@ -111,9 +119,14 @@ def digest(pcm):
     return hashlib.sha256(pcm).hexdigest()
 
 
-def make_pcm():
+def transcript(pcm):
+    return f"{MARKER}{digest(pcm)} \u00e9"
+
+
+def make_pcm(samples=640):
+    pattern = (uuid4().bytes * ((samples + 15) // 16))[:samples]
     return b"".join(struct.pack("<h", (1200 + byte) * (-1 if i % 2 else 1))
-                    for i, byte in enumerate(uuid4().bytes * 40))
+                    for i, byte in enumerate(pattern))
 
 
 def audit_records(root):
@@ -130,6 +143,15 @@ def wait_until(check, why):
             return result
         time.sleep(0.02)
     raise AssertionError(why)
+
+
+def wait_for_transcriber(root, pcm):
+    pcm_digest = digest(pcm)
+    return wait_until(
+        lambda: next((row["pid"] for row in audit_records(root)
+                      if row["digest"] == pcm_digest), None),
+        "The transcriber did not receive the expected PCM",
+    )
 
 
 def live(pid):
@@ -233,11 +255,7 @@ def exercise(binary, root, codec=None):
             owner.chunk(stream, 0, blocked, ack=0)
             owner.finish(stream, 0)
 
-            def blocked_pid():
-                return next((row["pid"] for row in audit_records(root)
-                             if row["digest"] == blocked_digest), None)
-
-            pid = wait_until(blocked_pid, "The held transcriber did not start")
+            pid = wait_for_transcriber(root, blocked)
             assert live(pid), "The transcriber exited before cancellation"
             # A transport retry while the command is still running must not
             # cancel the accepted recording or start a second transcription.
@@ -267,7 +285,79 @@ def exercise(binary, root, codec=None):
             reconnected.assert_final("replay", replay)
             reconnected.assert_quiet()
 
-    expected = [foreign, first + middle + last, blocked, fresh, replay]
+        head, gap, ahead = (make_pcm(RATE) for _ in range(3))
+        tail = make_pcm()
+        prefix = head + gap + ahead
+        expected = [foreign, first + middle + last, blocked, fresh, replay]
+        interim_chunks = [head, gap, ahead, tail]
+
+        # With no setting, an eligible prefix still runs only when finished.
+        with connect(endpoint) as owner:
+            owner.start("default")
+            owner.chunk("default", 0, head, ack=0)
+            owner.chunk("default", 1, gap, ack=1)
+            owner.assert_quiet()
+            assert len(audit_records(root)) == len(expected), "Interim transcription was enabled by default"
+            owner.finish("default", 1)
+            owner.assert_final("default", head + gap)
+            expected.append(head + gap)
+
+        settings["dictationPartials"] = True
+        config.write_text(json.dumps(settings), encoding="utf-8")
+        endpoint = daemon.restart()
+        with connect(endpoint) as owner, connect(endpoint) as other:
+            stream = "interim"
+            owner.start(stream)
+            owner.chunk(stream, 0, head, ack=0)
+            owner.chunk(stream, 2, ahead, ack=0)
+            owner.assert_quiet()
+            assert len(audit_records(root)) == len(expected), "The transcriber received PCM across a gap"
+            owner.chunk(stream, 1, gap, ack=2)
+            owner.assert_partial(stream, prefix)
+            other.assert_quiet()
+            owner.chunk(stream, 3, tail, ack=3)
+            owner.finish(stream, 3)
+            owner.assert_final(stream, prefix + tail)
+            owner.assert_quiet()
+            expected.extend([prefix, prefix + tail])
+
+            for action in ("cancel", "finish", "fail"):
+                stream = f"interim-{action}"
+                first_half, second_half = (make_pcm(RATE) for _ in range(2))
+                snapshot = first_half + second_half
+                interim_chunks.extend([first_half, second_half])
+                suffix = "fail" if action == "fail" else "hold"
+                control = root / f"{digest(snapshot)}.{suffix}"
+                control.touch()
+                owner.start(stream)
+                owner.chunk(stream, 0, first_half, ack=0)
+                owner.chunk(stream, 1, second_half, ack=1)
+                pid = wait_for_transcriber(root, snapshot)
+                expected.append(snapshot)
+                if action == "cancel":
+                    assert live(pid), "Interim transcriber exited before cancel"
+                    owner.cancel(stream)
+                    wait_until(lambda: not live(pid), "Cancel left the interim transcriber running")
+                    control.unlink()
+                    owner.start(stream)
+                    owner.chunk(stream, 0, tail, ack=0)
+                    owner.finish(stream, 0)
+                    owner.assert_final(stream, tail)
+                    expected.append(tail)
+                else:
+                    if action == "fail":
+                        wait_until(lambda: not live(pid), "Interim transcriber did not fail")
+                    else:
+                        assert live(pid), "Interim transcriber exited before finish"
+                    owner.chunk(stream, 2, tail, ack=2)
+                    owner.finish(stream, 2)
+                    # A held interim cannot delay the authoritative final.
+                    owner.assert_final(stream, snapshot + tail)
+                    expected.append(snapshot + tail)
+                    control.unlink()
+                    wait_until(lambda: not live(pid), "The superseded interim transcriber did not exit")
+                owner.assert_quiet()
+
     records = audit_records(root)
     assert len(records) == len(expected), "Incorrect number of transcriber invocations"
     for record, pcm in zip(records, expected):
@@ -277,14 +367,14 @@ def exercise(binary, root, codec=None):
     host_log = daemon.log.read_bytes()
     assert MARKER.encode() not in host_log, "Transcript leaked into daemon output"
     assert INVALID_AUDIO.encode() not in host_log, "Rejected audio leaked into daemon output"
-    for pcm in (first, middle, last, foreign, blocked, fresh, replay, quiet, *expected):
+    for pcm in (first, middle, last, foreign, blocked, fresh, replay, quiet, *interim_chunks, *expected):
         assert pcm[:32] not in host_log and encoded(pcm)[:40].encode() not in host_log, (
             "Dictation audio leaked into daemon output"
         )
     if capture is not None:
         validate_frames(capture, codec)
     print("Dictation: capability, ordered WAV, socket isolation, validation, cancellation, "
-          "replay and privacy passed")
+          "interim transcripts, final priority, replay and privacy passed")
 
 
 if __name__ == "__main__":

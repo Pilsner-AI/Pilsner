@@ -7,7 +7,7 @@ const { WSInboundMessageSchema, WSOutboundMessageSchema } =
   await import(pathToFileURL(resolve(process.argv[2])).href);
 
 const inbound = new Set(["start", "chunk", "finish", "cancel"].map((kind) => "dictation_stream_" + kind));
-const outbound = new Set(["ack", "finish_accepted", "final", "error"].map((kind) => "dictation_stream_" + kind));
+const outbound = new Set(["ack", "finish_accepted", "partial", "final", "error"].map((kind) => "dictation_stream_" + kind));
 outbound.add("status");
 const seen = new Set();
 const advertised = new Set();
