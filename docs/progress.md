@@ -106,6 +106,38 @@ The repository deploy key allows push but not Actions or repository administrati
 
 ## Local tool integration
 
+The `8c491d6` Linux build passed the five journeys in
+`integrated-tools-journeys-01.log`: profile reload and scoped usage, caller
+heartbeats, permission decisions under a race, disconnected paired-host
+inventory, and new-agent schedules. A malformed profile reload retained
+the last valid settings. The permission fixture sent just one native decision
+per request; callers could not answer for themselves, ancestors, siblings or
+agents outside their workspace. The offline host listing retained registration
+IDs and no pairing credentials. Account matches are provider-level, and no
+live provider, forge or audio service participated.
+
+The earlier combined run hit storage stalls during startup, manual dispatch
+and shutdown. Six journeys passed using a foreground fixture that checks its
+own PID and waits for the final checkpoint (`3e95a11`, evidence
+`combined-foreground-01.log`). A repeated request after restart preserved
+one agent, the held queue and the original message ID. An explicit steer
+that the provider declined remained queued without interrupting the turn.
+Archive preserved user changes, untracked files and separately archived
+agents. Legacy response envelopes and scoped retry keys passed all eight
+MCP tests. Scripts and terminal checks passed separately. Full provider
+callbacks, system prompts, forced checkout deletion and remote PR checkout
+remain open.
+
+The Hub fixture at `c40cab7` passed five separate databases on PostgreSQL
+16.16, including durable reply claims, calendar catch-up, worker leases,
+event replay and signed association filters. Earlier runs hit SQLSTATE 57014
+and delayed container startup. The runner now builds once before creating
+the isolated server, runs one named executable per case and reports SQLSTATE
+per database. It keeps ordinary five-second statement and four-second lock
+timeouts. The final log is `hub-postgres-direct-06.log`; Docker confirmed
+no containers or volumes remained afterward.
+
+
 At 8ecc20b the real CLI, companion, daemon and terminal worker passed the
 workspace, provider, activity, schedule, terminal and script journeys, plus
 the original host and service journeys. Tests used Linux PTYs and disposable

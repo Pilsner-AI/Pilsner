@@ -21,6 +21,13 @@ are not a percent-complete estimate.
 Directory follow-up: measure large snapshots and concurrent reconnects on
 reference hardware. Verify native clients and very large paginated fallbacks.
 
+MCP lifecycle: qualify live provider launches, finish callbacks, creation
+system prompts and session mode changes. Cover remote PR checkout, worktree
+setup, teardown and recovery. Archive currently keeps the directory and
+refuses active scripts and agents. Registered destinations have no stored
+label or reachability history. Profile usage matches configured host accounts
+by provider; model-specific accounts and vendor qualification remain open.
+
 MCP scheduling: preserve direct job creation with relative expiry and the
 separate existing-agent heartbeat scope. Remaining gaps include automatic
 archival, worktree targets, broader edits and safe deletion of active

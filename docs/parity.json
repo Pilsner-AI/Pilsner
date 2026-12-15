@@ -6054,9 +6054,12 @@
     "capability": "respond_to_permission",
     "source": "paseo/packages/server/src/server/agent/tools/paseo-tools.ts",
     "target": "mcp",
-    "status": "inventoried",
+    "status": "verified",
     "test": "MCP list, scoped call and denied call",
-    "evidence": []
+    "evidence": [
+      "tests/mcp_permissions_journey.py",
+      "crates/daemon/tests/mcp_permissions.rs"
+    ]
   },
   {
     "id": "TOOL-11BF892957C8",
@@ -6090,9 +6093,12 @@
     "capability": "list_profiles",
     "source": "paseo/packages/server/src/server/agent/tools/paseo-tools.ts",
     "target": "mcp",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "MCP list, scoped call and denied call",
-    "evidence": []
+    "evidence": [
+      "tests/mcp_provider_journey.py",
+      "crates/usage/tests/usage.rs"
+    ]
   },
   {
     "id": "TOOL-1A2D04321A77",
@@ -6171,27 +6177,36 @@
     "capability": "list_hosts",
     "source": "paseo/packages/server/src/server/agent/tools/paseo-tools.ts",
     "target": "mcp",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "MCP list, scoped call and denied call",
-    "evidence": []
+    "evidence": [
+      "tests/mcp_hosts_journey.py",
+      "crates/daemon/tests/mcp_hosts_policy.rs"
+    ]
   },
   {
     "id": "TOOL-5448FF3502E9",
     "capability": "archive_workspace",
     "source": "paseo/packages/server/src/server/agent/tools/paseo-tools.ts",
     "target": "mcp",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "MCP list, scoped call and denied call",
-    "evidence": []
+    "evidence": [
+      "tests/mcp_workspace_actions_journey.py",
+      "crates/daemon/src/workspace_actions.rs"
+    ]
   },
   {
     "id": "TOOL-5D619DC039FD",
     "capability": "create_agent",
     "source": "paseo/packages/server/src/server/agent/tools/paseo-tools.ts",
     "target": "mcp",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "MCP list, scoped call and denied call",
-    "evidence": []
+    "evidence": [
+      "tests/mcp_create_journey.py",
+      "crates/daemon/src/mcp_create.rs"
+    ]
   },
   {
     "id": "TOOL-5DE5DE88850B",
@@ -6246,9 +6261,12 @@
     "capability": "archive_agent",
     "source": "paseo/packages/server/src/server/agent/tools/paseo-tools.ts",
     "target": "mcp",
-    "status": "inventoried",
+    "status": "verified",
     "test": "MCP list, scoped call and denied call",
-    "evidence": []
+    "evidence": [
+      "tests/mcp_actions_journey.py",
+      "crates/daemon/src/mcp_actions.rs"
+    ]
   },
   {
     "id": "TOOL-6FD1711D8EBF",
@@ -6393,9 +6411,12 @@
     "capability": "create_workspace",
     "source": "paseo/packages/server/src/server/agent/tools/paseo-tools.ts",
     "target": "mcp",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "MCP list, scoped call and denied call",
-    "evidence": []
+    "evidence": [
+      "tests/mcp_workspace_actions_journey.py",
+      "crates/daemon/src/workspace_actions.rs"
+    ]
   },
   {
     "id": "TOOL-C7AD512D6731",
@@ -6414,9 +6435,12 @@
     "capability": "list_pending_permissions",
     "source": "paseo/packages/server/src/server/agent/tools/paseo-tools.ts",
     "target": "mcp",
-    "status": "inventoried",
+    "status": "verified",
     "test": "MCP list, scoped call and denied call",
-    "evidence": []
+    "evidence": [
+      "tests/mcp_permissions_journey.py",
+      "crates/daemon/tests/mcp_permissions.rs"
+    ]
   },
   {
     "id": "TOOL-DFC06C3A5360",
@@ -6435,9 +6459,12 @@
     "capability": "cancel_agent",
     "source": "paseo/packages/server/src/server/agent/tools/paseo-tools.ts",
     "target": "mcp",
-    "status": "inventoried",
+    "status": "verified",
     "test": "MCP list, scoped call and denied call",
-    "evidence": []
+    "evidence": [
+      "tests/mcp_actions_journey.py",
+      "crates/daemon/src/mcp_actions.rs"
+    ]
   },
   {
     "id": "TOOL-E1834793A93D",
@@ -6453,9 +6480,12 @@
     "capability": "delete_heartbeat",
     "source": "paseo/packages/server/src/server/agent/tools/paseo-tools.ts",
     "target": "mcp",
-    "status": "inventoried",
+    "status": "verified",
     "test": "MCP list, scoped call and denied call",
-    "evidence": []
+    "evidence": [
+      "tests/mcp_heartbeats_journey.py",
+      "crates/daemon/src/wire/schedules.rs"
+    ]
   },
   {
     "id": "TOOL-E4386D279148",
@@ -6483,9 +6513,12 @@
     "capability": "create_heartbeat",
     "source": "paseo/packages/server/src/server/agent/tools/paseo-tools.ts",
     "target": "mcp",
-    "status": "inventoried",
+    "status": "verified",
     "test": "MCP list, scoped call and denied call",
-    "evidence": []
+    "evidence": [
+      "tests/mcp_heartbeats_journey.py",
+      "crates/automation/tests/schedules.rs"
+    ]
   },
   {
     "id": "TOOL-F2D5A005B3DF",
@@ -6504,9 +6537,12 @@
     "capability": "send_agent_prompt",
     "source": "paseo/packages/server/src/server/agent/tools/paseo-tools.ts",
     "target": "mcp",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "MCP list, scoped call and denied call",
-    "evidence": []
+    "evidence": [
+      "tests/mcp_actions_journey.py",
+      "crates/daemon/src/mcp_actions.rs"
+    ]
   },
   {
     "id": "TOOL-FAA8B9B04D4D",

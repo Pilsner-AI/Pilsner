@@ -8,17 +8,23 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
 | M8.09 Domain | External | Owner / coordinator | Two five-minute Wrangler device codes expired. Request another only when the owner is present. Verify the pilsner.app zone read-only; no DNS or deployment changes yet. |
-| M2.18 Schedule parity | Next | Coordinator | Support more edit fields, automatic run archival and safe removal without a manual pause. Keep create/update/delete short of verified until then. |
-| M9.10 Community export | Active | Coordinator | Verify the read-only CI image at 021c47f with 18 journeys and exact checksums. |
-| M5.01 PostgreSQL | Active | Coordinator | Rerun five isolated cases after a statement timeout during first schema creation. Confirm container removal. |
-| M2.11 ACP cleanup | Active | Coordinator | Verify the slower exit after session close within the original probe deadline. |
-| M2.18 Agent creation | Active | Create worker | Exercise provider/model, prompt, caller parentage, launch settings and policy against a synthetic provider. |
-| M2.18 Agent actions | Active | Actions worker | Confirm prompt delivery, cancel, queue holds and reversible archive over MCP. |
-| M2.18 Workspace actions | Active | Workspace worker | Verify directory adoption, worktree creation, replay and safe archive without losing local files. |
+| M2.18 Schedule edits | Active | Schedule worker | Apply paused and active edits, run limits and expiry under the dispatch lock. Reject heartbeat access and conflicting retries. |
+| M2.18 Session close | Active | Lifecycle worker | Stop and retire one resolved runtime. Preserve history, held prompts and later explicit resumption. |
+| M2.18 Change-request watches | Active | Forge worker | Restrict watches to the launch repository and agent. Test duplicate suppression, unsubscribe and recovery with a synthetic forge. |
+| M4.08 Voice | Active | Coordinator | Connect opted-in speech output to one authorized socket, verify playback acknowledgments, cancellation and disconnection. |
+| M9.10 Community export | Active | Coordinator | 8c491d6 passed all 6,473 source checksums and 27 local manifest checks; offline tests and 24 journeys remain in progress. |
+| M2.18 Rust qualification | Active | Coordinator | Check all targets and managed-host policy after integration. Preserve failures separately from passing reruns. |
 | M0.08 GitHub administration | External | Owner | Current development uses direct main pushes. Organization migration, GitHub App and PR workflow follow the core build. |
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
+
+- M5.01 `c40cab7`: all five PostgreSQL 16.16 cases passed on the isolated Unix socket with normal runtime limits. Container and volume inventories empty after cleanup.
+- M2.18 `8c491d6`: five combined stdio journeys passed: provider profiles, heartbeat creation and deletion, permission decisions, host pairing and ordinary schedules. Live integrations, model-specific usage, host labels and reachability remain open.
+- M2.18 `3e95a11`: six isolated journeys passed including agent creation, held prompt replay, rejected steering without interruption, worktree adoption and archive, schedule receipts, activity and workspace metadata.
+- M9.10 `e13263e`: all eight private upload tests passed under umask 022; ordinary host permissions checks are unchanged.
+
+- M2.11 `175606e`: five focused ACP probe tests including delayed cooperative exit passed. The pre-integration suite passed 268 Rust tests, formatting and strict Clippy; five PostgreSQL cases run separately.
 
 - M2.18 `8ecc20b`: six MCP journeys and host/service journeys passed together. Includes terminal ownership and keys, activity redaction and mode checks, plus new-agent schedule filtering and receipt replay. The managed-host suite passed six tests.
 
