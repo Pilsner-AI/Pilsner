@@ -20,12 +20,24 @@ pub(crate) fn workspace(r: &Row<'_>) -> Result<Workspace> {
     })
 }
 pub(crate) fn agent(r: &Row<'_>) -> Result<Agent> {
+    let usage_column = r.as_ref().column_index("last_usage")?;
     Ok(Agent {
         id: r.get(0)?,
         workspace_id: r.get(1)?,
         provider: r.get(2)?,
         model: r.get(3)?,
         mode_id: r.get(13)?,
+        last_usage: r
+            .get::<_, Option<String>>(usage_column)?
+            .map(|raw| serde_json::from_str(&raw))
+            .transpose()
+            .map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    usage_column,
+                    rusqlite::types::Type::Text,
+                    Box::new(e),
+                )
+            })?,
         title: r.get(4)?,
         status: r.get(5)?,
         session_id: r.get(6)?,

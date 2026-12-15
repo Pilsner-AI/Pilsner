@@ -56,7 +56,7 @@ impl Store {
         db.pragma_update(None, "foreign_keys", true)?;
         let version: i64 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
         ensure!(
-            version <= 5,
+            version <= 6,
             "unsupported schema version {version}; use a newer Pilsner"
         );
         if version == 0 {
@@ -68,8 +68,8 @@ impl Store {
             tx.commit()?;
         }
         let reader: i64 = db.query_row("SELECT min_reader FROM host", [], |r| r.get(0))?;
-        ensure!(reader <= 5, "database needs reader {reader}");
-        if version < 5 {
+        ensure!(reader <= 6, "database needs reader {reader}");
+        if version < 6 {
             let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 1 {
                 tx.execute_batch(include_str!("002-provider-mode.sql"))?;
@@ -82,6 +82,9 @@ impl Store {
             }
             if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 4 {
                 tx.execute_batch(include_str!("005-rewind.sql"))?;
+            }
+            if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 5 {
+                tx.execute_batch(include_str!("006-agent-usage.sql"))?;
             }
             tx.commit()?;
         }

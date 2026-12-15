@@ -287,6 +287,7 @@ impl Host {
                                 provider,
                                 model,
                                 mode_id,
+                                last_usage: None,
                                 title,
                                 status: "idle".into(),
                                 session_id: None,

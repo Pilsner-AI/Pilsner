@@ -143,7 +143,11 @@ impl Store {
                 ensure!(event.seq == head + 1, "rewind lost its timeline boundary");
                 tx.execute("UPDATE timeline SET retired_by=?1 WHERE agent_id=?2 AND seq>=?3 AND seq<?1 AND retired_by IS NULL AND kind!='rewind'",params![event.seq,op.agent,op.target])?;
                 tx.execute(
-                    "UPDATE agents SET session_id=?1 WHERE id=?2",
+                    "UPDATE agents SET session_id=?1, last_usage=(
+                        SELECT json_extract(data,'$.usage') FROM timeline
+                        WHERE agent_id=?2 AND kind='usage_updated' AND retired_by IS NULL
+                        ORDER BY seq DESC LIMIT 1
+                    ) WHERE id=?2",
                     params![session, op.agent],
                 )?;
                 marker = Some(event);

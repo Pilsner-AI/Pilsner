@@ -22,6 +22,7 @@ fn prepare(db: &mut Store) -> anyhow::Result<Agent> {
         provider: "codex".into(),
         model: None,
         mode_id: None,
+        last_usage: None,
         session_id: None,
         parent_id: None,
         background: false,
@@ -142,12 +143,26 @@ fn rewind_retires_rows_but_keeps_monotonic_cursors_and_clean_indexes() -> anyhow
     let id = &a.id;
     db.claim(id)?;
     db.record(id, "session_started", json!({"session_id":"source"}))?;
+    db.record(
+        id,
+        "usage_updated",
+        json!({"usage":{"contextWindowUsedTokens":100}}),
+    )?;
     db.record(id, "completed", json!({}))?;
     db.enqueue(id, "later", "discarded prompt")?;
     let (_, target) = db.claim(id)?.unwrap();
     for _ in 0..40 {
         db.record(id, "text_delta", json!({"text":"discarded answer"}))?;
     }
+    db.record(
+        id,
+        "usage_updated",
+        json!({"usage":{"contextWindowUsedTokens":400}}),
+    )?;
+    assert_eq!(
+        db.agent(id)?.last_usage,
+        Some(json!({"contextWindowUsedTokens":400}))
+    );
     let prior = db.record(id, "completed", json!({}))?;
     let indexed = Store::index_replay(&path, &a.workspace_id, &[])?;
     let old_cursor = indexed.messages.last().unwrap().cursor.clone();
@@ -169,14 +184,18 @@ fn rewind_retires_rows_but_keeps_monotonic_cursors_and_clean_indexes() -> anyhow
     drop(db);
     let mut db = Store::open(&path)?;
     assert_eq!(db.agent(id)?.session_id.as_deref(), Some("fork"));
+    assert_eq!(
+        db.agent(id)?.last_usage,
+        Some(json!({"contextWindowUsedTokens":100}))
+    );
     assert!(db.reserve_rewind(id, "cut", target.seq)?.is_none());
     assert!(db.reserve_rewind(id, "repeat", target.seq).is_err());
     let replay = db.window(id, "after", Some(prior.seq), Some(&tail.epoch), 5)?;
     assert!(!replay.stale);
     assert_eq!(replay.events, vec![marker.clone()]);
-    let before = db.window(id, "before", Some(marker.seq), Some(&tail.epoch), 3)?;
+    let before = db.window(id, "before", Some(marker.seq), Some(&tail.epoch), 4)?;
     assert_eq!(before.events[0].kind, "user_message");
-    assert_eq!(before.events.len(), 3);
+    assert_eq!(before.events.len(), 4);
     assert_eq!(
         Store::find(&path, id, Some("discarded"), 0)?["locations"],
         json!([])

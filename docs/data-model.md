@@ -14,6 +14,12 @@ The host and migration crates share the following numbered schema transitions:
 | 3 | Optional external client message ID distinct from the internal dispatch ID |
 | 4 | Per-agent queue revision and enqueue time; existing rows use the last known agent update time |
 | 5 | Durable Codex rewind receipts, one unresolved request per agent, retirement markers and active timeline index |
+| 6 | Nullable latest provider usage per agent and an index on retained usage samples |
+
+Each native usage update commits the latest public counters alongside its
+timeline row. Missing counters stay absent. A turn without a new sample keeps
+the previous agent snapshot, but never reports that sample as new turn usage.
+Rewinding restores the latest retained sample or clears it if none remains.
 
 A rewind reserves the source session, timeline head and active turn counts
 before invoking Codex. A confirmed fork changes the session, appends a marker

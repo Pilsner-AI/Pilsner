@@ -140,6 +140,7 @@ impl Subscriptions {
                         | "failed"
                         | "cancelled"
                         | "user_message"
+                        | "usage_updated"
                         | "rewind"
                         | "agent_created"
                         | "agent_archived"

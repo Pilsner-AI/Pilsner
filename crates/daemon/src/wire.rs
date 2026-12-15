@@ -24,13 +24,17 @@ fn workspace(w: &Workspace, p: &Project) -> Value {
     v
 }
 fn snapshot(a: &Agent, w: &Workspace) -> Value {
-    json!({"id":a.id,"cwd":w.cwd,"provider":a.provider,"workspaceId":a.workspace_id,"model":a.model,
+    let mut result = json!({"id":a.id,"cwd":w.cwd,"provider":a.provider,"workspaceId":a.workspace_id,"model":a.model,
        "title":a.title,"createdAt":a.created,"updatedAt":a.updated,"lastUserMessageAt":a.updated,
        "status":a.status,"background":a.background,"capabilities":{"supportsStreaming":true,
        "supportsRewindConversation":a.provider=="codex" && a.session_id.is_some(),
        "supportsSessionPersistence":true,"supportsDynamicModes":false,"supportsMcpServers":false,
        "supportsReasoningStream":true,"supportsToolInvocations":true},"currentModeId":a.mode_id,
-       "availableModes":[],"pendingPermissions":[],"persistence":null,"labels":{}})
+       "availableModes":[],"pendingPermissions":[],"persistence":null,"labels":{}});
+    if let Some(usage) = &a.last_usage {
+        result["lastUsage"] = usage.clone();
+    }
+    result
 }
 fn page(total: usize) -> Value {
     json!({"nextCursor":null,"prevCursor":null,"hasMore":false,"totalCount":total})

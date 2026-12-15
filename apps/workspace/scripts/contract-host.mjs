@@ -119,6 +119,31 @@ try{
   assert.equal(catchup.entries.length,0);
   const reset=await rpc("fetch_agent_timeline_request",{agentId:agent.id,direction:"after",cursor:{epoch:"retired",seq:1}});
   assert.equal(reset.reset,true);
+  await rpc("send_agent_message_request",{agentId:agent.id,text:"usage",messageId:randomUUID()});
+  const snapshots=[];
+  let completed;
+  while (!completed) {
+    if (!inbox.length) await once(ws,"message");
+    if (!inbox.length) continue;
+    const {message}=WSOutboundMessageSchema.parse(inbox.shift());
+    const payload=message?.payload;
+    if (message?.type==="agent_update" && payload.agent?.id===agent.id && payload.agent.lastUsage) {
+      snapshots.push(payload.agent.lastUsage);
+    }
+    if (payload?.agentId===agent.id && payload.event?.type==="turn_completed" && payload.event.usage) {
+      completed=payload.event.usage;
+    }
+  }
+  const latest={contextWindowUsedTokens:30,contextWindowMaxTokens:200000};
+  assert.deepEqual(completed,latest);
+  assert.equal(snapshots.length,2);
+  assert.deepEqual(snapshots[0],{inputTokens:80,cachedInputTokens:30,outputTokens:20,
+    contextWindowUsedTokens:100,contextWindowMaxTokens:200000});
+  assert.deepEqual(snapshots[1],latest);
+  assert.deepEqual((await rpc("fetch_agent_request",{agentId:agent.id})).agent.lastUsage,latest);
+  assert.deepEqual((await rpc("fetch_agent_timeline_request",{agentId:agent.id})).agent.lastUsage,latest);
+  assert.deepEqual(cli("agent","inspect",agent.id).lastUsage,latest);
+  console.log("PASS: live provider context, sparse replacement, turn completion and persisted agent usage.");
   const {agent:review}=await rpc("agent.create.request",{config:{cwd,provider:"review"},workspaceId:workspace.id});
   await rpc("agent.timeline.set_subscription.request",{agentIds:[review.id]});
   await rpc("send_agent_message_request",{agentId:review.id,text:"review",messageId:randomUUID()});

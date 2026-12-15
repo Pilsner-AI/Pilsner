@@ -165,6 +165,7 @@ impl Host {
             let mut verify = tokio::time::interval(Duration::from_secs(1));
             verify.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             let mut revoked = false;
+            let mut turn_usage = None;
             loop {
                 let ev = tokio::select! {
                     v=events.recv()=>v.context("provider runtime closed")?,
@@ -180,10 +181,12 @@ impl Host {
                 let RuntimeEvent::Provider { event, .. } = ev else {
                     continue;
                 };
+                let sample = event.usage().as_ref().and_then(crate::usage::agent_usage);
                 let kind = match &event {
                     ProviderEvent::SessionStarted { .. } => "session_started",
                     ProviderEvent::TextDelta { .. } => "text_delta",
                     ProviderEvent::ReasoningDelta { .. } => "reasoning_delta",
+                    ProviderEvent::Native { .. } if sample.is_some() => "usage_updated",
                     ProviderEvent::Native { .. } => "native",
                     ProviderEvent::Completed => "completed",
                     ProviderEvent::Cancelled => "cancelled",
@@ -199,11 +202,18 @@ impl Host {
                 };
                 let replacing = terminal && worker.replacing.swap(false, Ordering::SeqCst);
                 let agent = id.to_owned();
+                let mut data = serde_json::to_value(event)?;
+                if let Some(sample) = sample {
+                    data["usage"] = sample.clone();
+                    turn_usage = Some(sample);
+                } else if kind == "completed"
+                    && let Some(sample) = turn_usage.take()
+                {
+                    data["usage"] = sample;
+                }
                 let row = self
                     .db
-                    .call(move |db| {
-                        db.record_turn(&agent, kind, serde_json::to_value(event)?, replacing)
-                    })
+                    .call(move |db| db.record_turn(&agent, kind, data, replacing))
                     .await?;
                 let _ = self.events.send(serde_json::to_value(row)?);
                 if terminal {

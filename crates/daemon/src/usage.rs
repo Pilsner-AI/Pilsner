@@ -1,5 +1,25 @@
 use super::*;
+use pilsner_providers::{Provider, ProviderUsage};
 use pilsner_usage::AgentScope;
+
+/// The app displays the latest sample, never the sum of cumulative reports.
+pub(super) fn agent_usage(sample: &ProviderUsage) -> Option<Value> {
+    let tokens = match sample.provider {
+        Provider::Claude => sample.total.as_ref(),
+        _ => sample.last.as_ref(),
+    };
+    let mut fields = json!({
+        "inputTokens": tokens.and_then(|t| t.input_tokens),
+        "cachedInputTokens": tokens.and_then(|t| t.cached_input_tokens),
+        "outputTokens": tokens.and_then(|t| t.output_tokens),
+        "contextWindowUsedTokens": sample.context_window_used_tokens,
+        "contextWindowMaxTokens": sample.context_window_max_tokens,
+        "totalCostUsd": sample.total_cost_usd,
+    });
+    let object = fields.as_object_mut()?;
+    object.retain(|_, value| !value.is_null());
+    (!object.is_empty()).then_some(fields)
+}
 
 impl Host {
     pub(super) async fn usage_messages(&self, request: &Value) -> Result<Vec<Value>> {

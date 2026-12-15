@@ -36,7 +36,10 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 | 4ee25d9 | Lost reply between separate billing and issuer processes, redelivery and verified offline Enterprise install | commercial/billing/tests/fulfillment.rs |
 | 57289c4 | Partial draft checkpoint recovery and stale-write rejection, including WASM and fallback | docs/drafts.md |
 | b91ebf8 | Graphical schedule creation, retry, update, run limits and durable invocation logs with a single dispatched prompt | apps/workspace/scripts/contract-host.mjs |
-| Codex rewind | Production Chromium restored the selected prompt, replayed a fresh profile and continued on a verified synthetic fork. The CLI recovered an unacknowledged fork after restart without repeating it. | apps/workspace/scripts/smoke-rewind.mjs and tests/rewind_journey.py |
+| 46b9436 | Production Chromium restored the selected prompt, replayed a fresh profile and continued on a verified synthetic fork. The CLI recovered an unacknowledged fork after restart without repeating it. | apps/workspace/scripts/smoke-rewind.mjs and tests/rewind_journey.py |
+| 2ac0945 | Nine Rust tests, 29 app tests and a 20,000-prompt outline lookup comparison using WASM. | docs/client-engine.md |
+| cee5984 | 18 Enterprise tests with managed hooks, including retry on outage and cancellation during fleet refresh. | docs/fleet-refresh.md |
+| Native usage | The pinned WebSocket decoder accepted live Codex context snapshots, replacement with missing counters, turn completion and persistent agent views. Rewind recovered the prior sample. | apps/workspace/scripts/contract-host.mjs and crates/storage/tests/host.rs |
 
 The Rust tests and WebSocket contract run against synthetic providers, temporary
 worktrees and loopback services. The SSH fixture does not contact a real SSH server.

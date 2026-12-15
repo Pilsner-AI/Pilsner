@@ -94,7 +94,13 @@ pub(super) fn as_frame(raw: &Value, provider: &str, epoch: &str) -> Result<Optio
         "session_started" => {
             json!({"type":"thread_started","provider":provider,"sessionId":e.data["session_id"]})
         }
-        "completed" => json!({"type":"turn_completed","provider":provider}),
+        "completed" => {
+            let mut event = json!({"type":"turn_completed","provider":provider});
+            if let Some(usage) = e.data.get("usage") {
+                event["usage"] = usage.clone();
+            }
+            event
+        }
         "cancelled" => json!({"type":"turn_canceled","provider":provider,"reason":"stopped"}),
         "failed" | "interrupted" => {
             json!({"type":"turn_failed","provider":provider,"error":e.data["message"]})

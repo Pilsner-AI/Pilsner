@@ -282,6 +282,13 @@ impl Store {
         let tx = self.0.transaction()?;
         let ev = append(&tx, agent, kind, &data)?;
         match kind {
+            "usage_updated" => {
+                ensure!(data["usage"].is_object(), "invalid usage snapshot");
+                tx.execute(
+                    "UPDATE agents SET last_usage=?1 WHERE id=?2",
+                    params![data["usage"].to_string(), agent],
+                )?;
+            }
             "session_started" => {
                 tx.execute(
                     "UPDATE agents SET session_id=?1 WHERE id=?2",
