@@ -52,14 +52,39 @@ Editing the trigger does not affect existing runs. Active scheduled work,
 including work waiting for a daemon, blocks further ticks; missed time produces
 at most one catch-up.
 
+For a calendar schedule, replace `every_seconds` with an RFC 5545 recurrence,
+an IANA time zone, and a local start:
+
+```yaml
+  schedule.tick:
+    rrule: "FREQ=WEEKLY;BYDAY=MO,WE,FR"
+    timezone: America/New_York
+    start: "20270104T090000"
+```
+
+Calendar schedules support daily through yearly rules with one clock time per
+day, including `COUNT` or UTC `UNTIL`. The clock time follows daylight saving
+time: nonexistent local times are skipped, and duplicated local times run once
+at the first occurrence. Expansion is bounded to 60,000 candidate dates.
+
 For native GitHub intake, set `PILSNER_HUB_GITHUB_ORG` and
 `PILSNER_HUB_GITHUB_SECRET` and configure the sender at
 `POST /integrations/github/events`. Optional `PILSNER_HUB_GITHUB_CONNECTION`
 specifies the rule connection slug (default `github`). The signed body and
 delivery are checked before mapping issues, PRs, comments, labels, and pushes.
-Slack, Discord, and Linear can enter through the authenticated normalized
-`POST /v1/organizations/{org}/events` endpoint with `{delivery_key,event}`.
-This does not provide their native bot/OAuth or reply tools.
+Hub also accepts signed native requests from these providers:
+
+| Provider | Endpoint | Environment settings | Events |
+| --- | --- | --- | --- |
+| Slack | `/integrations/slack/events` | `PILSNER_HUB_SLACK_ORG`, `PILSNER_HUB_SLACK_SIGNING_SECRET` | URL verification and `app_mention` |
+| Linear | `/integrations/linear/events` | `PILSNER_HUB_LINEAR_ORG`, `PILSNER_HUB_LINEAR_SIGNING_SECRET` | New comments, issue assignment, and team/project/state changes |
+| Discord | `/integrations/discord/interactions` | `PILSNER_HUB_DISCORD_ORG`, `PILSNER_HUB_DISCORD_PUBLIC_KEY` | Ping and the `/pilsner` application command with a string `prompt`, mapped to `discord.mention` |
+
+Configure `PILSNER_HUB_<PROVIDER>_CONNECTION` to use a custom rule connection
+slug. These providers require a signed timestamp within five minutes. The
+authenticated normalized `POST /v1/organizations/{org}/events` endpoint also
+accepts `{delivery_key,event}`. Native ingress does not set up OAuth, register
+provider apps, subscribe to Discord Gateway mentions, or send run results.
 
 Enroll a daemon with `POST /v1/organizations/{org}/workers`,
 `{name,workspaces:[…]}`. The returned worker ID and token are unique to that
@@ -100,6 +125,6 @@ the worker that owns the agent. A revision change or unsuccessful predecessor
 starts a new session. Reserve these agents for Hub jobs to avoid contention with
 manual prompts.
 
-Current differences from Paseo Hub: interval schedules, worker polling, no
+Current differences from Paseo Hub include worker polling, no
 legacy bundle/DB import, organization browser login/invitation flows, billing,
 or scoped MCP tools.

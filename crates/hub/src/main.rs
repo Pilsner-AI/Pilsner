@@ -1,6 +1,7 @@
 use clap::Parser;
 use pilsner_hub::{
     http::{self, AppState, GitHubIngress},
+    ingress::NativeIngress,
     store::{self, Store},
 };
 use std::{net::SocketAddr, path::PathBuf, time::Duration};
@@ -47,6 +48,7 @@ async fn main() -> anyhow::Result<()> {
         }
         _ => anyhow::bail!("configure both the GitHub organization and webhook secret"),
     };
+    let native = NativeIngress::from_env()?;
     let scheduler = store.clone();
     let clock = tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(1));
@@ -65,9 +67,12 @@ async fn main() -> anyhow::Result<()> {
     });
     let listener = tokio::net::TcpListener::bind(settings.bind).await?;
     eprintln!("Pilsner Hub listening on {}", listener.local_addr()?);
-    axum::serve(listener, http::router(AppState { store, integration }))
-        .with_graceful_shutdown(shutdown())
-        .await?;
+    axum::serve(
+        listener,
+        http::router_with_integrations(AppState { store, integration }, native),
+    )
+    .with_graceful_shutdown(shutdown())
+    .await?;
     clock.abort();
     Ok(())
 }

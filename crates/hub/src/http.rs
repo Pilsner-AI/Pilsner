@@ -1,4 +1,5 @@
 use crate::{
+    ingress::{NativeIngress, parse_hex},
     model::{Event, Trigger},
     store::{self, Fault, Report, Store},
 };
@@ -29,7 +30,11 @@ pub struct GitHubIngress {
 }
 
 pub fn router(state: AppState) -> Router {
-    Router::new()
+    router_with_integrations(state, NativeIngress::default())
+}
+
+pub fn router_with_integrations(state: AppState, native: NativeIngress) -> Router {
+    let routes = Router::new()
         .route("/", get(home))
         .route("/hub.css", get(stylesheet))
         .route("/hub.js", get(script))
@@ -64,7 +69,9 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/workers/{id}/claim", post(worker_claim))
         .route("/v1/workers/{id}/runs/{run}", post(worker_report))
         .route("/hooks/{org}/{name}", post(webhook))
-        .route("/integrations/github/events", post(github_event))
+        .route("/integrations/github/events", post(github_event));
+    native
+        .route(routes)
         .layer(DefaultBodyLimit::max(256 * 1024))
         .layer(middleware::from_fn(response_headers))
         .with_state(state)
@@ -445,11 +452,11 @@ async fn github_event(
 ) -> Result<impl IntoResponse, Fault> {
     use hmac::{Hmac, Mac};
     let cfg = s.integration.ok_or(Fault::NotFound)?;
-    let signature = h
+    let signature: [u8; 32] = h
         .get("x-hub-signature-256")
         .and_then(|v| v.to_str().ok())
         .and_then(|s| s.strip_prefix("sha256="))
-        .and_then(parse_signature)
+        .and_then(parse_hex)
         .ok_or(Fault::Unauthorized)?;
     let mut mac = Hmac::<sha2::Sha256>::new_from_slice(&cfg.secret).map_err(|_| Fault::Internal)?;
     mac.update(&body);
@@ -476,17 +483,6 @@ async fn github_event(
         ),
     )
         .into_response())
-}
-
-fn parse_signature(hex: &str) -> Option<[u8; 32]> {
-    if hex.len() != 64 || !hex.is_ascii() {
-        return None;
-    }
-    let mut result = [0; 32];
-    for (i, o) in result.iter_mut().enumerate() {
-        *o = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok()?;
-    }
-    Some(result)
 }
 
 fn normalize_github(kind: &str, connection: String, raw: &Value) -> Option<Event> {

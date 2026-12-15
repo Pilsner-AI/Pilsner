@@ -1,4 +1,5 @@
 use crate::model::{self, Agent, Event, Trigger};
+use crate::schedule::Schedule;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -301,33 +302,49 @@ impl Store {
         expected: Option<i64>,
     ) -> Result<TriggerRevision> {
         let trigger = Trigger::parse(name, yaml).map_err(Fault::Invalid)?;
-        let interval = trigger
+        let schedule = trigger
             .on
             .get("schedule.tick")
-            .and_then(|r| r.every_seconds)
-            .map(|n| i64::from(n) * 1000);
+            .map(Schedule::parse)
+            .transpose()
+            .map_err(Fault::Invalid)?;
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         require_org(&tx, org)?;
         let now = now_ms();
-        let existing: Option<(i64, bool, Option<i64>, Option<i64>)> = tx.query_row(
-            "SELECT active_revision,enabled,schedule_interval_ms,next_schedule_ms FROM triggers WHERE org=?1 AND name=?2",
+        let existing: Option<(i64, bool, Option<i64>, String)> = tx.query_row(
+            "SELECT t.active_revision,t.enabled,t.next_schedule_ms,r.compiled FROM triggers t
+             JOIN trigger_revisions r ON r.org=t.org AND r.name=t.name AND r.version=t.active_revision
+             WHERE t.org=?1 AND t.name=?2",
             params![org,name], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))
         ).optional()?;
-        let version = existing.map(|v| v.0).unwrap_or(0);
+        let version = existing.as_ref().map(|v| v.0).unwrap_or(0);
         if expected.is_some_and(|e| e != version) {
             return Err(Fault::Conflict("trigger revision changed".into()));
         }
-        let next = interval.filter(|_| trigger.enabled).map(|interval| {
-            existing
-                .filter(|(_, enabled, prior, _)| *enabled && *prior == Some(interval))
-                .and_then(|(_, _, _, next)| next)
-                .unwrap_or(now + interval)
-        });
-        tx.execute("INSERT INTO triggers(org,name,active_revision,enabled,schedule_interval_ms,next_schedule_ms) VALUES(?1,?2,?3,?4,?5,?6)
+        let mut next = None;
+        if let Some(schedule) = schedule.filter(|_| trigger.enabled) {
+            next = if let Some((_, true, next, compiled)) = existing {
+                let prior: Trigger = serde_json::from_str(&compiled)?;
+                let prior = prior
+                    .on
+                    .get("schedule.tick")
+                    .map(Schedule::parse)
+                    .transpose()
+                    .map_err(Fault::Invalid)?;
+                if prior.as_ref() == Some(&schedule) {
+                    next
+                } else {
+                    schedule.next(now, None)
+                }
+            } else {
+                schedule.next(now, None)
+            };
+        }
+        tx.execute("INSERT INTO triggers(org,name,active_revision,enabled,next_schedule_ms) VALUES(?1,?2,?3,?4,?5)
             ON CONFLICT(org,name) DO UPDATE SET active_revision=excluded.active_revision,enabled=excluded.enabled,
-            schedule_interval_ms=excluded.schedule_interval_ms,next_schedule_ms=excluded.next_schedule_ms",
-            params![org,name,version+1,trigger.enabled,interval,next])?;
+            next_schedule_ms=excluded.next_schedule_ms",
+            params![org,name,version+1,trigger.enabled,next])?;
         tx.execute(
             "INSERT INTO trigger_revisions VALUES(?1,?2,?3,?4,?5,?6)",
             params![
@@ -596,8 +613,9 @@ impl Store {
         expire(&tx, now)?;
         let due = {
             let mut query = tx.prepare(
-                "SELECT org,name,next_schedule_ms,schedule_interval_ms FROM triggers
-                WHERE enabled=1 AND next_schedule_ms<=?1 ORDER BY next_schedule_ms LIMIT 100",
+                "SELECT t.org,t.name,t.next_schedule_ms,r.compiled FROM triggers t
+                JOIN trigger_revisions r ON r.org=t.org AND r.name=t.name AND r.version=t.active_revision
+                WHERE t.enabled=1 AND t.next_schedule_ms<=?1 ORDER BY t.next_schedule_ms LIMIT 100",
             )?;
             query
                 .query_map([now], |r| {
@@ -605,13 +623,16 @@ impl Store {
                         r.get::<_, String>(0)?,
                         r.get::<_, String>(1)?,
                         r.get::<_, i64>(2)?,
-                        r.get::<_, i64>(3)?,
+                        r.get::<_, String>(3)?,
                     ))
                 })?
                 .collect::<std::result::Result<Vec<_>, _>>()?
         };
         let mut accepted = 0;
-        for (org, name, due, interval) in due {
+        for (org, name, due, compiled) in due {
+            let trigger: Trigger = serde_json::from_str(&compiled)?;
+            let schedule = Schedule::parse(trigger.on.get("schedule.tick").ok_or(Fault::Internal)?)
+                .map_err(Fault::Invalid)?;
             let active: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM runs r JOIN receipts e ON e.id=r.receipt
                 WHERE r.org=?1 AND r.trigger_name=?2 AND r.state IN ('queued','leased','running') AND e.source='schedule.tick')",
                 params![org,name], |r| r.get(0))?;
@@ -633,7 +654,7 @@ impl Store {
                 let result = admit(&tx, &org, Some(&name), &due.to_string(), &event, now)?;
                 accepted += result.run_ids.len();
             }
-            let next = due + (((now - due) / interval) + 1) * interval;
+            let next = schedule.next(now, Some(due));
             tx.execute(
                 "UPDATE triggers SET next_schedule_ms=?3 WHERE org=?1 AND name=?2",
                 params![org, name, next],
