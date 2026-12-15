@@ -5,6 +5,28 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+At 535e11b all five terminal worker tests passed in 2.03 seconds with the
+original readiness deadlines. Endpoint, local credential and PTY worker records
+are ephemeral and privately published after a complete write. The new code
+also removes a temporary endpoint file when publishing fails. Strict Clippy,
+formatting and a workspace build passed. See evidence/registration-recovery-01.log.
+
+At 1419605 Enterprise upgrade failure, corrected retry, retention pruning and
+legacy audit cursor preservation passed with managed hooks enabled. Schema
+creation and legacy migration commit together with synchronous FULL unchanged.
+See evidence/enterprise-schema-transaction-01.log.
+
+At fcc3e4f six Rust synthesis tests and a two-socket loopback journey
+passed. The initial journey timed out waiting five seconds for a second
+audio frame, shorter than the 15-second synthesis deadline. The corrected
+fixture detects early tool termination and allows MCP/CLI startup plus
+synthesis. The pinned v0.21.3 client codec decoded the actual five frame
+types, including abort and a fresh connection after disconnection. Wrong
+socket, replayed ID, oversized UTF-16 text, disable and no-listener behavior
+passed. The CLI and synthesizer arguments and host log did not contain the
+test utterance. No microphone or audio output device was used.
+See evidence/voice-codec-02.log and evidence/voice-build-02.log.
+
 At 4a711cd the integrated Rust host built successfully and strict Clippy
 passed. The change-request journey took 120.9 seconds with a synthetic forge:
 URL and caller checks, stale reads, comments and reviews, redaction, checks,

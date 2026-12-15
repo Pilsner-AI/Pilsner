@@ -10,16 +10,20 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M8.09 Domain | External | Owner / coordinator | Two five-minute Wrangler device codes expired. Request another only when the owner is present. Verify the pilsner.app zone read-only; no DNS or deployment changes yet. |
 | M2.18 Schedule edits | Retest | Coordinator | Eight schedule tests and both daemon policy tests passed. Rerun the integrated journey after the first setup subprocess exceeded 30 s on the loaded volume. |
 | M2.18 Session close | Retest | Coordinator | The worker journey passed. Repeat the integrated journey after a post-restart command exceeded the ordinary 10 s MCP deadline. |
-| M2.18 Change-request watches | Integration | Coordinator | Synthetic forge journey passed at 4a711cd; routed to offline CI at 2146529. Verify managed policy, large activity windows and vendor behavior separately. |
-| M4.08 Voice | Integration | Coordinator | Local speech, private RPC and a two-socket fixture are on local/voice-output. Run the integrated build, acknowledgments, cancellation and reconnect checks. |
-| M6.02 Enterprise database | Active | Coordinator | Make schema creation and legacy cursor migration atomic. Check a failed migration, retry and normal upgrade without weakening FULL sync. |
+| M2.18 Change-request watches | Integration | Coordinator | 795ee97 passed four Rust checks. Integrate pagination with bbbfafa, then run a page-two and over-budget GitHub simulation. |
+| M4.08 Voice | Integration | Coordinator | fcc3e4f passed the two-socket MCP journey and pinned codec. Add to the exported suite and verify the managed host. Microphone and device checks are separate. |
+| M2.18 Agent modes | Integration | Coordinator | Review f67e7ea and verify explicit owner permission mapping, planning mode, invalid config, reload and restart. |
 | M9.10 Community export | Retest | Coordinator | b1b8352 stopped in the heartbeat policy fixture with an ambiguous timeout. Test 770f800 readiness and shutdown diagnostics before rerunning the independent build. |
-| M2.03 Terminal registration | Retest | Coordinator | Five worker registrations missed normal readiness deadlines at 4a711cd. Test atomic, private process records under load and rerun related host and CLI journeys. |
-| M2.18 Rust qualification | Active | Coordinator | 4a711cd built and passed strict Clippy. Only the worker target failed. Verify the updated daemon fixtures and registration path. |
+| M2.18 Finish notifications | Active | Notification worker | Bound callback capacity at registration, confirm current caller policy and test interrupted, held, replayed and completed prompts. |
+| M2.18 Rust qualification | Active | Coordinator | Five terminal tests, formatting, strict Clippy and rebuild passed after 535e11b. Finish the daemon policy checks and scoped CLI reruns. |
 | M0.08 GitHub administration | External | Owner | Current development uses direct main pushes. Organization migration, GitHub App and PR workflow follow the core build. |
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
+
+- M4.08 `fcc3e4f`: the pinned inbound and outbound codecs validated all five actual playback frame types. Test inputs stayed off the command line. See evidence/voice-codec-02.log.
+- M2.03 `535e11b`: all five worker checks passed in 2.03 s at unchanged readiness limits. See evidence/registration-recovery-01.log.
+- M6.02 `1419605`: two Enterprise cursor tests passed with managed hooks enabled, including atomic failure and retry. See evidence/enterprise-schema-transaction-01.log.
 
 - M0.03 `33ef019`: all 20 development storage checks passed in main and the voice tree. The worker rejected a forged main target directory. Root storage remained read-only.
 
