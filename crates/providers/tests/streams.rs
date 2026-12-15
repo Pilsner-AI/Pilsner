@@ -16,6 +16,137 @@ fn request(provider: Provider, cwd: &Path, prompt: &str) -> LaunchRequest {
     request
 }
 
+fn codex_request_log(cwd: &Path, request: &mut LaunchRequest) {
+    request.env.insert(
+        "CODEX_CONTROLS_LOG".into(),
+        cwd.join("rpc.jsonl").to_string_lossy().into_owned(),
+    );
+}
+
+fn codex_frames(cwd: &Path) -> Vec<serde_json::Value> {
+    std::fs::read_to_string(cwd.join("rpc.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn codex_explicit_collaboration_mode_and_service_tier_reach_native_requests() {
+    for (plan, resume, model, expected_model, effort) in [
+        (
+            true,
+            false,
+            Some("requested-model"),
+            "requested-model",
+            "high",
+        ),
+        (false, true, None, "native-model", "low"),
+    ] {
+        let temporary = TempDir::new().unwrap();
+        let mut req = request(Provider::Codex, temporary.path(), "hello");
+        codex_request_log(temporary.path(), &mut req);
+        req.env
+            .insert("CODEX_CONTROLS_MODEL".into(), "native-model".into());
+        req.codex_plan_mode = Some(plan);
+        req.codex_service_tier = Some(if plan { "priority" } else { "default" }.into());
+        req.model = model.map(str::to_owned);
+        if plan {
+            req.thinking_option_id = Some(effort.into());
+        }
+        if resume {
+            req.session_id = Some("synthetic-thread".into());
+        }
+        let tier = req.codex_service_tier.clone().unwrap();
+        let mut run = launch(req).await.unwrap();
+        while let Some(event) = run.events.recv().await {
+            if event.is_terminal() {
+                assert_eq!(event, ProviderEvent::Completed);
+                break;
+            }
+        }
+        let frames = codex_frames(temporary.path());
+        let thread = &frames.iter().find(|msg| msg["id"] == 2).unwrap();
+        let turn = &frames
+            .iter()
+            .find(|msg| msg["method"] == "turn/start")
+            .unwrap()["params"];
+        assert_eq!(
+            thread["method"],
+            if resume {
+                "thread/resume"
+            } else {
+                "thread/start"
+            }
+        );
+        assert_eq!(thread["params"]["approvalPolicy"], "never");
+        assert_eq!(thread["params"]["serviceTier"], tier);
+        assert_eq!(turn["serviceTier"], tier);
+        assert_eq!(
+            turn["collaborationMode"],
+            serde_json::json!({
+                "mode":if plan {"plan"} else {"default"},
+                "settings":{"model":expected_model,"reasoning_effort":effort,"developer_instructions":null}
+            })
+        );
+        assert_eq!(
+            turn["effort"].as_str(),
+            if plan { Some(effort) } else { None }
+        );
+    }
+}
+
+#[tokio::test]
+async fn codex_mode_without_model_fails_before_sending_prompt_and_unset_preserves_wire() {
+    for mode in [None, Some(true), Some(false)] {
+        let temporary = TempDir::new().unwrap();
+        let mut req = request(Provider::Codex, temporary.path(), "hello");
+        codex_request_log(temporary.path(), &mut req);
+        req.codex_plan_mode = mode;
+        let mut run = launch(req).await.unwrap();
+        let failure = loop {
+            let event = run.events.recv().await.expect("terminal event");
+            if event.is_terminal() {
+                break event;
+            }
+        };
+        let frames = codex_frames(temporary.path());
+        let thread = &frames.iter().find(|msg| msg["id"] == 2).unwrap()["params"];
+        assert!(thread.get("serviceTier").is_none());
+        let turn = frames.iter().find(|msg| msg["method"] == "turn/start");
+        if mode.is_none() {
+            assert_eq!(failure, ProviderEvent::Completed);
+            let turn = &turn.unwrap()["params"];
+            assert!(turn.get("collaborationMode").is_none());
+            assert!(turn.get("serviceTier").is_none());
+        } else {
+            assert!(
+                matches!(failure,ProviderEvent::Failed {message} if message.contains("resolved model"))
+            );
+            assert!(turn.is_none());
+        }
+    }
+}
+
+#[tokio::test]
+async fn non_codex_and_invalid_tier_are_rejected_before_process_spawn() {
+    let temporary = TempDir::new().unwrap();
+    let mut req = request(Provider::Pi, temporary.path(), "hello");
+    req.command = Some("/nonexistent-fixture".into());
+    req.codex_plan_mode = Some(false);
+    assert!(matches!(
+        launch(req).await,
+        Err(pilsner_providers::ProviderError::Unsupported(_))
+    ));
+    let mut req = request(Provider::Codex, temporary.path(), "hello");
+    req.command = Some("/nonexistent-fixture".into());
+    req.codex_service_tier = Some("not a tier".into());
+    assert!(matches!(
+        launch(req).await,
+        Err(pilsner_providers::ProviderError::Protocol(_))
+    ));
+}
+
 #[tokio::test]
 async fn every_adapter_streams_a_turn_and_exposes_the_native_handle() {
     let cwd = TempDir::new().unwrap();

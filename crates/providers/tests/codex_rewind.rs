@@ -39,8 +39,12 @@ fn requests(temp: &Path) -> Vec<Value> {
 async fn confirms_native_prefix_using_legacy_and_modern_wires() {
     for mode in ["legacy", "new", "paginated"] {
         let dir = tempfile::tempdir().unwrap();
+        let mut request = fixture(mode, dir.path());
+        if mode == "new" {
+            request.codex_service_tier = Some("priority".into());
+        }
         assert_eq!(
-            rewind_codex(fixture(mode, dir.path()), 2, Some(3)).await,
+            rewind_codex(request, 2, Some(3)).await,
             CodexRewindOutcome::Confirmed(CodexRewindEvidence {
                 original_thread_id: "fixture-original".into(),
                 thread_id: "fixture-fork".into(),
@@ -54,6 +58,10 @@ async fn confirms_native_prefix_using_legacy_and_modern_wires() {
             .filter(|msg| msg["method"] == "thread/fork" || msg["method"] == "thread/rollback")
             .collect();
         assert_eq!(writes[0]["params"]["threadId"], "fixture-original");
+        assert_eq!(
+            writes[0]["params"]["serviceTier"].as_str(),
+            (mode == "new").then_some("priority")
+        );
         if mode == "legacy" {
             assert_eq!(writes.len(), 2);
             assert_eq!(

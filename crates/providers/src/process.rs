@@ -137,6 +137,7 @@ pub async fn launch(
     mut request: LaunchRequest,
     listener: Option<PermissionListener>,
 ) -> Result<ProviderRun, ProviderError> {
+    crate::codex_controls::validate(&request)?;
     crate::thinking::prepare(&mut request)?;
     let mut child = spawn_provider(&request, Stdio::piped())?;
     let input = child.stdin.take().expect("piped stdin");

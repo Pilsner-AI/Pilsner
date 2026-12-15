@@ -413,6 +413,7 @@ impl Session {
                 if let Some(model) = &self.request.model {
                     params["model"] = json!(model);
                 }
+                crate::codex_controls::add_service_tier(&mut params, &self.request);
                 let method = if let Some(id) = &self.request.session_id {
                     params["threadId"] = json!(id);
                     "thread/resume"
@@ -439,7 +440,6 @@ impl Session {
             }
             2 if codex => {
                 let thread = expect_string(r, &["/thread/id"], "thread id")?;
-                self.update_session(thread, next);
                 let mut params =
                     json!({"threadId":thread,"input":text_input(&self.request.prompt)});
                 if let Some(model) = &self.request.model {
@@ -448,6 +448,8 @@ impl Session {
                 if let Some(effort) = &self.request.thinking_option_id {
                     params["effort"] = json!(effort);
                 }
+                crate::codex_controls::add_turn_controls(&mut params, &self.request, r)?;
+                self.update_session(thread, next);
                 next.writes.push(rpc(3, "turn/start", params));
             }
             2 => {

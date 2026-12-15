@@ -4,7 +4,11 @@ import os
 import sys
 
 def read():
-    return json.loads(sys.stdin.readline())
+    message = json.loads(sys.stdin.readline())
+    if "CODEX_CONTROLS_LOG" in os.environ:
+        with open(os.environ["CODEX_CONTROLS_LOG"], "a") as log:
+            log.write(json.dumps(message) + "\n")
+    return message
 
 def out(value):
     print(json.dumps(value), flush=True)
@@ -27,7 +31,10 @@ if provider == "codex":
     assert req["params"]["cwd"] == os.getcwd()
     if req["method"] == "thread/resume":
         assert req["params"]["threadId"] == "synthetic-thread"
-    response(req, {"thread": {"id": "synthetic-thread"}})
+    thread = {"thread": {"id": "synthetic-thread"}}
+    if os.environ.get("CODEX_CONTROLS_MODEL"):
+        thread.update({"model": os.environ["CODEX_CONTROLS_MODEL"], "reasoningEffort": "low"})
+    response(req, thread)
     req = read()
     assert req["method"] == "turn/start"
     if os.environ.get("THINKING_FIXTURE"):

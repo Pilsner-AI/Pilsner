@@ -1,5 +1,6 @@
 //! Process-backed adapters for installed coding agent tools.
 mod acp_selection;
+mod codex_controls;
 mod codex_rewind;
 mod permission;
 mod process;
@@ -91,6 +92,8 @@ pub struct LaunchRequest {
     /// Native preferences used only by the ACP adapter.
     pub acp_mode: Option<String>,
     pub thinking_option_id: Option<String>,
+    pub codex_plan_mode: Option<bool>,
+    pub codex_service_tier: Option<String>,
     /// A catalog profile may explicitly authorize a static model absent from discovery.
     pub acp_allow_unadvertised_model: bool,
     pub session_id: Option<String>,
@@ -114,6 +117,8 @@ impl LaunchRequest {
             model: None,
             acp_mode: None,
             thinking_option_id: None,
+            codex_plan_mode: None,
+            codex_service_tier: None,
             acp_allow_unadvertised_model: false,
             session_id: None,
             command: None,
