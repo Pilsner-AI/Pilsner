@@ -1,0 +1,207 @@
+use crate::{LaunchRequest, ProviderError};
+use serde_json::{Value, json};
+
+pub(crate) enum Control {
+    Model,
+    Mode,
+    Thinking,
+}
+
+impl Control {
+    fn category(&self) -> &'static str {
+        match self {
+            Self::Model => "model",
+            Self::Mode => "mode",
+            Self::Thinking => "thought_level",
+        }
+    }
+    fn description(&self) -> &'static str {
+        match self {
+            Self::Model => "ACP model selection",
+            Self::Mode => "ACP mode selection",
+            Self::Thinking => "ACP thinking selection",
+        }
+    }
+}
+
+pub(crate) struct Selection {
+    state: Value,
+    index: usize,
+    pending: Option<Pending>,
+}
+
+struct Pending {
+    id: u64,
+    control: Control,
+    value: String,
+    config_id: Option<String>,
+}
+
+impl Selection {
+    pub(crate) fn new(state: &Value) -> Self {
+        Self {
+            state: state.clone(),
+            index: 0,
+            pending: None,
+        }
+    }
+
+    pub(crate) fn next(
+        &mut self,
+        request: &LaunchRequest,
+        session: &str,
+    ) -> Result<Option<(u64, &'static str, Value)>, ProviderError> {
+        while self.index < 3 {
+            let index = self.index;
+            self.index += 1;
+            let (control, value) = match index {
+                0 => (Control::Model, &request.model),
+                1 => (Control::Mode, &request.acp_mode),
+                _ => (Control::Thinking, &request.acp_thinking),
+            };
+            let Some(value) = value else {
+                continue;
+            };
+            if !valid(value) {
+                return Err(ProviderError::Protocol(format!(
+                    "Invalid {} value",
+                    control.description()
+                )));
+            }
+            let id = [3, 7, 8][index];
+            let wire = match &control {
+                Control::Model => legacy(
+                    &self.state["models"],
+                    "availableModels",
+                    "modelId",
+                    "currentModelId",
+                    value,
+                )
+                .map(|current| {
+                    (
+                        "session/set_model",
+                        json!({"sessionId":session,"modelId":value}),
+                        current,
+                    )
+                }),
+                Control::Mode => legacy(
+                    &self.state["modes"],
+                    "availableModes",
+                    "id",
+                    "currentModeId",
+                    value,
+                )
+                .map(|current| {
+                    (
+                        "session/set_mode",
+                        json!({"sessionId":session,"modeId":value}),
+                        current,
+                    )
+                }),
+                Control::Thinking => None,
+            };
+            let (method, params, config_id, current) = if let Some((method, params, current)) = wire
+            {
+                (method, params, None, current)
+            } else if let Some(option) =
+                selector(&self.state["configOptions"], control.category(), value)
+            {
+                let config_id = option["id"]
+                    .as_str()
+                    .filter(|id| valid(id))
+                    .ok_or_else(|| {
+                        ProviderError::Protocol("ACP selector has no valid ID".into())
+                    })?;
+                (
+                    "session/set_config_option",
+                    json!({"sessionId":session,"configId":config_id,"value":value}),
+                    Some(config_id.to_owned()),
+                    option["currentValue"].as_str() == Some(value),
+                )
+            } else if matches!(control, Control::Model) && request.acp_allow_unadvertised_model {
+                (
+                    "session/set_model",
+                    json!({"sessionId":session,"modelId":value}),
+                    None,
+                    false,
+                )
+            } else {
+                return Err(ProviderError::Unsupported(control.description()));
+            };
+            if current {
+                continue;
+            }
+            self.pending = Some(Pending {
+                id,
+                control,
+                value: value.clone(),
+                config_id,
+            });
+            return Ok(Some((id, method, params)));
+        }
+        Ok(None)
+    }
+
+    pub(crate) fn accept(&mut self, id: u64, response: &Value) -> Result<bool, ProviderError> {
+        let Some(pending) = self.pending.take_if(|pending| pending.id == id) else {
+            return Ok(false);
+        };
+        if !response.is_object() && !(response.is_null() && pending.config_id.is_none()) {
+            return Err(ProviderError::Protocol(format!(
+                "{} returned an invalid result",
+                pending.control.description()
+            )));
+        }
+        if let Some(options) = response.get("configOptions") {
+            let options = options.as_array().ok_or_else(|| {
+                ProviderError::Protocol("ACP returned malformed configuration options".into())
+            })?;
+            if let Some(id) = pending.config_id
+                && !options
+                    .iter()
+                    .any(|opt| opt["id"] == id && opt["currentValue"] == pending.value)
+            {
+                return Err(ProviderError::Protocol(format!(
+                    "Provider did not apply {}",
+                    pending.control.description()
+                )));
+            }
+            self.state["configOptions"] = Value::Array(options.clone());
+        } else if pending.config_id.is_some() {
+            return Err(ProviderError::Protocol(format!(
+                "Provider did not confirm {}",
+                pending.control.description()
+            )));
+        }
+        Ok(true)
+    }
+}
+
+fn valid(value: &str) -> bool {
+    !value.trim().is_empty() && value.len() <= 512 && !value.chars().any(char::is_control)
+}
+
+fn legacy(state: &Value, available: &str, id: &str, current: &str, value: &str) -> Option<bool> {
+    let current = state[current].as_str() == Some(value);
+    let exists = state[available]
+        .as_array()
+        .is_some_and(|items| items.iter().any(|item| item[id] == value));
+    (current || exists).then_some(current)
+}
+
+fn selector<'a>(options: &'a Value, category: &str, value: &str) -> Option<&'a Value> {
+    let matches = |choice: &Value| choice["value"] == value;
+    options.as_array()?.iter().find(|option| {
+        option["category"] == category
+            && option["type"] == "select"
+            && (option["currentValue"] == value
+                || option["options"].as_array().is_some_and(|choices| {
+                    choices.iter().any(|choice| {
+                        matches(choice)
+                            || choice["options"]
+                                .as_array()
+                                .is_some_and(|group| group.iter().any(matches))
+                    })
+                }))
+    })
+}

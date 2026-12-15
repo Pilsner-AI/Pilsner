@@ -66,16 +66,63 @@ if provider == "codex":
     else:
         status = "completed"
     notice("turn/completed", {"threadId": "synthetic-thread", "turn": {"id": "t1", "status": status}})
+elif provider == "acp" and os.environ.get("ACP_SELECTION_FIXTURE"):
+    scenario = os.environ["ACP_SELECTION_FIXTURE"]
+    req = read()
+    assert req["method"] == "initialize"
+    response(req, {"protocolVersion": 1})
+    req = read()
+    assert req["method"] == "session/new"
+    if scenario == "legacy":
+        response(req, {"sessionId": "native", "models": {"currentModelId": "old", "availableModels": [{"modelId": "new"}]},
+                       "modes": {"currentModeId": "edit", "availableModes": [{"id": "plan"}]}})
+        for method, args in [("session/set_model", {"modelId":"new"}), ("session/set_mode", {"modeId":"plan"})]:
+            req = read()
+            assert req["method"] == method and req["params"] == {"sessionId": "native", **args}
+            response(req, {})
+    else:
+        def option(id, category, current, available):
+            return {"id": id, "category": category, "type": "select", "currentValue": current,
+                    "options": [{"name": "Group", "options": [{"value": name} for name in available]}]}
+        models = option("models", "model", "old", ["new"])
+        modes = option("modes", "mode", "edit", ["plan"])
+        thinking = option("thinking", "thought_level", "low", [])
+        response(req, {"sessionId": "native", "configOptions": [models, modes, thinking]})
+        req = read()
+        assert req["method"] == "session/set_config_option" and req["params"]["configId"] == "models"
+        if scenario == "rejected":
+            out({"jsonrpc":"2.0", "id":req["id"], "error":{"code":-32602,"message":"Selection rejected"}})
+            sys.stdin.readline()
+            sys.exit(0)
+        models["currentValue"] = "new"
+        thinking = option("new-thinking", "thought_level", "low", ["high"])
+        response(req, {"configOptions": [models, modes, thinking]})
+        req = read()
+        assert req["method"] == "session/set_config_option" and req["params"]["configId"] == "modes"
+        modes["currentValue"] = "edit" if scenario == "did-not-apply" else "plan"
+        response(req, {"configOptions": [models, modes, thinking]})
+        if scenario == "did-not-apply":
+            sys.stdin.readline()
+            sys.exit(0)
+        req = read()
+        assert req["method"] == "session/set_config_option" and req["params"]["configId"] == "new-thinking"
+        thinking["currentValue"] = "high"
+        response(req, {"configOptions": [models, modes, thinking]})
+    req = read()
+    assert req["method"] == "session/prompt"
+    notice("session/update", {"sessionId": "native", "update": {"sessionUpdate": "agent_message_chunk", "content": {"text": "selected"}}})
+    response(req, {"stopReason": "end_turn"})
 elif provider == "acp":
     req = read()
     assert req["method"] == "initialize"
     response(req, {"protocolVersion": 1, "agentCapabilities": {"loadSession": True}})
     req = read()
     assert req["method"] == "session/load" and req["params"]["sessionId"] == "existing"
-    response(req, {"configOptions": [{"id": "available-models", "category": "model"}]})
+    option = {"id": "available-models", "category": "model", "type": "select", "currentValue": "initial", "options": [{"value": "one"}, {"value": "initial"}]}
+    response(req, {"configOptions": [option]})
     req = read()
     assert req["method"] == "session/set_config_option" and req["params"]["value"] == "one"
-    response(req, {})
+    response(req, {"configOptions": [{**option, "currentValue": "one"}]})
     req = read()
     assert req["method"] == "session/prompt"
     notice("session/update", {"sessionId": "existing", "update": {"sessionUpdate": "agent_message_chunk", "content": {"text": "hello"}}})

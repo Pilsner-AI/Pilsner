@@ -14,6 +14,12 @@ results are cached in memory, and executable replacement bypasses the cache
 age. A failed attempt reports the error alongside the last successful result
 in that scope. It never probes an unselected or opted-out profile.
 
-The daemon continues to call `Catalog::refresh_selected`. Discovery describes
-available modes; launching with a custom ACP mode still requires a configured
-mode mapping. This probe does not install agents or authenticate accounts.
+The daemon continues to call `Catalog::refresh_selected`. `Catalog::launch`
+uses an explicit static mode mapping when it exists; otherwise it asks the
+ACP session to select the requested mode. A caller can also set
+`LaunchRequest::acp_thinking` before starting the provider. The adapter selects
+model, mode, then thinking, using updated session capabilities after each
+acknowledgment. It refuses unsupported choices and stops before sending the
+prompt when the session rejects or fails to confirm a selection. Explicitly
+configured model aliases remain usable with agents that omit them from their
+native inventory. The probe does not install agents or authenticate accounts.

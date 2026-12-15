@@ -1,4 +1,5 @@
 use super::{LaunchRequest, PermissionListener, Provider, ProviderError, ProviderEvent};
+use crate::acp_selection::Selection;
 use crate::permission::Permissions;
 use crate::process::text_input;
 use crate::{PROVIDER_USAGE_EVENT, ProviderUsage, TokenUsage, usage};
@@ -32,6 +33,7 @@ pub struct Session {
     opencode_parts: HashSet<String>,
     opencode_cost: Option<f64>,
     opencode_cost_complete: bool,
+    acp_selection: Option<Selection>,
 }
 
 fn rpc(id: u64, method: &str, params: Value) -> Value {
@@ -99,6 +101,7 @@ impl Session {
             opencode_parts: HashSet::new(),
             opencode_cost: None,
             opencode_cost_complete: true,
+            acp_selection: None,
         }
     }
 
@@ -451,38 +454,33 @@ impl Session {
                         ProviderError::Protocol("ACP response has no session id".into())
                     })?
                     .to_owned();
-                self.update_session(&id, next);
-                if let Some(model) = &self.request.model {
-                    let option =
-                        r.get("configOptions")
-                            .and_then(Value::as_array)
-                            .and_then(|opts| {
-                                opts.iter()
-                                    .find(|item| str_at(item, &["/category"]) == Some("model"))
-                            });
-                    if let Some(config_id) = option.and_then(|item| str_at(item, &["/id"])) {
-                        next.writes.push(rpc(
-                            3,
-                            "session/set_config_option",
-                            json!({"sessionId":id,"configId":config_id,"value":model}),
-                        ));
-                    } else {
-                        next.writes.push(rpc(
-                            3,
-                            "session/set_model",
-                            json!({"sessionId":id,"modelId":model}),
-                        ));
-                    }
-                } else {
-                    self.acp_prompt(next);
+                if id.is_empty()
+                    || self
+                        .request
+                        .session_id
+                        .as_deref()
+                        .is_some_and(|expected| expected != id)
+                {
+                    return Err(ProviderError::Protocol(
+                        "ACP returned a different session ID".into(),
+                    ));
                 }
+                self.update_session(&id, next);
+                self.acp_selection = Some(Selection::new(r));
+                self.advance_acp_selection(next)?;
             }
             3 if codex => {
                 if let Some(id) = str_at(r, &["/turn/id"]) {
                     self.turn_id = Some(id.to_owned());
                 }
             }
-            3 => self.acp_prompt(next),
+            3 | 7 | 8 if !codex => {
+                if let Some(selection) = &mut self.acp_selection
+                    && selection.accept(id, r)?
+                {
+                    self.advance_acp_selection(next)?;
+                }
+            }
             4 if !codex => {
                 next.terminal = Some(match str_at(r, &["/stopReason"]) {
                     Some("cancelled") | Some("canceled") => ProviderEvent::Cancelled,
@@ -507,6 +505,18 @@ impl Session {
                 "sessionId":self.session_id,"prompt":text_input(&self.request.prompt)
             }),
         ));
+    }
+
+    fn advance_acp_selection(&mut self, next: &mut Step) -> Result<(), ProviderError> {
+        let selection = self.acp_selection.as_mut().expect("starting ACP selection");
+        let session = self.session_id.as_deref().expect("ACP session started");
+        if let Some((id, method, params)) = selection.next(&self.request, session)? {
+            next.writes.push(rpc(id, method, params));
+        } else {
+            self.acp_selection = None;
+            self.acp_prompt(next);
+        }
+        Ok(())
     }
 
     fn claude(&mut self, frame: &Value, next: &mut Step) -> Result<Option<String>, ProviderError> {

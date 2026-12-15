@@ -221,6 +221,63 @@ async fn native_pi_stats_and_opencode_steps_have_distinct_usage_scopes() {
     }
 }
 
+#[tokio::test]
+async fn acp_applies_session_advertised_selections_before_sending_prompt() {
+    let cwd = TempDir::new().unwrap();
+    for scenario in [
+        "modern",
+        "legacy",
+        "unsupported",
+        "rejected",
+        "did-not-apply",
+    ] {
+        let mut request = request(Provider::Acp, cwd.path(), "hello");
+        request
+            .env
+            .insert("ACP_SELECTION_FIXTURE".into(), scenario.into());
+        request.model = Some(
+            if scenario == "unsupported" {
+                "unlisted"
+            } else {
+                "new"
+            }
+            .into(),
+        );
+        request.acp_mode = Some("plan".into());
+        request.acp_thinking = (scenario != "legacy").then(|| "high".into());
+        let mut run = launch(request).await.unwrap();
+        let mut text = String::new();
+        let terminal = loop {
+            let event = timeout(Duration::from_secs(5), run.events.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            match event {
+                ProviderEvent::TextDelta { text: value } => text.push_str(&value),
+                event if event.is_terminal() => break event,
+                _ => (),
+            }
+        };
+        match scenario {
+            "modern" | "legacy" => {
+                assert_eq!(terminal, ProviderEvent::Completed);
+                assert_eq!(text, "selected");
+            }
+            _ => {
+                let expected = match scenario {
+                    "unsupported" => "does not support ACP model",
+                    "rejected" => "Selection rejected",
+                    _ => "did not apply ACP mode",
+                };
+                assert!(
+                    matches!(terminal, ProviderEvent::Failed { message } if message.contains(expected))
+                );
+                assert!(text.is_empty());
+            }
+        }
+    }
+}
+
 #[test]
 fn discovery_checks_files_and_executable_permissions_without_running_them() {
     use std::os::unix::fs::PermissionsExt;

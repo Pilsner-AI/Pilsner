@@ -388,6 +388,12 @@ impl Catalog {
                     .map(|m| m.id.clone())
                     .unwrap_or_else(|| id.to_owned()),
             );
+            request.acp_allow_unadvertised_model = profile.adapter == Adapter::Acp
+                && (profile.default_model.as_ref() == Some(id)
+                    || profile
+                        .models
+                        .iter()
+                        .any(|model| Some(&model.id) == request.model.as_ref()));
         }
         if let Some(mode) = options
             .mode_id
@@ -397,6 +403,8 @@ impl Catalog {
             config::validate_value(mode, "mode ID")?;
             if let Some(config) = profile.modes.iter().find(|m| m.id == *mode) {
                 request.args.extend_from_slice(&config.args);
+            } else if profile.adapter == Adapter::Acp {
+                request.acp_mode = Some(mode.clone());
             } else {
                 add_native_mode(profile.adapter, mode, &mut request.args)?;
             }

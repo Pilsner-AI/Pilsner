@@ -1,4 +1,5 @@
 //! Process-backed adapters for installed coding agent tools.
+mod acp_selection;
 mod codex_rewind;
 mod permission;
 mod process;
@@ -86,6 +87,11 @@ pub struct LaunchRequest {
     pub cwd: PathBuf,
     pub prompt: String,
     pub model: Option<String>,
+    /// Native preferences used only by the ACP adapter.
+    pub acp_mode: Option<String>,
+    pub acp_thinking: Option<String>,
+    /// A catalog profile may explicitly authorize a static model absent from discovery.
+    pub acp_allow_unadvertised_model: bool,
     pub session_id: Option<String>,
     pub command: Option<PathBuf>,
     pub args: Vec<String>,
@@ -100,6 +106,9 @@ impl LaunchRequest {
             cwd: cwd.into(),
             prompt: prompt.into(),
             model: None,
+            acp_mode: None,
+            acp_thinking: None,
+            acp_allow_unadvertised_model: false,
             session_id: None,
             command: None,
             args: Vec::new(),
