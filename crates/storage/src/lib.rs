@@ -22,6 +22,7 @@ pub use rewind::{Rewind, RewindOutcome};
 mod search;
 pub use search::{IndexCursor, IndexReplay, IndexText};
 mod turns;
+mod whole_turns;
 mod worktree;
 use anyhow::{Context, Result, ensure};
 use pilsner_domain::id;
