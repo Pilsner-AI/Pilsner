@@ -50,6 +50,18 @@ enum Command {
         #[arg(long)]
         key_file: PathBuf,
     },
+    RefreshPolicy {
+        organization: String,
+        machine: String,
+        #[arg(long)]
+        management_origin: String,
+        #[arg(long)]
+        key_file: PathBuf,
+        #[arg(long, default_value_t = 300)]
+        interval_seconds: u64,
+        #[arg(long)]
+        retry_max_seconds: Option<u64>,
+    },
     Evaluate {
         organization: String,
         machine: String,
@@ -168,6 +180,29 @@ fn read_private(path: &PathBuf) -> Result<Zeroizing<String>> {
     Ok(Zeroizing::new(read(path)?))
 }
 
+fn machine_key(path: &PathBuf) -> Result<SigningKey> {
+    let seed = read_private(path)?;
+    let bytes = Zeroizing::new(hex32(seed.trim())?);
+    Ok(SigningKey::from_bytes(&bytes))
+}
+
+#[cfg(unix)]
+fn refresh_shutdown() -> Result<impl Future<Output = ()>> {
+    use tokio::signal::unix::{SignalKind, signal};
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    let mut terminate = signal(SignalKind::terminate())?;
+    Ok(async move {
+        tokio::select! { _ = interrupt.recv() => {}, _ = terminate.recv() => {} }
+    })
+}
+
+#[cfg(not(unix))]
+fn refresh_shutdown() -> Result<impl Future<Output = ()>> {
+    Ok(async {
+        let _ = tokio::signal::ctrl_c().await;
+    })
+}
+
 fn keys(input: BTreeMap<String, String>) -> Result<BTreeMap<String, [u8; 32]>> {
     input
         .into_iter()
@@ -250,8 +285,9 @@ async fn main() -> Result<()> {
     let trust: TrustFile =
         serde_json::from_str(&read(&cli.trust_file.context("--trust-file is required")?)?)
             .context("invalid trust configuration")?;
+    let database = cli.db.context("--db is required")?;
     let store = Store::open(
-        cli.db.context("--db is required")?,
+        &database,
         LicenseVerifier::new(keys(trust.license_keys)?)?,
         PolicyVerifier::new(keys(trust.policy_keys)?, trust.max_lease_seconds)?,
     )?;
@@ -276,12 +312,41 @@ async fn main() -> Result<()> {
             management_origin,
             key_file,
         } => {
-            let seed = read_private(&key_file)?;
-            let bytes = Zeroizing::new(hex32(seed.trim())?);
-            let key = SigningKey::from_bytes(&bytes);
+            let _lock = fleet::RefreshLock::acquire(&database)?;
+            let key = machine_key(&key_file)?;
             print(
                 fleet::reconcile(&store, &management_origin, &organization, &machine, &key).await?,
             )
+        }
+        Command::RefreshPolicy {
+            organization,
+            machine,
+            management_origin,
+            key_file,
+            interval_seconds,
+            retry_max_seconds,
+        } => {
+            let schedule = fleet::RefreshSchedule::new(
+                interval_seconds,
+                retry_max_seconds.unwrap_or(interval_seconds.min(60)),
+            )?;
+            let client = fleet::MachineClient::new(
+                &management_origin,
+                &organization,
+                &machine,
+                machine_key(&key_file)?,
+            )?;
+            let _lock = fleet::RefreshLock::acquire(&database)?;
+            schedule.run(&client, Arc::new(store), refresh_shutdown()?, |event| {
+                let next = event.next_attempt.as_secs();
+                match event.outcome {
+                    Ok(result) => print(serde_json::json!({"status":"reconciled","result":result,"next_attempt_seconds":next})),
+                    Err(error) => {
+                        eprintln!("{}", serde_json::json!({"status":"refresh_failed","error":error.to_string(),"next_attempt_seconds":next}));
+                        Ok(())
+                    }
+                }
+            }).await
         }
         Command::Evaluate {
             organization,

@@ -4,7 +4,7 @@ use ed25519_dalek::{Signer, SigningKey};
 use pilsner_enterprise::{
     Domain,
     enrollment::{EnrollmentProof, enrollment_message},
-    fleet::{self, MachineProof, PolicyBundle},
+    fleet::{self, MachineClient, MachineProof, PolicyBundle, RefreshLock, RefreshSchedule},
     gate::{Access, Action, Gate, ManagedRequest},
     http::{Management, Role, ScopedCredential},
     license::{LicenseTerms, LicenseVerifier},
@@ -121,6 +121,216 @@ fn management(store: Store, time: Arc<AtomicI64>) -> Router {
 struct Collector {
     fail_once: AtomicBool,
     records: Mutex<Vec<AuditEvent>>,
+}
+
+#[tokio::test]
+async fn scheduled_fleet_refresh_recovers_and_chooses_a_delay_before_expiry() {
+    let directory = tempfile::tempdir().unwrap();
+    let license_key = SigningKey::from_bytes(&[61; 32]);
+    let policy_key = SigningKey::from_bytes(&[62; 32]);
+    let machine_key = SigningKey::from_bytes(&[63; 32]);
+    let central = open(&directory.path().join("central"), &license_key, &policy_key);
+    let host = Arc::new(open(
+        &directory.path().join("host"),
+        &license_key,
+        &policy_key,
+    ));
+    let now = pilsner_enterprise::http::utc_seconds();
+    let license = LicenseTerms {
+        schema: 1,
+        license_id: "fixture-fleet".into(),
+        organization_id: ORG.into(),
+        revision: 1,
+        not_before: now - 60,
+        expires_at: now + 300,
+        max_machines: 1,
+        machine_ids: BTreeSet::from([MACHINE.into()]),
+        revoked: false,
+    };
+    let mut policy = PolicyLease {
+        schema: 1,
+        organization_id: ORG.into(),
+        machine_id: MACHINE.into(),
+        license_id: license.license_id.clone(),
+        license_revision: 1,
+        revision: 1,
+        issued_at: now - 30,
+        expires_at: now - 1,
+        rules: vec![Rule {
+            subject: SUBJECT.into(),
+            action: "workspace_create".into(),
+            resource: RESOURCE.into(),
+            effect: Effect::Allow,
+        }],
+        restrictions: vec![],
+    };
+    let lic = envelope(Domain::License, "license-fixture", &license_key, &license);
+    let signed =
+        |policy: &PolicyLease| envelope(Domain::PolicyLease, "policy-fixture", &policy_key, policy);
+    host.install_license(ORG, &lic, now - 20).unwrap();
+    host.install_policy(ORG, MACHINE, &signed(&policy), now - 20)
+        .unwrap();
+    central.install_license(ORG, &lic, now).unwrap();
+    policy.revision = 2;
+    policy.issued_at = now;
+    policy.expires_at = now + 40;
+    central
+        .install_policy(ORG, MACHINE, &signed(&policy), now)
+        .unwrap();
+    let token = central.mint_enrollment(ORG, MACHINE, 60, now).unwrap();
+    let public = machine_key.verifying_key().to_bytes();
+    central
+        .complete_enrollment(
+            ORG,
+            MACHINE,
+            &EnrollmentProof {
+                public_key: public.iter().map(|byte| format!("{byte:02x}")).collect(),
+                signature: URL_SAFE_NO_PAD.encode(
+                    machine_key
+                        .sign(&enrollment_message(ORG, MACHINE, &token, &public).unwrap())
+                        .to_bytes(),
+                ),
+                token,
+            },
+            now,
+        )
+        .unwrap();
+    let service = Management::new(
+        Arc::new(central),
+        vec![scoped(ORG, Role::Administrator, ADMIN)],
+    )
+    .unwrap()
+    .router();
+    let offline = Arc::new(AtomicBool::new(true));
+    let simulated = offline.clone();
+    let app = service.layer(axum::middleware::from_fn(
+        move |req: axum::extract::Request, next: axum::middleware::Next| {
+            let simulated = simulated.clone();
+            async move {
+                use axum::response::IntoResponse as _;
+                if simulated.load(SeqCst) {
+                    StatusCode::SERVICE_UNAVAILABLE.into_response()
+                } else {
+                    next.run(req).await
+                }
+            }
+        },
+    ));
+    let service = Service::start(app).await;
+    let client = MachineClient::new(&service.url, ORG, MACHINE, machine_key).unwrap();
+    let (send, mut events) = tokio::sync::mpsc::unbounded_channel();
+    let (stop, stopped) = tokio::sync::oneshot::channel();
+    let refreshed_host = host.clone();
+    let task = tokio::spawn(async move {
+        RefreshSchedule::new(300, 2)
+            .unwrap()
+            .run(
+                &client,
+                refreshed_host,
+                async {
+                    let _ = stopped.await;
+                },
+                |event| {
+                    send.send(event).unwrap();
+                    Ok(())
+                },
+            )
+            .await
+    });
+    for delay in [1, 2, 2] {
+        let event = tokio::time::timeout(Duration::from_secs(5), events.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(event.outcome.is_err());
+        assert_eq!(event.next_attempt.as_secs(), delay);
+    }
+    assert_eq!(
+        host.evaluate(ORG, MACHINE, SUBJECT, "workspace_create", RESOURCE, now)
+            .unwrap(),
+        Decision::LeaseUnavailable
+    );
+    offline.store(false, SeqCst);
+    let healthy = tokio::time::timeout(Duration::from_secs(5), events.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!((1..=20).contains(&healthy.next_attempt.as_secs()));
+    let revisions = healthy.outcome.unwrap();
+    assert_eq!(revisions.policy_revision, Some(2));
+    assert_eq!(revisions.policy_expires_at, Some(now + 40));
+    assert_eq!(
+        host.evaluate(ORG, MACHINE, SUBJECT, "workspace_create", RESOURCE, now)
+            .unwrap(),
+        Decision::Allow
+    );
+    assert_eq!(
+        host.evaluate(
+            ORG,
+            MACHINE,
+            SUBJECT,
+            "workspace_create",
+            RESOURCE,
+            now + 40
+        )
+        .unwrap(),
+        Decision::LeaseUnavailable
+    );
+    stop.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(1), task)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+}
+
+#[tokio::test]
+async fn cancelling_a_pending_fetch_stops_without_a_second_request() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("local");
+    let key = SigningKey::from_bytes(&[74; 32]);
+    let store = Arc::new(open(&path, &key, &key));
+    let lock = RefreshLock::acquire(&path).unwrap();
+    assert!(RefreshLock::acquire(&path).is_err());
+    let started = Arc::new(tokio::sync::Semaphore::new(0));
+    let observed = started.clone();
+    let app = Router::new().fallback(move || {
+        let observed = observed.clone();
+        async move {
+            observed.add_permits(1);
+            std::future::pending::<StatusCode>().await
+        }
+    });
+    let service = Service::start(app).await;
+    let client = MachineClient::new(&service.url, ORG, MACHINE, key).unwrap();
+    let (stop, stopped) = tokio::sync::oneshot::channel();
+    let task = tokio::spawn(async move {
+        RefreshSchedule::new(2, 2)
+            .unwrap()
+            .run(
+                &client,
+                store,
+                async {
+                    let _ = stopped.await;
+                },
+                |_| panic!("cancelled attempt must not reconcile"),
+            )
+            .await
+    });
+    tokio::time::timeout(Duration::from_secs(5), started.acquire())
+        .await
+        .unwrap()
+        .unwrap()
+        .forget();
+    stop.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(1), task)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(started.available_permits(), 0);
+    drop(lock);
+    assert!(RefreshLock::acquire(&path).is_ok());
 }
 
 #[tokio::test]

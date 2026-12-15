@@ -26,6 +26,7 @@ Community capabilities and local owner recovery are handled by the caller's exis
 
 To distribute signed leases to enrolled machines and reconcile the policy
 store used by the managed host, see [Fleet policy reconciliation](../docs/fleet.md).
+For the supervised refresh process, see [Scheduled fleet policy refresh](../docs/fleet-refresh.md).
 
 ## Directory and sign-in
 

@@ -13,6 +13,9 @@ use serde::{Deserialize, Serialize};
 use std::{net::IpAddr, time::Duration};
 use url::Url;
 
+mod refresh;
+pub use refresh::{RefreshEvent, RefreshLock, RefreshSchedule};
+
 const PROOF_SKEW: i64 = 60;
 const MAX_BUNDLE: usize = 2 * crate::MAX_SIGNED_DOCUMENT_BYTES + 4_096;
 const UNAVAILABLE: &str = "management policy service unavailable";
@@ -36,6 +39,7 @@ pub struct PolicyBundle {
 pub struct Reconciliation {
     pub license: LicenseStatus,
     pub policy_revision: Option<u64>,
+    pub policy_expires_at: Option<i64>,
 }
 
 pub fn policy_proof_message(
@@ -175,11 +179,16 @@ impl Store {
         if let Some((signed, policy)) = policy {
             self.install_policy_in(&tx, signed, &policy, &license, now)?;
         }
-        let (_, revision) = self.with_policy(&tx, org, machine, now, |_| Decision::Deny)?;
+        let mut policy_expires_at = None;
+        let (_, revision) = self.with_policy(&tx, org, machine, now, |lease| {
+            policy_expires_at = Some(lease.expires_at);
+            Decision::Deny
+        })?;
         tx.commit()?;
         Ok(Reconciliation {
             license: status,
             policy_revision: (revision != 0).then_some(revision),
+            policy_expires_at,
         })
     }
 }
@@ -192,61 +201,94 @@ pub async fn fetch(
     key: &SigningKey,
     now: i64,
 ) -> anyhow::Result<PolicyBundle> {
-    let proof = MachineProof::sign(org, machine, key, now)?;
-    let mut url = Url::parse(endpoint).map_err(|_| anyhow::anyhow!("invalid management origin"))?;
-    let local = matches!(url.host(), Some(url::Host::Ipv4(ip)) if IpAddr::V4(ip).is_loopback())
-        || matches!(url.host(), Some(url::Host::Ipv6(ip)) if IpAddr::V6(ip).is_loopback());
-    anyhow::ensure!(
-        (url.scheme() == "https" || (url.scheme() == "http" && local))
-            && url.host().is_some()
-            && url.username().is_empty()
-            && url.password().is_none()
-            && url.query().is_none()
-            && url.fragment().is_none()
-            && url.path() == "/",
-        "management origin must be HTTPS, or numeric loopback HTTP, with no path or credentials"
-    );
-    url.path_segments_mut()
-        .map_err(|_| anyhow::anyhow!("invalid management origin"))?
-        .extend([
-            "v1",
-            "organizations",
-            org,
-            "machines",
-            machine,
-            "policy",
-            "fetch",
-        ]);
-    let client = reqwest::Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(8))
-        .build()
-        .map_err(|_| anyhow::anyhow!(UNAVAILABLE))?;
-    let mut response = client
-        .post(url)
-        .json(&proof)
-        .send()
+    MachineClient::new(endpoint, org, machine, key.clone())?
+        .fetch(now)
         .await
-        .map_err(|_| anyhow::anyhow!(UNAVAILABLE))?;
-    anyhow::ensure!(
-        response.status().is_success(),
-        "management policy fetch rejected (HTTP {})",
-        response.status()
-    );
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|_| anyhow::anyhow!(UNAVAILABLE))?
-    {
+}
+
+pub struct MachineClient {
+    org: String,
+    machine: String,
+    key: SigningKey,
+    url: Url,
+    client: reqwest::Client,
+}
+
+impl MachineClient {
+    pub fn new(endpoint: &str, org: &str, machine: &str, key: SigningKey) -> anyhow::Result<Self> {
         anyhow::ensure!(
-            bytes.len() + chunk.len() <= MAX_BUNDLE,
-            "management policy bundle too large"
+            valid_id(org) && valid_id(machine),
+            "invalid organization or machine"
         );
-        bytes.extend_from_slice(&chunk);
+        let mut url =
+            Url::parse(endpoint).map_err(|_| anyhow::anyhow!("invalid management origin"))?;
+        let local = matches!(url.host(), Some(url::Host::Ipv4(ip)) if IpAddr::V4(ip).is_loopback())
+            || matches!(url.host(), Some(url::Host::Ipv6(ip)) if IpAddr::V6(ip).is_loopback());
+        anyhow::ensure!(
+            (url.scheme() == "https" || (url.scheme() == "http" && local))
+                && url.host().is_some()
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.query().is_none()
+                && url.fragment().is_none()
+                && url.path() == "/",
+            "management origin must be HTTPS, or numeric loopback HTTP, with no path or credentials"
+        );
+        url.path_segments_mut()
+            .map_err(|_| anyhow::anyhow!("invalid management origin"))?
+            .extend([
+                "v1",
+                "organizations",
+                org,
+                "machines",
+                machine,
+                "policy",
+                "fetch",
+            ]);
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(8))
+            .build()
+            .map_err(|_| anyhow::anyhow!(UNAVAILABLE))?;
+        Ok(Self {
+            org: org.into(),
+            machine: machine.into(),
+            key,
+            url,
+            client,
+        })
     }
-    serde_json::from_slice(&bytes).map_err(|_| anyhow::anyhow!("invalid management policy bundle"))
+
+    async fn fetch(&self, now: i64) -> anyhow::Result<PolicyBundle> {
+        let proof = MachineProof::sign(&self.org, &self.machine, &self.key, now)?;
+        let mut response = self
+            .client
+            .post(self.url.clone())
+            .json(&proof)
+            .send()
+            .await
+            .map_err(|_| anyhow::anyhow!(UNAVAILABLE))?;
+        anyhow::ensure!(
+            response.status().is_success(),
+            "management policy fetch rejected (HTTP {})",
+            response.status()
+        );
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|_| anyhow::anyhow!(UNAVAILABLE))?
+        {
+            anyhow::ensure!(
+                bytes.len() + chunk.len() <= MAX_BUNDLE,
+                "management policy bundle too large"
+            );
+            bytes.extend_from_slice(&chunk);
+        }
+        serde_json::from_slice(&bytes)
+            .map_err(|_| anyhow::anyhow!("invalid management policy bundle"))
+    }
 }
 
 pub async fn reconcile(
