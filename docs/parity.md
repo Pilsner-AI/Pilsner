@@ -40,6 +40,7 @@ Install the client with `npm --prefix apps/workspace ci`, then
     python3 -B tests/mcp_provider_journey.py "$PWD/target/debug/pilsner"
     python3 -B tests/mcp_activity_journey.py "$PWD/target/debug/pilsner"
     python3 -B tests/mcp_schedules_journey.py "$PWD/target/debug/pilsner"
+    python3 -B tests/schedule_wire_journey.py "$PWD/target/debug/pilsner"
     python3 -B tests/mcp_watches_journey.py "$PWD/target/debug/pilsner"
     python3 -B tests/mcp_voice_journey.py "$PWD/target/debug/pilsner" --voice-codec apps/workspace/packages/protocol/dist/messages.js
     python3 -B tests/dictation_journey.py "$PWD/target/debug/pilsner" --voice-codec apps/workspace/packages/protocol/dist/messages.js

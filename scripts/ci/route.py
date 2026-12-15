@@ -36,6 +36,7 @@ def select(paths):
                 "tests/mcp_voice_journey.py", "tests/dictation_journey.py",
                 "tests/live_voice_journey.py", "tests/mcp_fixture.py",
                 "tests/home_recovery_journey.py", "tests/home_recovery_wire.mjs",
+                "tests/schedule_wire_journey.py",
             }:
                 enable("web")
         elif path.startswith(("apps/", "sdk/")):

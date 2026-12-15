@@ -22,7 +22,7 @@ ALLOW = [
     "tests/mcp_heartbeats_journey.py", "tests/mcp_permissions_journey.py", "tests/mcp_hosts_journey.py",
     "tests/mcp_watches_journey.py", "tests/mcp_voice_journey.py", "tests/mcp_notify_journey.py",
     "tests/dictation_journey.py", "tests/live_voice_journey.py",
-    "tests/home_recovery_journey.py", "tests/home_recovery_wire.mjs",
+    "tests/home_recovery_journey.py", "tests/home_recovery_wire.mjs", "tests/schedule_wire_journey.py",
     "tests/crash_journey.py", "tests/crash_provider.py", "docs/client-connection.md",
     "tests/service_journey.py", "tests/service_fixture.py",
     "tests/rewind_journey.py", "tests/rewind_provider.py", "docs/codex-rollback.md",

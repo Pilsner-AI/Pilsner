@@ -291,7 +291,7 @@ try{
   assert.equal((await rpc("checkout_status_request",{cwd:tree})).currentBranch,"review-ready");
   assert.equal((await rpc("fetch_workspace_request",{workspaceId:branch.workspaceId})).workspace.branch,"review-ready");
   const scheduled={name:"Orchard review",prompt:"scheduled prompt",maxRuns:1,
-    target:{type:"new-agent",config:{cwd:tree,provider:"codex",isolation:"local"}},
+    target:{type:"new-agent",config:{cwd:tree,provider:"codex",isolation:"local",archiveOnFinish:false}},
     cadence:{type:"cron",expression:"15 9 * * MON",timezone:"America/New_York"}};
   const createKey=randomUUID();
   const scheduledJob=await rpc("schedule/create",scheduled,createKey);
@@ -314,8 +314,12 @@ try{
   assert.equal(history.runs.length,1);
   assert.equal(history.runs[0].status,"succeeded");
   assert.equal((await rpc("schedule/inspect",{scheduleId})).schedule.runs[0].id,history.runs[0].id);
-  const runs=cli("agent","list").filter(a=>a.workspaceId===branch.workspaceId);
+  const {agentId:scheduledAgent,workspaceId:runWorkspace}=history.runs[0];
+  assert.ok(runWorkspace && runWorkspace!==branch.workspaceId);
+  assert.equal(cli("workspace","inspect",runWorkspace).cwd,tree);
+  const runs=cli("agent","list").filter(a=>a.workspaceId===runWorkspace);
   assert.equal(runs.length,1);
+  assert.equal(runs[0].id,"agt_"+scheduledAgent.replaceAll("-",""));
   assert.equal(cli("wait",runs[0].id).status,"idle");
   assert.equal(cli("logs",runs[0].id).filter(e=>e.kind==="user_message").length,1);
   assert.equal((await rpc("schedule/delete",{scheduleId})).error,null);

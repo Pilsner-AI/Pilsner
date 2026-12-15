@@ -6214,11 +6214,12 @@
     "capability": "update_schedule",
     "source": "paseo/packages/server/src/server/agent/tools/paseo-tools.ts",
     "target": "mcp",
-    "status": "implemented",
+    "status": "verified",
     "test": "MCP list, scoped call and denied call",
     "evidence": [
       "tests/mcp_schedules_journey.py",
       "crates/daemon/src/wire/schedules.rs",
+      "crates/daemon/src/wire/schedule_intervals_tests.rs",
       "crates/automation/tests/schedules.rs"
     ]
   },
@@ -6373,10 +6374,12 @@
     "capability": "create_schedule",
     "source": "paseo/packages/server/src/server/agent/tools/paseo-tools.ts",
     "target": "mcp",
-    "status": "implemented",
+    "status": "verified",
     "test": "MCP list, scoped call and denied call",
     "evidence": [
       "tests/mcp_schedules_journey.py",
+      "crates/daemon/tests/workspace_actions_policy.rs",
+      "crates/daemon/tests/scheduled_run_policy.rs",
       "crates/daemon/src/wire/schedules.rs"
     ]
   },
@@ -10372,7 +10375,8 @@
     "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
-      "apps/workspace/scripts/contract-host.mjs"
+      "apps/workspace/scripts/contract-host.mjs",
+      "tests/schedule_wire_journey.py"
     ]
   },
   {
@@ -10599,7 +10603,8 @@
     "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
-      "apps/workspace/scripts/contract-host.mjs"
+      "apps/workspace/scripts/contract-host.mjs",
+      "tests/schedule_wire_journey.py"
     ]
   },
   {
