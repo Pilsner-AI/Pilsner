@@ -295,6 +295,7 @@ impl Host {
 mod tests {
     use super::*;
     use crate::access::AccessPolicy;
+    use crate::daemon_fixture::DaemonFixture;
     use pilsner_client::{Auth, Client};
 
     struct DenyEffective;
@@ -336,21 +337,12 @@ mod tests {
             })
             .to_string(),
         )?;
-        let host = tokio::spawn(crate::serve_with_policy(
-            home.clone(),
-            None,
-            None,
-            Arc::new(DenyEffective),
-        ));
-        let endpoint = tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                if let Ok(endpoint) = crate::read_endpoint(&home) {
-                    break endpoint;
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
+        let daemon = DaemonFixture::start(
+            &home,
+            crate::serve_with_policy(home.clone(), None, None, Arc::new(DenyEffective)),
+        )
         .await?;
+        let endpoint = &daemon.endpoint;
         let url = format!("ws://{}/ws", endpoint.listen);
         let token = fs::read_to_string(home.join("runtime/local-credential"))?;
         let mut owner = Client::connect(&url, Auth::Local(token)).await?;
@@ -381,8 +373,6 @@ mod tests {
             "{rejected}"
         );
         remote.close().await?;
-        owner.request("daemon.stop", json!({})).await?;
-        tokio::time::timeout(Duration::from_secs(5), host).await???;
-        Ok(())
+        daemon.stop(&mut owner).await
     }
 }

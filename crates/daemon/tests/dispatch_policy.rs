@@ -1,10 +1,14 @@
 //! Exercise a policy change while the provider is awaiting a user decision.
 #![cfg(unix)]
+#[path = "support/daemon_fixture.rs"]
+mod daemon_fixture;
+
+use self::daemon_fixture::DaemonFixture;
 use anyhow::{Result, ensure};
 use pilsner_client::{Auth, Client};
 use pilsner_daemon::{
     access::{AccessPolicy, Origin},
-    read_endpoint, serve_with_policy,
+    serve_with_policy,
 };
 use serde_json::{Value, json};
 use std::{
@@ -55,17 +59,13 @@ async fn accepted_prompt_is_held_when_turn_authority_changes() -> Result<()> {
         }))?,
     )?;
     let policy = Arc::new(HostPolicy(AtomicBool::new(true)));
-    let server = tokio::spawn(serve_with_policy(home.clone(), None, None, policy.clone()));
-    let delay = Duration::from_millis(15);
-    let ep = timeout(Duration::from_secs(5), async {
-        loop {
-            if let Ok(ep) = read_endpoint(&home) {
-                break ep;
-            }
-            sleep(delay).await;
-        }
-    })
+    let daemon = DaemonFixture::start(
+        &home,
+        serve_with_policy(home.clone(), None, None, policy.clone()),
+    )
     .await?;
+    let delay = Duration::from_millis(15);
+    let ep = &daemon.endpoint;
     let token = fs::read_to_string(home.join("runtime/local-credential"))?;
     let mut client = Client::connect(&format!("ws://{}/ws", ep.listen), Auth::Local(token)).await?;
     let agent = client
@@ -120,9 +120,7 @@ async fn accepted_prompt_is_held_when_turn_authority_changes() -> Result<()> {
         rows.last().unwrap()["data"]["message"],
         "turn no longer permitted"
     );
-    client.request("daemon.stop", json!({})).await?;
-    timeout(Duration::from_secs(5), server).await???;
-    Ok(())
+    daemon.stop(&mut client).await
 }
 
 struct ResolvedPolicy(std::sync::Mutex<Option<String>>);
@@ -182,16 +180,12 @@ async fn automation_policy_uses_the_resolved_agent_id_before_editing() -> Result
         }))?,
     )?;
     let policy = Arc::new(ResolvedPolicy(std::sync::Mutex::new(None)));
-    let server = tokio::spawn(serve_with_policy(home.clone(), None, None, policy.clone()));
-    let endpoint = timeout(Duration::from_secs(5), async {
-        loop {
-            if let Ok(endpoint) = read_endpoint(&home) {
-                break endpoint;
-            }
-            sleep(Duration::from_millis(15)).await;
-        }
-    })
+    let daemon = DaemonFixture::start(
+        &home,
+        serve_with_policy(home.clone(), None, None, policy.clone()),
+    )
     .await?;
+    let endpoint = &daemon.endpoint;
     let token = fs::read_to_string(home.join("runtime/local-credential"))?;
     let mut client =
         Client::connect(&format!("ws://{}/ws", endpoint.listen), Auth::Local(token)).await?;
@@ -260,7 +254,5 @@ async fn automation_policy_uses_the_resolved_agent_id_before_editing() -> Result
     assert!(record["model"].is_null());
     assert!(record["thinkingOptionId"].is_null());
     assert!(record["labels"].is_null());
-    client.request("daemon.stop", json!({})).await?;
-    timeout(Duration::from_secs(5), server).await???;
-    Ok(())
+    daemon.stop(&mut client).await
 }

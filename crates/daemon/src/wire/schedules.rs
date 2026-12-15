@@ -1073,10 +1073,9 @@ fn expiry_seconds(mut input: &str) -> Result<i64> {
 mod tests {
     use super::*;
     use crate::access::{AccessPolicy, Origin};
+    use crate::daemon_fixture::DaemonFixture;
     use pilsner_client::{Auth, Client};
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::time::Duration;
-    use tokio::time::{sleep, timeout};
 
     struct SchedulePolicy(AtomicBool);
 
@@ -1173,33 +1172,33 @@ mod tests {
             deny_send: AtomicBool::new(true),
             deny_delete: AtomicBool::new(true),
         });
-        let worker = tokio::spawn(crate::serve_with_policy(
-            home.clone(),
-            Some("127.0.0.1:0".into()),
-            None,
-            policy.clone(),
-        ));
-        let endpoint = timeout(Duration::from_secs(15), async {
-            loop {
-                if let Ok(endpoint) = crate::read_endpoint(&home) {
-                    break endpoint;
-                }
-                sleep(Duration::from_millis(10)).await;
-            }
-        })
+        let daemon = DaemonFixture::start(
+            &home,
+            crate::serve_with_policy(
+                home.clone(),
+                Some("127.0.0.1:0".into()),
+                None,
+                policy.clone(),
+            ),
+        )
         .await?;
+        let endpoint = &daemon.endpoint;
         let token = std::fs::read_to_string(home.join("runtime/local-credential"))?;
         let mut client =
-            Client::connect(&format!("ws://{}/ws", endpoint.listen), Auth::Local(token)).await?;
+            Client::connect(&format!("ws://{}/ws", endpoint.listen), Auth::Local(token))
+                .await
+                .context("connect heartbeat fixture client")?;
         let workspace = client
             .request("workspace.create", json!({"cwd":temp.path()}))
-            .await?;
+            .await
+            .context("create heartbeat fixture workspace")?;
         let agent = client
             .request(
                 "agent.create",
                 json!({"workspaceId":workspace["id"],"provider":"codex"}),
             )
-            .await?;
+            .await
+            .context("create heartbeat fixture agent")?;
         let create = json!({"workspaceId":workspace["id"],"callerAgentId":agent["id"],
             "prompt":"fixture heartbeat","cron":"0 0 1 1 *"});
         let rejected = client
@@ -1217,7 +1216,8 @@ mod tests {
         policy.deny_send.store(false, Ordering::SeqCst);
         let job = client
             .request_keyed("schedule.tools.create-heartbeat", create, "fixture")
-            .await?;
+            .await
+            .context("create allowed heartbeat")?;
         let delete = json!({"workspaceId":workspace["id"],"callerAgentId":agent["id"],
             "scheduleId":job["id"]});
         let rejected = client
@@ -1234,14 +1234,13 @@ mod tests {
         assert_eq!(
             client
                 .request("schedule.tools.delete-heartbeat", delete)
-                .await?,
+                .await
+                .context("delete allowed heartbeat")?,
             json!({"success":true})
         );
         assert!(Schedules::open(&home)?.list()?.is_empty());
 
-        client.request("daemon.stop", json!({})).await?;
-        timeout(Duration::from_secs(5), worker).await???;
-        Ok(())
+        daemon.stop(&mut client).await
     }
 
     #[tokio::test]
@@ -1259,21 +1258,12 @@ mod tests {
         )?;
         let policy = Arc::new(SchedulePolicy(AtomicBool::new(false)));
         let listen = Some("127.0.0.1:0".to_owned());
-        let worker = tokio::spawn(crate::serve_with_policy(
-            home.clone(),
-            listen,
-            None,
-            policy.clone(),
-        ));
-        let endpoint = timeout(Duration::from_secs(5), async {
-            loop {
-                if let Ok(endpoint) = crate::read_endpoint(&home) {
-                    break endpoint;
-                }
-                sleep(Duration::from_millis(10)).await;
-            }
-        })
+        let daemon = DaemonFixture::start(
+            &home,
+            crate::serve_with_policy(home.clone(), listen, None, policy.clone()),
+        )
         .await?;
+        let endpoint = &daemon.endpoint;
         let token = std::fs::read_to_string(home.join("runtime/local-credential"))?;
         let mut client =
             Client::connect(&format!("ws://{}/ws", endpoint.listen), Auth::Local(token)).await?;
@@ -1365,8 +1355,6 @@ mod tests {
         assert_eq!(result["runs"][0]["agentId"], Value::Null);
         assert_eq!(client.request("agent.list", json!({})).await?, json!([]));
 
-        client.request("daemon.stop", json!({})).await?;
-        timeout(Duration::from_secs(5), worker).await???;
-        Ok(())
+        daemon.stop(&mut client).await
     }
 }

@@ -1,10 +1,14 @@
 //! A queued provider switch must recheck target policy after admission.
 #![cfg(unix)]
+#[path = "support/daemon_fixture.rs"]
+mod daemon_fixture;
+
+use self::daemon_fixture::DaemonFixture;
 use anyhow::{Result, ensure};
 use pilsner_client::{Auth, Client};
 use pilsner_daemon::{
     access::{AccessPolicy, Origin},
-    read_endpoint, serve_with_policy,
+    serve_with_policy,
 };
 use serde_json::{Value, json};
 use std::{
@@ -71,17 +75,13 @@ async fn queued_switch_is_held_when_target_configuration_policy_changes() -> Res
         }))?,
     )?;
     let policy = Arc::new(SwitchPolicy::default());
-    let server = tokio::spawn(serve_with_policy(home.clone(), None, None, policy.clone()));
-    let tick = Duration::from_millis(15);
-    let ep = timeout(Duration::from_secs(8), async {
-        loop {
-            if let Ok(ep) = read_endpoint(&home) {
-                break ep;
-            }
-            sleep(tick).await;
-        }
-    })
+    let daemon = DaemonFixture::start(
+        &home,
+        serve_with_policy(home.clone(), None, None, policy.clone()),
+    )
     .await?;
+    let tick = Duration::from_millis(15);
+    let ep = &daemon.endpoint;
     let token = fs::read_to_string(home.join("runtime/local-credential"))?;
     let mut client = Client::connect(&format!("ws://{}/ws", ep.listen), Auth::Local(token)).await?;
     let agent = client
@@ -175,7 +175,5 @@ async fn queued_switch_is_held_when_target_configuration_policy_changes() -> Res
     policy.denied.store(false, Ordering::SeqCst);
     let still_held = client.request("queue.list", json!({"id":id})).await?;
     assert_eq!(still_held[0]["held"], true);
-    client.request("daemon.stop", json!({})).await?;
-    timeout(Duration::from_secs(5), server).await???;
-    Ok(())
+    daemon.stop(&mut client).await
 }

@@ -1,11 +1,15 @@
 //! Permission tooling must authorize canonical resources before sending any provider reply.
 #![cfg(unix)]
 
+#[path = "support/daemon_fixture.rs"]
+mod daemon_fixture;
+
+use self::daemon_fixture::DaemonFixture;
 use anyhow::{Result, ensure};
 use pilsner_client::{Auth, Client};
 use pilsner_daemon::{
     access::{AccessPolicy, Origin},
-    read_endpoint, serve_with_policy,
+    serve_with_policy,
 };
 use serde_json::{Value, json};
 use std::{
@@ -76,16 +80,12 @@ async fn mcp_permission_uses_resolved_policy_and_refuses_password_sessions() -> 
         }))?,
     )?;
     let policy = Arc::new(PermissionPolicy::default());
-    let host = tokio::spawn(serve_with_policy(home.clone(), None, None, policy.clone()));
-    let endpoint = timeout(Duration::from_secs(10), async {
-        loop {
-            if let Ok(endpoint) = read_endpoint(&home) {
-                break endpoint;
-            }
-            sleep(Duration::from_millis(20)).await;
-        }
-    })
+    let daemon = DaemonFixture::start(
+        &home,
+        serve_with_policy(home.clone(), None, None, policy.clone()),
+    )
     .await?;
+    let endpoint = &daemon.endpoint;
     let url = format!("ws://{}/ws", endpoint.listen);
     let token = fs::read_to_string(home.join("runtime/local-credential"))?;
     let mut owner = Client::connect(&url, Auth::Local(token)).await?;
@@ -162,7 +162,5 @@ async fn mcp_permission_uses_resolved_policy_and_refuses_password_sessions() -> 
             .await?,
         json!({"success":true})
     );
-    owner.request("daemon.stop", json!({})).await?;
-    timeout(Duration::from_secs(10), host).await???;
-    Ok(())
+    daemon.stop(&mut owner).await
 }

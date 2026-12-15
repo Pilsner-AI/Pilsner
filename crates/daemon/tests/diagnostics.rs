@@ -1,10 +1,14 @@
 //! A password login must not confer the host owner's diagnostic access.
+#[path = "support/daemon_fixture.rs"]
+mod daemon_fixture;
+
+use self::daemon_fixture::DaemonFixture;
 use anyhow::Result;
 use pilsner_client::{Auth, Client};
-use pilsner_daemon::{init_home, read_endpoint, serve};
+use pilsner_daemon::{init_home, serve};
 use serde_json::json;
 use std::{fs, time::Duration};
-use tokio::time::{sleep, timeout};
+use tokio::time::timeout;
 
 #[tokio::test]
 async fn diagnostics_require_local_ownership_on_both_protocols() -> Result<()> {
@@ -18,16 +22,8 @@ async fn diagnostics_require_local_ownership_on_both_protocols() -> Result<()> {
         home.join("config.json"),
         serde_json::to_vec(&json!({"listen":"127.0.0.1:0","passwordFile":file}))?,
     )?;
-    let server = tokio::spawn(serve(home.clone(), None, None));
-    let endpoint = timeout(Duration::from_secs(5), async {
-        loop {
-            if let Ok(ep) = read_endpoint(&home) {
-                break ep;
-            }
-            sleep(Duration::from_millis(15)).await;
-        }
-    })
-    .await?;
+    let daemon = DaemonFixture::start(&home, serve(home.clone(), None, None)).await?;
+    let endpoint = &daemon.endpoint;
     let url = format!("ws://{}/ws", endpoint.listen);
     let mut visitor = Client::connect(&url, Auth::Password(password.into())).await?;
     let token = fs::read_to_string(home.join("runtime/local-credential"))?;
@@ -49,7 +45,5 @@ async fn diagnostics_require_local_ownership_on_both_protocols() -> Result<()> {
     assert_eq!(stats["process"]["pid"], endpoint.pid);
     assert!(!stats.to_string().contains(password));
     visitor.close().await?;
-    owner.request("daemon.stop", json!({})).await?;
-    timeout(Duration::from_secs(5), server).await???;
-    Ok(())
+    daemon.stop(&mut owner).await
 }

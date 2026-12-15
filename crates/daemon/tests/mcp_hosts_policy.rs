@@ -1,9 +1,13 @@
 //! Host-directory policy applies to each read on an authenticated connection.
+#[path = "support/daemon_fixture.rs"]
+mod daemon_fixture;
+
+use self::daemon_fixture::DaemonFixture;
 use anyhow::{Result, ensure};
 use pilsner_client::{Auth, Client};
 use pilsner_daemon::{
     access::{AccessPolicy, Origin},
-    read_endpoint, serve_with_policy,
+    serve_with_policy,
 };
 use serde_json::{Value, json};
 use std::{
@@ -12,9 +16,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
 };
-use tokio::time::{sleep, timeout};
 
 struct DirectoryPolicy(AtomicBool);
 
@@ -36,21 +38,17 @@ async fn authenticated_connection_cannot_read_directory_after_policy_revocation(
     let fixture = tempfile::tempdir()?;
     let home = fixture.path().join("host");
     let policy = Arc::new(DirectoryPolicy(AtomicBool::new(true)));
-    let server = tokio::spawn(serve_with_policy(
-        home.clone(),
-        Some("127.0.0.1:0".into()),
-        None,
-        policy.clone(),
-    ));
-    let endpoint = timeout(Duration::from_secs(10), async {
-        loop {
-            if let Ok(endpoint) = read_endpoint(&home) {
-                break endpoint;
-            }
-            sleep(Duration::from_millis(15)).await;
-        }
-    })
+    let daemon = DaemonFixture::start(
+        &home,
+        serve_with_policy(
+            home.clone(),
+            Some("127.0.0.1:0".into()),
+            None,
+            policy.clone(),
+        ),
+    )
     .await?;
+    let endpoint = &daemon.endpoint;
     let credential = fs::read_to_string(home.join("runtime/local-credential"))?;
     let mut client = Client::connect(
         &format!("ws://{}/ws", endpoint.listen),
@@ -77,7 +75,5 @@ async fn authenticated_connection_cannot_read_directory_after_policy_revocation(
         client.request("status", json!({})).await?["serverId"],
         endpoint.server_id
     );
-    client.request("daemon.stop", json!({})).await?;
-    timeout(Duration::from_secs(5), server).await???;
-    Ok(())
+    daemon.stop(&mut client).await
 }

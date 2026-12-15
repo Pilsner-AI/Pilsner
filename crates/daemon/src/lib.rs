@@ -27,6 +27,11 @@ pub use recovery::{backup_database, restore_database};
 mod rewind;
 mod scripts;
 mod terminals;
+#[cfg(test)]
+extern crate self as pilsner_daemon;
+#[cfg(test)]
+#[path = "../tests/support/daemon_fixture.rs"]
+mod daemon_fixture;
 mod upload_frames;
 mod upload_store;
 mod uploads;
