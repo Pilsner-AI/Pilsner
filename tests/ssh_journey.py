@@ -9,6 +9,16 @@ import tempfile
 import time
 from urllib.parse import quote
 
+from mcp_fixture import FixtureHost
+
+# A host init process can hide CLI cleanup bugs by reaping orphaned SSH
+# children. Adopt them in this test process, as in the standalone container.
+if sys.platform == "linux":
+    import ctypes
+    set_child_subreaper = 36
+    if ctypes.CDLL(None, use_errno=True).prctl(set_child_subreaper, 1, 0, 0, 0) != 0:
+        raise OSError(ctypes.get_errno(), "could not enable child cleanup checks")
+
 binary = Path(sys.argv[1]).resolve()
 fixture = """#!/usr/bin/python3
 import os, pathlib, shlex, sys
@@ -23,6 +33,11 @@ remote = shlex.split(args[-1])
 assert remote == ['pilsner', '--home', os.environ['PILSNER_SSH_FIXTURE_HOME'], 'ssh-stdio']
 with open(os.environ['PILSNER_SSH_FIXTURE_CALLS'],'a') as output:
     output.write(str(os.getpid())+'\\n')
+if os.environ.get("PILSNER_SSH_FIXTURE_INVALID"):
+    sys.stdout.buffer.write((2).to_bytes(4, "big") + b"{}")
+    sys.stdout.buffer.flush()
+    sys.stdin.buffer.read()
+    sys.exit(0)
 os.execv(os.environ['PILSNER_SSH_FIXTURE_BINARY'],
          [os.environ['PILSNER_SSH_FIXTURE_BINARY'], *remote[1:]])
 """
@@ -151,10 +166,8 @@ with tempfile.TemporaryDirectory(prefix="pilsner-ssh-") as path:
                     child.kill()
                 child.wait(timeout=5)
 
-    started = False
-    try:
-        local = execute("daemon", "start")
-        started = True
+    with FixtureHost(binary, home, env) as host:
+        local = host.start()
         assert execute("daemon", "status", remote=True)["serverId"] == local["serverId"]
         ws = execute("--key", "remote-fixture", "workspace", "create", checkout, remote=True)
         same = execute("--key", "remote-fixture", "workspace", "create", checkout, remote=True)
@@ -169,12 +182,16 @@ with tempfile.TemporaryDirectory(prefix="pilsner-ssh-") as path:
         assert waited["status"] == "idle" and waited["lastMessage"] is None
         assert execute("wait", "unknown agent", remote=True, fail=True)
         assert execute("rpc", "workspace.get", json.dumps({"id": "absent"}), remote=True, fail=True)
+        assert execute("rpc", "status", "not-json", remote=True, fail=True)
+        env["PILSNER_SSH_FIXTURE_INVALID"] = "1"
+        assert "negotiate" in execute("daemon", "status", remote=True, fail=True)
+        del env["PILSNER_SSH_FIXTURE_INVALID"]
         stream_journey(ws["id"], remote=False)
         stream_journey(ws["id"], remote=True)
         assert (root / "prompts").read_text().splitlines() == ["stream-direct", "stream-ssh"]
         assert not caller_home.exists()
         child_pids = {int(line) for line in (root / "calls").read_text().splitlines()}
-        assert len(child_pids) >= 8
+        assert len(child_pids) >= 10
         deadline = time.monotonic() + 5
         while child_pids:
             for pid in set(child_pids):
@@ -185,10 +202,3 @@ with tempfile.TemporaryDirectory(prefix="pilsner-ssh-") as path:
             assert time.monotonic() < deadline, child_pids
             time.sleep(0.025)
         print("PASS: SSH RPC, direct and SSH CLI streams, single prompt delivery and child cleanup")
-    finally:
-        if started:
-            execute("daemon", "stop")
-            deadline = time.monotonic() + 5
-            while (home / "runtime/endpoint.json").exists():
-                assert time.monotonic() < deadline
-                time.sleep(0.05)

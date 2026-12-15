@@ -559,15 +559,17 @@ fn path_arg(path: Option<PathBuf>, remote: bool) -> Result<String> {
         .into_string()
         .map_err(|_| anyhow::anyhow!("invalid path encoding"))
 }
-async fn execute(cli: Cli) -> Result<()> {
+async fn execute(mut cli: Cli) -> Result<()> {
     let home = std::path::absolute(
         cli.home
+            .take()
             .or_else(|| std::env::home_dir().map(|p| p.join(".pilsner")))
             .context("specify --home")?,
     )?;
     let remote = cli.host.is_some();
     let mut command = cli
         .command
+        .take()
         .unwrap_or(Command::Daemon(Daemon::Start(Start::default())));
     match command {
         Command::Daemon(Daemon::Backup) => {
@@ -706,8 +708,30 @@ async fn execute(cli: Cli) -> Result<()> {
         }
         _ => None,
     };
-    let private_rpc = stdin_rpc.is_some();
     let mut client = connect(&home, cli.host.as_deref()).await?;
+    let close = cli
+        .host
+        .as_deref()
+        .is_some_and(|uri| uri.starts_with("ssh://"))
+        || matches!(&command, Command::Agent(Agent::Wait(_)));
+    let result = connected(&mut client, cli, &home, command, stdin_rpc).await;
+    // Reap the SSH child even on local validation errors or a rejected RPC.
+    // Keep the original command error if shutdown also failed.
+    if close {
+        return result.and(client.close().await);
+    }
+    result
+}
+
+async fn connected(
+    client: &mut Client,
+    cli: Cli,
+    home: &Path,
+    command: Command,
+    stdin_rpc: Option<Value>,
+) -> Result<()> {
+    let remote = cli.host.is_some();
+    let private_rpc = stdin_rpc.is_some();
     let mut follow = false;
     let (action, args) = match command {
         Command::Daemon(Daemon::Status) => ("status", json!({})),
@@ -795,20 +819,11 @@ async fn execute(cli: Cli) -> Result<()> {
             },
             Agent::Send(send) => ("agent.send", send.request()?),
             Agent::Attach { id } => {
-                stream::follow(&mut client, &home, cli.host.as_deref(), &id, cli.json).await?;
-                if cli
-                    .host
-                    .as_deref()
-                    .is_some_and(|uri| uri.starts_with("ssh://"))
-                {
-                    client.close().await?;
-                }
-                return Ok(());
+                return stream::follow(client, home, cli.host.as_deref(), &id, cli.json).await;
             }
             Agent::Wait(options) => {
-                let result = wait::settle(&mut client, &options.id, options.timeout).await?;
+                let result = wait::settle(client, &options.id, options.timeout).await?;
                 print_result(&result, cli.json);
-                client.close().await?;
                 return Ok(());
             }
             Agent::Run(r) => {
@@ -952,24 +967,17 @@ async fn execute(cli: Cli) -> Result<()> {
             eprintln!("agent: {id}");
         }
         if cli.json {
-            let state = wait::settle(&mut client, id, None).await?;
+            let state = wait::settle(client, id, None).await?;
             ensure!(
                 state["status"] != "error",
                 "agent {id} failed; inspect its logs"
             );
             print_result(&state, true);
         } else {
-            stream::follow(&mut client, &home, cli.host.as_deref(), id, false).await?;
+            stream::follow(client, home, cli.host.as_deref(), id, false).await?;
         }
     } else {
         print_result(&result, cli.json);
-    }
-    if cli
-        .host
-        .as_deref()
-        .is_some_and(|uri| uri.starts_with("ssh://"))
-    {
-        client.close().await?;
     }
     Ok(())
 }

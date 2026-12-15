@@ -46,16 +46,27 @@ impl Client {
     /// Connect via OpenSSH and the remote account's local Pilsner CLI.
     pub async fn connect_ssh(target: &SshTarget, executable: &std::path::Path) -> Result<Self> {
         let mut channel = ssh::Channel::connect(target, executable)?;
-        let ready = timeout(Duration::from_secs(12), channel.receive())
-            .await
-            .context("SSH Pilsner startup timed out")??;
-        ensure!(
-            ready["type"] == "pilsner.ssh.ready"
-                && ready["version"] == 1
-                && ready["serverInfo"]["status"] == "server_info"
-                && ready["serverInfo"]["serverId"].is_string(),
-            "remote command did not negotiate the Pilsner SSH protocol"
-        );
+        let ready = async {
+            let ready = timeout(Duration::from_secs(12), channel.receive())
+                .await
+                .context("SSH Pilsner startup timed out")??;
+            ensure!(
+                ready["type"] == "pilsner.ssh.ready"
+                    && ready["version"] == 1
+                    && ready["serverInfo"]["status"] == "server_info"
+                    && ready["serverInfo"]["serverId"].is_string(),
+                "remote command did not negotiate the Pilsner SSH protocol"
+            );
+            Ok(ready)
+        }
+        .await;
+        let ready = match ready {
+            Ok(frame) => frame,
+            Err(error) => {
+                let _ = channel.close().await;
+                return Err(error);
+            }
+        };
         Ok(Self {
             transport: Transport::Ssh(Box::new(channel)),
             info: ready["serverInfo"].clone(),
