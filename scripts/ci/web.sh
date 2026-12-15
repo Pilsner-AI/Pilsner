@@ -24,6 +24,8 @@ case "$mode" in
   check)
     export CARGO_NET_OFFLINE=true
     if [[ "$CHECK_WEB" == true ]]; then
+        # The test worker and package self-imports resolve the compiled protocol exports.
+        npm --prefix apps/workspace run build:protocol
         npm --prefix apps/workspace test --workspace=@getpaseo/protocol
         npm --prefix apps/workspace run build:web
         test -s apps/workspace/packages/app/dist/index.html
