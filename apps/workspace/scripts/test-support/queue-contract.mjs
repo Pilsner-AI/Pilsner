@@ -20,7 +20,7 @@ async function connection(listen, hello) {
     }
     throw new Error("Queue fixture timed out: " + inbox.map(x => x.message?.type).join(", "));
   };
-  send(hello);
+  send({ ...hello, capabilities: { owned_subscriptions: true, explicit_event_subscriptions: true } });
   assert.equal((await take(x => x.message?.type === "status")).payload.features.agentMessageQueue, true);
   const rpc = async (type, args) => {
     const requestId = randomUUID();
@@ -32,6 +32,7 @@ async function connection(listen, hello) {
   const isUpdate = x => x.message?.type === "agent.queue.update";
   return {
     rpc,
+    take,
     update: async () => (await take(isUpdate)).payload,
     noUpdates: () => assert.equal(inbox.some(isUpdate), false),
     close: () => ws.terminate(),
@@ -42,8 +43,20 @@ export async function queueContract({ listen, hello, cwd, workspaceId, cli }) {
   let owner = await connection(listen, hello);
   const other = await connection(listen, hello);
   try {
+    const directories = await owner.rpc("fetch_agents_request", { subscribe: {} });
+    const workspaces = await owner.rpc("fetch_workspaces_request", { subscribe: {} });
+    assert.ok(directories.subscriptionId && workspaces.subscriptionId);
+    const created = await other.rpc("workspace.create.request", { source: { kind: "directory", path: cwd }, title: "Socket fixture" });
+    const belongsTo = (type, id) => x => x.message?.type === type && x.message.payload.subscriptionId === id;
+    const workspaceEvent = await owner.take(belongsTo("workspace_update", workspaces.subscriptionId));
+    assert.equal(workspaceEvent.payload.workspace.id, created.workspace.id);
+    await owner.rpc("subscription.release.request", { subscriptionId: workspaces.subscriptionId });
     const { agent } = await owner.rpc("agent.create.request", { config: { cwd, provider: "codex" }, workspaceId });
     const agentId = agent.id;
+    const announced = await owner.take(belongsTo("agent_update", directories.subscriptionId));
+    assert.equal(announced.payload.agent.id, agentId);
+    const timeline = await owner.rpc("agent.timeline.set_subscription.request", { agentIds: [agentId] });
+    assert.ok(timeline.subscriptionId && timeline.subscriptionId !== directories.subscriptionId);
     const args = { agentId };
     const sync = extra => owner.rpc("agent.queue.sync.request", { args, ...extra });
     const send = (text, activeTurnBehavior, messageId = randomUUID()) =>
@@ -62,6 +75,9 @@ export async function queueContract({ listen, hello, cwd, workspaceId, cli }) {
       throw new Error("Synthetic Codex failed to start a held turn");
     };
     const active = await start();
+    const streamed = await owner.take(belongsTo("agent_stream", timeline.subscriptionId));
+    assert.equal(streamed.payload.agentId, agentId);
+    await owner.rpc("subscription.release.request", { subscriptionId: timeline.subscriptionId });
     assert.equal((await withdraw(active.messageId)).reason, "already_dispatching");
     const initial = await sync({ subscribe: {} });
     const subscriptionId = initial.subscriptionId;
@@ -69,7 +85,9 @@ export async function queueContract({ listen, hello, cwd, workspaceId, cli }) {
     assert.deepEqual(initial.snapshot.items, []);
     const cursor = { epoch: initial.sync.epoch, afterSeq: initial.sync.headSeq };
     assert.equal((await sync({ sync: cursor })).sync.mode, "changes");
-    const queued = await send("remove me", "queue");
+    const clientId = randomUUID();
+    const queued = await send("remove me", "queue", clientId);
+    assert.equal(queued.messageId, clientId);
     assert.equal(queued.deliveryStatus, "queued");
     const admitted = await owner.update();
     assert.equal(admitted.subscriptionId, subscriptionId);
@@ -80,6 +98,7 @@ export async function queueContract({ listen, hello, cwd, workspaceId, cli }) {
     assert.equal((await sync({ sync: { epoch: "old", afterSeq: 1 } })).sync.reason, "epoch_changed");
     const withdrawn = await withdraw(queued.messageId);
     assert.equal(withdrawn.withdrawn, true);
+    assert.equal(withdrawn.item.id, clientId);
     assert.equal(withdrawn.item.text, "remove me");
     assert.equal((await owner.update()).event.removals[0].id, queued.messageId);
     assert.equal((await withdraw(queued.messageId)).reason, "not_found");

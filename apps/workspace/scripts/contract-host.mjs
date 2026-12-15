@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import {WebSocket} from "ws";
 import {once} from "node:events";
 import {queueContract} from "./test-support/queue-contract.mjs";
+import {scriptsContract} from "./test-support/scripts-contract.mjs";
 
 const home=mkdtempSync(join(tmpdir(),"pilsner-contract-"));
 const cli=(...args)=>JSON.parse(execFileSync(resolve(process.argv[2]),["--json","--home",home,...args],{timeout:15000,env:{PATH:process.env.PATH,HOME:home}}));
@@ -58,6 +59,7 @@ try{
   assert.equal((await rpc("project.list.request")).projects[0].projectRootPath,cwd);
   assert.equal((await rpc("fetch_workspaces_request")).entries[0].id,workspace.id);
   await queueContract({listen,hello,cwd,workspaceId:workspace.id,cli});
+  await scriptsContract({rpc,cli,home,cwd,workspaceId:workspace.id});
   await rpc("checkout_status_request",{cwd});
   const status=await rpc("checkout_pr_status_request",{cwd});
   assert.equal(status.status,null);

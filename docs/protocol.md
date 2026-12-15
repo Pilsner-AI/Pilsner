@@ -7,6 +7,19 @@ is a session frame whose message is status with payload.status = server_info.
 Send only features negotiated on that specific socket. The host caps serialized
 JSON output at 64 MiB and applies a ten-second send timeout.
 
+Clients advertising owned_subscriptions get socket-local timeline and
+directory handles. The session event stream selects named updates. Release
+each with subscription.release.request; another socket with the same clientId
+has independent membership. Legacy clients replace their combined timeline.
+Graphical queue item IDs use the original client ID when supplied, so the
+composer can resolve optimistic rows. CLI queue operations use the private
+dispatch ID. Both refer to the same row.
+
+Script list and lifecycle messages are workspace-scoped. Only the host's
+trustedWorkspaces setting can authorize a configured command. Stopping a
+script preserves replay and exit status in the terminal worker. See
+workspace-config.md and terminal-scripts.md.
+
 Native actions use message type pilsner.request, action, args, requestId and
 idempotencyKey. An accepted reply uses pilsner.response and payload.result.
 Use the same key with the same inputs after an ambiguous creation result. The

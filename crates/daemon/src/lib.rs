@@ -6,6 +6,7 @@ mod execution;
 mod index;
 mod permissions;
 mod prompts;
+mod scripts;
 mod usage;
 mod wire;
 use anyhow::{Context, Result, ensure};
@@ -66,6 +67,7 @@ struct Host {
     events: broadcast::Sender<Value>,
     workers: Mutex<HashMap<String, execution::Worker>>,
     terminals: pilsner_terminal_bridge::TerminalCatalog,
+    script_ports: Mutex<scripts::Ports>,
     files: pilsner_workspace_bridge::Bridge,
     index: index::WorkspaceIndex,
     usage: pilsner_usage::UsageService,
@@ -142,6 +144,7 @@ pub async fn serve_with_policy(
         events: broadcast::channel(1024).0,
         workers: Mutex::new(HashMap::new()),
         terminals: Default::default(),
+        script_ports: Default::default(),
         files: Default::default(),
         index: Default::default(),
     });

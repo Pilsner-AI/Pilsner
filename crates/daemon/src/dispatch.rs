@@ -103,6 +103,7 @@ impl Host {
         let opt = |key: &str| args[key].as_str().map(str::to_owned);
         let bool_opt = |key: &str| args[key].as_bool().unwrap_or_default();
         match action {
+            "script.list" => self.script_inventory(string(&args, "workspaceId")?).await,
             "provider.usage" => self.usage_reports(args).await,
             "status" => Ok(
                 json!({"status":"running","serverId":self.server_id,"version":env!("CARGO_PKG_VERSION"),"pid":std::process::id()}),
@@ -171,6 +172,14 @@ impl Host {
             "workspace.archive" | "workspace.restore" => {
                 let id = string(&args, "id")?;
                 let archive = action.ends_with("archive");
+                let mut ports = self.script_ports.lock().await;
+                if archive {
+                    ensure!(
+                        !self.script_runs(&id).await?.iter().any(|r| r.running),
+                        "stop active workspace scripts before archiving"
+                    );
+                    ports.clear(&id);
+                }
                 let indexed = id.clone();
                 self.db
                     .call(move |db| db.set_workspace_archived(&id, archive))
@@ -184,6 +193,7 @@ impl Host {
                         .await;
                     self.index.evict(&indexed).await?;
                 }
+                let _ = self.events.send(json!({"workspaceChanged":indexed}));
                 Ok(json!({"archived":archive}))
             }
             "workspace.create" | "project.create" => {
@@ -197,7 +207,8 @@ impl Host {
                 let title = opt("name").unwrap_or_else(|| name(&cwd));
                 let background = bool_opt("background");
                 let project = action == "project.create";
-                self.db
+                let result = self
+                    .db
                     .call(move |db| {
                         let parent = db.register(&cwd, &name(&cwd), git)?;
                         if project {
@@ -214,7 +225,11 @@ impl Host {
                         };
                         Ok(json!(db.create_workspace(&key, ws)?))
                     })
-                    .await
+                    .await?;
+                if !project {
+                    let _ = self.events.send(json!({"workspaceChanged":result["id"]}));
+                }
+                Ok(result)
             }
             "agent.list" => {
                 let archive = bool_opt("archived");
@@ -292,6 +307,11 @@ impl Host {
                         Ok((agent, created))
                     })
                     .await?;
+                if new {
+                    let _ = self
+                        .events
+                        .send(json!({"agentId":a.id,"kind":"agent_created"}));
+                }
                 if start && new {
                     self.queue_changed(&a.id);
                     self.kick(a.clone()).await?
@@ -373,9 +393,11 @@ impl Host {
             "agent.archive" | "agent.restore" => {
                 let id = string(&args, "id")?;
                 let archived = action.ends_with("archive");
+                let changed = id.clone();
                 self.db
                     .call(move |db| db.archive_agent(&id, archived))
                     .await?;
+                let _=self.events.send(json!({"agentId":changed,"kind":if archived{"agent_archived"}else{"agent_created"}}));
                 Ok(json!({"archived":archived}))
             }
             "terminal.list" => Ok(json!(self.terminal().await?.list().await?)),

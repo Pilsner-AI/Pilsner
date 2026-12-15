@@ -92,6 +92,9 @@ impl Store {
         let tx = self.0.transaction()?;
         let (id, new) = receipt(&tx, "message", key, &json!([agent, prompt]), "msg")?;
         if new {
+            if let Some(client) = client_id {
+                ensure!(!tx.prepare("SELECT 1 FROM queue WHERE agent_id=?1 AND coalesce(client_id,id)=?2 AND dispatch!='imported'")?.exists(params![agent,client])?,"client message already queued");
+            }
             ensure!(tx.prepare("SELECT 1 FROM agents a JOIN workspaces w ON a.workspace_id=w.id WHERE a.id=?1 AND a.archived=0 AND w.archived=0")?.exists([agent])?,"inactive agent or workspace");
             ensure!(
                 tx.query_row(
@@ -115,8 +118,17 @@ impl Store {
         Ok((id, new))
     }
     pub fn pending(&self, agent: &str) -> Result<Vec<Pending>> {
-        let mut q=self.0.prepare("SELECT id,agent_id,prompt,held,enqueued_at,dispatch='steering' FROM queue WHERE agent_id=?1 AND dispatch IN ('pending','steering') ORDER BY ordinal")?;
-        Ok(q.query_map([agent], |r| {
+        self.queue_rows(agent, false)
+    }
+    pub fn client_queue(&self, agent: &str) -> Result<Vec<Pending>> {
+        self.queue_rows(agent, true)
+    }
+    pub fn resolve_queue_id(&self, agent: &str, client: &str) -> Result<Option<String>> {
+        Ok(self.0.query_row("SELECT id FROM queue WHERE agent_id=?1 AND coalesce(client_id,id)=?2 AND dispatch!='imported'",params![agent,client],|row|row.get(0)).optional()?)
+    }
+    fn queue_rows(&self, agent: &str, external: bool) -> Result<Vec<Pending>> {
+        let mut q=self.0.prepare("SELECT CASE WHEN ?2 THEN coalesce(client_id,id) ELSE id END,agent_id,prompt,held,enqueued_at,dispatch='steering' FROM queue WHERE agent_id=?1 AND dispatch IN ('pending','steering') ORDER BY ordinal")?;
+        Ok(q.query_map(params![agent, external], |r| {
             Ok(Pending {
                 id: r.get(0)?,
                 agent_id: r.get(1)?,
@@ -174,7 +186,7 @@ impl Store {
     pub fn hold(&mut self, agent: &str) -> Result<()> {
         let tx = self.0.transaction()?;
         tx.execute(
-            "UPDATE queue SET held=1 WHERE agent_id=?1 AND dispatch='pending'",
+            "UPDATE queue SET held=1 WHERE agent_id=?1 AND dispatch='pending' AND held=0",
             [agent],
         )?;
         tx.execute("UPDATE agents SET status='idle' WHERE id=?1 AND status='initializing' AND NOT EXISTS(SELECT 1 FROM queue WHERE agent_id=?1 AND dispatch='started')", [agent])?;
@@ -277,7 +289,7 @@ impl Store {
                     [agent],
                 )?;
                 if kind != "completed" && !(kind == "cancelled" && replacing) {
-                    tx.execute("UPDATE queue SET held=1,dispatch='pending' WHERE agent_id=?1 AND dispatch IN ('pending','steering')", [agent])?;
+                    tx.execute("UPDATE queue SET held=1,dispatch='pending' WHERE agent_id=?1 AND (dispatch='steering' OR (dispatch='pending' AND held=0))", [agent])?;
                 }
                 let next = tx
                     .prepare("SELECT 1 FROM queue WHERE agent_id=?1 AND held=0")?

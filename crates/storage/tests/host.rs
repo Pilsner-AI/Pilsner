@@ -110,6 +110,15 @@ fn queue_revision_survives_restart_and_every_visible_mutation() -> anyhow::Resul
     assert!(dispatched > start && db.dispatching(&id, &first.id)?);
     let (msg, _) = db.enqueue_with_message(&id, "item", "first", Some("original"))?;
     let admitted = db.queue_revision(&id)?;
+    assert_eq!(db.client_queue(&id)?[0].id, "original");
+    assert_eq!(
+        db.resolve_queue_id(&id, "original")?.as_deref(),
+        Some(msg.as_str())
+    );
+    assert!(
+        db.enqueue_with_message(&id, "different-key", "other", Some("original"))
+            .is_err()
+    );
     assert!(admitted > dispatched);
     assert!(
         !db.enqueue_with_message(&id, "item", "first", Some("original"))?
@@ -127,6 +136,7 @@ fn queue_revision_survives_restart_and_every_visible_mutation() -> anyhow::Resul
     let mut db = Store::open(&file)?;
     assert_eq!(db.recover()?, 1);
     let recovered = db.pending(&id)?[0].clone();
+    assert_eq!(db.client_queue(&id)?[0].id, "original");
     assert_eq!(recovered.enqueued_at, time);
     assert!(recovered.held && !recovered.dispatching);
     assert!(db.claim(&id)?.is_none());

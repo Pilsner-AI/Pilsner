@@ -74,7 +74,14 @@ impl Host {
                     }
                     message
                 } else {
-                    let msg = string(&payload, "messageId")?;
+                    let msg = if let Some(client) = payload["clientQueueId"].as_str() {
+                        let Some(internal) = db.resolve_queue_id(&id, client)? else {
+                            return Ok((None, json!({"ok":false,"reason":"not_found"})));
+                        };
+                        internal
+                    } else {
+                        string(&payload, "messageId")?
+                    };
                     let rows = db.pending(&id)?;
                     let Some((index, item)) = rows
                         .iter()

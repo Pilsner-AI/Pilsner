@@ -406,7 +406,12 @@ fn classify(method: &str) -> Option<Action> {
         | "github_search_request"
         | "checkout.forge.get_check_details.request"
         | "checkout.github.get_check_details.request" => Action::WorkspaceOpen,
-        "script.run" | "service.start" | "service.stop" => Action::WorkspaceSetup,
+        "script.run"
+        | "service.start"
+        | "service.stop"
+        | "workspace.script.start.request"
+        | "workspace.script.stop.request"
+        | "start_workspace_script_request" => Action::WorkspaceSetup,
         "reload" => Action::PolicyChange,
         "fs.file.write.request" | "file.write" | "file.mkdir" | "file.remove" | "file.rename" => {
             Action::ToolRequest
@@ -438,6 +443,8 @@ fn classify(method: &str) -> Option<Action> {
         | "file.list"
         | "file.read"
         | "service.list"
+        | "script.list"
+        | "workspace.script.list.request"
         | "get_daemon_config_request"
         | "project_icon_request"
         | "project.list.request"

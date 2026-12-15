@@ -21,7 +21,7 @@ fn item(row: &Pending, position: usize) -> Value {
 
 async fn read(h: &Host, agent: &str) -> Result<(i64, Vec<Pending>)> {
     let id = agent.to_owned();
-    h.db.call(move |db| Ok((db.queue_revision(&id)?, db.pending(&id)?)))
+    h.db.call(move |db| Ok((db.queue_revision(&id)?, db.client_queue(&id)?)))
         .await
 }
 fn epoch(h: &Host, id: &str) -> String {
@@ -105,6 +105,7 @@ impl Queues {
             if promote {
                 args["activeTurnBehavior"] = m["activeTurnBehavior"].clone();
             }
+            args["clientQueueId"] = m["messageId"].clone();
             match h
                 .prompt_action(principal.clone(), action, &args, String::new())
                 .await
@@ -114,7 +115,8 @@ impl Queues {
                     reply["reason"] = result["reason"].clone();
                     if !promote {
                         reply["item"] = serde_json::from_value::<Pending>(result["item"].clone())
-                            .map(|row| {
+                            .map(|mut row| {
+                                row.id = m["messageId"].as_str().unwrap_or_default().to_owned();
                                 item(&row, result["position"].as_u64().unwrap_or(1) as usize)
                             })
                             .unwrap_or(Value::Null);

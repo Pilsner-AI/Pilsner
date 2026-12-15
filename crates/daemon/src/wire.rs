@@ -3,6 +3,7 @@ use crate::access::Origin;
 mod directory;
 pub(super) mod managed;
 mod queue;
+mod subscriptions;
 mod timeline;
 use axum::extract::ws::{Message, WebSocket};
 use pilsner_storage::{Agent, Project, Workspace};
@@ -116,7 +117,7 @@ async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<(Value, Origin,
     );
     send(ws,session_frame("status",json!({"status":"server_info","protocolVersion":1,"serverId":host.server_id,
        "hostname":"Pilsner","version":env!("CARGO_PKG_VERSION"),"localCredentialAuth":true,"passwordConfigured":pass.is_some(),
-       "features":{"agentMessageQueue":true,"providerUsageList":true,"selectiveAgentTimeline":true,"workspaceMultiplicity":true,"projectList":true,"pilsnerProjection":true,"providersSnapshot":true,"terminalCollection":true,"terminal-restore-modes":true}}))).await?;
+       "features":{"ownedSubscriptions":true,"explicitEventSubscriptions":true,"agentMessageQueue":true,"nonAgentMessageQueue":true,"providerUsageList":true,"selectiveAgentTimeline":true,"workspaceMultiplicity":true,"projectList":true,"pilsnerProjection":true,"providersSnapshot":true,"terminalCollection":true,"terminal-restore-modes":true}}))).await?;
     Ok((hello["capabilities"].clone(), origin, session))
 }
 async fn handle(
@@ -167,6 +168,23 @@ async fn handle(
             "get_daemon_config_response",
             json!({"config":{"mcp":{"injectIntoAgents":false},"pluginsEnabled":false,"browserTools":{"enabled":false},"providers":{},"idleRuntimeCleanup":true}}),
         )),
+        "workspace.script.list.request"
+        | "workspace.script.start.request"
+        | "workspace.script.stop.request"
+        | "start_workspace_script_request" => {
+            let response = kind.replace("request", "response");
+            let mut payload = match h.script_action(principal, kind, m).await {
+                Ok(data) => data,
+                Err(e) => json!({"workspaceId":m["workspaceId"],"error":format!("{e:#}")}),
+            };
+            if kind != "workspace.script.list.request" {
+                payload["scriptName"] = m["scriptName"].clone();
+            }
+            if kind == "start_workspace_script_request" && payload.get("terminalId").is_none() {
+                payload["terminalId"] = Value::Null;
+            }
+            Ok(frame(&response, payload))
+        }
         "project_icon_request" => Ok(frame(
             "project_icon_response",
             json!({"cwd":m["cwd"],"icon":null,"error":null}),
@@ -330,7 +348,7 @@ async fn handle(
                     m["messageId"].as_str().map(str::to_owned).unwrap_or(key),
                 )
                 .await?;
-            let mut reply = json!({"agentId":m["agentId"],"accepted":true,"messageId":result["messageId"],"error":null});
+            let mut reply = json!({"agentId":m["agentId"],"accepted":true,"messageId":m.get("messageId").unwrap_or(&result["messageId"]),"error":null});
             for field in ["deliveryStatus", "activeTurnBehavior"] {
                 if let Some(value) = result.get(field) {
                     reply[field] = value.clone();
@@ -435,7 +453,10 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
     let mut probes = tokio::task::JoinSet::new();
     let mut usage = tokio::task::JoinSet::<Vec<Value>>::new();
     let mut watches = HashSet::new();
-    let mut viewed = HashMap::<String, String>::new();
+    let mut subs = subscriptions::Subscriptions {
+        owned: capabilities["owned_subscriptions"] == true,
+        ..Default::default()
+    };
     loop {
         tokio::select! {
             _=stop.changed()=>break,
@@ -463,23 +484,26 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
             },
             next=updates.recv()=>{
                 let Ok(ev)=next else{break};
+                if let Some(id)=ev["workspaceChanged"].as_str(){
+                    if subs.workspace(&h,&principal,&mut ws,id).await.is_err(){break;}
+                    continue;
+                }
+                if let Some(id)=ev["scriptChanged"].as_str(){
+                    for sub in subs.listeners("script_status_update"){
+                        if authorized("workspace.script.list.request",&json!({"workspaceId":id})).is_ok()
+                          && let Ok(list)=h.script_inventory(id.to_owned()).await
+                          && send(&mut ws,session_frame("script_status_update",json!({"subscriptionId":sub,"workspaceId":id,"scripts":list["scripts"]}))).await.is_err(){return;}
+                    }
+                    continue;
+                }
                 if let Some(id)=ev["queueChanged"].as_str(){
                     if queues.watches(id) && (authorized("agent.queue.sync.request",&json!({"args":{"agentId":id}})).is_err()
                         || queues.updates(&h,id,&mut ws).await.is_err()){break;}
                     continue;
                 }
                 if let Some(id)=ev["agentId"].as_str(){
-                    if let Some(event)=ev.get("permission"){
-                        if let Some(provider)=viewed.get(id)
-                            && let Ok(frame)=permissions::frame(id,provider,event)
-                            && send(&mut ws,frame).await.is_err(){break;}
-                        continue;
-                    }
-                    if let Some(provider)=viewed.get(id) {
-                        if let Ok(Some(frame))=timeline::as_frame(&ev,provider) && send(&mut ws,frame).await.is_err(){break;}
-                        if matches!(ev["kind"].as_str(),Some("completed"|"failed"|"cancelled"|"user_message")) && let Ok(a)=timeline::snapshot_for(&h,id.to_string()).await
-                          && send(&mut ws,session_frame("agent_update",json!({"kind":"upsert","agent":a}))).await.is_err(){break;}
-                    }
+                    if subs.agent(&h,&principal,&mut ws,id,&ev).await.is_err(){break;}
+                    if ev.get("permission").is_some(){continue;}
                     if watches.contains(id) && send(&mut ws,session_frame("pilsner.event",ev)).await.is_err(){break}
                 }
             },
@@ -545,6 +569,7 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                             continue;
                         }
                         if let Some(id)=m["subscriptionId"].as_str(){
+                            if kind=="subscription.release.request"{subs.release(id);}
                             if kind=="subscription.release.request"{queues.release(id);}
                             if matches!(kind,"subscription.release.request"|"fs.file.unsubscribe.request"|"diff.unsubscribe.request"|"unsubscribe_checkout_diff_request"){
                                 files.release(id);managed_files.release(id);
@@ -571,19 +596,26 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                             for frame in frames{if output(&mut ws,frame).await.is_err(){return;}}
                             continue;
                         }
+                        if subs.full() && (matches!(kind,"agent.timeline.set_subscription.request"|"session.events.set_subscription.request") || m["subscribe"].is_object()){
+                            if send(&mut ws,protocol_error(&m["requestId"],"subscription limit reached")).await.is_err(){break;}
+                            continue;
+                        }
                         if m["type"]=="agent.timeline.set_subscription.request"{
                             let ids:Vec<String>=serde_json::from_value(m["agentIds"].clone()).unwrap_or_default();
                             if ids.len()>1024{break;}
                             let selected=ids.clone();
                             let Ok(providers)=h.db.call(move|db|Ok(selected.into_iter().filter_map(|id|db.agent(&id).ok().map(|a|(id,a.provider))).collect::<HashMap<_,_>>())).await else{break};
-                            viewed=providers;
-                            if send(&mut ws,session_frame("agent.timeline.set_subscription.response",json!({"requestId":m["requestId"],"agentIds":ids}))).await.is_err(){break;}
+                            let mut response=json!({"requestId":m["requestId"],"agentIds":ids});
+                            let sub=if subs.owned{let key=pilsner_domain::id("sub");response["subscriptionId"]=json!(key);key}else{String::new()};
+                            subs.timelines.insert(sub,providers);
+                            if send(&mut ws,session_frame("agent.timeline.set_subscription.response",response)).await.is_err(){break;}
                             continue;
                         }
-                        let reply=match handle(&h,&principal,m,&mut watches).await{
+                        let mut reply=match handle(&h,&principal,m,&mut watches).await{
                             Ok(v)=>v,
                             Err(e)=>protocol_error(&m["requestId"],&e.to_string())
                         };
+                        if reply["message"]["type"]!="error" {subs.register(m,&mut reply);}
                         let terminate=m["type"]=="pilsner.request"&&m["action"]=="daemon.stop";
                         let ok=send(&mut ws,reply).await.is_ok();
                         if terminate{h.request_stop();break}

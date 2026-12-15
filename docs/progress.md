@@ -27,6 +27,10 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 | 77013e3 | Graphical Git creation, retry, file access, commit, checkout and setup state with a disposable repository | apps/workspace/scripts/contract-host.mjs |
 | c6e499f | Rust chat Find index; 168 app tests passed with one skip, including fallback, plus seven engine tests | docs/client-engine.md |
 | 144a889 | 106 Community tests passed and four external PostgreSQL tests passed separately. Five managed-host tests passed. Unmatched-event review and replay were exercised in Chromium with synthetic events. | scripts/ci/hub_postgres.py and crates/hub/tests/events-browser.mjs |
+| 9328de7 | Read-only workspace configuration inventory, Pilsner precedence and trusted setup, with 17 workspace and bridge tests | docs/workspace-config.md |
+| 2ac98c7 | Eight PTY, worker and bridge tests, including reconnect, script tracking, exit code, replay and old worker compatibility | crates/terminal/tests/scripts.rs |
+| 395301c | Production Chromium: queue twice, withdraw, edit, pause visibly on stop, edit from CLI while disconnected, reconnect and send one held draft | apps/workspace/scripts/smoke-queue.mjs |
+| 7289fda | 16 Enterprise tests with managed hooks, including authenticated per-machine policy reconciliation, interrupted connectivity and lease expiration | enterprise/tests/http_lifecycle.rs |
 
 The Rust tests and WebSocket contract run against synthetic providers, temporary
 worktrees and loopback services. The SSH fixture does not contact a real SSH server.

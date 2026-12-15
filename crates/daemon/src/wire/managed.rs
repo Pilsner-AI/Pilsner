@@ -169,6 +169,7 @@ pub(super) async fn create(
         h.db.call(move |db| db.publish_worktree(&key, w, &saved))
             .await?;
     ensure!(!w.archived, "workspace is archived");
+    let _ = h.events.send(json!({"workspaceChanged":w.id}));
     let mut reply = json!({"workspace":descriptor(&w,&project,Some(&fields)),"setupTerminalId":null,"error":null});
     match ready.setup {
         SetupState::Blocked { reason } => reply["setupSkippedReason"] = json!(reason),

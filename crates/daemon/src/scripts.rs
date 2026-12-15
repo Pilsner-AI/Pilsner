@@ -1,0 +1,233 @@
+//! Workspace-local PTY scripts. Configuration is data until the host grants trust.
+use super::*;
+use crate::{access::Principal, dispatch::string};
+use pilsner_storage::Workspace;
+use pilsner_terminal::{CreateTerminal, ScriptInfo};
+use pilsner_workspaces::config::{self, AutomationTrust, ScriptKind, WorkspaceConfig};
+use std::{
+    collections::{BTreeMap, HashSet},
+    net::{Ipv4Addr, TcpListener},
+    path::Path,
+};
+
+#[derive(Default)]
+pub(super) struct Ports(HashMap<(String, String), u16>);
+
+impl Ports {
+    fn environment(
+        &mut self,
+        w: &Workspace,
+        config: &WorkspaceConfig,
+        script: &str,
+        live: &[ScriptInfo],
+    ) -> Result<(Option<u16>, BTreeMap<String, String>)> {
+        let mut env = BTreeMap::new();
+        for prefix in ["PILSNER", "PASEO"] {
+            env.insert(format!("{prefix}_WORKSPACE_ID"), w.id.clone());
+            env.insert(format!("{prefix}_WORKTREE_PATH"), w.cwd.clone());
+        }
+        if config.scripts[script].kind != ScriptKind::Service {
+            return Ok((None, env));
+        }
+        self.0
+            .retain(|(id, name), _| id != &w.id || config.scripts.contains_key(name));
+        let mut assigned = HashSet::new();
+        let mut names = HashSet::new();
+        let mut own = None;
+        let mut candidates = vec![];
+        for (name, definition) in &config.scripts {
+            if definition.kind != ScriptKind::Service {
+                continue;
+            }
+            let variable = name
+                .split(|c: char| !c.is_ascii_alphanumeric())
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join("_")
+                .to_ascii_uppercase();
+            ensure!(
+                !variable.is_empty() && names.insert(variable.clone()),
+                "ambiguous workspace service environment name"
+            );
+            let key = (w.id.clone(), name.clone());
+            let active = live
+                .iter()
+                .find(|s| s.name == *name && s.running)
+                .and_then(|s| s.port);
+            let port = if let Some(port) = active
+                .or(definition.port)
+                .or_else(|| self.0.get(&key).copied())
+            {
+                port
+            } else {
+                let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+                let port = listener.local_addr()?.port();
+                candidates.push(listener);
+                port
+            };
+            ensure!(
+                assigned.insert(port),
+                "workspace services require distinct ports"
+            );
+            if name == script {
+                own = Some(port);
+                env.insert("HOST".into(), "127.0.0.1".into());
+                env.insert("PORT".into(), port.to_string());
+                for prefix in ["PILSNER", "PASEO"] {
+                    env.insert(format!("{prefix}_PORT"), port.to_string());
+                    env.insert(format!("{prefix}_URL"), format!("http://localhost:{port}"));
+                }
+            }
+            for prefix in ["PILSNER", "PASEO"] {
+                env.insert(
+                    format!("{prefix}_SERVICE_{variable}_PORT"),
+                    port.to_string(),
+                );
+                env.insert(
+                    format!("{prefix}_SERVICE_{variable}_URL"),
+                    format!("http://localhost:{port}"),
+                );
+            }
+            ensure!(
+                self.0.len() < 4096 || self.0.contains_key(&key),
+                "workspace service port limit reached"
+            );
+            self.0.insert(key, port);
+        }
+        Ok((own, env))
+    }
+
+    pub(super) fn clear(&mut self, id: &str) {
+        self.0.retain(|(ws, _), _| ws != id);
+    }
+}
+
+impl Host {
+    pub(super) async fn script_action(
+        &self,
+        principal: &Principal,
+        method: &str,
+        m: &Value,
+    ) -> Result<Value> {
+        let id = string(m, "workspaceId")?;
+        let mut result = json!({"workspaceId":id,"requestId":m["requestId"],"error":null});
+        if method != "workspace.script.list.request" {
+            let name = string(m, "scriptName")?;
+            let mut ports = self.script_ports.lock().await;
+            let key = id.clone();
+            let w = self.db.call(move |db| db.workspace(&key)).await?;
+            ensure!(!w.archived, "workspace is archived");
+            let ctx = json!({"workspaceId":id,"scriptName":name,"cwd":w.cwd});
+            if method == "workspace.script.stop.request" {
+                principal.check(self.policy.as_ref(), "terminal.close", &ctx)?;
+                self.terminal().await?.stop_script(&id, &name).await?;
+            } else {
+                let settings = self.config.read().await;
+                ensure!(
+                    settings.trusted_workspaces.contains(&w.id),
+                    "workspace automation requires a trusted source"
+                );
+                let cwd = PathBuf::from(&w.cwd);
+                ensure!(
+                    tokio::fs::canonicalize(&cwd).await? == cwd,
+                    "workspace root changed"
+                );
+                let report = config::read(&cwd).await?;
+                let spec = report
+                    .automation(AutomationTrust::Trusted)?
+                    .context("workspace configuration missing")?;
+                let entry = spec
+                    .scripts
+                    .get(&name)
+                    .context("unknown workspace script")?;
+                let operation = if entry.kind == ScriptKind::Service {
+                    "service.start"
+                } else {
+                    "script.run"
+                };
+                principal.check(self.policy.as_ref(), operation, &ctx)?;
+                principal.check(self.policy.as_ref(), "terminal.create", &ctx)?;
+                let terminal = self.terminal().await?;
+                let live = terminal.list_scripts(&id).await?;
+                ensure!(
+                    !live.iter().any(|r| r.name == name && r.running),
+                    "script is already running"
+                );
+                let (port, env) = ports.environment(&w, spec, &name, &live)?;
+                let (shell, flag) = if cfg!(windows) {
+                    ("cmd.exe", "/C")
+                } else {
+                    ("/bin/sh", "-c")
+                };
+                let info = terminal
+                    .start_script(
+                        &id,
+                        &name,
+                        port,
+                        CreateTerminal {
+                            cwd,
+                            program: shell.into(),
+                            args: vec![flag.into(), entry.command.clone()],
+                            env,
+                            rows: 24,
+                            cols: 100,
+                        },
+                    )
+                    .await?;
+                result["terminalId"] = json!(info.terminal_id);
+            }
+            result["scriptName"] = json!(name);
+            let _ = self.events.send(json!({"scriptChanged":id}));
+        }
+        let inventory = self.script_inventory(id).await?;
+        result["scripts"] = inventory["scripts"].clone();
+        result["error"] = inventory["config"]["error"].clone();
+        if let Some(name) = result["scriptName"].as_str() {
+            result["script"] = inventory["scripts"]
+                .as_array()
+                .and_then(|rows| rows.iter().find(|r| r["scriptName"] == name))
+                .cloned()
+                .unwrap_or(Value::Null);
+        }
+        Ok(result)
+    }
+
+    pub(super) async fn script_runs(&self, workspace: &str) -> Result<Vec<ScriptInfo>> {
+        if !self.home.join("runtime/worker.json").try_exists()? {
+            return Ok(vec![]);
+        }
+        Ok(self.terminal().await?.list_scripts(workspace).await?)
+    }
+
+    pub(super) async fn script_inventory(&self, id: String) -> Result<Value> {
+        let w = self.db.call(move |db| db.workspace(&id)).await?;
+        ensure!(!w.archived, "workspace is archived");
+        let mut result =
+            pilsner_workspaces::execute(Path::new(&w.cwd), "script.list", Value::Null).await?;
+        let live = self.script_runs(&w.id).await?;
+        let rows = result["scripts"]
+            .as_array_mut()
+            .context("script inventory unavailable")?;
+        for run in live {
+            let row = if let Some(row) = rows.iter_mut().find(|row| row["scriptName"] == run.name) {
+                row
+            } else {
+                // Keep removed definitions inspectable and stoppable until exit.
+                if !run.running {
+                    continue;
+                }
+                rows.push(json!({"scriptName":run.name,"type":if run.port.is_some(){"service"}else{"script"},"hostname":"127.0.0.1","health":null}));
+                rows.last_mut().unwrap()
+            };
+            row["lifecycle"] = json!(if run.running { "running" } else { "stopped" });
+            row["terminalId"] = json!(run.terminal_id);
+            row["exitCode"] = json!(run.exit_code);
+            row["port"] = if run.running {
+                json!(run.port)
+            } else {
+                Value::Null
+            };
+        }
+        Ok(result)
+    }
+}
