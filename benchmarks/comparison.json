@@ -1,0 +1,693 @@
+{
+  "schema": 1,
+  "node": "v22.23.3",
+  "platform": "linux",
+  "architecture": "x64",
+  "kernel": "7.0.14-cmpunlocker-u38-window128-cpu",
+  "trialsPerProduct": 9,
+  "productVersions": [
+    {
+      "id": "pilsner",
+      "executableSha256": "68a9653d1a4a2a87209684446a4f5ed73da376157457e9a183e6d26b19f894ba",
+      "workerSha256": "10fc51cb4d9d5f5c7013b80b0423ed58fa0ca90b8cdd9e517a29db48ddf60fdd"
+    },
+    {
+      "id": "paseo-0.21.3",
+      "commit": "78ce8ef31e010c3aaa8045b946b644d2a57e6db1",
+      "cacheLockSha256": "7625ad2d750f9ce2055b772b9da11510449fbfbfc673473055b18a33eace0eee"
+    },
+    {
+      "id": "paseo-0.20.1",
+      "commit": "ccec0727196aa4790a681349656ac01bdd51100e",
+      "cacheLockSha256": "e63f9639f02d0c2a58ce9c855c2079233ebd4ab12595cffb3f7a985672816cd4"
+    }
+  ],
+  "rows": [
+    {
+      "sequence": 0,
+      "product": "pilsner",
+      "spawnToHealthyMs": 1221.9287219999999,
+      "coldMs": 1226.734981,
+      "reconnectMs": [
+        3.2700139999999465,
+        3.1595139999999446,
+        2.4833330000001297
+      ],
+      "ptyMs": [
+        40.88032299999986,
+        0.5151670000000195,
+        41.45595400000002
+      ],
+      "rssKiB": 11992,
+      "pssKiB": 9466,
+      "idleProcesses": 1,
+      "idleProcessCommands": [
+        "pilsner"
+      ]
+    },
+    {
+      "sequence": 0,
+      "product": "paseo-0.21.3",
+      "spawnToHealthyMs": 5313.327148,
+      "coldMs": 5327.903384,
+      "reconnectMs": [
+        2.291690000000017,
+        1.6561910000000353,
+        1.4014740000002348
+      ],
+      "ptyMs": [
+        7.397124000000076,
+        7.129263999999239,
+        7.516098999999485
+      ],
+      "rssKiB": 623644,
+      "pssKiB": 459933,
+      "idleProcesses": 5,
+      "idleProcessCommands": [
+        "@getpaseo/cli/dist/index.js",
+        "@getpaseo/server/dist/server/server/plugins/compiler-worker.js",
+        "other",
+        "other",
+        "other"
+      ]
+    },
+    {
+      "sequence": 0,
+      "product": "paseo-0.20.1",
+      "spawnToHealthyMs": 3244.570910999999,
+      "coldMs": 3247.669722999999,
+      "reconnectMs": [
+        1.1168979999984003,
+        1.3331510000007256,
+        1.1171979999999166
+      ],
+      "ptyMs": [
+        8.059181999999055,
+        7.762908000000607,
+        7.982574999999997
+      ],
+      "rssKiB": 862468,
+      "pssKiB": 698596,
+      "idleProcesses": 5,
+      "idleProcessCommands": [
+        "@getpaseo/cli/dist/index.js",
+        "@getpaseo/server/dist/server/server/plugins/compiler-worker.js",
+        "other",
+        "other",
+        "other"
+      ]
+    },
+    {
+      "sequence": 1,
+      "product": "paseo-0.21.3",
+      "spawnToHealthyMs": 3734.599529000001,
+      "coldMs": 3739.3082090000007,
+      "reconnectMs": [
+        1.5283999999992375,
+        1.2911010000007082,
+        1.2332819999992353
+      ],
+      "ptyMs": [
+        7.937010999999984,
+        7.943645999999717,
+        7.992208000001483
+      ],
+      "rssKiB": 650108,
+      "pssKiB": 486349,
+      "idleProcesses": 5,
+      "idleProcessCommands": [
+        "@getpaseo/cli/dist/index.js",
+        "@getpaseo/server/dist/server/server/plugins/compiler-worker.js",
+        "other",
+        "other",
+        "other"
+      ]
+    },
+    {
+      "sequence": 1,
+      "product": "paseo-0.20.1",
+      "spawnToHealthyMs": 2265.101142999998,
+      "coldMs": 2269.972527,
+      "reconnectMs": [
+        0.9525369999973918,
+        2.9489170000015292,
+        1.2990939999981492
+      ],
+      "ptyMs": [
+        7.326950999999099,
+        7.402148999997735,
+        7.520640999999159
+      ],
+      "rssKiB": 864780,
+      "pssKiB": 700950,
+      "idleProcesses": 5,
+      "idleProcessCommands": [
+        "@getpaseo/cli/dist/index.js",
+        "@getpaseo/server/dist/server/server/plugins/compiler-worker.js",
+        "other",
+        "other",
+        "other"
+      ]
+    },
+    {
+      "sequence": 1,
+      "product": "pilsner",
+      "spawnToHealthyMs": 56.64804000000004,
+      "coldMs": 57.293524000000616,
+      "reconnectMs": [
+        0.7722169999979087,
+        0.5510470000008354,
+        0.48628200000166544
+      ],
+      "ptyMs": [
+        40.935075000001234,
+        0.7524059999996098,
+        41.36524500000087
+      ],
+      "rssKiB": 11548,
+      "pssKiB": 9053,
+      "idleProcesses": 1,
+      "idleProcessCommands": [
+        "pilsner"
+      ]
+    },
+    {
+      "sequence": 2,
+      "product": "paseo-0.20.1",
+      "spawnToHealthyMs": 2184.6894230000034,
+      "coldMs": 2189.3540330000033,
+      "reconnectMs": [
+        1.6147989999990386,
+        1.2256249999991269,
+        1.6190150000002177
+      ],
+      "ptyMs": [
+        7.313676000001578,
+        7.552907000001142,
+        7.4099480000004405
+      ],
+      "rssKiB": 864772,
+      "pssKiB": 700883,
+      "idleProcesses": 5,
+      "idleProcessCommands": [
+        "@getpaseo/cli/dist/index.js",
+        "@getpaseo/server/dist/server/server/plugins/compiler-worker.js",
+        "other",
+        "other",
+        "other"
+      ]
+    },
+    {
+      "sequence": 2,
+      "product": "pilsner",
+      "spawnToHealthyMs": 102.20162500000151,
+      "coldMs": 102.94610600000306,
+      "reconnectMs": [
+        0.8449870000004012,
+        0.536497999997664,
+        0.631532999999763
+      ],
+      "ptyMs": [
+        41.36541099999886,
+        1.091841999997996,
+        0.5319810000000871
+      ],
+      "rssKiB": 11664,
+      "pssKiB": 9159,
+      "idleProcesses": 1,
+      "idleProcessCommands": [
+        "pilsner"
+      ]
+    },
+    {
+      "sequence": 2,
+      "product": "paseo-0.21.3",
+      "spawnToHealthyMs": 2018.7993070000011,
+      "coldMs": 2023.6530349999994,
+      "reconnectMs": [
+        1.699625000001106,
+        0.9615439999979571,
+        1.0913580000014917
+      ],
+      "ptyMs": [
+        9.135817000002135,
+        8.232206000000588,
+        8.008889000000636
+      ],
+      "rssKiB": 647504,
+      "pssKiB": 483945,
+      "idleProcesses": 5,
+      "idleProcessCommands": [
+        "@getpaseo/cli/dist/index.js",
+        "@getpaseo/server/dist/server/server/plugins/compiler-worker.js",
+        "other",
+        "other",
+        "other"
+      ]
+    },
+    {
+      "sequence": 3,
+      "product": "pilsner",
+      "spawnToHealthyMs": 58.48310499999934,
+      "coldMs": 59.35117199999877,
+      "reconnectMs": [
+        0.7128020000018296,
+        0.575170000000071,
+        0.5399399999987509
+      ],
+      "ptyMs": [
+        0.5011539999977686,
+        40.40271700000085,
+        41.002001000000746
+      ],
+      "rssKiB": 11928,
+      "pssKiB": 9427,
+      "idleProcesses": 1,
+      "idleProcessCommands": [
+        "pilsner"
+      ]
+    },
+    {
+      "sequence": 3,
+      "product": "paseo-0.21.3",
+      "spawnToHealthyMs": 2143.549472999999,
+      "coldMs": 2147.398545,
+      "reconnectMs": [
+        1.0166470000003756,
+        0.8300840000010794,
+        0.7856940000019677
+      ],
+      "ptyMs": [
+        8.028196999999636,
+        7.612268999997468,
+        6.85839599999963
+      ],
+      "rssKiB": 645256,
+      "pssKiB": 481684,
+      "idleProcesses": 5,
+      "idleProcessCommands": [
+        "@getpaseo/cli/dist/index.js",
+        "@getpaseo/server/dist/server/server/plugins/compiler-worker.js",
+        "other",
+        "other",
+        "other"
+      ]
+    },
+    {
+      "sequence": 3,
+      "product": "paseo-0.20.1",
+      "spawnToHealthyMs": 2732.0345220000017,
+      "coldMs": 2734.849999000002,
+      "reconnectMs": [
+        3.637561999999889,
+        1.2432069999995292,
+        1.2753840000004857
+      ],
+      "ptyMs": [
+        7.88755300000048,
+        7.976423000000068,
+        7.6662969999997586
+      ],
+      "rssKiB": 865860,
+      "pssKiB": 702031,
+      "idleProcesses": 5,
+      "idleProcessCommands": [
+        "@getpaseo/cli/dist/index.js",
+        "@getpaseo/server/dist/server/server/plugins/compiler-worker.js",
+        "other",
+        "other",
+        "other"
+      ]
+    },
+    {
+      "sequence": 4,
+      "product": "paseo-0.21.3",
+      "spawnToHealthyMs": 2445.2073070000006,
+      "coldMs": 2452.364786000002,
+      "reconnectMs": [
+        0.8967330000014044,
+        0.7530189999961294,
+        0.7434630000061588
+      ],
+      "ptyMs": [
+        7.134441999995033,
+        8.034303000000364,
+        7.076241000002483
+      ],
+      "rssKiB": 649808,
+      "pssKiB": 485966,
+      "idleProcesses": 5,
+      "idleProcessCommands": [
+        "@getpaseo/cli/dist/index.js",
+        "@getpaseo/server/dist/server/server/plugins/compiler-worker.js",
+        "other",
+        "other",
+        "other"
+      ]
+    },
+    {
+      "sequence": 4,
+      "product": "paseo-0.20.1",
+      "spawnToHealthyMs": 2481.8846669999984,
+      "coldMs": 2484.6955180000004,
+      "reconnectMs": [
+        4.511241000000155,
+        1.238060999996378,
+        1.897155999999086
+      ],
+      "ptyMs": [
+        7.702746000002662,
+        7.360469999999623,
+        7.544366000001901
+      ],
+      "rssKiB": 863588,
+      "pssKiB": 699582,
+      "idleProcesses": 5,
+      "idleProcessCommands": [
+        "@getpaseo/cli/dist/index.js",
+        "@getpaseo/server/dist/server/server/plugins/compiler-worker.js",
+        "other",
+        "other",
+        "other"
+      ]
+    },
+    {
+      "sequence": 4,
+      "product": "pilsner",
+      "spawnToHealthyMs": 48.368264999997336,
+      "coldMs": 49.787312000000384,
+      "reconnectMs": [
+        0.7301430000006803,
+        0.5306769999951939,
+        0.46621000000595814
+      ],
+      "ptyMs": [
+        42.98699399999896,
+        43.06879100000515,
+        42.98178099999495
+      ],
+      "rssKiB": 11964,
+      "pssKiB": 9461,
+      "idleProcesses": 1,
+      "idleProcessCommands": [
+        "pilsner"
+      ]
+    },
+    {
+      "sequence": 5,
+      "product": "paseo-0.20.1",
+      "spawnToHealthyMs": 2456.7687399999995,
+      "coldMs": 2460.1712540000008,
+      "reconnectMs": [
+        5.76766000000498,
+        2.8210939999989932,
+        4.386131999999634
+      ],
+      "ptyMs": [
+        4.8353209999986575,
+        8.243686000001617,
+        4.482749999995576
+      ],
+      "rssKiB": 866656,
+      "pssKiB": 702668,
+      "idleProcesses": 5,
+      "idleProcessCommands": [
+        "@getpaseo/cli/dist/index.js",
+        "@getpaseo/server/dist/server/server/plugins/compiler-worker.js",
+        "other",
+        "other",
+        "other"
+      ]
+    },
+    {
+      "sequence": 5,
+      "product": "pilsner",
+      "spawnToHealthyMs": 145.3549520000015,
+      "coldMs": 146.0773180000033,
+      "reconnectMs": [
+        0.626393000005919,
+        0.5450570000029984,
+        0.5097250000035274
+      ],
+      "ptyMs": [
+        40.98109000000113,
+        42.04048799999873,
+        41.98192199999903
+      ],
+      "rssKiB": 11676,
+      "pssKiB": 9234,
+      "idleProcesses": 1,
+      "idleProcessCommands": [
+        "pilsner"
+      ]
+    },
+    {
+      "sequence": 5,
+      "product": "paseo-0.21.3",
+      "spawnToHealthyMs": 2453.183097999994,
+      "coldMs": 2458.2302009999985,
+      "reconnectMs": [
+        1.267345000000205,
+        1.0987119999990682,
+        0.9813730000023497
+      ],
+      "ptyMs": [
+        7.574210999999195,
+        7.499601000003167,
+        7.551618999998027
+      ],
+      "rssKiB": 648596,
+      "pssKiB": 484752,
+      "idleProcesses": 5,
+      "idleProcessCommands": [
+        "@getpaseo/cli/dist/index.js",
+        "@getpaseo/server/dist/server/server/plugins/compiler-worker.js",
+        "other",
+        "other",
+        "other"
+      ]
+    },
+    {
+      "sequence": 6,
+      "product": "pilsner",
+      "spawnToHealthyMs": 147.25313300000562,
+      "coldMs": 148.05135500000324,
+      "reconnectMs": [
+        0.594797000005201,
+        0.3743140000005951,
+        0.33607499999925494
+      ],
+      "ptyMs": [
+        41.000794999999925,
+        41.91221399999631,
+        41.09405300000071
+      ],
+      "rssKiB": 11572,
+      "pssKiB": 9114,
+      "idleProcesses": 1,
+      "idleProcessCommands": [
+        "pilsner"
+      ]
+    },
+    {
+      "sequence": 6,
+      "product": "paseo-0.21.3",
+      "spawnToHealthyMs": 2263.9433650000065,
+      "coldMs": 2268.9681520000013,
+      "reconnectMs": [
+        2.151345999998739,
+        1.7534450000021025,
+        1.923783000005642
+      ],
+      "ptyMs": [
+        7.71016999999847,
+        7.752669999994396,
+        7.7250870000061695
+      ],
+      "rssKiB": 649616,
+      "pssKiB": 485788,
+      "idleProcesses": 5,
+      "idleProcessCommands": [
+        "@getpaseo/cli/dist/index.js",
+        "@getpaseo/server/dist/server/server/plugins/compiler-worker.js",
+        "other",
+        "other",
+        "other"
+      ]
+    },
+    {
+      "sequence": 6,
+      "product": "paseo-0.20.1",
+      "spawnToHealthyMs": 2275.0224080000044,
+      "coldMs": 2280.0480520000056,
+      "reconnectMs": [
+        1.022766000001866,
+        0.7992880000019795,
+        0.7650940000021365
+      ],
+      "ptyMs": [
+        7.740966999997909,
+        7.847628000003169,
+        7.173129000002518
+      ],
+      "rssKiB": 866172,
+      "pssKiB": 702118,
+      "idleProcesses": 5,
+      "idleProcessCommands": [
+        "@getpaseo/cli/dist/index.js",
+        "@getpaseo/server/dist/server/server/plugins/compiler-worker.js",
+        "other",
+        "other",
+        "other"
+      ]
+    },
+    {
+      "sequence": 7,
+      "product": "paseo-0.21.3",
+      "spawnToHealthyMs": 2030.4107709999953,
+      "coldMs": 2033.4101999999984,
+      "reconnectMs": [
+        1.2592399999994086,
+        1.0963799999954063,
+        1.0305520000038086
+      ],
+      "ptyMs": [
+        7.037324999997509,
+        8.388274000004458,
+        7.819040000002133
+      ],
+      "rssKiB": 648764,
+      "pssKiB": 484841,
+      "idleProcesses": 5,
+      "idleProcessCommands": [
+        "@getpaseo/cli/dist/index.js",
+        "@getpaseo/server/dist/server/server/plugins/compiler-worker.js",
+        "other",
+        "other",
+        "other"
+      ]
+    },
+    {
+      "sequence": 7,
+      "product": "paseo-0.20.1",
+      "spawnToHealthyMs": 2918.017077000004,
+      "coldMs": 2921.0442600000024,
+      "reconnectMs": [
+        1.4364199999981793,
+        1.2080560000031255,
+        1.5992580000020098
+      ],
+      "ptyMs": [
+        8.02990399999544,
+        8.636893999995664,
+        8.585786000003282
+      ],
+      "rssKiB": 866392,
+      "pssKiB": 702509,
+      "idleProcesses": 5,
+      "idleProcessCommands": [
+        "@getpaseo/cli/dist/index.js",
+        "@getpaseo/server/dist/server/server/plugins/compiler-worker.js",
+        "other",
+        "other",
+        "other"
+      ]
+    },
+    {
+      "sequence": 7,
+      "product": "pilsner",
+      "spawnToHealthyMs": 72.77472699999635,
+      "coldMs": 73.6554479999977,
+      "reconnectMs": [
+        2.4418019999939133,
+        4.663271000004897,
+        1.9959519999974873
+      ],
+      "ptyMs": [
+        42.816460000001825,
+        42.784544000001915,
+        40.902054999998654
+      ],
+      "rssKiB": 11740,
+      "pssKiB": 9143,
+      "idleProcesses": 1,
+      "idleProcessCommands": [
+        "pilsner"
+      ]
+    },
+    {
+      "sequence": 8,
+      "product": "paseo-0.20.1",
+      "spawnToHealthyMs": 2993.1686100000006,
+      "coldMs": 2998.0556389999983,
+      "reconnectMs": [
+        1.290579999993497,
+        0.9715279999945778,
+        1.0824070000016945
+      ],
+      "ptyMs": [
+        5.054122000001371,
+        12.133461999997962,
+        11.23829000000842
+      ],
+      "rssKiB": 862340,
+      "pssKiB": 698585,
+      "idleProcesses": 5,
+      "idleProcessCommands": [
+        "@getpaseo/cli/dist/index.js",
+        "@getpaseo/server/dist/server/server/plugins/compiler-worker.js",
+        "other",
+        "other",
+        "other"
+      ]
+    },
+    {
+      "sequence": 8,
+      "product": "pilsner",
+      "spawnToHealthyMs": 741.6090149999945,
+      "coldMs": 742.483017999999,
+      "reconnectMs": [
+        0.9402520000003278,
+        0.3006710000045132,
+        0.2702069999941159
+      ],
+      "ptyMs": [
+        40.9820699999982,
+        0.6241840000002412,
+        0.3359330000093905
+      ],
+      "rssKiB": 11540,
+      "pssKiB": 8978,
+      "idleProcesses": 1,
+      "idleProcessCommands": [
+        "pilsner"
+      ]
+    },
+    {
+      "sequence": 8,
+      "product": "paseo-0.21.3",
+      "spawnToHealthyMs": 2026.6421520000004,
+      "coldMs": 2029.6106480000017,
+      "reconnectMs": [
+        1.6487830000114627,
+        1.5223380000097677,
+        1.5216619999991963
+      ],
+      "ptyMs": [
+        7.908877000008943,
+        7.432208000012906,
+        7.557828999997582
+      ],
+      "rssKiB": 646300,
+      "pssKiB": 482877,
+      "idleProcesses": 5,
+      "idleProcessCommands": [
+        "@getpaseo/cli/dist/index.js",
+        "@getpaseo/server/dist/server/server/plugins/compiler-worker.js",
+        "other",
+        "other",
+        "other"
+      ]
+    }
+  ]
+}
