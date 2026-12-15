@@ -1,0 +1,79 @@
+# Linux host benchmark
+
+This measures local daemon readiness, authenticated reconnect, idle process-tree
+memory, and PTY round trip. The benchmark uses the existing Pilsner release
+binary and its matching `pilsner-terminal-worker`, and the published Paseo CLI
+and server packages for these frozen releases:
+
+| Paseo | Source commit reported by npm for both packages |
+| --- | --- |
+| 0.21.3 | `78ce8ef31e010c3aaa8045b946b644d2a57e6db1` |
+| 0.20.1 | `ccec0727196aa4790a681349656ac01bdd51100e` |
+
+Run on Linux x86-64 with Node 22, npm, Rust, Python 3, and Bubblewrap with
+unprivileged namespaces enabled. Stage disposable package trees in a new,
+writable directory outside the checkout. This is the only step that downloads
+packages; it uses the committed npm locks and disables lifecycle scripts.
+Both locks include the prebuilt Linux x86-64 `node-pty` package.
+
+```sh
+bash benchmarks/stage.sh /path/to/new-fixtures
+bash benchmarks/run.sh /path/to/release/pilsner \
+  /path/to/new-fixtures/0.21.3 /path/to/new-fixtures/0.20.1 \
+  9 /path/to/new-result.json
+```
+
+The matching worker must be beside the Pilsner executable. The Pilsner
+executables and npm locks are identified by SHA-256 in the output. The runner
+mounts the staged package trees read-only in a fresh Bubblewrap PID and network
+namespace. It mounts no developer home, exposes no host network interface, and
+uses a small executable allowlist on PATH. Each daemon runs in the foreground
+with a fresh home, generated local credential, and an ephemeral IPv4 loopback
+port. Paseo relay, web UI, voice, dictation and optional plugins are disabled.
+No provider session, desktop app, or remote service is used. The runner exits
+on probe failure and emits raw results only if all trials pass. Product order
+rotates; a multiple of three gives each product the same number of trials in
+each position.
+
+- **Cold readiness:** milliseconds from immediately before spawn to the first
+  authenticated WebSocket server identity. The separately reported HTTP
+  readiness checkpoint includes verified listener discovery, credential
+  availability, and a successful health request.
+- **Cached reconnect:** milliseconds from creating a new local WebSocket to
+  receiving the same server identity, using the already-known endpoint,
+  credential and client ID. Three measured reconnects follow one warm-up
+  on each daemon. This measures the local protocol path, without discovery
+  or UI rendering.
+- **Idle memory:** one snapshot 350 ms after closing the first connection and
+  before registering a workspace or starting a terminal. RSS and proportional
+  set size (PSS) are summed across the verified daemon and its descendants.
+  RSS can count shared pages multiple times; prefer PSS for comparisons.
+- **PTY round trip:** milliseconds from sending an input frame to receiving
+  the matching, freshly generated shell output through the subscribed
+  WebSocket. Each trial uses `/bin/sh` and discards the first round trip.
+  Workspace registration, PTY creation and subscription happen outside the
+  timed section. Input echo cannot produce the full output marker.
+
+These are single-host measurements on new processes and homes. The benchmark
+does not drop the kernel file cache or pin CPU scheduling, and readiness
+polling adds some detection time. A single idle sample does not represent
+memory under load. Version-specific background processes remain part of the
+measurements. The results do not establish remote, GUI, or provider performance.
+
+The [reference run](comparison.json) used the existing release binary on an
+Intel Core i5-14600K host running Ubuntu 26.04.1, with Node 22.23.3. The raw
+JSON records all nine trials per product and all measured reconnect and PTY
+samples. Medians, with observed minima and maxima in brackets:
+
+| Measure | Pilsner | Paseo 0.21.3 | Paseo 0.20.1 |
+| --- | ---: | ---: | ---: |
+| HTTP readiness, ms | 102.2 [48.4, 1221.9] | 2263.9 [2018.8, 5313.3] | 2481.9 [2184.7, 3244.6] |
+| Authenticated readiness, ms | 102.9 [49.8, 1226.7] | 2269.0 [2023.7, 5327.9] | 2484.7 [2189.4, 3247.7] |
+| Cached reconnect, ms | 0.595 [0.270, 4.663] | 1.259 [0.743, 2.292] | 1.291 [0.765, 5.768] |
+| Idle RSS, MiB | 11.4 [11.3, 11.7] | 633.4 [609.0, 634.9] | 844.5 [842.1, 846.3] |
+| Idle PSS, MiB | 8.94 [8.77, 9.24] | 473.39 [449.15, 474.95] | 684.52 [682.21, 686.20] |
+| PTY round trip, ms | 41.00 [0.34, 43.07] | 7.71 [6.86, 9.14] | 7.70 [4.48, 12.13] |
+
+Pilsner used one process at the idle snapshot. Each Paseo release used five,
+including the bundled compiler worker, even with optional plugins disabled.
+The Pilsner PTY samples clustered below 1.1 ms and around 40-43 ms.
