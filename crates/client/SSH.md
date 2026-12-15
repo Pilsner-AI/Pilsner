@@ -34,6 +34,12 @@ or manual dispatch with an uncertain outcome, inspect the remote state
 and reuse the same `--key` and arguments to recover the original receipt.
 Directory subscriptions and synchronization are not part of this protocol.
 
+`agent detach` requires `agentDetach:1` in the SSH readiness record and
+`features.agentDetach:true` from the daemon. The bridge forwards only the
+correlated exact-agent request. Launch-scoped clients resolve the target
+inside the inherited workspace before sending it. This removes the parent
+link; close an attached view separately with Ctrl+C.
+
 The optional terminal extension keeps the version 1 JSON handshake. A
 server advertises `terminalBinary:1` in its ready record. A supporting
 client selects it with `{"type":"pilsner.ssh.enable","terminalBinary":1}`

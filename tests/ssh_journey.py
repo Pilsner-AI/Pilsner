@@ -39,6 +39,20 @@ if os.environ.get("PILSNER_SSH_FIXTURE_INVALID"):
     sys.stdout.buffer.flush()
     sys.stdin.buffer.read()
     sys.exit(0)
+if (legacy_detach := os.environ.get("PILSNER_SSH_FIXTURE_DETACH_LEGACY")):
+    ready = {"type":"pilsner.ssh.ready","version":1,
+             "serverInfo":{"status":"server_info","serverId":"older-detach",
+                           "features":{"agentDetach":legacy_detach == "bridge"}}}
+    if legacy_detach == "host":
+        ready["agentDetach"] = 1
+    body = json.dumps(ready).encode()
+    sys.stdout.buffer.write(len(body).to_bytes(4, "big") + body)
+    sys.stdout.buffer.flush()
+    request = sys.stdin.buffer.read()
+    with open(os.environ["PILSNER_SSH_FIXTURE_DETACH_PROOF"], "wb") as proof:
+        proof.write(request if request else b"closed-without-request")
+    assert request == b""
+    sys.exit(0)
 if os.environ.get("PILSNER_SSH_FIXTURE_LEGACY"):
     def write(value):
         body = json.dumps(value).encode()
@@ -76,7 +90,7 @@ reply(state, {"sessionFile":str(root / "synthetic-session.jsonl")})
 prompt = read()
 assert prompt["type"] == "prompt"
 name = prompt["message"]
-assert name in {"stream-direct", "stream-ssh", "scheduled-ssh"}, name
+assert name in {"stream-direct", "stream-ssh", "scheduled-ssh", "detach-child", "detach-foreign"}, name
 with (root / "prompts").open("a") as log:
     log.write(name + "\n")
 reply(prompt)
@@ -97,7 +111,8 @@ with tempfile.TemporaryDirectory(prefix="pilsner-ssh-") as path:
     provider_file.write_text(provider)
     (home / "config.json").write_text(json.dumps({
         "listen": "127.0.0.1:0",
-        "providers": {"pi": {"command": "python3", "args": [str(provider_file), str(root)]}},
+        "providers": {"pi": {"command": "python3", "args": [str(provider_file), str(root)],
+                               "models": [{"id":"fixture"}]}},
     }))
     checkout = root / "workspace"
     checkout.mkdir()
@@ -112,6 +127,7 @@ with tempfile.TemporaryDirectory(prefix="pilsner-ssh-") as path:
         PILSNER_SSH_FIXTURE_HOME=str(home),
         PILSNER_SSH_FIXTURE_BINARY=str(binary),
         PILSNER_SSH_FIXTURE_CALLS=str(root / "calls"),
+        PILSNER_SSH_FIXTURE_DETACH_PROOF=str(root / "detach-proof"),
     )
     uri = "ssh://fixture-user@fixture-alias:2222?home=" + quote(str(home), safe="")
 
@@ -119,8 +135,8 @@ with tempfile.TemporaryDirectory(prefix="pilsner-ssh-") as path:
         scope = ["--host", uri, "--home", caller_home] if remote else ["--home", home]
         return [binary, *scope, *args]
 
-    def execute(*args, remote=False, fail=False):
-        result = subprocess.run(command("--json", *args, remote=remote), env=env,
+    def execute(*args, remote=False, fail=False, scope=None):
+        result = subprocess.run(command("--json", *args, remote=remote), env={**env, **(scope or {})},
                                 capture_output=True, text=True, timeout=20)
         if fail:
             assert result.returncode != 0, (args, result.stdout)
@@ -265,11 +281,48 @@ with tempfile.TemporaryDirectory(prefix="pilsner-ssh-") as path:
         env["PILSNER_SSH_FIXTURE_LEGACY"] = "1"
         assert execute("daemon", "status", remote=True)["serverId"] == "older-bridge"
         del env["PILSNER_SSH_FIXTURE_LEGACY"]
+        for missing, diagnostic in [("bridge", "SSH bridge"), ("host", "does not support removing")]:
+            proof = root / "detach-proof"
+            proof.unlink(missing_ok=True)
+            env["PILSNER_SSH_FIXTURE_DETACH_LEGACY"] = missing
+            assert diagnostic in execute("agent", "detach", agent["id"], remote=True, fail=True)
+            assert proof.read_bytes() == b"closed-without-request"
+            del env["PILSNER_SSH_FIXTURE_DETACH_LEGACY"]
+        for workspace_id, prompt in [(ws["id"], "detach-child"), (explicit["workspaceId"], "detach-foreign")]:
+            parent = execute("rpc", "agent.create", json.dumps({
+                "workspaceId": workspace_id, "provider":"pi", "title":"Parent fixture",
+            }))
+            value = execute("rpc", "mcp.agent.create", json.dumps({
+                "agent":parent["id"], "workspace":workspace_id,
+                "args":{"provider":"pi/fixture","title":"Child fixture","initialPrompt":prompt,
+                        "notifyOnFinish":False},
+            }))
+            assert value["parentAgentId"] == parent["id"]
+            (root / (prompt + ".release")).touch()
+            assert execute("wait", value["agentId"])["status"] == "idle"
+            if workspace_id == ws["id"]:
+                child = value["agentId"]
+            else:
+                foreign, foreign_owner = value["agentId"], parent["id"]
+        scope = {"PILSNER_WORKSPACE_ID":ws["id"], "PILSNER_AGENT_SERVER_ID":local["serverId"]}
+        assert "different host" in execute("detach", child, remote=True, fail=True,
+                                          scope={**scope, "PILSNER_AGENT_SERVER_ID":"wrong-host"})
+        assert "cannot verify" in execute("detach", child, remote=True, fail=True,
+                                           scope={"PILSNER_WORKSPACE_ID":ws["id"]})
+        assert "not found" in execute("detach", foreign, remote=True, fail=True, scope=scope).lower()
+        for _ in range(2):
+            assert execute("detach", child[:-5], remote=True, scope=scope) == {
+                "agentId":child,"status":"detached",
+            }
+        assert execute("agent", "inspect", child)["parentId"] is None
+        assert execute("agent", "inspect", child)["status"] == "idle"
+        assert execute("agent", "inspect", foreign)["parentId"] == foreign_owner
+        print("PASS: SSH detach negotiates daemon and bridge capabilities, preserves out-of-scope relationships")
         stream_journey(ws["id"], remote=False)
         stream_journey(ws["id"], remote=True)
         schedule_journey()
         assert (root / "prompts").read_text().splitlines() == [
-            "stream-direct", "stream-ssh", "scheduled-ssh"]
+            "detach-child", "detach-foreign", "stream-direct", "stream-ssh", "scheduled-ssh"]
         assert not caller_home.exists()
         child_pids = {int(line) for line in (root / "calls").read_text().splitlines()}
         assert len(child_pids) >= 10

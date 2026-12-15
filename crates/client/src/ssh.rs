@@ -131,6 +131,7 @@ pub(crate) struct Channel {
     input: Option<ChildStdin>,
     output: Reader<ChildStdout>,
     child: Child,
+    agent_detach: Option<bool>,
 }
 
 impl Channel {
@@ -154,6 +155,7 @@ impl Channel {
             input: Some(input),
             output: Reader::new(output),
             child,
+            agent_detach: None,
         })
     }
 
@@ -172,6 +174,17 @@ impl Channel {
             self.terminals() || !terminal_request(&value["message"]),
             "SSH peer does not support terminal frames"
         );
+        let msg = &value["message"];
+        if msg["type"] == "agent.detach.request" {
+            ensure!(
+                self.agent_detach == Some(true),
+                "SSH peer does not support agent detach"
+            );
+            ensure!(
+                value["type"] == "session" && detach_request(msg),
+                "invalid SSH agent detach request"
+            );
+        }
         self.send_frame(&serde_json::to_vec(value)?, false).await
     }
 
@@ -196,7 +209,16 @@ impl Channel {
 
     pub(crate) async fn receive(&mut self) -> Result<Incoming> {
         match self.output.next().await {
-            Ok(Some(value)) => Ok(value),
+            Ok(Some(value)) => {
+                // Only the initial readiness record can negotiate detach.
+                if self.agent_detach.is_none() {
+                    self.agent_detach = Some(matches!(&value, Incoming::Json(ready)
+                        if ready["type"] == "pilsner.ssh.ready" && ready["version"] == 1
+                        && ready["agentDetach"] == 1
+                        && ready["serverInfo"]["features"]["agentDetach"] == true));
+                }
+                Ok(value)
+            }
             Ok(None) => {
                 let status = self.child.try_wait().ok().flatten();
                 anyhow::bail!(
@@ -226,6 +248,16 @@ impl Channel {
     }
 }
 
+impl Client {
+    /// Whether the transport can carry parent detach requests. Host authorization still applies.
+    pub fn supports_agent_detach_transport(&self) -> bool {
+        match &self.transport {
+            Transport::Direct(_) => true,
+            Transport::Ssh(channel) => channel.agent_detach == Some(true),
+        }
+    }
+}
+
 fn terminal_offer() -> Value {
     json!({"type":"pilsner.ssh.enable","terminalBinary":1})
 }
@@ -250,9 +282,11 @@ pub async fn serve_ssh_stdio(
         "SSH stdio requires a direct local client"
     );
     let mut input = Reader::new(input);
+    let agent_detach = client.info["features"]["agentDetach"] == true;
     write(
         &mut output,
-        &json!({"type":"pilsner.ssh.ready","version":1,"terminalBinary":1,"serverInfo":client.info}),
+        &json!({"type":"pilsner.ssh.ready","version":1,"terminalBinary":1,"agentDetach":1,
+                "serverInfo":client.info}),
     )
     .await?;
     let mut first = true;
@@ -272,7 +306,8 @@ pub async fn serve_ssh_stdio(
                     Incoming::Json(frame) => {
                         let msg=&frame["message"];
                         ensure!(frame["type"]=="session" && (valid_request(msg)
-                            || (input.terminals && terminal_request(msg))), "invalid Pilsner SSH request");
+                            || (input.terminals && terminal_request(msg))
+                            || (agent_detach && detach_request(msg))), "invalid Pilsner SSH request");
                         timeout(WRITE_DEADLINE,client.send(frame)).await??;
                     }
                     Incoming::Binary(bytes) => {
@@ -322,6 +357,21 @@ fn correlated(msg: &Value) -> bool {
         && msg["requestId"]
             .as_str()
             .is_some_and(|s| !s.trim().is_empty() && s.len() <= 256)
+}
+
+fn detach_request(msg: &Value) -> bool {
+    msg["type"] == "agent.detach.request"
+        && msg.as_object().is_some_and(|fields| fields.len() == 3)
+        && correlated(msg)
+        && msg["requestId"].as_str().is_some_and(safe_detach_field)
+        && msg["agentId"].as_str().is_some_and(safe_detach_field)
+}
+
+fn safe_detach_field(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 256
+        && value.trim() == value
+        && !value.chars().any(char::is_control)
 }
 
 fn valid_request(msg: &Value) -> bool {
@@ -547,6 +597,27 @@ mod tests {
         assert!(!valid_request(
             &json!({"type":"schedule/bulk","requestId":"unknown"})
         ));
+    }
+
+    #[test]
+    fn parent_detach_only_accepts_bounded_correlated_requests() {
+        let request =
+            json!({"type":"agent.detach.request","requestId":"detach","agentId":"agt_fixture"});
+        assert!(detach_request(&request));
+        assert!(!valid_request(&request));
+        for (key, value) in [
+            ("agentId", json!("")),
+            ("agentId", json!(" agt_fixture")),
+            ("agentId", json!("x".repeat(257))),
+            ("requestId", json!("line\nbreak")),
+            ("workspaceId", json!("ws_injected")),
+            ("agentIds", json!(["agt_fixture"])),
+            ("subscribe", json!({})),
+        ] {
+            let mut malformed = request.clone();
+            malformed[key] = value;
+            assert!(!detach_request(&malformed));
+        }
     }
 
     #[test]

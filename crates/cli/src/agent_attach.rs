@@ -104,10 +104,6 @@ async fn detach_remote(home: &Path, host: Option<&str>, target: &str) -> Result<
         "a valid agent ID or prefix is required"
     );
     let scope = Scope::from_env()?;
-    ensure!(
-        !host.is_some_and(|host| host.starts_with("ssh://")),
-        "Detach is unavailable over this SSH bridge. Press Ctrl+C to close an attached view."
-    );
     let mut client = crate::connect(home, host).await?;
     let result = remove_parent(&mut client, &scope, target, host.is_some()).await;
     let _ = client.close().await;
@@ -124,6 +120,10 @@ async fn remove_parent(
     ensure!(
         client.info["features"]["agentDetach"] == true,
         "This host does not support removing agent parent links. Press Ctrl+C to close an attached view."
+    );
+    ensure!(
+        client.supports_agent_detach_transport(),
+        "This SSH bridge does not support agent detach. Update the remote Pilsner CLI."
     );
     let deadline = Instant::now() + LOOKUP_LIMIT;
     let id = if scope.is_bound() {
