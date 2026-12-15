@@ -18,6 +18,12 @@ const TOOLS: &[(&str, &str, &str, &str)] = &[
         "Stop an agent's current turn and hold pending prompts so they can be reviewed and sent later.",
     ),
     (
+        "kill_agent",
+        "mcp.agent.close",
+        "Kill agent",
+        "Close an agent's current runtime and hold pending prompts. Its history remains available, and an explicit new prompt can resume it.",
+    ),
+    (
         "archive_agent",
         "mcp.agent.archive",
         "Archive agent",

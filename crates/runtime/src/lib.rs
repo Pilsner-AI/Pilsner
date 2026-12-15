@@ -603,12 +603,28 @@ impl Actor {
 
     async fn close(mut self) {
         if let Some(mut active) = self.active.take() {
+            if let Some(event) = active.terminal.take() {
+                self.emit(RuntimeEvent::Provider {
+                    id: active.id,
+                    event,
+                })
+                .await;
+                return;
+            }
             let stop = active.control.cancel();
             tokio::pin!(stop);
+            let mut requested = false;
             loop {
                 tokio::select! {
-                    _ = &mut stop => return,
-                    event = active.events.recv() => if event.is_none_or(|e| e.is_terminal()) { return; },
+                    _ = &mut stop, if !requested => requested = true,
+                    event = active.events.recv() => {
+                        let Some(event) = event else { return };
+                        let terminal = event.is_terminal();
+                        self.emit(RuntimeEvent::Provider { id: active.id, event }).await;
+                        // The provider reports a terminal event only after
+                        // reaping the child. Its cancel reply may come earlier.
+                        if terminal { return; }
+                    }
                 }
             }
         }

@@ -136,12 +136,8 @@ impl Host {
         } else {
             serde_json::from_value(args["activeTurnBehavior"].clone())?
         };
-        let worker = self.workers.lock().await.get(&id).cloned();
-        let _guard = if let Some(w) = &worker {
-            Some(w.dispatch.lock().await)
-        } else {
-            None
-        };
+        let worker = self.lock_worker(&id).await;
+        let worker = worker.as_ref().map(|(worker, _)| worker);
         let grants = self.grants.clone();
         let agent = id.clone();
         let actor = principal.clone();
@@ -149,7 +145,7 @@ impl Host {
             "clientMessageId":args["clientMessageId"],"clientQueueId":args["clientQueueId"]});
         let method = action.to_owned();
         let policy = self.policy.clone();
-        let launch = worker.as_ref().map(Worker::scope);
+        let launch = worker.map(Worker::scope);
         let (record, mut receipt, behavior) = self
             .db
             .call(move |db| {
@@ -289,7 +285,7 @@ impl Host {
             let msg = string(&receipt, "messageId")?;
             // Steering never grants permission to stop a turn. On rejection
             // the original queue record stays eligible for normal dispatch.
-            let applied = if let Some(w) = &worker {
+            let applied = if let Some(w) = worker {
                 self.active_control(w, &id, &msg, behavior).await?
             } else {
                 false

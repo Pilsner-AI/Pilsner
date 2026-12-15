@@ -14,7 +14,8 @@ from mcp_fixture import FixtureHost
 
 def provider(root):
     agent = os.environ["PILSNER_AGENT_ID"]
-    thread, turn = f"thread-{agent}", f"turn-{os.getpid()}"
+    pid = os.getpid()
+    thread, turn = f"thread-{agent}", f"turn-{pid}"
 
     def emit(**value):
         print(json.dumps({"jsonrpc": "2.0", **value}), flush=True)
@@ -22,6 +23,7 @@ def provider(root):
     def notify(method, **params):
         emit(method=method, params={"threadId": thread, **params})
 
+    active_prompt = None
     with (root / f"{agent}.jsonl").open("a", encoding="utf-8") as log:
         for line in sys.stdin:
             request = json.loads(line)
@@ -34,9 +36,11 @@ def provider(root):
             elif method in ("thread/start", "thread/resume"):
                 if method == "thread/resume":
                     assert params["threadId"] == thread
+                print(json.dumps({"method": method, "pid": pid}), file=log, flush=True)
                 result = {"thread": {"id": thread}}
             elif method == "turn/start":
                 prompt = params["input"][0]["text"]
+                active_prompt = prompt
                 print(json.dumps({"method": method, "prompt": prompt}), file=log, flush=True)
                 emit(id=request["id"], result={"turn": {"id": turn}})
                 notify("turn/started", turn={"id": turn})
@@ -48,6 +52,8 @@ def provider(root):
                 assert params == {"threadId": thread, "turnId": turn}
                 print(json.dumps({"method": method}), file=log, flush=True)
                 emit(id=request["id"], result={})
+                if active_prompt == "hold: close this runtime":
+                    notify("item/agentMessage/delta", turnId=turn, delta="last output before close")
                 notify("turn/completed", turn={"id": turn, "status": "interrupted"})
                 continue
             elif method == "turn/steer":
@@ -171,9 +177,12 @@ def exercise(binary, root):
         target = create(first, "Target fixture")
         other = create(second, "Other workspace")
         tools = {obj["name"]: obj for obj in mcp_rpc("tools/list", {})["result"]["tools"]}
-        for name in ("send_agent_prompt", "cancel_agent", "archive_agent", "send_prompt", "stop_agent"):
+        for name in ("send_agent_prompt", "cancel_agent", "kill_agent", "archive_agent",
+                     "send_prompt", "stop_agent"):
             assert name in tools
         assert tools["send_agent_prompt"]["inputSchema"]["required"] == ["agentId", "prompt"]
+        assert tools["kill_agent"]["inputSchema"]["required"] == ["agentId"]
+        assert tools["kill_agent"]["outputSchema"]["required"] == ["success"]
 
         send(other, "cross-workspace", caller=caller, fail="host")
         failed_rpc("mcp.agent.send", "Agent not found", agent=caller,
@@ -256,8 +265,56 @@ def exercise(binary, root):
         until(lambda: saw(other, "completed"))
         assert tool("stop_agent", id=other) == {"result": {"stopped": False}}
 
+        closing = create(first, "Close fixture")
+        tool("kill_agent", agentId=closing, unknown=True, fail="invalid")
+        tool("kill_agent", agentId=closing, caller=caller[:16], fail="host")
+        tool("kill_agent", agentId=closing, workspace=second, fail="host")
+        assert tool("get_agent_status", agentId=closing)["status"] == "idle"
+        assert tool("kill_agent", agentId=closing, version="2025-03-26") == {"success": True}
+        assert not (root / f"{closing}.jsonl").exists(), "closing idle agent started a provider"
+        assert tool("get_agent_status", agentId=closing)["status"] == "closed"
+        send(closing, "hold: close this runtime")
+        until(lambda: saw(closing, "text_delta", "seen hold: close this runtime"))
+        pending_close = send(closing, "preserved on close", activeTurnBehavior="queue")
+        assert not rpc("queue.list", id=closing)[0]["held"]
+        close_log = root / f"{closing}.jsonl"
+        initial_process = json.loads(close_log.read_text().splitlines()[0])
+        assert initial_process["method"] == "thread/start", initial_process
+        assert tool("kill_agent", agentId=closing[:16].upper(), caller=caller) == {"success": True}
+        try:
+            os.kill(initial_process["pid"], 0)
+        except ProcessLookupError:
+            pass
+        else:
+            raise AssertionError("kill_agent returned before its provider process exited")
+        state = rpc("agent.get", id=closing)
+        assert state["status"] == "closed" and not state["archived"], state
+        assert state["sessionId"] == f"thread-{closing}", state
+        assert saw(closing, "text_delta", "last output before close")
+        assert saw(closing, "cancelled")
+        rows = rpc("queue.list", id=closing)
+        assert len(rows) == 1 and rows[0]["id"] == pending_close["messageId"] and rows[0]["held"], rows
+        assert not saw(closing, "user_message", "preserved on close")
+
+        send(closing, "explicit prompt after close")
+        until(lambda: saw(closing, "text_delta", "seen explicit prompt after close"))
+        until(lambda: saw(closing, "completed"))
+        processes = [json.loads(line) for line in close_log.read_text().splitlines()
+                     if '"pid"' in line]
+        assert [item["method"] for item in processes] == ["thread/start", "thread/resume"], processes
+        assert processes[0]["pid"] != processes[1]["pid"], processes
+        assert tool("kill_agent", agentId=closing) == {"success": True}
+        assert tool("kill_agent", agentId=closing) == {"success": True}
+
         restarted = daemon.restart()
         assert restarted["serverId"] == host["serverId"]
+        assert tool("get_agent_status", agentId=closing)["status"] == "closed"
+        assert saw(closing, "text_delta", "last output before close")
+        rows = rpc("queue.list", id=closing)
+        assert len(rows) == 1 and rows[0]["id"] == pending_close["messageId"] and rows[0]["held"], rows
+        send(closing, "explicit prompt after restart")
+        until(lambda: saw(closing, "text_delta", "seen explicit prompt after restart"))
+        assert not saw(closing, "user_message", "preserved on close")
         assert rpc("agent.get", id=target)["archived"]
         assert rpc("agent.restore", id=target)["archived"] is False
         assert send(target, "preserved on archive", **request)["messageId"] == pending["messageId"]
@@ -279,4 +336,4 @@ if __name__ == "__main__":
     else:
         with tempfile.TemporaryDirectory(prefix="pilsner-mcp-actions-") as directory:
             exercise(Path(sys.argv[1]).resolve(strict=True), Path(directory))
-        print("PASS MCP agent actions: scoped delivery, steering, cancellation, durable archive")
+        print("PASS MCP agent actions: scoped delivery, steering, cancellation, runtime close and durable archive")

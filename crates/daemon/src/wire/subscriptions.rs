@@ -226,6 +226,7 @@ impl Subscriptions {
                         | "agent_created"
                         | "agent_configured"
                         | "agent_archived"
+                        | "agent_closed"
                 )
             );
         if changed {

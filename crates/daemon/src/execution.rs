@@ -11,6 +11,8 @@ pub(super) struct Worker {
     pub dispatch: Arc<Mutex<()>>,
     pub replacing: Arc<AtomicBool>,
     pub retired: Arc<AtomicBool>,
+    pub closing: watch::Sender<bool>,
+    pub finished: Arc<Notify>,
     launch: Arc<std::sync::RwLock<Value>>,
     pub pending: permissions::Pending,
 }
@@ -75,18 +77,42 @@ impl Host {
         Ok(request)
     }
 
+    pub(super) async fn lock_worker(
+        &self,
+        id: &str,
+    ) -> Option<(Worker, tokio::sync::OwnedMutexGuard<()>)> {
+        loop {
+            let worker = self.workers.lock().await.get(id).cloned()?;
+            let guard = worker.dispatch.clone().lock_owned().await;
+            if self
+                .workers
+                .lock()
+                .await
+                .get(id)
+                .is_some_and(|current| Arc::ptr_eq(&current.dispatch, &worker.dispatch))
+            {
+                return Some((worker, guard));
+            }
+            // The worker could have been retired while we waited.
+        }
+    }
+
     pub(super) async fn stop_workers(&self) {
         let workers = std::mem::take(&mut *self.workers.lock().await);
         let mut tasks = tokio::task::JoinSet::new();
         for (_, w) in workers {
             tasks.spawn(async move {
-                let _ = w.runtime.shutdown().await;
+                let _dispatch = w.dispatch.lock().await;
+                if !*w.closing.borrow() {
+                    let _ = w.runtime.shutdown().await;
+                }
             });
         }
         while tasks.join_next().await.is_some() {}
     }
     pub(super) async fn kick(self: &Arc<Self>, a: Agent) -> Result<()> {
         let mut workers = self.workers.lock().await;
+        ensure!(!*self.stop.borrow(), "host is shutting down");
         if let Some(w) = workers.get(&a.id) {
             w.wake.notify_one();
             return Ok(());
@@ -94,8 +120,19 @@ impl Host {
         // A switch away from a disabled profile must not require the old
         // executable. The idle template cannot run until dispatch authorizes it.
         let aid = a.id.clone();
-        let head = self.db.call(move |db| db.next_dispatch(&aid)).await?;
-        let initial = match head.and_then(|h| h.target) {
+        let Some((a, head)) = self
+            .db
+            .call(move |db| {
+                db.next_dispatch(&aid)?
+                    .map(|head| Ok((db.agent(&aid)?, head)))
+                    .transpose()
+            })
+            .await?
+        else {
+            // A close may have held this submission before it reached kick.
+            return Ok(());
+        };
+        let initial = match head.target {
             Some(target) => pilsner_storage::switch_target(&a, &target)?,
             None => a.clone(),
         };
@@ -120,6 +157,8 @@ impl Host {
             dispatch: Default::default(),
             replacing: Default::default(),
             retired: Default::default(),
+            closing: watch::channel(false).0,
+            finished: Default::default(),
             launch: Arc::new(std::sync::RwLock::new(agent_switch::scope(
                 &initial, &template,
             ))),
@@ -141,8 +180,9 @@ impl Host {
             }
         });
         tokio::spawn(async move {
-            let wake = worker.wake.clone();
-            if let Err(error) = host.drive(&a.id, worker, recv).await {
+            if let Err(error) = host.drive(&a.id, &worker, recv).await
+                && !*worker.closing.borrow()
+            {
                 tracing::error!(%error,agent_id=%a.id,"agent execution failed");
                 let id = a.id.clone();
                 if let Ok(event) = host
@@ -154,10 +194,12 @@ impl Host {
                 }
                 host.queue_changed(&a.id);
             }
+            worker.finished.notify_one();
             let mut workers = host.workers.lock().await;
-            if workers
-                .get(&a.id)
-                .is_some_and(|current| Arc::ptr_eq(&current.wake, &wake))
+            if !*worker.closing.borrow()
+                && workers
+                    .get(&a.id)
+                    .is_some_and(|current| Arc::ptr_eq(&current.dispatch, &worker.dispatch))
             {
                 workers.remove(&a.id);
             }
@@ -168,16 +210,21 @@ impl Host {
     async fn drive(
         &self,
         id: &str,
-        worker: Worker,
+        worker: &Worker,
         mut events: mpsc::Receiver<RuntimeEvent>,
     ) -> Result<()> {
         let mut shutdown = self.stop.subscribe();
+        let mut closing = worker.closing.subscribe();
         while !*shutdown.borrow() {
-            let dispatch = worker.dispatch.lock().await;
+            let dispatch = tokio::select! {
+                biased;
+                _ = closing.wait_for(|closing| *closing) => return Ok(()),
+                dispatch = worker.dispatch.lock() => dispatch,
+            };
             if worker.retired.load(Ordering::Acquire) {
                 return Ok(());
             }
-            let ready = match self.authorized_claim(id, &worker).await {
+            let ready = match self.authorized_claim(id, worker).await {
                 Ok(ready) => ready,
                 Err(error) => {
                     let agent = id.to_owned();
@@ -197,13 +244,19 @@ impl Host {
                 drop(dispatch);
                 tokio::select! {
                     _=worker.wake.notified()=>continue,
+                    _=closing.wait_for(|closing| *closing)=>return Ok(()),
                     _=shutdown.changed()=>break,
                     _=tokio::time::sleep(Duration::from_secs(3600))=>{
                         // Remove the idle worker only if no prompt arrived during the timeout.
                         let mut workers=self.workers.lock().await;
+                        let Ok(_dispatch) = worker.dispatch.try_lock() else { continue };
                         let key=id.to_owned();
                         if self.db.call(move|db|Ok(db.pending(&key)?.iter().any(|m|!m.held))).await?{continue}
-                        workers.remove(id);
+                        if !*worker.closing.borrow()
+                            && workers.get(id).is_some_and(|current| Arc::ptr_eq(&current.dispatch, &worker.dispatch))
+                        {
+                            workers.remove(id);
+                        }
                         return Ok(())
                     }
                 }
@@ -256,7 +309,11 @@ impl Host {
             let mut turn_usage = None;
             loop {
                 let ev = tokio::select! {
-                    v=events.recv()=>v.context("provider runtime closed")?,
+                    v=events.recv()=>match v {
+                        Some(event) => event,
+                        None if *closing.borrow() => return Ok(()),
+                        None => anyhow::bail!("provider runtime closed"),
+                    },
                     _=verify.tick(),if !revoked=>{
                         if actor.check(self.policy.as_ref(),"connect",&Value::Null).is_err(){
                             revoked=true;
@@ -284,7 +341,11 @@ impl Host {
                 // A terminal event can race the control acknowledgment. Finish
                 // the SQLite decision before releasing the next dispatch.
                 let _terminal_guard = if terminal {
-                    Some(worker.dispatch.lock().await)
+                    tokio::select! {
+                        biased;
+                        _ = closing.wait_for(|closing| *closing) => None,
+                        guard = worker.dispatch.lock() => Some(guard),
+                    }
                 } else {
                     None
                 };

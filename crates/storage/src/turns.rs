@@ -648,6 +648,39 @@ impl Store {
         }
         Ok(affected.len())
     }
+    /// Retain the native session reference and history after its runtime exits.
+    pub fn close_agent(&mut self, agent: &str) -> Result<Option<Event>> {
+        let tx = self.0.transaction()?;
+        let terminal = if tx.execute(
+            "DELETE FROM queue WHERE agent_id=?1 AND dispatch='started'",
+            [agent],
+        )? > 0
+        {
+            Some(append(
+                &tx,
+                agent,
+                "cancelled",
+                &json!({"reason":"agent closed"}),
+            )?)
+        } else {
+            None
+        };
+        tx.execute(
+            "UPDATE queue SET held=1,dispatch='pending' WHERE agent_id=?1
+             AND (dispatch='steering' OR (dispatch='pending' AND held=0))",
+            [agent],
+        )?;
+        ensure!(
+            tx.execute(
+                "UPDATE agents SET status='closed' WHERE id=?1 AND internal=0",
+                [agent]
+            )? == 1,
+            "unknown agent"
+        );
+        tx.commit()?;
+        Ok(terminal)
+    }
+
     pub fn archive_agent(&mut self, agent: &str, archived: bool) -> Result<Agent> {
         self.0
             .query_row(

@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 pub(super) fn handles(action: &str) -> bool {
     matches!(
         action,
-        "mcp.agent.send" | "mcp.agent.cancel" | "mcp.agent.archive"
+        "mcp.agent.send" | "mcp.agent.cancel" | "mcp.agent.archive" | "mcp.agent.close"
     )
 }
 
@@ -124,6 +124,10 @@ impl Host {
                 let target: Target = serde_json::from_value(args)?;
                 ("agent.stop", target.agent_id, None)
             }
+            "mcp.agent.close" => {
+                let target: Target = serde_json::from_value(args)?;
+                ("agent.close", target.agent_id, None)
+            }
             "mcp.agent.archive" => {
                 let target: Target = serde_json::from_value(args)?;
                 ("agent.archive", target.agent_id, None)
@@ -236,6 +240,10 @@ impl Host {
             }
             return Ok(result);
         }
+        if method == "agent.close" {
+            self.close_agent(principal, &id).await?;
+            return Ok(json!({"success":true}));
+        }
         if method == "agent.stop" {
             return Ok(json!({"success":self.stop_agent(&id, Some((principal, method))).await?}));
         }
@@ -269,17 +277,114 @@ impl Host {
         }
     }
 
+    async fn close_agent(&self, actor: &Principal, id: &str) -> Result<()> {
+        loop {
+            let worker = self.lock_worker(id).await;
+            let mut workers = self.workers.lock().await;
+            ensure!(!*self.stop.borrow(), "host is shutting down");
+            let current = match (&worker, workers.get(id)) {
+                (Some((worker, _)), Some(current)) => {
+                    Arc::ptr_eq(&worker.dispatch, &current.dispatch)
+                }
+                (None, None) => true,
+                _ => false,
+            };
+            if !current {
+                continue;
+            }
+
+            let target = id.to_owned();
+            let policy = self.policy.clone();
+            let actor = actor.clone();
+            let grants = self.grants.clone();
+            let live = worker.is_some();
+            let (workspace, terminal) = self
+                .db
+                .call(move |db| {
+                    let agent = db.agent(&target)?;
+                    let scope = agent_scope(&agent);
+                    actor.check(policy.as_ref(), "agent.close", &scope)?;
+                    ensure!(
+                        !db.workspace(&agent.workspace_id)?.archived,
+                        "workspace is archived"
+                    );
+                    if busy(&agent.status) {
+                        actor.check(policy.as_ref(), "agent.stop", &scope)?;
+                    }
+                    let terminal = if live {
+                        db.hold(&target)?;
+                        None
+                    } else {
+                        db.close_agent(&target)?
+                    };
+                    grants.clear(&target);
+                    Ok((agent.workspace_id, terminal))
+                })
+                .await?;
+
+            if let Some((worker, _dispatch)) = &worker {
+                worker.replacing.store(false, Ordering::SeqCst);
+                worker.closing.send_replace(true);
+                drop(workers);
+                // Keep the dispatch lock until the provider has exited and the
+                // driver has committed all its events. No next turn can claim.
+                worker
+                    .runtime
+                    .shutdown()
+                    .await
+                    .or_else(|error| match error {
+                        pilsner_runtime::RuntimeError::Closed => Ok(()),
+                        error => Err(error),
+                    })?;
+                worker.finished.notified().await;
+
+                let target = id.to_owned();
+                let grants = self.grants.clone();
+                let result = self
+                    .db
+                    .call(move |db| {
+                        let terminal = db.close_agent(&target)?;
+                        grants.clear(&target);
+                        Ok(terminal)
+                    })
+                    .await;
+                let mut workers = self.workers.lock().await;
+                if workers
+                    .get(id)
+                    .is_some_and(|current| Arc::ptr_eq(&current.dispatch, &worker.dispatch))
+                {
+                    workers.remove(id);
+                }
+                self.publish_agent_close(id, &workspace, result?);
+            } else {
+                self.publish_agent_close(id, &workspace, terminal);
+            }
+            return Ok(());
+        }
+    }
+
+    fn publish_agent_close(
+        &self,
+        id: &str,
+        workspace: &str,
+        terminal: Option<pilsner_storage::Event>,
+    ) {
+        if let Some(terminal) = terminal {
+            let _ = self.events.send(json!(terminal));
+        }
+        let _ = self
+            .events
+            .send(json!({"agentId":id,"kind":"agent_closed"}));
+        self.queue_changed(id);
+        let _ = self.events.send(json!({"workspaceChanged":workspace}));
+    }
+
     pub(super) async fn stop_agent(
         &self,
         id: &str,
         check: Option<(&Principal, &'static str)>,
     ) -> Result<bool> {
-        let worker = self.workers.lock().await.get(id).cloned();
-        let _dispatch = if let Some(w) = &worker {
-            Some(w.dispatch.lock().await)
-        } else {
-            None
-        };
+        let worker = self.lock_worker(id).await;
         let target = id.to_owned();
         let check = check.map(|(actor, method)| (actor.clone(), method));
         let policy = self.policy.clone();
@@ -306,7 +411,7 @@ impl Host {
             })
             .await?;
         self.queue_changed(id);
-        if let Some(w) = &worker {
+        if let Some((w, _dispatch)) = &worker {
             w.replacing.store(false, Ordering::SeqCst);
             return Ok(w.runtime.stop().await?);
         }

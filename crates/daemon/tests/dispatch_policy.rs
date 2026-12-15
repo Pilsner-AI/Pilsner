@@ -141,7 +141,10 @@ impl AccessPolicy for ResolvedPolicy {
                 "automation edits denied"
             );
         }
-        if matches!(method, "agent.send" | "agent.stop" | "agent.archive") {
+        if matches!(
+            method,
+            "agent.send" | "agent.stop" | "agent.archive" | "agent.close"
+        ) {
             let expected = self.0.lock().unwrap();
             ensure!(
                 input["id"].as_str() == expected.as_deref()
@@ -237,6 +240,7 @@ async fn automation_policy_uses_the_resolved_agent_id_before_editing() -> Result
         ),
         ("mcp.agent.cancel", json!({"agentId":prefix})),
         ("mcp.agent.archive", json!({"agentId":prefix})),
+        ("mcp.agent.close", json!({"agentId":prefix})),
     ] {
         let rejected = client
             .request(action, json!({"args":args}))
@@ -251,6 +255,7 @@ async fn automation_policy_uses_the_resolved_agent_id_before_editing() -> Result
     assert_eq!(pending, json!([]));
     let record = client.request("agent.get", json!({"id":id})).await?;
     assert_eq!(record["title"], "Original agent");
+    assert_eq!(record["status"], "idle");
     assert_eq!(record["archived"], false);
     assert!(record["model"].is_null());
     assert!(record["thinkingOptionId"].is_null());
