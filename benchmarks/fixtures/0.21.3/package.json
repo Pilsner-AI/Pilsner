@@ -1,5 +1,10 @@
 {
   "dependencies": {
     "@getpaseo/cli": "0.21.3"
+  },
+  "overrides": {
+    "@opencode-ai/sdk": {
+      "cross-spawn": "7.1.2"
+    }
   }
 }
