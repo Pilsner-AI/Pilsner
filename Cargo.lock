@@ -2103,6 +2103,7 @@ dependencies = [
  "pilsner-storage",
  "pilsner-terminal",
  "pilsner-terminal-bridge",
+ "pilsner-usage",
  "pilsner-workspace-bridge",
  "pilsner-workspaces",
  "serde",
@@ -2334,6 +2335,23 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "pilsner-terminal",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "pilsner-usage"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "futures-util",
+ "httpdate",
+ "libc",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "tokio",
 ]

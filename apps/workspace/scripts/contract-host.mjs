@@ -19,6 +19,7 @@ const binary=[];
 let active=false,ws;
 const timer=setTimeout(()=>{console.error("No reply from the daemon");ws?.terminate()},15000);
 async function rpc(type,params={}){
+  const reports=[];
   const requestId=randomUUID();
   const v={type:"session",message:{type,requestId,...params}};
   WSInboundMessageSchema.parse(v);
@@ -28,8 +29,13 @@ async function rpc(type,params={}){
     if(!inbox.length)continue;
     const frame=WSOutboundMessageSchema.parse(inbox.shift());
     if(frame.message?.payload?.requestId===requestId){
+      if(type==="usage.list_reports.request" && frame.message.type==="usage.list_reports.update"){
+        reports.push(frame.message.payload.report);
+        continue;
+      }
       const expected=type==="create_agent_request" ? "status" : type.replace(/request$/,"response");
       assert.equal(frame.message.type,expected,type);
+      if(type==="usage.list_reports.request")return {...frame.message.payload,reports};
       return frame.message.payload;
     }
   }
@@ -79,6 +85,19 @@ try{
   assert.deepEqual(firstPage.entries.map(row=>row.item.type),["user_message","assistant_message"]);
   assert.equal(firstPage.entries[0].item.clientMessageId,firstId);
   const {agent}=await rpc("agent.create.request",{config:{cwd,provider:"codex"},workspaceId:workspace.id});
+  const quota=percent=>({rate_limit:{primary_window:{used_percent:percent,limit_window_seconds:18000}}});
+  writeFileSync(join(home,"data","usage-sources.json"),JSON.stringify({version:1,accounts:[
+    {source:"codex",key:"primary",fixture:quota(12)},
+    {source:"codex",key:"primary",agentId:agent.id,provider:"codex",fixture:quota(77)},
+  ]}));
+  const globalUsage=await rpc("usage.list_reports.request");
+  const scopedUsage=await rpc("usage.list_reports.request",{agentId:agent.id,forceRefresh:true});
+  assert.deepEqual(globalUsage.reports.map(r=>r.report.windows[0].usedPct),[12]);
+  assert.deepEqual(scopedUsage.reports.map(r=>r.report.windows[0].usedPct),[77]);
+  assert.deepEqual((await rpc("usage.list_reports.request",{agentId:legacy.agentId})).reports,[]);
+  assert.ok((await rpc("usage.list_reports.request",{agentId:"missing"})).error);
+  assert.equal((await rpc("provider.usage.list.request")).providers.length,1);
+  assert.deepEqual(cli("provider","usage","--agent",agent.id).reports.map(r=>r.report.windows[0].usedPct),[77]);
   assert.ok((await rpc("fetch_agents_request")).entries.some(row=>row.agent.id===agent.id));
   await rpc("agent.timeline.set_subscription.request",{agentIds:[agent.id]});
   const messageId=randomUUID();

@@ -5,6 +5,7 @@ mod dispatch;
 mod execution;
 mod index;
 mod permissions;
+mod usage;
 mod wire;
 use anyhow::{Context, Result, ensure};
 use axum::{
@@ -66,6 +67,7 @@ struct Host {
     terminals: pilsner_terminal_bridge::TerminalCatalog,
     files: pilsner_workspace_bridge::Bridge,
     index: index::WorkspaceIndex,
+    usage: pilsner_usage::UsageService,
 }
 impl Host {
     fn request_stop(&self) {
@@ -127,6 +129,7 @@ pub async fn serve_with_policy(
     let token = config::local_token(&runtime)?;
     let (stop, mut stopping) = watch::channel(false);
     let host = Arc::new(Host {
+        usage: pilsner_usage::UsageService::new(&home, true),
         policy,
         grants: Default::default(),
         db: Database::new(store),

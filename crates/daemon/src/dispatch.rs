@@ -103,6 +103,7 @@ impl Host {
         let opt = |key: &str| args[key].as_str().map(str::to_owned);
         let bool_opt = |key: &str| args[key].as_bool().unwrap_or_default();
         match action {
+            "provider.usage" => self.usage_reports(args).await,
             "status" => Ok(
                 json!({"status":"running","serverId":self.server_id,"version":env!("CARGO_PKG_VERSION"),"pid":std::process::id()}),
             ),

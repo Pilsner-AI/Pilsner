@@ -114,7 +114,7 @@ async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<(Value, Origin,
     );
     send(ws,session_frame("status",json!({"status":"server_info","protocolVersion":1,"serverId":host.server_id,
        "hostname":"Pilsner","version":env!("CARGO_PKG_VERSION"),"localCredentialAuth":true,"passwordConfigured":pass.is_some(),
-       "features":{"selectiveAgentTimeline":true,"workspaceMultiplicity":true,"projectList":true,"pilsnerProjection":true,"providersSnapshot":true,"terminalCollection":true,"terminal-restore-modes":true}}))).await?;
+       "features":{"providerUsageList":true,"selectiveAgentTimeline":true,"workspaceMultiplicity":true,"projectList":true,"pilsnerProjection":true,"providersSnapshot":true,"terminalCollection":true,"terminal-restore-modes":true}}))).await?;
     Ok((hello["capabilities"].clone(), origin, session))
 }
 async fn handle(
@@ -396,11 +396,19 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
     };
     let mut updates = h.events.subscribe();
     let mut probes = tokio::task::JoinSet::new();
+    let mut usage = tokio::task::JoinSet::<Vec<Value>>::new();
     let mut watches = HashSet::new();
     let mut viewed = HashMap::<String, String>::new();
     loop {
         tokio::select! {
             _=stop.changed()=>break,
+            result=usage.join_next(),if !usage.is_empty()=>{
+                let Some(Ok(frames))=result else{break};
+                if authorized("usage.list_reports.request",&Value::Null).is_err(){break;}
+                for message in frames {
+                    if send(&mut ws,json!({"type":"session","message":message})).await.is_err(){return;}
+                }
+            },
             result=probes.join_next(),if !probes.is_empty()=>{
                 let Some(Ok(frame))=result else{break};
                 if authorized("get_providers_snapshot_request",&Value::Null).is_err() || send(&mut ws,frame).await.is_err(){break;}
@@ -457,6 +465,20 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                                 h.resolve(&agent,request,permissions::response(m)?).await
                             }.await;
                             if let Err(e)=result && send(&mut ws,protocol_error(&m["requestId"],&e.to_string())).await.is_err(){break;}
+                            continue;
+                        }
+                        if matches!(kind,"usage.list_reports.request"|"provider.usage.list.request") {
+                            if usage.len()>=4 {
+                                if send(&mut ws,protocol_error(&m["requestId"],"too many concurrent usage requests")).await.is_err(){break;}
+                                continue;
+                            }
+                            let host=h.clone();
+                            let request=m.clone();
+                            usage.spawn(async move {
+                                host.usage_messages(&request).await.unwrap_or_else(|e|{
+                                    vec![json!({"type":"rpc_error","payload":{"requestId":request["requestId"],"error":e.to_string()}})]
+                                })
+                            });
                             continue;
                         }
                         if kind=="refresh_providers_snapshot_request" {

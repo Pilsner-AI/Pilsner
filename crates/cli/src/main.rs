@@ -246,6 +246,15 @@ enum Permission {
 }
 #[derive(Subcommand)]
 enum Provider {
+    /// Show explicitly configured host quotas or the reports of a single agent.
+    Usage {
+        #[arg(long)]
+        agent: Option<String>,
+        #[arg(long)]
+        refresh: bool,
+        #[arg(long)]
+        report: Vec<String>,
+    },
     #[command(alias = "ls")]
     List {
         #[arg(long)]
@@ -647,6 +656,20 @@ async fn execute(cli: Cli) -> Result<()> {
                 )
             }
         },
+        Command::Provider(Provider::Usage {
+            agent,
+            refresh,
+            report,
+        }) => {
+            let mut args = json!({"forceRefresh":refresh});
+            if let Some(id) = agent {
+                args["agentId"] = json!(id);
+            }
+            if !report.is_empty() {
+                args["reportIds"] = json!(report);
+            }
+            ("provider.usage", args)
+        }
         Command::Provider(Provider::List { workspace }) => {
             ("provider.list", json!({"workspaceId":workspace}))
         }
