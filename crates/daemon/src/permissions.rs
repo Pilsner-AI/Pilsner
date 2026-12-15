@@ -43,6 +43,12 @@ pub(super) fn response(m: &Value) -> Result<PermissionChoice> {
         "permission changes are not supported"
     );
     let selected = reply["selectedActionId"].as_str();
+    ensure!(
+        reply
+            .get("interrupt")
+            .is_none_or(|v| v.is_boolean() && reply["behavior"] == "deny"),
+        "only a denial can interrupt a turn"
+    );
     match (reply["behavior"].as_str(), selected) {
         (Some("allow"), None | Some("allow_once")) => Ok(PermissionChoice::AllowOnce),
         (Some("deny"), Some("cancel")) => Ok(PermissionChoice::Cancel),
@@ -135,6 +141,37 @@ impl Host {
             "permission expired or choice unavailable"
         );
         worker.runtime.resolve_permission(id, choice).await?;
+        Ok(())
+    }
+
+    pub(super) async fn interrupt_permission(
+        &self,
+        actor: &access::Principal,
+        agent: &str,
+        request: PermissionId,
+    ) -> Result<()> {
+        // A late reply must never stop a subsequent turn. The provider owns
+        // request validity; hold dispatch from settlement through cancellation.
+        let (worker, _dispatch) = self
+            .lock_worker(agent)
+            .await
+            .context("no active provider")?;
+        let target = agent.to_owned();
+        let scope = self
+            .db
+            .call(move |db| {
+                let record = db.agent(&target)?;
+                Ok(json!({"id":record.id,"agentId":record.id,"workspaceId":record.workspace_id}))
+            })
+            .await?;
+        actor.check(self.policy.as_ref(), "agent.stop", &scope)?;
+        worker
+            .runtime
+            .resolve_permission(request, PermissionChoice::Cancel)
+            .await?;
+        // Some providers finish on the native cancellation reply itself.
+        // The queue must be held in either case.
+        self.stop_locked(agent, Some(&worker), None).await?;
         Ok(())
     }
 }

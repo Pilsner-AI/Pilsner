@@ -48,6 +48,7 @@ def provider(root):
                 })
             continue
         elif method == "turn/interrupt":
+            (root / f"{agent}.interrupted").touch()
             emit(id=message["id"], result={})
             emit(method="turn/completed", params={
                 "threadId": thread, "turn": {"id": turn, "status": "interrupted"},
@@ -58,7 +59,7 @@ def provider(root):
             pending.remove(callback)
             with (root / f"{agent}.jsonl").open("a", encoding="utf-8") as log:
                 print(json.dumps({"callback": callback, **message["result"]}), file=log)
-            if not pending:
+            if not pending and message["result"]["decision"] != "cancel":
                 emit(method="turn/completed", params={
                     "threadId": thread, "turn": {"id": turn, "status": "completed"},
                 })
@@ -199,7 +200,7 @@ def exercise(binary, root):
             ("allow", "agt_", req),
             ("allow", child_ref, req, "--input", "{}"),
             ("deny", child_ref, req, "--message", "fixture"),
-            ("deny", child_ref, req, "--interrupt"),
+            ("deny", child_ref, outside_req, "--interrupt"),
         ):
             permit(*args, scope=scope, fail=True)
         permit("allow", child_ref, req, scope=wrong, fail=True)
@@ -231,7 +232,35 @@ def exercise(binary, root):
             assert all(row["decision"] == choice for row in replies), replies
             assert cli("wait", agent)["status"] == "idle"
         assert not recorded(caller)
-        print("PASS: permit CLI redaction, launch scope, exact/prefix decisions and deny-all")
+
+        # A stale request from the preceding turn must not cancel its successor.
+        cli("send", child, "next turn")
+        current = wait_for(listed, lambda rows: len(rows) == 1)
+        stale = {"agentId": child, "requestId": req, "response": {"behavior": "deny", "interrupt": True}}
+        cli("rpc", "mcp.permission.respond", json.dumps({"args": stale}), fail=True)
+        assert listed() == current
+        assert not (root / f"{child}.interrupted").exists()
+        cli("send", child, "--active-turn-behavior", "queue", "held after denial")
+        result = permit("deny", child_ref, next(iter(current)), "--interrupt", scope=scope)
+        assert_decisions(result, current, "denied")
+        wait_for(lambda: (root / f"{child}.interrupted").exists(), bool)
+        assert recorded(child)[-1]["decision"] == "cancel"
+        assert cli("wait", child)["status"] == "idle"
+        held = cli("queue", "list", child)
+        assert len(held) == 1 and held[0]["held"], held
+        assert listed() == {}
+
+        cli("send", bulk, "bulk")
+        current = wait_for(listed, lambda rows: len(rows) == 3)
+        assert_decisions(permit("deny", bulk_ref, "--all", "--interrupt", scope=scope), current, "denied")
+        wait_for(lambda: (root / f"{bulk}.interrupted").exists(), bool)
+        assert [row["decision"] for row in recorded(bulk)[-3:]] == ["decline", "decline", "cancel"]
+        assert cli("wait", bulk)["status"] == "idle"
+        assert listed() == {}
+        daemon.restart()
+        assert cli("queue", "list", child) == held
+        assert listed() == {}
+        print("PASS: permit scope, one-use decisions, scoped interrupt, bulk denial and persistent holds")
 
 
 if __name__ == "__main__":

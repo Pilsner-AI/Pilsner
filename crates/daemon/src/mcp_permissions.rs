@@ -238,7 +238,12 @@ impl Host {
                 resource["requestId"] = json!(request_id);
                 resource["choice"] = json!(choice);
                 principal.check(self.policy.as_ref(), "permission.resolve", &resource)?;
-                self.resolve(&agent, request_id, choice).await?;
+                if response["interrupt"] == true {
+                    self.interrupt_permission(principal, &agent, request_id)
+                        .await?;
+                } else {
+                    self.resolve(&agent, request_id, choice).await?;
+                }
                 Ok(json!({"success":true}))
             }
             _ => anyhow::bail!("unknown permission action"),

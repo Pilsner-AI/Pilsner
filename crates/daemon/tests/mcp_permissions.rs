@@ -51,10 +51,22 @@ impl AccessPolicy for PermissionPolicy {
                     && input["agentId"] == *agent
                     && input["workspaceId"] == *workspace
                     && input["requestId"] == *request
-                    && input["choice"] == "allow_once",
+                    && matches!(input["choice"].as_str(), Some("allow_once" | "cancel")),
                 "unresolved permission decision"
             );
+            if input["choice"] == "cancel" {
+                return Ok(());
+            }
             anyhow::bail!("permission decision restricted");
+        }
+        if method == "agent.stop" {
+            ensure!(
+                input["id"] == *agent
+                    && input["agentId"] == *agent
+                    && input["workspaceId"] == *workspace,
+                "unresolved stop target"
+            );
+            anyhow::bail!("turn interruption restricted");
         }
         Ok(())
     }
@@ -134,6 +146,16 @@ async fn mcp_permission_uses_resolved_policy_and_refuses_password_sessions() -> 
         refused
             .to_string()
             .contains("permission decision restricted"),
+        "{refused:#}"
+    );
+    let mut interrupt = respond.clone();
+    interrupt["args"]["response"] = json!({"behavior":"deny","interrupt":true});
+    let refused = owner
+        .request("mcp.permission.respond", interrupt)
+        .await
+        .unwrap_err();
+    assert!(
+        refused.to_string().contains("turn interruption restricted"),
         "{refused:#}"
     );
     for (method, input) in [

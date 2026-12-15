@@ -149,6 +149,7 @@ async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<(Value, Origin,
     };
     let features = json!({"pilsnerVoiceOutput":voice_output,
         "pilsnerScheduleRelativeExpiry":true,
+        "pilsnerPermissionInterrupt":true,
         "directorySync":true,
         "workspaceLabels":true,
         "workspaceScriptManagement":true,
@@ -948,7 +949,12 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                             let result:Result<()>=async {
                                 let agent=super::dispatch::string(m,"agentId")?;
                                 let request=super::dispatch::string(m,"requestId")?.parse()?;
-                                h.resolve(&agent,request,permissions::response(m)?).await
+                                let choice=permissions::response(m)?;
+                                if m["response"]["interrupt"] == true {
+                                    h.interrupt_permission(&principal,&agent,request).await
+                                } else {
+                                    h.resolve(&agent,request,choice).await
+                                }
                             }.await;
                             if let Err(e)=result && send(&mut ws,protocol_error(&m["requestId"],&e.to_string())).await.is_err(){break;}
                             continue;

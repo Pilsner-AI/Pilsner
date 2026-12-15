@@ -32,6 +32,7 @@ pub(crate) enum Permit {
         all: bool,
         #[arg(long)]
         message: Option<String>,
+        /// Stop the requesting turn and hold queued prompts.
         #[arg(long)]
         interrupt: bool,
     },
@@ -41,20 +42,21 @@ pub(crate) enum Permit {
 enum Decision {
     Allow,
     Deny,
+    DenyAndInterrupt,
 }
 
 impl Decision {
     fn behavior(self) -> &'static str {
         match self {
             Self::Allow => "allow",
-            Self::Deny => "deny",
+            Self::Deny | Self::DenyAndInterrupt => "deny",
         }
     }
 
     fn outcome(self) -> &'static str {
         match self {
             Self::Allow => "allowed",
-            Self::Deny => "denied",
+            Self::Deny | Self::DenyAndInterrupt => "denied",
         }
     }
 }
@@ -92,12 +94,13 @@ impl Permit {
                     message.is_none(),
                     "--message is not supported for permission decisions"
                 );
-                ensure!(
-                    !interrupt,
-                    "--interrupt is not supported for permission decisions"
-                );
                 ensure!(request.is_some() || all, "pass a request ID or --all");
-                (agent, request, all, Decision::Deny)
+                let choice = if interrupt {
+                    Decision::DenyAndInterrupt
+                } else {
+                    Decision::Deny
+                };
+                (agent, request, all, choice)
             }
         };
         ensure!(!all || request.is_none(), "pass a request ID or --all");
@@ -244,6 +247,13 @@ fn targets<'a>(
 
 pub(crate) async fn execute(client: &mut Client, command: Permit, json_output: bool) -> Result<()> {
     let selection = command.selection()?;
+    let interrupt = selection
+        .as_ref()
+        .is_some_and(|s| matches!(s.decision, Decision::DenyAndInterrupt));
+    ensure!(
+        !interrupt || client.info["features"]["pilsnerPermissionInterrupt"] == true,
+        "Update the host to interrupt a turn from a permission denial."
+    );
     let scope = Scope::from_env()?;
     let snapshot: Snapshot = serde_json::from_value(
         client
@@ -274,11 +284,17 @@ pub(crate) async fn execute(client: &mut Client, command: Permit, json_output: b
     };
     let pending = targets(&snapshot.permissions, &agent, selection.request.as_deref())?;
     let mut accepted = Vec::new();
-    for entry in &pending {
+    for (index, entry) in pending.iter().enumerate() {
+        // Interrupt on the last denial so each earlier decision gets its own
+        // acknowledgement. Never send a separate, unscoped stop afterwards.
+        let mut response = json!({"behavior": selection.decision.behavior()});
+        if interrupt && index + 1 == pending.len() {
+            response["interrupt"] = json!(true);
+        }
         let args = scope.request(json!({
             "agentId": agent,
             "requestId": entry.request.id,
-            "response": {"behavior": selection.decision.behavior()}
+            "response": response
         }));
         let confirmed = client
             .request("mcp.permission.respond", args)
@@ -423,7 +439,7 @@ mod tests {
         }
         for (message, interrupt, all) in [
             (Some("reason".into()), false, true),
-            (None, true, true),
+            (None, true, false),
             (None, false, false),
         ] {
             assert!(
