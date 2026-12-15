@@ -19,6 +19,7 @@ SHA = "a" * 40
 FORGE = """
 import json, os, sys
 from pathlib import Path
+from urllib.parse import parse_qs
 scenario = json.loads(Path(os.environ["WATCH_SCENARIO"]).read_text())
 args = sys.argv[1:]
 with Path(os.environ["WATCH_CALLS"]).open("a") as log:
@@ -36,17 +37,35 @@ if args[:3] == ["pr", "view", "7"]:
         "headRefName": "topic",
         "baseRefName": "main",
         "reviewDecision": scenario["decision"],
-        "statusCheckRollup": [{"name": "build", "conclusion": scenario["check"]}],
+        "statusCheckRollup": scenario.get("checks") or [
+            {"name": scenario.get("check_name", "build"), "conclusion": scenario["check"]},
+        ],
     }
 else:
     assert args[:5] == ["api", "--hostname", "github.com", "--method", "GET"]
-    endpoint = args[5].split("?")[0]
+    endpoint, query = args[5].split("?")
+    query = parse_qs(query)
+    assert query["per_page"] == ["100"] and args[6:] == ["-i"]
+    page = query["page"][0]
     source = {
         "repos/Fixture/Watch/issues/7/comments": "comments",
         "repos/Fixture/Watch/pulls/7/comments": "inline",
         "repos/Fixture/Watch/pulls/7/reviews": "reviews",
     }[endpoint]
-    result = scenario[source]
+    pages = scenario.get("activity_pages", {}).get(source)
+    if pages is None:
+        # Older tools may emit only JSON; full body pages still need a probe.
+        assert page == "1"
+        result = scenario[source]
+    else:
+        result = pages[page]
+        if result is None:
+            sys.exit(1)
+        if str(int(page) + 1) in pages:
+            print("HTTP/2.0 200 OK")
+            # The remote link can describe pagination but cannot select a target.
+            print('Link: <https://foreign.invalid/never-request>; rel="next"')
+            print()
 print(json.dumps(result))
 """
 
@@ -193,18 +212,36 @@ def exercise(binary, root):
         change(offline=True)
         assert call(SUB, **context) == {**initial, "stale": True}
         change(offline=False)
+        old = "2025-01-01T00:00:00Z"
         now = (datetime.now(timezone.utc) + timedelta(seconds=1)).isoformat()
-        change(check="FAILURE", decision="APPROVED",
-               comments=[*scenario["comments"], {"id": 2, "created_at": now, "body": "untrusted fixture text"}],
-               inline=[{"id": 2, "created_at": now}],
-               reviews=[{"id": 2, "submitted_at": now, "state": "APPROVED"}])
+        first_page = [{"id": i, "submitted_at": old, "state": "COMMENTED"} for i in range(100, 200)]
+        approval = {"id": 2, "submitted_at": now, "state": "APPROVED"}
+        change(check="SUCCESS", activity_pages={"reviews": {"1": first_page, "2": None}})
+        assert call(SUB, **context) == {**initial, "stale": True}
+        change(activity_pages={"reviews": {str(i): first_page for i in range(1, 5)}})
+        assert call(SUB, **context) == {**initial, "stale": True}
+        assert not any("page=4" in arg for line in calls.read_text().splitlines()
+                       for arg in json.loads(line))
+        change(activity_pages={}, checks=[{"name": f"check-{i}", "conclusion": "SUCCESS"}
+                                          for i in range(100)])
+        assert call(SUB, **context) == {**initial, "stale": True}
+        assert not watches()[0]["notices"]
+
+        change(check="FAILURE", check_name="untrusted check name", checks=None, decision="APPROVED",
+               comments=[*scenario["comments"], {"id": 2, "created_at": now, "body": "untrusted fixture text",
+                                                 "html_url": f"{URL}#untrusted-activity-fragment"}],
+               inline=[{"id": 2, "created_at": now, "html_url": f"{URL}#discussion_r2"}],
+               activity_pages={"reviews": {"1": first_page, "2": [first_page[-1], approval]}})
         eventually(lambda: watches()[0]["notices"], seconds=30)
         daemon.restart()
         update = eventually(lambda: messages(agent))[0]
         for fragment in ("Check failed", "Review decision: approved", "New comment",
                          "New inline comment", "New approval"):
             assert fragment in update, update
-        assert "untrusted fixture text" not in update and len(messages(agent)) == 1
+        for fragment in ("untrusted fixture text", "untrusted check name", "untrusted-activity-fragment"):
+            assert fragment not in update, update
+        assert f"{URL}#discussion_r2" in update
+        assert update.count("New approval") == 1 and len(messages(agent)) == 1
         assert messages(peer) == []
 
         change(check="SUCCESS")
@@ -220,7 +257,7 @@ def exercise(binary, root):
         assert closed["state"] == "closed" and not closed["subscribed"] and not closed["stale"]
         assert watches() == [] and len(messages(agent)) == 2
 
-    print("PASS: agent-scoped forge watch admission, activity, checks, restart, deduplication and unsubscribe")
+    print("PASS: agent-scoped forge watch admission, paged activity, stale limits, checks, restart, deduplication and unsubscribe")
 
 
 if __name__ == "__main__":

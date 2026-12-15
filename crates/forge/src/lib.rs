@@ -222,18 +222,7 @@ impl ForgeClient {
     ) -> Result<ChangeRequest> {
         ensure!(number > 0, "change request number must be positive");
         if repo.forge() == Forge::Github {
-            let repo_arg = format!("{}/{}", repo.host(), repo.project_path());
-            let number_arg = number.to_string();
-            let args = strings([
-                "pr",
-                "view",
-                &number_arg,
-                "--repo",
-                &repo_arg,
-                "--json",
-                GH_VIEW_FIELDS,
-            ]);
-            let value = self.checked_json(repo.forge(), cwd, args, None).await?;
+            let value = self.github_view(repo, cwd, number).await?;
             let result = decode(repo, &value, true)?;
             ensure!(
                 result.number == number,
@@ -320,7 +309,11 @@ impl ForgeClient {
                 }
             });
             match reviews {
-                Ok(reviews) => result.review_decision = tea_review(&reviews),
+                Ok(reviews) => {
+                    result.review_decision = reviews
+                        .as_array()
+                        .and_then(|rows| tea_review(rows.iter().take(50)))
+                }
                 Err(_) => result.warnings.push("Gitea reviews unavailable"),
             }
             match statuses {
@@ -532,6 +525,21 @@ impl ForgeClient {
         Ok(())
     }
 
+    async fn github_view(&self, repo: &Repository, cwd: &Path, number: u64) -> Result<Value> {
+        let repo_arg = format!("{}/{}", repo.host(), repo.project_path());
+        let number_arg = number.to_string();
+        let args = strings([
+            "pr",
+            "view",
+            &number_arg,
+            "--repo",
+            &repo_arg,
+            "--json",
+            GH_VIEW_FIELDS,
+        ]);
+        self.checked_json(repo.forge(), cwd, args, None).await
+    }
+
     async fn get(&self, repo: &Repository, cwd: &Path, path: &str) -> Result<Value> {
         if repo.forge().tea() {
             let cli = self
@@ -630,10 +638,10 @@ fn strings<const N: usize>(a: [&str; N]) -> Vec<String> {
     a.into_iter().map(str::to_owned).collect()
 }
 
-fn tea_review(reviews: &Value) -> Option<ReviewDecision> {
+fn tea_review<'a>(reviews: impl IntoIterator<Item = &'a Value>) -> Option<ReviewDecision> {
     use std::collections::HashMap;
     let mut last = HashMap::new();
-    for review in reviews.as_array()?.iter().take(50) {
+    for review in reviews {
         if review["dismissed"] == true {
             continue;
         }
