@@ -172,6 +172,25 @@ try{
   assert.deepEqual(firstPage.entries.map(row=>row.item.type),["user_message","assistant_message"]);
   assert.equal(firstPage.entries[0].item.clientMessageId,firstId);
   const {agent}=await rpc("agent.create.request",{config:{cwd,provider:"codex"},workspaceId:workspace.id});
+  assert.equal(serverInfo.features.agentDetach,true);
+  const child=cli("rpc","mcp.agent.create",JSON.stringify({
+    workspace:workspace.id,agent:agent.id,
+    args:{title:"Detach fixture",provider:"codex/fixture-model",initialPrompt:"child",notifyOnFinish:false},
+  }));
+  cli("wait",child.agentId);
+  const fetchChild=async()=> (await rpc("fetch_agent_request",{agentId:child.agentId})).agent;
+  assert.equal((await fetchChild()).labels["paseo.parent-agent-id"],agent.id);
+  const rejected=await rpc("agent.detach.request",{agentId:child.agentId.slice(0,16)});
+  assert.equal(rejected.accepted,false);
+  assert.equal((await fetchChild()).labels["paseo.parent-agent-id"],agent.id);
+  for (let attempt=0;attempt<2;attempt++) {
+    const detached=await rpc("agent.detach.request",{agentId:child.agentId});
+    assert.equal(detached.agentId,child.agentId);
+    assert.equal(detached.accepted,true);
+    assert.equal(detached.error,null);
+    assert.equal((await fetchChild()).labels?.["paseo.parent-agent-id"],undefined);
+  }
+  console.log("PASS: pinned agent detach request and response, exact ID, retry and refreshed labels.");
   const choice={agentId:agent.id,expectedProvider:"codex"};
   const apply=(config)=>rpc("agent.config.apply.request",{...choice,config});
   assert.equal((await apply({modelId:"fixture-model",thinkingOptionId:"high"})).accepted,true);

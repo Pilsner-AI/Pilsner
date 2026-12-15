@@ -143,6 +143,8 @@ Use `pilsner attach AGENT_ID` to follow a running conversation. Both interactive
 `run` and `attach` replay saved output and then stream new events. They can
 resume on the same host after a short disconnect without resubmitting the prompt.
 Use `--json attach` to see the individual timeline rows.
+Press Ctrl+C to leave the view while the agent continues. To remove a child
+agent's parent link, use `pilsner detach CHILD_ID` on a supported host.
 
 In the workspace composer, select a different provider and model before sending
 the next message to move a conversation. The target receives a bounded summary

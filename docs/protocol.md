@@ -181,6 +181,16 @@ The archive command preserves checkout files. Inspection, restore and undo
 support existing directories. A missing directory must be recovered separately.
 There is no forced worktree deletion or automatic rebuild of a missing checkout.
 
+With `features.agentDetach`, send `agent.detach.request` with an exact
+`agentId` and `requestId`. The response echoes both with `accepted` and
+nullable `error`. A local MCP create may supply an authorized launch agent;
+the host binds it to the child inside the parent's workspace. Parent IDs and
+reserved parent labels are not writable through ordinary creation requests.
+Snapshots derive the same-host label `paseo.parent-agent-id` from that link.
+Detaching removes the link and its tab hints without stopping a process or
+changing a queue. Repeating detach is safe. Closing an attached CLI viewer
+does not change any persisted relationship.
+
 The daemon negotiates compact catalog bodies and hash references separately
 per socket. See provider-snapshots.md for cache validation and push shapes.
 
