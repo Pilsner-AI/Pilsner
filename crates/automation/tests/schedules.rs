@@ -118,6 +118,80 @@ fn relative_creation_retry_keeps_the_original_deadline_after_restart() {
 }
 
 #[test]
+fn new_agent_edits_preserve_deadlines_and_are_atomic_with_dispatch() -> anyhow::Result<()> {
+    use pilsner_automation::NewAgentEdit;
+    use serde_json::json;
+
+    let root = TempDir::new()?;
+    let mut store = Store::open(root.path())?;
+    let mut input = spec("fixture", 100);
+    input.target = Target::Workspace {
+        id: "wsp_fixture".into(),
+        provider: "codex".into(),
+        model: None,
+    };
+    let job = store.add(input.clone(), true, 100)?;
+    let id = &job.id;
+    let edit = |original: &Spec, expires_after| {
+        let mut spec = original.clone();
+        spec.prompt = "new agent fixture".into();
+        NewAgentEdit {
+            original: original.clone(),
+            spec,
+            max_runs: Some(Some(3)),
+            expires_after: Some(Some(expires_after)),
+            request: json!({"prompt":"new agent fixture","maxRuns":3,"expiresIn":expires_after}),
+        }
+    };
+    assert!(store.remove(id).is_err());
+
+    let mut competing = Store::open(root.path())?;
+    let call = store.begin_manual(id, None, 101)?.unwrap();
+    let edit_denied = competing
+        .edit_new_agent(id, edit(&input, 50), 102, "edit")
+        .unwrap_err();
+    assert!(edit_denied.to_string().contains("dispatch.lock"));
+    let remove_denied = competing.remove_new_agent(id, &input).unwrap_err();
+    assert!(remove_denied.to_string().contains("dispatch.lock"));
+    store.finish(call, Some(&json!({})), 103)?;
+
+    let first = competing.edit_new_agent(id, edit(&input, 50), 104, "edit")?;
+    assert!(first.enabled);
+    assert_eq!(first.next_at, job.next_at);
+    assert_eq!(first.expires_at, Some(154));
+    assert_eq!(competing.runs(id)?.len(), 1);
+    drop(competing);
+    let mut restarted = Store::open(root.path())?;
+    let replay = restarted.edit_new_agent(id, edit(&first.spec, 50), 130, "edit")?;
+    assert_eq!(replay.expires_at, first.expires_at);
+    assert_eq!(replay.updated_at, first.updated_at);
+
+    let different_input = restarted
+        .edit_new_agent(id, edit(&first.spec, 60), 131, "edit")
+        .unwrap_err();
+    assert!(different_input.to_string().contains("different input"));
+    assert!(
+        restarted
+            .edit_new_agent(id, edit(&input, 60), 131, "other")
+            .is_err()
+    );
+    assert!(restarted.remove_new_agent(id, &input).is_err());
+    assert!(restarted.get(id)?.enabled);
+    assert_eq!(restarted.get(id)?.spec, first.spec);
+
+    restarted.remove_new_agent(id, &first.spec)?;
+    assert!(restarted.get(id).is_err());
+    let heartbeat = restarted.add(spec("fixture heartbeat", 100), true, 100)?;
+    assert!(
+        restarted
+            .remove_new_agent(&heartbeat.id, &heartbeat.spec)
+            .is_err()
+    );
+    assert!(restarted.get(&heartbeat.id)?.enabled);
+    Ok(())
+}
+
+#[test]
 fn heartbeat_delete_serializes_with_dispatch_and_scopes_by_caller() {
     let root = TempDir::new().unwrap();
     let mut store = Store::open(root.path()).unwrap();

@@ -27,6 +27,7 @@ pub(super) fn keyed(name: &str) -> bool {
         name,
         "create_agent"
             | "create_schedule"
+            | "update_schedule"
             | "create_heartbeat"
             | "run_schedule_once"
             | "send_agent_prompt"
@@ -110,6 +111,8 @@ impl Call {
         let schedule = matches!(
             method,
             "schedule.tools.create"
+                | "schedule.tools.update"
+                | "schedule.tools.delete"
                 | "schedule.tools.create-heartbeat"
                 | "schedule.tools.delete-heartbeat"
         );

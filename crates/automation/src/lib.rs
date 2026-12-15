@@ -1,7 +1,9 @@
 //! Local persisted schedules executed through the host's authenticated CLI.
+mod edits;
 mod history;
 pub mod imports;
 pub mod local_cli;
+pub use edits::NewAgentEdit;
 pub use history::{Invocation, Limits, Run};
 
 use anyhow::{Context, Result, ensure};
@@ -23,7 +25,7 @@ use uuid::Uuid;
 const MAX_JOBS: i64 = 1000;
 const MISSED_AFTER: i64 = 15;
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Trigger {
     Cron {
@@ -74,7 +76,7 @@ impl Trigger {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Target {
     Agent {
@@ -94,7 +96,7 @@ pub enum Target {
     },
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Spec {
     pub name: String,
     pub target: Target,
@@ -108,8 +110,7 @@ impl Spec {
             !s.trim().is_empty() && s.len() <= max && !s.contains('\0')
         }
         ensure!(
-            nonempty(&self.name, 128)
-                || (self.name.is_empty() && matches!(self.target, Target::Agent { .. })),
+            nonempty(&self.name, 128) || self.name.is_empty(),
             "invalid schedule name (128 byte limit)"
         );
         ensure!(
@@ -146,6 +147,11 @@ impl Spec {
     }
 
     pub fn request(&self) -> (&'static str, Value) {
+        let title = if self.name.is_empty() {
+            "Scheduled task"
+        } else {
+            &self.name
+        };
         match &self.target {
             Target::Agent { id } => ("agent.send", json!({"id":id,"prompt":self.prompt})),
             Target::Workspace {
@@ -155,18 +161,18 @@ impl Spec {
             } => (
                 "agent.create",
                 json!({"workspaceId":id,"provider":provider,"model":model,"prompt":self.prompt,
-                    "title":self.name,"background":true}),
+                    "title":title,"background":true}),
             ),
             Target::WorkspaceAgent {
                 id,
                 provider,
                 model,
                 mode_id,
-                title,
+                title: configured_title,
             } => (
                 "agent.create",
                 json!({"workspaceId":id,"provider":provider,"model":model,"modeId":mode_id,
-                    "prompt":self.prompt,"title":title.as_deref().unwrap_or(&self.name),"background":true}),
+                    "prompt":self.prompt,"title":configured_title.as_deref().unwrap_or(title),"background":true}),
             ),
         }
     }
@@ -241,7 +247,7 @@ impl Store {
         db.busy_timeout(Duration::from_secs(5))?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let version: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        ensure!(version <= 3, "automation database requires a newer version");
+        ensure!(version <= 4, "automation database requires a newer version");
         if version == 0 {
             tx.execute_batch(
                 "CREATE TABLE schedules(
@@ -263,6 +269,14 @@ impl Store {
         }
         if version < 3 {
             tx.execute_batch(include_str!("003-history.sql"))?;
+        }
+        if version < 4 {
+            tx.execute_batch(
+                "CREATE TABLE schedule_edit_receipts(
+                    request_key TEXT PRIMARY KEY, digest BLOB NOT NULL
+                 );
+                 PRAGMA user_version=4;",
+            )?;
         }
         tx.commit()?;
         Ok(Self { db, dir })
@@ -353,6 +367,10 @@ impl Store {
         request: Option<&str>,
         heartbeat: bool,
     ) -> Result<(Schedule, bool)> {
+        ensure!(
+            !spec.name.is_empty() || matches!(spec.target, Target::Agent { .. }),
+            "invalid schedule name (128 byte limit)"
+        );
         spec.validate()?;
         let tx = self
             .db
@@ -463,6 +481,10 @@ impl Store {
         let mut schedule = get(&tx, id)?;
         ensure!(!schedule.enabled, "pause the schedule before editing");
         if let Some(name) = name {
+            ensure!(
+                !name.is_empty() || matches!(schedule.spec.target, Target::Agent { .. }),
+                "invalid schedule name (128 byte limit)"
+            );
             schedule.spec.name = name;
         }
         if let Some(prompt) = prompt {

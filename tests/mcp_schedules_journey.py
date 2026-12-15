@@ -161,15 +161,44 @@ def exercise(binary, root):
         assert "structuredContent" not in legacy
         assert json.loads(legacy["content"][0]["text"]) == call("list_schedules")
 
-        call("delete_schedule", id=job_id, fail=True)
-        call("update_schedule", id=job_id, prompt="cannot edit active", fail=True)
+        other = root / "other"
+        other.mkdir()
+        other_id = cli("workspace", "create", other)["id"]
+        call("delete_schedule", id=job_id, workspace=other_id, fail=True)
+        for bad in (
+            {"workspace": other_id, "prompt": "wrong scope"},
+            {"workspace": workspace, "caller": caller, "cwd": str(other)},
+            {"cwd": str(unrelated)}, {"provider": "codex/x", "model": None},
+            {"provider": "codex/x", "model": "y"}, {"provider": "unknown"},
+            {"archiveOnFinish": True}, {"mode": "invalid-unconfigured-mode"},
+            {"maxRuns": 0}, {"expiresIn": "1h", "clearExpires": True},
+            {"expiresIn": "0"}, {"every": "7m"}, {"every": "1h", "cron": FUTURE_CRON},
+        ):
+            call("update_schedule", id=job_id, fail=True, **bad)
+        assert call("inspect_schedule", id=job_id) == {**job, "runs": []}
+
+        limits = call(
+            "update_schedule", id=job_id, workspace=workspace, caller=caller,
+            name=None, prompt="updated while active", maxRuns=None, clearExpires=True,
+            provider="codex/fixture/edited", model="fixture/edited", mode=None,
+        )
+        assert limits["status"] == "active" and limits["nextRunAt"] == job["nextRunAt"]
+        assert limits["name"] is None and limits["expiresAt"] is None and limits["maxRuns"] is None
+        assert limits["target"]["config"]["model"] == "fixture/edited"
+        assert limits["prompt"] == "updated while active" and limits["runs"] == []
+
+        new_deadline = call(
+            "update_schedule", id=job_id, cron="30 5 1 1 *", model=None, maxRuns=2,
+        )
+        assert new_deadline["nextRunAt"] != limits["nextRunAt"]
+        assert new_deadline["cadence"]["timezone"] == "America/New_York"
+        assert "model" not in new_deadline["target"]["config"]
         assert call("pause_schedule", id=job_id) == {"success": True}
         paused = call("inspect_schedule", id=job_id)
         assert paused["status"] == "paused" and paused["nextRunAt"] is None
         assert call("pause_schedule", id=job_id) == {"success": True}
         call("update_schedule", id=job_id, timezone="UTC", fail=True)
-        call("update_schedule", id=job_id, maxRuns=10, fail=True)
-        updated = call("update_schedule", id=job_id, prompt="manual dispatch", cron="30 5 1 1 *")
+        updated = call("update_schedule", id=job_id, prompt="manual dispatch")
         assert updated["status"] == "paused" and updated["nextRunAt"] is None
         assert updated["cadence"]["timezone"] == "America/New_York"
         assert updated["prompt"] == "manual dispatch" and updated["maxRuns"] == 2
@@ -196,19 +225,34 @@ def exercise(binary, root):
         expiring = cli(*create_args, json.dumps(expiry_args))
         retried = call("create_schedule", idempotencyKey="stable-expiry", **expiry_args)
 
+        edit_args = {"id": retried["id"], "expiresIn": "3h", "idempotencyKey": "expiry-edit"}
+        edited = call("update_schedule", **edit_args)
+        assert edited["expiresAt"] > retried["expiresAt"]
+        assert edited["nextRunAt"] == retried["nextRunAt"]
+
         daemon.restart()
-        assert call("create_schedule", idempotencyKey="stable-expiry", **expiry_args) == retried
+        assert call("update_schedule", **edit_args) == edited
+        call("update_schedule", fail=True, **{**edit_args, "expiresIn": "4h"})
+        assert call("inspect_schedule", id=retried["id"]) == edited
+        assert call("create_schedule", idempotencyKey="stable-expiry", **expiry_args) == {
+            key: val for key, val in edited.items() if key != "runs"
+        }
         call("create_schedule", idempotencyKey="stable-expiry", fail=True,
              **{**expiry_args, "expiresIn": "3h"})
         assert call("run_schedule_once", id=job_id, idempotencyKey="manual-run") == done
-        assert call("pause_schedule", id=retried["id"]) == {"success": True}
-        assert call("delete_schedule", id=retried["id"]) == {"success": True}
-        assert cli(*create_args, json.dumps(expiry_args)) == expiring
+        assert call("delete_schedule", id=retried["id"], workspace=workspace) == {"success": True}
+        call("inspect_schedule", id=retried["id"], fail=True)
+        moved = call("update_schedule", id=expiring["id"], cwd=str(other))
+        assert moved["target"]["config"]["cwd"] == str(other)
+        assert moved["nextRunAt"] == expiring["nextRunAt"]
+        call("delete_schedule", id=expiring["id"], workspace=workspace, fail=True)
+        assert cli(*create_args, json.dumps(expiry_args)) == {
+            key: val for key, val in moved.items() if key != "runs"
+        }
         assert "different input" in cli(
             *create_args, json.dumps({**expiry_args, "expiresIn": "3h"}), fail=True,
         )
-        assert call("pause_schedule", id=expiring["id"]) == {"success": True}
-        assert call("delete_schedule", id=expiring["id"]) == {"success": True}
+        assert call("delete_schedule", id=expiring["id"], workspace=other_id) == {"success": True}
         assert call("inspect_schedule", id=job_id) == done
         assert call("schedule_logs", id=job_id) == {"runs": done["runs"]}
         assert cli(*replay_args) == done
@@ -218,9 +262,12 @@ def exercise(binary, root):
         assert len(call("schedule_logs", id=job_id)["runs"]) == 2
         assert call("delete_schedule", id=job_id) == {"success": True}
         call("inspect_schedule", id=job_id, fail=True)
+        legacy_interval = call("update_schedule", id=interval, every="2h")
+        assert legacy_interval["status"] == "paused"
+        assert legacy_interval["cadence"]["expression"] == "0 */2 * * *"
         assert [s["id"] for s in call("list_schedules")["schedules"]] == [interval]
         assert automation("inspect", heartbeat)["run_count"] == 0
-        print("PASS: schedule MCP discovery, target boundaries, lifecycle, and durable manual receipts")
+        print("PASS: schedule MCP scope, active edits and removals, durable receipts, and manual runs")
 
 
 if __name__ == "__main__":

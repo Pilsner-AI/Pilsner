@@ -34,7 +34,7 @@ const TOOLS: &[(&str, &str, &str)] = &[
     ),
     (
         "delete_schedule",
-        "Delete a paused schedule permanently.",
+        "Delete a schedule permanently.",
         "schedule.tools.delete",
     ),
     (
@@ -54,7 +54,7 @@ const TOOLS: &[(&str, &str, &str)] = &[
     ),
     (
         "update_schedule",
-        "Change the name, prompt or cron cadence of a paused schedule.",
+        "Update a schedule. Omitted fields stay unchanged.",
         "schedule.tools.update",
     ),
 ];
@@ -99,6 +99,19 @@ fn schema(name: &str) -> (Value, Vec<&'static str>) {
         fields["archiveOnFinish"] = json!({"type":"boolean","const":false});
         required.push("archiveOnFinish");
     }
+    if name == "update_schedule" {
+        fields["provider"] = text(513);
+        fields["model"] = json!({"type":["string","null"],"minLength":1,"maxLength":256});
+        fields["mode"] = fields["model"].clone();
+        fields["cwd"] = text(4096);
+        fields["archiveOnFinish"] = json!({"type":"boolean","const":false});
+        fields["maxRuns"] = json!({"type":["integer","null"],"minimum":1,"maximum":1000000,
+            "description":"Run limit, or null to clear it."});
+        fields["expiresIn"] = json!({"type":"string","minLength":1,"maxLength":64,
+            "description":"Set expiry relative to this edit, such as 2h30m."});
+        fields["clearExpires"] =
+            json!({"type":"boolean","description":"Clear the current expiry."});
+    }
     if matches!(name, "create_schedule" | "create_heartbeat") {
         fields["maxRuns"] = json!({"type":"integer","minimum":1,"maximum":1000000});
         fields["expiresIn"] = json!({"type":"string","minLength":1,"maxLength":64,
@@ -130,11 +143,20 @@ pub(super) fn prepare(name: &str, mut args: Value) -> Result<(&'static str, Valu
         return Err("missing required schedule argument");
     }
     for (key, value) in obj {
-        let field = properties.get(key).ok_or("unsupported schedule argument")?;
+        // The pinned server accepts the older interval input without advertising it.
+        let legacy_interval = text(64);
+        let field = if name == "update_schedule" && key == "every" {
+            &legacy_interval
+        } else {
+            properties.get(key).ok_or("unsupported schedule argument")?
+        };
+        if name == "update_schedule"
+            && matches!(key.as_str(), "name" | "model" | "mode" | "maxRuns")
+            && value.is_null()
+        {
+            continue;
+        }
         if let Some(max) = field["maxLength"].as_u64() {
-            if key == "name" && name == "update_schedule" && value.is_null() {
-                continue;
-            }
             let input = value
                 .as_str()
                 .filter(|s| {
@@ -147,6 +169,7 @@ pub(super) fn prepare(name: &str, mut args: Value) -> Result<(&'static str, Valu
         } else {
             let valid = match key.as_str() {
                 "archiveOnFinish" => *value == false,
+                "clearExpires" => value.is_boolean(),
                 "isolation" => *value == "local",
                 "maxRuns" => value.as_u64().is_some_and(|n| (1..=1_000_000).contains(&n)),
                 _ => false,
@@ -158,6 +181,12 @@ pub(super) fn prepare(name: &str, mut args: Value) -> Result<(&'static str, Valu
     }
     if args.get("timezone").is_some() && args.get("cron").is_none() {
         return Err("timezone requires cron");
+    }
+    if args.get("every").is_some() && args.get("cron").is_some() {
+        return Err("specify at most one of every or cron");
+    }
+    if args.get("expiresIn").is_some() && args["clearExpires"] == true {
+        return Err("specify at most one of expiresIn or clearExpires");
     }
     if let Some(id) = args.as_object_mut().and_then(|object| object.remove("id")) {
         args["scheduleId"] = id;

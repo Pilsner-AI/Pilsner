@@ -2,7 +2,9 @@
 use super::*;
 use crate::dispatch::string;
 use chrono::{DateTime, SecondsFormat, Utc};
-use pilsner_automation::{Limits, Run, Schedule, Spec, Store as Schedules, Target, Trigger};
+use pilsner_automation::{
+    Limits, NewAgentEdit, Run, Schedule, Spec, Store as Schedules, Target, Trigger,
+};
 use uuid::Uuid;
 
 fn stamp(value: i64) -> Result<String> {
@@ -266,33 +268,9 @@ async fn perform(
                 );
                 let name = input
                     .get("name")
-                    .map(|v| {
-                        v.as_str()
-                            .filter(|s| !new_agent_only || !s.is_empty())
-                            .unwrap_or("Scheduled task")
-                            .to_owned()
-                    });
+                    .map(|v| v.as_str().unwrap_or("Scheduled task").to_owned());
                 let prompt = input["prompt"].as_str().map(str::to_owned);
-                let trigger = if let Some(schedule) = &scoped {
-                    input["cron"].as_str().map(|expression| {
-                        let timezone =
-                            input["timezone"].as_str().or(match &schedule.spec.trigger {
-                                Trigger::ZonedCron { timezone, .. } => Some(timezone.as_str()),
-                                _ => None,
-                            });
-                        match timezone {
-                            Some(timezone) => Trigger::ZonedCron {
-                                expression: expression.to_owned(),
-                                timezone: timezone.to_owned(),
-                            },
-                            None => Trigger::Cron {
-                                expression: expression.to_owned(),
-                            },
-                        }
-                    })
-                } else {
-                    input.get("cadence").map(cadence).transpose()?
-                };
+                let trigger = input.get("cadence").map(cadence).transpose()?;
                 store.edit(&id, name, prompt, trigger, now)?
             }
             _ => match scoped {
@@ -429,7 +407,10 @@ fn project(
 pub(super) fn mcp_resolves_resource(action: &str) -> bool {
     matches!(
         action,
-        "schedule.tools.create-heartbeat" | "schedule.tools.delete-heartbeat"
+        "schedule.tools.create-heartbeat"
+            | "schedule.tools.delete-heartbeat"
+            | "schedule.tools.update"
+            | "schedule.tools.delete"
     )
 }
 
@@ -499,7 +480,25 @@ pub(super) async fn mcp(
             "workspaceId",
             "callerAgentId",
         ][..],
-        "schedule/update" => &["scheduleId", "prompt", "cron", "timezone", "name"][..],
+        "schedule/update" => &[
+            "scheduleId",
+            "prompt",
+            "cron",
+            "timezone",
+            "name",
+            "every",
+            "provider",
+            "model",
+            "mode",
+            "cwd",
+            "archiveOnFinish",
+            "maxRuns",
+            "expiresIn",
+            "clearExpires",
+            "workspaceId",
+            "callerAgentId",
+        ][..],
+        "schedule/delete" => &["scheduleId", "workspaceId", "callerAgentId"][..],
         _ => &["scheduleId"][..],
     };
     for (key, value) in object {
@@ -507,13 +506,24 @@ pub(super) async fn mcp(
             allowed.contains(&key.as_str()),
             "unsupported schedule argument"
         );
+        if kind == "schedule/update"
+            && matches!(key.as_str(), "name" | "model" | "mode" | "maxRuns")
+            && value.is_null()
+        {
+            continue;
+        }
         let max = match key.as_str() {
             "scheduleId" | "workspaceId" | "callerAgentId" => 256,
             "prompt" => 32 * 1024,
             "cron" | "timezone" | "name" => 128,
             "provider" => 513,
             "cwd" => 4096,
-            "expiresIn" => 64,
+            "expiresIn" | "every" => 64,
+            "model" | "mode" => 256,
+            "clearExpires" => {
+                ensure!(value.is_boolean(), "invalid expiry clearing flag");
+                continue;
+            }
             "archiveOnFinish" => {
                 ensure!(*value == false, "automatic archival is unsupported");
                 continue;
@@ -531,9 +541,6 @@ pub(super) async fn mcp(
             }
             _ => anyhow::bail!("unsupported schedule argument"),
         };
-        if key == "name" && kind == "schedule/update" && value.is_null() {
-            continue;
-        }
         // The caller has already authorized these exact arguments. Do not
         // rewrite a resource ID or destination after the policy check.
         ensure!(
@@ -551,6 +558,9 @@ pub(super) async fn mcp(
     if matches!(kind, "heartbeat/create" | "heartbeat/delete") {
         return heartbeat(h, principal, kind, args, key).await;
     }
+    if matches!(kind, "schedule/update" | "schedule/delete") {
+        return change_new_agent(h, principal, kind, args, key).await;
+    }
     let mut input = args.clone();
     input["requestId"] = json!(key);
     if !matches!(kind, "schedule/list" | "schedule/create") {
@@ -560,10 +570,299 @@ pub(super) async fn mcp(
     Ok(match kind {
         "schedule/list" => json!({"schedules":reply["schedules"].take()}),
         "schedule/logs" => json!({"runs":reply["runs"].take()}),
-        "schedule/delete" => json!({"success":true}),
         "schedule/pause" | "schedule/resume" => reply,
         _ => reply["schedule"].take(),
     })
+}
+
+async fn change_new_agent(
+    h: &Host,
+    principal: &access::Principal,
+    kind: &str,
+    args: &Value,
+    key: String,
+) -> Result<Value> {
+    let id = string(args, "scheduleId")?;
+    let (mut store, schedule) = {
+        let home = h.home.clone();
+        let id = id.clone();
+        tokio::task::spawn_blocking(move || -> Result<_> {
+            let store = Schedules::open(&home)?;
+            let schedule = store.get(&id)?;
+            require_new_agent(&schedule)?;
+            Ok((store, schedule))
+        })
+        .await??
+    };
+
+    let (source_id, provider, model, mode_id, title) = match &schedule.spec.target {
+        Target::Workspace {
+            id,
+            provider,
+            model,
+        } => (id, provider, model, None, None),
+        Target::WorkspaceAgent {
+            id,
+            provider,
+            model,
+            mode_id,
+            title,
+        } => (id, provider, model, mode_id.clone(), title.clone()),
+        Target::Agent { .. } => unreachable!("checked schedule target"),
+    };
+    let source_id = source_id.clone();
+    let caller_id = args["callerAgentId"].as_str().map(str::to_owned);
+    let launch_id = args["workspaceId"].as_str().map(str::to_owned);
+    let cwd = args["cwd"].as_str().map(str::to_owned);
+    let (source, destination, caller) =
+        h.db.call(move |db| {
+            let source = db.workspace(&source_id)?;
+            let caller = caller_id.as_deref().map(|id| db.agent(id)).transpose()?;
+            if let Some(caller) = &caller {
+                ensure!(
+                    !caller.archived && caller.workspace_id == source.id,
+                    "caller is outside the schedule workspace"
+                );
+            }
+            if let Some(id) = &launch_id {
+                ensure!(*id == source.id, "schedule is outside the launch workspace");
+            }
+            let destination = match cwd {
+                None => source.clone(),
+                Some(cwd) if cwd == source.cwd => source.clone(),
+                Some(cwd) => {
+                    ensure!(
+                        launch_id.is_none() && caller.is_none(),
+                        "target is outside the launch workspace"
+                    );
+                    let mut workspaces = db.workspaces(false)?.into_iter().filter(|w| w.cwd == cwd);
+                    let workspace = workspaces
+                        .next()
+                        .context("target workspace is not registered")?;
+                    ensure!(
+                        workspaces.next().is_none(),
+                        "multiple workspaces share this directory"
+                    );
+                    workspace
+                }
+            };
+            Ok((source, destination, caller))
+        })
+        .await?;
+
+    if let Some(caller) = &caller {
+        principal.check(
+            h.policy.as_ref(),
+            "agent.get",
+            &json!({"id":caller.id,"workspaceId":source.id}),
+        )?;
+    }
+    let workspace_scope = |w: &Workspace| json!({"scheduleId":id,"workspaceId":w.id,"cwd":w.cwd,"callerAgentId":args["callerAgentId"]});
+    let source_scope = workspace_scope(&source);
+    if kind == "schedule/delete" {
+        principal.check(h.policy.as_ref(), kind, &source_scope)?;
+        return tokio::task::spawn_blocking(move || {
+            store.remove_new_agent(&id, &schedule.spec)?;
+            Ok(json!({"success":true}))
+        })
+        .await?;
+    }
+
+    ensure!(!destination.archived, "target workspace is archived");
+    let mut spec = schedule.spec.clone();
+    if let Some(name) = args.get("name") {
+        spec.name = name.as_str().unwrap_or_default().into();
+    }
+    if let Some(prompt) = args["prompt"].as_str() {
+        spec.prompt = prompt.to_owned();
+    }
+    let expression = match (args["every"].as_str(), args["cron"].as_str()) {
+        (Some(_), Some(_)) => anyhow::bail!("specify at most one of every or cron"),
+        (Some(interval), None) => Some(interval_cron(interval)?),
+        (None, cron) => cron.map(str::to_owned),
+    };
+    if let Some(expression) = expression {
+        let timezone = args["timezone"].as_str().or(match &spec.trigger {
+            Trigger::ZonedCron { timezone, .. } => Some(timezone.as_str()),
+            _ => None,
+        });
+        spec.trigger = match timezone {
+            Some(timezone) => Trigger::ZonedCron {
+                expression,
+                timezone: timezone.into(),
+            },
+            None => Trigger::Cron { expression },
+        };
+    }
+    let expires_after = match (args["expiresIn"].as_str(), args["clearExpires"] == true) {
+        (Some(_), true) => anyhow::bail!("specify at most one of expiresIn or clearExpires"),
+        (Some(value), false) => Some(Some(expiry_seconds(value)?)),
+        (None, true) => Some(None),
+        (None, false) => None,
+    };
+    let max_runs = args
+        .get("maxRuns")
+        .map(|value| value.as_u64().map(u32::try_from).transpose())
+        .transpose()?;
+    ensure!(
+        expires_after.is_some()
+            || max_runs.is_some()
+            || [
+                "name",
+                "prompt",
+                "cron",
+                "every",
+                "provider",
+                "model",
+                "mode",
+                "cwd",
+                "archiveOnFinish"
+            ]
+            .iter()
+            .any(|key| args.get(*key).is_some()),
+        "no schedule changes supplied"
+    );
+
+    let (provider, model) = update_provider_model(args, provider, model.clone())?;
+    let mode_id = args
+        .get("mode")
+        .map(|value| value.as_str().map(str::to_owned))
+        .unwrap_or(mode_id);
+    if destination.id != source.id
+        || ["provider", "model", "mode"]
+            .iter()
+            .any(|key| args.get(*key).is_some())
+    {
+        spec.target = Target::WorkspaceAgent {
+            id: destination.id.clone(),
+            provider: provider.clone(),
+            model: model.clone(),
+            mode_id: mode_id.clone(),
+            title,
+        };
+    }
+
+    let cfg = h.config.read().await;
+    let effective_mode = |provider: &str, mode: Option<String>| {
+        mode.or_else(|| {
+            cfg.providers
+                .get(provider)
+                .and_then(|p| p.default_mode_id.clone())
+        })
+    };
+    let mode = effective_mode(&provider, mode_id.clone());
+    if let Some(caller) = &caller {
+        let caller_mode = effective_mode(&caller.provider, caller.mode_id.clone());
+        ensure!(
+            caller.provider_options.get("plan_mode") != Some(&Value::Bool(true)),
+            "cannot schedule agent launches from planning mode"
+        );
+        if caller.provider == provider {
+            ensure!(
+                mode == caller_mode,
+                "agent caller cannot schedule a different mode"
+            );
+        } else {
+            let context = crate::dispatch::discovery_context(destination.cwd.clone().into());
+            ensure!(
+                caller_mode.is_none()
+                    && mode.is_none()
+                    && cfg.catalog.cached_modes(&provider, &context).is_empty(),
+                "scheduled mode permissions could not be verified for a different provider"
+            );
+        }
+    }
+    let launch = cfg.catalog.launch(
+        &provider,
+        &destination.cwd,
+        "",
+        &pilsner_catalog::LaunchOptions {
+            model,
+            mode_id,
+            ..Default::default()
+        },
+    )?;
+    drop(cfg);
+    let (_, mut launch_args) = spec.request();
+    launch_args["cwd"] = json!(destination.cwd);
+    launch_args["model"] = json!(launch.model);
+    launch_args["modeId"] = json!(mode);
+    launch_args["callerAgentId"] = args["callerAgentId"].clone();
+    let mut authorization = args.clone();
+    // Preserve the limit and cadence fields for schedule policy; replace launch
+    // fields with the resolved workspace and effective provider settings.
+    authorization
+        .as_object_mut()
+        .context("expected schedule tool arguments")?
+        .extend(
+            launch_args
+                .as_object()
+                .context("expected launch arguments")?
+                .clone(),
+        );
+    authorization["sourceWorkspaceId"] = json!(source.id);
+    if source.id != destination.id {
+        principal.check(h.policy.as_ref(), kind, &source_scope)?;
+    }
+    principal.check(h.policy.as_ref(), kind, &authorization)?;
+    principal.check(h.policy.as_ref(), "agent.create", &launch_args)?;
+
+    let directories = HashMap::from([(source.id, source.cwd), (destination.id, destination.cwd)]);
+    let patch = NewAgentEdit {
+        original: schedule.spec,
+        spec,
+        max_runs,
+        expires_after,
+        request: args.clone(),
+    };
+    tokio::task::spawn_blocking(move || {
+        let now = Utc::now().timestamp();
+        let job = store.edit_new_agent(&id, patch, now, &key)?;
+        project(&store, job, &directories, true, now, true)
+    })
+    .await?
+}
+
+fn interval_cron(interval: &str) -> Result<String> {
+    let seconds = expiry_seconds(interval)?;
+    let minutes = seconds / 60;
+    let hours = minutes / 60;
+    Ok(match (seconds % 60, minutes) {
+        (0, 1..=59) if 60 % minutes == 0 => format!("*/{minutes} * * * *"),
+        (0, 60) => "0 * * * *".into(),
+        (0, 61..=1439) if minutes % 60 == 0 && 24 % hours == 0 => format!("0 */{hours} * * *"),
+        (0, 1440) => "0 0 * * *".into(),
+        _ => anyhow::bail!("interval cannot be represented faithfully by five-field cron"),
+    })
+}
+
+fn update_provider_model(
+    args: &Value,
+    old_provider: &str,
+    old_model: Option<String>,
+) -> Result<(String, Option<String>)> {
+    let model = args
+        .get("model")
+        .map(|value| value.as_str().map(str::to_owned));
+    let provider = args["provider"].as_str().unwrap_or(old_provider);
+    if args.get("provider").is_some()
+        && let Some((provider, embedded)) = provider.split_once('/')
+    {
+        let (provider, embedded) = (provider.trim(), embedded.trim());
+        ensure!(
+            !provider.is_empty() && !embedded.is_empty(),
+            "invalid provider/model pair"
+        );
+        ensure!(
+            model
+                .as_ref()
+                .is_none_or(|m| m.as_deref() == Some(embedded)),
+            "conflicting model values"
+        );
+        Ok((provider.into(), Some(embedded.into())))
+    } else {
+        Ok((provider.into(), model.unwrap_or(old_model)))
+    }
 }
 
 async fn heartbeat(
@@ -801,11 +1100,27 @@ mod tests {
                 );
                 ensure!(self.0.load(Ordering::SeqCst), "schedule policy denied");
             }
+            if matches!(method, "schedule/update" | "schedule/delete") {
+                ensure!(
+                    args["scheduleId"].is_string()
+                        && args["workspaceId"].is_string()
+                        && args["cwd"].is_string(),
+                    "missing canonical schedule scope"
+                );
+                if method == "schedule/update" {
+                    ensure!(args["model"] == "fixture/real", "missing resolved model");
+                } else {
+                    anyhow::bail!("resolved schedule removal denied");
+                }
+            }
             if method == "agent.create" {
                 ensure!(
                     args["workspaceId"].is_string(),
                     "missing resolved workspace"
                 );
+                if args["prompt"] == "proposed schedule prompt" {
+                    ensure!(args["model"] == "fixture/real", "missing resolved model");
+                }
                 anyhow::bail!("agent creation policy denied");
             }
             Ok(())
@@ -934,6 +1249,14 @@ mod tests {
         let temp = tempfile::tempdir()?;
         let home = temp.path().join("home");
         crate::init_home(&home)?;
+        std::fs::write(
+            home.join("config.json"),
+            json!({"providers":{"codex":{
+                "command":temp.path().join("unused-fixture"),
+                "models":[{"id":"fixture/real","aliases":["friendly"]}]
+            }}})
+            .to_string(),
+        )?;
         let policy = Arc::new(SchedulePolicy(AtomicBool::new(false)));
         let listen = Some("127.0.0.1:0".to_owned());
         let worker = tokio::spawn(crate::serve_with_policy(
@@ -975,6 +1298,36 @@ mod tests {
             Utc::now().timestamp(),
         )?;
         let args = json!({"scheduleId":schedule.id});
+        let edit = client
+            .request_keyed(
+                "schedule.tools.update",
+                json!({
+                    "scheduleId":schedule.id, "workspaceId":id,
+                    "provider":"codex/friendly", "prompt":"proposed schedule prompt",
+                }),
+                "edit",
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            edit.to_string().contains("agent creation policy denied"),
+            "{edit}"
+        );
+        let removal = client
+            .request("schedule.tools.delete", args.clone())
+            .await
+            .unwrap_err();
+        assert!(
+            removal
+                .to_string()
+                .contains("resolved schedule removal denied"),
+            "{removal}"
+        );
+        assert_eq!(
+            Schedules::open(&home)?.get(&schedule.id)?.spec,
+            schedule.spec
+        );
+
         let rpc = "schedule.tools.run-once";
         let blocked = client
             .request_keyed(rpc, args.clone(), "fixture")
