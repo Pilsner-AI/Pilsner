@@ -43,8 +43,9 @@ def exercise(binary, root):
     assert "not running" in call("--json", fail=True)
     assert not home.exists()
 
+    home.mkdir(mode=0o700)
     runtime = home / "runtime"
-    runtime.mkdir(parents=True, mode=0o700)
+    runtime.mkdir(mode=0o700)
     dev = home / "must-not-start"
     password_file = root / "password"
     password_file.write_text(SECRET)
