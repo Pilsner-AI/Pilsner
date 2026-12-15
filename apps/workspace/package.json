@@ -78,6 +78,9 @@
     "browserslist@^4": "4.28.7",
     "cross-spawn": "7.1.2",
     "dompurify@^3": "3.5.1",
+    "eas-cli@28.4.0": {
+      "ws": "$ws"
+    },
     "expo": "57.0.30",
     "expo-router": "57.0.28",
     "fflate@^0.8": "0.8.3",
