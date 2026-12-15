@@ -22,6 +22,7 @@ pub(crate) fn workspace(r: &Row<'_>) -> Result<Workspace> {
 pub(crate) fn agent(r: &Row<'_>) -> Result<Agent> {
     let usage_column = r.as_ref().column_index("last_usage")?;
     let labels_column = r.as_ref().column_index("labels")?;
+    let options_column = r.as_ref().column_index("provider_options")?;
     Ok(Agent {
         id: r.get(0)?,
         workspace_id: r.get(1)?,
@@ -29,6 +30,15 @@ pub(crate) fn agent(r: &Row<'_>) -> Result<Agent> {
         model: r.get(3)?,
         mode_id: r.get(13)?,
         thinking_option_id: r.get("thinking_option_id")?,
+        provider_options: serde_json::from_str(&r.get::<_, String>(options_column)?).map_err(
+            |e| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    options_column,
+                    rusqlite::types::Type::Text,
+                    Box::new(e),
+                )
+            },
+        )?,
         archived_at: r.get("archived_at")?,
         labels: serde_json::from_str(&r.get::<_, String>(labels_column)?).map_err(|e| {
             rusqlite::Error::FromSqlConversionFailure(

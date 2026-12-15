@@ -143,6 +143,7 @@ pub fn migrate(options: &MigrationOptions) -> Result<MigrationReport> {
     config::import(&capture, &tx, &mut report)?;
     // The archive transition backfills exact dates from imported workspace metadata.
     tx.execute_batch(include_str!("../../storage/src/009-archive-heads.sql"))?;
+    tx.execute_batch(include_str!("../../storage/src/010-agent-options.sql"))?;
     ensure!(
         !tx.prepare("PRAGMA foreign_key_check")?.exists([])?,
         "foreign key verification failed"

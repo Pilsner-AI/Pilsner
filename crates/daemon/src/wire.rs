@@ -53,7 +53,7 @@ fn workspace(w: &Workspace, p: &Project) -> Value {
 }
 fn snapshot(a: &Agent, w: &Workspace) -> Value {
     let mut result = json!({"id":a.id,"cwd":w.cwd,"provider":a.provider,"workspaceId":a.workspace_id,"model":a.model,
-       "title":a.title,"createdAt":a.created,"updatedAt":a.updated,"lastUserMessageAt":a.updated,
+       "title":a.title,"createdAt":a.created,"updatedAt":a.updated,"lastUserMessageAt":a.updated,"options":a.provider_options,
        "status":a.status,"background":a.background,"capabilities":{"supportsStreaming":true,
        "supportsRewindConversation":a.provider=="codex" && a.session_id.is_some(),
        "supportsSessionPersistence":true,"supportsDynamicModes":false,"supportsMcpServers":false,
@@ -131,7 +131,7 @@ async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<(Value, Origin,
     }
     send(ws,session_frame("status",json!({"status":"server_info","protocolVersion":1,"serverId":host.server_id,
        "hostname":"Pilsner","version":env!("CARGO_PKG_VERSION"),"localCredentialAuth":local,"passwordConfigured":pass.is_some(),
-       "features":{"archiveHeads":true,"workspaceArchiveList":true,"workspaceRecovery":true,"workspaceArchiveUndo":true,
+       "features":{"providerOptionControls":true,"agentConfigApply":true,"archiveHeads":true,"workspaceArchiveList":true,"workspaceRecovery":true,"workspaceArchiveUndo":true,
        "archivedAgentsFilter":true,"agentHistorySearch":true,"rewind":true,"timelineRewindOperations":hello["capabilities"]["timeline_rewind_operations"]==true,"ownedSubscriptions":true,"explicitEventSubscriptions":true,"agentMessageQueue":true,"nonAgentMessageQueue":true,"providerUsageList":true,"selectiveAgentTimeline":true,"workspaceMultiplicity":true,"projectList":true,"pilsnerProjection":true,"providersSnapshot":true,"terminalCollection":true,"terminal-restore-modes":true}}))).await?;
     Ok((hello["capabilities"].clone(), origin, session))
 }
@@ -160,6 +160,7 @@ async fn handle(
         "set_agent_mode_request"
         | "set_agent_model_request"
         | "set_agent_thinking_request"
+        | "set_agent_feature_request"
         | "agent.config.apply.request" => {
             let result = h.configure_agent(principal, m).await;
             Ok(frame(
@@ -534,6 +535,7 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
     };
     let mut updates = h.events.subscribe();
     let mut probes = tokio::task::JoinSet::<Value>::new();
+    let mut provider_queries = tokio::task::JoinSet::<(Value, Value)>::new();
     let catalog_caps = Capabilities::from_client(&capabilities);
     let mut usage = tokio::task::JoinSet::<Vec<Value>>::new();
     let mut watches = HashSet::new();
@@ -545,6 +547,11 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
     loop {
         tokio::select! {
             _=stop.changed()=>break,
+            result=provider_queries.join_next(),if !provider_queries.is_empty()=>{
+                let Some(Ok((request,frame)))=result else{break};
+                if authorized(request["type"].as_str().unwrap_or_default(),&request).is_err(){break;}
+                if send(&mut ws,frame).await.is_err(){break;}
+            },
             result=usage.join_next(),if !usage.is_empty()=>{
                 let Some(Ok(frames))=result else{break};
                 if authorized("usage.list_reports.request",&Value::Null).is_err(){break;}
@@ -647,6 +654,20 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                                 host.usage_messages(&request).await.unwrap_or_else(|e|{
                                     vec![json!({"type":"rpc_error","payload":{"requestId":request["requestId"],"error":e.to_string()}})]
                                 })
+                            });
+                            continue;
+                        }
+                        if matches!(kind,"provider.controls.list.request"|"list_provider_features_request"|"list_commands_request"){
+                            if provider_queries.len()>=8 || text.len()>128*1024 {
+                                if send(&mut ws,protocol_error(&m["requestId"],"provider request limit reached")).await.is_err(){break;}
+                                continue;
+                            }
+                            let host=h.clone();
+                            let actor=principal.clone();
+                            let request=m.clone();
+                            provider_queries.spawn(async move{
+                                let reply=host.option_response(&actor,&request).await;
+                                (request,reply)
                             });
                             continue;
                         }

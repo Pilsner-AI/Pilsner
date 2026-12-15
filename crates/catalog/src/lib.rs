@@ -62,6 +62,8 @@ pub struct ThinkingOption {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Model {
+    #[serde(skip)]
+    controls: CodexControls,
     pub provider: String,
     pub id: String,
     pub label: String,
@@ -81,6 +83,7 @@ pub struct Model {
 impl Model {
     fn basic(provider: &str, id: &str, label: &str) -> Self {
         Self {
+            controls: Default::default(),
             provider: provider.into(),
             id: id.into(),
             label: label.into(),
@@ -200,7 +203,68 @@ pub struct Catalog {
     command_cache: Arc<commands::CommandCache>,
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct CodexControls {
+    pub plan: bool,
+    pub tiers: Vec<ServiceTier>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct ServiceTier {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+}
+
 impl Catalog {
+    pub fn enabled(&self, provider: &str) -> bool {
+        self.profiles
+            .get(provider)
+            .is_some_and(|entry| entry.profile.enabled)
+    }
+
+    pub fn is_codex(&self, provider: &str) -> bool {
+        self.profiles
+            .get(provider)
+            .is_some_and(|entry| entry.profile.enabled && entry.profile.adapter == Adapter::Codex)
+    }
+
+    pub fn cached_controls(
+        &self,
+        provider: &str,
+        context: &DiscoveryContext,
+        model: Option<&str>,
+    ) -> CodexControls {
+        if !self.is_codex(provider) {
+            return CodexControls::default();
+        }
+        let profile = &self.profiles[provider].profile;
+        let model = model.or(profile.default_model.as_deref()).map(|id| {
+            profile
+                .models
+                .iter()
+                .find(|m| m.aliases.iter().any(|a| a == id))
+                .map_or(id, |m| m.id.as_str())
+        });
+        let key = (provider.to_owned(), fingerprint(context));
+        let cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        let Some((catalog, _)) = cache.get(&key).and_then(|v| v.success.as_ref()) else {
+            return CodexControls::default();
+        };
+        let selected = match model {
+            Some(id) => catalog
+                .models
+                .iter()
+                .find(|m| m.id == id || m.aliases.iter().any(|a| a == id)),
+            None => catalog
+                .models
+                .iter()
+                .find(|m| m.is_default)
+                .or_else(|| catalog.models.first()),
+        };
+        selected.map(|m| m.controls.clone()).unwrap_or_default()
+    }
+
     pub fn new(config: CatalogConfig) -> Result<Self> {
         let mut profiles = builtins();
         ensure!(

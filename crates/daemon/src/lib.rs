@@ -9,6 +9,7 @@ mod health;
 mod index;
 mod permissions;
 mod prompts;
+mod provider_options;
 mod recovery;
 pub use recovery::{backup_database, restore_database};
 mod rewind;

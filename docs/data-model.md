@@ -20,6 +20,7 @@ The host and migration crates share the following numbered schema transitions:
 | 7 | Optional provider thinking selection; omission preserves earlier agent creation receipts |
 | 8 | Durable archive time, labels and internal visibility, with workspace and host archive indexes |
 | 9 | Workspace archive dates, independent host and per-workspace archive revisions, and a partial index on non-retired user turns |
+| 10 | Per-agent provider options. Existing agents and imports start with an empty object; the empty object is omitted from historical creation digests. |
 
 Workspace archive and restore update the date and visibility in one
 transaction. A repeated archive keeps its original date. Earlier imports

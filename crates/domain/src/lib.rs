@@ -39,6 +39,8 @@ pub struct Agent {
     pub mode_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thinking_option_id: Option<String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub provider_options: std::collections::BTreeMap<String, serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_usage: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

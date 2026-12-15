@@ -41,6 +41,13 @@ to probe just Codex with that working directory. A failed probe keeps the previo
 models and reports its error. Use `pilsner run --model MODEL --mode MODE ...`
 to choose a configured mode. The mode survives a daemon restart.
 
+With an enabled Codex catalog probe, use `--plan-mode true` to request
+planning mode and `--service-tier TIER` to select an advertised speed.
+Faster tiers may consume more of your provider allowance. Change an idle
+agent with `pilsner agent configure AGENT_ID --plan-mode false`, or remove
+both overrides with `pilsner agent configure AGENT_ID --clear-options`.
+See [provider commands and controls](docs/provider-commands.md).
+
 Each key under `providers` in config.json describes a launch profile. For example:
 
     {"providers":{"team":{"adapter":"acp","command":"/opt/team/agent",

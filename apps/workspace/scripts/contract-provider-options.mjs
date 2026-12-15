@@ -186,6 +186,11 @@ try {
   const before = await start();
   const workspace = cli("workspace", "create", cwd);
   const draftConfig = { ...draft, providerOptions: enabled };
+  const outside = await rpc("list_commands_request", {
+    agentId: "outside", draftConfig: { ...draft, cwd: root },
+  });
+  assert.match(outside.error, /not registered/);
+  assert.deepEqual(outside.commands, []);
   const controls = await rpc("provider.controls.list.request", { draftConfig });
   assert.equal(controls.provider, "codex");
   assert.equal(controls.error ?? null, null);
@@ -217,8 +222,10 @@ try {
   await commands("draft-options-fixture", draft);
 
   const first = "Options provided at creation";
+  const creationKey = randomUUID();
   const created = await rpc("agent.create.request", {
     workspaceId: workspace.id,
+    idempotencyKey: creationKey,
     config: draftConfig,
     initialPrompt: first,
   });
@@ -243,6 +250,13 @@ try {
   await stop();
   const after = await start();
   assert.equal(after.serverId, before.serverId);
+  const probes = native().length;
+  const replay = await rpc("agent.create.request", {
+    workspaceId: workspace.id, idempotencyKey: creationKey,
+    config: draftConfig, initialPrompt: first,
+  });
+  assert.equal(replay.agent.id, id);
+  assert.equal(native().length, probes);
   const snapshot = await rpc("fetch_agent_request", { agentId: id });
   assert.equal(snapshot.error, null);
   assert.equal(snapshot.agent.options.plan_mode, true);
@@ -257,6 +271,15 @@ try {
   const fourth = "Plan explicitly disabled";
   send(id, fourth);
   turn(fourth, false);
+  const configured = cli("agent", "configure", id, "--plan-mode", "true", "--service-tier", "priority");
+  assert.deepEqual(configured.providerOptions, enabled);
+  const cleared = cli("agent", "configure", id, "--clear-options");
+  assert.deepEqual(cleared.providerOptions ?? {}, {});
+  cli("agent", "archive", id);
+  const archived = await rpc("list_commands_request", { agentId: id, draftConfig: draft });
+  assert.match(archived.error, /archived/);
+  assert.deepEqual(archived.commands, []);
+  cli("agent", "restore", id);
   const calls = native();
   assert.equal(
     calls.filter((event) => event.method === "thread/start").length,

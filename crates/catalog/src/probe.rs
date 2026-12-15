@@ -59,7 +59,7 @@ pub(crate) async fn run(
     }
     let mut rpc = Rpc::open(&mut child, output)?;
     let result = match profile.adapter {
-        Adapter::Codex => codex(id, &mut rpc).await,
+        Adapter::Codex => codex(id, &mut rpc, deadline).await,
         Adapter::Acp => acp(id, &mut rpc, &context.cwd, deadline).await,
         Adapter::Pi | Adapter::Omp => pi(id, &mut rpc).await,
         _ => unreachable!(),
@@ -284,7 +284,7 @@ async fn init_codex(rpc: &mut Rpc) -> Result<()> {
     Ok(())
 }
 
-async fn codex(id: &str, rpc: &mut Rpc) -> Result<Discovered> {
+async fn codex(id: &str, rpc: &mut Rpc, deadline: Instant) -> Result<Discovered> {
     init_codex(rpc).await?;
     let mut cursor = None::<String>;
     let mut models = Vec::new();
@@ -330,6 +330,26 @@ async fn codex(id: &str, rpc: &mut Rpc) -> Result<Discovered> {
                     .take(16)
                     .collect();
             }
+            let mut seen = HashSet::new();
+            model.controls.tiers = item["serviceTiers"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .take(32)
+                .filter_map(|tier| serde_json::from_value::<crate::ServiceTier>(tier.clone()).ok())
+                .filter(|t| {
+                    !t.id.is_empty()
+                        && t.id != "default"
+                        && t.id.len() <= 128
+                        && t.id
+                            .bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || b"-_".contains(&c))
+                        && !t.name.trim().is_empty()
+                        && t.name.len() <= 128
+                        && t.description.len() <= 1024
+                        && seen.insert(t.id.clone())
+                })
+                .collect();
             models.push(model);
         }
         let Some(next) = text(&result, "nextCursor") else {
@@ -337,6 +357,22 @@ async fn codex(id: &str, rpc: &mut Rpc) -> Result<Discovered> {
                 !models.is_empty() || data.is_empty(),
                 "Codex model list did not contain usable IDs"
             );
+            // Older servers may not have this optional RPC. Do not discard
+            // successful model discovery when they decline or do not reply.
+            let until = (Instant::now() + Duration::from_millis(350))
+                .min(deadline - Duration::from_millis(20));
+            if until > Instant::now()
+                && let Ok(Ok(modes)) =
+                    timeout_at(until, rpc.request(10, "collaborationMode/list", json!({}))).await
+                && let Some(modes) = modes["data"].as_array()
+                && ["plan", "default"]
+                    .iter()
+                    .all(|kind| modes.iter().any(|entry| entry["mode"] == *kind))
+            {
+                for model in &mut models {
+                    model.controls.plan = true;
+                }
+            }
             return Ok(Discovered {
                 models,
                 ..Default::default()

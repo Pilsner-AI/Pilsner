@@ -74,13 +74,20 @@ Browser canonical history can be projected by the Rust worker. Requests to
 refresh provider snapshots acknowledge first and later return the catalog.
 
 For an idle agent, send `agent.config.apply.request` with `agentId`, optional
-`expectedProvider` and a `config` containing `modelId`, `modeId` and/or
-`thinkingOptionId`. A missing field is unchanged. Null clears model or thinking.
-The three individual `set_agent_*_request` forms use the same host checks.
+`expectedProvider` and a `config` containing `modelId`, `modeId`,
+`thinkingOptionId` and/or `options`. A missing field is unchanged. Null
+clears model, thinking, or a top-level key inside options. The individual
+`set_agent_*_request` forms use the same host checks.
 An accepted edit persists all choices together and retires the idle launch
 template. The next native session still has to accept dynamic choices. A
 running turn, pending queue, unresolved rewind, unsupported option patch
 or changed provider prevents the edit.
+
+With `providerOptionControls`, query `provider.controls.list.request` with a
+`draftConfig` before offering a setting. Older clients can query
+`list_provider_features_request` and send `set_agent_feature_request`.
+The host resolves saved command queries against the agent's own workspace.
+See provider-commands.md for adapter support.
 
 For a turn boundary, `messageId` is `prompt:SEQUENCE`, distinct from the
 composer-supplied `clientMessageId`. Send `agent.rewind.request` with

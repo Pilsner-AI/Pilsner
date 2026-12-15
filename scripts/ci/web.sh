@@ -44,6 +44,8 @@ case "$mode" in
         TMPDIR=/tmp node apps/workspace/scripts/smoke-agent-archive.mjs "$CARGO_TARGET_DIR/debug/pilsner"
         TMPDIR=/tmp node apps/workspace/scripts/smoke-workspace-archive.mjs "$CARGO_TARGET_DIR/debug/pilsner"
         TMPDIR=/tmp node apps/workspace/scripts/contract-host.mjs "$CARGO_TARGET_DIR/debug/pilsner"
+        TMPDIR=/tmp node apps/workspace/scripts/contract-provider-options.mjs "$CARGO_TARGET_DIR/debug/pilsner"
+        TMPDIR=/tmp node apps/workspace/scripts/smoke-codex-options.mjs "$CARGO_TARGET_DIR/debug/pilsner"
         TMPDIR=/tmp python3 tests/index_journey.py "$CARGO_TARGET_DIR/debug/pilsner"
     fi
     if [[ "$CHECK_BILLING_WEB" == true ]]; then

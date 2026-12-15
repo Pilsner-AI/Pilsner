@@ -23,6 +23,7 @@ fn prepare(db: &mut Store) -> anyhow::Result<Agent> {
         model: None,
         mode_id: None,
         thinking_option_id: None,
+        provider_options: Default::default(),
         last_usage: None,
         archived_at: None,
         labels: Default::default(),
@@ -104,6 +105,34 @@ fn configuration_does_not_race_a_claim_or_another_edit() -> anyhow::Result<()> {
     assert_eq!(
         db.agent(&original.id)?.thinking_option_id.as_deref(),
         Some("high")
+    );
+    Ok(())
+}
+
+#[test]
+fn provider_options_are_durable_and_part_of_create_and_edit_identity() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("host.db");
+    let mut db = Store::open(&file)?;
+    let mut agent = prepare(&mut db)?;
+    agent
+        .provider_options
+        .insert("plan_mode".into(), json!(true));
+    let (saved, _) = db.create_agent("with-options", agent.clone(), None)?;
+    assert_eq!(saved.provider_options, agent.provider_options);
+    assert!(!db.create_agent("with-options", agent.clone(), None)?.1);
+    agent.provider_options.clear();
+    assert!(db.create_agent("with-options", agent, None).is_err());
+    let mut edited = saved.clone();
+    edited
+        .provider_options
+        .insert("service_tier".into(), json!("priority"));
+    db.configure_agent(&saved, &edited)?;
+    assert!(db.configure_agent(&saved, &saved).is_err());
+    drop(db);
+    assert_eq!(
+        Store::open(&file)?.agent(&saved.id)?.provider_options,
+        edited.provider_options
     );
     Ok(())
 }

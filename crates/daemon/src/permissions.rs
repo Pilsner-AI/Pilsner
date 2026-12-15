@@ -83,12 +83,12 @@ impl Host {
             (snapshot["provider"].as_str(), snapshot["cwd"].as_str())
         {
             let context = crate::dispatch::discovery_context(cwd.into());
-            let modes = self
-                .config
-                .read()
-                .await
-                .catalog
-                .cached_modes(provider, &context);
+            let catalog = self.config.read().await.catalog.clone();
+            let modes = catalog.cached_modes(provider, &context);
+            let controls = catalog.cached_controls(provider, &context, snapshot["model"].as_str());
+            let mut projected = provider_options::fields(&controls, &snapshot["options"]);
+            snapshot["controls"] = projected["controls"].take();
+            snapshot["features"] = projected["features"].take();
             snapshot["capabilities"]["supportsDynamicModes"] = json!(!modes.is_empty());
             snapshot["availableModes"] = json!(modes);
         }

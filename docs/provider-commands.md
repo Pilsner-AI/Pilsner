@@ -19,3 +19,23 @@ bounded. Results are cached separately from model inventories, by provider,
 working directory, launch environment, and executable identity. Successful
 results are reused for the configured freshness window (at least one second);
 failed probes wait five seconds before retrying.
+
+Saved agents use their registered workspace and provider even when a request
+also supplies draft metadata. A draft must identify a registered directory.
+Neither an archived agent nor an archived workspace starts command discovery.
+
+## Codex options
+
+Model discovery reads serviceTiers and asks the same app server for its
+collaboration modes. The host shows Plan when both plan and default are
+available. A declined or absent optional RPC leaves the model inventory usable.
+Speed includes Normal and the selected model's advertised tiers only. The
+host does not assume that unadvertised tiers are safe to use.
+
+Creation takes providerOptions. Edits take an options patch. Supported keys
+are plan_mode (boolean) and service_tier (tier ID or default). A null patch
+value removes the override. Unsupported keys or choices reject the whole edit.
+The saved choices resume with the native thread. A missing resolved model
+blocks explicit collaboration mode before the host submits a prompt.
+Validation uses local catalog evidence, not a provider billing entitlement.
+The fixtures use synthetic provider responses, not a paid account.

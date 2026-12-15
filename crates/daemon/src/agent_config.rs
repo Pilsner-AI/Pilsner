@@ -29,6 +29,10 @@ impl Host {
             Some("set_agent_thinking_request") => {
                 json!({"thinkingOptionId":args.get("thinkingOptionId").context("missing thinking option")?})
             }
+            Some("set_agent_feature_request") => {
+                let key = dispatch::string(args, "featureId")?;
+                json!({"options":{(key):args.get("value").context("missing feature value")?}})
+            }
             _ => args["config"].clone(),
         };
         let fields = patch
@@ -36,9 +40,10 @@ impl Host {
             .context("expected a configuration patch")?;
         ensure!(
             !fields.is_empty()
-                && fields
-                    .keys()
-                    .all(|k| matches!(k.as_str(), "modelId" | "modeId" | "thinkingOptionId")),
+                && fields.keys().all(|k| matches!(
+                    k.as_str(),
+                    "modelId" | "modeId" | "thinkingOptionId" | "featureValues" | "options"
+                )),
             "unsupported agent settings"
         );
         let worker = self.workers.lock().await.get(&id).cloned();
@@ -64,9 +69,24 @@ impl Host {
         if let Some(value) = fields.get("thinkingOptionId") {
             next.thinking_option_id = choice(value)?;
         }
+        for key in ["featureValues", "options"] {
+            if let Some(value) = fields.get(key) {
+                provider_options::apply(&mut next.provider_options, value)?;
+            }
+        }
+        if next.provider_options != original.provider_options || next.model != original.model {
+            self.validate_options(
+                actor,
+                &json!({"workspaceId":next.workspace_id}),
+                &next.provider,
+                next.model.as_deref(),
+                &next.provider_options,
+            )
+            .await?;
+        }
         let launch = self.launch_spec(&next).await?;
         let scope = json!({"id":id, "workspaceId":next.workspace_id, "provider":next.provider,
-            "model":launch.model, "modeId":next.mode_id, "thinkingOptionId":next.thinking_option_id});
+            "model":launch.model, "modeId":next.mode_id, "thinkingOptionId":next.thinking_option_id,"options":next.provider_options});
         actor.check(self.policy.as_ref(), "agent.configure.effective", &scope)?;
         let updated = self
             .db

@@ -44,11 +44,7 @@ pub(super) fn discovery_context(cwd: PathBuf) -> pilsner_catalog::DiscoveryConte
 }
 
 impl Host {
-    pub(super) async fn provider_snapshot(
-        &self,
-        args: &Value,
-        discovery: Discovery,
-    ) -> Result<pilsner_catalog::ProviderSnapshot> {
+    pub(super) async fn provider_directory(&self, args: &Value) -> Result<PathBuf> {
         let cwd = if let Some(wid) = args["workspaceId"].as_str() {
             let id = wid.to_owned();
             let ws = self.db.call(move |db| db.workspace(&id)).await?;
@@ -68,6 +64,15 @@ impl Host {
         } else {
             self.home.clone()
         };
+        Ok(cwd)
+    }
+
+    pub(super) async fn provider_snapshot(
+        &self,
+        args: &Value,
+        discovery: Discovery,
+    ) -> Result<pilsner_catalog::ProviderSnapshot> {
+        let cwd = self.provider_directory(args).await?;
         let mut ctx = discovery_context(cwd);
         let request = args["requestId"].as_str().unwrap_or_default().to_owned();
         let settings = self.config.read().await;
@@ -305,6 +310,26 @@ impl Host {
                 let model = opt("model");
                 let mode_id = opt("modeId");
                 let thinking_option_id = crate::agent_config::choice(&args["thinkingOptionId"])?;
+                let provider_options = provider_options::from_draft(&args)?;
+                if !provider_options.is_empty() {
+                    let receipt_key = key.clone();
+                    // Replaying an accepted creation must not depend on a second
+                    // native probe. The creation transaction checks the complete digest.
+                    if !self
+                        .db
+                        .call(move |db| db.has_agent_receipt(&receipt_key))
+                        .await?
+                    {
+                        self.validate_options(
+                            &principal,
+                            &args,
+                            &provider,
+                            model.as_deref(),
+                            &provider_options,
+                        )
+                        .await?;
+                    }
+                }
                 let title = opt("title")
                     .or_else(|| opt("prompt").map(|s| s.chars().take(60).collect()))
                     .unwrap_or_else(|| "New conversation".into());
@@ -347,6 +372,7 @@ impl Host {
                                 model,
                                 mode_id,
                                 thinking_option_id,
+                                provider_options,
                                 last_usage: None,
                                 archived_at: None,
                                 labels: Default::default(),

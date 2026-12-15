@@ -196,6 +196,8 @@ struct Run {
     mode: Option<String>,
     #[arg(long, alias = "thinking-option-id")]
     thinking: Option<String>,
+    #[command(flatten)]
+    options: CodexOptions,
     #[arg(long)]
     cwd: Option<PathBuf>,
     #[arg(long)]
@@ -208,6 +210,29 @@ struct Run {
     background: bool,
     prompt: String,
 }
+
+#[derive(Args)]
+struct CodexOptions {
+    /// Request Codex planning mode or explicitly return to normal collaboration.
+    #[arg(long,action=clap::ArgAction::Set)]
+    plan_mode: Option<bool>,
+    /// Select an advertised Codex service tier, or default for normal speed.
+    #[arg(long)]
+    service_tier: Option<String>,
+}
+
+impl CodexOptions {
+    fn patch(&self) -> Value {
+        let mut options = json!({});
+        if let Some(plan) = self.plan_mode {
+            options["plan_mode"] = json!(plan);
+        }
+        if let Some(tier) = &self.service_tier {
+            options["service_tier"] = json!(tier);
+        }
+        options
+    }
+}
 #[derive(Subcommand)]
 enum Agent {
     #[command(alias = "ls")]
@@ -216,6 +241,21 @@ enum Agent {
         archived: bool,
     },
     Run(Run),
+    /// Change an idle agent's provider settings together.
+    Configure {
+        id: String,
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(long)]
+        mode: Option<String>,
+        #[arg(long)]
+        thinking: Option<String>,
+        #[command(flatten)]
+        options: CodexOptions,
+        /// Remove all saved Codex speed and collaboration overrides.
+        #[arg(long,conflicts_with_all=["plan_mode","service_tier"])]
+        clear_options: bool,
+    },
     /// Rewind a Codex conversation without changing workspace files.
     #[command(subcommand)]
     Rewind(Rewind),
@@ -679,6 +719,33 @@ async fn execute(cli: Cli) -> Result<()> {
         Command::Agent(a) => match a {
             Agent::List { archived } => ("agent.list", json!({"archived":archived})),
             Agent::Inspect { id } => ("agent.get", json!({"id":id})),
+            Agent::Configure {
+                id,
+                model,
+                mode,
+                thinking,
+                options,
+                clear_options,
+            } => {
+                let mut config = json!({});
+                for (key, value) in [
+                    ("modelId", model),
+                    ("modeId", mode),
+                    ("thinkingOptionId", thinking),
+                ] {
+                    if let Some(value) = value {
+                        config[key] = json!(value);
+                    }
+                }
+                let patch = options.patch();
+                if clear_options {
+                    config["options"] = json!({"plan_mode":null,"service_tier":null});
+                } else if patch != json!({}) {
+                    config["options"] = patch;
+                }
+                ensure!(config != json!({}), "specify at least one provider setting");
+                ("agent.configure", json!({"agentId":id,"config":config}))
+            }
             Agent::Stop { id } => ("agent.stop", json!({"id":id})),
             Agent::Archive { id } => ("agent.archive", json!({"id":id})),
             Agent::Restore { id } => ("agent.restore", json!({"id":id})),
@@ -724,7 +791,7 @@ async fn execute(cli: Cli) -> Result<()> {
                     .unwrap_or((&r.provider, None));
                 (
                     "agent.create",
-                    json!({"provider":provider,"model":r.model.as_deref().or(model),"modeId":r.mode,"thinkingOptionId":r.thinking,"prompt":r.prompt,"workspaceId":r.workspace,"cwd":cwd,"title":r.title,"background":r.background}),
+                    json!({"provider":provider,"model":r.model.as_deref().or(model),"modeId":r.mode,"thinkingOptionId":r.thinking,"prompt":r.prompt,"workspaceId":r.workspace,"cwd":cwd,"title":r.title,"background":r.background,"providerOptions":r.options.patch()}),
                 )
             }
         },

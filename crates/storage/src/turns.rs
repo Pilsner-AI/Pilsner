@@ -11,6 +11,12 @@ pub(super) fn append(tx: &Transaction<'_>, agent: &str, kind: &str, data: &Value
 }
 
 impl Store {
+    pub fn has_agent_receipt(&self, key: &str) -> Result<bool> {
+        Ok(self
+            .0
+            .prepare_cached("SELECT 1 FROM operations WHERE kind='agent' AND key=?1")?
+            .exists([key])?)
+    }
     pub fn timeline_binding(&self, id: &str) -> Result<(String, String)> {
         Ok(self.0.query_row(
             "SELECT provider,epoch FROM agents WHERE id=?1 AND internal=0",
@@ -37,13 +43,18 @@ impl Store {
     }
 
     pub fn agent(&self, id: &str) -> Result<Agent> {
-        self.0
+        self.visible_agent(id)?.context("agent not found")
+    }
+
+    pub fn visible_agent(&self, id: &str) -> Result<Option<Agent>> {
+        Ok(self
+            .0
             .query_row(
                 "SELECT * FROM agents WHERE id=?1 AND internal=0",
                 [id],
                 records::agent,
             )
-            .context("agent not found")
+            .optional()?)
     }
 
     /// Compare the exact settings checked by policy. A concurrent edit,
@@ -53,17 +64,19 @@ impl Store {
             .0
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let updated = tx.query_row(
-            "UPDATE agents SET model=?1, mode_id=?2, thinking_option_id=?3,
+            "UPDATE agents SET model=?1, mode_id=?2, thinking_option_id=?3, provider_options=?10,
              updated=strftime('%Y-%m-%dT%H:%M:%fZ','now')
              WHERE id=?4 AND provider=?5 AND model IS ?6 AND mode_id IS ?7
              AND thinking_option_id IS ?8 AND session_id IS ?9 AND archived=0
+             AND provider_options=?11
              AND status IN ('idle','error')
              AND EXISTS(SELECT 1 FROM workspaces WHERE id=agents.workspace_id AND archived=0)
              AND NOT EXISTS(SELECT 1 FROM queue WHERE agent_id=agents.id AND dispatch!='imported')
              AND NOT EXISTS(SELECT 1 FROM rewinds WHERE agent_id=agents.id AND status IN ('pending','unknown'))
              RETURNING *",
             params![next.model, next.mode_id, next.thinking_option_id, before.id, before.provider,
-                before.model, before.mode_id, before.thinking_option_id, before.session_id],
+                before.model, before.mode_id, before.thinking_option_id, before.session_id,
+                serde_json::to_string(&next.provider_options)?,serde_json::to_string(&before.provider_options)?],
             records::agent,
         ).optional()?.context("agent is busy, archived, queued, under review or has changed settings")?;
         tx.commit()?;
@@ -101,9 +114,9 @@ impl Store {
                     .exists([&agent.workspace_id])?,
                 "unknown or archived workspace"
             );
-            tx.execute("INSERT INTO agents(id,workspace_id,provider,model,title,status,parent_id,background,mode_id,thinking_option_id)
-                VALUES(?1,?2,?3,?4,?5,'idle',?6,?7,?8,?9)",
-                params![id,agent.workspace_id,agent.provider,agent.model,agent.title,agent.parent_id,agent.background,agent.mode_id,agent.thinking_option_id])?;
+            tx.execute("INSERT INTO agents(id,workspace_id,provider,model,title,status,parent_id,background,mode_id,thinking_option_id,provider_options)
+                VALUES(?1,?2,?3,?4,?5,'idle',?6,?7,?8,?9,?10)",
+                params![id,agent.workspace_id,agent.provider,agent.model,agent.title,agent.parent_id,agent.background,agent.mode_id,agent.thinking_option_id,serde_json::to_string(&agent.provider_options)?])?;
             if let Some(text) = initial {
                 ensure!(!text.trim().is_empty(), "prompt is empty");
                 tx.execute(

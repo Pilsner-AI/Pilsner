@@ -407,6 +407,7 @@ fn classify(method: &str) -> Option<Action> {
         | "agent.configure.effective"
         | "agent.config.apply.request"
         | "set_agent_thinking_request"
+        | "set_agent_feature_request"
         | "set_agent_model_request"
         | "set_agent_mode_request" => Action::ModelChoice,
         "worktree.create" => Action::WorktreeCreate,
@@ -507,6 +508,9 @@ fn classify(method: &str) -> Option<Action> {
         | "provider.usage.list.request"
         | "usage.list_reports.request"
         | "list_available_providers_request"
+        | "provider.controls.list.request"
+        | "list_provider_features_request"
+        | "list_commands_request"
         | "list_provider_models_request"
         | "list_provider_modes_request"
         | "fetch_workspaces_request"

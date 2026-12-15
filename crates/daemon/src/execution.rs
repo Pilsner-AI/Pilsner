@@ -38,6 +38,18 @@ impl Host {
             },
         )?;
         request.select_thinking(a.thinking_option_id.clone())?;
+        if !a.provider_options.is_empty() {
+            ensure!(
+                request.provider == pilsner_providers::Provider::Codex,
+                "saved options require Codex"
+            );
+            request.codex_plan_mode = a.provider_options.get("plan_mode").and_then(Value::as_bool);
+            request.codex_service_tier = a
+                .provider_options
+                .get("service_tier")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+        }
         Ok(request)
     }
 
@@ -76,7 +88,7 @@ impl Host {
             dispatch: Default::default(),
             replacing: Default::default(),
             retired: Default::default(),
-            launch: json!({"id":a.id,"workspaceId":a.workspace_id,"provider":a.provider,"model":template.model,"modeId":a.mode_id,"thinkingOptionId":a.thinking_option_id}),
+            launch: json!({"id":a.id,"workspaceId":a.workspace_id,"provider":a.provider,"model":template.model,"modeId":a.mode_id,"thinkingOptionId":a.thinking_option_id,"options":a.provider_options}),
             pending: Default::default(),
             wake: Arc::new(Notify::new()),
             runtime: AgentRuntime::spawn_durable_with_permissions(template, send, listener),
