@@ -55,6 +55,16 @@ impl Bridge {
             Some(vec![git::commit(self, roots, blocked, message).await])
         } else if matches!(
             kind,
+            "branch_suggestions_request"
+                | "validate_branch_request"
+                | "checkout_switch_branch_request"
+                | "checkout.worktrees.list.request"
+        ) {
+            Some(vec![
+                git::branches(self, roots, blocked, message, kind).await,
+            ])
+        } else if matches!(
+            kind,
             "file_explorer_request"
                 | "fs.file.subscribe.request"
                 | "fs.file.unsubscribe.request"

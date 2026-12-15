@@ -175,8 +175,7 @@ pub async fn execute(root: &Path, action: &str, args: Value) -> Result<Value> {
         }
         "git.switch" => {
             let arg: Branch = super::decode(args)?;
-            check_branch(root, &arg.branch).await?;
-            checked(root, ["switch", "--", &arg.branch]).await?;
+            super::branches::switch(root, &[], &arg.branch).await?;
             Ok(json!({"ok":true}))
         }
         "worktree.list" => list(root).await,

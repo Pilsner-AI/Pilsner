@@ -20,3 +20,11 @@ The pinned app has no file or hunk staging controls or corresponding session
 messages. Existing Pilsner `git.stage` and `git.unstage` workspace commands
 operate on literal paths. Unstaging only changes the index, including before
 the first commit. Hunk staging and remote Git actions are outside this workflow.
+
+The branch picker searches local branches and cached `origin` branches. Exact
+search also lists fully qualified branches from other cached remotes. Validation
+checks those refs without talking to a remote. Switching to a cached ref creates
+a local branch at that commit without fetching. Git refuses to switch if the
+target is already active in another worktree or switching would overwrite
+tracked, untracked, or ignored files. The worktree list shows only live
+checkouts that are independently granted to the session.

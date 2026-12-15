@@ -422,6 +422,154 @@ async fn app_commit_all_and_staged_only_update_real_git_history_and_diff() {
     assert_eq!(git_read(&["rev-list", "--count", "HEAD"]), "3\n");
 }
 
+#[tokio::test]
+async fn branch_picker_search_and_switch_keep_dirty_and_ignored_files() {
+    let (dir, root) = fixture();
+    git(&root, &["init", "-q", "-b", "main"]);
+    fs::write(root.join("tracked"), "base\n").unwrap();
+    fs::write(root.join(".gitignore"), "ignore-me\n").unwrap();
+    git(&root, &["add", "--", "."]);
+    git(&root, &["commit", "-qm", "base"]);
+    git(&root, &["branch", "occupied"]);
+    let linked = dir.path().join("linked");
+    git(
+        &root,
+        &["worktree", "add", linked.to_str().unwrap(), "occupied"],
+    );
+    git(&root, &["switch", "-c", "feature/target"]);
+    fs::write(root.join("tracked"), "target\n").unwrap();
+    fs::write(root.join("ignore-me"), "tracked on target\n").unwrap();
+    git(&root, &["add", "-f", "--", "tracked", "ignore-me"]);
+    git(&root, &["commit", "-qm", "target"]);
+    git(&root, &["update-ref", "refs/remotes/origin/cached", "HEAD"]);
+    git(
+        &root,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://disconnected.invalid/test.git",
+        ],
+    );
+    git(&root, &["switch", "main"]);
+    let bridge = Bridge::default();
+    let mut session = Session::default();
+    let lookup = handle(
+        &bridge,
+        &mut session,
+        &root,
+        &[],
+        json!({"type":"branch_suggestions_request","query":"FEAT","limit":1}),
+    )
+    .await;
+    assert_eq!(
+        payload(&lookup[0], "branch_suggestions_response")["branches"],
+        json!(["feature/target"])
+    );
+    let lookup = handle(
+        &bridge,
+        &mut session,
+        &root,
+        &[],
+        json!({"type":"branch_suggestions_request","query":"cached","refMode":"exact"}),
+    )
+    .await;
+    assert_eq!(
+        payload(&lookup[0], "branch_suggestions_response")["branches"],
+        json!(["refs/remotes/origin/cached"])
+    );
+    let lookup = handle(
+        &bridge,
+        &mut session,
+        &root,
+        &[],
+        json!({"type":"validate_branch_request","branchName":"cached"}),
+    )
+    .await;
+    assert_eq!(
+        payload(&lookup[0], "validate_branch_response"),
+        json!({"requestId":"fixture-req","exists":true,"resolvedRef":"origin/cached","isRemote":true,"error":null})
+    );
+    let lookup = handle(
+        &bridge,
+        &mut session,
+        &root,
+        &[],
+        json!({"type":"validate_branch_request","branchName":"@{-1}"}),
+    )
+    .await;
+    assert!(payload(&lookup[0], "validate_branch_response")["error"].is_string());
+
+    let tree_request =
+        json!({"type":"checkout.worktrees.list.request", "cwd":root, "requestId":"trees"});
+    let limited = bridge
+        .handle(
+            &mut session,
+            std::slice::from_ref(&root),
+            &[],
+            &tree_request,
+            false,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        payload(&limited[0], "checkout.worktrees.list.response")["worktrees"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let full = bridge
+        .handle(
+            &mut session,
+            &[root.clone(), linked],
+            &[],
+            &tree_request,
+            false,
+        )
+        .await
+        .unwrap();
+    let worktrees = payload(&full[0], "checkout.worktrees.list.response");
+    assert_eq!(worktrees["worktrees"][0]["containsCwd"], true);
+    assert_eq!(worktrees["worktrees"][1]["branchName"], "occupied");
+
+    let switch = |branch| json!({"type":"checkout_switch_branch_request","branch":branch});
+    let denied = handle(&bridge, &mut session, &root, &[], switch("occupied")).await;
+    assert!(
+        payload(&denied[0], "checkout_switch_branch_response")["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("another worktree")
+    );
+    for (file, content) in [("tracked", "keep dirty\n"), ("ignore-me", "keep ignored\n")] {
+        fs::write(root.join(file), content).unwrap();
+        let dirty = handle(&bridge, &mut session, &root, &[], switch("feature/target")).await;
+        assert_eq!(
+            payload(&dirty[0], "checkout_switch_branch_response")["success"],
+            false
+        );
+        assert_eq!(fs::read_to_string(root.join(file)).unwrap(), content);
+        if file == "tracked" {
+            fs::write(root.join(file), "base\n").unwrap();
+        } else {
+            fs::remove_file(root.join(file)).unwrap();
+        }
+    }
+    let switched = handle(&bridge, &mut session, &root, &[], switch("cached")).await;
+    let switched = payload(&switched[0], "checkout_switch_branch_response");
+    assert_eq!(switched["source"], "remote", "{switched}");
+    assert_eq!(
+        fs::read_to_string(root.join("tracked")).unwrap(),
+        "target\n"
+    );
+    let switched = handle(&bridge, &mut session, &root, &[], switch("refs/heads/main")).await;
+    assert_eq!(
+        payload(&switched[0], "checkout_switch_branch_response")["source"],
+        "local"
+    );
+    assert_eq!(fs::read_to_string(root.join("tracked")).unwrap(), "base\n");
+}
+
 fn capture_binary(frames: &[Frame]) -> Vec<Vec<u8>> {
     use std::io::Write;
     let file = std::env::var_os("PILSNER_TEST_WIRE_BINARY").map(|path| {
