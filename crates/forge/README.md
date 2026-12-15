@@ -39,3 +39,29 @@ mutation may mean the provider applied it; inspect before retrying.
 Tests use synthetic git, gh, glab, tea and curl executables in temporary
 directories and make no network calls. The adapters are based on the
 pinned upstream forge contracts in [upstream.md](../../docs/upstream.md).
+
+## Workspace bridge
+
+`ForgeBridge::new(ForgeConfig)` takes a typed, camelCase host configuration:
+`git`, `gh`, `glab`, `tea`, and `curl` are optional absolute paths;
+`env`, `hosts`, `teaLogins`, and `giteaWrite` are explicit settings.
+`timeoutMs` controls each tool call. Both `allowNetwork` and `allowWrites`
+default to false; without network opt-in the bridge runs no tools at all.
+Paths and settings should come from operator configuration.
+
+Have the host authenticate the caller and resolve the registered workspace
+directory, then pass that path to `handle_wire(cwd, inner_message)`. The
+returned JSON already includes the outer session envelope. Supported reads
+include checkout status, GitHub and forge search, pull request timeline,
+GitHub check runs and annotations, and GitLab pipeline details. The adapter
+does not use a message-supplied path, remote, or repository override. Legacy
+GitHub messages stay scoped to GitHub. Timelines include one bounded page
+of provider comments/reviews; provider drill-down and inline review threads
+are not included. Gitea-family check details are unavailable.
+
+`rpc_access(action)` classifies `forge.list`, `forge.current`,
+`forge.inspect`, `forge.edit`, `forge.close`, and `forge.reopen`.
+Call `rpc(cwd, action, args, can_write)` with the host's authorization result
+for that workspace. Mutations require both host configuration and a write
+grant. List accepts optional `state` and `limit`; inspect/close/reopen use a
+numeric `number`; edit takes `number` and optional `title` or `body`.

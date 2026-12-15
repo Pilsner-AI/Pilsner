@@ -1,9 +1,12 @@
 //! Typed change-request access through explicitly configured forge tools.
+mod bridge;
 mod command;
 mod model;
 mod parse;
+mod read;
 mod remote;
 
+pub use bridge::{ForgeAccess, ForgeBridge, ForgeConfig, ForgeHostConfig};
 pub use model::{
     AuthState, ChangeRequest, Check, CheckStatus, ChecksStatus, Mergeable, MetadataEdit,
     ReviewDecision, SafeAction, State,
@@ -23,7 +26,8 @@ const GH_VIEW_FIELDS: &str = "number,title,url,body,state,baseRefName,headRefNam
 
 /// Explicitly trusted Gitea-family write path, separate from tea's read login.
 /// The token is passed via stdin to curl and never added to command arguments.
-#[derive(Clone)]
+#[derive(Clone, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct GiteaWrite {
     pub token: String,
 }
