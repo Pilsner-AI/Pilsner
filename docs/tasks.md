@@ -7,11 +7,9 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
-| M0.03 Storage layout | Verifying | Coordinator | SSD paths and all 26 original linked worktrees verified; confirm the relocated deploy identity by pushing main. |
-| M2.03 Terminal cleanup | Active | Terminal worker | Retire workers left behind by removed test homes; preserve live PTYs across daemon restarts. |
-| M8.09 Product site | Active | Coordinator | Review the three reference sites, build a responsive product demo and verify desktop, phone, keyboard and existing account routes. |
-| M8.09 Domain | Active | Coordinator / owner | Verify pilsner.app access through the official Cloudflare CLI; keep the public site and purchasing disabled until approved. |
-| M2.18 MCP workspace tools | Pending integration | Coordinator | Validate discovery, metadata, ID scope, permissions and restart through the real stdio process. Use a new worktree for any follow-up to the paused fork-context worker. |
+| M8.09 Domain | External | Owner / coordinator | Two five-minute Wrangler device codes expired. Request another only when the owner is present. Verify the pilsner.app zone read-only; no DNS or deployment changes yet. |
+| M2.18 MCP workspace tools | Verifying | Coordinator | All six local tools passed the isolated stdio journey. Recheck on main with provider workspace context and read-only SQLite snapshots. Runtime setting edits remain separate. |
+| M2.03 Terminal cleanup | Verifying | Coordinator | Eight worker tests passed. Recheck the integrated daemon, PTY and shutdown paths. |
 | M9.10 Community export | Next | Coordinator | Build from allowlisted sources and verify checksums and standalone CLI journeys after integration. |
 | M0.08 GitHub administration | External | Owner | Current development uses direct main pushes. Organization migration, GitHub App and PR workflow follow the core build. |
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
@@ -21,4 +19,6 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 - `5069cc3`: workspace labels, pins, agent metadata, replay and browser restart.
 - `cf2386b`: project name overrides, migration and two-browser synchronization.
 - M5.07 `38d8bd5`: deterministic reply retry boundaries at 1,999 and 2,000 ms.
-- M3.04: pinned directory cursors, Chromium offline reconciliation, 247 workspace tests and strict Clippy.
+- M3.04 `5907a11`: pinned directory cursors, Chromium offline reconciliation, 247 workspace tests and strict Clippy.
+- M0.03 `39e162a`: checkout relocated beside the other projects, all 26 linked worktree HEADs retained. Storage audit and push with relocated identity passed.
+- M8.09: six service routes, four public pages, desktop and mobile demo checks, Cloudflare dry run and local archive verified. See commercial/site/README.md.

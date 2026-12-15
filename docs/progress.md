@@ -102,6 +102,21 @@ included Compose, Helm renders, systemd verification and restricted containers f
 the host, Hub, relay, management and managed host. These are not GitHub run records.
 The repository deploy key allows push but not Actions or repository administration.
 
+## Site and storage
+
+On 2026-12-15, the source, output, cache and private deployment identity
+moved into the existing Meshify work area. All 26 linked worktree HEADs
+were preserved and the root-level project directory was removed. The
+development guard passed all 20 path checks and a push to the private
+remote succeeded at 39e162a. See [workstation.md](workstation.md).
+
+The pilsner.app preview passed the Chromium checks at widths 320, 390,
+768, 1024 and 1440. The full Rust service also passed six desktop and
+mobile routes, account lookup and a disposable inquiry. The standalone
+export passed Wrangler 4.173.1 dry run. The 14 public files matched their
+ZIP entries under build/pilsner/release/pilsner-app-preview-02. No live
+deployment or Cloudflare authorization was established.
+
 ## Reproduce
 
 Run the locked checks in README.md, then the host, index, pairing and SSH Python

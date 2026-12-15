@@ -58,6 +58,65 @@ pub fn router(state: Arc<App>) -> Router {
         .route("/account", get(page))
         .route("/sales", get(page))
         .route(
+            "/hop.svg",
+            get(|| async { asset("image/svg+xml", include_str!("../../site/hop.svg")) }),
+        )
+        .route(
+            "/meadow.svg",
+            get(|| async { asset("image/svg+xml", include_str!("../../site/meadow.svg")) }),
+        )
+        .route(
+            "/demo.js",
+            get(|| async {
+                asset(
+                    "text/javascript; charset=utf-8",
+                    include_str!("../../site/demo.js"),
+                )
+            }),
+        )
+        .route(
+            "/fonts/dm-sans.woff2",
+            get(|| async {
+                asset(
+                    "font/woff2",
+                    include_bytes!("../../site/fonts/dm-sans.woff2").as_slice(),
+                )
+            }),
+        )
+        .route(
+            "/fonts/manrope.woff2",
+            get(|| async {
+                asset(
+                    "font/woff2",
+                    include_bytes!("../../site/fonts/manrope.woff2").as_slice(),
+                )
+            }),
+        )
+        .route(
+            "/fonts/ibm-plex-mono.woff2",
+            get(|| async {
+                asset(
+                    "font/woff2",
+                    include_bytes!("../../site/fonts/ibm-plex-mono.woff2").as_slice(),
+                )
+            }),
+        )
+        .route(
+            "/fonts/licenses.txt",
+            get(|| async {
+                asset(
+                    "text/plain; charset=utf-8",
+                    concat!(
+                        include_str!("../../site/fonts/dm-sans.txt"),
+                        "\n",
+                        include_str!("../../site/fonts/manrope.txt"),
+                        "\n",
+                        include_str!("../../site/fonts/ibm-plex-mono.txt")
+                    ),
+                )
+            }),
+        )
+        .route(
             "/site.css",
             get(|| async {
                 asset(
@@ -87,13 +146,13 @@ pub fn router(state: Arc<App>) -> Router {
         .with_state(state)
 }
 
-fn asset(content_type: &'static str, source: &'static str) -> Response {
+fn asset(content_type: &'static str, source: impl IntoResponse) -> Response {
     ([
         (header::CONTENT_TYPE, content_type),
         (header::CACHE_CONTROL, "no-store"),
         (header::REFERRER_POLICY, "no-referrer"),
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-        (header::CONTENT_SECURITY_POLICY, "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"),
+        (header::CONTENT_SECURITY_POLICY, "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"),
     ], source).into_response()
 }
 

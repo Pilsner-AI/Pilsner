@@ -65,6 +65,10 @@ case "$mode" in
         TMPDIR=/tmp python3 tests/index_journey.py "$CARGO_TARGET_DIR/debug/pilsner"
     fi
     if [[ "$CHECK_BILLING_WEB" == true ]]; then
+        rustc +1.97.1 --edition 2024 -Dwarnings commercial/site/preview.rs -o /work/pilsner-site
+        /work/pilsner-site /work/pilsner-static
+        PILSNER_PLAYWRIGHT_MODULE=/work/apps/workspace/node_modules/playwright PILSNER_BROWSER_PATH=/usr/bin/chromium \
+            node commercial/site/preview-test.cjs /work/pilsner-static/public
         cargo +1.97.1 build --locked --offline --manifest-path commercial/billing/Cargo.toml
         PILSNER_PLAYWRIGHT_MODULE=/work/apps/workspace/node_modules/playwright PILSNER_BROWSER_PATH=/usr/bin/chromium \
             node commercial/site/browser-test.cjs "$CARGO_TARGET_DIR/debug/pilsner-billing"

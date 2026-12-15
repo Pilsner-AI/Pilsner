@@ -3,66 +3,134 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#f7f0df">
-<title>Pilsner | A workbench for coding agents</title>
+<meta name="theme-color" content="#fbfbf3">
+<meta name="description" content="Run coding agents in parallel on your own machines. Give each task a separate Git worktree and review changes together in Pilsner.">
+<meta property="og:site_name" content="Pilsner">
+<meta property="og:type" content="website">
+<title>Pilsner - One workspace for your coding agents</title>
+<link rel="icon" href="/hop.svg" type="image/svg+xml">
+<link rel="preload" href="/fonts/manrope.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/site.css">
 <script src="/site.js" type="module"></script>
+<script src="/demo.js" type="module"></script>
 </head>
 <body>
+<svg aria-hidden="true" class="symbols" width="0" height="0" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="down" viewBox="0 0 24 24"><path d="M12 4v15m-6-6 6 6 6-6"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
+  <symbol id="menu" viewBox="0 0 24 24"><path d="M3 8h18M3 16h18"/></symbol>
+  <symbol id="tree" viewBox="0 0 24 24"><g><circle cx="7" cy="5" r="2.6"/><circle cx="7" cy="19" r="2.6"/><circle cx="17" cy="6" r="2.6"/><path d="M7 7.7v8.6M17 9q0 5-5 5t-5 3"/></g></symbol>
+  <symbol id="repo" viewBox="0 0 24 24"><path d="M4 18V5a2 2 0 0 1 2-2h14v14H6a2 2 0 0 0 0 4h14v-4M8 3v14"/></symbol>
+  <symbol id="code" viewBox="0 0 24 24"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></symbol>
+  <symbol id="console" viewBox="0 0 24 24"><path d="m3 6 6 6-6 6m9 0h8"/></symbol>
+  <symbol id="codex" viewBox="0 0 24 24"><path d="m11 2 7 1 4 6-2 9-7 4-8-2-3-7 2-7Z"/><path d="m7 9 3 3-3 3m6 0h4"/></symbol>
+  <symbol id="claude" viewBox="0 0 24 24"><path d="M12 2v20M2 12h20M5 5l14 14M5 19 19 5M8 2l8 20M2 8l20 8M2 16l20-8M8 22l8-20"/></symbol>
+  <symbol id="opencode" viewBox="0 0 24 24"><path d="M4 2h16v20H4ZM9 7h6v10H9z"/></symbol>
+</svg>
 <a class="skip" href="#main">Skip to content</a>
 <header class="mast shell">
-  <a class="wordmark" href="/" aria-label="Pilsner home"><span class="mark" aria-hidden="true"><svg viewBox="0 0 28 28" width="27" height="27"><path d="M6 22V6h8.5a4.5 4.5 0 0 1 0 9H7m4 7v-3h7.5a3.5 3.5 0 0 0 3.5-3.5V11" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></span>Pilsner<span class="period">.</span></a>
-  <nav aria-label="Main navigation"><a href="/pricing">Pricing</a><a href="/docs">Docs</a><a href="/download">Download</a><a href="/account" class="nav-account">Account <span aria-hidden="true">&#8599;</span></a></nav>
+  <a class="wordmark" href="/" aria-label="Pilsner home"><img src="/hop.svg" width="30" height="35" alt="">Pilsner</a>
+  <button id="nav-toggle" aria-label="Navigation" aria-controls="navigation" aria-expanded="false"><svg class="icon"><use href="#menu"/></svg></button>
+  <nav aria-label="Main navigation" id="navigation">
+    <a href="/#workspace">Product</a><a href="/docs">Docs</a><a href="/pricing">Pricing</a><a href="/download">Downloads</a>
+  </nav>
+  <!-- service --><a href="/account" class="nav-account">Account <svg class="icon"><use href="#arrow"/></svg></a><!-- /service -->
 </header>
-<main id="main" class="shell">
+<main id="main">
   <div data-page="/">
     <section class="hero">
-      <div class="hero-copy"><p class="eyebrow"><span></span> THE LOCAL WORKBENCH</p>
-      <h1>A place to put<br>your agents<span class="period">.</span></h1>
-      <p class="intro">Keep coding agents, repositories, and worktrees in one workspace. Start with Community. Add Enterprise when you need to manage access across machines.</p>
-      <div class="actions"><a class="button primary" href="/download">Get Pilsner <span>&#8599;</span></a><a class="button ghost" href="/docs">Read the docs <span>&#8594;</span></a></div></div>
-      <figure class="diagram" aria-label="Illustration of two agents operating in separate worktrees">
-        <div class="fig-head"><span>FIG. 01</span><span>PILSNER / WORKSPACE</span></div>
-        <svg viewBox="0 0 480 340" role="presentation" preserveAspectRatio="xMidYMid meet">
-          <defs><pattern id="grid" width="16" height="16" patternUnits="userSpaceOnUse"><path d="M16 0H0V16" fill="none" stroke="#b39e82" stroke-width=".6"/></pattern></defs>
-          <rect x="0" y="0" width="480" height="340" fill="url(#grid)" opacity=".45"/>
-          <path d="M42 56h395v228H42z" stroke="#a44d30" stroke-width="1" fill="none" stroke-dasharray="3 5"/>
-          <path d="M241 128v51m0-19H132v37m109-37h109v37" fill="none" stroke="#542c23" stroke-width="2"/>
-          <circle cx="241" cy="160" r="4" fill="#a4422e"/>
-          <path d="M165 83h149v46H165z" fill="#292822" stroke="#292822"/>
-          <text x="183" y="111" fill="#f7f0df">REPOSITORY</text>
-          <path d="M62 196h140v67H62zM280 196h140v67H280z" fill="#fff5df" stroke="#542c23"/>
-          <text x="77" y="220" fill="#542c23">WORKTREE A</text><text x="295" y="220" fill="#542c23">WORKTREE B</text>
-          <text x="77" y="244" fill="#a4422e" class="fig-detail">agent / review</text><text x="295" y="244" fill="#a4422e" class="fig-detail">agent / build</text>
-          <path d="M35 56h14m-7-7v14m388-7h14m-7-7v14M35 284h14m-7-7v14m388-7h14m-7-7v14" stroke="#a4422e"/>
-        </svg>
-        <figcaption><span>WORKSPACE DIAGRAM</span><span>2 WORKTREES / 1 REPOSITORY</span></figcaption>
-      </figure>
+      <div class="art" aria-hidden="true"></div>
+      <div class="hero-copy shell">
+        <h1>All your coding agents.<br><em>One workspace.</em></h1>
+        <p class="intro">Run Claude Code, Codex, and more in parallel on your own machines. Give each task a Git worktree and review the changes in one place.</p>
+        <div class="actions">
+          <a href="#workspace" class="button primary">Explore the demo <svg class="icon"><use href="#down"/></svg></a>
+          <a href="/docs" class="button ghost">Read the docs <svg class="icon"><use href="#arrow"/></svg></a>
+        </div>
+      </div>
+      <section id="workspace" class="demo" aria-label="Interactive workspace demo with sample data" tabindex="-1">
+        <div class="window">
+          <div class="window-top">
+            <div class="window-lights" aria-hidden="true"><i></i><i></i><i></i></div>
+            <div class="window-title"><img src="/hop.svg" alt="" width="14" height="16"> Pilsner <span>/</span> atlas</div>
+            <span class="sample"><i></i> Interactive demo</span>
+          </div>
+          <div class="workbench">
+            <aside class="sidebar">
+              <div class="side-meta"><span>Workspaces</span><span>3</span></div>
+              <h2><svg class="icon"><use href="#repo"/></svg> atlas</h2>
+              <div class="task-list" role="group" aria-label="Select a sample workspace">
+                <button data-task="0" aria-pressed="true"><svg class="icon codex"><use href="#codex"/></svg><span>Fix search ranking<small>Codex</small></span><i></i></button>
+                <button data-task="1" aria-pressed="false"><svg class="icon claude"><use href="#claude"/></svg><span>Add offline mode<small>Claude Code</small></span><i></i></button>
+                <button data-task="2" aria-pressed="false"><svg class="icon opencode"><use href="#opencode"/></svg><span>Update API docs<small>OpenCode</small></span><i></i></button>
+              </div>
+              <div class="host"><i></i> Local machine</div>
+            </aside>
+            <section class="chat" aria-label="Sample conversation">
+              <div class="pane-head"><strong id="demo-title"></strong><span id="demo-status"></span></div>
+              <div class="conversation">
+                <div id="demo-prompt"></div>
+                <p class="provider"><svg class="icon"><use id="demo-logo" href="#codex"/></svg><b id="demo-provider"></b></p>
+                <ul class="steps" id="demo-steps"></ul>
+                <p id="demo-answer" aria-live="polite"></p>
+                <button id="demo-reveal">Review changes <svg class="icon"><use href="#arrow"/></svg></button>
+              </div>
+            </section>
+            <section class="inspector" id="demo-details" aria-label="Files and test output">
+              <div class="pane-head" role="group" aria-label="View work">
+                <button data-pane="changes" aria-pressed="true"><svg class="icon"><use href="#code"/></svg> Changes</button>
+                <button data-pane="terminal" aria-pressed="false"><svg class="icon"><use href="#console"/></svg> Terminal</button>
+              </div>
+              <div id="diff-pane">
+                <div id="demo-files" role="group" aria-label="Changed files"></div>
+                <pre id="demo-source" tabindex="0" aria-label="File diff"></pre>
+              </div>
+              <div id="terminal-pane" hidden><code id="demo-command"></code><pre id="demo-output"></pre></div>
+              <div class="branch"><svg class="icon"><use href="#tree"/></svg><span id="demo-branch"></span></div>
+            </section>
+          </div>
+        </div>
+      </section>
     </section>
-    <section class="field-guide">
-      <div class="section-head"><p class="eyebrow"><span></span> FIELD GUIDE / 01</p><h2>Room for the work.</h2></div>
-      <div class="three"><article><p class="index">01 / ORGANIZE</p><h3>Keep tasks apart.</h3><p>Use a separate worktree for each change so agents can work in parallel without sharing a checkout.</p></article>
-        <article><p class="index">02 / OPERATE</p><h3>Work on your machine.</h3><p>Use the local workbench for repository and agent operations. Provider connectivity depends on the tools you choose.</p></article>
-        <article><p class="index">03 / GOVERN</p><h3>Set the fleet policy.</h3><p>Enterprise adds managed identity, scoped rules, machine enrollment, and a record of managed decisions.</p></article>
+    <section class="benefits shell">
+      <header><p class="eyebrow">How it works</p><h2>From a prompt to a pull request.</h2></header>
+      <div class="features">
+        <article><svg class="icon"><use href="#tree"/></svg><h3>Work in parallel</h3><p>Give a bug fix and a new feature separate Git worktrees. Start both agents without switching branches under either one.</p></article>
+        <article><svg class="icon"><use href="#code"/></svg><h3>Review in context</h3><p>Read a conversation alongside the files it changed. Open the diff, check the test output, and send a follow-up.</p></article>
+        <article><svg class="icon"><use href="#console"/></svg><h3>Pick up where you left off</h3><p>Keep the Rust daemon on your machine. Reconnect from a browser and catch up on the work that happened while you were away.</p></article>
       </div>
     </section>
-    <section class="strip"><div><p class="eyebrow">EXPLORING ENTERPRISE?</p><h2>Know what your fleet needs.</h2></div><a class="button light" href="/pricing">Compare editions <span>&#8594;</span></a></section>
+    <section class="editions shell">
+      <div><p class="eyebrow">Community &amp; Enterprise</p><h2>Start on your machine.</h2><p>Community runs locally with the agents you already use. Enterprise adds shared access policies, machine enrollment, and audit history.</p></div>
+      <a class="button primary" href="/pricing">Compare editions <svg class="icon"><use href="#arrow"/></svg></a>
+    </section>
+    <section class="faq shell">
+      <h2>Common questions</h2>
+      <div>
+        <details><summary>Can I use my existing subscriptions?</summary><p>Yes. Pilsner connects to coding tools you install and sign in to, including Claude Code and Codex. Your provider still handles your subscription, usage limits, and model access.</p></details>
+        <details><summary>Where does my code run?</summary><p>Your Pilsner daemon runs Git operations, terminals, and agent processes on the machine you choose. A connected model provider may receive code or prompts according to its own settings.</p></details>
+        <details><summary>Do I need a Pilsner account?</summary><p>No account is required for Community. A billing account is for Enterprise purchases, renewals, and license downloads.</p></details>
+        <details><summary>Can I try it today?</summary><p>The <a href="#workspace">interactive demo</a> uses sample projects. Check <a href="/download">downloads</a> for published builds and installation details.</p></details>
+      </div>
+    </section>
   </div>
-  <section data-page="/pricing" hidden class="subpage">
+  <section data-page="/pricing" hidden class="subpage shell">
     <header class="page-head"><p class="eyebrow"><span></span> EDITIONS / 02</p><h1>Choose your setup<span class="period">.</span></h1><p class="intro">Community is the local workbench. Enterprise adds policy and identity for the machines you enroll.</p></header>
     <div class="plans">
       <article class="plan"><p class="index">01 / COMMUNITY</p><h2>Community</h2><p class="price">Free</p><p class="note">For individuals and teams running the local workbench.</p><ul><li>Repositories and worktrees</li><li>Local agent sessions</li><li>Local owner authentication</li></ul><a class="button ghost" href="/download">Open downloads <span>&#8594;</span></a></article>
       <article class="plan featured"><p class="index">02 / MANAGED FLEET</p><h2>Enterprise</h2>
-        <fieldset class="switch"><legend>Billing interval</legend><label><input type="radio" name="interval" value="monthly" checked> Monthly</label><label><input type="radio" name="interval" value="annual"> Annual</label></fieldset>
+        <!-- service --><fieldset class="switch"><legend>Billing interval</legend><label><input type="radio" name="interval" value="monthly" checked> Monthly</label><label><input type="radio" name="interval" value="annual"> Annual</label></fieldset>
         <p class="price" id="price">Contact sales</p><p class="note" id="price-note">Per enrolled machine</p>
+        <!-- /service -->
         <ul><li>OIDC, SAML, and SCIM provisioning</li><li>Signed offline licenses, with per-machine policy leases</li><li>Managed policy decisions and audit export</li></ul>
-        <form id="purchase"><label>Machines<input name="quantity" type="number" min="1" max="1000" value="1" required></label><label>Billing access key<input name="key" type="password" autocomplete="off" required></label><button class="button primary" type="submit" disabled>Continue to Stripe <span>&#8599;</span></button></form>
+        <!-- service --><form id="purchase"><label>Machines<input name="quantity" type="number" min="1" max="1000" value="1" required></label><label>Billing access key<input name="key" type="password" autocomplete="off" required></label><button class="button primary" type="submit" disabled>Continue to Stripe <span>&#8599;</span></button></form>
         <p id="billing-mode" class="note">Checkout is unavailable in this preview.</p><p id="purchase-result" role="status"></p>
+        <!-- /service -->
       </article>
     </div>
-    <p class="inset">Need a billing access key or a different arrangement? <a href="/sales">Send an inquiry &#8594;</a></p>
+    <!-- service --><p class="inset">Need a billing access key or a different arrangement? <a href="/sales">Send an inquiry &#8594;</a></p><!-- /service -->
   </section>
-  <section data-page="/docs" hidden class="subpage">
+  <section data-page="/docs" hidden class="subpage shell">
     <header class="page-head"><p class="eyebrow"><span></span> REFERENCE / 03</p><h1>From desk to fleet<span class="period">.</span></h1><p class="intro">Understand what stays local, what the signed documents control, and how to keep owner access available.</p></header>
     <div class="docs">
       <nav aria-label="On this page"><a href="#local">01 / Community</a><a href="#enroll">02 / Enterprise</a><a href="#policy">03 / Policy and renewal</a><a href="#identity">04 / Identity</a></nav>
@@ -76,11 +144,11 @@
       </div>
     </div>
   </section>
-  <section data-page="/download" hidden class="subpage">
-    <header class="page-head"><p class="eyebrow"><span></span> BUILDS / 04</p><h1>Bring it local<span class="period">.</span></h1><p class="intro">Install Community on your machine. If you already have Enterprise, use your account for the signed license file.</p></header>
-    <div class="release-list" id="releases"><p class="inset">This preview has no published downloads.</p></div><a class="button ghost" href="/account">Open billing account <span>&#8594;</span></a>
+  <section data-page="/download" hidden class="subpage shell">
+    <header class="page-head"><p class="eyebrow"><span></span> BUILDS / 04</p><h1>Bring it local<span class="period">.</span></h1><p class="intro">Published Community builds and their checksums appear here. Enterprise customers can download a license from their account.</p></header>
+    <div class="release-list" id="releases"><p class="inset">This preview has no published downloads.</p></div><!-- service --><a class="button ghost" href="/account">Open billing account <span>&#8594;</span></a><!-- /service -->
   </section>
-  <section data-page="/account" hidden class="subpage">
+  <section data-page="/account" hidden class="subpage shell">
     <header class="page-head"><p class="eyebrow"><span></span> SUBSCRIPTIONS / 05</p><h1>Your billing desk<span class="period">.</span></h1><p class="intro">Check paid machine seats, manage your subscription, and download the current signed license.</p></header>
     <p id="account-return" class="inset" hidden>Returned from Checkout. Payment is confirmed by Stripe separately. Enter your key to see whether your license is ready.</p>
     <div class="form-layout">
@@ -92,11 +160,14 @@
     </div>
     <p id="account-result" role="status"></p>
   </section>
-  <section data-page="/sales" hidden class="subpage">
+  <section data-page="/sales" hidden class="subpage shell">
     <header class="page-head"><p class="eyebrow"><span></span> SALES / 06</p><h1>Tell us about your fleet<span class="period">.</span></h1><p class="intro">Share your approximate machine count and what you need from Enterprise. The team can follow up at your work email.</p></header>
     <form class="form-card narrow" id="sales"><label>Work email<input name="email" type="email" autocomplete="email" maxlength="254" required></label><label>What do you need?<textarea name="message" required minlength="10" maxlength="3000" rows="6"></textarea></label><button class="button primary" type="submit">Submit inquiry <span>&#8594;</span></button><p class="note">Leave out payment information and credentials.</p><p id="sales-result" role="status"></p></form>
   </section>
 </main>
-<footer class="footer shell"><span>Pilsner<span class="period">.</span> / A local workbench</span><nav aria-label="Footer navigation"><a href="/docs">Documentation</a><a href="/sales">Contact sales</a></nav></footer>
+<footer class="footer shell">
+  <a class="wordmark" href="/"><img src="/hop.svg" width="23" height="27" alt="">Pilsner</a>
+  <nav aria-label="Footer navigation"><a href="/docs">Docs</a><a href="/pricing">Pricing</a><!-- service --><a href="/sales">Contact sales</a><!-- /service --><a href="/fonts/licenses.txt">Font licenses</a></nav>
+</footer>
 </body>
 </html>

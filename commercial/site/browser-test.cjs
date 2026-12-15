@@ -24,13 +24,41 @@ async function main() {
       const failures = [];
       page.on("pageerror", (error) => failures.push(error.message));
       for (const [path,heading] of [
-        ["/","A place to put"],["/pricing","Choose your setup"],["/docs","From desk to fleet"],
+        ["/","All your coding agents"],["/pricing","Choose your setup"],["/docs","From desk to fleet"],
         ["/download","Bring it local"],["/account","Your billing desk"],["/sales","Tell us about your fleet"]
       ]) {
         assert.equal((await page.goto(origin + path, {waitUntil:"networkidle"})).status(), 200);
         assert.match(await page.locator("h1:visible").innerText(), new RegExp(heading));
         assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), path);
-        if (path === "/pricing") {
+        if (path === "/") {
+          await page.evaluate(() => document.fonts.ready);
+          assert(await page.evaluate(() =>
+            ["Manrope", "DM Sans", "IBM Plex Mono"].every((name) =>
+              [...document.fonts].some((f) => f.family.replaceAll('"', "") === name && f.status === "loaded")
+            )
+          ));
+          if (mobile) {
+            const menu = page.getByRole("button", { name: "Navigation" });
+            await menu.click();
+            assert(await page.getByRole("link", {name:"Product", exact:true}).isVisible());
+            await page.keyboard.press("Escape");
+            assert.equal(await menu.getAttribute("aria-expanded"), "false");
+          }
+          await page.getByRole("link", { name: "Explore the demo" }).click();
+          await page.getByRole("button", { name: /Add offline mode/ }).click();
+          assert.equal(await page.locator("#demo-branch").innerText(), "feat/offline");
+          await page.getByRole("button", { name: "Terminal", exact: true }).click();
+          assert.match(await page.locator("#demo-output").innerText(), /refresh_on_reconnect/);
+          await page.getByRole("button", { name: "Review changes" }).click();
+          await page.getByRole("button", { name: /src\/cache.rs/ }).click();
+          assert.match(await page.locator("#demo-source").innerText(), /NotSaved/);
+          await page.getByRole("button", { name: /Update API docs/ }).focus();
+          await page.keyboard.press("Enter");
+          assert.equal(await page.locator("#demo-provider").innerText(), "OpenCode");
+          assert.match(await page.locator("#demo-source").innerText(), /GeoJSON/);
+          await page.getByText("Where does my code run?", {exact:true}).click();
+          assert(await page.getByText(/Your Pilsner daemon runs/).isVisible());
+        } else if (path === "/pricing") {
           await page.getByText("Annual", {exact:true}).click();
           assert(await page.getByRole("button", {name:"Continue to Stripe"}).isDisabled());
         } else if (path === "/download") {
@@ -52,7 +80,7 @@ async function main() {
     }
     const inquiry = JSON.parse(execFileSync(binary,["--db",db,"sales"]));
     assert.equal(inquiry.email, "fixture@example.invalid");
-    console.log("Chromium desktop and mobile: six routes, pricing, account, and durable sales flow passed.");
+    console.log("Chromium desktop and mobile: demo, navigation, fonts, six routes, pricing, account, and durable sales flow passed.");
   } finally {
     await browser?.close();
     if (service.exitCode === null) { service.kill(); await once(service, "exit"); }
