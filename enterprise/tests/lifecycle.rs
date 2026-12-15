@@ -205,6 +205,50 @@ fn renewals_reassignment_and_revocation_survive_restart_and_prevent_rollback() {
 }
 
 #[test]
+fn warm_license_cache_observes_other_connections_and_signed_expiry() {
+    let temporary = tempfile::tempdir().unwrap();
+    let path = temporary.path().join("license.sqlite");
+    let management = store(&path);
+    let machine = store(&path);
+    management
+        .install_license("alpha", &envelope(Domain::License, &terms()), 100)
+        .unwrap();
+    assert_eq!(
+        machine.license_status("alpha", "one", 199).unwrap().reason,
+        LicenseReason::Active
+    );
+    assert_eq!(
+        machine.license_status("alpha", "one", 200).unwrap().reason,
+        LicenseReason::Expired
+    );
+    let mut replacement = terms();
+    replacement.revision = 2;
+    replacement.machine_ids = BTreeSet::from(["two".into()]);
+    management
+        .install_license("alpha", &envelope(Domain::License, &replacement), 101)
+        .unwrap();
+    assert_eq!(
+        machine.license_status("alpha", "one", 102).unwrap().reason,
+        LicenseReason::MachineNotLicensed
+    );
+    assert_eq!(
+        machine.license_status("alpha", "two", 102).unwrap().reason,
+        LicenseReason::Active
+    );
+    let writer = rusqlite::Connection::open(&path).unwrap();
+    writer
+        .execute(
+            "UPDATE licenses SET signed='invalid' WHERE organization_id='alpha'",
+            [],
+        )
+        .unwrap();
+    assert_eq!(
+        machine.license_status("alpha", "two", 102).unwrap().reason,
+        LicenseReason::Invalid
+    );
+}
+
+#[test]
 fn lease_requires_matching_grant_and_expires_without_grace() {
     let tmp = tempfile::tempdir().unwrap();
     let db = store(&tmp.path().join("policy.sqlite"));

@@ -9,16 +9,25 @@ use crate::{
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::VecDeque,
     path::Path,
-    sync::{Mutex, MutexGuard},
+    sync::{Arc, Mutex, MutexGuard},
     time::Duration,
 };
 use thiserror::Error;
+
+const LICENSE_CACHE_ENTRIES: usize = 8;
+
+struct VerifiedLicense {
+    envelope: String,
+    terms: Arc<LicenseTerms>,
+}
 
 pub struct Store {
     db: Mutex<Connection>,
     directory_writes: Mutex<()>,
     pub(crate) license: LicenseVerifier,
+    verified_licenses: Mutex<VecDeque<VerifiedLicense>>,
     pub(crate) policy: PolicyVerifier,
 }
 
@@ -226,6 +235,7 @@ impl Store {
             db: Mutex::new(db),
             directory_writes: Mutex::new(()),
             license,
+            verified_licenses: Mutex::new(VecDeque::new()),
             policy,
         })
     }
@@ -249,23 +259,39 @@ impl Store {
         &self,
         conn: &Connection,
         org_id: &str,
-    ) -> Result<Option<LicenseTerms>, StoreError> {
+    ) -> Result<Option<Arc<LicenseTerms>>, StoreError> {
         let signed: Option<String> = conn
-            .query_row(
-                "SELECT signed FROM licenses WHERE organization_id = ?1",
-                [org_id],
-                |row| row.get(0),
-            )
+            .prepare_cached("SELECT signed FROM licenses WHERE organization_id = ?1")?
+            .query_row([org_id], |row| row.get(0))
             .optional()?;
-        signed
-            .map(|value| {
-                let terms = self.license.verify(&value)?;
-                if terms.organization_id != org_id {
-                    return Err(StoreError::WrongScope);
-                }
-                Ok(terms)
-            })
-            .transpose()
+        let Some(envelope) = signed else {
+            return Ok(None);
+        };
+        // The database snapshot selects the envelope on every read. The cache
+        // skips signature/JSON work only for identical bytes with the same scope.
+        let mut verified = self
+            .verified_licenses
+            .lock()
+            .map_err(|_| StoreError::StoreUnavailable)?;
+        if let Some(index) = verified.iter().position(|cached| {
+            cached.terms.organization_id == org_id && cached.envelope == envelope
+        }) {
+            let entry = verified.remove(index).expect("index found in cache");
+            let terms = entry.terms.clone();
+            verified.push_front(entry);
+            return Ok(Some(terms));
+        }
+        let terms = self.license.verify(&envelope)?;
+        if terms.organization_id != org_id {
+            return Err(StoreError::WrongScope);
+        }
+        let terms = Arc::new(terms);
+        verified.push_front(VerifiedLicense {
+            envelope,
+            terms: terms.clone(),
+        });
+        verified.truncate(LICENSE_CACHE_ENTRIES);
+        Ok(Some(terms))
     }
 
     pub(crate) fn read_policy(
@@ -325,7 +351,7 @@ impl Store {
             if current.license_id != incoming.license_id {
                 return Err(StoreError::LicenseIdentityChanged);
             }
-            if incoming == &current {
+            if incoming == current.as_ref() {
                 return Ok(());
             }
             if incoming.revision <= current.revision {

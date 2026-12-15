@@ -207,6 +207,14 @@ where
     F: Fn(usize) -> Fut + Send + Sync + 'static,
     Fut: Future<Output = T> + Send + 'static,
 {
+    workload_count(phase, MACHINES, each).await
+}
+
+async fn workload_count<T: Send + 'static, F, Fut>(phase: &str, count: usize, each: F) -> Vec<T>
+where
+    F: Fn(usize) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = T> + Send + 'static,
+{
     let start = Instant::now();
     let each = Arc::new(each);
     let mut tasks = JoinSet::new();
@@ -214,7 +222,7 @@ where
         let each = each.clone();
         tasks.spawn(async move {
             let mut results = Vec::new();
-            for index in (lane..MACHINES).step_by(CONCURRENCY) {
+            for index in (lane..count).step_by(CONCURRENCY) {
                 let began = Instant::now();
                 let result = each(index).await;
                 results.push((index, result, began.elapsed()));
@@ -231,18 +239,70 @@ where
         }
     }
     let wall = start.elapsed().as_secs_f64();
-    assert_eq!(results.len(), MACHINES);
+    assert_eq!(results.len(), count);
     samples.sort_unstable();
-    let p = |percent: usize| samples[(MACHINES * percent).div_ceil(100) - 1].as_secs_f64() * 1000.0;
+    let p = |percent: usize| samples[(count * percent).div_ceil(100) - 1].as_secs_f64() * 1000.0;
     eprintln!(
         "{phase}: {wall:.2}s, {:.1} machines/s, p50 {:.1} ms, p95 {:.1} ms, p99 {:.1} ms",
-        MACHINES as f64 / wall,
+        count as f64 / wall,
         p(50),
         p(95),
         p(99)
     );
     results.sort_unstable_by_key(|entry| entry.0);
     results.into_iter().map(|(_, value)| value).collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "opt-in: compares signed license reads and enrollment on a 1,000-seat license"]
+async fn fleet_enrollment_latency() {
+    let temporary = tempfile::tempdir().unwrap();
+    let keys = Keys {
+        license: SigningKey::from_bytes(&[111; 32]),
+        policy: SigningKey::from_bytes(&[112; 32]),
+    };
+    let central = Arc::new(
+        ManagementFixture::start(keys.open(&temporary.path().join("management.sqlite")), NOW).await,
+    );
+    let license = LicenseTerms {
+        schema: 1,
+        license_id: "fixture-license".into(),
+        organization_id: ORG.into(),
+        revision: 1,
+        not_before: NOW,
+        expires_at: LICENSE_END,
+        max_machines: MACHINES as u32,
+        machine_ids: (0..MACHINES).map(machine).collect(),
+        revoked: false,
+    };
+    central
+        .send(
+            &format!("{ROOT}/license"),
+            Method::PUT,
+            json!({"signed":envelope(Domain::License, &keys.license, &license)}),
+            true,
+            StatusCode::OK,
+        )
+        .await;
+    let api = central.clone();
+    workload_count("license status, 300 reads", 300, move |id| {
+        let api = api.clone();
+        async move {
+            let path = format!("{ROOT}/machines/{}/license", machine(id));
+            let result = api
+                .send(&path, Method::GET, Value::Null, true, StatusCode::OK)
+                .await;
+            assert_eq!(result["edition"], "enterprise");
+        }
+    })
+    .await;
+    workload_count("mint and enroll, 200 machines", 200, move |id| {
+        let api = central.clone();
+        async move {
+            api.enroll(id).await;
+        }
+    })
+    .await;
 }
 
 fn host_policy(path: PathBuf, keys: &Keys, id: usize, bundle: &PolicyBundle) {

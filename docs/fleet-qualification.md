@@ -45,6 +45,53 @@ The full fixture passed in 417.31 s of measured scenario time. This was a
 single run on a shared development system; the high enrollment tail calls
 for a controlled performance run before adopting a throughput objective.
 
+## Enrollment investigation
+
+Both enrollment steps run under the same SQLite connection lock and use
+durable write transactions. They used to each verify and parse the entire
+signed 1,000-seat license while holding that lock. The store now reads the
+authoritative row in the transaction and caches the verified terms for up
+to eight byte-identical envelopes. A different row or scope is verified
+before use; time, membership and revocation are checked on each operation.
+SQLite's full synchronization and enrollment's two durable writes are
+unchanged.
+
+To compare the cryptographic hot path with the durable write path, use the
+same command with `--exact fleet_enrollment_latency`. It sends 300 authorized
+status reads, then enrolls 200 machines with 16 concurrent lanes against a
+new store with a full 1,000-seat license. These sequential unoptimized runs
+used the same local workstation, command, fixtures and filesystem:
+
+| Phase | Before wall / p95 / p99 | After wall / p95 / p99 |
+| --- | --- | --- |
+| 300 license status reads | 3.04 s / 345.0 ms / 474.6 ms | 0.04 s / 9.1 ms / 10.0 ms |
+| 200 machine enrollments | 15.15 s / 3,211.7 ms / 3,278.4 ms | 17.23 s / 4,195.1 ms / 4,665.8 ms |
+
+The read-heavy comparison isolates a large reduction in repeated
+verification; the durable enrollment comparison does not show a latency
+improvement. The shared machine was not quiet and storage contention was
+not controlled, so the shorter runs do not explain the original enrollment
+tail on their own.
+
+The full post-change 1,000-machine fixture also passed:
+
+| Phase | Wall time | p95 | p99 |
+| --- | ---: | ---: | ---: |
+| Mint and enroll | 121.13 s | 5,499.5 ms | 13,284.7 ms |
+| Install signed policies | 60.56 s | 5,601.4 ms | 13,970.9 ms |
+| Authenticate and fetch | 80.56 s | 3,198.6 ms | 4,589.4 ms |
+| Offline install, reopen and expiry | 356.67 s | 17,943.2 ms | 25,723.4 ms |
+
+The restart and sampled replacement took 5.09 s; total scenario time was
+636.80 s. Host-wide I/O pressure (`/proc/pressure/io`, 10-second
+average) was 39% some / 29% full at launch and reached 75% some / 50% full
+in an observed offline-phase snapshot. System load average rose from
+14.67 before the command to 44.56 at the end. The full run's enrollment
+tail improved, while its other phases and total wall time became slower.
+Neither single full run controlled system load or isolated disk flush
+latency. Repeat alternating runs with a quiet disk before attributing
+end-to-end enrollment latency changes to the cache.
+
 All clocks in authority decisions are synthetic, so expiry is checked without
 waiting for real leases to expire. The workload runs in one local process
 with a shared HTTP pool, no external services, and no real credentials.
