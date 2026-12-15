@@ -15,6 +15,9 @@ class Routing(unittest.TestCase):
         self.assertFalse(result["web"])
         self.assertEqual(result["private"], ["billing"])
 
+    def test_index_journey_requires_the_node_enabled_job(self):
+        self.assertTrue(select(["tests/index_journey.py"])["web"])
+
     def test_enterprise_library_checks_all_dependent_private_workspaces(self):
         self.assertEqual(select(["enterprise/src/lib.rs"])["private"], list(PRIVATE))
 

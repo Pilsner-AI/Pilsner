@@ -11,7 +11,7 @@ case "$mode" in
     cp -a /source/apps/workspace /work/apps/
     npm --prefix apps/workspace ci --no-audit --no-fund
     if [[ "$CHECK_WEB" == true ]]; then
-        cp -a /source/{Cargo.toml,Cargo.lock,LICENSE,LICENSE-APACHE,NOTICE,crates} /work/
+        cp -a /source/{Cargo.toml,Cargo.lock,LICENSE,LICENSE-APACHE,NOTICE,crates,tests} /work/
         cargo +1.97.1 fetch --locked
     fi
     if [[ "$CHECK_BILLING_WEB" == true ]]; then
@@ -33,6 +33,7 @@ case "$mode" in
         node apps/workspace/scripts/smoke-web.mjs
         cargo +1.97.1 build --locked --offline -p pilsner-cli -p pilsner-terminal-worker
         TMPDIR=/tmp node apps/workspace/scripts/smoke-host.mjs "$CARGO_TARGET_DIR/debug/pilsner"
+        TMPDIR=/tmp python3 tests/index_journey.py "$CARGO_TARGET_DIR/debug/pilsner"
     fi
     if [[ "$CHECK_BILLING_WEB" == true ]]; then
         cargo +1.97.1 build --locked --offline --manifest-path commercial/billing/Cargo.toml
