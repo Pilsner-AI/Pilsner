@@ -61,9 +61,27 @@ pub(crate) async fn run(
         }
         Adapter::Claude => anyhow::bail!("Claude uses configured catalog models"),
     }
-    let mut child = command
-        .spawn()
-        .map_err(|_| anyhow::anyhow!("Failed to start provider catalog process"))?;
+    // A just-installed executable can still have a writer. ETXTBSY means
+    // exec never ran; never retry a process after a protocol failure.
+    let mut delays = [5, 15, 40, 80].into_iter().map(Duration::from_millis);
+    let mut child = loop {
+        match command.spawn() {
+            Ok(child) => break child,
+            Err(error) => {
+                if error.kind() == std::io::ErrorKind::ExecutableFileBusy
+                    && let Some(delay) = delays.next()
+                    && Instant::now() + delay < deadline
+                {
+                    tokio::time::sleep(delay).await;
+                    continue;
+                }
+                anyhow::bail!(
+                    "Failed to start provider catalog process: {:?}",
+                    error.kind()
+                );
+            }
+        }
+    };
     let output = child
         .stdout
         .take()

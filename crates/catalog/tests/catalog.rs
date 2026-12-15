@@ -137,13 +137,13 @@ assert not sys.stdin.readline()
         .iter()
         .find(|e| e.provider == "fixture-acp")
         .unwrap();
-    assert_eq!(acp.status, Status::Ready);
+    assert_eq!(acp.status, Status::Ready, "{:?}", acp.error);
     assert_eq!(acp.models[0].id, "fixture");
     assert!(acp.models[0].is_default);
     assert_eq!(acp.modes[0].id, "plan");
     assert_eq!(acp.default_mode_id.as_deref(), Some("plan"));
     let pi = data.entries.iter().find(|e| e.provider == "pi").unwrap();
-    assert_eq!(pi.status, Status::Ready);
+    assert_eq!(pi.status, Status::Ready, "{:?}", pi.error);
     assert_eq!(pi.models[0].id, "fixture/llm");
 }
 
@@ -203,7 +203,7 @@ send(close['id'],{})
             .iter()
             .find(|row| row.provider == "custom")
             .unwrap();
-        assert_eq!(entry.status, Status::Ready);
+        assert_eq!(entry.status, Status::Ready, "{request}: {:?}", entry.error);
         assert_eq!(entry.models[0].id, "good");
         assert_eq!(
             entry.models[0].default_thinking_option_id.as_deref(),
@@ -230,6 +230,43 @@ send(close['id'],{})
     assert_eq!(entry.models[0].id, "good");
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn discovery_waits_for_a_busy_executable_without_repeating_a_started_probe() {
+    let dir = TempDir::new().unwrap();
+    let binary = fixture(
+        dir.path(),
+        "opencode",
+        r#"
+import pathlib
+with pathlib.Path("launches").open("a") as log: log.write("x")
+print("fixture/local")
+"#,
+    );
+    let writer = fs::OpenOptions::new().append(true).open(&binary).unwrap();
+    let catalog = Catalog::new(CatalogConfig::default()).unwrap();
+    let ctx = context(dir.path());
+    let selected = ["opencode".into()];
+    let (found, ()) = tokio::join!(
+        catalog.refresh_selected(&ctx, "busy", Some(&selected)),
+        async {
+            tokio::time::sleep(Duration::from_millis(12)).await;
+            drop(writer);
+        },
+    );
+    let row = found
+        .entries
+        .iter()
+        .find(|row| row.provider == "opencode")
+        .unwrap();
+    assert_eq!(row.status, Status::Ready, "{:?}", row.error);
+    assert_eq!(row.models[0].id, "fixture/local");
+    assert_eq!(
+        fs::read_to_string(dir.path().join("launches")).unwrap(),
+        "x"
+    );
+}
+
 #[tokio::test]
 async fn rejects_oversized_discovery_and_keeps_subprocesses_opt_in_for_profiles() {
     let root = TempDir::new().unwrap();
@@ -253,13 +290,17 @@ sys.stdout.flush()
     let context = context(root.path());
     assert!(fs::metadata(root.path().join("started")).is_err());
     let data = catalog.refresh(&context, "r").await;
-    assert!(fs::metadata(root.path().join("started")).is_ok());
     let oversized = data
         .entries
         .iter()
         .find(|e| e.provider == "oversized")
         .unwrap();
     assert_eq!(oversized.status, Status::Error);
+    assert!(
+        root.path().join("started").exists(),
+        "{:?}",
+        oversized.error
+    );
     assert!(oversized.error.as_ref().unwrap().contains("byte limit"));
     let private = data
         .entries
