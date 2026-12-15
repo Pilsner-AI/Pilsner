@@ -5,6 +5,24 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+At bc66dec the agent and project listings passed together with the
+original host and annotation journeys. The Hub subset passed 20 tests,
+with two PostgreSQL cases separate. Google Chrome exercised authorization,
+three upcoming occurrences, explicit insertion, preservation of comments,
+save/reload and refusal to overwrite an existing schedule. See
+evidence/list-project-hub-01.log.
+
+At bb7b8dc the CLI, pinned WebSocket contract and MCP tests confirmed
+directory selection, project grouping and creation receipts. A key
+conflict rolled back the inferred parent registration. Initializing Git
+preserved both the original workspace receipt and the project display
+name. See evidence/cli-project-binding-01.log.
+
+At 133ebf4 the complete workspace run passed 357 Rust tests with five
+PostgreSQL cases separate. The nine import cases took 742.30 seconds
+under disk contention, versus 7.20 seconds in the earlier isolated run.
+These durations describe the test environment, not application latency.
+
 At 133ebf4, all eight integrated CLI and MCP journeys passed. Workspace
 selection now limits terminal IDs, name lookup, listings and agent mode
 prefix resolution. The Linux PTY check covers ambiguous names across

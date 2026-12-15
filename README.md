@@ -35,6 +35,13 @@ memory on Linux, queue depth, prompts on hold, unresolved rewinds and running
 terminals or services. The report omits prompts, paths, commands and session
 identifiers. Inspecting a host does not launch a terminal worker.
 
+Use `pilsner ls` to list active agents and `pilsner ls --all` to include
+archived and background agents. Filter with `--cwd PATH`, `--label KEY=VALUE`
+or `--thinking ID`. An agent-launched command stays in its workspace.
+For raw records, use `pilsner agent list`.
+
+Use `pilsner project ls` to find project IDs. Group a directory under an
+existing project with `pilsner workspace create PATH --project PROJECT_ID`.
 Use `pilsner project rename PROJECT_ID "Release"` to change a project label
 across its workspaces, or `pilsner project rename PROJECT_ID --reset` to
 restore the original display name. Neither operation moves files.

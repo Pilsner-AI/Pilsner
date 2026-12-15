@@ -63,5 +63,9 @@ Both databases commit the occurrence receipt, run and next occurrence
 together. Separate Hub connections cannot accept the same occurrence twice.
 
 The recurrence document and timing behavior follow the pinned Hub v0.12.0
-reference. Pilsner uses the existing trigger YAML editor and endpoint; this
-does not add the reference's graphical schedule presets.
+reference. The Hub trigger editor can preview a daily, weekdays or weekly
+schedule in an IANA time zone. Preview shows three local and UTC times from
+the same scheduler used to dispatch runs. Insert adds a schedule only to a
+compatible draft with no existing schedule. It retains comments, does not
+save the trigger and refuses to overwrite custom rules. For advanced YAML,
+use the generated fragment and edit the trigger by hand.

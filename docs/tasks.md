@@ -8,10 +8,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
 | M0.09 Dependency remediation | Active | Coordinator | At 1d91456: 183 open alerts, 2 critical in package fixtures, down from 369 and 5 at intake. Refresh after pushing the patched fixtures, XML and relay updates. Review remaining nested dependencies and PRs. |
-| M2.17 CLI integration | Active | Coordinator | Run workspace policy, terminal, mode, usage and permission checks, then verify the standalone Community job with all 39 journeys. |
-| M2.17 Agent listing | Active | agent-list-cli | Check scope, archived/background visibility, label filters and output against the pinned command. |
-| M2.17 Project commands | Active | project-cli | Check registered project selection, creation, listing and existing script compatibility. |
-| M5.14 Hub calendar presets | Active | hub-presets | Verify the Rust schedule preview with timezone fixtures and the console without losing edited trigger YAML. |
+| M2.17 CLI integration | Active | Coordinator | Verify all 41 journeys in an independent Community build and check the updated Hub browser job. |
 | M4.13 Client import | Blocked | Coordinator | Neither pinned release exposes a supported draft or layout export. Keep both stores intact and define a verified export path before import. |
 | Operations: Hermes | Deferred | Owner | Provision bot access on a separate machine when requested. No agent or Send As grant is currently required. |
 | M8.09 Website | Ready for preview | Coordinator | Public export and embedded site checked. Use the private repo and a separate deployable static artifact. Production launch remains a release task. |
@@ -21,6 +18,10 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
+
+- M2.17 `bc66dec`: CLI listing, project formats, original host workflow and workspace annotations passed together. M5.14 `3d8ecd8`: 20 Hub tests and the Chrome journey passed, with two PostgreSQL tests separate. See evidence/list-project-hub-01.log.
+- M2.01 `bb7b8dc`: project selection, atomic registration, Git initialization, replay, old project scripts, the pinned wire codec and MCP worktrees passed. See evidence/cli-project-binding-01.log.
+- M2.17 `133ebf4`: 357 Rust workspace tests passed, zero failures and five PostgreSQL cases separate. Formatting, strict Clippy and the workspace build passed.
 
 - M2.17 `133ebf4`: all eight scoped CLI/MCP/host journeys passed after moving prefix resolution to the host and binding terminal commands to the launch workspace. See evidence/integrated-scopes-01.log.
 - M2.03 `c628841`, `df63bf0`: a remote password session respects workspace terminal policy. The Linux PTY fixture exercised real keys, line ranges, names, ambiguous matches and legacy scripts. See evidence/mode-terminal-policy-01.log and evidence/cli-usage-mode-terminal-01.log.
