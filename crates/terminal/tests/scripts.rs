@@ -114,6 +114,13 @@ async fn real_worker_reconciles_workspace_scripts_and_replays_after_reconnect() 
     drop(first);
 
     let second = TerminalClient::connect(descriptor).await.unwrap();
+    let inventory = second.script_inventory().await.unwrap();
+    assert_eq!(
+        inventory.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["workspace-a", "workspace-b"]
+    );
+    assert_eq!(inventory["workspace-a"], vec![started.clone()]);
+    assert_eq!(inventory["workspace-b"], vec![other.clone()]);
     assert_eq!(
         second.list_scripts("workspace-a").await.unwrap(),
         vec![started.clone()]
@@ -142,6 +149,9 @@ async fn real_worker_reconciles_workspace_scripts_and_replays_after_reconnect() 
     let exited = wait_for_exit(&second, "workspace-a").await;
     assert_eq!(replacement.terminal_id, exited.terminal_id);
     assert_eq!(exited.exit_code, Some(7));
+    let inventory = second.script_inventory().await.unwrap();
+    assert_eq!(inventory["workspace-a"], vec![exited.clone()]);
+    assert!(inventory["workspace-b"][0].running);
     wait_for_output(&second, &exited.terminal_id, "done").await;
     assert!(second.replay(&stopped.terminal_id).await.is_err());
     assert!(matches!(
@@ -150,6 +160,13 @@ async fn real_worker_reconciles_workspace_scripts_and_replays_after_reconnect() 
     ));
     second.close(&other.terminal_id).await.unwrap();
     assert!(second.list_scripts("workspace-b").await.unwrap().is_empty());
+    assert!(
+        !second
+            .script_inventory()
+            .await
+            .unwrap()
+            .contains_key("workspace-b")
+    );
     stop.send(()).unwrap();
     timeout(Duration::from_secs(5), worker)
         .await

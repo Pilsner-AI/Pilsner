@@ -19,3 +19,9 @@ history survive the daemon process, but are lost if the terminal worker exits.
 The v1 worker handshake advertises script support as an optional capability.
 A client attached to an older worker can still use ordinary terminals; script
 operations return `TerminalError::ScriptUnavailable` without replacing it.
+
+`script_inventory` returns the same bounded records grouped by registered
+workspace ID in one request. The daemon can reconcile them after reconnect
+without enumerating workspace directories. The daemon still controls which
+workspace IDs a client can see. An older worker may support `list_scripts`
+without supporting grouped inventory; that call returns `ScriptUnavailable`.

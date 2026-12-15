@@ -5,6 +5,7 @@ use crate::{
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
+    collections::BTreeMap,
     io::{self, Write},
     path::{Path, PathBuf},
     sync::Arc,
@@ -90,6 +91,8 @@ struct Hello {
     token: String,
     #[serde(default, skip_serializing_if = "is_false")]
     script_capability: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    script_inventory_capability: bool,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -131,6 +134,7 @@ enum Request {
     ListScripts {
         workspace: String,
     },
+    ScriptInventory,
     StopScript {
         workspace: String,
         name: String,
@@ -143,6 +147,8 @@ enum Response {
     Authenticated {
         #[serde(default, skip_serializing_if = "is_false")]
         scripts: bool,
+        #[serde(default, skip_serializing_if = "is_false")]
+        script_inventory: bool,
     },
     Error {
         message: String,
@@ -164,6 +170,9 @@ enum Response {
     },
     ScriptsListed {
         scripts: Vec<ScriptInfo>,
+    },
+    ScriptInventory {
+        workspaces: BTreeMap<String, Vec<ScriptInfo>>,
     },
     ScriptAlreadyRunning {
         name: String,
@@ -213,6 +222,7 @@ async fn read_frame<T: DeserializeOwned>(
 pub struct TerminalClient {
     descriptor: WorkerDescriptor,
     scripts: bool,
+    script_inventory: bool,
 }
 
 impl TerminalClient {
@@ -275,9 +285,11 @@ impl TerminalClient {
         let mut client = Self {
             descriptor,
             scripts: false,
+            script_inventory: false,
         };
-        let (_, scripts) = client.authenticate(true).await?;
+        let (_, scripts, script_inventory) = client.authenticate(true).await?;
         client.scripts = scripts;
+        client.script_inventory = script_inventory;
         Ok(client)
     }
 
@@ -285,7 +297,10 @@ impl TerminalClient {
         Ok(self.authenticate(false).await?.0)
     }
 
-    async fn authenticate(&self, script_capability: bool) -> Result<(Stream, bool), TerminalError> {
+    async fn authenticate(
+        &self,
+        script_capability: bool,
+    ) -> Result<(Stream, bool, bool), TerminalError> {
         #[cfg(unix)]
         let connection = Stream::connect(&self.descriptor.endpoint);
         #[cfg(windows)]
@@ -306,6 +321,7 @@ impl TerminalClient {
                 version: self.descriptor.version,
                 token: self.descriptor.token.clone(),
                 script_capability,
+                script_inventory_capability: script_capability,
             },
         )
         .await?;
@@ -313,7 +329,10 @@ impl TerminalClient {
             .await
             .map_err(protocol)?
         {
-            Ok(Response::Authenticated { scripts }) => Ok((stream, scripts)),
+            Ok(Response::Authenticated {
+                scripts,
+                script_inventory,
+            }) => Ok((stream, scripts, script_inventory)),
             _ => Err(TerminalError::Authentication),
         }
     }
@@ -383,6 +402,19 @@ impl TerminalClient {
         {
             Response::ScriptsListed { scripts } => Ok(scripts),
             _ => Err(protocol("invalid script list reply")),
+        }
+    }
+
+    /// List script records in this worker, grouped by their registered workspace IDs.
+    pub async fn script_inventory(
+        &self,
+    ) -> Result<BTreeMap<String, Vec<ScriptInfo>>, TerminalError> {
+        if !self.script_inventory {
+            return Err(TerminalError::ScriptUnavailable);
+        }
+        match self.request(Request::ScriptInventory).await? {
+            Response::ScriptInventory { workspaces } => Ok(workspaces),
+            _ => Err(protocol("invalid script inventory reply")),
         }
     }
 
@@ -501,6 +533,7 @@ async fn handle(
         &mut stream,
         &Response::Authenticated {
             scripts: hello.script_capability,
+            script_inventory: hello.script_inventory_capability,
         },
     )
     .await?;
@@ -554,6 +587,9 @@ async fn handle(
         Request::ListScripts { workspace } => terminals
             .list_scripts(&workspace)
             .map(|scripts| Response::ScriptsListed { scripts }),
+        Request::ScriptInventory => Ok(Response::ScriptInventory {
+            workspaces: terminals.script_inventory(),
+        }),
         Request::StopScript { workspace, name } => terminals
             .stop_script(workspace, name)
             .await
@@ -765,7 +801,55 @@ mod tests {
             client.stop_script("workspace", "script").await,
             Err(TerminalError::ScriptUnavailable)
         ));
+        assert!(matches!(
+            client.script_inventory().await,
+            Err(TerminalError::ScriptUnavailable)
+        ));
         assert!(client.list().await.unwrap().is_empty());
+        worker.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn script_capable_worker_without_inventory_keeps_per_workspace_lists() {
+        let dir = tempfile::tempdir().unwrap();
+        let endpoint = dir.path().join("legacy-scripts.sock");
+        let listener = Listener::bind(&endpoint).unwrap();
+        let worker = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let hello: Value = read_frame(&mut stream).await.unwrap();
+            assert_eq!(hello["script_inventory_capability"], true);
+            send_frame(&mut stream, &json!({"type":"authenticated","scripts":true}))
+                .await
+                .unwrap();
+            assert_eq!(stream.read(&mut [0]).await.unwrap(), 0);
+
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let _: Value = read_frame(&mut stream).await.unwrap();
+            send_frame(&mut stream, &json!({"type":"authenticated"}))
+                .await
+                .unwrap();
+            let request: Value = read_frame(&mut stream).await.unwrap();
+            assert_eq!(
+                request,
+                json!({"type":"list_scripts","workspace":"workspace"})
+            );
+            send_frame(&mut stream, &json!({"type":"scripts_listed","scripts":[]}))
+                .await
+                .unwrap();
+        });
+        let client = TerminalClient::connect(WorkerDescriptor {
+            version: VERSION,
+            endpoint: endpoint.to_str().unwrap().to_owned(),
+            pid: 0,
+            token: "fixture".into(),
+        })
+        .await
+        .unwrap();
+        assert!(matches!(
+            client.script_inventory().await,
+            Err(TerminalError::ScriptUnavailable)
+        ));
+        assert!(client.list_scripts("workspace").await.unwrap().is_empty());
         worker.await.unwrap();
     }
 }

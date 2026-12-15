@@ -466,6 +466,23 @@ impl TerminalManager {
         Ok(scripts)
     }
 
+    pub(crate) fn script_inventory(&self) -> BTreeMap<String, Vec<ScriptInfo>> {
+        let state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut workspaces: BTreeMap<String, Vec<ScriptInfo>> = BTreeMap::new();
+        for ((workspace, name), script) in &state.scripts {
+            if let Some(terminal) = state.terminals.get(&script.terminal_id) {
+                workspaces
+                    .entry(workspace.clone())
+                    .or_default()
+                    .push(script_info(name, script, terminal));
+            }
+        }
+        for scripts in workspaces.values_mut() {
+            scripts.sort_by(|a, b| a.name.cmp(&b.name));
+        }
+        workspaces
+    }
+
     pub(crate) async fn stop_script(
         &self,
         workspace: String,
