@@ -1,3 +1,4 @@
+import type { TFunction } from "i18next";
 import type { CheckoutStatusClient } from "@/git/checkout-status-cache";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import { i18n } from "@/i18n/i18next";
@@ -32,7 +33,7 @@ export interface WorktreeArchiveWarningLabels {
 }
 
 export function createWorktreeArchiveWarningLabels(
-  translate: (key: string, options?: Record<string, unknown>) => string,
+  translate: TFunction,
 ): WorktreeArchiveWarningLabels {
   return {
     title: (workspaceName) =>
@@ -74,7 +75,7 @@ export function createWorktreeArchiveWarningLabels(
 }
 
 export const DEFAULT_WORKTREE_ARCHIVE_WARNING_LABELS: WorktreeArchiveWarningLabels =
-  createWorktreeArchiveWarningLabels((key, options) => i18n.t(key, options));
+  createWorktreeArchiveWarningLabels(i18n.t);
 
 /**
  * Reads the worktree's uncommitted changes and unpushed commits from its host. A directory the

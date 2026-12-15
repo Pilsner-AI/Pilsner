@@ -1,3 +1,4 @@
+import type { TFunction } from "i18next";
 import { useState, useCallback, useEffect, useMemo, type ReactElement } from "react";
 import Info from "lucide-react-native/icons/info";
 import { withUnistyles } from "react-native-unistyles";
@@ -226,7 +227,7 @@ interface UseWorkspaceScreenArchiveControllerInput {
   workspaceDirectory: string | null | undefined;
   branchLabel: string;
   gitStatus: CheckoutStatusPayload | null;
-  t: (key: string, options?: Record<string, unknown>) => string;
+  t: TFunction;
 }
 
 function resolveWorkspaceArchiveRisk(
@@ -878,7 +879,7 @@ function translateGitActions(
     baseRefLabel: string;
     hasPullRequest: boolean;
     forge: Forge;
-    t: (key: string, options?: Record<string, unknown>) => string;
+    t: TFunction;
   },
 ): GitActions {
   return {
@@ -899,7 +900,7 @@ function translateGitAction(
     baseRefLabel: string;
     hasPullRequest: boolean;
     forge: Forge;
-    t: (key: string, options?: Record<string, unknown>) => string;
+    t: TFunction;
   },
 ): GitAction {
   const labels = getTranslatedGitActionLabels(action, { baseRefLabel, hasPullRequest, forge, t });
@@ -924,7 +925,7 @@ function getTranslatedGitActionLabels(
     baseRefLabel: string;
     hasPullRequest: boolean;
     forge: Forge;
-    t: (key: string, options?: Record<string, unknown>) => string;
+    t: TFunction;
   },
 ): Pick<GitAction, "label" | "pendingLabel" | "successLabel"> {
   switch (action.id) {
@@ -1034,7 +1035,7 @@ function translateGitActionUnavailableMessage(
     t,
   }: {
     baseRefLabel: string;
-    t: (key: string, options?: Record<string, unknown>) => string;
+    t: TFunction;
   },
 ): string | undefined {
   if (!message) return undefined;
@@ -1098,7 +1099,7 @@ function translateGitActionUnavailableMessage(
 }
 
 function getWorktreeArchiveWarningLabels(
-  t: (key: string, options?: Record<string, unknown>) => string,
+  t: TFunction,
 ): WorktreeArchiveWarningLabels {
   return createWorktreeArchiveWarningLabels(t);
 }

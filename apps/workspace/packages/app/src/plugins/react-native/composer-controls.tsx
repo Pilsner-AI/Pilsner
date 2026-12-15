@@ -1,3 +1,4 @@
+import type { TFunction } from "i18next";
 import type {
   ActionProps,
   ComboboxItem,
@@ -175,7 +176,7 @@ export function Combobox<Item extends ComboboxItem>({
 }
 
 function comboboxEmptyText(input: {
-  t: (key: string, options?: Record<string, unknown>) => string;
+  t: TFunction;
   results: { isError: boolean; isFetching: boolean; error: unknown };
   query: string;
   settled: string;
