@@ -1,11 +1,20 @@
 #![cfg(unix)]
 
+use axum::{
+    extract::Request,
+    http::StatusCode,
+    middleware::{self, Next},
+};
 use pilsner_hub::{
     http::{AppState, router},
     model::Event,
     store::{Store, now_ms},
 };
 use rusqlite::Connection;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use std::{fs, os::unix::fs::PermissionsExt, path::Path};
 use tokio::{net::TcpListener, process::Command};
 
@@ -77,13 +86,28 @@ async fn resumes_only_on_original_worker_and_does_not_count_older_turn() {
         .map(|name| store.enroll("demo", name, [WS.into()].into()).unwrap());
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
+    let lost_ack = Arc::new(AtomicBool::new(false));
+    let drop_once = lost_ack.clone();
+    let response_loss = middleware::from_fn(move |request: Request, next: Next| {
+        let drop_once = drop_once.clone();
+        async move {
+            let report = request.uri().path().contains("/runs/");
+            let mut response = next.run(request).await;
+            if report && response.status().is_success() && !drop_once.swap(true, Ordering::SeqCst) {
+                // The report has committed, but the gateway lost its reply.
+                *response.status_mut() = StatusCode::BAD_GATEWAY;
+            }
+            response
+        }
+    });
     let server = tokio::spawn(
         axum::serve(
             listener,
             router(AppState {
                 store: store.clone(),
                 integration: None,
-            }),
+            })
+            .layer(response_loss),
         )
         .into_future(),
     );
@@ -106,6 +130,8 @@ async fn resumes_only_on_original_worker_and_does_not_count_older_turn() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert_eq!(act(&first)["status"], "succeeded");
+    assert!(lost_ack.load(Ordering::SeqCst));
+    assert_eq!(act(&first)["attempts"], 1);
     assert!(
         store
             .claim(&workers[1].id, &workers[1].token, now_ms())

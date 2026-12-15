@@ -383,15 +383,33 @@ impl Connector {
         session_available: bool,
         output: Option<Value>,
     ) -> Result<()> {
-        let response = self
-            .http
-            .post(self.url(&format!("/runs/{}", job.run_id))?)
-            .bearer_auth(&self.bearer)
-            .json(&json!({"lease_token":job.lease_token,"status":status,
-                "agent_id":agent_id,"session_available":session_available,"output":output}))
-            .send()
-            .await?;
-        response.error_for_status()?;
+        let endpoint = self.url(&format!("/runs/{}", job.run_id))?;
+        let body = json!({"lease_token":job.lease_token,"status":status,
+            "agent_id":agent_id,"session_available":session_available,"output":output});
+        let send = || {
+            self.http
+                .post(endpoint.clone())
+                .bearer_auth(&self.bearer)
+                .json(&body)
+                .send()
+        };
+        let Err(error) = send().await.and_then(reqwest::Response::error_for_status) else {
+            return Ok(());
+        };
+        // Hub accepts an identical report under the original lease. Retry
+        // just that report, never a claim or a local agent operation.
+        let transient = error.is_timeout()
+            || error.is_connect()
+            || matches!(
+                error.status().map(|s| s.as_u16()),
+                Some(408 | 502 | 503 | 504)
+            );
+        if !transient || now() >= job.deadline_ms {
+            return Err(error.into());
+        }
+        tokio::time::sleep(Duration::from_millis(125)).await;
+        ensure!(now() < job.deadline_ms, "job deadline has passed");
+        send().await?.error_for_status()?;
         Ok(())
     }
 
