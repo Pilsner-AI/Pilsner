@@ -227,9 +227,8 @@ enum Workspace {
     Unpin {
         id: String,
     },
-    Archive {
-        id: String,
-    },
+    /// Archive an idle workspace while keeping its checkout.
+    Archive(workspace_view::Archive),
     Restore {
         id: String,
     },
@@ -597,7 +596,9 @@ async fn execute(mut cli: Cli) -> Result<()> {
             &command,
             Command::Project(_)
                 | Command::Worktree(_)
-                | Command::Workspace(Workspace::Ls { .. } | Workspace::Create(_))
+                | Command::Workspace(
+                    Workspace::Ls { .. } | Workspace::Create(_) | Workspace::Archive(_)
+                )
                 | Command::Terminal(_)
                 | Command::Usage(_)
                 | Command::Ls(_)
@@ -846,7 +847,10 @@ async fn execute(mut cli: Cli) -> Result<()> {
     let mut client = connect(&home, cli.host.as_deref()).await.map_err(|error| {
         if matches!(&command, Command::Terminal(_)) {
             terminal::render_error(error, cli.output(), "DAEMON_NOT_RUNNING")
-        } else if matches!(&command, Command::Worktree(_)) {
+        } else if matches!(
+            &command,
+            Command::Worktree(_) | Command::Workspace(Workspace::Archive(_))
+        ) {
             worktree::render_error(error, cli.output(), "DAEMON_NOT_RUNNING")
         } else {
             error
@@ -916,7 +920,7 @@ async fn connected(
             }
             Workspace::Pin { id } => ("workspace.pin", json!({"workspaceId":id,"pinned":true})),
             Workspace::Unpin { id } => ("workspace.pin", json!({"workspaceId":id,"pinned":false})),
-            Workspace::Archive { id } => ("workspace.archive", json!({"id":id})),
+            Workspace::Archive(options) => return options.execute(client, &cli).await,
             Workspace::Restore { id } => ("workspace.restore", json!({"id":id})),
         },
         Command::Agent(a) => match a {

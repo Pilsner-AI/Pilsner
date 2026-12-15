@@ -9,6 +9,7 @@ use std::path::Path;
 mod worktrees;
 
 const CREATE: &str = "mcp.workspace.create";
+const CLI_ARCHIVE: &str = "workspace.archive.scoped";
 const ARCHIVE: &str = "mcp.workspace.archive";
 const TREE_CREATE: &str = "managed.worktree.create";
 const TREE_LIST: &str = "managed.worktree.list";
@@ -17,7 +18,7 @@ const TREE_ARCHIVE: &str = "managed.worktree.archive";
 pub(super) fn handles(action: &str) -> bool {
     matches!(
         action,
-        CREATE | ARCHIVE | TREE_CREATE | TREE_LIST | TREE_ARCHIVE
+        CREATE | CLI_ARCHIVE | ARCHIVE | TREE_CREATE | TREE_LIST | TREE_ARCHIVE
     )
 }
 
@@ -102,10 +103,11 @@ impl Host {
         fallback_key: String,
     ) -> Result<Value> {
         ensure!(
-            matches!(
-                principal.origin,
-                Origin::Local | Origin::ManagedLocal | Origin::RecoveryLocal
-            ),
+            action == CLI_ARCHIVE
+                || matches!(
+                    principal.origin,
+                    Origin::Local | Origin::ManagedLocal | Origin::RecoveryLocal
+                ),
             "local workspace tool session required"
         );
         let Request {
@@ -127,7 +129,7 @@ impl Host {
                 workspace, agent, key
             ]))?))
         );
-        let allow_archived = matches!(action, ARCHIVE | TREE_ARCHIVE);
+        let allow_archived = matches!(action, CLI_ARCHIVE | ARCHIVE | TREE_ARCHIVE);
         let (launch, caller_archived, caller_background) = self
             .db
             .call(move |db| {
@@ -187,6 +189,16 @@ impl Host {
                     launch,
                     caller_archived,
                     (action == TREE_ARCHIVE).then_some(key),
+                )
+                .await
+            }
+            CLI_ARCHIVE => {
+                self.cli_archive(
+                    principal,
+                    serde_json::from_value(args)?,
+                    launch,
+                    caller_archived,
+                    key,
                 )
                 .await
             }
@@ -469,6 +481,48 @@ impl Host {
             .await?;
         let _ = self.events.send(json!({"workspaceChanged":w.id}));
         Ok(summary(&w, &fields))
+    }
+
+    async fn cli_archive(
+        self: &Arc<Self>,
+        principal: &Principal,
+        input: Archive,
+        launch: Option<Workspace>,
+        caller_archived: bool,
+        key: String,
+    ) -> Result<Value> {
+        ensure!(!input.force, "forced worktree deletion is unavailable");
+        let id = checked(&input.workspace_id, 256)?.to_owned();
+        ensure!(
+            launch.as_ref().is_none_or(|workspace| workspace.id == id),
+            "workspace is outside the launch scope"
+        );
+        let target = id.clone();
+        let w = self.db.call(move |db| db.workspace(&target)).await?;
+        principal.check(
+            self.policy.as_ref(),
+            "workspace.archive",
+            &json!({"id":w.id,"workspaceId":w.id,"projectId":w.project_id,"cwd":w.cwd}),
+        )?;
+        ensure!(!caller_archived || w.archived, "launch agent is archived");
+        let archived = self
+            .dispatch(principal, "workspace.archive", json!({"id":id}), key)
+            .await?;
+        let mut result = json!({
+            "workspaceId":id,
+            "status":"archived",
+            "archivedAt":archived["archivedAt"],
+            "removedDirectory":false,
+        });
+        if w.kind == "worktree"
+            && tokio::fs::metadata(&w.cwd)
+                .await
+                .is_ok_and(|info| info.is_dir())
+        {
+            result["directoryLeftBehind"] =
+                json!({"path":w.cwd,"reason":"Worktree retained for recovery"});
+        }
+        Ok(result)
     }
 
     async fn mcp_archive(

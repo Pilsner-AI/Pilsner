@@ -49,7 +49,9 @@ def exercise(binary, root):
         assert len(selected) == 1 and selected[0]["workspaceId"] == hidden["id"] and selected[0]["background"]
         assert view(fail=True, PILSNER_WORKSPACE_ID="missing")["error"]["code"] == "WORKSPACE_LIST_FAILED"
         assert view(fail=True, PILSNER_AGENT_SERVER_ID="different", **hidden_env)["error"]
-        call("workspace", "archive", hidden["id"])
+        legacy = json.loads(call("workspace", "archive", hidden["id"], "--json"))
+        assert set(legacy) == {"archived", "archivedAt"} and legacy["archived"]
+        assert legacy["archivedAt"] and checkout.is_dir()
         assert view("--archived") == json.loads(call("workspace", "list", "--archived", "--json"))
         assert view("--archived")[0]["id"] == hidden["id"]
         host.stop()
@@ -85,7 +87,91 @@ def exercise(binary, root):
         shown = json.loads(call(*create, "--no-background", "--json", **binding))
         assert parent["background"] and inherited["background"] and not shown["background"]
         assert view("--background", **binding) == [parent]
-    print("PASS: workspace projections, scope, hidden and archived visibility, and three directory pages")
+
+        repo = root / "Archive repository"
+        repo.mkdir()
+
+        def git(*args):
+            return subprocess.check_output(["git", "-C", repo, *args], env=env,
+                                           text=True, timeout=30).strip()
+
+        git("init", "-q", "-b", "main")
+        git("config", "user.name", "Fixture")
+        git("config", "user.email", "fixture@example.invalid")
+        (repo / "tracked").write_text("original\n")
+        git("add", "tracked")
+        git("commit", "-qm", "initial")
+        call("workspace", "create", str(repo), "--json")
+        tree = json.loads(call("workspace", "create", "--path", str(repo), "--isolation",
+                               "worktree", "--new-branch", "archive-fixture", "--base", "main",
+                               "--format", "json"))
+        wid = tree["workspaceId"]
+        path = Path(tree["cwd"])
+        (path / "tracked").write_text("dirty\n")
+        (path / "retained.local").write_text("untracked\n")
+        assert path.is_dir() and path != repo
+        assert git("-C", path, "branch", "--show-current") == "archive-fixture"
+
+        def archived_record(*args, fail=False, **launch):
+            return json.loads(call("workspace", "archive", wid, "--format", "json",
+                                   *args, fail=fail, **launch))
+
+        assert "outside the launch scope" in archived_record(
+            fail=True, PILSNER_WORKSPACE_ID=visible["id"]
+        )["error"]["message"]
+        assert "different host" in archived_record(
+            fail=True, PILSNER_WORKSPACE_ID=wid, PILSNER_AGENT_SERVER_ID="different"
+        )["error"]["message"]
+        assert "forced worktree deletion" in archived_record("--force", fail=True)["error"]["message"]
+        assert not json.loads(call("workspace", "inspect", wid, "--json"))["archived"]
+
+        agent = json.loads(call("rpc", "agent.create",
+                                json.dumps({"workspaceId": wid, "provider": "codex"}),
+                                "--json"))["id"]
+        # No provider is started: seed only the persisted active-state guard.
+        with sqlite3.connect(home / "data/pilsner.db") as db:
+            db.execute("UPDATE agents SET status='running' WHERE id=?", (agent,))
+        scope = {"PILSNER_WORKSPACE_ID": wid, "PILSNER_AGENT_ID": agent}
+        try:
+            error = archived_record(fail=True, **scope)["error"]
+            assert error["code"] == "WORKSPACE_ARCHIVE_FAILED" and "active agents" in error["message"]
+            assert not json.loads(call("workspace", "inspect", wid, "--json"))["archived"]
+        finally:
+            with sqlite3.connect(home / "data/pilsner.db") as db:
+                db.execute("UPDATE agents SET status='idle' WHERE id=?", (agent,))
+        assert "outside the launch workspace" in archived_record(
+            fail=True, PILSNER_WORKSPACE_ID=visible["id"], PILSNER_AGENT_ID=agent
+        )["error"]["message"]
+
+        archive = ("workspace", "archive", wid, "--key", "archive-fixture")
+        result = archived_record("--key", "archive-fixture", **scope)
+        assert result == {
+            "workspaceId": wid, "status": "archived", "archivedAt": result["archivedAt"],
+            "removedDirectory": False,
+            "directoryLeftBehind": {"path": str(path), "reason": "Worktree retained for recovery"},
+        }
+        assert call(*archive, "--quiet", **scope).strip() == wid
+        table = call(*archive, **scope)
+        assert "RETAINED PATH" in table and str(path) in table
+        assert json.loads(call(*archive, "--json", **scope)) == {
+            "archived": True, "archivedAt": result["archivedAt"],
+        }
+        assert (path / "tracked").read_text() == "dirty\n"
+        assert (path / "retained.local").read_text() == "untracked\n"
+        assert (repo / "tracked").read_text() == "original\n"
+        assert git("-C", path, "branch", "--show-current") == "archive-fixture"
+        assert not json.loads(call("rpc", "agent.get", json.dumps({"id": agent}), "--json"))["archived"]
+
+        host.restart()
+        assert archived_record("--key", "archive-fixture", **scope) == result
+        moved = root / "synthetically moved checkout"
+        path.rename(moved)
+        missing = archived_record("--key", "archive-fixture", **scope)
+        assert missing["archivedAt"] == result["archivedAt"]
+        assert not missing["removedDirectory"] and "directoryLeftBehind" not in missing
+        assert (moved / "tracked").read_text() == "dirty\n"
+        assert (moved / "retained.local").read_text() == "untracked\n"
+    print("PASS: workspace projections, three directory pages, scoped archive, and retained worktree data")
 
 
 if __name__ == "__main__":

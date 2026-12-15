@@ -173,6 +173,28 @@ async fn workspace_aliases_authorize_resolved_paths_before_side_effects() -> Res
         }),
         "archive policy did not receive resolved workspace"
     );
+
+    let scoped_archive = json!({"workspace":id,"args":{"workspaceId":id}});
+    let calls_before = policy.calls.lock().unwrap().len();
+    let refusal = client
+        .request("workspace.archive.scoped", scoped_archive)
+        .await
+        .unwrap_err();
+    ensure!(
+        refusal.to_string().contains("workspace operation denied"),
+        "wrong scoped archive refusal: {refusal}"
+    );
+    let calls = policy.calls.lock().unwrap().clone();
+    ensure!(
+        calls.len() == calls_before + 1
+            && calls.last().is_some_and(|(method, args)| {
+                method == "workspace.archive"
+                    && args["workspaceId"] == id
+                    && args["projectId"] == w["projectId"]
+                    && args["cwd"] == json!(directory)
+            }),
+        "CLI archive policy did not receive the resolved workspace"
+    );
     ensure!(
         client
             .request("workspace.list", json!({}))

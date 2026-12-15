@@ -156,6 +156,75 @@ impl Create {
     }
 }
 
+#[derive(Args)]
+pub(super) struct Archive {
+    id: String,
+    /// Request forced removal (unsupported: Pilsner retains the directory).
+    #[arg(long)]
+    force: bool,
+}
+
+impl Archive {
+    pub(super) async fn execute(self, client: &mut Client, cli: &crate::Cli) -> Result<()> {
+        let output = cli.output();
+        let result = async {
+            ensure!(!self.force, "forced worktree deletion is unavailable");
+            ensure!(valid_id(&self.id, 256), "invalid workspace ID");
+            let scope = Scope::from_env()?;
+            scope.verify_host(&client.info, cli.host.is_some())?;
+            let key = cli
+                .key
+                .clone()
+                .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+            let archived = client
+                .request_keyed(
+                    "workspace.archive.scoped",
+                    scope.request(json!({"workspaceId":self.id})),
+                    &key,
+                )
+                .await?;
+            ensure!(
+                archived["workspaceId"] == self.id,
+                "host returned another workspace"
+            );
+            ensure!(
+                archived["status"] == "archived",
+                "invalid workspace archive status"
+            );
+            let at = archived["archivedAt"]
+                .as_str()
+                .context("workspace archive did not return a timestamp")?;
+            if cli.quiet {
+                println!("{}", self.id);
+            } else if cli.json && cli.output_format.is_none() {
+                crate::print_result(&json!({"archived":true,"archivedAt":at}), true);
+            } else if !matches!(output, Output::Table) {
+                println!("{}", structured(output, &archived));
+            } else {
+                println!(
+                    "{:<24}  {:<10}  {:<26}  RETAINED PATH / REASON",
+                    "WORKSPACE ID", "STATUS", "ARCHIVED AT"
+                );
+                let retained = &archived["directoryLeftBehind"];
+                match (retained["path"].as_str(), retained["reason"].as_str()) {
+                    (Some(path), Some(reason)) => {
+                        println!(
+                            "{:<24}  {:<10}  {at:<26}  {path} ({reason})",
+                            self.id, "archived"
+                        );
+                    }
+                    _ => println!("{:<24}  {:<10}  {at}", self.id, "archived"),
+                }
+            }
+            Ok(())
+        }
+        .await;
+        result.map_err(|error| {
+            crate::worktree::render_error(error, output, "WORKSPACE_ARCHIVE_FAILED")
+        })
+    }
+}
+
 async fn by_id(client: &mut Client, id: &str, deadline: Instant) -> Result<Row> {
     let mut reply = request(
         client,
