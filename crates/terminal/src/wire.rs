@@ -169,6 +169,59 @@ pub struct TerminalClient {
 }
 
 impl TerminalClient {
+    /// Attach to the published worker or start a detached worker and wait for
+    /// its authenticated listener. Existing but unverifiable records are left
+    /// untouched; callers may report them or recover by inspecting the host.
+    pub async fn ensure(record: &Path, executable: &Path) -> Result<Self, TerminalError> {
+        let record = record.to_owned();
+        let path = record.clone();
+        match tokio::task::spawn_blocking(move || WorkerDescriptor::read(&path))
+            .await
+            .map_err(protocol)?
+        {
+            Ok(descriptor) => return Self::connect(descriptor).await,
+            Err(TerminalError::Io(error)) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+
+        let mut launcher = tokio::process::Command::new(executable);
+        launcher
+            .args([
+                std::ffi::OsStr::new("--launch"),
+                std::ffi::OsStr::new("--record"),
+                record.as_os_str(),
+            ])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .kill_on_drop(true);
+        let status = timeout(NETWORK_DEADLINE, launcher.status())
+            .await
+            .map_err(protocol)??;
+        if !status.success() {
+            return Err(protocol(format!(
+                "terminal worker launcher failed ({status})"
+            )));
+        }
+        timeout(NETWORK_DEADLINE, async {
+            loop {
+                let path = record.clone();
+                match tokio::task::spawn_blocking(move || WorkerDescriptor::read(&path))
+                    .await
+                    .map_err(protocol)?
+                {
+                    Ok(descriptor) => return Self::connect(descriptor).await,
+                    Err(TerminalError::Io(error)) if error.kind() == io::ErrorKind::NotFound => {
+                        tokio::time::sleep(Duration::from_millis(25)).await;
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+        })
+        .await
+        .map_err(|_| protocol("terminal worker did not publish a ready record"))?
+    }
+
     /// Verify the local worker immediately. Subsequent requests establish
     /// independent authenticated connections so observation cannot starve input.
     pub async fn connect(descriptor: WorkerDescriptor) -> Result<Self, TerminalError> {

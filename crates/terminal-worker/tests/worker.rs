@@ -125,3 +125,27 @@ async fn a_local_socket_connection_cannot_issue_a_request_without_hello() {
     );
     worker.kill().await.unwrap();
 }
+
+#[tokio::test]
+async fn ensure_launches_and_reuses_one_detached_worker() {
+    let home = tempfile::tempdir().unwrap();
+    let record = home.path().join("terminal-worker").join("worker.json");
+    let executable = std::path::Path::new(env!("CARGO_BIN_EXE_pilsner-terminal-worker"));
+    let first = TerminalClient::ensure(&record, executable).await.unwrap();
+    let worker = WorkerDescriptor::read(&record).unwrap();
+    let _worker_guard = WorkerGuard(worker.pid);
+    assert!(first.list().await.unwrap().is_empty());
+    drop(first);
+    let second = TerminalClient::ensure(&record, executable).await.unwrap();
+    assert_eq!(worker.pid, WorkerDescriptor::read(&record).unwrap().pid);
+    assert!(second.list().await.unwrap().is_empty());
+}
+
+struct WorkerGuard(u32);
+impl Drop for WorkerGuard {
+    fn drop(&mut self) {
+        let _ = std::process::Command::new("kill")
+            .args(["-TERM", &self.0.to_string()])
+            .status();
+    }
+}
