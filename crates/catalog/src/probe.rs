@@ -2,9 +2,12 @@ use crate::{Adapter, Discovered, DiscoveryContext, Mode, Model, Profile, Thinkin
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{collections::HashSet, path::Path, process::Stdio, time::Duration};
+mod commands;
+pub(crate) use commands::commands;
+
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
-    process::{ChildStdin, ChildStdout, Command},
+    process::{Child, ChildStdin, ChildStdout, Command},
     time::{Instant, timeout_at},
 };
 
@@ -20,68 +23,7 @@ pub(crate) async fn run(
     context: &DiscoveryContext,
     deadline: Instant,
 ) -> Result<Discovered> {
-    ensure!(
-        context.cwd.is_absolute(),
-        "Provider probe requires an absolute working directory"
-    );
-    let mut command = Command::new(program);
-    command
-        .current_dir(&context.cwd)
-        .env_clear()
-        .envs(&context.env)
-        .env("PATH", &context.search_path)
-        .envs(&profile.env)
-        .args(&profile.args)
-        .args(&profile.probe_args)
-        .stdout(Stdio::piped())
-        .stdin(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
-    match profile.adapter {
-        Adapter::Codex => {
-            command.arg("app-server");
-        }
-        Adapter::Acp => {
-            command.env("NO_BROWSER", "true");
-        }
-        Adapter::Pi => {
-            command.args(["--mode", "rpc", "--no-session"]);
-        }
-        Adapter::Omp => {
-            command.args([
-                "--mode",
-                "rpc-ui",
-                "--no-skills",
-                "--no-session",
-                "--no-title",
-            ]);
-        }
-        Adapter::Opencode => {
-            command.arg("models").stdin(Stdio::null());
-        }
-        Adapter::Claude => anyhow::bail!("Claude uses configured catalog models"),
-    }
-    // A just-installed executable can still have a writer. ETXTBSY means
-    // exec never ran; never retry a process after a protocol failure.
-    let mut delays = [5, 15, 40, 80].into_iter().map(Duration::from_millis);
-    let mut child = loop {
-        match command.spawn() {
-            Ok(child) => break child,
-            Err(error) => {
-                if error.kind() == std::io::ErrorKind::ExecutableFileBusy
-                    && let Some(delay) = delays.next()
-                    && Instant::now() + delay < deadline
-                {
-                    tokio::time::sleep(delay).await;
-                    continue;
-                }
-                anyhow::bail!(
-                    "Failed to start provider catalog process: {:?}",
-                    error.kind()
-                );
-            }
-        }
-    };
+    let mut child = spawn(profile, program, context, deadline, false).await?;
     let output = child
         .stdout
         .take()
@@ -115,16 +57,7 @@ pub(crate) async fn run(
             ..Default::default()
         });
     }
-    let mut rpc = Rpc {
-        input: child
-            .stdin
-            .take()
-            .context("Provider stdin could not be opened")?,
-        output: BufReader::new(output),
-        bytes: 0,
-        lines: 0,
-        scratch: Vec::new(),
-    };
+    let mut rpc = Rpc::open(&mut child, output)?;
     let result = match profile.adapter {
         Adapter::Codex => codex(id, &mut rpc).await,
         Adapter::Acp => acp(id, &mut rpc, &context.cwd, deadline).await,
@@ -143,6 +76,75 @@ pub(crate) async fn run(
     let _ = child.start_kill();
     let _ = child.wait().await;
     finish(result?)
+}
+
+async fn spawn(
+    profile: &Profile,
+    program: &Path,
+    context: &DiscoveryContext,
+    deadline: Instant,
+    slash_commands: bool,
+) -> Result<Child> {
+    ensure!(
+        context.cwd.is_absolute(),
+        "Provider probe requires an absolute working directory"
+    );
+    let mut command = Command::new(program);
+    command
+        .current_dir(&context.cwd)
+        .env_clear()
+        .envs(&context.env)
+        .env("PATH", &context.search_path)
+        .envs(&profile.env)
+        .args(&profile.args)
+        .args(&profile.probe_args)
+        .stdout(Stdio::piped())
+        .stdin(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    match profile.adapter {
+        Adapter::Codex => {
+            command.arg("app-server");
+        }
+        Adapter::Acp => {
+            command.env("NO_BROWSER", "true");
+        }
+        Adapter::Pi => {
+            command.args(["--mode", "rpc", "--no-session"]);
+        }
+        Adapter::Omp => {
+            command.args(["--mode", "rpc-ui"]);
+            if !slash_commands {
+                command.arg("--no-skills");
+            }
+            command.args(["--no-session", "--no-title"]);
+        }
+        Adapter::Opencode => {
+            command.arg("models").stdin(Stdio::null());
+        }
+        Adapter::Claude => anyhow::bail!("Claude uses configured catalog models"),
+    }
+    // A just-installed executable can still have a writer. ETXTBSY means
+    // exec never ran; never retry a process after a protocol failure.
+    let mut delays = [5, 15, 40, 80].into_iter().map(Duration::from_millis);
+    loop {
+        match command.spawn() {
+            Ok(child) => return Ok(child),
+            Err(error) => {
+                if error.kind() == std::io::ErrorKind::ExecutableFileBusy
+                    && let Some(delay) = delays.next()
+                    && Instant::now() + delay < deadline
+                {
+                    tokio::time::sleep(delay).await;
+                    continue;
+                }
+                anyhow::bail!(
+                    "Failed to start provider catalog process: {:?}",
+                    error.kind()
+                );
+            }
+        }
+    }
 }
 
 fn cleanup_deadline(deadline: Instant) -> Instant {
@@ -170,6 +172,19 @@ struct Rpc {
 }
 
 impl Rpc {
+    fn open(child: &mut Child, output: ChildStdout) -> Result<Self> {
+        Ok(Self {
+            input: child
+                .stdin
+                .take()
+                .context("Provider stdin could not be opened")?,
+            output: BufReader::new(output),
+            bytes: 0,
+            lines: 0,
+            scratch: Vec::new(),
+        })
+    }
+
     async fn send(&mut self, value: Value) -> Result<()> {
         let mut data = serde_json::to_vec(&value)?;
         data.push(b'\n');
@@ -180,15 +195,14 @@ impl Rpc {
         Ok(())
     }
 
-    async fn reply(&mut self, id: &Value) -> Result<Value> {
+    async fn next_reply_or_notification(&mut self) -> Result<Option<Value>> {
         loop {
             self.scratch.clear();
             loop {
                 let buf = self.output.fill_buf().await?;
-                ensure!(
-                    !buf.is_empty(),
-                    "Provider closed without returning its catalog"
-                );
+                if buf.is_empty() {
+                    return Ok(None);
+                }
                 let split = buf.iter().position(|b| *b == b'\n');
                 let len = split.map_or(buf.len(), |x| x + 1);
                 self.bytes += len;
@@ -210,10 +224,28 @@ impl Rpc {
             let Ok(value) = serde_json::from_slice::<Value>(&self.scratch) else {
                 continue;
             };
+            if value.get("method").is_some()
+                && let Some(request_id) = value.get("id")
+            {
+                self.send(json!({"jsonrpc":"2.0","id":request_id,"error":{"code":-32601,"message":"Catalog discovery does not expose client methods"}})).await?;
+                continue;
+            }
+            return Ok(Some(value));
+        }
+    }
+
+    async fn reply(&mut self, id: &Value) -> Result<Value> {
+        self.reply_with_notifications(id, |_| {}).await
+    }
+
+    async fn reply_with_notifications(
+        &mut self,
+        id: &Value,
+        mut notify: impl FnMut(Value),
+    ) -> Result<Value> {
+        while let Some(value) = self.next_reply_or_notification().await? {
             if value.get("method").is_some() {
-                if let Some(request_id) = value.get("id") {
-                    self.send(json!({"jsonrpc":"2.0","id":request_id,"error":{"code":-32601,"message":"Catalog discovery does not expose client methods"}})).await?;
-                }
+                notify(value);
                 continue;
             }
             if value.get("id") != Some(id) {
@@ -225,6 +257,7 @@ impl Rpc {
             );
             return Ok(value);
         }
+        anyhow::bail!("Provider closed without returning its catalog")
     }
 
     async fn request(&mut self, id: u64, method: &str, params: Value) -> Result<Value> {
@@ -244,10 +277,15 @@ fn text<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
         .filter(|s| !s.trim().is_empty() && s.len() <= 512 && !s.contains('\0'))
 }
 
-async fn codex(id: &str, rpc: &mut Rpc) -> Result<Discovered> {
+async fn init_codex(rpc: &mut Rpc) -> Result<()> {
     rpc.request(1,"initialize",json!({"clientInfo":{"name":"pilsner","title":"Pilsner","version":env!("CARGO_PKG_VERSION")}})).await?;
     rpc.send(json!({"jsonrpc":"2.0","method":"initialized","params":{}}))
         .await?;
+    Ok(())
+}
+
+async fn codex(id: &str, rpc: &mut Rpc) -> Result<Discovered> {
+    init_codex(rpc).await?;
     let mut cursor = None::<String>;
     let mut models = Vec::new();
     for seq in 2..10 {
@@ -352,7 +390,7 @@ async fn pi(id: &str, rpc: &mut Rpc) -> Result<Discovered> {
     })
 }
 
-async fn acp(id: &str, rpc: &mut Rpc, cwd: &Path, deadline: Instant) -> Result<Discovered> {
+async fn init_acp(rpc: &mut Rpc) -> Result<Value> {
     let init=rpc.request(1,"initialize",json!({
         "protocolVersion":1,"clientCapabilities":{},
         "clientInfo":{"name":"pilsner","title":"Pilsner","version":env!("CARGO_PKG_VERSION")}
@@ -361,6 +399,11 @@ async fn acp(id: &str, rpc: &mut Rpc, cwd: &Path, deadline: Instant) -> Result<D
         init["protocolVersion"] == 1,
         "Unsupported ACP protocol version"
     );
+    Ok(init)
+}
+
+async fn acp(id: &str, rpc: &mut Rpc, cwd: &Path, deadline: Instant) -> Result<Discovered> {
+    let init = init_acp(rpc).await?;
     let result = rpc
         .request(2, "session/new", json!({"cwd":cwd,"mcpServers":[]}))
         .await?;

@@ -1,10 +1,12 @@
 //! Typed provider profiles and budgeted native catalog discovery.
+mod commands;
 pub mod compact;
 mod config;
 mod probe;
 
 use anyhow::{Context, Result, ensure};
 use chrono::Utc;
+pub use commands::{SlashCommand, SlashCommandKind};
 pub use config::{
     AcpTemplate, Adapter, CatalogConfig, LaunchOptions, ModeConfig, ModelConfig, Profile,
     acp_templates,
@@ -195,6 +197,7 @@ pub struct Catalog {
     profiles: Arc<BTreeMap<String, Configured>>,
     cache: Arc<Mutex<Cache>>,
     refresh_gate: Arc<tokio::sync::Mutex<()>>,
+    command_cache: Arc<commands::CommandCache>,
 }
 
 impl Catalog {
@@ -235,6 +238,7 @@ impl Catalog {
             profiles: Arc::new(profiles),
             cache: Default::default(),
             refresh_gate: Default::default(),
+            command_cache: Default::default(),
         })
     }
 
