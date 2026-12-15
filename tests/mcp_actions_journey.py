@@ -191,7 +191,7 @@ def exercise(binary, root):
         send(target, "fake caller", caller=caller[:16], fail="host")
         send(target, "spoof", sourceAgentId=caller, fail="invalid")
         send(target, "mode", sessionMode="plan", fail="unsupported")
-        send(target, "notify", notifyOnFinish=True, fail="unsupported")
+        send(target, "notify", notifyOnFinish=True, fail="require a launch agent")
         send(target, "invalid", activeTurnBehavior="bad", fail="invalid")
         send(target, "mode", notifyOnFinish=None, fail="invalid")
         send(target, "   ", fail="invalid")

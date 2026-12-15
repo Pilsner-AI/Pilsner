@@ -40,8 +40,8 @@ pub(super) fn definitions() -> Vec<Value> {
             "labels":{"type":"object","additionalProperties":{"type":"string"}},
             "settings":settings,
             "background":{"type":"boolean","description":"Defaults to the caller agent's visibility."},
-            "notifyOnFinish":{"type":"boolean","const":false,"default":false,
-                "description":"Completion callbacks are unavailable on this local host."}
+            "notifyOnFinish":{"type":"boolean",
+                "description":"Queue a completion notice for the calling agent. Defaults to true when called by an agent. Requires an agent launch context."}
         }), &["title","provider","initialPrompt"]),
         "outputSchema":object(json!({
             "agentId":text,"type":text,
@@ -88,7 +88,12 @@ pub(super) fn prepare(
                 .as_object()
                 .is_some_and(|labels| labels.values().all(Value::is_string)),
             "background" => value.is_boolean(),
-            "notifyOnFinish" => *value == false,
+            "notifyOnFinish" => {
+                if value == true && agent.is_none() {
+                    return Err("completion notifications require a launch agent");
+                }
+                value.is_boolean()
+            }
             "worktreeName" | "branchName" | "baseBranch" | "refName" | "githubPrNumber" => {
                 return Err("create_agent worktree placement is unsupported; use workspaceId");
             }
@@ -96,7 +101,7 @@ pub(super) fn prepare(
         };
         if !valid {
             return Err(match field.as_str() {
-                "notifyOnFinish" => "create_agent completion callbacks are unavailable",
+                "notifyOnFinish" => "invalid notifyOnFinish flag",
                 "settings" if value.get("systemPrompt").is_some() => {
                     "create_agent system prompts are unavailable"
                 }

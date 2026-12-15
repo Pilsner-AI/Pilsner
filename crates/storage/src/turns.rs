@@ -493,6 +493,7 @@ impl Store {
         let event = append(&tx, agent, "user_message", &data)?;
         tx.commit()?;
         Ok(Some(ClaimedPrompt {
+            id: msg,
             text,
             event,
             parts,

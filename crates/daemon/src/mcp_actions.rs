@@ -31,8 +31,7 @@ struct Prompt {
     agent_id: String,
     prompt: String,
     active_turn_behavior: Option<SendBehavior>,
-    #[serde(default)]
-    notify_on_finish: bool,
+    notify_on_finish: Option<bool>,
 }
 
 fn valid_context(id: &str) -> bool {
@@ -107,11 +106,11 @@ impl Host {
                         .is_none_or(|value| !value.is_null()),
                     "invalid activeTurnBehavior"
                 );
-                let prompt: Prompt = serde_json::from_value(args)?;
                 ensure!(
-                    !prompt.notify_on_finish,
-                    "agent finish notifications are unsupported"
+                    args.get("notifyOnFinish").is_none_or(Value::is_boolean),
+                    "invalid notifyOnFinish flag"
                 );
+                let prompt: Prompt = serde_json::from_value(args)?;
                 ensure!(
                     !prompt.prompt.trim().is_empty()
                         && prompt.prompt.len() <= 32 * 1024
@@ -174,7 +173,10 @@ impl Host {
                 let id = db.resolve_tool_agent(&target, workspace)?;
                 let recipient = db.agent(&id)?;
                 actor.check(policy.as_ref(), method, &agent_scope(&recipient))?;
-                Ok((id, caller.map(|a| a.id)))
+                Ok((
+                    id,
+                    caller.map(|caller| agent_completion::Request::from_agent(&caller)),
+                ))
             })
             .await?;
 
@@ -185,13 +187,25 @@ impl Host {
                 SendBehavior::Interrupt
             });
             let top_level = sender.is_none();
+            let notifying = prompt.notify_on_finish.unwrap_or(!top_level);
+            ensure!(
+                !notifying || !top_level,
+                "completion notifications require a launch agent"
+            );
             let mut events = self.events.subscribe();
             let mut args = json!({"id":id,"prompt":prompt.prompt,"activeTurnBehavior":behavior});
-            if let Some(sender) = sender {
-                args["sourceAgentId"] = json!(sender);
+            if let Some(sender) = &sender {
+                args["sourceAgentId"] = json!(sender.caller);
             }
             let receipt = self
-                .prompt_action_with_receipt(principal.clone(), method, &args, key, true)
+                .prompt_action_with_receipt(
+                    principal.clone(),
+                    method,
+                    &args,
+                    key,
+                    true,
+                    sender.filter(|_| notifying),
+                )
                 .await?;
             let message = receipt["messageId"]
                 .as_str()
@@ -237,6 +251,13 @@ impl Host {
                 result["guidance"] = json!(
                     "The host accepted the message for delivery. Use get_agent_status to check its progress."
                 );
+            }
+            if receipt["completionRegistered"] == true {
+                result["guidance"] = json!(format!(
+                    "{} {}",
+                    result["guidance"].as_str().unwrap_or_default(),
+                    agent_completion::GUIDANCE
+                ));
             }
             return Ok(result);
         }
@@ -296,7 +317,7 @@ impl Host {
             let target = id.to_owned();
             let policy = self.policy.clone();
             let actor = actor.clone();
-            let grants = self.grants.clone();
+            let delivery = self.completion_delivery();
             let live = worker.is_some();
             let (workspace, terminal) = self
                 .db
@@ -317,7 +338,11 @@ impl Host {
                     } else {
                         db.close_agent(&target)?
                     };
-                    grants.clear(&target);
+                    delivery.grants.clear(&target);
+                    delivery.registrations.stop(&target);
+                    if terminal.is_some() {
+                        delivery.settle(db, &target, "cancelled", false);
+                    }
                     Ok((agent.workspace_id, terminal))
                 })
                 .await?;
@@ -339,12 +364,16 @@ impl Host {
                 worker.finished.notified().await;
 
                 let target = id.to_owned();
-                let grants = self.grants.clone();
+                let delivery = self.completion_delivery();
                 let result = self
                     .db
                     .call(move |db| {
                         let terminal = db.close_agent(&target)?;
-                        grants.clear(&target);
+                        delivery.grants.clear(&target);
+                        delivery.registrations.stop(&target);
+                        if terminal.is_some() {
+                            delivery.settle(db, &target, "cancelled", false);
+                        }
                         Ok(terminal)
                     })
                     .await;
@@ -389,6 +418,7 @@ impl Host {
         let check = check.map(|(actor, method)| (actor.clone(), method));
         let policy = self.policy.clone();
         let grants = self.grants.clone();
+        let completion = self.completion.clone();
         self.db
             .call(move |db| {
                 let agent = db.agent(&target)?;
@@ -407,6 +437,7 @@ impl Host {
                 }
                 db.hold(&target)?;
                 grants.clear(&target);
+                completion.stop(&target);
                 Ok(())
             })
             .await?;

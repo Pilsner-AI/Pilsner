@@ -12,6 +12,7 @@ pub struct PromptParts {
 }
 
 pub struct ClaimedPrompt {
+    pub id: String,
     pub text: String,
     pub event: Event,
     pub parts: PromptParts,

@@ -75,7 +75,7 @@ impl Host {
         args: &Value,
         key: String,
     ) -> Result<Value> {
-        self.prompt_action_with_receipt(principal, action, args, key, false)
+        self.prompt_action_with_receipt(principal, action, args, key, false, None)
             .await
     }
 
@@ -86,6 +86,7 @@ impl Host {
         args: &Value,
         key: String,
         detailed: bool,
+        notify: Option<agent_completion::Request>,
     ) -> Result<Value> {
         let id = string(args, "id")?;
         let mut parts = if action == "agent.send" {
@@ -139,6 +140,7 @@ impl Host {
         let worker = self.lock_worker(&id).await;
         let worker = worker.as_ref().map(|(worker, _)| worker);
         let grants = self.grants.clone();
+        let completion = self.completion.clone();
         let agent = id.clone();
         let actor = principal.clone();
         let payload = json!({"prompt":args["prompt"],"messageId":args["messageId"],
@@ -204,6 +206,12 @@ impl Host {
                 let mut result = json!({"ok":true});
                 let message = if method == "agent.send" {
                     let prompt = payload["prompt"].as_str().context("missing prompt")?;
+                    if let Some(notify) = &notify
+                        && !db.has_message_receipt(&key)?
+                    {
+                        notify.check(db, &record.workspace_id)?;
+                        completion.check_capacity()?;
+                    }
                     let (message, new) = db.enqueue_with_intent(
                         &id,
                         &key,
@@ -225,6 +233,10 @@ impl Host {
                             }
                         }
                         return Ok((None, result, behavior));
+                    }
+                    if let Some(notify) = notify {
+                        completion.register(notify, &id, &message, actor.clone());
+                        result["completionRegistered"] = json!(true);
                     }
                     if running && behavior == SendBehavior::Interrupt {
                         db.update_pending(&id, &message, "promote", None)?;
@@ -258,6 +270,7 @@ impl Host {
                     db.update_pending(&id, &msg, change, payload["prompt"].as_str())?;
                     if change == "remove" {
                         grants.take(&id, &msg);
+                        completion.withdraw(&msg);
                         return Ok((
                             Some(record),
                             json!({"ok":true,"item":item,"position":index+1}),
@@ -343,9 +356,18 @@ impl Host {
             Err(_) => SteerResult::Unknown,
         };
         let (a, m) = (id.to_owned(), msg.to_owned());
+        let completion = self.completion.clone();
         let row = self
             .db
-            .call(move |db| db.finish_steer(&a, &m, outcome))
+            .call(move |db| {
+                let row = db.finish_steer(&a, &m, outcome)?;
+                match outcome {
+                    SteerResult::Delivered => completion.activate(&a, &m),
+                    SteerResult::Unknown => completion.withdraw(&m),
+                    SteerResult::Rejected => {}
+                }
+                Ok(row)
+            })
             .await?;
         if outcome != SteerResult::Rejected {
             self.grants.take(id, msg);

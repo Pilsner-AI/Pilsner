@@ -1,6 +1,7 @@
 //! Authenticated, loopback-first development host.
 pub mod access;
 mod activity;
+mod agent_completion;
 mod agent_config;
 mod agent_sender;
 mod agent_switch;
@@ -93,6 +94,8 @@ struct Host {
     archive_queries: Arc<tokio::sync::Semaphore>,
     policy: Arc<dyn access::AccessPolicy>,
     grants: access::DispatchGrants,
+    completion: agent_completion::Registrations,
+    completion_wakes: mpsc::UnboundedSender<pilsner_storage::Agent>,
     db: Database,
     server_id: String,
     home: PathBuf,
@@ -170,6 +173,7 @@ pub async fn serve_with_policy(
     }
     let token = config::local_token(&runtime)?;
     let (stop, mut stopping) = watch::channel(false);
+    let (completion_wakes, completion_calls) = mpsc::unbounded_channel();
     let host = Arc::new(Host {
         started: std::time::Instant::now(),
         archive_epoch: pilsner_domain::id("archive"),
@@ -179,6 +183,8 @@ pub async fn serve_with_policy(
         usage: pilsner_usage::UsageService::new(&home, true),
         policy,
         grants: Default::default(),
+        completion: Default::default(),
+        completion_wakes,
         db: Database::new(store),
         watches: change_request_watches::Watches::open(&home),
         voice: Default::default(),
@@ -258,6 +264,7 @@ pub async fn serve_with_policy(
         server_id,
     };
     config::publish(&runtime, &ep)?;
+    let completion_monitor = tokio::spawn(host.clone().wake_completion_callers(completion_calls));
     let service_monitor = tokio::spawn(host.clone().watch_scripts());
     let forge_monitor = tokio::spawn(host.clone().poll_watches());
     tracing::info!(listen=%ep.listen,"Pilsner ready");
@@ -287,6 +294,7 @@ pub async fn serve_with_policy(
         })
         .await;
     host.request_stop();
+    completion_monitor.await?;
     service_monitor.await?;
     forge_monitor.await?;
     if let Some(task) = relay {

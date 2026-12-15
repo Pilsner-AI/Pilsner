@@ -153,6 +153,18 @@ impl Host {
         args: Value,
         key: String,
     ) -> Result<Value> {
+        self.dispatch_with_completion(principal, action, args, key, None)
+            .await
+    }
+
+    pub(super) async fn dispatch_with_completion(
+        self: &Arc<Self>,
+        principal: &access::Principal,
+        action: &str,
+        args: Value,
+        key: String,
+        notify: Option<agent_completion::Request>,
+    ) -> Result<Value> {
         if super::index::handles_rpc(action) {
             return self.index_rpc(action, &args).await;
         }
@@ -406,9 +418,16 @@ impl Host {
                     ports.clear(&id);
                 }
                 let indexed = id.clone();
+                let completion = self.completion.clone();
                 let archived_at = self
                     .db
-                    .call(move |db| db.archive_workspace(&id, archive))
+                    .call(move |db| {
+                        let result = db.archive_workspace(&id, archive)?;
+                        if archive {
+                            completion.archive_workspace(&id);
+                        }
+                        Ok(result)
+                    })
                     .await?;
                 if archive {
                     self.config
@@ -525,6 +544,8 @@ impl Host {
                 let client_id = opt("clientMessageId");
                 let start = prompt.is_some();
                 let events = self.events.clone();
+                let completion = self.completion.clone();
+                let wants_notice = notify.is_some();
                 let (a, new) = self
                     .db
                     .call(move |db| {
@@ -550,6 +571,12 @@ impl Host {
                                 id
                             }
                         };
+                        if let Some(notify) = &notify
+                            && !db.has_agent_receipt(&key)?
+                        {
+                            notify.check(db, &workspace_id)?;
+                            completion.check_capacity()?;
+                        }
                         let (agent, created) = db.create_agent_with_parts(
                             &key,
                             Agent {
@@ -583,6 +610,9 @@ impl Host {
                                 .into_iter()
                                 .next()
                                 .context("initial message missing")?;
+                            if let Some(notify) = notify {
+                                completion.register(notify, &agent.id, &msg.id, principal.clone());
+                            }
                             grants.assign(&agent.id, &msg.id, principal);
                         }
                         Ok((agent, created))
@@ -597,7 +627,11 @@ impl Host {
                     self.queue_changed(&a.id);
                     self.kick(a.clone()).await?
                 }
-                Ok(json!(a))
+                let mut result = json!(a);
+                if new && start && wants_notice {
+                    result["completionRegistered"] = json!(true);
+                }
+                Ok(result)
             }
             "agent.configure" => self.configure_agent(&principal, &args).await,
             "agent.rewind" | "agent.rewind.status" | "agent.rewind.keep-original" => {
@@ -656,9 +690,16 @@ impl Host {
                 let id = string(&args, "id")?;
                 let archived = action.ends_with("archive");
                 let changed = id.clone();
+                let completion = self.completion.clone();
                 let updated = self
                     .db
-                    .call(move |db| db.archive_agent(&id, archived))
+                    .call(move |db| {
+                        let agent = db.archive_agent(&id, archived)?;
+                        if archived {
+                            completion.stop(&id);
+                        }
+                        Ok(agent)
+                    })
                     .await?;
                 self.publish_agent_archive(&changed, &updated.workspace_id, archived);
                 Ok(json!({"archived":archived,"archivedAt":updated.archived_at}))

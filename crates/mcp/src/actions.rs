@@ -52,7 +52,7 @@ pub(super) fn definitions() -> Vec<Value> {
                         "prompt":{"type":"string","minLength":1,"maxLength":PROMPT_LIMIT},
                         "activeTurnBehavior":{"enum":BEHAVIORS,"description":"While a turn runs: queue to wait, steer to deliver now (falling back to queue if the provider declines), interrupt to stop the turn first. Defaults to steer from an agent and interrupt from the host. An agent interrupt may be refused when earlier agent messages are waiting."},
                         "sessionMode":{"type":"string","description":"Changing session mode with a prompt is currently unsupported."},
-                        "notifyOnFinish":{"type":"boolean","default":false,"description":"Completion notifications are currently unsupported; omit or pass false."}
+                        "notifyOnFinish":{"type":"boolean","description":"Queue a completion notice for the calling agent. Defaults to true when called by an agent. Requires an agent launch context."}
                     }).as_object().unwrap().clone(),
                 );
                 input["required"] = json!(["agentId", "prompt"]);
@@ -104,9 +104,10 @@ pub(super) fn prepare(
             "sessionMode" if send => {
                 return Err("sessionMode with send_agent_prompt is unsupported");
             }
-            "notifyOnFinish" if send && value == false => {}
-            "notifyOnFinish" if send && value == true => {
-                return Err("agent finish notifications are unsupported");
+            "notifyOnFinish" if send && value.is_boolean() => {
+                if value == true && agent.is_none() {
+                    return Err("completion notifications require a launch agent");
+                }
             }
             _ => return Err("invalid agent action argument"),
         }

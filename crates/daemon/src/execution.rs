@@ -149,9 +149,14 @@ impl Host {
             Err(e) => {
                 let aid = a.id.clone();
                 let message = e.to_string();
+                let delivery = self.completion_delivery();
                 let event = self
                     .db
-                    .call(move |db| db.record(&aid, "failed", json!({"message":message})))
+                    .call(move |db| {
+                        let event = db.record(&aid, "failed", json!({"message":message}))?;
+                        delivery.settle(db, &aid, "failed", false);
+                        Ok(event)
+                    })
                     .await?;
                 let _ = self.events.send(json!(event));
                 self.queue_changed(&a.id);
@@ -193,9 +198,15 @@ impl Host {
             {
                 tracing::error!(%error,agent_id=%a.id,"agent execution failed");
                 let id = a.id.clone();
+                let delivery = host.completion_delivery();
                 if let Ok(event) = host
                     .db
-                    .call(move |db| db.record(&id, "failed", json!({"message":error.to_string()})))
+                    .call(move |db| {
+                        let event =
+                            db.record(&id, "failed", json!({"message":error.to_string()}))?;
+                        delivery.settle(db, &id, "failed", false);
+                        Ok(event)
+                    })
                     .await
                 {
                     let _ = host.events.send(json!(event));
@@ -236,10 +247,14 @@ impl Host {
                 Ok(ready) => ready,
                 Err(error) => {
                     let agent = id.to_owned();
+                    let delivery = self.completion_delivery();
                     let row = self
                         .db
                         .call(move |db| {
-                            db.record(&agent, "failed", json!({"message":error.to_string()}))
+                            let event =
+                                db.record(&agent, "failed", json!({"message":error.to_string()}))?;
+                            delivery.settle(db, &agent, "failed", false);
+                            Ok(event)
                         })
                         .await?;
                     self.grants.clear(id);
@@ -306,10 +321,11 @@ impl Host {
                 .into_iter()
                 .map(serde_json::from_value)
                 .collect::<serde_json::Result<_>>()?;
-            worker
+            let runtime_id = worker
                 .runtime
                 .send_with_images(prompt, images, SendBehavior::Queue)
                 .await?;
+            self.completion.activate(id, &claim.id);
             drop(dispatch);
             let mut verify = tokio::time::interval(Duration::from_secs(1));
             verify.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -331,9 +347,16 @@ impl Host {
                         continue;
                     }
                 };
-                let RuntimeEvent::Provider { event, .. } = ev else {
+                let RuntimeEvent::Provider {
+                    id: event_id,
+                    event,
+                } = ev
+                else {
                     continue;
                 };
+                if event_id != runtime_id {
+                    continue;
+                }
                 let sample = event.usage().as_ref().and_then(crate::usage::agent_usage);
                 let kind = match &event {
                     ProviderEvent::SessionStarted { .. } => "session_started",
@@ -368,9 +391,16 @@ impl Host {
                 {
                     data["usage"] = sample;
                 }
+                let delivery = terminal.then(|| self.completion_delivery());
                 let row = self
                     .db
-                    .call(move |db| db.record_turn(&agent, kind, data, replacing))
+                    .call(move |db| {
+                        let row = db.record_turn(&agent, kind, data, replacing)?;
+                        if let Some(delivery) = delivery {
+                            delivery.settle(db, &agent, kind, replacing);
+                        }
+                        Ok(row)
+                    })
                     .await?;
                 let _ = self.events.send(serde_json::to_value(row)?);
                 if terminal {

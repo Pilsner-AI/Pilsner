@@ -96,10 +96,14 @@ impl Host {
             .get("background")
             .map(|v| v.as_bool().context("invalid background flag"))
             .transpose()?;
+        let notifying = args
+            .get("notifyOnFinish")
+            .map(|v| v.as_bool().context("invalid notifyOnFinish flag"))
+            .transpose()?
+            .unwrap_or(agent.is_some());
         ensure!(
-            args.get("notifyOnFinish")
-                .is_none_or(|notify| *notify == false),
-            "create_agent completion callbacks are unavailable"
+            !notifying || agent.is_some(),
+            "completion notifications require a launch agent"
         );
         let labels = if let Some(value) = args.get("labels") {
             let keys = value.as_object().context("labels must be an object")?;
@@ -279,14 +283,30 @@ impl Host {
                 "provider executable unavailable"
             );
         }
-        let agent = Box::pin(self.dispatch(actor, "agent.create", request, key)).await?;
+        let completion = parent
+            .as_ref()
+            .filter(|_| notifying)
+            .map(agent_completion::Request::from_agent);
+        let agent = Box::pin(self.dispatch_with_completion(
+            actor,
+            "agent.create",
+            request,
+            key,
+            completion,
+        ))
+        .await?;
+        let guidance = if agent["completionRegistered"] == true {
+            agent_completion::GUIDANCE
+        } else {
+            "Creation acknowledged. Observe completion using get_agent_status or get_agent_activity."
+        };
         let id = dispatch::string(&agent, "id")?;
         let snapshot = wire::automation_agent_snapshot(self, id).await?;
         Ok(json!({
             "agentId":snapshot["id"],"type":snapshot["provider"],"status":snapshot["status"],
             "cwd":snapshot["cwd"],"workspaceId":snapshot["workspaceId"],
             "currentModeId":snapshot["currentModeId"],"availableModes":snapshot["availableModes"],
-            "guidance":"Creation acknowledged. Observe completion using get_agent_status or get_agent_activity."
+            "guidance":guidance
         }))
     }
 }
