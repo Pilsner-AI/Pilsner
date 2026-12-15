@@ -29,9 +29,11 @@ depends on RSA ^0.9.2, while the fixed version requires 0.10. The Linux
 GPUI renderer uses the GTK 3 family and GLib 0.18. Verify the parent
 upgrades, including platform tests, before changing these major versions.
 Rerun packaging and browser checks on the client lock changes.
-Vitest 5.1.2 needs Node typings 22 or later. Five graphical packages
-pin 20.19.37; migrate and type-check those consumers before retrying #39.
-Do not bypass the peer resolver.
+Vitest 5.1.2 now resolves after the five Node typing updates, but
+npm nests the tools and the root config cannot resolve vitest/config.
+Resolve the shared browser/UI peer graph before retrying #39. Baseline
+failures include missing example fixtures, desktop expectations and an
+unexported Wrangler CLI subpath. Do not bypass the peer resolver.
 
 CLI schedules: compare human-readable output and errors across versions;
 exercise SSH and remote installations with legacy hosts. The JSON command

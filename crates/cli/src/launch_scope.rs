@@ -16,6 +16,28 @@ pub(crate) struct Scope {
 }
 
 impl Scope {
+    pub fn is_bound(&self) -> bool {
+        self.agent.is_some() || self.workspace.is_some()
+    }
+
+    pub fn verify_host(&self, info: &Value, remote: bool) -> Result<()> {
+        if !self.is_bound() {
+            return Ok(());
+        }
+        match var("PILSNER_AGENT_SERVER_ID") {
+            Ok(server) => ensure!(
+                info["serverId"] == server,
+                "launch workspace belongs to a different host"
+            ),
+            Err(VarError::NotPresent) => ensure!(
+                !remote,
+                "cannot verify the launch workspace on a remote host"
+            ),
+            Err(_) => bail!("invalid PILSNER_AGENT_SERVER_ID launch scope"),
+        }
+        Ok(())
+    }
+
     pub fn from_env() -> Result<Self> {
         fn binding(name: &str) -> Result<Option<String>> {
             match var(name) {

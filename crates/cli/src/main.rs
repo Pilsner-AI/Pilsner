@@ -208,16 +208,8 @@ enum Workspace {
         #[arg(long)]
         archived: bool,
     },
-    Create {
-        path: Option<PathBuf>,
-        /// Group this directory under an existing project ID.
-        #[arg(long)]
-        project: Option<String>,
-        #[arg(long)]
-        name: Option<String>,
-        #[arg(long)]
-        background: bool,
-    },
+    /// Register a local directory or create an isolated Git checkout.
+    Create(Box<workspace_view::Create>),
     Inspect {
         id: String,
     },
@@ -609,7 +601,7 @@ async fn execute(mut cli: Cli) -> Result<()> {
             &command,
             Command::Project(_)
                 | Command::Worktree(_)
-                | Command::Workspace(Workspace::Ls { .. })
+                | Command::Workspace(Workspace::Ls { .. } | Workspace::Create(_))
                 | Command::Terminal(_)
                 | Command::Usage(_)
                 | Command::Ls(_)
@@ -886,23 +878,8 @@ async fn connected(
             Workspace::List { archived } | Workspace::Ls { archived, .. } => {
                 ("workspace.list", json!({"archived":archived}))
             }
-            Workspace::Create {
-                path,
-                project,
-                name,
-                background,
-            } => {
-                let mut args =
-                    json!({"cwd":path_arg(path,remote)?,"name":name,"background":background});
-                if let Some(project) = project {
-                    ensure!(launch_scope::valid_id(&project, 256), "invalid project ID");
-                    ensure!(
-                        client.info["features"]["pilsnerWorkspaceProject"] == true,
-                        "Update the host to select an existing project."
-                    );
-                    args["projectId"] = json!(project);
-                }
-                ("workspace.create", args)
+            Workspace::Create(options) => {
+                return options.execute(client, &cli).await;
             }
             Workspace::Inspect { id } => ("workspace.get", json!({"id":id})),
             Workspace::Rename { id, title, reset } => {

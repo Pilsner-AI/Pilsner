@@ -110,6 +110,29 @@ def exercise(binary, root):
         assert wt("archive", existing["worktreePath"])["name"] == existing["name"]
         assert wt("archive", pr["name"])["name"] == pr["name"]
         assert wt("ls") == []
+        project = json.loads(call("workspace", "inspect", anchor, "--json"))["projectId"]
+        make = ("workspace", "create", "--isolation", "worktree", "--project", project,
+                "--new-branch", "another/topic", "--worktree-slug", "verify-topic",
+                "--title", "Review", "--base", "refs/heads/main", "--background",
+                "--key", "workspace-tree", "--json")
+        row = json.loads(call(*make, cwd=root))
+        assert row["name"] == "Review" and row["isolation"] == "worktree" and row["background"]
+        assert Path(row["cwd"]).name == "verify-topic"
+        assert (Path(row["cwd"]) / "tracked").read_text() == "local\n"
+        assert json.loads(call(*make, cwd=root)) == row
+        assert len(wt("ls")) == 1
+        for invalid in (("--mode", "checkout-pr", "--branch", "main", "--pr-number", "42"),
+                        ("--mode", "checkout-branch"), ("--mode", "branch-off", "--forge", "github")):
+            call("workspace", "create", "--isolation", "worktree", *invalid, fail=True)
+        assert len(wt("ls")) == 1
+        pulled = json.loads(call("workspace", "create", "--isolation", "worktree", "--mode", "checkout-pr",
+                                 "--forge", "github", "--pr-number", "42", "--path", str(repo), "--json"))
+        assert (Path(pulled["cwd"]) / "tracked").read_text() == "remote\n"
+        git("branch", "from-workspace")
+        branch = json.loads(call("workspace", "create", "--isolation", "worktree",
+                                 "--mode", "checkout-branch", "--branch", "from-workspace", "--json"))
+        assert git("-C", branch["cwd"], "branch", "--show-current") == "from-workspace"
+        assert git("branch", "--show-current") == "main"
     print("PASS: scoped worktree CLI, live branches, Git refs, retained changes and restart receipts")
 
 

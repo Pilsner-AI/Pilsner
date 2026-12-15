@@ -12,20 +12,7 @@ pub(super) async fn workspace(
     remote: bool,
     deadline: Instant,
 ) -> Result<Option<String>> {
-    if scope.workspace.is_none() && scope.agent.is_none() {
-        return Ok(None);
-    }
-    match std::env::var("PILSNER_AGENT_SERVER_ID") {
-        Ok(server) => ensure!(
-            client.info["serverId"] == server,
-            "launch workspace belongs to a different host"
-        ),
-        Err(std::env::VarError::NotPresent) => ensure!(
-            !remote,
-            "cannot verify the launch workspace on a remote host"
-        ),
-        Err(_) => bail!("invalid PILSNER_AGENT_SERVER_ID launch scope"),
-    }
+    scope.verify_host(&client.info, remote)?;
     let Some(agent) = scope.agent else {
         return Ok(scope.workspace);
     };

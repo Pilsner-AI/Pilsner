@@ -5,6 +5,7 @@ use crate::{
     output::{Output, RenderedError, structured},
 };
 use anyhow::{Context, Result, ensure};
+use clap::Args;
 use pilsner_client::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -14,6 +15,159 @@ use std::{
     time::Duration,
 };
 use tokio::time::Instant;
+
+#[derive(Args)]
+pub(super) struct Create {
+    #[arg(conflicts_with = "path")]
+    directory: Option<std::path::PathBuf>,
+    #[arg(long)]
+    path: Option<std::path::PathBuf>,
+    /// Keep the directory or create an isolated Git checkout.
+    #[arg(long, value_parser = ["local", "worktree"])]
+    isolation: Option<String>,
+    #[arg(long)]
+    project: Option<String>,
+    #[arg(long, conflicts_with = "title")]
+    name: Option<String>,
+    #[arg(long)]
+    title: Option<String>,
+    #[arg(long, conflicts_with = "no_background")]
+    background: bool,
+    /// Override a background launch workspace and show the new workspace.
+    #[arg(long)]
+    no_background: bool,
+    #[arg(long, value_enum)]
+    mode: Option<crate::worktree::Mode>,
+    #[arg(long)]
+    worktree_slug: Option<String>,
+    #[arg(long)]
+    new_branch: Option<String>,
+    #[arg(long)]
+    base: Option<String>,
+    #[arg(long)]
+    branch: Option<String>,
+    #[arg(long, value_parser=clap::value_parser!(u64).range(1..=9_007_199_254_740_991))]
+    pr_number: Option<u64>,
+    #[arg(long, value_parser = ["github", "gitlab", "gitea", "forgejo", "codeberg"])]
+    forge: Option<String>,
+}
+
+impl Create {
+    pub(super) async fn execute(self, client: &mut Client, cli: &crate::Cli) -> Result<()> {
+        let output = cli.output();
+        self.create(client, cli).await.map_err(|error| {
+            if matches!(output, Output::Table) {
+                return error;
+            }
+            RenderedError(structured(
+                output,
+                &json!({"error":{"code":"WORKSPACE_CREATE_FAILED","message":error.to_string()}}),
+            ))
+            .into()
+        })
+    }
+
+    async fn create(self, client: &mut Client, cli: &crate::Cli) -> Result<()> {
+        use crate::worktree::Mode;
+        let remote = cli.host.is_some();
+        let scope = Scope::from_env()?;
+        scope.verify_host(&client.info, remote)?;
+        let tree = self.isolation.as_deref() == Some("worktree");
+        let legacy = self.isolation.is_none()
+            && self.path.is_none()
+            && self.title.is_none()
+            && !self.no_background
+            && !cli.quiet
+            && cli.output_format.is_none();
+        ensure!(
+            tree || (self.mode.is_none()
+                && self.worktree_slug.is_none()
+                && self.new_branch.is_none()
+                && self.base.is_none()
+                && self.branch.is_none()
+                && self.pr_number.is_none()
+                && self.forge.is_none()),
+            "checkout options require --isolation worktree"
+        );
+        if let Some(project) = &self.project {
+            ensure!(valid_id(project, 256), "invalid project ID");
+            ensure!(
+                client.info["features"]["pilsnerWorkspaceProject"] == true,
+                "Update the host to select an existing project."
+            );
+        }
+        let path = self.path.or(self.directory);
+        let title = self.title.or(self.name);
+        let key = cli
+            .key
+            .clone()
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        let id = if !tree && !scope.is_bound() {
+            // Existing project grouping allows an unrelated local directory.
+            let mut args = json!({"cwd":crate::path_arg(path,remote)?,"name":title,"background":self.background});
+            if let Some(id) = self.project {
+                args["projectId"] = json!(id);
+            }
+            let made = client.request_keyed("workspace.create", args, &key).await?;
+            if legacy {
+                crate::print_result(&made, cli.json);
+                return Ok(());
+            }
+            made["id"]
+                .as_str()
+                .context("missing created workspace")?
+                .to_owned()
+        } else {
+            ensure!(
+                client.info["features"]["pilsnerManagedWorktrees"] == true,
+                "update the host to create scoped or isolated workspaces"
+            );
+            let mode = self.mode.map(|mode| match mode {
+                Mode::BranchOff => "branch-off",
+                Mode::CheckoutBranch => "checkout-branch",
+                Mode::CheckoutPr => "checkout-pr",
+            });
+            let background = (self.background || self.no_background).then_some(self.background);
+            let mut args = json!({"isolation":if tree {"worktree"} else {"local"},
+                "title":title,"background":background,"projectId":self.project,"mode":mode,
+                "worktreeSlug":self.worktree_slug,"branchName":self.new_branch,"baseBranch":self.base,
+                "branch":self.branch,"prNumber":self.pr_number,"forge":self.forge});
+            if path.is_some() || (!scope.is_bound() && self.project.is_none()) {
+                args["path"] = json!(crate::path_arg(path, remote)?);
+            }
+            let made = client
+                .request_keyed("mcp.workspace.create", scope.request(args), &key)
+                .await?;
+            let id = made["workspaceId"]
+                .as_str()
+                .context("missing created workspace")?
+                .to_owned();
+            if legacy {
+                let raw = client.request("workspace.get", json!({"id":id})).await?;
+                crate::print_result(&raw, cli.json);
+                return Ok(());
+            }
+            id
+        };
+        let row = by_id(client, &id, Instant::now() + Duration::from_secs(60))
+            .await
+            .with_context(|| format!("workspace {id} was created but its view is unavailable"))?;
+        print(&[row], false, true, cli.output(), cli.quiet)
+    }
+}
+
+async fn by_id(client: &mut Client, id: &str, deadline: Instant) -> Result<Row> {
+    let mut reply = request(
+        client,
+        deadline,
+        json!({"type":"fetch_workspace_request","workspaceId":id}),
+        "fetch_workspace_response",
+    )
+    .await?;
+    let value = reply["workspace"].take();
+    ensure!(value["id"] == id, "launch workspace is unavailable");
+    Row::try_from(value)
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -66,16 +220,7 @@ async fn rows(client: &mut Client, include_background: bool, remote: bool) -> Re
     let deadline = Instant::now() + Duration::from_secs(60);
     let scope = workspace(client, Scope::from_env()?, remote, deadline).await?;
     if let Some(id) = scope {
-        let mut reply = request(
-            client,
-            deadline,
-            json!({"type":"fetch_workspace_request","workspaceId":id}),
-            "fetch_workspace_response",
-        )
-        .await?;
-        let value = reply["workspace"].take();
-        ensure!(value["id"] == id, "launch workspace is unavailable");
-        let row = Row::try_from(value)?;
+        let row = by_id(client, &id, deadline).await?;
         return Ok(if include_background || !row.background {
             vec![row]
         } else {
@@ -143,13 +288,22 @@ pub(super) async fn list(
             .into()
         }
     })?;
+    print(&rows, background, false, output, quiet)
+}
+
+fn print(rows: &[Row], background: bool, single: bool, output: Output, quiet: bool) -> Result<()> {
     let mut out = io::stdout().lock();
     if quiet {
         for row in rows {
             writeln!(out, "{}", row.workspace_id)?;
         }
     } else if !matches!(output, Output::Table) {
-        writeln!(out, "{}", structured(output, &json!(rows)))?;
+        let data = if single {
+            json!(rows.first().context("missing workspace")?)
+        } else {
+            json!(rows)
+        };
+        writeln!(out, "{}", structured(output, &data))?;
     } else if rows.is_empty() {
         writeln!(out, "No results")?;
     } else {

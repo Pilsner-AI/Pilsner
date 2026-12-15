@@ -52,6 +52,13 @@ Use `pilsner workspace ls` to list visible workspaces. Add `--background`
 to include hidden workspaces, or `-q` for IDs only. Use `workspace list`
 for the original raw records or `workspace list --archived` for archived ones.
 
+Create a workspace with `pilsner workspace create --isolation local --path PATH`
+or `pilsner workspace create --isolation worktree --new-branch feature/review`.
+Add `--title NAME` to set its display title. Agent-created workspaces
+inherit background visibility; override it with `--background` or
+`--no-background`. Explicit isolation returns workspace summaries, while
+the original positional-path command keeps its existing script output.
+
 Use `pilsner project ls` to find project IDs. Group a directory under an
 existing project with `pilsner workspace create PATH --project PROJECT_ID`.
 Use `pilsner project rename PROJECT_ID "Release"` to change a project label

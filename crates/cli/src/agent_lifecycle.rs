@@ -95,20 +95,8 @@ async fn run(
     let scope = Scope::from_env()?;
     let mut client = crate::connect(home, host).await?;
     let result = async {
-        let scoped = scope.workspace.is_some() || scope.agent.is_some();
-        if scoped {
-            match std::env::var("PILSNER_AGENT_SERVER_ID") {
-                Ok(server) => ensure!(
-                    client.info["serverId"] == server,
-                    "launch workspace belongs to a different host"
-                ),
-                Err(std::env::VarError::NotPresent) => ensure!(
-                    !remote,
-                    "cannot verify the launch workspace on a remote host"
-                ),
-                Err(_) => anyhow::bail!("invalid PILSNER_AGENT_SERVER_ID launch scope"),
-            }
-        }
+        let scoped = scope.is_bound();
+        scope.verify_host(&client.info, remote)?;
         if client.info["features"]["pilsnerAgentLifecycle"] != true {
             let legacy = id
                 .filter(|id| format.raw_json && !format.quiet && !scoped && !force && full_id(id))

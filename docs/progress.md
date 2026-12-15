@@ -5,6 +5,19 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+The Rust CLI built, passed strict Clippy and exercised creation in four
+workspace, worktree and lifecycle journeys. Tests covered background
+inheritance, explicit visibility, a named path, project-only local branch
+selection, an existing branch, a synthetic GitHub pull request and a
+replayed key. See evidence/workspace-create-01.log and
+evidence/workspace-branch-02.log.
+
+GitHub job 152843927410 at c8ad964 failed during actions/checkout with
+I/O errors reading loose Git objects and writing the shallow lock. The
+application check never started. The guarded local managed-host checks
+at 8833426 passed formatting, strict Clippy and all six tests. See
+evidence/managed-host-8833426-01.log.
+
 At 00a72ad plus workspace listing, the CLI and host enforced launch scopes
 on stop and archive. Forced archive sent one interrupt and held pending work
 through restore. Workspace listing paged 402 visible records without exposing

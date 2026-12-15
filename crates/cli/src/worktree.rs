@@ -59,8 +59,9 @@ pub(super) fn render_error(error: anyhow::Error, output: Output, code: &str) -> 
 }
 
 impl Command {
-    fn request(self, remote: bool) -> Result<Value> {
+    fn request(self, info: &Value, remote: bool) -> Result<Value> {
         let scope = Scope::from_env()?;
+        scope.verify_host(info, remote)?;
         let (cwd, mut args) = match self {
             Self::Ls { cwd } => (cwd, json!({})),
             Self::Archive { cwd, name } => (cwd, json!({"name":name})),
@@ -129,7 +130,7 @@ pub(crate) async fn execute(
             client.info["features"]["pilsnerManagedWorktrees"] == true,
             "update the host to manage worktrees"
         );
-        let args = op.request(remote)?;
+        let args = op.request(&client.info, remote)?;
         let key = key.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         let result = client.request_keyed(action, args, &key).await?;
         if matches!(output, Output::Table) {

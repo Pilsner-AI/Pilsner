@@ -66,6 +66,25 @@ def exercise(binary, root):
         assert call("workspace", "ls", "-q").splitlines() == [row["workspaceId"] for row in paged]
         assert json.loads(call("workspace", "ls", "-o", "yaml").removeprefix("---\n")) == paged
         assert len(view("--background")) == 402
+        create = ("workspace", "create", "--isolation", "local", "--title", "New child")
+        child = json.loads(call(*create, "--path", str(checkout), "--key", "local-child", "--json"))
+        assert child["name"] == "New child" and child["isolation"] == "local"
+        assert child["project"] == "Shared label" and child["cwd"] == str(checkout)
+        assert call(*create, "--path", str(checkout), "--key", "local-child", "-q").strip() == child["workspaceId"]
+        binding = {"PILSNER_WORKSPACE_ID": visible["id"]}
+        call(*create, "--path", str(root), fail=True, **binding)
+        call(*create, "--new-branch", "invalid", fail=True)
+        call(*create, "--branch", "invalid", fail=True)
+        call(*create, "--mode", "checkout-pr", "--pr-number", "12", fail=True)
+        call(*create, "--path", str(checkout), str(root), fail=True)
+        call(*create, "--background", "--no-background", fail=True)
+        assert len(view("--background")) == 403
+        parent = json.loads(call(*create, "--background", "--json"))
+        binding = {"PILSNER_WORKSPACE_ID": parent["workspaceId"]}
+        inherited = json.loads(call(*create, "--json", **binding))
+        shown = json.loads(call(*create, "--no-background", "--json", **binding))
+        assert parent["background"] and inherited["background"] and not shown["background"]
+        assert view("--background", **binding) == [parent]
     print("PASS: workspace projections, scope, hidden and archived visibility, and three directory pages")
 
 
