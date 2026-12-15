@@ -7,25 +7,43 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
-| M0.09 Dependency remediation | Active | Coordinator / graphical_deps | At 896f59f: 44 open alerts (0 critical, 22 high, 20 medium, 2 low), down from 369 at intake. Review 14 open updates, test Minimatch 11.0.10 and qualify compatible parent updates. |
-| M4.05 SSH command parity | Active | Coordinator | Qualify the binary extension and live log follow path. Test on a real remote account before claiming OpenSSH interoperability. |
+| M0.09 Dependency remediation | Active | Coordinator | At 896f59f: 44 open alerts (0 critical, 22 high, 20 medium, 2 low), down from 369 at intake. Recheck security, graph submission and outstanding PRs following the next push. |
+| M0.10 Dependency reporting | Active | Coordinator | Verify GitHub accepts the five-manifest snapshot after pushing. Docker and local resolution match. |
+| M9.10 Community export | Pending | Coordinator | Requalify the combined SQLite and SHA-2 changes in the next independent CI export. |
+| M4.13 Large host import | Active | graphical_deps | Four years of synthetic history passed. Qualify process interruption at scale. |
+| M4.05 SSH command parity | Pending | Coordinator | Test the negotiated terminal extension and live log follow on a real remote account before claiming OpenSSH interoperability. |
 | M0.09 Private dependency scope | Pending | Coordinator | Monitor the remaining OpenID Connect parent for RSA 0.10 support and qualify on the management identity suite. |
 | M1.13, M4.14 Worktree recovery | Pending | Coordinator | Automatic relocation remains unsupported. Qualify explicit rebinding and moved repositories on native platforms before allowing it. |
 | M3.08 Draft recovery | Pending | Coordinator | Qualify platform storage faults and cross-window recovery in packaged native and mobile clients. |
-| M1.09, M4.10 Rust transport | Active | Coordinator | Qualify binary delivery together with desktop rendering and concurrent agent streams. SSH v1 remains JSON-only. |
-| M2.17 Agent update and logs | Active | log_activity | Add permission and tool activity to projected logs, qualify native thinking changes and confirm follow behavior across reconnection. |
+| M1.09, M4.10 Rust transport | Pending | Coordinator | Qualify desktop terminal rendering under concurrent agent streams. The SSH terminal extension requires peer negotiation. |
+| M2.17 Agent update and logs | Active | log_activity | Preserve multiple Claude results at one source sequence. Qualify native thinking changes and log projections on vendor accounts. |
 | M2.17 Agent lifecycle | Pending | Coordinator | Verify names and real provider interruption. Additional requests racing an archive must remain recoverable. |
 | M2.02, M2.17 Worktree commands | Pending | Coordinator | Live forge qualification and recovery after interrupted project setup. Archive keeps dirty files; forced removal is unavailable. |
-| M5.15 Hub activity | Active | hub_filters | Qualify multi-select across both databases and browser history. Activity detail navigation remains pending. |
+| M5.15 Hub activity | Pending | Coordinator | Qualify navigation across pages and controlled bookmarks. Keep private identifiers out of public links. |
 | M4.13 Client import | Blocked | Coordinator | Neither pinned release exposes a supported draft or layout export. Keep both stores intact and define a verified export path before import. |
 | Operations: Hermes | Deferred | Owner | Provision bot access on a separate machine when requested. No agent or Send As grant is currently required. |
 | M8.09 Website | Ready for preview | Coordinator | Public export and embedded site checked. Use the private repo and a separate deployable static artifact. Production launch remains a release task. |
 | M2.13, M2.17 Permission options | Pending | Coordinator | Qualify live vendors and additional providers. Protect secret entries; Claude interactive permission support is separate. |
 | M0.09 Cargo updates | Blocked | Coordinator | Job 152695052728 lost the updater image after pulling it. GitHub declined a rerun of this dynamic workflow. Confirm the next Cargo job resolves all configured roots. |
-| M0.08 GitHub Actions | Active | Coordinator | Run 49642626017 passed checkout and Enterprise after runner repair. Verify remaining jobs, especially managed-host and browser, using the committed-source volumes. |
+| M0.08 GitHub Actions | Active | Coordinator | Confirm the follow-up push with checkout v7 and all workspace lock changes. Run 49642626017 passed all ten jobs. |
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
+
+- M0.08 `896f59f`: all ten jobs in [run 49642626017](https://github.com/Pilsner-AI/Pilsner-Private/actions/runs/49642626017) passed, including managed host and the final result on the repaired gaming PC.
+- M0.10 `a84bc6f`: the read-only Docker resolver emitted complete dependency graphs from five workspaces with no path dependency in the registry graph. See evidence/dependency-graphs-docker-01.log.
+- M0.09 `43c4e13`, `d0a0ea9`: 373 workspace tests plus the separate scale import, 6 managed-host and 5 PostgreSQL checks passed. See evidence/integrated-sqlite-hashes-01.log, evidence/managed-sqlite-hashes-01.log and evidence/sqlite-044-postgres-01.log.
+- M1.09 `5ed626c`: pinned terminal control, collection, input, resize, legacy restore, chunked replay and exit checks passed. See evidence/terminal-codec-06.log.
+- M9.10 `8757883`: 27 manifests, 370 Rust tests, 48 journeys across two invocations and all 6,565 checksums passed. See evidence/community-19-8757883.log and evidence/community-19-schedule-resume-01.log.
+
+- M0.09 `78ba2ee`, `a54bd84`, `7d47c54`, `8757883`: integrated HTTP and WebSocket updates, pinned checkout v7.0.1 and Diff 8.0.4. All 26 focused app diff tests passed. The checkout tag and verified commit match; all three Actions runners report 2.338.2.
+- M4.05 `346110d`: 370 workspace tests, six managed-host tests and five CLI journeys passed. The local SSH bridge carried 300 checked terminal replies across ten PTYs. See evidence/combined-transport-01.log, evidence/ssh-terminal-02.json and evidence/managed-transports-01.log.
+- M5.15 `c87d7e8`: Hub Chrome history, duration and detail plus all five external PostgreSQL cases passed. See evidence/hub-c87d7e8-postgres-01.log.
+
+- M4.13 `b7e7d50`, `0c3c3ed`: 120,000 mixed-provider timeline rows, 2,000 held queue entries, repeat import and whole-turn bounds at the next native message passed. See evidence/integrated-log-migration-01.log.
+- M2.17 `d97ee73`, `8bb9b48`, `b80afc2`: direct and SSH log follow, same-host restart, synthetic native tool activity on six profiles and permission redaction passed. See evidence/log-activity-ssh-01.log and evidence/integrated-log-migration-01.log.
+- M5.15 `20bd858`, `a711b8f`: multi-select and scoped run details passed SQLite, Chrome and all five PostgreSQL fixtures. See evidence/hub-a711b8f-postgres-01.log.
+- M0.09 `b157b7a`, `916aebc`, `9742644`: four Minimatch 11 copies and seven Glob 13 copies updated. Offline npm ci, 15 local patches, Expo, Metro and 16 app-config tests passed. GPUI was not changed.
 
 - M0.09: SSO remains enabled for management only. Both Enterprise configurations, managed host, issuer, billing and the separate lost-reply check passed. See [progress](progress.md) for the private-sso evidence.
 

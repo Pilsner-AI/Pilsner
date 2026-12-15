@@ -5,6 +5,55 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+The repaired gaming PC completed all ten jobs in run 49642626017 at
+896f59f, including managed-host, packaging, browser, billing and the
+independent Community export. The final result is success. A separate
+local verification at 8757883 passed 370 Rust tests, 27 manifests and
+6,565 checksums. The first schedule update exceeded its ten-second
+fixture deadline under disk contention. The same unmodified export passed
+the remaining 12 journeys from that point, 48 total. See
+evidence/community-19-8757883.log and evidence/community-19-schedule-resume-01.log.
+
+The production workspaces use bundled SQLite 3.55.0 (rusqlite 0.44).
+Community uses SHA-2 0.11 and Hub HMAC 0.13. Fixed digest vectors preserve
+existing receipts and imported IDs. Strict Clippy, 373 Rust workspace tests,
+the opt-in large import, six managed-host tests, five PostgreSQL cases,
+backup, crash recovery, schedule, log, SSH, pinned PTY and Hub browser
+journeys passed. See evidence/integrated-sqlite-hashes-01.log,
+evidence/managed-sqlite-hashes-01.log and evidence/sqlite-044-postgres-01.log.
+The graphical contract now has a per-request deadline and reports socket
+closure, allowing fixture cleanup. Both terminal replay formats passed.
+
+Dependency resolution at a84bc6f staged committed sources through Docker.
+The five independent all-feature graphs contained 439 Community, 385
+Enterprise, 452 managed-host, 197 billing and 197 issuer registry entries.
+Every reference resolved in the corresponding graph. Remote submission
+is checked separately. See evidence/dependency-graphs-docker-01.log.
+
+The integrated Rust and SSH changes through 346110d passed 370 workspace
+tests and six managed-host tests. The five external PostgreSQL cases passed
+separately with multi-select activity, authorized details and duration
+pagination. The opt-in import fixture also ran separately: four years across
+five synthetic providers, 120,000 active timeline items, 2,000 held prompts
+and byte-stable reimport. The mixed whole-turn regression preserves original
+Paseo metadata without overlapping the next native turn. See
+evidence/combined-transport-01.log, evidence/managed-transports-01.log,
+evidence/hub-c87d7e8-postgres-01.log and evidence/integrated-log-migration-01.log.
+
+Graphical and CLI journeys cover filtered tool logs, permission
+summaries, same-host recovery and aliases. The SSH fixture tests a legacy
+peer and negotiated frames without network SSH. Ten multiplexed PTYs returned
+300 exact replies across three payload sizes (debug, functional checks only).
+See evidence/log-activity-ssh-01.log and evidence/ssh-terminal-02.json.
+The graphical install passed 15 patches, 16 prebuild config tests and
+26 diff tests in five suites. Transitive EAS still pins Diff 7.
+
+The pinned checkout v7.0.1 revision matches the official tag and verified
+commit. The three runner logs report 2.338.2. Both workflow files passed
+YAML parsing and all seven checkout steps retain persist-credentials: false.
+Seven path routing checks passed. Direct Rust consumers use tower-http 0.7.1
+and tokio-tungstenite 0.30.0. Reqwest and Axum retain independent older lines.
+
 Private manifests: only Enterprise management builds the OIDC and SAML providers.
 Locked resolution removed 59 packages from the managed host and 117 each from
 issuer and billing, with no new package versions. None of those three lockfiles
