@@ -25,6 +25,8 @@ case "$mode" in
   check)
     export CARGO_NET_OFFLINE=true
     if [[ "$CHECK_WEB" == true ]]; then
+        node apps/workspace/packages/app/scripts/generate-katex-styles.mjs --check
+        node apps/workspace/packages/app/src/components/markdown/fence/mermaid/build-runtime.mjs --check
         # The test worker and package self-imports resolve the compiled protocol exports.
         npm --prefix apps/workspace run build:protocol
         npm --prefix apps/workspace test --workspace=@getpaseo/protocol
