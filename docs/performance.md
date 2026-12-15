@@ -32,6 +32,15 @@ under the private evidence directory. See [method](../benchmarks/host_startup/RE
 
 ## Published packages under disk contention
 
+The measurements below predate the patched dependency track. A separate
+single-trial smoke on 2026-12-15 used the same Pilsner binaries and the
+two `patched-spawn-1` reference installations. It passed startup, authenticated
+reconnects and real PTY round trips for all three products. The first attempt
+timed out while opening a project on 0.21.3 with a worker in disk sleep.
+The repeat used unchanged timeouts. This qualifies the fixtures only.
+Evidence: `published-patched-02.json`, SHA-256
+`80713aa5d29d53020da1678af9ded7c91d53b864907fa35dbc45e199f2b84a93`.
+
 The 2026-12-15 Linux run compared that same optimized Community CLI and its
 matching worker with the published npm packages for both pinned versions.
 Each column shows median / p95 / p99 (nearest rank). Nine rotating starts

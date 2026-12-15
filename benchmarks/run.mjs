@@ -2,6 +2,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { mkdirSync, openSync, closeSync, readFileSync, readSync, readlinkSync, fstatSync, existsSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { networkInterfaces } from "node:os";
 import { setTimeout as pause } from "node:timers/promises";
 
@@ -20,6 +21,21 @@ const flavors = [
 assert(Object.keys(networkInterfaces()).join(",") === "lo", "benchmark needs a private loopback-only namespace");
 assert(process.env.PATH === "/tools" && process.env.HOME === "/bench/state", "unsafe fixture environment");
 assert(/^pilsner-benchmark\s*$/.test(readFileSync("/proc/sys/kernel/hostname", "utf8")), "unsafe fixture hostname");
+
+function referenceVersion({ id, commit }) {
+    const root = `/asset/${id}`;
+    const version = id.slice("paseo-".length);
+    const installed = (name) => JSON.parse(readFileSync(`${root}/node_modules/${name}/package.json`, "utf8")).version;
+    assert(installed("@getpaseo/cli") === version && installed("@getpaseo/server") === version,
+        "staged Paseo version does not match the comparison");
+    const sdk = createRequire(`${root}/node_modules/@opencode-ai/sdk/package.json`);
+    const spawnVersion = JSON.parse(readFileSync(sdk.resolve("cross-spawn/package.json"), "utf8")).version;
+    assert(spawnVersion === "7.1.2", "staged SDK dependency does not match the patched fixture");
+    return { id, commit, cacheLockSha256:sha(`${root}/package-lock.json`),
+        dependencyTrack:"patched-spawn-1", openCodeSdk:installed("@opencode-ai/sdk"), crossSpawn:spawnVersion };
+}
+
+const references = flavors.slice(1).map(referenceVersion);
 
 function inspect(child, flavor, start = 0, mode = "ports", telemetry) {
     assert(child.exitCode === null && child.signalCode === null, "daemon fixture exited");
@@ -295,9 +311,9 @@ for (let seq=0;seq<count;seq++) {
         console.error("benchmark-sample", JSON.stringify(row));
     }
 }
-const productVersions=flavors.map(({id,commit}) => id==="pilsner" ? {
-    id, executableSha256:sha("/asset/pilsner/pilsner"), workerSha256:sha("/asset/pilsner/pilsner-terminal-worker")
-} : {id,commit,cacheLockSha256:sha(`/asset/${id}/package-lock.json`)});
+const productVersions=[{
+    id:"pilsner", executableSha256:sha("/asset/pilsner/pilsner"), workerSha256:sha("/asset/pilsner/pilsner-terminal-worker")
+}, ...references];
 console.log(JSON.stringify({schema:1,node:process.version,platform:process.platform,architecture:process.arch,
     kernel:readFileSync("/proc/sys/kernel/osrelease","utf8").trim(),trialsPerProduct:count,
     readinessTimeoutMs,productVersions,rows},null,2));

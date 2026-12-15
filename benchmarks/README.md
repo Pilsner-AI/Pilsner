@@ -10,6 +10,19 @@ and server packages for these frozen releases:
 | 0.21.3 | `78ce8ef31e010c3aaa8045b946b644d2a57e6db1` |
 | 0.20.1 | `ccec0727196aa4790a681349656ac01bdd51100e` |
 
+The current package fixtures use the `patched-spawn-1` dependency track.
+They preserve the published CLI, server and OpenCode SDK tarballs. An npm
+override makes the SDK use the existing cross-spawn 7.1.2 rather than
+installing its own 7.0.6. The runner checks the resolved package from the
+SDK's own directory and records the track and lock hash in each report.
+Stage new directories when changing tracks; the runner rejects mismatched locks.
+
+The nine-trial measurements in `comparison.json` use the original dependency
+graphs. For exact historical reproduction, check out the benchmark directory
+from commit `813112d62463421561eb3a7d7102b4871ffed905` in a separate
+worktree and use its staging and run scripts together. The original lock
+hashes are recorded in that report. Keep new measurements separate.
+
 Run on Linux x86-64 with Node 22, npm, Rust, Python 3, and Bubblewrap with
 unprivileged namespaces enabled. Stage disposable package trees in a new,
 writable directory outside the checkout. This is the only step that downloads
