@@ -161,6 +161,7 @@ fn event(
         source: source.into(),
         connection: Some(connection),
         actor: actor.map(str::to_owned),
+        github_association: None,
         resource: resource.map(str::to_owned),
         channel: channel.map(str::to_owned),
         label: None,

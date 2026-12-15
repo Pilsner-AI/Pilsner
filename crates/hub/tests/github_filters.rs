@@ -1,0 +1,192 @@
+use axum::{
+    Router,
+    body::{Body, to_bytes},
+    http::{Request, StatusCode},
+};
+use hmac::{Hmac, Mac};
+use pilsner_hub::{
+    http::{AppState, GitHubIngress, router},
+    model::Trigger,
+    store::Store,
+};
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+const BOOTSTRAP: &str = "synthetic-github-filters-bootstrap-token";
+const SIGNING: &[u8] = b"synthetic-github-filters-signing-key";
+
+fn yaml(source: &str, filters: &str) -> String {
+    format!(
+        "name: review\non:\n  {source}:\n    filters: {filters}\nrun:\n  target: {{workspace: fixture}}\n  agent: {{provider: fixture}}\n  prompt: Review this.\n"
+    )
+}
+
+async fn signed(app: &Router, kind: &str, delivery: &str, raw: Value) -> Value {
+    let body = raw.to_string();
+    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(SIGNING).unwrap();
+    mac.update(body.as_bytes());
+    let response = app
+        .clone()
+        .oneshot(
+            Request::post("/integrations/github/events")
+                .header("x-github-event", kind)
+                .header("x-github-delivery", delivery)
+                .header(
+                    "x-hub-signature-256",
+                    format!("sha256={:x}", mac.finalize().into_bytes()),
+                )
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+    serde_json::from_slice(&to_bytes(response.into_body(), 64 * 1024).await.unwrap()).unwrap()
+}
+
+#[test]
+fn association_filters_validate_the_event_and_git_hub_enum() {
+    for (source, filters) in [
+        ("github.push", "{author_associations: [MEMBER]}"),
+        ("slack.mention", "{author_associations: [MEMBER]}"),
+        ("github.issue_created", "{author_associations: []}"),
+        ("github.issue_created", "{author_associations: [ADMIN]}"),
+    ] {
+        assert!(Trigger::parse("review", &yaml(source, filters)).is_err());
+    }
+    assert!(
+        Trigger::parse(
+            "review",
+            &yaml(
+                "github.issue_created",
+                "{author_associations: [OWNER, MEMBER]}"
+            )
+        )
+        .is_ok()
+    );
+}
+
+#[tokio::test]
+async fn signed_actor_association_filters_and_receipts_survive_restart() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("hub.sqlite");
+    let open = || Store::open(&database, BOOTSTRAP).unwrap();
+    let app = |store| {
+        router(AppState {
+            store,
+            integration: Some(GitHubIngress {
+                org: "demo".into(),
+                connection: "fixture".into(),
+                secret: SIGNING.into(),
+            }),
+        })
+    };
+    let first = open();
+    first.create_org("demo", "Demo").unwrap();
+    let trigger = yaml(
+        "github.issue_comment_created",
+        "{author_associations: [MEMBER], from_users: [alice]}",
+    );
+    first
+        .save_trigger("demo", "review", &trigger, Some(0))
+        .unwrap();
+    let token = first
+        .issue_key("demo", vec!["activity".into(), "dispatch".into()])
+        .unwrap()
+        .token;
+    let server = app(first.clone());
+    let comment = |sender: &str, author: &str, association: Option<&str>| {
+        json!({
+            "action":"created","sender":{"login":sender},
+            "repository":{"full_name":"fixtures/project"},
+            "issue":{"number":1,"user":{"login":"issue-owner"},"author_association":"OWNER"},
+            "comment":{"body":"Fixture","user":{"login":author},"author_association":association}
+        })
+    };
+    let by_alice = comment("alice", "alice", Some("MEMBER"));
+    let accepted = signed(&server, "issue_comment", "accepted", by_alice.clone()).await;
+    assert_eq!(accepted["run_ids"].as_array().unwrap().len(), 1);
+    for (id, event) in [
+        (
+            "different-author",
+            comment("alice", "other", Some("MEMBER")),
+        ),
+        ("wrong-user", comment("bob", "bob", Some("MEMBER"))),
+        ("no-association", comment("alice", "alice", None)),
+    ] {
+        let refused = signed(&server, "issue_comment", id, event).await;
+        assert_eq!(refused["disposition"], "trigger_filters_rejected", "{id}");
+    }
+    let candidate = comment("carol", "carol", Some("COLLABORATOR"));
+    let pending = signed(&server, "issue_comment", "later", candidate.clone()).await;
+    assert_eq!(pending["disposition"], "trigger_filters_rejected");
+    drop(server);
+    drop(first);
+
+    let restarted = open();
+    restarted
+        .save_trigger(
+            "demo",
+            "review",
+            &yaml(
+                "github.issue_comment_created",
+                "{author_associations: [COLLABORATOR]}",
+            ),
+            Some(1),
+        )
+        .unwrap();
+    let server = app(restarted.clone());
+    let path = format!(
+        "/v1/organizations/demo/activity/unmatched/{}/replay",
+        pending["receipt_id"].as_str().unwrap()
+    );
+    let response = server
+        .clone()
+        .oneshot(
+            Request::post(path)
+                .header("authorization", format!("Bearer {token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+    let replay = signed(&server, "issue_comment", "later", candidate).await;
+    assert_eq!(replay["receipt_id"], pending["receipt_id"]);
+    assert_eq!(replay["run_ids"], json!([]));
+    let duplicate = signed(&server, "issue_comment", "accepted", by_alice).await;
+    assert_eq!(duplicate["receipt_id"], accepted["receipt_id"]);
+    assert_eq!(duplicate["run_ids"], accepted["run_ids"]);
+
+    let forged = Request::post("/v1/organizations/demo/events").header("authorization",format!("Bearer {token}"))
+        .header("content-type","application/json").body(Body::from(json!({
+            "delivery_key":"forged",
+            "event":{"source":"github.issue_comment_created", "actor":"carol","github_association":"COLLABORATOR"}
+        }).to_string())).unwrap();
+    assert_eq!(
+        server.clone().oneshot(forged).await.unwrap().status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let mut empty = comment("dana", "dana", Some("COLLABORATOR"));
+    empty["comment"]["body"] =
+        json!("An explicit empty user list cannot opt into a wider audience.");
+    restarted
+        .save_trigger(
+            "demo",
+            "review",
+            &yaml(
+                "github.issue_comment_created",
+                "{author_associations: [COLLABORATOR], from_users: []}",
+            ),
+            Some(2),
+        )
+        .unwrap();
+    assert_eq!(
+        signed(&server, "issue_comment", "empty-users", empty).await["disposition"],
+        "trigger_filters_rejected"
+    );
+    assert_eq!(
+        restarted.activity("demo", 20, 0, None).unwrap().runs.len(),
+        2
+    );
+}

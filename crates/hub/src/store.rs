@@ -464,6 +464,11 @@ impl Store {
         delivery: &str,
         event: Event,
     ) -> Result<Receipt> {
+        if event.github_association.is_some() {
+            return Err(Fault::Invalid(
+                "GitHub author associations require signed native intake".into(),
+            ));
+        }
         let mut conn = self.lock()?;
         let tx = conn.transaction()?;
         require_org(&tx, org)?;
@@ -745,6 +750,7 @@ impl Store {
                     source: "schedule.tick".into(),
                     connection: None,
                     actor: None,
+                    github_association: None,
                     resource: None,
                     channel: None,
                     label: None,

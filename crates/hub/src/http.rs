@@ -309,6 +309,7 @@ async fn manual_dispatch(
             source: "manual.run".into(),
             connection: None,
             actor: input.actor,
+            github_association: None,
             resource: None,
             channel: None,
             label: None,
@@ -426,6 +427,7 @@ async fn webhook(
             source: "webhook.received".into(),
             connection: None,
             actor: None,
+            github_association: None,
             resource: None,
             channel: None,
             label: None,
@@ -639,6 +641,30 @@ fn normalize_github(kind: &str, connection: String, raw: &Value) -> Option<Event
     };
     let string = |path: &str| raw.pointer(path).and_then(Value::as_str).map(str::to_owned);
     let resource = Some(string("/repository/full_name")?);
+    // An association belongs to the author of the carried object, never to
+    // a different sender acting on it. For comments, the object is the comment.
+    let authored = if kind == "issue_comment" {
+        &raw["comment"]
+    } else {
+        subject
+    };
+    let author = authored
+        .pointer("/user/login")
+        .and_then(Value::as_str)
+        .filter(|name| !name.is_empty());
+    let actor = string("/sender/login").or_else(|| {
+        (kind == "issue_comment")
+            .then(|| author.map(str::to_owned))
+            .flatten()
+    });
+    let github_association =
+        if kind != "push" && actor.as_deref().is_some_and(|actor| Some(actor) == author) {
+            authored
+                .get("author_association")
+                .and_then(|value| serde_json::from_value(value.clone()).ok())
+        } else {
+            None
+        };
     let labels = subject
         .get("labels")
         .and_then(Value::as_array)
@@ -649,7 +675,8 @@ fn normalize_github(kind: &str, connection: String, raw: &Value) -> Option<Event
     Some(Event {
         source: source.into(),
         connection: Some(connection),
-        actor: string("/sender/login"),
+        actor,
+        github_association,
         resource,
         channel: None,
         label: string("/label/name"),

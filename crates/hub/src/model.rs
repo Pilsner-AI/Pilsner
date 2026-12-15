@@ -77,8 +77,10 @@ pub struct ScheduleRecurrence {
 #[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Filters {
-    #[serde(default)]
-    pub from_users: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_users: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author_associations: Option<Vec<GitHubAssociation>>,
     #[serde(default)]
     pub channels: Vec<String>,
     pub repo: Option<String>,
@@ -93,6 +95,19 @@ pub struct Filters {
     pub labels: Vec<String>,
     #[serde(default)]
     pub exclude_labels: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum GitHubAssociation {
+    Owner,
+    Member,
+    Collaborator,
+    Contributor,
+    FirstTimeContributor,
+    FirstTimer,
+    Mannequin,
+    None,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -164,6 +179,8 @@ pub struct Event {
     pub source: String,
     pub connection: Option<String>,
     pub actor: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) github_association: Option<GitHubAssociation>,
     pub resource: Option<String>,
     pub channel: Option<String>,
     pub label: Option<String>,
@@ -202,6 +219,14 @@ impl Trigger {
         for (source, rule) in &t.on {
             if !SOURCES.contains(&source.as_str()) {
                 return Err(format!("unknown event: {source}"));
+            }
+            if let Some(associations) = &rule.filters.author_associations {
+                if !source.starts_with("github.") || source == "github.push" {
+                    return Err("author_associations requires a GitHub issue, pull request, or comment event".into());
+                }
+                if associations.is_empty() {
+                    return Err("author_associations must not be empty".into());
+                }
             }
             if rule
                 .connection
@@ -254,18 +279,21 @@ impl Trigger {
         self.enabled
             && self.on.get(&event.source).is_some_and(|rule| {
                 let f = &rule.filters;
-                let user_matches = if f.from_users.is_empty() {
-                    matches!(
-                        event.source.as_str(),
-                        "manual.run"
-                            | "webhook.received"
-                            | "schedule.tick"
-                            | "linear.issue_entered_scope"
-                    )
-                } else {
-                    f.from_users
+                let user_matches = if let Some(users) = &f.from_users
+                    && (!users.is_empty() || f.author_associations.is_some())
+                {
+                    users
                         .iter()
                         .any(|x| x == "*" || event.actor.as_ref().is_some_and(|a| a == x))
+                } else {
+                    f.author_associations.is_some()
+                        || matches!(
+                            event.source.as_str(),
+                            "manual.run"
+                                | "webhook.received"
+                                | "schedule.tick"
+                                | "linear.issue_entered_scope"
+                        )
                 };
                 let resource_matches = [&f.repo, &f.workspace, &f.guild, &f.project]
                     .into_iter()
@@ -278,6 +306,11 @@ impl Trigger {
                     .as_ref()
                     .is_none_or(|v| event.connection.as_ref() == Some(v))
                     && user_matches
+                    && f.author_associations.as_ref().is_none_or(|accepted| {
+                        event
+                            .github_association
+                            .is_some_and(|value| accepted.contains(&value))
+                    })
                     && resource_matches
                     && (f.channels.is_empty()
                         || event
