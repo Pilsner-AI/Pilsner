@@ -7,16 +7,20 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
+| M2.11 Provider installation | Verification | Coordinator | Confirm full workspace checks after executable inspection, owned subscriptions and the unsupported updater reply passed the pinned contract. |
 | M0.09 Dependency remediation | Active | Dependency worker / coordinator | Review 29 Dependabot PRs and 369 open alerts (5 critical, 155 high, 159 medium, 50 low on Dec 15); verify lockfile and packaged client fixes against the actual GitHub results. |
-| Operations: Microsoft 365 | Active | Coordinator | Domain verified; shared mailbox, aliases, scoped redirect, MX, SPF, Autodiscover, DKIM selectors and DMARC published. Await Exchange DKIM validation and test actual delivery to a known and an unrecognized recipient. |
+| Operations: Microsoft 365 | Active | Coordinator / owner | Domain and mailbox verified, scoped redirect and DNS published. Await a fresh Microsoft sign-in for the Email services field, Exchange DKIM validation and an external delivery check. See [business mail](business-mail.md). |
 | Operations: Hermes | Deferred | Owner | Provision bot access on a separate machine when requested. No agent or Send As grant is currently required. |
-| M8.09 Website | Active | Coordinator | Keep commercial/site in the private repo, verify its standalone export and deployment boundary. Public launch remains separate. |
+| M8.09 Website | Ready for preview | Coordinator | Public export and embedded site checked. Use the private repo and a separate deployable static artifact. Production launch remains a release task. |
 | M2.17 Permission options | Pending | Coordinator | Verify provider-specific input changes, denial messages and same-turn interrupt before offering those options. |
 | M0.09 Cargo updates | Blocked | Coordinator | Job 152695052728 lost the updater image after pulling it. GitHub declined a rerun of this dynamic workflow. Confirm the next Cargo job resolves all configured roots. |
 | M0.08 GitHub Actions | Active | Coordinator | Qualify the next integrated Rust commands, export, browser, package and dependency changes against the transferred repository. |
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
+
+- M8.09 `cf4268d`: Chromium verified all four standalone pages at five widths and the six service routes at desktop and mobile widths. Contact links are focusable; the sales form is service-only. See evidence/site-contact-03.log.
+- M0.09 `414b364`: EAS 28.4.0 and shell-quote 1.11.0 passed a clean install of 2,414 packages, all 15 local patches, SDK 57 resolution and offline CLI and quoting checks. No tar 6 entries remain in this client lock. Two audio examples resolve the patched Babel 7.29.6 in a5b9e42.
 
 - Mail: Microsoft Graph verified the domain and Exchange confirmed one shared mailbox with six addresses and an explicit FullAccess grant for the requested user. Both authoritative and public DNS resolvers returned the new mail records.
 - Dependencies: merged #7 locally (checksums compared to RubyGems), updated GPUI cross-spawn in 894e815 and applied five narrow root npm lock updates in 9cca190. Clean install, unchanged regeneration and targeted npm smoke tests passed. EAS CLI's old archive dependency still needs a compatible parent upgrade.

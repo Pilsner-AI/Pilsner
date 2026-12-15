@@ -5,6 +5,33 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+GitHub job 152729457864 at 0abb35f independently exported 6,525 files and
+27 manifests, then verified the same checksums after 35 offline journeys.
+The private enterprise job 152729457927 passed at the same revision.
+The updated preview also passed Wrangler's offline dry run with no service
+bindings. All fourteen archived files matched the standalone preview.
+See evidence/site-contact-wrangler-03.log.
+
+The provider installation contract passed against the v0.21.3 client,
+including owned observation, explicit release, a newly available executable
+on a disabled profile, unknown profiles, and an unsupported update. Eight
+wire rows record these fixtures. A targeted catalog test verifies profile
+PATH handling and executable permissions. See evidence/provider-installation-01.log
+and evidence/provider-installation-wire-01.log.
+
+The site in cf4268d passed desktop and mobile service checks on all six
+routes, plus four standalone pages at five viewport widths. Contact
+navigation, billing preview states and the local sales fixture all passed.
+The standalone artifact is release/pilsner-app-preview-03/public and
+contains no submission forms. See evidence/site-contact-03.log.
+
+GitHub recognized the local merge of PR #7. After pushing 0abb35f, the
+open Dependabot total was 344 (4 critical). This supersedes the 369-alert
+snapshot at intake, not a claim that all package updates passed. The
+additional shell-quote advisory prompted 414b364. Its reviewed lockfile
+has SHA-256 6d043e349d2ff6738b528578cfce998a8149f56603bee2164bcefec6e9a342c0.
+No cloud build or publishing action was used.
+
 Run 49588496736 on 771c1c2 was green including the browser archive check,
 core, managed host and Community checks. Packages were skipped by routing.
 
