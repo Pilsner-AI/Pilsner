@@ -197,6 +197,28 @@ async fn replay_journey(open: impl Fn() -> Store, upgrade: impl FnOnce()) {
         list["unmatched"][0]["replay_receipt_id"],
         one.1["receipt_id"]
     );
+    for (view, filter, stamp, id) in [
+        ("runs", "trigger=route", "created_ms", "run_id"),
+        (
+            "unmatched",
+            "reason=trigger_filters_rejected",
+            "received_ms",
+            "receipt_id",
+        ),
+    ] {
+        let url = format!("{activity}?view={view}&provider=github&range=24h&{filter}&limit=1");
+        let (status, page) = request(&restarted, Method::GET, &url, &reviewer.token).await;
+        assert_eq!(status, StatusCode::OK);
+        let row = &page[view][0];
+        assert_eq!(row[id], list[view][0][id]);
+        assert!(row.get("details").is_none());
+        assert!(!page.to_string().contains("private-"));
+        let cursor = format!("{}:{}", row[stamp], row[id].as_str().unwrap());
+        let next = format!("{url}&cursor={cursor}");
+        let (status, tail) = request(&restarted, Method::GET, &next, &reviewer.token).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(tail[view], json!([]));
+    }
     assert_eq!(list["runs"][0]["run_id"], one.1["run_ids"][0]);
     assert_eq!(list["runs"][0]["revision"], 2);
     assert!(list["runs"][0]["reply_state"].is_null());
