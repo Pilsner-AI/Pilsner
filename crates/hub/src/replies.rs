@@ -248,13 +248,21 @@ impl ReplyWorker {
 
     /// Deliver at most one job for each configured service per poll.
     pub async fn tick(&self, store: &Store) -> Result<()> {
+        self.tick_with_clock(store, now_ms).await
+    }
+
+    async fn tick_with_clock(
+        &self,
+        store: &Store,
+        clock: impl Fn() -> i64 + Copy + Send + 'static,
+    ) -> Result<()> {
         for sender in &self.senders {
             let db = store.clone();
             let org = sender.org.clone();
             let connection = sender.connection.clone();
             let service = sender.service;
             let Some(job) = tokio::task::spawn_blocking(move || {
-                db.claim_reply(&org, &connection, service, now_ms())
+                db.claim_reply(&org, &connection, service, clock())
             })
             .await??
             else {
@@ -275,7 +283,7 @@ impl ReplyWorker {
             };
             let db = store.clone();
             tokio::task::spawn_blocking(move || {
-                db.finish_reply(&job, retry.0, now_ms().saturating_add(retry.1))
+                db.finish_reply(&job, retry.0, clock().saturating_add(retry.1))
             })
             .await??;
         }

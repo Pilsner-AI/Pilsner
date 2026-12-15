@@ -228,14 +228,24 @@ async fn retries_definite_rejection_but_never_replays_an_ambiguous_send() {
     );
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let worker = ReplyWorker::configure(vec![config], |_| Some("fixture-token".into())).unwrap();
-    worker.tick(&store).await.unwrap();
+    // SQLite commit latency must not consume the interval being tested.
+    let base = now_ms();
+    worker.tick_with_clock(&store, move || base).await.unwrap();
     assert_eq!(reply_state(&store, &run)["reply_state"], "ready");
-    worker.tick(&store).await.unwrap();
+    worker
+        .tick_with_clock(&store, move || base + 1_999)
+        .await
+        .unwrap();
     assert_eq!(keys.lock().unwrap().len(), 1);
-    tokio::time::sleep(Duration::from_millis(2050)).await;
-    worker.tick(&store).await.unwrap();
+    worker
+        .tick_with_clock(&store, move || base + 2_000)
+        .await
+        .unwrap();
     assert_eq!(reply_state(&store, &run)["reply_state"], "uncertain");
-    worker.tick(&store).await.unwrap();
+    worker
+        .tick_with_clock(&store, move || base + CLAIM_MS)
+        .await
+        .unwrap();
     assert_eq!(*keys.lock().unwrap(), [run.clone(), run]);
 
     let recovery = admit(
