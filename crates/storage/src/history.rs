@@ -2,6 +2,10 @@
 use super::*;
 use serde_json::json;
 
+const ATTENTION: &str = "EXISTS(SELECT 1 FROM json_each(?5) t WHERE t.value=a.id)";
+const PRIORITY: &str = "CASE a.status WHEN 'running' THEN 0 WHEN 'initializing' THEN 1 WHEN 'idle' THEN 2 WHEN 'error' THEN 3 WHEN 'closed' THEN 4 ELSE 999 END";
+const ACTIVITY: &str = "max(a.updated,a.created,coalesce(a.archived_at,''),coalesce((SELECT at FROM timeline t WHERE t.agent_id=a.id AND t.kind='user_message' AND t.retired_by IS NULL ORDER BY t.seq DESC LIMIT 1),''))";
+
 pub struct HistoryRow {
     pub agent: Agent,
     pub project: Project,
@@ -13,7 +17,12 @@ pub struct HistoryPage {
     pub next: Option<String>,
 }
 
-fn ordering(sort: &Value) -> Result<Vec<(&'static str, bool)>> {
+fn ordering(
+    sort: &Value,
+    directory: bool,
+    attention: bool,
+    search: bool,
+) -> Result<Vec<(&'static str, bool)>> {
     let mut order = vec![];
     if let Some(fields) = sort.as_array() {
         ensure!(fields.len() <= 5, "too many sort keys");
@@ -23,6 +32,7 @@ fn ordering(sort: &Value) -> Result<Vec<(&'static str, bool)>> {
                 Some("created_at") => "a.created",
                 Some("updated_at") => "a.updated",
                 Some("archived_at") => "coalesce(a.archived_at,'')",
+                Some("status_priority") if directory => PRIORITY,
                 Some("status_priority") => {
                     "CASE a.status WHEN 'running' THEN 0 WHEN 'initializing' THEN 1 WHEN 'error' THEN 2 ELSE 3 END"
                 }
@@ -37,7 +47,11 @@ fn ordering(sort: &Value) -> Result<Vec<(&'static str, bool)>> {
         }
     }
     if order.is_empty() {
-        order.push(("a.updated", true));
+        if attention && !search {
+            order.extend([(ATTENTION, true), (PRIORITY, false), (ACTIVITY, true)]);
+        } else {
+            order.push((if search { ACTIVITY } else { "a.updated" }, true));
+        }
     }
     order.push(("a.id", false));
     Ok(order)
@@ -45,23 +59,65 @@ fn ordering(sort: &Value) -> Result<Vec<(&'static str, bool)>> {
 
 impl Store {
     pub fn history(&self, request: &Value) -> Result<HistoryPage> {
-        let filter = &request["filter"];
+        self.directory_query(request, &[], false, None)
+    }
+
+    pub fn agent_directory(&self, request: &Value, attention: &[String]) -> Result<HistoryPage> {
+        self.directory_query(request, attention, true, None)
+    }
+
+    pub fn agent_directory_member(
+        &self,
+        id: &str,
+        request: &Value,
+        attention: bool,
+    ) -> Result<Option<HistoryRow>> {
+        let attention = attention.then(|| id.to_owned());
+        Ok(self
+            .directory_query(request, attention.as_slice(), true, Some(id))?
+            .entries
+            .pop())
+    }
+
+    fn directory_query(
+        &self,
+        request: &Value,
+        attention: &[String],
+        directory: bool,
+        member: Option<&str>,
+    ) -> Result<HistoryPage> {
+        let mut filter = request["filter"].clone();
+        if directory {
+            normalize_filter(&mut filter, request)?;
+        }
         let query = request["search"]
             .as_str()
             .or_else(|| filter["query"].as_str())
             .unwrap_or("")
             .trim();
-        let limit = request["page"]["limit"].as_u64().unwrap_or(50);
+        let limit = if member.is_some() {
+            1
+        } else {
+            request["page"]["limit"]
+                .as_u64()
+                .unwrap_or(if directory { 200 } else { 50 })
+        };
         ensure!(
             (1..=200).contains(&limit) && query.len() <= 1024,
             "invalid agent history request"
         );
         let sort = &request["sort"];
-        let order = ordering(sort)?;
-        let scope = format!(
-            "{:x}",
-            Sha256::digest(serde_json::to_vec(&json!([filter, query, sort]))?)
-        );
+        let attention_order = directory && request["order"] == "attention";
+        let search = directory && !query.is_empty();
+        let ranked = search && sort.as_array().is_none_or(Vec::is_empty);
+        let order = ordering(sort, directory, attention_order, ranked)?;
+        let active = directory && request["scope"] == "active";
+        let scope_input = if directory {
+            json!([filter, query, sort, "directory", active, attention_order])
+        } else {
+            json!([filter, query, sort])
+        };
+        let scope = format!("{:x}", Sha256::digest(serde_json::to_vec(&scope_input)?));
         let mut parts = vec![];
         let mut equals = vec![];
         let mut columns = vec![];
@@ -88,38 +144,73 @@ impl Store {
         }
         let mut after = String::from("[]");
         let mut filters = vec!["a.internal=0".to_owned(), "w.archived=0".to_owned()];
-        if let Some(raw) = request["page"]["cursor"].as_str() {
+        let mut search_after = None;
+        if let Some(raw) = request["page"]["cursor"]
+            .as_str()
+            .filter(|_| member.is_none())
+        {
             ensure!(raw.len() <= 32768, "invalid history cursor");
             let (saved, values): (String, Vec<Value>) =
                 serde_json::from_str(raw).context("invalid history cursor")?;
             ensure!(
                 saved == scope
-                    && values.len() == order.len()
+                    && values.len() == order.len() + usize::from(ranked)
                     && values.iter().all(|v| v.is_string() || v.is_i64()),
                 "history cursor does not match request"
             );
-            after = serde_json::to_string(&values)?;
-            filters.push(format!("({})", parts.join(" OR ")));
+            if ranked {
+                let rank = values[0]
+                    .as_u64()
+                    .filter(|v| *v < 3)
+                    .context("invalid search cursor rank")? as usize;
+                let activity = values[1]
+                    .as_str()
+                    .context("invalid search cursor activity")?
+                    .to_owned();
+                let id = values[2]
+                    .as_str()
+                    .context("invalid search cursor agent")?
+                    .to_owned();
+                search_after = Some((rank, activity, id));
+            } else {
+                after = serde_json::to_string(&values)?;
+                filters.push(format!("({})", parts.join(" OR ")));
+            }
         }
-        if filter["archivedOnly"] == true {
+        if active {
+            filters.push(
+                if filter["archivedOnly"] == true {
+                    "0"
+                } else {
+                    "a.archived=0"
+                }
+                .into(),
+            );
+        } else if filter["archivedOnly"] == true {
             filters.push("a.archived=1".into());
         } else if filter["includeArchived"] != true {
             filters.push("a.archived=0".into());
         }
         if filter["excludeSubagents"] == true {
             filters.push("a.parent_id IS NULL".into());
+            if directory {
+                filters.push(
+                    "trim(coalesce(json_extract(a.labels,'$.\"paseo.parent-agent-id\"'),''))=''"
+                        .into(),
+                );
+            }
         }
         if filter["includeBackground"] != true {
             filters.push("a.background=0 AND w.background=0".into());
         }
         if filter.get("thinkingOptionId").is_some() {
-            filters.push("a.thinking_option_id IS json_extract(?1,'$.thinkingOptionId')".into());
+            filters.push(if directory { "nullif(trim(a.thinking_option_id),'') IS nullif(trim(json_extract(?1,'$.thinkingOptionId')),'')" } else { "a.thinking_option_id IS json_extract(?1,'$.thinkingOptionId')" }.into());
         }
         if filter["workspaceId"].is_string() {
             filters.push("a.workspace_id=json_extract(?1,'$.workspaceId')".into());
         }
         if filter["cwd"].is_string() {
-            filters.push("w.cwd=json_extract(?1,'$.cwd')".into());
+            filters.push(if directory { "(w.cwd=json_extract(?1,'$.cwd') OR instr(w.cwd,rtrim(json_extract(?1,'$.cwd'),'/') || '/')=1)" } else { "w.cwd=json_extract(?1,'$.cwd')" }.into());
         }
         for (key, column) in [("statuses", "a.status"), ("projectKeys", "p.id")] {
             if filter[key].as_array().is_some_and(|v| !v.is_empty()) {
@@ -131,7 +222,13 @@ impl Store {
         if filter["labels"].is_object() {
             filters.push("NOT EXISTS (SELECT 1 FROM json_each(?1,'$.labels') f WHERE NOT EXISTS (SELECT 1 FROM json_each(a.labels) l WHERE f.key=l.key AND f.value=l.value))".into());
         }
-        if !query.is_empty() {
+        if let Some(required) = filter["requiresAttention"].as_bool().filter(|_| directory) {
+            filters.push(format!("({ATTENTION})={}", i32::from(required)));
+        }
+        if member.is_some() {
+            filters.push("a.id=?6".into());
+        }
+        if !query.is_empty() && !directory {
             filters.push(if filter["workspaceId"].is_string() {
                 "instr(lower(a.title),lower(?3))>0"
             } else {
@@ -144,25 +241,30 @@ impl Store {
             p.name AS project_name, p.root AS project_root, p.kind AS project_kind,
             json_extract(w.metadata,'$.branch') AS branch
             FROM agents a JOIN workspaces w ON w.id=a.workspace_id JOIN projects p ON p.id=w.project_id
-            WHERE {} ORDER BY {} LIMIT ?4",columns.join(","),filters.join(" AND "),clauses.join(","));
+            WHERE {} AND ?5 IS NOT NULL AND (?6 IS NULL OR a.id=?6) ORDER BY {} LIMIT ?4",columns.join(","),filters.join(" AND "),clauses.join(","));
         let mut statement = self.0.prepare(&sql)?;
         let mut rows = statement.query(params![
             filter.to_string(),
             after,
             query,
-            i64::try_from(limit)? + 1
+            if search {
+                -1
+            } else {
+                i64::try_from(limit)? + 1
+            },
+            serde_json::to_string(attention)?,
+            member,
         ])?;
         let mut entries = Vec::new();
         let mut last = String::new();
         let mut next = None;
+        let tokens: Vec<_> = if search {
+            query.split_whitespace().map(str::to_lowercase).collect()
+        } else {
+            vec![]
+        };
+        let mut matches: [Vec<(HistoryRow, Value)>; 3] = Default::default();
         while let Some(row) = rows.next()? {
-            if entries.len() == limit as usize {
-                next = Some(serde_json::to_string(&(
-                    &scope,
-                    serde_json::from_str::<Value>(&last)?,
-                ))?);
-                break;
-            }
             let agent = records::agent(row)?;
             let project = Project {
                 id: row.get("project_id")?,
@@ -179,14 +281,146 @@ impl Store {
                 background: row.get("workspace_background")?,
                 archived: false,
             };
-            last = row.get("sort_values")?;
-            entries.push(HistoryRow {
+            let entry = HistoryRow {
                 agent,
                 workspace,
                 project,
                 branch: row.get("branch")?,
-            });
+            };
+            let rank = if search {
+                let Some(rank) = match_query(&tokens, &entry) else {
+                    continue;
+                };
+                rank
+            } else {
+                0
+            };
+            if ranked {
+                let key: String = row.get("sort_values")?;
+                let key: [String; 2] = serde_json::from_str(&key)?;
+                if search_after
+                    .as_ref()
+                    .is_some_and(|(old_rank, activity, id)| {
+                        rank < *old_rank
+                            || (rank == *old_rank
+                                && (&key[0] > activity || (&key[0] == activity && &key[1] <= id)))
+                    })
+                {
+                    continue;
+                }
+                if matches[rank].len() <= limit as usize {
+                    matches[rank].push((entry, json!([rank, key[0], key[1]])));
+                }
+            } else {
+                if entries.len() == limit as usize {
+                    next = Some(serde_json::to_string(&(
+                        &scope,
+                        serde_json::from_str::<Value>(&last)?,
+                    ))?);
+                    break;
+                }
+                last = row.get("sort_values")?;
+                entries.push(entry);
+            }
+        }
+        if ranked {
+            let mut last = Value::Null;
+            for (entry, key) in matches.into_iter().flatten() {
+                if entries.len() == limit as usize {
+                    next = Some(serde_json::to_string(&(&scope, last))?);
+                    break;
+                }
+                last = key;
+                entries.push(entry);
+            }
         }
         Ok(HistoryPage { entries, next })
     }
+}
+
+fn normalize_filter(filter: &mut Value, request: &Value) -> Result<()> {
+    if filter.is_null() {
+        *filter = json!({});
+    }
+    let object = filter
+        .as_object_mut()
+        .context("invalid agent directory filter")?;
+    if request["includeBackground"] == true {
+        object.insert("includeBackground".into(), json!(true));
+    }
+    for key in ["workspaceId", "cwd"] {
+        if let Some(value) = object.get(key).and_then(Value::as_str).map(str::trim) {
+            if value.is_empty() {
+                object.remove(key);
+            } else {
+                let value = if key == "cwd" {
+                    value.trim_end_matches('/')
+                } else {
+                    value
+                };
+                object.insert(
+                    key.into(),
+                    json!(if value.is_empty() { "/" } else { value }),
+                );
+            }
+        }
+    }
+    if let Some(Value::Array(keys)) = object.get_mut("projectKeys") {
+        keys.retain(|key| key.as_str().is_some_and(|key| !key.trim().is_empty()));
+    }
+    Ok(())
+}
+
+fn match_query(tokens: &[String], entry: &HistoryRow) -> Option<usize> {
+    let model = entry.agent.model.as_deref().unwrap_or_default();
+    let fields = [
+        entry.agent.title.as_str(),
+        &entry.agent.id,
+        &entry.workspace.cwd,
+        &entry.workspace.name,
+        entry.branch.as_deref().unwrap_or_default(),
+        &entry.project.name,
+        &entry.agent.provider,
+        model,
+        &format!("{}/{model}", entry.agent.provider),
+    ]
+    .map(str::to_lowercase);
+    tokens
+        .iter()
+        .map(|token| {
+            fields
+                .iter()
+                .filter_map(|field| classify(token, field))
+                .min()
+        })
+        .try_fold(0, |rank, next| Some(rank.max(next?)))
+}
+
+fn classify(token: &str, field: &str) -> Option<usize> {
+    let mut inside = false;
+    for (index, _) in field.match_indices(token) {
+        if index == 0 || !field.as_bytes()[index - 1].is_ascii_alphanumeric() {
+            return Some(0);
+        }
+        inside = true;
+    }
+    if inside {
+        return Some(1);
+    }
+    field
+        .split_whitespace()
+        .any(|word| {
+            let mut want = token.chars();
+            let mut next = want.next();
+            for ch in word.chars() {
+                if next == Some(ch) {
+                    next = want.next();
+                    if next.is_none() {
+                        return true;
+                    }
+                }
+            }
+            false
+        })
+        .then_some(2)
 }
