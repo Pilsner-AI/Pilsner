@@ -17,6 +17,11 @@ const FINISH: Duration = Duration::from_secs(60);
 static RECORDINGS: Semaphore = Semaphore::const_new(8);
 static PROCESSES: Semaphore = Semaphore::const_new(2);
 
+pub(super) async fn recognize(command: &Command, rate: u32, pcm: Vec<u8>) -> Result<String> {
+    let _permit = PROCESSES.try_acquire().context("transcriber busy")?;
+    transcribe::transcribe(&command.executable, &command.args, rate, pcm).await
+}
+
 struct Stream {
     command: Command,
     buffer: Option<Buffer>,

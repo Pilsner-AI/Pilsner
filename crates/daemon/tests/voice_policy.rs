@@ -85,6 +85,9 @@ async fn receive(client: &mut Client, kind: &str, request_id: Option<&str>) -> R
             let message = &frame["message"];
             assert!(!frame.to_string().contains(TRANSCRIPT), "{frame}");
             assert_ne!(message["type"], "transcription_result", "{frame}");
+            if kind == "pong" {
+                assert_ne!(message["type"], "voice_input_state", "{frame}");
+            }
             if message["type"] == kind
                 && request_id.is_none_or(|id| message["payload"]["requestId"] == id)
             {
@@ -250,19 +253,45 @@ else:
             .any(|p| p["id"] == permission)
     );
 
+    // A rejected onset cannot be completed later under a different policy.
+    let mut onset = utterance();
+    onset["isLast"] = json!(false);
+    voice.send_session(onset).await?;
+    expect_voice_error(&mut voice).await?;
     policy.deny(None);
+    let mut flush = utterance();
+    flush["audio"] = json!("");
+    voice.send_session(flush).await?;
+    voice
+        .send_session(json!({"type":"ping","requestId":"discarded"}))
+        .await?;
+    receive(&mut voice, "pong", Some("discarded")).await?;
+    assert!(!entered.exists());
+
+    // Reloading the command invalidates the old capture. Re-enabling the
+    // same target must adopt the new command without relinquishing ownership.
+    let config_path = home.join("config.json");
+    let mut config: Value = serde_json::from_slice(&fs::read(&config_path)?)?;
+    let reloaded = dir.path().join("new-transcriber-entered");
+    config["dictation"]["args"][2] = json!(reloaded);
+    fs::write(config_path, serde_json::to_vec(&config)?)?;
+    owner.request("reload", json!({})).await?;
+    voice.send_session(utterance()).await?;
+    expect_voice_error(&mut voice).await?;
+    assert_eq!(set_mode(&mut voice, id, "rebind").await?["accepted"], true);
     voice.send_session(utterance()).await?;
     assert_eq!(
         receive(&mut voice, "voice_input_state", None).await?["isSpeaking"],
         true
     );
     timeout(DEADLINE, async {
-        while !entered.exists() {
+        while !reloaded.exists() {
             sleep(TICK).await;
         }
     })
     .await
     .context("waiting for the transcriber to read the synthetic WAV")?;
+    assert!(!entered.exists());
 
     // Revoke send after the transcriber has started, then let it return private text.
     policy.deny(Some("agent.send"));
@@ -296,12 +325,19 @@ else:
         );
     }
 
-    owner
-        .request(
-            "permission.resolve",
-            json!({"id":id,"requestId":permission,"choice":"deny"}),
-        )
-        .await?;
+    // The denied abort left the permission pending, but the later authorized
+    // speech onset interrupted that turn. A stale reply must not revive it.
+    let permissions = owner.request("permission.list", json!({"id":id})).await?;
+    assert_eq!(permissions, json!([]));
+    assert!(
+        owner
+            .request(
+                "permission.resolve",
+                json!({"id":id,"requestId":permission,"choice":"deny"}),
+            )
+            .await
+            .is_err()
+    );
     voice.close().await?;
     daemon.stop(&mut owner).await
 }

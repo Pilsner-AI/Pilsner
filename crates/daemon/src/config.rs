@@ -89,6 +89,7 @@ pub struct Config {
     pub(crate) voice: Option<super::voice::Command>,
     #[serde(skip_serializing)]
     pub(crate) dictation: Option<super::voice::Command>,
+    pub voice_input: bool,
     pub providers: BTreeMap<String, ProviderConfig>,
     #[serde(default, skip_serializing)]
     pub(crate) agent_profiles: Vec<super::profiles::AgentProfile>,
@@ -104,6 +105,7 @@ impl Default for Config {
             forge: Default::default(),
             voice: None,
             dictation: None,
+            voice_input: false,
             providers: BTreeMap::new(),
             agent_profiles: Vec::new(),
             password_file: None,
@@ -126,6 +128,10 @@ impl Config {
         if let Some(command) = &config.dictation {
             command.validate().context("invalid dictation command")?;
         }
+        ensure!(
+            !config.voice_input || (config.voice.is_some() && config.dictation.is_some()),
+            "voiceInput requires both voice and dictation commands"
+        );
         for (id, provider) in &config.providers {
             provider
                 .validate_agent_mode_transitions()

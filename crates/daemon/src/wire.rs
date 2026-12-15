@@ -139,9 +139,13 @@ async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<(Value, Origin,
         hello::reject(ws, &hello, "unsupported_session", false).await;
         anyhow::bail!("restricted sessions require scoped credentials");
     }
-    let (voice_output, dictation) = {
+    let (voice_output, dictation, voice_input) = {
         let config = host.config.read().await;
-        (config.voice.is_some(), config.dictation.is_some())
+        (
+            config.voice.is_some(),
+            config.dictation.is_some(),
+            config.voice_input,
+        )
     };
     let features = json!({"pilsnerVoiceOutput":voice_output,
         "directorySync":true,
@@ -160,7 +164,7 @@ async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<(Value, Origin,
         "workspaceArchiveList":true,
         "workspaceRecovery":true,
         "workspaceArchiveUndo":true,
-       "archivedAgentsFilter":true,
+        "archivedAgentsFilter":true,
         "agentHistorySearch":true,
         "rewind":true,
         "timelineRewindOperations":hello["capabilities"]["timeline_rewind_operations"]==true,
@@ -178,7 +182,7 @@ async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<(Value, Origin,
         "terminal-restore-modes":true});
     let capabilities = json!({"voice":{
         "dictation":{"enabled":dictation,"reason":if dictation {""} else {"Dictation is not configured"}},
-        "voice":{"enabled":false,"reason":"Live voice conversations are not configured"}
+        "voice":{"enabled":voice_input,"reason":if voice_input {""} else {"Live voice conversations are not configured"}}
     }});
     let info = json!({"status":"server_info","protocolVersion":1,"serverId":host.server_id,
         "hostname":"Pilsner","version":env!("CARGO_PKG_VERSION"),"localCredentialAuth":local,
@@ -705,9 +709,18 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                 let reply=transcript.response(&h,&principal).await;
                 if send(&mut ws,reply).await.is_err(){break;}
             }
-            audio=speaker.next()=>{
-                if let Ok(data)=speaker.deliver(&principal,audio).await
-                    && send(&mut ws,session_frame("audio_output",data)).await.is_err(){break;}
+            arrival=speaker.incoming()=>{
+                let frame = match arrival {
+                    voice::Arrival::Playback(audio) => match speaker.deliver(&principal,audio).await {
+                        Ok(data)=>session_frame("audio_output",data),
+                        Err(_)=>continue,
+                    },
+                    voice::Arrival::Transcript(result)=>match speaker.spoken(&principal,result).await {
+                        Ok(data)=>session_frame("transcription_result",data),
+                        Err(_)=>protocol_error(&Value::Null,"Voice input could not be delivered"),
+                    }
+                };
+                if send(&mut ws,frame).await.is_err(){break;}
             },
             result=speech.join_next(),if !speech.is_empty()=>{
                 let Some(Ok(frame))=result else{break};
@@ -851,7 +864,17 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                                 continue;
                             }
                             Some("abort_request") => {
-                                speaker.abort();
+                                if speaker.interrupt(&principal).await.is_err()
+                                    && send(&mut ws,protocol_error(&Value::Null,"Voice interruption failed")).await.is_err(){break;}
+                                continue;
+                            }
+                            Some("voice_audio_chunk") => {
+                                match speaker.chunk(&principal,m).await {
+                                    Ok(states)=>for speaking in states {
+                                        if send(&mut ws,session_frame("voice_input_state",json!({"isSpeaking":speaking}))).await.is_err(){return;}
+                                    },
+                                    Err(_)=>if send(&mut ws,protocol_error(&Value::Null,"Voice input rejected")).await.is_err(){break;}
+                                }
                                 continue;
                             }
                             Some("pilsner.request") if m["action"]=="voice.speak" => {

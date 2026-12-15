@@ -1,5 +1,9 @@
 //! An output route belongs to one authenticated physical socket, never a client ID.
+mod input;
+mod segment;
 mod synthesis;
+
+pub(super) use input::Arrival;
 
 use super::*;
 use crate::access::{Origin, Principal};
@@ -52,6 +56,7 @@ struct Binding {
     agent: String,
     rx: mpsc::Receiver<Audio>,
     pending: Option<(String, oneshot::Sender<()>)>,
+    input: Option<input::Input>,
 }
 
 impl Drop for Binding {
@@ -198,7 +203,15 @@ impl Listener {
         }
         let agent = message["agentId"].as_str().context("missing voice agent")?;
         host.voice_scope(actor, agent, None, "voice.listen").await?;
-        if self.0.as_ref().is_some_and(|b| b.agent == agent) {
+        let input = input::Input::bind(host, actor, agent).await?;
+        if let Some(binding) = &mut self.0
+            && binding.agent == agent
+        {
+            if binding.input.as_ref().map(input::Input::command)
+                != input.as_ref().map(input::Input::command)
+            {
+                binding.input = input;
+            }
             return Ok(());
         }
         let (tx, rx) = mpsc::channel(1);
@@ -223,19 +236,9 @@ impl Listener {
             agent: agent.to_owned(),
             rx,
             pending: None,
+            input,
         });
         Ok(())
-    }
-
-    // Only receiving is raced against websocket input. Once dequeued, finish
-    // the authorization checks before polling for the next client frame.
-    pub(super) async fn next(&mut self) -> Audio {
-        if let Some(binding) = self.0.as_mut()
-            && let Some(audio) = binding.rx.recv().await
-        {
-            return audio;
-        }
-        std::future::pending().await
     }
 
     pub(super) async fn deliver(&mut self, actor: &Principal, audio: Audio) -> Result<Value> {
