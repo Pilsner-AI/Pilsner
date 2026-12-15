@@ -35,6 +35,10 @@ memory on Linux, queue depth, prompts on hold, unresolved rewinds and running
 terminals or services. The report omits prompts, paths, commands and session
 identifiers. Inspecting a host does not launch a terminal worker.
 
+Use `pilsner project rename PROJECT_ID "Release"` to change a project label
+across its workspaces, or `pilsner project rename PROJECT_ID --reset` to
+restore the original display name. Neither operation moves files.
+
 Rename a workspace with `pilsner workspace rename WORKSPACE_ID "Release"`
 or restore its original name with `pilsner workspace rename WORKSPACE_ID --reset`.
 Use `workspace pin`, `workspace unpin` and `workspace inspect` with that ID.

@@ -37,7 +37,7 @@ use std::{path::Path, time::Duration};
 pub use turns::{DispatchHead, SteerResult, TimelineHead, Window};
 
 pub struct Store(Connection);
-const SCHEMA_VERSION: i64 = 14;
+const SCHEMA_VERSION: i64 = 15;
 
 /// A caller supplies the same key and body when retrying a lost response.
 fn receipt(
@@ -178,6 +178,9 @@ impl Store {
             if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 13 {
                 tx.execute_batch(include_str!("014-annotations.sql"))?;
             }
+            if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 14 {
+                tx.execute_batch(include_str!("015-project-names.sql"))?;
+            }
             ensure!(
                 tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?
                     == SCHEMA_VERSION,
@@ -198,7 +201,9 @@ impl Store {
         Ok(())
     }
     pub fn projects(&self) -> Result<Vec<Project>> {
-        let mut q = self.0.prepare("SELECT * FROM projects ORDER BY name,id")?;
+        let mut q = self
+            .0
+            .prepare("SELECT * FROM projects ORDER BY coalesce(custom_name,name),id")?;
         Ok(q.query_map([], records::project)?
             .collect::<rusqlite::Result<_>>()?)
     }
@@ -213,7 +218,7 @@ impl Store {
             "invalid project"
         );
         self.0.execute(
-            "INSERT INTO projects VALUES (?1,?2,?3,?4) ON CONFLICT(root) DO NOTHING",
+            "INSERT INTO projects(id,name,root,kind) VALUES (?1,?2,?3,?4) ON CONFLICT(root) DO NOTHING",
             params![id("prj"), name, root, if git { "git" } else { "directory" }],
         )?;
         Ok(self.0.query_row(

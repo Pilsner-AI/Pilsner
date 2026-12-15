@@ -44,6 +44,22 @@ pub(super) fn discovery_context(cwd: PathBuf) -> pilsner_catalog::DiscoveryConte
 }
 
 impl Host {
+    pub(super) async fn rename_project(&self, args: &Value) -> Result<Option<String>> {
+        let id = string(args, "projectId")?;
+        let name = args
+            .get("customName")
+            .context("missing project name")?
+            .clone();
+        let events = self.events.clone();
+        self.db
+            .call(move |db| {
+                let project = db.rename_project(&id, &name)?;
+                let _ = events.send(json!({"projectChanged":project.id}));
+                Ok(project.custom_name)
+            })
+            .await
+    }
+
     pub(super) async fn provider_directory(&self, args: &Value) -> Result<PathBuf> {
         let cwd = if let Some(wid) = args["workspaceId"].as_str() {
             let id = wid.to_owned();
@@ -214,6 +230,10 @@ impl Host {
                     .await
             }
             "project.list" => Ok(json!(self.db.call(|db| db.projects()).await?)),
+            "project.rename" => {
+                let name = self.rename_project(&args).await?;
+                Ok(json!({"projectId":args["projectId"],"name":name}))
+            }
             "workspace.list" => {
                 let archive = bool_opt("archived");
                 Ok(json!(self.db.call(move |db| db.workspaces(archive)).await?))

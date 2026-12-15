@@ -232,13 +232,14 @@ impl Store {
             filters.push(if filter["workspaceId"].is_string() {
                 "instr(lower(a.title),lower(?3))>0"
             } else {
-                "(instr(lower(a.title),lower(?3))>0 OR instr(lower(w.name),lower(?3))>0 OR instr(lower(p.name),lower(?3))>0 OR instr(lower(json_extract(w.metadata,'$.branch')),lower(?3))>0)"
+                "(instr(lower(a.title),lower(?3))>0 OR instr(lower(w.name),lower(?3))>0 OR instr(lower(coalesce(p.custom_name,p.name)),lower(?3))>0 OR instr(lower(json_extract(w.metadata,'$.branch')),lower(?3))>0)"
             }.into());
         }
         let sql = format!("SELECT a.*, json_array({}) AS sort_values,
             w.project_id AS project_id, w.name AS workspace_name, w.cwd AS cwd,
             w.kind AS workspace_kind, w.background AS workspace_background,
-            p.name AS project_name, p.root AS project_root, p.kind AS project_kind,
+            coalesce(p.custom_name,p.name) AS project_name, p.custom_name AS project_override,
+            p.root AS project_root, p.kind AS project_kind,
             json_extract(w.metadata,'$.branch') AS branch
             FROM agents a JOIN workspaces w ON w.id=a.workspace_id JOIN projects p ON p.id=w.project_id
             WHERE {} AND ?5 IS NOT NULL AND (?6 IS NULL OR a.id=?6) ORDER BY {} LIMIT ?4",columns.join(","),filters.join(" AND "),clauses.join(","));
@@ -269,6 +270,7 @@ impl Store {
             let project = Project {
                 id: row.get("project_id")?,
                 name: row.get("project_name")?,
+                custom_name: row.get("project_override")?,
                 root: row.get("project_root")?,
                 kind: row.get("project_kind")?,
             };

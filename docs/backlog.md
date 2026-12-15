@@ -18,8 +18,8 @@ are not a percent-complete estimate.
 | M8 | Connect independent automatic fulfillment, customer onboarding/recovery and invoice workflows. Verify paid revisions and machine replacement across offline installations, Stripe test mode and end-to-end renewal/cancellation. No live purchases. |
 | M9 | Run all performance and durability gates, native OS/device qualification and signed update rehearsal. Close remaining parity and licensing evidence; confirm pricing, seller, branding and distribution before publishing. |
 
-Directory follow-up: qualify project rename and reset through CLI, wire and
-import, then incremental reconnect for project, workspace and agent lists.
+Directory follow-up: qualify incremental reconnect for project, workspace
+and agent lists, including archive changes while disconnected.
 The workspace label catalog already has independent cursor recovery.
 
 Vendor-operated remote control and managed cloud agents (M10 and M11) are

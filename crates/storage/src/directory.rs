@@ -182,7 +182,7 @@ fn normalize_cwd(input: &str) -> Result<String> {
 // The agent state and last activity are read from persisted state, never from a provider process.
 const BASE: &str = "
     SELECT w.id,w.project_id,w.name,w.cwd,w.kind,w.archived,w.background,
-           p.name,p.root,p.kind,w.metadata,
+           coalesce(p.custom_name,p.name),p.root,p.kind,w.metadata,
            nullif(max(coalesce(json_extract(w.metadata,'$.createdAt'),''),
                       coalesce(json_extract(w.metadata,'$.updatedAt'),''),
                       coalesce((SELECT max(a.updated) FROM agents a WHERE a.workspace_id=w.id AND a.archived=0
@@ -196,7 +196,7 @@ const BASE: &str = "
                        WHEN 'waiting' THEN 3 WHEN 'attention' THEN 4 ELSE 5 END END)
                      FROM agents a WHERE a.workspace_id=w.id AND a.archived=0 AND a.internal=0
                        AND (w.background OR NOT a.background)),5) AS status_priority,
-           lower(w.name) AS name_sort, lower(w.project_id) AS project_sort
+           lower(w.name) AS name_sort, lower(w.project_id) AS project_sort,p.custom_name AS project_override
     FROM workspaces w JOIN projects p ON p.id=w.project_id
     WHERE w.archived=0 AND (?1 OR w.background=0 OR w.id=?2)
        AND (?3 IS NULL OR w.project_id=?3)
@@ -237,6 +237,7 @@ fn row(row: &Row<'_>) -> Result<WorkspaceRow> {
     let project = Project {
         id: workspace.project_id.clone(),
         name: row.get(7)?,
+        custom_name: row.get("project_override")?,
         root: row.get(8)?,
         kind: row.get(9)?,
     };
@@ -514,7 +515,7 @@ impl Store {
         let empty_projects = if cursor.is_none() {
             let mut stmt = tx.prepare("SELECT p.* FROM projects p WHERE (?1 IS NULL OR p.id=?1)
                 AND NOT EXISTS(SELECT 1 FROM workspaces w WHERE w.project_id=p.id AND w.archived=0 AND (?2 OR w.background=0))
-                ORDER BY p.name,p.id")?;
+                ORDER BY coalesce(p.custom_name,p.name),p.id")?;
             stmt.query_map(
                 params![filter.project_id, filter.include_background],
                 records::project,

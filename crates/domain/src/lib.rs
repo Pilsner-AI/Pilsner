@@ -11,6 +11,8 @@ pub fn id(prefix: &str) -> String {
 pub struct Project {
     pub id: String,
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_name: Option<String>,
     pub root: String,
     pub kind: String,
 }

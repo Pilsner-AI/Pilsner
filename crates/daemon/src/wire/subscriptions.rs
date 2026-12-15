@@ -13,6 +13,52 @@ pub(super) struct Subscriptions {
     pub events: HashMap<String, HashSet<String>>,
 }
 impl Subscriptions {
+    pub async fn project_changed(
+        &mut self,
+        h: &Host,
+        principal: &access::Principal,
+        ws: &mut WebSocket,
+        id: &str,
+    ) -> Result<()> {
+        if self.listeners("project.update").next().is_some() {
+            principal.check(h.policy.as_ref(), "project.list.request", &Value::Null)?;
+            let key = id.to_owned();
+            let row = h.db.call(move |db| db.project(&key)).await?;
+            for sub in self.listeners("project.update") {
+                deliver(
+                    ws,
+                    session_frame(
+                        "project.update",
+                        json!({"kind":"upsert","project":project(&row)}),
+                    ),
+                    sub,
+                )
+                .await?;
+            }
+        }
+        if self.directories.len() == 0 {
+            return Ok(());
+        }
+        let mut after = String::new();
+        loop {
+            let key = id.to_owned();
+            let workspaces =
+                h.db.call(move |db| db.project_workspace_ids(&key, &after))
+                    .await?;
+            let Some(last) = workspaces.last() else { break };
+            after = last.clone();
+            for workspace in workspaces {
+                self.directories
+                    .workspace(h, principal, ws, &workspace)
+                    .await?;
+                self.directories
+                    .workspace_members(h, principal, ws, &workspace, self.owned)
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+
     pub async fn subscribe_timelines(
         &mut self,
         h: &Host,

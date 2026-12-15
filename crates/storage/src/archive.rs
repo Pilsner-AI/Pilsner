@@ -23,7 +23,7 @@ struct Row {
     background: bool,
 }
 
-const COLUMNS: &str = "SELECT w.id,w.project_id,p.name,w.name,json_extract(w.metadata,'$.branch'),
+const COLUMNS: &str = "SELECT w.id,w.project_id,coalesce(p.custom_name,p.name),w.name,json_extract(w.metadata,'$.branch'),
     w.archived_at,w.background FROM workspaces w JOIN projects p ON p.id=w.project_id
     WHERE w.archived=1";
 const ORDER: &str = "ORDER BY w.archived_at DESC,w.id";

@@ -67,6 +67,27 @@ pub fn normalized_title(value: &Value) -> Result<Option<String>> {
 }
 
 impl Store {
+    pub fn rename_project(&mut self, id: &str, name: &Value) -> Result<Project> {
+        let name = normalized_title(name)?;
+        self.0
+            .query_row(
+                "UPDATE projects SET custom_name=?2 WHERE id=?1 RETURNING *",
+                params![id, name],
+                records::project,
+            )
+            .optional()?
+            .context("Project not found")
+    }
+
+    pub fn project_workspace_ids(&self, project: &str, after: &str) -> Result<Vec<String>> {
+        let mut query = self.0.prepare_cached(
+            "SELECT id FROM workspaces WHERE project_id=?1 AND archived=0 AND id>?2 ORDER BY id LIMIT 64"
+        )?;
+        Ok(query
+            .query_map([project, after], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn update_agent(&mut self, id: &str, request: &Value) -> Result<()> {
         let name = normalized_title(&request["name"])?;
         let labels = agent_labels(&request["labels"])?;

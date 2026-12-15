@@ -814,9 +814,11 @@
     "capability": "workspace/rename.ts",
     "source": "paseo/packages/cli/src/commands/workspace/rename.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/workspace_annotations.py"
+    ]
   },
   {
     "id": "CLI-582441C38F70",
@@ -1300,9 +1302,11 @@
     "capability": "project/rename.ts",
     "source": "paseo/packages/cli/src/commands/project/rename.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/workspace_annotations.py"
+    ]
   },
   {
     "id": "CLI-BCEBA0C4DF32",
@@ -11028,9 +11032,11 @@
     "capability": "project.rename.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-projects.mjs"
+    ]
   },
   {
     "id": "WIRE-480C8C21B28B",
@@ -11432,9 +11438,11 @@
     "capability": "project.rename.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-projects.mjs"
+    ]
   },
   {
     "id": "WIRE-5995EF92704C",
@@ -11466,7 +11474,8 @@
     "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
-      "apps/workspace/scripts/contract-host.mjs"
+      "apps/workspace/scripts/contract-host.mjs",
+      "apps/workspace/scripts/contract-projects.mjs"
     ]
   },
   {
@@ -12626,7 +12635,8 @@
     "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
-      "apps/workspace/scripts/contract-host.mjs"
+      "apps/workspace/scripts/contract-host.mjs",
+      "apps/workspace/scripts/contract-projects.mjs"
     ]
   },
   {

@@ -25,6 +25,12 @@ The host and migration crates share the following numbered schema transitions:
 | 12 | Optional queue sender metadata. Unsourced rows and historical operation digests are unchanged. Minimum reader 12. |
 | 13 | Optional provider target on a queued prompt and a partial index on active switch markers. Minimum reader 13. |
 | 14 | Agent metadata, host label catalog and 256-event workspace label journal. Minimum reader 14. |
+| 15 | Optional project name override and archive revision invalidation. Minimum reader 15. |
+
+Project registration keeps the original name and lexical root. A rename
+sets only `custom_name`; a reset clears that column. Fresh Paseo imports
+retain both displayName and customName. Where an older import stored only
+one resolved name, that name remains the fallback.
 
 The workspace settings object keeps user metadata in a nested field separate
 from branch, setup, label assignments, title and pin state. Renaming or

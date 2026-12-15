@@ -7,7 +7,7 @@ fn dataset(path: &Path) -> Store {
     let store = Store::open(path).unwrap();
     let db = Connection::open(path).unwrap();
     db.execute_batch(
-        "INSERT INTO projects VALUES
+        "INSERT INTO projects(id,name,root,kind) VALUES
         ('alpha','Alpha','/repo','git'),
         ('empty','Empty','/empty','directory'),
         ('hidden','Hidden','/hidden','directory');",

@@ -41,6 +41,11 @@ Workspace status uses stored activity and live permissions, without probing
 providers. Reconnect by fetching fresh pages. The older directory generation
 and incremental change log are not advertised.
 
+`project.rename.request` takes a projectId and customName. Null or whitespace
+resets the override. The resulting project descriptor carries both the
+resolved projectDisplayName and the nullable projectCustomName. Observe
+`project.update` on the session event stream to follow changes.
+
 With `workspaceLabels`, request `workspace.label.list.request` and optionally
 send `subscribe: {}`. Save the response generation and headSeq. On reconnect
 send `sync: {generation, afterSeq}`; apply removals and upserts for changes,

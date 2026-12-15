@@ -46,7 +46,8 @@ fn catalog_frame(
     }
 }
 fn project(p: &Project) -> Value {
-    json!({"projectId":p.id,"projectDisplayName":p.name,"projectRootPath":p.root,"projectKind":p.kind,"projectKey":p.id})
+    json!({"projectId":p.id,"projectDisplayName":p.name,"projectCustomName":p.custom_name,
+        "projectRootPath":p.root,"projectKind":p.kind,"projectKey":p.id})
 }
 fn workspace(w: &Workspace, p: &Project) -> Value {
     let mut v = project(p);
@@ -568,6 +569,18 @@ async fn handle(
             }
             Ok(frame("send_agent_message_response", reply))
         }
+        "project.rename.request" => {
+            let result = h.rename_project(m).await;
+            let payload = match result {
+                Ok(name) => {
+                    json!({"projectId":m["projectId"],"customName":name,"accepted":true,"error":null})
+                }
+                Err(e) => {
+                    json!({"projectId":m["projectId"],"customName":null,"accepted":false,"error":e.to_string()})
+                }
+            };
+            Ok(frame("project.rename.response", payload))
+        }
         "project.list.request" => {
             let projects = h.db.call(|db| db.projects()).await?;
             Ok(frame(
@@ -681,6 +694,11 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                 }
                 if let Some(change) = ev.get("workspaceLabelChange") {
                     if subs.label_change(&h,&principal,&mut ws,change).await.is_err() {break;}
+                    continue;
+                }
+                if let Some(id) = ev["projectChanged"].as_str() {
+                    if subs.project_changed(&h,&principal,&mut ws,id).await.is_err() ||
+                        archives.update(&h,&principal,&mut ws,None).await.is_err() {break;}
                     continue;
                 }
                 if let Some(ids)=ev["workspaceLabelMembers"].as_array() {

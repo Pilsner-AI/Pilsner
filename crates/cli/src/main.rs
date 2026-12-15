@@ -158,6 +158,14 @@ enum Project {
     Create {
         path: Option<PathBuf>,
     },
+    /// Set a display name or return to the original project name.
+    Rename {
+        id: String,
+        #[arg(required_unless_present = "reset", conflicts_with = "reset")]
+        name: Option<String>,
+        #[arg(long)]
+        reset: bool,
+    },
 }
 #[derive(Subcommand)]
 enum Workspace {
@@ -699,6 +707,13 @@ async fn execute(cli: Cli) -> Result<()> {
         Command::Project(Project::List) => ("project.list", json!({})),
         Command::Project(Project::Create { path }) => {
             ("project.create", json!({"cwd":path_arg(path,remote)?}))
+        }
+        Command::Project(Project::Rename { id, name, reset }) => {
+            ensure!(
+                reset || name.as_deref().is_some_and(|s| !s.trim().is_empty()),
+                "project name cannot be empty; use --reset to clear it"
+            );
+            ("project.rename", json!({"projectId":id,"customName":name}))
         }
         Command::Workspace(w) => match w {
             Workspace::List { archived } => ("workspace.list", json!({"archived":archived})),

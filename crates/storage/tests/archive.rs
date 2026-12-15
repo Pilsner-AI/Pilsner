@@ -71,6 +71,27 @@ fn page(path: &Path, options: Value) -> Result<(Vec<Value>, bool)> {
 }
 
 #[test]
+fn project_override_invalidates_saved_archive_names_without_changing_workspace_identity()
+-> Result<()> {
+    let mut f = Fixture::new()?;
+    f.workspace("archived", "One", false)?;
+    let original = f.store.archive_head(None)?;
+    let name = json!("  New project  ");
+    f.store.rename_project("project", &name)?;
+    let updated = f.store.archive_head(None)?;
+    assert_eq!(updated.revision, original.revision + 1);
+    assert_eq!(updated.items[0]["projectName"], "New project");
+    assert_eq!(updated.items[0]["workspaceId"], "archived");
+    f.store.rename_project("project", &name)?;
+    assert_eq!(f.store.archive_head(None)?.revision, updated.revision);
+    f.store.rename_project("project", &Value::Null)?;
+    let reset = f.store.archive_head(None)?;
+    assert_eq!(reset.revision, updated.revision + 1);
+    assert_eq!(reset.items, original.items);
+    Ok(())
+}
+
+#[test]
 fn workspace_head_caps_user_and_background_independently_and_searches_beyond_them() -> Result<()> {
     let f = Fixture::new()?;
     for index in 0..=101 {

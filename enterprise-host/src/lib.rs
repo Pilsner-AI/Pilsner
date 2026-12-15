@@ -389,6 +389,8 @@ fn classify(method: &str) -> Option<Action> {
             Action::AgentCancel
         }
         "project.create"
+        | "project.rename"
+        | "project.rename.request"
         | "workspace.create"
         | "workspace.create.request"
         | "workspace.rename"

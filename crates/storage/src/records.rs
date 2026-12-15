@@ -1,9 +1,11 @@
 use crate::{Agent, Event, Project, Workspace};
 use rusqlite::{Result, Row};
 pub(crate) fn project(r: &Row<'_>) -> Result<Project> {
+    let custom_name: Option<String> = r.get("custom_name")?;
     Ok(Project {
         id: r.get(0)?,
-        name: r.get(1)?,
+        name: custom_name.clone().unwrap_or(r.get(1)?),
+        custom_name,
         root: r.get(2)?,
         kind: r.get(3)?,
     })

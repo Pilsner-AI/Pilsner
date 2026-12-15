@@ -65,6 +65,16 @@ def exercise(binary: Path, root: Path) -> None:
         first = cli(*first_create)["id"]
         second = cli("--key", "annotation-second", "workspace", "create", checkout)["id"]
         assert first != second
+        project = inspect(first)["projectId"]
+        assert inspect(second)["projectId"] == project
+        assert cli("project", "rename", project, "  Working title  ") == {
+            "projectId": project,
+            "name": "Working title",
+        }
+        for args in [(), ("",), ("   ",), ("Title", "--reset")]:
+            cli("project", "rename", project, *args, fail=True)
+        cli("project", "rename", "unknown", "Ignored", fail=True)
+        assert cli("project", "create", checkout)["name"] == "Working title"
         annotation(first, name=checkout.name)
         untouched = annotation(second, name=checkout.name)
 
@@ -101,6 +111,12 @@ def exercise(binary: Path, root: Path) -> None:
 
         restarted = cli("daemon", "restart")
         assert restarted["serverId"] == boot["serverId"]
+        assert cli("project", "list")[0]["name"] == "Working title"
+        assert cli("project", "rename", project, "--reset") == {
+            "projectId": project,
+            "name": None,
+        }
+        assert cli("project", "list")[0]["name"] == checkout.name
         annotation(first, name=title, title=title, pinned_at=pinned_at)
         assert inspect(second) == untouched
 
@@ -119,7 +135,8 @@ def exercise(binary: Path, root: Path) -> None:
         cli("daemon", "restart")
         annotation(first, name=checkout.name)
         assert inspect(second) == untouched
-        print("PASS: workspace annotation validation, identity, isolation, replay and persistence")
+        assert cli("project", "list")[0]["name"] == checkout.name
+        print("PASS: project and workspace names, pinning, isolation, replay and persistence")
     finally:
         if started or endpoint.exists():
             cli("daemon", "stop")
