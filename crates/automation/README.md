@@ -16,6 +16,8 @@ pilsner-automation --home PATH list
 pilsner-automation --home PATH run-once SCHEDULE_ID
 pilsner-automation --home PATH resume SCHEDULE_ID
 pilsner-automation --home PATH pause SCHEDULE_ID
+pilsner-automation --home PATH edit SCHEDULE_ID --seconds 1800
+pilsner-automation --home PATH remove SCHEDULE_ID
 ```
 
 Five-field cron expressions use UTC. Heartbeats submit a prompt at a fixed
@@ -23,6 +25,30 @@ interval, measured from the last eligible tick or the time of resume. An agent
 target receives a new prompt. A workspace target gets a new background agent
 on each accepted invocation. A paused schedule can still run manually;
 `run-once` does not change the next recurring time.
+Pause a schedule before using `edit` or `remove`. Edit accepts `--name`,
+`--prompt`, and either `--seconds` or `--expression`.
+
+Paseo import preserves schedules as disabled records. To bring one into the
+standalone scheduler:
+
+```shell
+pilsner-automation --home PATH import list
+pilsner-automation --home PATH import review SOURCE_ID
+pilsner-automation --home PATH import adopt SOURCE_ID --review-key REVIEW_KEY
+```
+
+Review shows the converted prompt, target and cadence. If they match your
+expectations, pass the returned review key to adopt that exact version.
+Adoption creates a paused schedule and sends no prompt. Use its new ID with
+`run-once` to submit once, or `resume` to start recurring runs. Repeating
+adoption does not overwrite local edits or recreate a removed schedule.
+
+The scheduler can adopt whole-second heartbeats and compatible five-field UTC
+cron expressions. It can target an existing agent in an active workspace or
+create an agent in a uniquely matching active workspace. New agent targets
+preserve the supported provider, model, mode and title. Review explains why
+a schedule cannot be converted, for example if it uses a non-UTC timezone,
+worktree isolation, a thinking override, expiry, or a run limit.
 
 The local automation database lives under `PATH/automation`. One service per
 home is allowed. The service advances the next occurrence before dispatch and

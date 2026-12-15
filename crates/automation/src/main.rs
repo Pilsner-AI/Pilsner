@@ -2,7 +2,7 @@ use anyhow::{Context, Result, ensure};
 use chrono::Utc;
 use clap::{Args, Parser, Subcommand};
 use pilsner_automation::{
-    Spec, Store, Target, Trigger,
+    Spec, Store, Target, Trigger, imports,
     local_cli::{LocalCli, default_home},
 };
 use serde::Serialize;
@@ -51,6 +51,39 @@ enum Command {
     RunOnce {
         id: String,
     },
+    /// Review or adopt disabled schedules preserved by the Paseo importer.
+    #[command(subcommand)]
+    Import(Import),
+    /// Adjust the name, prompt or timing of a paused schedule.
+    Edit {
+        id: String,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long, allow_hyphen_values = true)]
+        prompt: Option<String>,
+        #[arg(long, conflicts_with = "seconds")]
+        expression: Option<String>,
+        #[arg(long, conflicts_with = "expression")]
+        seconds: Option<u32>,
+    },
+    /// Remove a paused schedule from the scheduler.
+    Remove {
+        id: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum Import {
+    List,
+    Review {
+        id: String,
+    },
+    /// Adopt precisely the reviewed data as a paused schedule.
+    Adopt {
+        id: String,
+        #[arg(long)]
+        review_key: String,
+    },
 }
 
 #[derive(Args)]
@@ -70,6 +103,10 @@ struct Input {
     provider: Option<String>,
     #[arg(long, requires = "workspace")]
     model: Option<String>,
+    #[arg(long, requires = "workspace")]
+    mode: Option<String>,
+    #[arg(long, requires = "workspace")]
+    title: Option<String>,
     #[arg(long)]
     name: String,
     #[arg(long, allow_hyphen_values = true)]
@@ -84,10 +121,12 @@ impl Input {
         let target = if let Some(id) = self.target.agent {
             Target::Agent { id }
         } else {
-            Target::Workspace {
+            Target::WorkspaceAgent {
                 id: self.target.workspace.context("select a target")?,
                 provider: self.provider.unwrap_or_else(|| "codex".into()),
                 model: self.model,
+                mode_id: self.mode,
+                title: self.title,
             }
         };
         Ok((
@@ -111,10 +150,22 @@ fn print(value: impl Serialize) -> Result<()> {
 async fn main() -> Result<()> {
     let options = Options::parse();
     let home = options.home.map_or_else(default_home, Ok)?;
+    let now = Utc::now().timestamp();
+    let command = match options.command {
+        Command::Import(subcommand) => {
+            return match subcommand {
+                Import::List => print(imports::list(&home, now)?),
+                Import::Review { id } => print(imports::review(&home, &id, now)?),
+                Import::Adopt { id, review_key } => {
+                    print(imports::adopt(&home, &id, &review_key, now)?)
+                }
+            };
+        }
+        command => command,
+    };
     let mut store = Store::open(&home)?;
     let cli = LocalCli::new(options.cli, &home, Duration::from_secs(10))?;
-    let now = Utc::now().timestamp();
-    match options.command {
+    match command {
         Command::Serve => {
             let _lease = store.start_service(now)?;
             let mut poll = tokio::time::interval(Duration::from_millis(250));
@@ -148,5 +199,22 @@ async fn main() -> Result<()> {
             ensure!(status.status == "accepted", "run not accepted");
             print(status)
         }
+        Command::Edit {
+            id,
+            name,
+            prompt,
+            expression,
+            seconds,
+        } => {
+            let trigger = expression
+                .map(|expression| Trigger::Cron { expression })
+                .or_else(|| seconds.map(|seconds| Trigger::Heartbeat { seconds }));
+            print(store.edit(&id, name, prompt, trigger, now)?)
+        }
+        Command::Remove { id } => {
+            store.remove(&id)?;
+            print(serde_json::json!({"id":id,"removed":true}))
+        }
+        Command::Import(_) => unreachable!(),
     }
 }
