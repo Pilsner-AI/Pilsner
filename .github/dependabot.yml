@@ -16,6 +16,8 @@ updates:
     directories:
       - "/"
       - "/enterprise"
+      - "/enterprise-host"
+      - "/commercial/billing"
       - "/commercial/issuer"
       - "/apps/workspace/packages/app/gpui/desktop"
       - "/apps/workspace/packages/react-native-enriched-markdown/desktop"
@@ -41,6 +43,15 @@ updates:
   - package-ecosystem: "rust-toolchain"
     directories:
       - "/"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+  - package-ecosystem: "docker"
+    directories:
+      - "/deploy/community"
+      - "/deploy/enterprise"
+      - "/scripts/ci"
     schedule:
       interval: weekly
       day: monday
