@@ -1,4 +1,5 @@
-use super::{LaunchRequest, Provider, ProviderError, ProviderEvent};
+use super::{LaunchRequest, PermissionListener, Provider, ProviderError, ProviderEvent};
+use crate::permission::Permissions;
 use crate::process::text_input;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, time::Duration};
@@ -15,6 +16,7 @@ pub struct Step {
 
 pub struct Session {
     request: LaunchRequest,
+    pub(crate) permissions: Permissions,
     session_id: Option<String>,
     turn_id: Option<String>,
     pending: BTreeMap<u64, (Instant, Reply)>,
@@ -73,9 +75,10 @@ fn expect_string<'a>(
 }
 
 impl Session {
-    pub fn new(request: LaunchRequest) -> Self {
+    pub fn new(request: LaunchRequest, listener: Option<PermissionListener>) -> Self {
         Self {
             request,
+            permissions: Permissions::new(listener),
             session_id: None,
             turn_id: None,
             pending: BTreeMap::new(),
@@ -238,20 +241,25 @@ impl Session {
         if let Some(method) = frame.get("method").and_then(Value::as_str) {
             let p = frame.get("params").unwrap_or(&Value::Null);
             if let Some(id) = frame.get("id") {
-                // Never approve a native request just because the caller hasn't implemented UI.
-                let result = match method {
-                    "session/request_permission" => {
-                        Some(json!({"outcome":{"outcome":"cancelled"}}))
-                    }
-                    "item/commandExecution/requestApproval"
-                    | "item/fileChange/requestApproval"
-                    | "item/permissions/requestApproval" => Some(json!({"decision":"decline"})),
-                    _ => None,
+                let current = if codex {
+                    self.session_id
+                        .as_deref()
+                        .is_some_and(|s| str_at(p, &["/threadId"]) == Some(s))
+                        && str_at(p, &["/turnId"])
+                            .is_none_or(|t| self.turn_id.as_deref() == Some(t))
+                } else {
+                    self.session_id
+                        .as_deref()
+                        .is_some_and(|s| str_at(p, &["/sessionId"]) == Some(s))
                 };
-                next.writes.push(match result {
-                    Some(result) => json!({"jsonrpc":"2.0","id":id,"result":result}),
-                    None => json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Pilsner does not implement this provider callback"}}),
-                });
+                if let Some(reply) =
+                    self.permissions
+                        .request(self.request.provider, method, id, p, current)
+                {
+                    next.writes.push(reply);
+                }
+                // Do not copy raw approval arguments into the timeline.
+                return Ok(None);
             }
             if codex {
                 if str_at(p, &["/threadId"])
@@ -346,7 +354,12 @@ impl Session {
         match id {
             1 if codex => {
                 next.writes.push(notification("initialized", json!({})));
-                let mut params = json!({"cwd":self.request.cwd, "approvalPolicy":"never"});
+                let approval = if self.permissions.interactive() {
+                    "on-request"
+                } else {
+                    "never"
+                };
+                let mut params = json!({"cwd":self.request.cwd, "approvalPolicy":approval});
                 if let Some(model) = &self.request.model {
                     params["model"] = json!(model);
                 }

@@ -1,0 +1,209 @@
+#![cfg(unix)]
+use pilsner_providers::{
+    LaunchRequest, PermissionChoice, PermissionEvent, PermissionKind, PermissionListener,
+    PermissionReason, PermissionRequest, PermissionResolution, Provider, ProviderError,
+    ProviderEvent, ProviderRun, launch, launch_with_permissions,
+};
+use std::{path::PathBuf, time::Duration};
+use tempfile::TempDir;
+use tokio::{sync::mpsc, time::timeout};
+
+fn request(cwd: &TempDir, provider: Provider, scenario: &str) -> LaunchRequest {
+    let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/permissions_fixture.py");
+    let mut req = LaunchRequest::new(provider, cwd.path(), "synthetic prompt");
+    req.command = Some("/usr/bin/python3".into());
+    req.args = vec![script.to_str().unwrap().into(), provider.id().into()];
+    req.env
+        .insert("PILSNER_PERMISSION_FIXTURE".into(), scenario.into());
+    req.timeout = Some(Duration::from_secs(5));
+    req
+}
+
+async fn observe(
+    cwd: &TempDir,
+    provider: Provider,
+    scenario: &str,
+    wait: Duration,
+) -> (ProviderRun, mpsc::Receiver<PermissionEvent>) {
+    let (send, receive) = mpsc::channel(4);
+    let run = launch_with_permissions(
+        request(cwd, provider, scenario),
+        PermissionListener::new(send, wait),
+    )
+    .await
+    .unwrap();
+    (run, receive)
+}
+
+async fn requested(rx: &mut mpsc::Receiver<PermissionEvent>) -> PermissionRequest {
+    match timeout(Duration::from_secs(3), rx.recv())
+        .await
+        .unwrap()
+        .unwrap()
+    {
+        PermissionEvent::Requested { request } => request,
+        other => panic!("Expected permission request, got {other:?}"),
+    }
+}
+
+async fn resolved(rx: &mut mpsc::Receiver<PermissionEvent>) -> PermissionResolution {
+    match timeout(Duration::from_secs(3), rx.recv())
+        .await
+        .unwrap()
+        .unwrap()
+    {
+        PermissionEvent::Resolved { resolution } => resolution,
+        other => panic!("Expected resolution, got {other:?}"),
+    }
+}
+
+async fn terminal(run: &mut ProviderRun) -> ProviderEvent {
+    timeout(Duration::from_secs(4), async {
+        while let Some(event) = run.events.recv().await {
+            if event.is_terminal() {
+                return event;
+            }
+        }
+        panic!("terminal event missing")
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn codex_allows_only_once_and_file_approval_uses_decline() {
+    let cwd = TempDir::new().unwrap();
+    for (scenario, kind, choice) in [
+        (
+            "allow",
+            PermissionKind::Command,
+            PermissionChoice::AllowOnce,
+        ),
+        ("file", PermissionKind::FileChange, PermissionChoice::Deny),
+    ] {
+        let (mut run, mut events) =
+            observe(&cwd, Provider::Codex, scenario, Duration::from_secs(2)).await;
+        let req = requested(&mut events).await;
+        assert_eq!(req.kind, kind);
+        assert_eq!(req.id, req.id.to_string().parse().unwrap());
+        assert!(req.detail.is_some());
+        assert!(req.choices.contains(&PermissionChoice::AllowOnce));
+        run.control
+            .resolve_permission(req.id, choice)
+            .await
+            .unwrap();
+        assert_eq!(
+            resolved(&mut events).await,
+            PermissionResolution {
+                id: req.id,
+                choice,
+                reason: PermissionReason::Explicit
+            }
+        );
+        assert!(matches!(
+            run.control.resolve_permission(req.id, choice).await,
+            Err(ProviderError::UnknownPermission | ProviderError::Closed)
+        ));
+        assert_eq!(terminal(&mut run).await, ProviderEvent::Completed);
+    }
+}
+
+#[tokio::test]
+async fn acp_uses_actual_ephemeral_option_and_never_escalates_to_allow_always() {
+    let cwd = TempDir::new().unwrap();
+    for (scenario, choice) in [
+        ("allow", PermissionChoice::AllowOnce),
+        ("cancel", PermissionChoice::Cancel),
+        ("no-once", PermissionChoice::Deny),
+    ] {
+        let (mut run, mut events) =
+            observe(&cwd, Provider::Acp, scenario, Duration::from_secs(2)).await;
+        let req = requested(&mut events).await;
+        assert_eq!(req.title, "Fixture tool");
+        if scenario == "no-once" {
+            assert!(!req.choices.contains(&PermissionChoice::AllowOnce));
+            assert!(matches!(
+                run.control
+                    .resolve_permission(req.id, PermissionChoice::AllowOnce)
+                    .await,
+                Err(ProviderError::UnsupportedPermissionChoice)
+            ));
+        }
+        run.control
+            .resolve_permission(req.id, choice)
+            .await
+            .unwrap();
+        assert_eq!(resolved(&mut events).await.choice, choice);
+        assert_eq!(terminal(&mut run).await, ProviderEvent::Completed);
+    }
+}
+
+#[tokio::test]
+async fn timeout_duplicate_drop_stop_and_provider_exit_settle_fail_closed() {
+    let cwd = TempDir::new().unwrap();
+    for (scenario, reason) in [
+        ("duplicate", PermissionReason::Timeout),
+        ("stop", PermissionReason::Cancelled),
+        ("exited", PermissionReason::ProviderEnded),
+    ] {
+        let wait = if scenario == "duplicate" {
+            Duration::from_millis(100)
+        } else {
+            Duration::from_secs(2)
+        };
+        let (mut run, mut events) = observe(&cwd, Provider::Codex, scenario, wait).await;
+        let req = requested(&mut events).await;
+        if scenario == "stop" {
+            run.control.cancel().await.unwrap();
+        }
+        let decision = resolved(&mut events).await;
+        assert_eq!(decision.id, req.id);
+        assert_eq!(decision.reason, reason);
+        assert_eq!(
+            decision.choice,
+            if scenario == "duplicate" {
+                PermissionChoice::Deny
+            } else {
+                PermissionChoice::Cancel
+            }
+        );
+        let last = terminal(&mut run).await;
+        assert!(match scenario {
+            "duplicate" => last == ProviderEvent::Completed,
+            "stop" => last == ProviderEvent::Cancelled,
+            _ => matches!(last, ProviderEvent::Failed { .. }),
+        });
+    }
+    let (mut run, mut events) =
+        observe(&cwd, Provider::Codex, "dropped", Duration::from_secs(30)).await;
+    let _ = requested(&mut events).await;
+    drop(events);
+    assert_eq!(terminal(&mut run).await, ProviderEvent::Completed);
+}
+
+#[tokio::test]
+async fn absent_listener_full_listener_and_wrong_session_never_allow() {
+    let cwd = TempDir::new().unwrap();
+    let mut run = launch(request(&cwd, Provider::Codex, "absent"))
+        .await
+        .unwrap();
+    assert_eq!(terminal(&mut run).await, ProviderEvent::Completed);
+    let (send, mut events) = mpsc::channel(1);
+    let mut run = launch_with_permissions(
+        request(&cwd, Provider::Codex, "full"),
+        PermissionListener::new(send, Duration::from_secs(30)),
+    )
+    .await
+    .unwrap();
+    assert_eq!(terminal(&mut run).await, ProviderEvent::Completed);
+    assert!(events.try_recv().is_err());
+    let (mut run, mut events) = observe(
+        &cwd,
+        Provider::Codex,
+        "wrong-thread",
+        Duration::from_secs(30),
+    )
+    .await;
+    assert_eq!(terminal(&mut run).await, ProviderEvent::Completed);
+    assert!(events.try_recv().is_err());
+}
