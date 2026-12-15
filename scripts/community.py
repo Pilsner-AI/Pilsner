@@ -25,6 +25,7 @@ ALLOW = [
     "tests/home_recovery_journey.py", "tests/home_recovery_wire.mjs", "tests/schedule_wire_journey.py",
     "tests/schedule_cli_journey.py", "tests/heartbeat_cli_journey.py",
     "tests/permit_cli_journey.py", "tests/provider_cli_journey.py",
+    "tests/opencode_variant_journey.py",
     "tests/crash_journey.py", "tests/crash_provider.py", "docs/client-connection.md",
     "tests/service_journey.py", "tests/service_fixture.py", "tests/script_cli_journey.py",
     "tests/rewind_journey.py", "tests/rewind_provider.py", "docs/codex-rollback.md",

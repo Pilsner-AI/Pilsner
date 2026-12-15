@@ -111,8 +111,15 @@ def exercise(binary, root):
         }, models
         assert invocations() == [inventory]
 
+        blank = subprocess.run(
+            [binary, "--home", home, "--json", "run", "--workspace", wid, "--provider",
+             "opencode", "--model", "fixture/first", "--thinking", "  ", "empty option"],
+            env=env, cwd=root, capture_output=True, text=True, timeout=60,
+        )
+        assert blank.returncode != 0 and "--thinking cannot be empty" in blank.stderr, blank
+        assert invocations() == [inventory]
         agent = cli("run", "--workspace", wid, "--provider", "opencode",
-                    "--model", "fixture/first", "--thinking", "deep", "first turn")
+                    "--model", "fixture/first", "--thinking", " deep ", "first turn")
         assert agent["status"] == "idle" and agent["sessionId"] == SESSION, agent
         assert agent["thinkingOptionId"] == "deep", agent
         aid = agent["id"]

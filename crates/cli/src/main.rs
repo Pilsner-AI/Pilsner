@@ -268,7 +268,7 @@ struct Run {
     model: Option<String>,
     #[arg(long)]
     mode: Option<String>,
-    #[arg(long, alias = "thinking-option-id")]
+    #[arg(long, alias = "thinking-option-id", value_parser = run_thinking)]
     thinking: Option<String>,
     #[command(flatten)]
     options: CodexOptions,
@@ -308,6 +308,14 @@ impl CodexOptions {
         options
     }
 }
+fn run_thinking(raw: &str) -> Result<String, String> {
+    let id = raw.trim();
+    if id.is_empty() {
+        return Err("--thinking cannot be empty".into());
+    }
+    Ok(id.to_owned())
+}
+
 #[derive(Subcommand)]
 enum Agent {
     #[command(alias = "ls")]

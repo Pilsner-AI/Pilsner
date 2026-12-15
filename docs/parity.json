@@ -4912,9 +4912,12 @@
     "capability": "agent/run.ts: --thinking <id>",
     "source": "paseo/packages/cli/src/commands/agent/run.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/opencode_variant_journey.py",
+      "crates/cli/src/main.rs"
+    ]
   },
   {
     "id": "FLAG-F4D239293DFD",
@@ -5600,9 +5603,13 @@
     "capability": "opencode.md",
     "source": "paseo/public-docs/supported-providers/opencode.md",
     "target": "providers",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Discovery, run, stream, cancel, resume",
-    "evidence": []
+    "evidence": [
+      "tests/opencode_variant_journey.py",
+      "crates/catalog/tests/catalog.rs",
+      "crates/providers/tests/streams.rs"
+    ]
   },
   {
     "id": "PROVIDER-4FEEA2BC7F99",
