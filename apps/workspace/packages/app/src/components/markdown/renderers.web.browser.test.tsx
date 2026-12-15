@@ -284,8 +284,8 @@ describe("web Markdown link tooltips", () => {
     expect(titledFileLink.element().hasAttribute("title")).toBe(false);
     await titledFileLink.hover();
     await expect.element(tooltip, { timeout: 2000 }).toBeVisible();
-    await expect.element(tooltip).toHaveTextContent("Read guide");
-    await expect.element(tooltip).toHaveTextContent("guide.md");
+    expect(tooltip.element().textContent).toContain("Read guide");
+    expect(tooltip.element().textContent).toContain("guide.md");
 
     await page.getByRole("button", { name: "Before" }).hover();
     await expect.element(tooltip).not.toBeInTheDocument();
@@ -325,8 +325,8 @@ describe("web Markdown link tooltips", () => {
 
     await docsLink.hover();
     await expect.element(tooltip, { timeout: 2000 }).toBeVisible();
-    await expect.element(tooltip).toHaveTextContent("Official documentation");
-    await expect.element(tooltip).toHaveTextContent("https://paseo.sh/docs");
+    expect(tooltip.element().textContent).toContain("Official documentation");
+    expect(tooltip.element().textContent).toContain("https://paseo.sh/docs");
 
     await page.getByRole("button", { name: "Before" }).hover();
     await expect.element(tooltip).not.toBeInTheDocument();
@@ -345,7 +345,7 @@ describe("web Markdown link tooltips", () => {
     expect(bareTitledLink.element().hasAttribute("title")).toBe(false);
     await bareTitledLink.hover();
     await expect.element(tooltip, { timeout: 2000 }).toBeVisible();
-    await expect.element(tooltip).toHaveTextContent("Titled bare URL");
+    expect(tooltip.element().textContent).toContain("Titled bare URL");
   });
 
   it("does not misclassify unresolved file:line or Windows drive links as external protocols", async () => {

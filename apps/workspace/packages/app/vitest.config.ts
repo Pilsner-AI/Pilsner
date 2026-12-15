@@ -210,6 +210,7 @@ export default defineConfig({
           fileParallelism: false,
           include: ["src/**/*.browser.{test,spec}.{ts,tsx}"],
           setupFiles: [path.resolve(__dirname, "vitest.browser.setup.ts")],
+          attachmentsDir: ".vitest-screenshots",
           browser: {
             enabled: true,
             provider: playwright({
@@ -224,7 +225,6 @@ export default defineConfig({
             viewport: { width: 1280, height: 800 },
             connectTimeout: 180_000,
             instances: [{ browser: "chromium" }],
-            screenshotDirectory: ".vitest-screenshots",
           },
           globalSetup: path.resolve(__dirname, "src/runtime/websocket-test-global-setup.ts"),
         },

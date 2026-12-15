@@ -1,5 +1,5 @@
 import type { ParsedDiffFile } from "@getpaseo/protocol/messages";
-import { bench, describe } from "vitest";
+import { test } from "vitest";
 import {
   changelogCorpusFile,
   generatedCodeCorpusFile,
@@ -22,7 +22,7 @@ import type { BuildDiffDocumentModelInput, TextMeasurer } from "./types";
 // toggled, without a browser or Skia. Counts are the backend-independent cost
 // owners (how many strings a shaper has to see), timings are the JS overhead
 // around them:
-//   npx vitest bench --project unit src/git/diff-document/model.bench.ts
+//   npx vitest bench --run --project "unit (bench)" src/git/diff-document/model.bench.ts
 
 const DESKTOP_VIEWPORT = { width: 1400, height: 900 };
 const PHONE_VIEWPORT = { width: 390, height: 800 };
@@ -300,18 +300,20 @@ for (const scenario of SCENARIOS) {
 console.table(report);
 
 for (const scenario of SCENARIOS) {
-  describe(scenario.name, () => {
-    for (const variant of VARIANTS) {
-      if (variant.backend === nativeBackend) continue;
-      bench(variant.name, () => {
-        buildDiffDocumentModel(
-          input(scenario, {
-            wrapLines: variant.wrapLines,
-            viewport: variant.viewport,
-            measureText: variant.backend().measurer,
-          }),
-        );
-      });
-    }
+  test(scenario.name, async ({ bench }) => {
+    const variants = VARIANTS.filter((variant) => variant.backend !== nativeBackend);
+    await bench.compare(
+      ...variants.map((variant) =>
+        bench(variant.name, () => {
+          buildDiffDocumentModel(
+            input(scenario, {
+              wrapLines: variant.wrapLines,
+              viewport: variant.viewport,
+              measureText: variant.backend().measurer,
+            }),
+          );
+        }),
+      ),
+    );
   });
 }
