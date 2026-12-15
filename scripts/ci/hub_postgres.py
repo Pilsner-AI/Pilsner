@@ -36,17 +36,23 @@ def run(base):
                "--user", "postgres", "--mount", mount, "-e", "POSTGRES_HOST_AUTH_METHOD=trust",
                "-e", "POSTGRES_INITDB_ARGS=--no-sync", IMAGE, "-c", "listen_addresses=",
                "-c", "unix_socket_directories=/var/run/postgresql", timeout=180)
-        for attempt in range(300):
-            if attempt % 10 == 0 and docker("inspect", "--format", "{{.State.Status}}", ident).stdout.strip() != "running":
-                raise RuntimeError(docker("logs", "--tail", "12", ident).stderr)
+        deadline = time.monotonic() + 300
+        next_status = 0
+        while time.monotonic() < deadline:
+            if time.monotonic() >= next_status:
+                if docker("inspect", "--format", "{{.State.Status}}", ident).stdout.strip() != "running":
+                    raise RuntimeError(docker("logs", "--tail", "12", ident).stderr)
+                next_status = time.monotonic() + 5
             if ((sock / ".s.PGSQL.5432").exists()
                     and docker("exec", ident, "cat", "/proc/1/comm", required=False).stdout.strip() == "postgres"
                     and not docker("exec", ident, "pg_isready", "-h", "/var/run/postgresql",
                                    "-U", "postgres", required=False).returncode):
                 break
-            time.sleep(0.2)
+            time.sleep(0.5)
         else:
-            raise RuntimeError("PostgreSQL startup timed out")
+            logs = docker("logs", "--tail", "8", ident, required=False)
+            raise RuntimeError(f"PostgreSQL startup timed out: {logs.stderr}")
+        print("PostgreSQL ready on the isolated fixture socket", flush=True)
         for db, case in CASES.items():
             docker("exec", ident, "createdb", "-h", "/var/run/postgresql", "-U", "postgres", db)
             env = dict(os.environ, PILSNER_TEST_POSTGRES_URL=f"host={sock} user=postgres dbname={db} sslmode=disable")

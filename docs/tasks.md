@@ -8,14 +8,19 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
 | M8.09 Domain | External | Owner / coordinator | Two five-minute Wrangler device codes expired. Request another only when the owner is present. Verify the pilsner.app zone read-only; no DNS or deployment changes yet. |
-| M2.18 Terminals | Integration | Coordinator | 8ecc20b: scope, raw keys, capture, worker restart and managed access in the combined build. |
-| M2.18 Schedules | Integration | Coordinator | f4cdb99: reject heartbeat targets and retain relative-expiry receipts over restart. |
-| M2.18 Activity and mode | Integration | Coordinator | 24095fb: check bounded activity summaries, retirement, error redaction and self-mode limits. |
-| M9.10 Community export | Next | Coordinator | Rebuild from a fresh allowlist with the six MCP journeys, primary CLI workflows and final checksums. |
+| M2.18 Schedule parity | Next | Coordinator | Support more edit fields, automatic run archival and safe removal without a manual pause. Keep create/update/delete short of verified until then. |
+| M9.10 Community export | Active | Coordinator | Verify the read-only CI image at 021c47f with 18 journeys and exact checksums. |
+| M5.01 PostgreSQL | Active | Coordinator | Rerun five isolated cases after a statement timeout during first schema creation. Confirm container removal. |
+| M2.11 ACP cleanup | Active | Coordinator | Verify the slower exit after session close within the original probe deadline. |
+| M2.18 Agent creation | Active | Create worker | Exercise provider/model, prompt, caller parentage, launch settings and policy against a synthetic provider. |
+| M2.18 Agent actions | Active | Actions worker | Confirm prompt delivery, cancel, queue holds and reversible archive over MCP. |
+| M2.18 Workspace actions | Active | Workspace worker | Verify directory adoption, worktree creation, replay and safe archive without losing local files. |
 | M0.08 GitHub administration | External | Owner | Current development uses direct main pushes. Organization migration, GitHub App and PR workflow follow the core build. |
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
+
+- M2.18 `8ecc20b`: six MCP journeys and host/service journeys passed together. Includes terminal ownership and keys, activity redaction and mode checks, plus new-agent schedule filtering and receipt replay. The managed-host suite passed six tests.
 
 - M2.18 Agent discovery: exact counts, attention order, ranked search, disabled providers, workspace boundaries, private tab labels and legacy listing. See tests/mcp_workspace_journey.py and the storage automation_directory tests.
 

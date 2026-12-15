@@ -106,6 +106,16 @@ The repository deploy key allows push but not Actions or repository administrati
 
 ## Local tool integration
 
+At 8ecc20b the real CLI, companion, daemon and terminal worker passed the
+workspace, provider, activity, schedule, terminal and script journeys, plus
+the original host and service journeys. Tests used Linux PTYs and disposable
+local providers. Managed-host formatting, strict Clippy and six tests passed.
+The new schedule cases covered relative-expiry retries, changed-key input,
+manual run replay, target separation and history. Activity tests omitted
+retired events and raw provider failures. A bound terminal kept its name
+and workspace across daemon restart, accepted modified and literal keys
+and refused a terminal owned by a different workspace.
+
 The stdio fixture starts a temporary daemon, opens two workspaces on one
 directory and verifies filtering, explicit launch context, archival,
 metadata patches, prefix handling and persistence across two restarts.

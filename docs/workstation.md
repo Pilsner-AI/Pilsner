@@ -63,7 +63,9 @@ a persistent service or change the system daemon. Stop it after the job.
 The engine has a read-only system filesystem with a single writable project
 directory. It starts a private containerd in the same mount namespace. The
 default network bridge and firewall changes are disabled. Its three-hour
-runtime limit is a fallback, not a substitute for stopping it. Only use the
+runtime limit is a fallback, not a substitute for stopping it. Startup
+checks the private socket's Docker ping endpoint because the listener can
+appear before the image store is ready. Only use the
 engine with trusted workloads. Do not run customer or provider code there.
 The local CI check rejects a missing engine, a different socket, temporary
 storage on the boot drive, or an unexpected Docker data root. Other machines

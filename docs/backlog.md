@@ -21,5 +21,13 @@ are not a percent-complete estimate.
 Directory follow-up: measure large snapshots and concurrent reconnects on
 reference hardware. Verify native clients and very large paginated fallbacks.
 
+MCP scheduling: preserve direct job creation with relative expiry and the
+separate existing-agent heartbeat scope. Remaining gaps include automatic
+archival, worktree targets, broader edits and safe deletion of active
+schedules. MCP terminal coverage is Linux only. Recheck native key modes
+and capture on Windows and macOS. Qualify provider settings with real
+vendors and support self-mode transitions only when the host can prove
+the new permissions stay within the current mode.
+
 Vendor-operated remote control and managed cloud agents (M10 and M11) are
 deferred. They are not prerequisites for any self-hosted build.
