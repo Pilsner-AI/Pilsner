@@ -3,6 +3,7 @@ mod directory;
 mod timeline;
 use axum::extract::ws::{Message, WebSocket};
 use pilsner_storage::{Agent, Project, Workspace};
+use pilsner_terminal_bridge::{Frame, TerminalBridge};
 use std::collections::HashSet;
 use subtle::ConstantTimeEq;
 
@@ -44,7 +45,7 @@ async fn send(ws: &mut WebSocket, frame: Value) -> Result<()> {
     .await??;
     Ok(())
 }
-async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<()> {
+async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<Value> {
     let first = tokio::time::timeout(Duration::from_secs(10), ws.recv())
         .await?
         .context("socket closed")??;
@@ -94,7 +95,8 @@ async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<()> {
     );
     send(ws,session_frame("status",json!({"status":"server_info","protocolVersion":1,"serverId":host.server_id,
        "hostname":"Pilsner","version":env!("CARGO_PKG_VERSION"),"localCredentialAuth":true,"passwordConfigured":pass.is_some(),
-       "features":{"workspaceMultiplicity":true,"projectList":true,"pilsnerProjection":true,"providersSnapshot":true}}))).await
+       "features":{"workspaceMultiplicity":true,"projectList":true,"pilsnerProjection":true,"providersSnapshot":true,"terminalCollection":true,"terminal-restore-modes":true}}))).await?;
+    Ok(hello["capabilities"].clone())
 }
 async fn handle(h: &Arc<Host>, m: &Value, watch: &mut HashSet<String>) -> Result<Value> {
     let req = &m["requestId"];
@@ -294,15 +296,23 @@ async fn handle(h: &Arc<Host>, m: &Value, watch: &mut HashSet<String>) -> Result
 
 pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
     let mut stop = h.stop.subscribe();
-    if *stop.borrow() || authenticate(&mut ws, &h).await.is_err() {
+    if *stop.borrow() {
         return;
     }
+    let Ok(capabilities) = authenticate(&mut ws, &h).await else {
+        return;
+    };
+    let mut terminals: Option<TerminalBridge> = None;
     let mut updates = h.events.subscribe();
     let mut watches = HashSet::new();
     let mut viewed = HashMap::<String, String>::new();
     loop {
         tokio::select! {
             _=stop.changed()=>break,
+            next=async {terminals.as_mut().expect("guarded").recv().await}, if terminals.is_some()=>{
+                let Some(frame)=next else{break};
+                if output(&mut ws,frame).await.is_err(){break;}
+            },
             next=updates.recv()=>{
                 let Ok(ev)=next else{break};
                 if let Some(id)=ev["agentId"].as_str(){
@@ -326,6 +336,13 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                         if v["type"]!="session"{continue;}
                         let m=&v["message"];
                         if m["type"]=="client_heartbeat"{continue;}
+                        if TerminalBridge::json_access(m).is_some() && (m["type"]!="subscription.release.request" ||
+                           terminals.as_ref().is_some_and(|t|t.owns_subscription(m["subscriptionId"].as_str().unwrap_or("")))){
+                            let frames=terminal_request(&h,&mut terminals,m,capabilities["terminal_chunked_replay"]==true).await
+                                .unwrap_or_else(|e|vec![Frame::Json(protocol_error(&m["requestId"],&e.to_string()))]);
+                            for frame in frames{if output(&mut ws,frame).await.is_err(){return;}}
+                            continue;
+                        }
                         if m["type"]=="agent.timeline.set_subscription.request"{
                             let ids:Vec<String>=serde_json::from_value(m["agentIds"].clone()).unwrap_or_default();
                             if ids.len()>1024{break;}
@@ -344,6 +361,10 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                         if terminate{h.request_stop();break}
                         if !ok{break}
                     },
+                    Message::Binary(bytes)=>{
+                        if TerminalBridge::binary_access(&bytes).is_some() && let Some(bridge)=&mut terminals
+                            && bridge.handle_binary(&bytes).await.is_err(){break}
+                    },
                     Message::Close(_)=>break,
                     Message::Ping(b)=>if ws.send(Message::Pong(b)).await.is_err(){break},
                     _=>{}
@@ -351,4 +372,43 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
             }
         }
     }
+}
+async fn output(ws: &mut WebSocket, frame: Frame) -> Result<()> {
+    match frame {
+        Frame::Json(v) => send(ws, v).await,
+        Frame::Binary(bytes) => {
+            tokio::time::timeout(
+                Duration::from_secs(10),
+                ws.send(Message::Binary(bytes.into())),
+            )
+            .await??;
+            Ok(())
+        }
+    }
+}
+async fn terminal_request(
+    host: &Host,
+    t: &mut Option<TerminalBridge>,
+    m: &Value,
+    chunked: bool,
+) -> Result<Vec<Frame>> {
+    let cwd = if let Some(w) = m["workspaceId"].as_str() {
+        let id = w.to_owned();
+        let ws = host.db.call(move |db| db.workspace(&id)).await?;
+        ensure!(!ws.archived, "workspace archived");
+        Some(PathBuf::from(ws.cwd))
+    } else {
+        None
+    };
+    if t.is_none() {
+        *t = Some(TerminalBridge::new(
+            host.terminal().await?,
+            host.terminals.clone(),
+            chunked,
+        ));
+    }
+    t.as_mut()
+        .context("terminal worker unavailable")?
+        .handle_json(m, cwd.as_deref())
+        .await
 }

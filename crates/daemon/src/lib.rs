@@ -57,6 +57,7 @@ struct Host {
     stop: watch::Sender<bool>,
     events: broadcast::Sender<Value>,
     workers: Mutex<HashMap<String, execution::Worker>>,
+    terminals: pilsner_terminal_bridge::TerminalCatalog,
 }
 impl Host {
     fn request_stop(&self) {
@@ -117,6 +118,7 @@ pub async fn serve(home: PathBuf, listen: Option<String>, web: Option<PathBuf>) 
         stop,
         events: broadcast::channel(1024).0,
         workers: Mutex::new(HashMap::new()),
+        terminals: Default::default(),
     });
     let mut router = Router::new()
         .route("/ws", get(upgrade))

@@ -16,6 +16,7 @@ const cwd=join(home,"Orchard");
 mkdirSync(cwd);
 writeFileSync(join(home,"config.json"),JSON.stringify({listen:"127.0.0.1:0",providers:{codex:{command:"python3",args:[fixture,"codex"]}}}));
 const inbox=[];
+const binary=[];
 let active=false,ws;
 const timer=setTimeout(()=>{console.error("No reply from the daemon");ws?.terminate()},15000);
 async function rpc(type,params={}){
@@ -25,6 +26,7 @@ async function rpc(type,params={}){
   ws.send(JSON.stringify(v));
   while(true){
     if(!inbox.length)await once(ws,"message");
+    if(!inbox.length)continue;
     const frame=WSOutboundMessageSchema.parse(inbox.shift());
     if(frame.message?.payload?.requestId===requestId){
       assert.notEqual(frame.message.type,"error",type);
@@ -37,7 +39,7 @@ try{
   active=true;
   const {listen}=JSON.parse(readFileSync(join(home,"runtime/endpoint.json")));
   ws=new WebSocket("ws://"+listen+"/ws");
-  ws.on("message",data=>inbox.push(JSON.parse(data)));
+  ws.on("message",(data,isBinary)=>isBinary ? binary.push(data) : inbox.push(JSON.parse(data)));
   await once(ws,"open");
   const hello={type:"hello",protocolVersion:1,clientId:randomUUID(),clientType:"cli",auth:{kind:"localCredential",token:readFileSync(join(home,"runtime/local-credential"),"utf8")}};
   WSInboundMessageSchema.parse(hello);
@@ -67,10 +69,37 @@ try{
   assert.equal(catchup.entries.length,0);
   const reset=await rpc("fetch_agent_timeline_request",{agentId:agent.id,direction:"after",cursor:{epoch:"retired",seq:1}});
   assert.equal(reset.reset,true);
+  const {terminal}=await rpc("create_terminal_request",{cwd,workspaceId:workspace.id,command:"/bin/sh"});
+  const terminalId=terminal.id;
+  const live=await rpc("subscribe_terminal_request",{terminalId,restore:{mode:"live"}});
+  assert.equal(live.error,null);
+  ws.send(Buffer.concat([Buffer.from([2,live.slot]),Buffer.from("echo $((336 * 7))\r")]));
+  for(let attempt=0;attempt<50 && !binary.some(b=>b.includes("2352"));attempt++)
+    await new Promise(resolve=>setTimeout(resolve,20));
+  assert.ok(binary.some(b=>b[0]===1&&b[1]===live.slot&&b.includes("2352")));
+  ws.close();
+  await once(ws,"close");
+  inbox.length=0;binary.length=0;
+  ws=new WebSocket("ws://"+listen+"/ws");
+  ws.on("message",(data,isBinary)=>isBinary ? binary.push(data) : inbox.push(JSON.parse(data)));
+  await once(ws,"open");
+  ws.send(JSON.stringify({...hello,clientId:randomUUID()}));
+  await once(ws,"message");
+  assert.equal(WSOutboundMessageSchema.parse(inbox.shift()).message.payload.status,"server_info");
+  const capture=await rpc("capture_terminal_request",{terminalId,stripAnsi:true});
+  assert.ok(capture.lines.some(l=>l.includes("2352")));
+  const end=await rpc("kill_terminal_request",{terminalId});
+  assert.equal(end.success,true);
+  console.log("PASS: real PTY interactive input, binary output, disconnect, reattach and kill.");
   console.log("PASS: pinned v0.21.3 schema accepted host hello, config, directory, provider, chat and timeline frames.");
 }finally{
   clearTimeout(timer);
   ws?.terminate();
   if(active)cli("daemon","stop");
+  try {
+    const record=join(home,"runtime/worker.json");
+    const {pid}=JSON.parse(readFileSync(record));
+    if(readFileSync("/proc/"+pid+"/cmdline","utf8").split("\0").includes(record))process.kill(pid,"SIGTERM");
+  } catch (e) { if(e.code!=="ENOENT")throw e; }
   rmSync(home,{force:true,recursive:true});
 }

@@ -74,7 +74,25 @@ with tempfile.TemporaryDirectory(prefix="pilsner-") as d:
         assert run("wait",agent["id"])["status"] == "idle"
         history=run("logs",agent["id"])
         assert [e["data"]["text"] for e in history if e["kind"]=="text_delta"] == ["hello","again"], history
-        print("PASS: isolated CLI, authenticated daemon, receipt replay, Git, provider, PTY reattach and resumed timeline")
+        def companion(name, *args, request=None):
+            return subprocess.run([binary.with_name("pilsner-" + name), "--home", home, "--cli", binary, *args],
+                                  input=request, env=env, capture_output=True, text=True, timeout=20, check=True).stdout
+        messages = [
+            {"id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}},
+            {"method":"notifications/initialized"},
+            {"id":2,"method":"tools/call","params":{"name":"list_workspaces","arguments":{}}}
+        ]
+        batch = "".join(json.dumps({"jsonrpc":"2.0",**msg})+"\n" for msg in messages)
+        replies = [json.loads(line) for line in companion("mcp",request=batch).splitlines()]
+        assert [reply["id"] for reply in replies]==[1,2]
+        assert ws["id"] in json.dumps(replies[-1]["result"])
+        job=json.loads(companion("automation","cron","--expression","0 5 * * *","--name","Manual fixture",
+                                 "--prompt","review","--agent",agent["id"],"--paused"))
+        assert not job["enabled"]
+        assert json.loads(companion("automation","run-once",job["id"]))["status"]=="accepted"
+        run("wait",agent["id"])
+        assert any(e["data"].get("text")=="review" for e in run("logs",agent["id"]) if e["kind"]=="text_delta")
+        print("PASS: CLI, authenticated daemon, receipt replay, Git, PTY reattach, resumed provider, MCP and manual schedule dispatch")
     finally:
         if live is not None:
             run("daemon","stop")

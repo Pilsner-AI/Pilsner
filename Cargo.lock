@@ -2000,6 +2000,7 @@ dependencies = [
  "pilsner-runtime",
  "pilsner-storage",
  "pilsner-terminal",
+ "pilsner-terminal-bridge",
  "pilsner-workspaces",
  "serde",
  "serde_json",
@@ -2155,6 +2156,20 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+ "vt100",
+]
+
+[[package]]
+name = "pilsner-terminal-bridge"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "pilsner-terminal",
+ "serde",
+ "serde_json",
+ "tempfile",
  "tokio",
  "uuid",
  "vt100",
