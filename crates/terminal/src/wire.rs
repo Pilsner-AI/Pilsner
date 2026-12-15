@@ -1,6 +1,6 @@
 use crate::{
-    CreateTerminal, ScriptInfo, TerminalError, TerminalInfo, TerminalManager, TerminalOutput,
-    TerminalReplay,
+    CreateTerminal, ScriptInfo, TerminalCapture, TerminalCaptureOptions, TerminalError,
+    TerminalInfo, TerminalManager, TerminalOutput, TerminalReplay,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -99,6 +99,8 @@ struct Hello {
     script_capability: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     script_inventory_capability: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    terminal_tools_capability: bool,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -110,6 +112,20 @@ fn is_false(value: &bool) -> bool {
 enum Request {
     Create {
         options: CreateTerminal,
+    },
+    CreateBound {
+        options: CreateTerminal,
+        workspace: String,
+        name: Option<String>,
+    },
+    CaptureLines {
+        id: String,
+        options: TerminalCaptureOptions,
+    },
+    SendKeys {
+        id: String,
+        keys: String,
+        literal: bool,
     },
     List,
     Input {
@@ -155,12 +171,17 @@ enum Response {
         scripts: bool,
         #[serde(default, skip_serializing_if = "is_false")]
         script_inventory: bool,
+        #[serde(default, skip_serializing_if = "is_false")]
+        terminal_tools: bool,
     },
     Error {
         message: String,
     },
     Created {
         terminal: TerminalInfo,
+    },
+    Captured {
+        capture: TerminalCapture,
     },
     Listed {
         terminals: Vec<TerminalInfo>,
@@ -229,6 +250,7 @@ pub struct TerminalClient {
     descriptor: WorkerDescriptor,
     scripts: bool,
     script_inventory: bool,
+    terminal_tools: bool,
 }
 
 impl TerminalClient {
@@ -292,8 +314,10 @@ impl TerminalClient {
             descriptor,
             scripts: false,
             script_inventory: false,
+            terminal_tools: false,
         };
-        let (_, scripts, script_inventory) = client.authenticate(true).await?;
+        let (_, scripts, script_inventory, terminal_tools) = client.authenticate(true).await?;
+        client.terminal_tools = terminal_tools;
         client.scripts = scripts;
         client.script_inventory = script_inventory;
         Ok(client)
@@ -306,7 +330,7 @@ impl TerminalClient {
     async fn authenticate(
         &self,
         script_capability: bool,
-    ) -> Result<(Stream, bool, bool), TerminalError> {
+    ) -> Result<(Stream, bool, bool, bool), TerminalError> {
         #[cfg(unix)]
         let connection = Stream::connect(&self.descriptor.endpoint);
         #[cfg(windows)]
@@ -328,6 +352,7 @@ impl TerminalClient {
                 token: self.descriptor.token.clone(),
                 script_capability,
                 script_inventory_capability: script_capability,
+                terminal_tools_capability: script_capability,
             },
         )
         .await?;
@@ -338,7 +363,8 @@ impl TerminalClient {
             Ok(Response::Authenticated {
                 scripts,
                 script_inventory,
-            }) => Ok((stream, scripts, script_inventory)),
+                terminal_tools,
+            }) => Ok((stream, scripts, script_inventory, terminal_tools)),
             _ => Err(TerminalError::Authentication),
         }
     }
@@ -365,6 +391,71 @@ impl TerminalClient {
             Response::Created { terminal } => Ok(terminal),
             _ => Err(protocol("invalid create reply")),
         }
+    }
+
+    pub fn supports_terminal_tools(&self) -> bool {
+        self.terminal_tools
+    }
+
+    fn check_terminal_tools(&self) -> Result<(), TerminalError> {
+        if self.terminal_tools {
+            Ok(())
+        } else {
+            Err(TerminalError::ToolsUnavailable)
+        }
+    }
+
+    pub async fn create_bound(
+        &self,
+        options: CreateTerminal,
+        workspace: &str,
+        name: Option<String>,
+    ) -> Result<TerminalInfo, TerminalError> {
+        self.check_terminal_tools()?;
+        match self
+            .request(Request::CreateBound {
+                options,
+                workspace: workspace.into(),
+                name,
+            })
+            .await?
+        {
+            Response::Created { terminal } => Ok(terminal),
+            _ => Err(protocol("invalid bound create reply")),
+        }
+    }
+
+    pub async fn capture_lines(
+        &self,
+        id: &str,
+        options: TerminalCaptureOptions,
+    ) -> Result<TerminalCapture, TerminalError> {
+        self.check_terminal_tools()?;
+        match self
+            .request(Request::CaptureLines {
+                id: id.into(),
+                options,
+            })
+            .await?
+        {
+            Response::Captured { capture } => Ok(capture),
+            _ => Err(protocol("invalid capture lines reply")),
+        }
+    }
+
+    pub async fn send_keys(
+        &self,
+        id: &str,
+        keys: String,
+        literal: bool,
+    ) -> Result<(), TerminalError> {
+        self.check_terminal_tools()?;
+        self.mutation(Request::SendKeys {
+            id: id.into(),
+            keys,
+            literal,
+        })
+        .await
     }
 
     pub async fn list(&self) -> Result<Vec<TerminalInfo>, TerminalError> {
@@ -545,6 +636,7 @@ async fn handle(
         &Response::Authenticated {
             scripts: hello.script_capability,
             script_inventory: hello.script_inventory_capability,
+            terminal_tools: hello.terminal_tools_capability,
         },
     )
     .await?;
@@ -573,6 +665,22 @@ async fn handle(
             .create(options)
             .await
             .map(|terminal| Response::Created { terminal }),
+        Request::CreateBound {
+            options,
+            workspace,
+            name,
+        } => terminals
+            .create_bound(options, workspace, name)
+            .await
+            .map(|terminal| Response::Created { terminal }),
+        Request::CaptureLines { id, options } => terminals
+            .capture_lines(&id, options)
+            .await
+            .map(|capture| Response::Captured { capture }),
+        Request::SendKeys { id, keys, literal } => terminals
+            .send_keys(&id, keys, literal)
+            .await
+            .map(|()| Response::Ok),
         Request::List => Ok(Response::Listed {
             terminals: terminals.list().await,
         }),
@@ -858,6 +966,11 @@ mod tests {
         assert!(matches!(
             client.script_inventory().await,
             Err(TerminalError::ScriptUnavailable)
+        ));
+        assert!(!client.supports_terminal_tools());
+        assert!(matches!(
+            client.send_keys("terminal", "Enter".into(), false).await,
+            Err(TerminalError::ToolsUnavailable)
         ));
         assert!(client.list().await.unwrap().is_empty());
         worker.await.unwrap();

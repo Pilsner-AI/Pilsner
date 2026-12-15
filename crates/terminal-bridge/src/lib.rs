@@ -33,6 +33,18 @@ pub enum Access {
 #[derive(Clone, Default)]
 pub struct TerminalCatalog(Arc<Mutex<HashMap<String, TerminalMeta>>>);
 
+impl TerminalCatalog {
+    /// Live compatibility metadata for terminals created or renamed by the bridge.
+    pub fn metadata(&self, id: &str) -> (Option<String>, Option<String>) {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(id)
+            .map(|entry| (entry.workspace.clone(), entry.name.clone()))
+            .unwrap_or_default()
+    }
+}
+
 #[derive(Default)]
 struct TerminalMeta {
     name: Option<String>,
@@ -383,17 +395,30 @@ impl TerminalBridge {
             }
         };
         let name = optional_field(msg, "name")?.map(str::to_owned);
-        let terminal = self
-            .client
-            .create(CreateTerminal {
-                cwd,
-                program,
-                args,
-                env: [("TERM".into(), "xterm-256color".into())].into(),
-                rows: size.rows,
-                cols: size.cols,
-            })
-            .await?;
+        let default_name = program
+            .file_name()
+            .and_then(|p| p.to_str())
+            .unwrap_or("Terminal")
+            .to_owned();
+        let options = CreateTerminal {
+            cwd,
+            program,
+            args,
+            env: [("TERM".into(), "xterm-256color".into())].into(),
+            rows: size.rows,
+            cols: size.cols,
+        };
+        let terminal = if let Some(workspace) = ws.filter(|_| self.client.supports_terminal_tools())
+        {
+            let worker_name = name.clone().filter(|name| {
+                !name.trim().is_empty() && name.len() <= 128 && !name.chars().any(char::is_control)
+            });
+            self.client
+                .create_bound(options, workspace, worker_name.or(Some(default_name)))
+                .await?
+        } else {
+            self.client.create(options).await?
+        };
         let mut catalog = self.catalog.0.lock().unwrap_or_else(|e| e.into_inner());
         let entry = catalog.entry(terminal.id.clone()).or_default();
         entry.name = name;
@@ -682,7 +707,9 @@ fn filter_inventory(
         .filter(|t| t.exit_code.is_none())
         .filter_map(|term| {
             let meta = catalog.get(&term.id);
-            let workspace = meta.and_then(|m| m.workspace.as_deref());
+            let workspace = meta
+                .and_then(|m| m.workspace.as_deref())
+                .or(term.workspace.as_deref());
             let matches = match (&filter.workspace, workspace) {
                 (Some(wanted), Some(actual)) => wanted == actual,
                 _ => filter
@@ -709,13 +736,17 @@ fn info(
         .file_name()
         .and_then(|p| p.to_str())
         .unwrap_or("Terminal");
-    let name = meta.and_then(|m| m.name.as_deref()).unwrap_or(program);
+    let name = meta
+        .and_then(|m| m.name.as_deref())
+        .or(term.name.as_deref())
+        .unwrap_or(program);
     let mut out = json!({"id":term.id,"name":name,"cwd":term.cwd});
     if let Some(title) = meta.and_then(|m| m.title.as_deref()) {
         out["title"] = json!(title);
     }
     if let Some(workspace) = meta
         .and_then(|m| m.workspace.as_deref())
+        .or(term.workspace.as_deref())
         .or(fallback_workspace)
     {
         out["workspaceId"] = json!(workspace);

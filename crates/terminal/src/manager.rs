@@ -26,6 +26,12 @@ pub enum TerminalError {
     Dimensions,
     #[error("terminal input frame is too large")]
     InputLimit,
+    #[error("terminal capture is too large; request a smaller line range")]
+    CaptureLimit,
+    #[error("the running terminal worker does not support MCP terminal operations")]
+    ToolsUnavailable,
+    #[error("invalid terminal workspace or name")]
+    ToolRegistration,
     #[error("terminal quota exceeded")]
     Capacity,
     #[error("terminal worker is retiring")]
@@ -65,6 +71,24 @@ pub struct TerminalInfo {
     pub cols: u16,
     pub pid: Option<u32>,
     pub exit_code: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+pub struct TerminalCaptureOptions {
+    pub start: Option<i64>,
+    pub end: Option<i64>,
+    pub strip_ansi: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalCapture {
+    pub lines: Vec<String>,
+    pub total_lines: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -95,11 +119,68 @@ pub struct TerminalOutput {
 
 struct Screen {
     info: TerminalInfo,
-    parser: vt100::Parser,
+    parser: vt100::Parser<crate::keys::InputModes>,
     revision: u64,
 }
 
 impl Screen {
+    fn capture_lines(
+        &mut self,
+        options: TerminalCaptureOptions,
+    ) -> Result<TerminalCapture, TerminalError> {
+        let rows = usize::from(self.info.rows);
+        let cols = self.info.cols;
+        let screen = self.parser.screen_mut();
+        screen.set_scrollback(usize::MAX);
+        let history = screen.scrollback();
+        let total = history + rows;
+        let oldest = |index: i64| {
+            let total = total as i64;
+            let index = if index < 0 {
+                total.saturating_add(index)
+            } else {
+                index
+            };
+            index.clamp(0, total - 1) as usize
+        };
+        let start = options.start.map(oldest).unwrap_or(0);
+        let end = options.end.map(oldest).unwrap_or(total - 1);
+        let result = (|| {
+            let mut lines = Vec::new();
+            let mut encoded_size = 0;
+            let mut offset = start;
+            while offset <= end {
+                let (scrollback, skip, count) = if offset < history {
+                    (history - offset, 0, (history - offset).min(rows))
+                } else {
+                    (0, offset - history, total - offset)
+                };
+                screen.set_scrollback(scrollback);
+                let take = count.min(end - offset + 1);
+                // The upstream capture reads cell text. Formatting attributes are
+                // never emitted, including when the caller sets stripAnsi=false.
+                for line in screen.rows(0, cols).skip(skip).take(take) {
+                    let line = line.trim_end();
+                    encoded_size += serde_json::to_vec(line)
+                        .map_err(|err| TerminalError::Protocol(err.to_string()))?
+                        .len()
+                        + 1;
+                    if encoded_size > 192 * 1024 {
+                        return Err(TerminalError::CaptureLimit);
+                    }
+                    lines.push(line.to_owned());
+                }
+                offset += take;
+            }
+            Ok(TerminalCapture {
+                lines,
+                total_lines: total,
+            })
+        })();
+        screen.set_scrollback(0);
+        result
+    }
+
     fn capture(&mut self) -> TerminalReplay {
         let (rows, cols) = (self.info.rows, self.info.cols);
         let screen = self.parser.screen_mut();
@@ -199,7 +280,7 @@ impl TerminalManager {
 
     pub async fn create(&self, options: CreateTerminal) -> Result<TerminalInfo, TerminalError> {
         let state = self.clone();
-        tokio::task::spawn_blocking(move || state.open(options))
+        tokio::task::spawn_blocking(move || state.open(options, None, None))
             .await
             .map_err(blocking_result)?
     }
@@ -218,15 +299,59 @@ impl TerminalManager {
         true
     }
 
-    fn open(&self, options: CreateTerminal) -> Result<TerminalInfo, TerminalError> {
+    pub(crate) async fn create_bound(
+        &self,
+        options: CreateTerminal,
+        workspace: String,
+        name: Option<String>,
+    ) -> Result<TerminalInfo, TerminalError> {
+        if validate_script_key(&workspace, name.as_deref()).is_err() {
+            return Err(TerminalError::ToolRegistration);
+        }
+        let state = self.clone();
+        tokio::task::spawn_blocking(move || state.open(options, Some(workspace), name))
+            .await
+            .map_err(blocking_result)?
+    }
+
+    fn open(
+        &self,
+        options: CreateTerminal,
+        workspace: Option<String>,
+        name: Option<String>,
+    ) -> Result<TerminalInfo, TerminalError> {
         let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if state.retiring {
             return Err(TerminalError::Retiring);
         }
+        // Exited MCP shells no longer participate in the live catalog.
+        state.terminals.retain(|_, terminal| {
+            let info = &terminal
+                .state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .info;
+            !matches!(terminal.control, Control::Interactive(_))
+                || info.workspace.is_none()
+                || info.exit_code.is_none()
+        });
         if state.terminals.len() >= MAX_ACTIVE {
             return Err(TerminalError::Capacity);
         }
-        let (info, terminal) = Self::open_terminal(options, false)?;
+        let name = name.or_else(|| {
+            workspace.as_ref().map(|_| {
+                let count = state
+                    .terminals
+                    .values()
+                    .filter(|terminal| {
+                        let state = terminal.state.lock().unwrap_or_else(|e| e.into_inner());
+                        state.info.cwd == options.cwd && state.info.exit_code.is_none()
+                    })
+                    .count();
+                format!("Terminal {}", count + 1)
+            })
+        });
+        let (info, terminal) = Self::open_terminal(options, false, workspace, name)?;
         state.terminals.insert(info.id.clone(), terminal);
         Ok(info)
     }
@@ -234,6 +359,8 @@ impl TerminalManager {
     fn open_terminal(
         options: CreateTerminal,
         script: bool,
+        workspace: Option<String>,
+        name: Option<String>,
     ) -> Result<(TerminalInfo, Arc<Terminal>), TerminalError> {
         let size = dimensions(options.rows, options.cols)?;
         let pair = native_pty_system().openpty(size).map_err(pty)?;
@@ -257,6 +384,8 @@ impl TerminalManager {
             cols: options.cols,
             pid: child.process_id(),
             exit_code: None,
+            workspace,
+            name,
         };
         let (output, _) = broadcast::channel(256);
         let (control, stop) = if script {
@@ -268,7 +397,12 @@ impl TerminalManager {
         let terminal = Arc::new(Terminal {
             state: Mutex::new(Screen {
                 info: info.clone(),
-                parser: vt100::Parser::new(size.rows, size.cols, HISTORY_ROWS),
+                parser: vt100::Parser::new_with_callbacks(
+                    size.rows,
+                    size.cols,
+                    HISTORY_ROWS,
+                    crate::keys::InputModes::default(),
+                ),
                 revision: 0,
             }),
             master: Mutex::new(pair.master),
@@ -359,6 +493,48 @@ impl TerminalManager {
         })
         .await
         .map_err(blocking_result)?
+    }
+
+    pub(crate) async fn capture_lines(
+        &self,
+        id: &str,
+        options: TerminalCaptureOptions,
+    ) -> Result<TerminalCapture, TerminalError> {
+        let terminal = self.get(id)?;
+        tokio::task::spawn_blocking(move || {
+            let mut state = terminal.state.lock().unwrap_or_else(|e| e.into_inner());
+            if state.info.exit_code.is_some() {
+                return Err(TerminalError::Exited(state.info.id.clone()));
+            }
+            state.capture_lines(options)
+        })
+        .await
+        .map_err(blocking_result)?
+    }
+
+    pub(crate) async fn send_keys(
+        &self,
+        id: &str,
+        keys: String,
+        literal: bool,
+    ) -> Result<(), TerminalError> {
+        if keys.len() > crate::keys::MAX_KEYS {
+            return Err(TerminalError::InputLimit);
+        }
+        let terminal = self.get(id)?;
+        let bytes = {
+            let state = terminal.state.lock().unwrap_or_else(|e| e.into_inner());
+            if state.info.exit_code.is_some() {
+                return Err(TerminalError::Exited(state.info.id.clone()));
+            }
+            crate::keys::encode(
+                keys,
+                literal,
+                state.parser.screen().application_cursor(),
+                state.parser.callbacks(),
+            )
+        };
+        self.input(id, bytes).await
     }
 
     pub async fn resize(&self, id: &str, rows: u16, cols: u16) -> Result<(), TerminalError> {
@@ -452,7 +628,8 @@ impl TerminalManager {
             if previous.is_none() && state.terminals.len() >= MAX_ACTIVE {
                 return Err(TerminalError::Capacity);
             }
-            let (info, terminal) = Self::open_terminal(options, true)?;
+            let (info, terminal) =
+                Self::open_terminal(options, true, Some(key.0.clone()), Some(key.1.clone()))?;
             let script = Script {
                 terminal_id: info.id.clone(),
                 port,

@@ -3,6 +3,7 @@ mod activity;
 mod providers;
 mod schedules;
 mod scripts;
+mod terminals;
 mod tools;
 mod workspaces;
 
@@ -172,7 +173,9 @@ impl Server {
                 let provider_tool = providers::handles(name);
                 let activity_tool = activity::handles(name);
                 let schedule_tool = schedules::handles(name);
+                let terminal_tool = terminals::handles(name);
                 let modern = script_tool
+                    || terminal_tool
                     || provider_tool
                     || activity_tool
                     || schedule_tool
@@ -187,6 +190,13 @@ impl Server {
                     activity::prepare(name, args)
                 } else if schedule_tool {
                     schedules::prepare(name, args)
+                } else if terminal_tool {
+                    terminals::prepare(
+                        name,
+                        args,
+                        self.workspace_id.as_deref(),
+                        self.agent_id.as_deref(),
+                    )
                 } else if modern {
                     workspaces::prepare(name, args)
                 } else {

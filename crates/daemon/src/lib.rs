@@ -20,6 +20,7 @@ mod recovery;
 pub use recovery::{backup_database, restore_database};
 mod rewind;
 mod scripts;
+mod terminals;
 mod upload_frames;
 mod upload_store;
 mod uploads;

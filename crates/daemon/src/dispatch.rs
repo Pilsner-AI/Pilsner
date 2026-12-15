@@ -156,6 +156,9 @@ impl Host {
         if super::index::handles_rpc(action) {
             return self.index_rpc(action, &args).await;
         }
+        if terminals::handles(action) {
+            return self.terminal_tool(principal, action, args).await;
+        }
         if key.starts_with("automation-") && matches!(action, "agent.create" | "agent.send") {
             principal.check(self.policy.as_ref(), "schedule/run-once", &args)?;
         }
