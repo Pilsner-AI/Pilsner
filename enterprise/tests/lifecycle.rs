@@ -193,7 +193,12 @@ fn renewals_reassignment_and_revocation_survive_restart_and_prevent_rollback() {
             .iter()
             .map(|item| item.kind.as_str())
             .collect::<Vec<_>>(),
-        ["license_installed", "license_revoked"]
+        [
+            "machine_slot_removed",
+            "license_installed",
+            "machine_slot_removed",
+            "license_revoked"
+        ]
     );
     assert!(db.audit_events("beta", 0, 100).unwrap().is_empty());
 }
@@ -349,4 +354,80 @@ async fn management_authentication_and_policy_are_organization_scoped() {
         serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
     assert_eq!(json[0]["kind"], "license_installed");
     assert!(json[0].get("signed").is_none());
+}
+
+#[test]
+fn machine_enrollment_is_one_time_bound_to_key_and_removed_with_slot() {
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+    use pilsner_enterprise::enrollment::{EnrollmentProof, enrollment_message};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("machines.sqlite");
+    let db = store(&path);
+    db.install_license("alpha", &envelope(Domain::License, &terms()), 100)
+        .unwrap();
+    assert!(matches!(
+        db.mint_enrollment("alpha", "two", 10, 100),
+        Err(StoreError::EnterpriseInactive)
+    ));
+    let proof = |token: String| {
+        let key = SigningKey::from_bytes(&[33; 32]);
+        let public = key.verifying_key().to_bytes();
+        let message = enrollment_message("alpha", "one", &token, &public).unwrap();
+        EnrollmentProof {
+            token,
+            public_key: public.iter().map(|b| format!("{b:02x}")).collect(),
+            signature: URL_SAFE_NO_PAD.encode(key.sign(&message).to_bytes()),
+        }
+    };
+    let expired = proof(db.mint_enrollment("alpha", "one", 10, 100).unwrap());
+    assert!(matches!(
+        db.complete_enrollment("alpha", "one", &expired, 110),
+        Err(StoreError::InvalidEnrollment)
+    ));
+    let superseded = proof(db.mint_enrollment("alpha", "one", 10, 110).unwrap());
+    let current = proof(db.mint_enrollment("alpha", "one", 40, 110).unwrap());
+    assert!(matches!(
+        db.complete_enrollment("alpha", "one", &superseded, 111),
+        Err(StoreError::InvalidEnrollment)
+    ));
+    assert!(matches!(
+        db.complete_enrollment("alpha", "two", &current, 111),
+        Err(StoreError::InvalidEnrollment)
+    ));
+    let mut altered = current.clone();
+    altered.signature = URL_SAFE_NO_PAD.encode([0u8; 64]);
+    assert!(matches!(
+        db.complete_enrollment("alpha", "one", &altered, 111),
+        Err(StoreError::InvalidEnrollment)
+    ));
+    let identity = db
+        .complete_enrollment("alpha", "one", &current, 111)
+        .unwrap();
+    assert_eq!(identity.public_key, current.public_key);
+    assert!(matches!(
+        db.complete_enrollment("alpha", "one", &current, 112),
+        Err(StoreError::InvalidEnrollment)
+    ));
+    assert!(matches!(
+        db.mint_enrollment("alpha", "one", 20, 112),
+        Err(StoreError::MachineAlreadyEnrolled)
+    ));
+    drop(db);
+    let db = store(&path);
+    assert_eq!(
+        db.machine_identity("alpha", "one", 113).unwrap(),
+        Some(identity)
+    );
+    let mut removed = terms();
+    removed.revision = 2;
+    removed.machine_ids.clear();
+    db.install_license("alpha", &envelope(Domain::License, &removed), 114)
+        .unwrap();
+    let mut reactivated = terms();
+    reactivated.revision = 3;
+    db.install_license("alpha", &envelope(Domain::License, &reactivated), 115)
+        .unwrap();
+    assert_eq!(db.machine_identity("alpha", "one", 116).unwrap(), None);
+    assert!(db.mint_enrollment("alpha", "one", 10, 116).is_ok());
 }
