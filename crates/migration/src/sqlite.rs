@@ -142,97 +142,128 @@ fn import_timeline(
     Ok(())
 }
 
+struct QueueRow {
+    agent: String,
+    id_json: String,
+    id: String,
+    keep_id: bool,
+    seq: i64,
+    at: String,
+    text_json: String,
+    text: String,
+    state: String,
+    attachments: String,
+    source: Option<String>,
+    session_mode: Option<String>,
+    provider_switch: Option<String>,
+    unarchive: bool,
+    clear_permissions: bool,
+    urgency: Option<String>,
+    held: bool,
+    attempted: Option<String>,
+    fingerprint: Option<String>,
+    known_agent: bool,
+}
+
 fn import_queue(
     db: &Connection,
     out: &Transaction<'_>,
     report: &mut MigrationReport,
 ) -> Result<()> {
+    let mut recipients = db.prepare(
+        "SELECT recipient_id,next_seq FROM agent_message_queue_recipients ORDER BY recipient_id",
+    )?;
+    let mut positions = recipients.query([])?;
+    while let Some(row) = positions.next()? {
+        out.execute(
+            "INSERT INTO paseo_import_queue_recipients VALUES (?1,?2)",
+            params![row.get::<_, String>(0)?, row.get::<_, i64>(1)?],
+        )?;
+    }
     let mut query = db.prepare(
-        "SELECT recipient_id,id_json,seq,enqueued_at,text_json,state,
-                attachments_json,source_json,session_mode_json,provider_switch_json,urgency,
-                dispatch_attempted_at
+        "SELECT recipient_id,id_json,seq,enqueued_at,text_json,state,attachments_json,source_json,
+         session_mode_json,provider_switch_json,unarchive,clear_pending_permissions,urgency,
+         held,dispatch_attempted_at,fingerprint_json
          FROM agent_message_queue_items ORDER BY recipient_id,seq",
     )?;
     let mut rows = query.query([])?;
     let mut agent_exists = out.prepare_cached("SELECT 1 FROM agents WHERE id=?1")?;
     let mut existing = HashSet::new();
     let mut queue = Vec::new();
-    let mut missing = 0usize;
-    let mut unsupported = 0usize;
     let mut duplicate = 0usize;
     let mut lossy = 0usize;
     while let Some(row) = rows.next()? {
         let agent: String = row.get(0)?;
-        if !agent_exists.exists([&agent])? {
-            missing += 1;
-            continue;
-        }
+        let known = agent_exists.exists([&agent])?;
         let id_json: String = row.get(1)?;
         let (id, id_lossy) = js_string(&id_json)?;
-        let seq: i64 = row.get(2)?;
-        let enqueued_at: String = row.get(3)?;
         let text_json: String = row.get(4)?;
         let (text, text_lossy) = js_string(&text_json)?;
-        let state: String = row.get(5)?;
-        let attachments: String = row.get(6)?;
-        if attachments != "[]"
-            || (7..=11).any(|col| {
-                row.get::<_, Option<String>>(col)
-                    .map_or(true, |field| field.is_some())
-            })
-        {
-            unsupported += 1;
-        }
-        let can_keep = !id_lossy && existing.insert(id.clone());
+        let keep_id = known && !id_lossy && existing.insert(id.clone());
         lossy += usize::from(id_lossy || text_lossy);
-        queue.push((
+        queue.push(QueueRow {
             agent,
             id_json,
             id,
-            can_keep,
-            seq,
-            enqueued_at,
+            keep_id,
+            seq: row.get(2)?,
+            at: row.get(3)?,
             text_json,
             text,
-            state,
+            state: row.get(5)?,
+            attachments: row.get(6)?,
+            source: row.get(7)?,
+            session_mode: row.get(8)?,
+            provider_switch: row.get(9)?,
+            unarchive: row.get(10)?,
+            clear_permissions: row.get(11)?,
+            urgency: row.get(12)?,
+            held: row.get(13)?,
+            attempted: row.get(14)?,
+            fingerprint: row.get(15)?,
+            known_agent: known,
+        });
+    }
+    for entry in queue {
+        let queue_id = if entry.known_agent {
+            let id = if entry.keep_id {
+                entry.id
+            } else {
+                duplicate += 1;
+                let mut hash = Sha256::new();
+                hash.update(entry.agent.as_bytes());
+                hash.update(entry.seq.to_be_bytes());
+                hash.update(entry.id_json.as_bytes());
+                let base = format!("msg_paseo_{:.32x}", hash.finalize());
+                let mut id = base.clone();
+                let mut n = 0;
+                while !existing.insert(id.clone()) {
+                    n += 1;
+                    id = format!("{base}_{n}");
+                }
+                id
+            };
+            out.execute("INSERT INTO queue(id,agent_id,prompt,held,dispatch) VALUES (?1,?2,?3,1,'imported')",
+                params![id,entry.agent,entry.text])?;
+            report.queued_held += 1;
+            report.dispatching_held += usize::from(entry.state == "dispatching");
+            Some(id)
+        } else {
+            report.queue_orphans_held += 1;
+            None
+        };
+        out.execute(
+            "INSERT INTO paseo_import_queue_metadata VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)",
+            params![queue_id,entry.agent,entry.id_json,entry.seq,entry.at,entry.state,entry.text_json,entry.attachments,
+                entry.source,entry.session_mode,entry.provider_switch,entry.unarchive,entry.clear_permissions,
+                entry.urgency,entry.held,entry.attempted,entry.fingerprint],
+        )?;
+    }
+    if report.queue_orphans_held != 0 {
+        report.warnings.push(format!(
+            "Preserved {} queued prompts for absent agents as inert rows",
+            report.queue_orphans_held
         ));
-    }
-    for (agent, original_id, mut id, keep, seq, at, text_json, text, state) in queue {
-        if !keep {
-            duplicate += 1;
-            // Source permits the same ID in different agents. Keep the
-            // original in metadata and reserve every representable original
-            // before minting any collision IDs.
-            let mut hash = Sha256::new();
-            hash.update(agent.as_bytes());
-            hash.update(seq.to_be_bytes());
-            hash.update(original_id.as_bytes());
-            let base = format!("msg_paseo_{:.32x}", hash.finalize());
-            id = base.clone();
-            let mut n = 0;
-            while !existing.insert(id.clone()) {
-                n += 1;
-                id = format!("{base}_{n}");
-            }
-        }
-        out.execute(
-            "INSERT INTO queue(id,agent_id,prompt,held,dispatch) VALUES (?1,?2,?3,1,'imported')",
-            params![id, agent, text],
-        )?;
-        out.execute(
-            "INSERT INTO paseo_import_queue_metadata VALUES (?1,?2,?3,?4,?5,?6)",
-            params![id, original_id, seq, at, state, text_json],
-        )?;
-        report.queued_held += 1;
-        report.dispatching_held += usize::from(state == "dispatching");
-    }
-    warn_count(
-        report,
-        missing,
-        "queued prompts whose agent record is absent",
-    );
-    if unsupported != 0 {
-        report.warnings.push(format!("{unsupported} held prompts had attachments, routing/delivery metadata, or provider overrides that Pilsner does not import"));
     }
     if duplicate != 0 {
         report.warnings.push(format!("Assigned {duplicate} replacement queue IDs for duplicate or unrepresentable IDs; original IDs are in import metadata"));

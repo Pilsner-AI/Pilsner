@@ -39,6 +39,7 @@ fn write(root: &Path, path: &str, value: Value) {
     fs::write(file, value.to_string()).unwrap();
 }
 
+const SESSION: &str = "6c8cef78-38ba-4bc1-a006-b4787df0fb86";
 const NOW: &str = "2026-01-01T00:00:00.000Z";
 
 fn fixture(root: &Path) -> MigrationOptions {
@@ -85,6 +86,15 @@ fn fixture(root: &Path) -> MigrationOptions {
             "persistence": {"sessionId": "native", "provider": "claude"},
             "launchEnv": {"SECRET": "never-import"}
         });
+        if id == "agt_a" {
+            item["persistence"] =
+                json!({"sessionId":SESSION,"nativeHandle":SESSION,"provider":"claude"});
+            item["runtimeInfo"] = json!({"sessionId":SESSION,"provider":"claude"});
+            item["config"]["modeId"] = json!("plan");
+        } else if id == "agt_c" {
+            item["persistence"] =
+                json!({"sessionId":SESSION,"nativeHandle":SESSION,"provider":"codex"});
+        }
         if let Some(ws) = ws {
             item["workspaceId"] = json!(ws);
         }
@@ -93,13 +103,31 @@ fn fixture(root: &Path) -> MigrationOptions {
         }
         write(&source, file, item);
     }
-    // Unsupported state must never be parsed or copied.
-    fs::create_dir(source.join("schedules")).unwrap();
-    fs::write(
-        source.join("schedules/fixture.json"),
-        "synthetic unsupported state",
-    )
-    .unwrap();
+    write(
+        &source,
+        "config.json",
+        json!({
+            "version":1,"daemon":{"listen":"127.0.0.1:7890","password":"excludedpassword"},
+            "agents":{"providers":{
+                "claude":{"enabled":false,"models":[{"id":"model-fixture","label":"excludedlabel","isDefault":true}],
+                    "env":{"API_KEY":"excludedkey"},"command":["excludedprogram","excludedarg"]},
+                "custom":{"extends":"acp","command":["excludedacp"]}
+            }},
+            "relay":{"url":"wss://excluded.example.test"}
+        }),
+    );
+    write(
+        &source,
+        "schedules/fixture.json",
+        json!({
+            "id":"fixture","name":"Scheduled fixture","prompt":"synthetic scheduled work",
+            "status":"active","cadence":{"type":"every","everyMs":1500},
+            "target":{"type":"new-agent","config":{"provider":"claude","cwd":"/some/repo","modeId":"plan",
+                "mcpServers":{"fixture":{"token":"excludedschedulekey"}},"providerOptions":{"secret":"excludedoption"}}},
+            "createdAt":NOW,"updatedAt":NOW,"nextRunAt":NOW,"lastRunAt":null,
+            "pausedAt":null,"expiresAt":null,"maxRuns":2,"runs":[{"output":"excludedrunlog"}]
+        }),
+    );
     MigrationOptions {
         source_home: source,
         destination: root.join("target.db"),
@@ -152,6 +180,13 @@ fn db_fixture(source: &Path, uncheckpointed: bool) -> Connection {
         )
         .unwrap();
     }
+    db.execute(
+        "UPDATE agent_message_queue_items SET attachments_json=?1,source_json=?2,provider_switch_json=?3,
+            session_mode_json=?4,urgency='interrupt',held=1,unarchive=1,dispatch_attempted_at=?5,fingerprint_json=?6
+         WHERE recipient_id='agt_a' AND seq=2",
+        params![r#"[{"type":"file","path":"fixture.txt"}]"#,r#"{"kind":"schedule"}"#,
+            r#"{"provider":"codex"}"#,r#""plan""#,NOW,r#""dedup-fixture""#],
+    ).unwrap();
     db
 }
 
@@ -199,7 +234,31 @@ fn imports_actual_records_and_live_committed_wal_without_source_changes_or_repla
         fs::read(opts.source_home.join("paseo.db-shm")).unwrap(),
         shm_bytes
     );
-    assert!(migrate(&opts).is_err());
+    assert_eq!(report.source_snapshot, preview.source_snapshot);
+    assert_eq!(report.sessions_resumable, 1);
+    assert_eq!(report.sessions_not_resumable, 2);
+    assert_eq!(report.schedules_disabled, 1);
+    assert_eq!(report.configuration_profiles, 1);
+    assert_eq!(report.queue_orphans_held, 1);
+    let before_reuse = fs::read(&opts.destination).unwrap();
+    let reused = migrate(&opts).unwrap();
+    assert!(reused.already_imported);
+    assert_eq!(reused.source_snapshot, report.source_snapshot);
+    assert_eq!(fs::read(&opts.destination).unwrap(), before_reuse);
+    assert!(
+        !pilsner_migration::report(&opts.destination).unwrap()["already_imported"]
+            .as_bool()
+            .unwrap()
+    );
+    let settings = pilsner_migration::configuration(&opts.destination).unwrap();
+    assert_eq!(settings["listen"], "127.0.0.1:7890");
+    assert_eq!(settings["providers"]["claude"]["disabled"], true);
+    assert_eq!(
+        settings["providers"]["claude"]["models"][0]["id"],
+        "model-fixture"
+    );
+    assert!(!settings.to_string().contains("excluded"));
+    assert!(!settings.to_string().contains("custom"));
 
     let target = Connection::open(&opts.destination).unwrap();
     let host: String = target
@@ -214,6 +273,27 @@ fn imports_actual_records_and_live_committed_wal_without_source_changes_or_repla
         )
         .unwrap();
     assert_eq!(state, ("idle".into(), None, "agt_a".into()));
+    let native: (String, String) = target
+        .query_row(
+            "SELECT session_id,mode_id FROM agents WHERE id='agt_a'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(native, (SESSION.into(), "plan".into()));
+    let schedule: (bool, Option<i64>, String) = target
+        .query_row(
+            "SELECT enabled,next_run,config FROM schedules WHERE id='fixture'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert!(!schedule.0 && schedule.1.is_none());
+    let saved: serde_json::Value = serde_json::from_str(&schedule.2).unwrap();
+    assert_eq!(saved["sourceStatus"], "active");
+    assert_eq!(saved["cadence"]["everyMs"], 1500);
+    assert_eq!(saved["sourceRunCount"], 1);
+    assert!(!schedule.2.contains("excluded"));
     let ws: (String, String) = target.query_row(
         "SELECT kind, json_extract(metadata,'$.worktreeRoot') FROM workspaces WHERE id='wks_source'", [],
         |r| Ok((r.get(0)?, r.get(1)?)),
@@ -251,6 +331,32 @@ fn imports_actual_records_and_live_committed_wal_without_source_changes_or_repla
         )
         .unwrap();
     assert_eq!(originals, 2);
+    let raw:(String,String,String,String,bool)=target.query_row(
+        "SELECT attachments_json,source_json,session_mode_json,provider_switch_json,original_held
+            FROM paseo_import_queue_metadata WHERE recipient_id='agt_a' AND source_seq=2",
+        [],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))
+    ).unwrap();
+    assert_eq!(raw.0, r#"[{"type":"file","path":"fixture.txt"}]"#);
+    assert_eq!(raw.1, r#"{"kind":"schedule"}"#);
+    assert_eq!(raw.2, r#""plan""#);
+    assert_eq!(raw.3, r#"{"provider":"codex"}"#);
+    assert!(raw.4);
+    let orphan: Option<String> = target
+        .query_row(
+            "SELECT queue_id FROM paseo_import_queue_metadata WHERE recipient_id='orphan'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(orphan, None);
+    let next: i64 = target
+        .query_row(
+            "SELECT source_next_seq FROM paseo_import_queue_recipients WHERE recipient_id='orphan'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(next, 3);
     let claimable: u32 = target
         .query_row(
             "SELECT count(*) FROM queue WHERE held=0 AND dispatch='pending'",
@@ -264,6 +370,7 @@ fn imports_actual_records_and_live_committed_wal_without_source_changes_or_repla
     let parked = rollback(&opts.destination).unwrap();
     assert!(!opts.destination.exists());
     assert!(parked.is_file());
+    assert_eq!(fs::read(&parked).unwrap(), before_reuse);
     assert!(migrate(&opts).is_ok());
 }
 
@@ -317,4 +424,61 @@ fn v1_timeline_schema_and_sidecar_refusal() {
     );
     assert!(opts.destination.exists());
     assert!(sidecar.exists());
+}
+
+#[test]
+fn reimport_never_overwrites_a_populated_destination_or_a_different_snapshot() {
+    let root = TempDir::new().unwrap();
+    let opts = fixture(root.path());
+    let db = db_fixture(&opts.source_home, false);
+    drop(db);
+
+    // A populated database without an import receipt is never adopted.
+    let unrelated = Connection::open(&opts.destination).unwrap();
+    unrelated
+        .execute_batch("CREATE TABLE unrelated (data TEXT); INSERT INTO unrelated VALUES ('keep');")
+        .unwrap();
+    drop(unrelated);
+    let unchanged = fs::read(&opts.destination).unwrap();
+    assert!(
+        migrate(&opts)
+            .unwrap_err()
+            .to_string()
+            .contains("already exists")
+    );
+    assert_eq!(fs::read(&opts.destination).unwrap(), unchanged);
+    assert!(rollback(&opts.destination).is_err());
+    fs::remove_file(&opts.destination).unwrap();
+
+    let original = migrate(&opts).unwrap();
+    let target = Connection::open(&opts.destination).unwrap();
+    target
+        .execute(
+            "UPDATE agents SET title='User change after import' WHERE id='agt_a'",
+            [],
+        )
+        .unwrap();
+    drop(target);
+    let newer = fs::read(&opts.destination).unwrap();
+    let repeat = migrate(&opts).unwrap();
+    assert!(repeat.already_imported);
+    assert_eq!(repeat.source_snapshot, original.source_snapshot);
+    assert_eq!(fs::read(&opts.destination).unwrap(), newer);
+
+    let source_config = opts.source_home.join("config.json");
+    let mut data = fs::read(&source_config).unwrap();
+    data.push(b'\n');
+    fs::write(&source_config, data).unwrap();
+    assert!(
+        migrate(&opts)
+            .unwrap_err()
+            .to_string()
+            .contains("exact snapshot")
+    );
+    assert_eq!(fs::read(&opts.destination).unwrap(), newer);
+    let parked = rollback(&opts.destination).unwrap();
+    assert_eq!(fs::read(&parked).unwrap(), newer);
+    assert!(!opts.destination.exists());
+    let updated = migrate(&opts).unwrap();
+    assert_ne!(updated.source_snapshot, original.source_snapshot);
 }

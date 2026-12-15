@@ -1,8 +1,9 @@
 use anyhow::{Context, Result, ensure};
+use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fs::{self, File, Metadata},
-    io,
+    io::{self, Read, Write},
     path::{Path, PathBuf},
 };
 use tempfile::TempDir;
@@ -27,7 +28,7 @@ fn directory(path: &Path) -> Result<Option<fs::ReadDir>> {
     Ok(Some(fs::read_dir(path)?))
 }
 
-fn same(a: &Metadata, b: &Metadata) -> bool {
+pub(crate) fn same(a: &Metadata, b: &Metadata) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -54,8 +55,23 @@ fn manifest(root: &Path) -> Result<BTreeMap<PathBuf, Metadata>> {
         }
         Ok(())
     };
-    for name in ["server-id", "paseo.db", "paseo.db-wal", "paseo.db-journal"] {
+    for name in [
+        "server-id",
+        "config.json",
+        "paseo.db",
+        "paseo.db-wal",
+        "paseo.db-journal",
+    ] {
         add(name.into())?;
+    }
+    if let Some(entries) = directory(&root.join("schedules"))? {
+        for entry in entries {
+            let entry = entry?;
+            let relative = Path::new("schedules").join(entry.file_name());
+            if relative.extension().is_some_and(|v| v == "json") {
+                add(relative)?;
+            }
+        }
     }
     if directory(&root.join("projects"))?.is_some() {
         for name in ["projects/projects.json", "projects/workspaces.json"] {
@@ -104,6 +120,7 @@ fn manifest(root: &Path) -> Result<BTreeMap<PathBuf, Metadata>> {
 pub struct Snapshot {
     directory: TempDir,
     pub files: Vec<PathBuf>,
+    pub digest: String,
 }
 
 impl Snapshot {
@@ -124,6 +141,9 @@ pub fn capture(root: &Path) -> Result<Snapshot> {
     let directory = tempfile::Builder::new()
         .prefix("pilsner-paseo-")
         .tempdir_in(temporary)?;
+    let mut hash = Sha256::new();
+    hash.update(b"pilsner-paseo-snapshot-v2\0");
+    let mut buffer = vec![0; 64 * 1024];
     for (relative, expected) in &before {
         let source = root.join(relative);
         let mut file = File::open(&source)?;
@@ -138,8 +158,26 @@ pub fn capture(root: &Path) -> Result<Snapshot> {
                 .context("snapshot path has no parent")?,
         )?;
         let mut out = File::create(destination)?;
+        let name = relative.as_os_str().as_encoded_bytes();
+        hash.update((name.len() as u64).to_le_bytes());
+        hash.update(name);
+        hash.update(expected.len().to_le_bytes());
+        let mut copied = 0u64;
+        loop {
+            let count = file.read(&mut buffer)?;
+            if count == 0 {
+                break;
+            }
+            copied += count as u64;
+            ensure!(
+                copied <= expected.len(),
+                "Paseo source changed during snapshot"
+            );
+            hash.update(&buffer[..count]);
+            out.write_all(&buffer[..count])?;
+        }
         ensure!(
-            io::copy(&mut file, &mut out)? == expected.len() && same(expected, &file.metadata()?),
+            copied == expected.len() && same(expected, &file.metadata()?),
             "Paseo source changed during snapshot"
         );
     }
@@ -154,5 +192,6 @@ pub fn capture(root: &Path) -> Result<Snapshot> {
     Ok(Snapshot {
         directory,
         files: before.into_keys().collect(),
+        digest: format!("{:x}", hash.finalize()),
     })
 }

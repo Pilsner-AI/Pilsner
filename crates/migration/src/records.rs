@@ -1,4 +1,4 @@
-use crate::{MigrationReport, fresh_host_id, snapshot::Snapshot};
+use crate::{MigrationReport, config::compatible_mode, snapshot::Snapshot};
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Transaction, params};
 use serde::{Deserialize, de::DeserializeOwned};
@@ -61,6 +61,7 @@ struct Agent {
     #[serde(default)]
     labels: HashMap<String, String>,
     config: Option<Value>,
+    last_mode_id: Option<String>,
     persistence: Option<Session>,
     runtime_info: Option<Session>,
 }
@@ -70,22 +71,24 @@ struct Agent {
 struct Session {
     session_id: Option<String>,
     model: Option<String>,
+    provider: Option<String>,
+    native_handle: Option<Value>,
 }
 
-pub fn host_id(root: &Path, report: &mut MigrationReport) -> Result<String> {
-    let path = root.join("server-id");
+pub fn host_id(snapshot: &Snapshot, report: &mut MigrationReport) -> Result<String> {
+    let path = snapshot.path().join("server-id");
     if !path.exists() {
         report
             .warnings
-            .push("No server-id file; generated a new host ID".into());
-        return Ok(fresh_host_id());
+            .push("No server-id file; derived a host ID from the snapshot".into());
+        return Ok(format!("srv_{}", &snapshot.digest[..32]));
     }
     let id = std::fs::read_to_string(path)?.trim().to_owned();
     valid_key(&id, "server ID")?;
     Ok(id)
 }
 
-fn read<T: DeserializeOwned>(path: &Path) -> Result<T> {
+pub(crate) fn read<T: DeserializeOwned>(path: &Path) -> Result<T> {
     // Do not put arbitrary field values (including prompts) into diagnostics.
     let file = File::open(path).with_context(|| format!("open {}", path.display()))?;
     serde_json::from_reader(BufReader::new(file)).map_err(|err| {
@@ -268,24 +271,33 @@ pub fn import(
             .as_ref()
             .and_then(|v| v["model"].as_str())
             .or_else(|| agent.runtime_info.as_ref()?.model.as_deref());
+        let saved_mode = agent
+            .config
+            .as_ref()
+            .and_then(|v| v["modeId"].as_str())
+            .or(agent.last_mode_id.as_deref());
+        let mode = compatible_mode(&agent.provider, saved_mode);
+        let resumable = compatible_session(agent);
         tx.execute(
-            "INSERT INTO agents(id,workspace_id,provider,model,title,status,background,archived,created,updated)
-             VALUES (?1,?2,?3,?4,?5,'idle',?6,?7,?8,?9)",
+            "INSERT INTO agents(id,workspace_id,provider,model,title,status,background,archived,created,updated,session_id,mode_id)
+             VALUES (?1,?2,?3,?4,?5,'idle',?6,?7,?8,?9,?10,?11)",
             params![agent.id, workspace_id, agent.provider, model, name(agent.title.as_deref(), &agent.id),
                 agent.background || agent.internal, agent.archived_at.is_some() || agent.internal,
-                agent.created_at, agent.updated_at],
+                agent.created_at, agent.updated_at, resumable,mode],
         )?;
         let session = agent
             .persistence
             .as_ref()
             .and_then(|s| s.session_id.as_deref())
             .or_else(|| agent.runtime_info.as_ref()?.session_id.as_deref());
-        if let Some(session) = session {
+        if let Some(session) = session.filter(|id| metadata_session_id(id)) {
             tx.execute(
-                "INSERT INTO paseo_import_agent_metadata VALUES (?1,?2)",
-                params![agent.id, session],
+                "INSERT INTO paseo_import_agent_metadata VALUES (?1,?2,?3)",
+                params![agent.id, session, resumable.is_some()],
             )?;
         }
+        report.sessions_resumable += usize::from(resumable.is_some());
+        report.sessions_not_resumable += usize::from(session.is_some() && resumable.is_none());
         report.agents += 1;
     }
     if recovered_workspace_count > 0 {
@@ -320,4 +332,42 @@ pub fn import(
         ));
     }
     Ok(())
+}
+
+fn metadata_session_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"-_".contains(&c))
+}
+
+fn compatible_session(agent: &Agent) -> Option<&str> {
+    if agent.internal {
+        return None;
+    }
+    let saved = agent.persistence.as_ref()?;
+    let id = saved.session_id.as_deref()?;
+    if saved.provider.as_deref() != Some(agent.provider.as_str())
+        || saved.native_handle.as_ref().and_then(Value::as_str) != Some(id)
+        || agent.runtime_info.as_ref().is_some_and(|runtime| {
+            runtime
+                .provider
+                .as_deref()
+                .is_some_and(|provider| provider != agent.provider)
+                || runtime
+                    .session_id
+                    .as_deref()
+                    .is_some_and(|runtime_id| runtime_id != id)
+        })
+    {
+        return None;
+    }
+    match agent.provider.as_str() {
+        "codex" | "claude" if id.len() == 36 && uuid::Uuid::parse_str(id).is_ok() => Some(id),
+        "opencode" if id.starts_with("ses_") && id.len() >= 12 && metadata_session_id(id) => {
+            Some(id)
+        }
+        _ => None,
+    }
 }
