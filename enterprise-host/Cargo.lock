@@ -2174,6 +2174,7 @@ dependencies = [
  "pilsner-catalog",
  "pilsner-client-engine",
  "pilsner-domain",
+ "pilsner-forge",
  "pilsner-host-links",
  "pilsner-indexer",
  "pilsner-providers",
@@ -2226,6 +2227,18 @@ dependencies = [
  "tokio",
  "url",
  "zeroize",
+]
+
+[[package]]
+name = "pilsner-forge"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "serde",
+ "serde_json",
+ "tokio",
+ "url",
 ]
 
 [[package]]
@@ -2286,6 +2299,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
+ "uuid",
 ]
 
 [[package]]

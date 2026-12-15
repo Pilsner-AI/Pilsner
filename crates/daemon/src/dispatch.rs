@@ -113,6 +113,19 @@ impl Host {
                     json!({"providers":snapshot.entries,"cwd":snapshot.cwd,"generatedAt":snapshot.generated_at}),
                 )
             }
+            action if pilsner_forge::ForgeBridge::rpc_access(action).is_some() => {
+                let id = string(&args, "workspaceId")?;
+                let (bridge, trusted) = {
+                    let cfg = self.config.read().await;
+                    (cfg.forge.clone(), cfg.trusted_workspaces.contains(&id))
+                };
+                let workspace = self.db.call(move |db| db.workspace(&id)).await?;
+                ensure!(!workspace.archived, "workspace archived");
+                let params = args.get("params").unwrap_or(&args);
+                bridge
+                    .rpc(Path::new(&workspace.cwd), action, params, trusted)
+                    .await
+            }
             "project.list" => Ok(json!(self.db.call(|db| db.projects()).await?)),
             "workspace.list" => {
                 let archive = bool_opt("archived");

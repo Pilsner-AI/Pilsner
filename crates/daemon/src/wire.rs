@@ -113,7 +113,7 @@ async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<(Value, Origin,
     );
     send(ws,session_frame("status",json!({"status":"server_info","protocolVersion":1,"serverId":host.server_id,
        "hostname":"Pilsner","version":env!("CARGO_PKG_VERSION"),"localCredentialAuth":true,"passwordConfigured":pass.is_some(),
-       "features":{"workspaceMultiplicity":true,"projectList":true,"pilsnerProjection":true,"providersSnapshot":true,"terminalCollection":true,"terminal-restore-modes":true}}))).await?;
+       "features":{"selectiveAgentTimeline":true,"workspaceMultiplicity":true,"projectList":true,"pilsnerProjection":true,"providersSnapshot":true,"terminalCollection":true,"terminal-restore-modes":true}}))).await?;
     Ok((hello["capabilities"].clone(), origin, session))
 }
 async fn handle(h: &Arc<Host>, m: &Value, watch: &mut HashSet<String>) -> Result<Value> {
@@ -176,6 +176,19 @@ async fn handle(h: &Arc<Host>, m: &Value, watch: &mut HashSet<String>) -> Result
             "fetch_agent_timeline_response",
             timeline::history(h, m).await?,
         )),
+        action if pilsner_forge::ForgeBridge::handles_wire(action) => {
+            let cwd = super::dispatch::string(m, "cwd")?;
+            let target = PathBuf::from(&cwd);
+            ensure!(
+                workspace_roots(h).await?.contains(&target),
+                "workspace directory not registered"
+            );
+            let bridge = h.config.read().await.forge.clone();
+            bridge
+                .handle_wire(&target, m)
+                .await?
+                .context("unknown forge request")
+        }
         "checkout_status_request" => Ok(frame(
             "checkout_status_response",
             directory::checkout(h, m).await?,

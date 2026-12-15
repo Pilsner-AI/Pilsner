@@ -199,7 +199,19 @@ fn classify(method: &str) -> Option<Action> {
         | "terminal.close"
         | "kill_terminal_request"
         | "terminal.rename.request" => Action::TerminalInput,
-        "git.stage" | "git.unstage" | "git.switch" | "git.commit" => Action::GitChange,
+        "git.stage" | "git.unstage" | "git.switch" | "git.commit" | "forge.edit"
+        | "forge.close" | "forge.reopen" => Action::GitChange,
+        "permission.resolve" | "agent_permission_response" => Action::PermissionGrant,
+        "permission.list"
+        | "forge.list"
+        | "forge.current"
+        | "forge.inspect"
+        | "checkout_pr_status_request"
+        | "pull_request_timeline_request"
+        | "forge.search.request"
+        | "github_search_request"
+        | "checkout.forge.get_check_details.request"
+        | "checkout.github.get_check_details.request" => Action::WorkspaceOpen,
         "script.run" | "service.start" | "service.stop" => Action::WorkspaceSetup,
         "reload" => Action::PolicyChange,
         "fs.file.write.request" | "file.write" | "file.mkdir" | "file.remove" | "file.rename" => {

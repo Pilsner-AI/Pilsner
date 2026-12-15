@@ -35,6 +35,8 @@ pub struct Config {
     pub allow_remote: bool,
     pub relay_url: Option<String>,
     pub trusted_workspaces: Vec<String>,
+    #[serde(skip_serializing)]
+    pub forge: pilsner_forge::ForgeConfig,
     pub providers: BTreeMap<String, ProviderConfig>,
     pub password_file: Option<PathBuf>,
 }
@@ -45,6 +47,7 @@ impl Default for Config {
             allow_remote: false,
             relay_url: None,
             trusted_workspaces: Vec::new(),
+            forge: Default::default(),
             providers: BTreeMap::new(),
             password_file: None,
         }
@@ -173,6 +176,7 @@ pub(crate) fn publish(runtime: &Path, ep: &Endpoint) -> Result<()> {
 pub(crate) struct Settings {
     config: Config,
     pub catalog: Catalog,
+    pub forge: pilsner_forge::ForgeBridge,
 }
 impl std::ops::Deref for Settings {
     type Target = Config;
@@ -229,6 +233,11 @@ impl Settings {
             profiles,
             ..Default::default()
         })?;
-        Ok(Self { config, catalog })
+        let forge = pilsner_forge::ForgeBridge::new(config.forge.clone())?;
+        Ok(Self {
+            config,
+            catalog,
+            forge,
+        })
     }
 }

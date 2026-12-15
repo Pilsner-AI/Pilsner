@@ -50,6 +50,8 @@ try{
   assert.equal((await rpc("project.list.request")).projects[0].projectRootPath,cwd);
   assert.equal((await rpc("fetch_workspaces_request")).entries[0].id,workspace.id);
   await rpc("checkout_status_request",{cwd});
+  const status=await rpc("checkout_pr_status_request",{cwd});
+  assert.equal(status.status,null);
   writeFileSync(join(cwd,"notes.txt"),"First draft");
   const list=await rpc("file_explorer_request",{mode:"list",cwd});
   assert.ok(list.directory.entries.some(e=>e.name==="notes.txt"));
