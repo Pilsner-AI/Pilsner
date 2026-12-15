@@ -220,7 +220,22 @@ impl Host {
             }
             "workspace.get" => {
                 let id = string(&args, "id")?;
-                Ok(json!(self.db.call(move |db| db.workspace(&id)).await?))
+                self.db.call(move |db| db.workspace_record(&id)).await
+            }
+            "workspace.rename" | "workspace.pin" => {
+                let id = string(&args, "workspaceId")?;
+                let (method, field) = if action == "workspace.rename" {
+                    ("workspace.title.set.request", "title")
+                } else {
+                    ("workspace.pin.set.request", "pinnedAt")
+                };
+                let wid = id.clone();
+                let next = self
+                    .db
+                    .call(move |db| db.annotate_workspace(&wid, method, &args))
+                    .await?;
+                let _ = self.events.send(json!({"workspaceChanged":id}));
+                Ok(json!({"workspaceId":id,(field):next}))
             }
             "workspace.archive" | "workspace.restore" => {
                 let id = string(&args, "id")?;
@@ -270,7 +285,9 @@ impl Host {
                     "directory must exist on the host"
                 );
                 let git = p.join(".git").exists();
-                let title = opt("name").unwrap_or_else(|| name(&cwd));
+                let override_name = pilsner_storage::normalized_title(&args["name"])?;
+                let title = override_name.clone().unwrap_or_else(|| name(&cwd));
+                let metadata = args["metadata"].clone();
                 let background = bool_opt("background");
                 let project = action == "project.create";
                 let result = self
@@ -289,7 +306,12 @@ impl Host {
                             archived: false,
                             kind: if git { "local_checkout" } else { "directory" }.into(),
                         };
-                        Ok(json!(db.create_workspace(&key, ws)?))
+                        Ok(json!(db.create_workspace_with_metadata(
+                            &key,
+                            ws,
+                            override_name,
+                            &metadata
+                        )?))
                     })
                     .await?;
                 if !project {
@@ -346,6 +368,8 @@ impl Host {
                 let cwd = opt("cwd");
                 let background = bool_opt("background");
                 let parent_id = opt("parentId");
+                let metadata = pilsner_storage::entity_metadata(&args["metadata"])?;
+                let labels = pilsner_storage::agent_labels(&args["labels"])?;
                 let prompt = opt("prompt").or_else(|| (!parts.is_empty()).then(String::new));
                 let client_id = opt("clientMessageId");
                 let start = prompt.is_some();
@@ -384,7 +408,8 @@ impl Host {
                                 provider_options,
                                 last_usage: None,
                                 archived_at: None,
-                                labels: Default::default(),
+                                labels,
+                                metadata,
                                 title,
                                 status: "idle".into(),
                                 session_id: None,

@@ -89,7 +89,7 @@ fn assign(db: &Connection, request: &Value) -> Result<Outcome> {
     }
     Ok((
         json!({"label":label,"workspaceLabels":labels}),
-        create.then(|| json!({"kind":"upsert","label":label})),
+        create.then(|| json!({"kind":"upsert","label":label,"created":true})),
         workspaces,
     ))
 }
@@ -242,6 +242,12 @@ fn publish(db: &Connection, mut change: Value, generation: &str) -> Result<Value
         "DELETE FROM workspace_label_events WHERE seq<=?1",
         [seq - JOURNAL],
     )?;
+    // A creation and a recolor are both upserts on the wire. Only the
+    // journal needs to distinguish them when folding subsequent removals.
+    change
+        .as_object_mut()
+        .context("invalid label change")?
+        .remove("created");
     change["generation"] = json!(generation);
     change["seq"] = json!(seq);
     Ok(change)
@@ -280,6 +286,7 @@ fn changes_since(db: &Connection, after: i64) -> Result<(Vec<Value>, Vec<Value>)
     // Keep the relative order of replay changes, including updates to existing keys.
     let mut upserts: Vec<(String, Value)> = vec![];
     let mut removals: Vec<(String, Value)> = vec![];
+    let mut at_cursor = std::collections::HashMap::new();
     while let Some(row) = rows.next()? {
         let seq: i64 = row.get(0)?;
         let change: Value = serde_json::from_str(row.get_ref(1)?.as_str()?)?;
@@ -292,7 +299,8 @@ fn changes_since(db: &Connection, after: i64) -> Result<(Vec<Value>, Vec<Value>)
             let key = label_key(removed);
             if let Some(index) = upserts.iter().position(|(k, _)| k == &key) {
                 upserts.remove(index);
-            } else {
+            }
+            if *at_cursor.entry(key.clone()).or_insert(true) {
                 set_ordered(&mut removals, key, json!({"name":removed,"seq":seq}));
             }
         }
@@ -303,6 +311,9 @@ fn changes_since(db: &Connection, after: i64) -> Result<(Vec<Value>, Vec<Value>)
                     .as_str()
                     .context("Invalid workspace label journal")?,
             );
+            at_cursor
+                .entry(key.clone())
+                .or_insert(change["created"] != true && change.get("previousName").is_none());
             removals.retain(|(k, _)| k != &key);
             set_ordered(&mut upserts, key, label);
         }
@@ -430,7 +441,7 @@ mod tests {
         let (response, event, changed) =
             apply(&mut db, &live, "  Build \u{a0} Status ", "sky", true)?;
         assert_eq!(response["workspaceLabels"], json!(["Build Status"]));
-        assert_eq!(changed, [live.clone()]);
+        assert_eq!(changed.as_slice(), std::slice::from_ref(&live));
         assert_eq!(
             event.unwrap(),
             json!({"kind":"upsert","label":{"name":"Build Status","color":"sky"},"generation":"fixture","seq":1})
@@ -449,7 +460,7 @@ mod tests {
         let (response, event, changed) = apply(&mut db, &live, "build status", "blue", false)?;
         assert_eq!(response["workspaceLabels"], json!([]));
         assert!(event.is_none());
-        assert_eq!(changed, [live.clone()]);
+        assert_eq!(changed.as_slice(), std::slice::from_ref(&live));
         assert!(metadata(&db, &live)?.get("labels").is_none());
 
         let (response, event, changed) = apply(&mut db, &live, "Unused", "pink", false)?;
@@ -541,6 +552,28 @@ mod tests {
         let (snapshot, _, _) = request(&mut db, "list", json!({}))?;
         assert_eq!(snapshot["labels"], json!([]));
         assert_eq!(snapshot["sync"]["headSeq"], 0);
+        Ok(())
+    }
+
+    #[test]
+    fn catching_up_after_recolor_and_delete_does_not_leave_a_stale_label() -> Result<()> {
+        let (_temp, mut db, live, _) = fixture()?;
+        apply(&mut db, &live, "Existing", "amber", true)?;
+        request(&mut db, "update", json!({"name":"Existing","color":"blue"}))?;
+        request(&mut db, "delete", json!({"name":"Existing"}))?;
+        apply(&mut db, &live, "Temporary", "pink", true)?;
+        request(&mut db, "delete", json!({"name":"Temporary"}))?;
+        let changes = request(
+            &mut db,
+            "list",
+            json!({"sync":{"generation":"fixture","afterSeq":1}}),
+        )?
+        .0;
+        assert_eq!(changes["labels"], json!([]));
+        assert_eq!(
+            changes["sync"]["removals"],
+            json!([{"name":"Existing","seq":3}])
+        );
         Ok(())
     }
 

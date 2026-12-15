@@ -24,6 +24,16 @@ The host and migration crates share the following numbered schema transitions:
 | 11 | Normalized queue attachments and private queue_images rows, deleted with their message. Pre-upgrade prompts retain their identity. Minimum reader 11. |
 | 12 | Optional queue sender metadata. Unsourced rows and historical operation digests are unchanged. Minimum reader 12. |
 | 13 | Optional provider target on a queued prompt and a partial index on active switch markers. Minimum reader 13. |
+| 14 | Agent metadata, host label catalog and 256-event workspace label journal. Minimum reader 14. |
+
+The workspace settings object keeps user metadata in a nested field separate
+from branch, setup, label assignments, title and pin state. Renaming or
+deleting a label updates the catalog, journal and all matching assignments,
+including archived workspaces, in one transaction. Import rejects a prepared
+Paseo label transaction rather than mixing pre- and post-rename files.
+Agent metadata and string labels are separate. Empty maps do not change
+older creation receipts; replays return the current record without
+reapplying old labels or titles.
 
 Workspace archive and restore update the date and visibility in one
 transaction. A repeated archive keeps its original date. Earlier imports

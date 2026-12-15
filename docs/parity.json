@@ -10101,9 +10101,11 @@
     "capability": "workspace.label.list.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-labels.mjs"
+    ]
   },
   {
     "id": "WIRE-0D5707311C8E",
@@ -10546,9 +10548,11 @@
     "capability": "workspace.title.set.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-labels.mjs"
+    ]
   },
   {
     "id": "WIRE-2D5ED71DC03C",
@@ -10684,9 +10688,11 @@
     "capability": "agent.metadata.update.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-labels.mjs"
+    ]
   },
   {
     "id": "WIRE-32EA3A68CE59",
@@ -10922,9 +10928,11 @@
     "capability": "workspace.label.delete.inspect.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-labels.mjs"
+    ]
   },
   {
     "id": "WIRE-44483703112A",
@@ -11366,9 +11374,11 @@
     "capability": "workspace.label.update.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-labels.mjs"
+    ]
   },
   {
     "id": "WIRE-57BCFB0E59D3",
@@ -11747,9 +11757,11 @@
     "capability": "workspace.title.set.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-labels.mjs"
+    ]
   },
   {
     "id": "WIRE-66FC99A7FA6D",
@@ -11777,9 +11789,11 @@
     "capability": "workspace.label.update",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-labels.mjs"
+    ]
   },
   {
     "id": "WIRE-68327DEDBC34",
@@ -12178,9 +12192,11 @@
     "capability": "workspace.label.update.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-labels.mjs"
+    ]
   },
   {
     "id": "WIRE-7C16C52EA392",
@@ -12504,9 +12520,11 @@
     "capability": "workspace.label.assignment.set.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-labels.mjs"
+    ]
   },
   {
     "id": "WIRE-8B6B33B5FAA3",
@@ -12788,9 +12806,11 @@
     "capability": "workspace.label.assignment.set.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-labels.mjs"
+    ]
   },
   {
     "id": "WIRE-99F522038B4B",
@@ -12817,9 +12837,11 @@
     "capability": "workspace.label.list.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-labels.mjs"
+    ]
   },
   {
     "id": "WIRE-9AD33D0EA82A",
@@ -12844,9 +12866,11 @@
     "capability": "update_agent_response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-labels.mjs"
+    ]
   },
   {
     "id": "WIRE-9B4F5F3DBC4F",
@@ -13039,9 +13063,11 @@
     "capability": "workspace.metadata.update.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-labels.mjs"
+    ]
   },
   {
     "id": "WIRE-A6C70327404F",
@@ -14165,9 +14191,11 @@
     "capability": "workspace.pin.set.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-labels.mjs"
+    ]
   },
   {
     "id": "WIRE-D5F339AF4BB9",
@@ -14282,9 +14310,11 @@
     "capability": "workspace.pin.set.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-labels.mjs"
+    ]
   },
   {
     "id": "WIRE-DBCF9E0585B7",
@@ -14401,9 +14431,11 @@
     "capability": "workspace.label.delete.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-labels.mjs"
+    ]
   },
   {
     "id": "WIRE-E661738F1913",
@@ -14494,9 +14526,11 @@
     "capability": "agent.metadata.update.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-labels.mjs"
+    ]
   },
   {
     "id": "WIRE-E9F45C200F9B",
@@ -14548,9 +14582,11 @@
     "capability": "workspace.label.delete.inspect.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-labels.mjs"
+    ]
   },
   {
     "id": "WIRE-ECC67A4A9F77",
@@ -14772,9 +14808,11 @@
     "capability": "update_agent_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-labels.mjs"
+    ]
   },
   {
     "id": "WIRE-F6C92A347484",
@@ -14803,9 +14841,11 @@
     "capability": "workspace.label.delete.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-labels.mjs"
+    ]
   },
   {
     "id": "WIRE-F8629E10750A",
@@ -14863,9 +14903,11 @@
     "capability": "workspace.metadata.update.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-labels.mjs"
+    ]
   },
   {
     "id": "WIRE-FBF3A5B4F2F8",

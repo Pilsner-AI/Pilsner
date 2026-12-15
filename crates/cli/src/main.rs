@@ -176,6 +176,22 @@ enum Workspace {
     Inspect {
         id: String,
     },
+    /// Set a display title, or reset to the branch or directory name.
+    Rename {
+        id: String,
+        #[arg(required_unless_present = "reset", conflicts_with = "reset")]
+        title: Option<String>,
+        #[arg(long)]
+        reset: bool,
+    },
+    /// Pin the workspace in the sidebar.
+    Pin {
+        id: String,
+    },
+    /// Remove the sidebar pin.
+    Unpin {
+        id: String,
+    },
     Archive {
         id: String,
     },
@@ -695,6 +711,15 @@ async fn execute(cli: Cli) -> Result<()> {
                 json!({"cwd":path_arg(path,remote)?,"name":name,"background":background}),
             ),
             Workspace::Inspect { id } => ("workspace.get", json!({"id":id})),
+            Workspace::Rename { id, title, reset } => {
+                ensure!(
+                    reset || title.as_deref().is_some_and(|s| !s.trim().is_empty()),
+                    "title cannot be empty; use --reset to clear it"
+                );
+                ("workspace.rename", json!({"workspaceId":id,"title":title}))
+            }
+            Workspace::Pin { id } => ("workspace.pin", json!({"workspaceId":id,"pinned":true})),
+            Workspace::Unpin { id } => ("workspace.pin", json!({"workspaceId":id,"pinned":false})),
             Workspace::Archive { id } => ("workspace.archive", json!({"id":id})),
             Workspace::Restore { id } => ("workspace.restore", json!({"id":id})),
         },

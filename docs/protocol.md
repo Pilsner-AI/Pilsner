@@ -41,6 +41,22 @@ Workspace status uses stored activity and live permissions, without probing
 providers. Reconnect by fetching fresh pages. The older directory generation
 and incremental change log are not advertised.
 
+With `workspaceLabels`, request `workspace.label.list.request` and optionally
+send `subscribe: {}`. Save the response generation and headSeq. On reconnect
+send `sync: {generation, afterSeq}`; apply removals and upserts for changes,
+or replace the entire catalog on a snapshot. A restart, stale journal or
+ahead cursor forces a snapshot. The catalog lives on the host; the returned
+subscription belongs to one socket. Assignment changes appear on workspace
+rows. Catalog changes arrive on `workspace.label.update`.
+
+Use `workspace.title.set.request` with null to restore the derived name.
+`workspace.pin.set.request` takes a boolean and returns a timestamp or null.
+Agent creation accepts top-level string labels and JSON metadata. Use
+`update_agent_request` to trim and set the name or merge label keys.
+The parent label is reserved for lifecycle operations. Agent and workspace
+`.metadata.update.request` patches replace entire top-level values; null
+removes a key. The encoded metadata and agent label maps each allow 64 KiB.
+
 Script list and lifecycle messages are workspace-scoped. Only the host's
 trustedWorkspaces setting can authorize a configured command. Stopping a
 script preserves replay and exit status in the terminal worker. See

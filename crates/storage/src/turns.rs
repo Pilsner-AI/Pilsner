@@ -184,9 +184,9 @@ impl Store {
                     .exists([&agent.workspace_id])?,
                 "unknown or archived workspace"
             );
-            tx.execute("INSERT INTO agents(id,workspace_id,provider,model,title,status,parent_id,background,mode_id,thinking_option_id,provider_options)
-                VALUES(?1,?2,?3,?4,?5,'idle',?6,?7,?8,?9,?10)",
-                params![id,agent.workspace_id,agent.provider,agent.model,agent.title,agent.parent_id,agent.background,agent.mode_id,agent.thinking_option_id,serde_json::to_string(&agent.provider_options)?])?;
+            tx.execute("INSERT INTO agents(id,workspace_id,provider,model,title,status,parent_id,background,mode_id,thinking_option_id,provider_options,metadata,labels)
+                VALUES(?1,?2,?3,?4,?5,'idle',?6,?7,?8,?9,?10,?11,?12)",
+                params![id,agent.workspace_id,agent.provider,agent.model,agent.title,agent.parent_id,agent.background,agent.mode_id,agent.thinking_option_id,serde_json::to_string(&agent.provider_options)?,serde_json::to_string(&agent.metadata)?,serde_json::to_string(&agent.labels)?])?;
             if let Some(text) = initial {
                 parts.insert(&tx, &pilsner_domain::id("msg"), &id, text, client_id)?;
                 tx.execute("UPDATE agents SET status='initializing' WHERE id=?1", [&id])?;

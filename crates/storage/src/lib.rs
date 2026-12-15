@@ -1,6 +1,8 @@
 //! SQLite state for a single host. Commands hold no transaction across external work.
+mod annotations;
 mod archive;
 mod archive_match;
+pub use annotations::{agent_labels, entity_metadata, normalized_title};
 pub use archive::ArchiveHead;
 mod backup;
 mod diagnostics;
@@ -23,6 +25,7 @@ mod search;
 pub use search::{IndexCursor, IndexReplay, IndexText};
 mod turns;
 mod whole_turns;
+mod workspace_labels;
 mod worktree;
 use anyhow::{Context, Result, ensure};
 use pilsner_domain::id;
@@ -34,7 +37,7 @@ use std::{path::Path, time::Duration};
 pub use turns::{DispatchHead, SteerResult, TimelineHead, Window};
 
 pub struct Store(Connection);
-const SCHEMA_VERSION: i64 = 13;
+const SCHEMA_VERSION: i64 = 14;
 
 /// A caller supplies the same key and body when retrying a lost response.
 fn receipt(
@@ -172,6 +175,9 @@ impl Store {
             if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 12 {
                 tx.execute_batch(include_str!("013-provider-switch.sql"))?;
             }
+            if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 13 {
+                tx.execute_batch(include_str!("014-annotations.sql"))?;
+            }
             ensure!(
                 tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?
                     == SCHEMA_VERSION,
@@ -233,14 +239,38 @@ impl Store {
             .context("workspace not found")
     }
     pub fn create_workspace(&mut self, key: &str, ws: Workspace) -> Result<Workspace> {
+        self.create_workspace_with_metadata(key, ws, None, &Value::Null)
+    }
+    pub fn create_workspace_with_metadata(
+        &mut self,
+        key: &str,
+        ws: Workspace,
+        title: Option<String>,
+        metadata: &Value,
+    ) -> Result<Workspace> {
         ensure!(
             Path::new(&ws.cwd).is_absolute() && !ws.name.trim().is_empty(),
             "invalid workspace"
         );
+        let metadata = entity_metadata(metadata)?;
+        let mut record = serde_json::to_value(&ws)?;
+        let mut fields = serde_json::json!({});
+        // Before v14 a supplied workspace title was already part of 'name'.
+        if let Some(title) = title {
+            ensure!(
+                title == ws.name,
+                "workspace title does not match display name"
+            );
+            fields["title"] = Value::String(title);
+        }
+        if !metadata.is_empty() {
+            fields["metadata"] = serde_json::to_value(metadata)?;
+            record["metadata"] = fields["metadata"].clone();
+        }
         let tx = self.0.transaction()?;
-        let (id, new) = receipt(&tx, "workspace", key, &serde_json::to_value(&ws)?, "ws")?;
+        let (id, new) = receipt(&tx, "workspace", key, &record, "ws")?;
         if new {
-            tx.execute("INSERT INTO workspaces(id,project_id,name,cwd,kind,background) VALUES(?1,?2,?3,?4,?5,?6)",params![id,ws.project_id,ws.name,ws.cwd,ws.kind,ws.background])?;
+            tx.execute("INSERT INTO workspaces(id,project_id,name,cwd,kind,background,metadata) VALUES(?1,?2,?3,?4,?5,?6,?7)",params![id,ws.project_id,ws.name,ws.cwd,ws.kind,ws.background,fields.to_string()])?;
             tx.execute(
                 "UPDATE operations SET phase='created' WHERE kind='workspace' AND key=?1",
                 [key],

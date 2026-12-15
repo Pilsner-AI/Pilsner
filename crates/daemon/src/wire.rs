@@ -6,6 +6,7 @@ mod directory;
 mod directory_live;
 mod finish;
 mod hello;
+mod labels;
 pub(super) mod managed;
 mod queue;
 mod schedules;
@@ -64,6 +65,7 @@ fn snapshot(a: &Agent, w: &Workspace) -> Value {
     if let Some(usage) = &a.last_usage {
         result["lastUsage"] = usage.clone();
     }
+    result["metadata"] = json!(a.metadata);
     result
 }
 fn protocol_error(id: &Value, message: &str) -> Value {
@@ -132,7 +134,7 @@ async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<(Value, Origin,
     }
     send(ws,session_frame("status",json!({"status":"server_info","protocolVersion":1,"serverId":host.server_id,
        "hostname":"Pilsner","version":env!("CARGO_PKG_VERSION"),"localCredentialAuth":local,"passwordConfigured":pass.is_some(),
-       "features":{"timelineFreshnessCheck":true,"agentForkContext":true,"agentForkContextCursor":true,"providerSwitching":true,"pilsnerFinishRecord":true,"agentActiveTurnBehaviors":true,"uploadedImageAttachments":cfg!(unix),"providerOptionControls":true,"agentConfigApply":true,"archiveHeads":true,"workspaceArchiveList":true,"workspaceRecovery":true,"workspaceArchiveUndo":true,
+       "features":{"workspaceLabels":true,"workspacePinning":true,"timelineFreshnessCheck":true,"agentForkContext":true,"agentForkContextCursor":true,"providerSwitching":true,"pilsnerFinishRecord":true,"agentActiveTurnBehaviors":true,"uploadedImageAttachments":cfg!(unix),"providerOptionControls":true,"agentConfigApply":true,"archiveHeads":true,"workspaceArchiveList":true,"workspaceRecovery":true,"workspaceArchiveUndo":true,
        "archivedAgentsFilter":true,"agentHistorySearch":true,"rewind":true,"timelineRewindOperations":hello["capabilities"]["timeline_rewind_operations"]==true,"ownedSubscriptions":true,"explicitEventSubscriptions":true,"agentMessageQueue":true,"nonAgentMessageQueue":true,"providerUsageList":true,"selectiveAgentTimeline":true,"workspaceMultiplicity":true,"projectList":true,"pilsnerProjection":true,"providersSnapshot":true,"terminalCollection":true,"terminal-restore-modes":true}}))).await?;
     Ok((hello["capabilities"].clone(), origin, session))
 }
@@ -159,6 +161,31 @@ async fn handle(
         session_frame(typ, payload)
     };
     match kind {
+        "update_agent_request" => {
+            let request = m.clone();
+            let result =
+                h.db.call(move |db| {
+                    db.update_agent(&crate::dispatch::string(&request, "agentId")?, &request)
+                })
+                .await;
+            if result.is_ok() {
+                let _ = h
+                    .events
+                    .send(json!({"agentId":m["agentId"],"kind":"agent_configured"}));
+            }
+            Ok(frame(
+                "update_agent_response",
+                json!({"agentId":m["agentId"],"accepted":result.is_ok(),
+                "error":result.err().map(|e|e.to_string())}),
+            ))
+        }
+        "workspace.title.set.request"
+        | "workspace.pin.set.request"
+        | "workspace.metadata.update.request"
+        | "agent.metadata.update.request" => Ok(frame(
+            &kind.replace(".request", ".response"),
+            labels::annotate(h, m).await,
+        )),
         name if schedules::handles(name) => Ok(schedules::handle(h, principal, m).await),
         "set_agent_mode_request"
         | "set_agent_model_request"
@@ -465,16 +492,17 @@ async fn handle(
                 m["source"]["kind"] == "directory",
                 "use worktree.create for an isolated checkout"
             );
-            let args =
-                json!({"cwd":m["source"]["path"],"name":m["title"],"background":m["background"]});
+            let args = json!({"cwd":m["source"]["path"],"name":m["title"],"background":m["background"],"metadata":m["metadata"]});
             let w: Workspace = serde_json::from_value(
                 h.dispatch(principal, "workspace.create", args, key.clone())
                     .await?,
             )?;
             let pid = w.project_id.clone();
-            let parent = h.db.call(move |db| db.project(&pid)).await?;
-            let mut response =
-                json!({"workspace":workspace(&w,&parent),"setupTerminalId":null,"error":null});
+            let id = w.id.clone();
+            let (parent, fields) =
+                h.db.call(move |db| Ok((db.project(&pid)?, db.workspace_fields(&id)?)))
+                    .await?;
+            let mut response = json!({"workspace":managed::descriptor(&w,&parent,Some(&fields)),"setupTerminalId":null,"error":null});
             if m["agent"].is_object() {
                 response["agent"] =
                     directory::create(h, principal, &m["agent"], Some(&w.id), &key).await?;
@@ -651,6 +679,16 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                     }
                     continue;
                 }
+                if let Some(change) = ev.get("workspaceLabelChange") {
+                    if subs.label_change(&h,&principal,&mut ws,change).await.is_err() {break;}
+                    continue;
+                }
+                if let Some(ids)=ev["workspaceLabelMembers"].as_array() {
+                    for id in ids.iter().filter_map(Value::as_str) {
+                        if subs.directories.workspace(&h,&principal,&mut ws,id).await.is_err(){return;}
+                    }
+                    continue;
+                }
                 if let Some(id)=ev["workspaceChanged"].as_str(){
                     if subs.directories.workspace(&h,&principal,&mut ws,id).await.is_err(){break;}
                     if ev["archiveChanged"]=="workspaces" && subs.directories.workspace_members(&h,&principal,&mut ws,id,subs.owned).await.is_err(){break;}
@@ -800,6 +838,11 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                         }
                         if archive::Archives::handles(kind) {
                             let reply=archives.request(&h,&principal,m).await;
+                            if send(&mut ws,reply).await.is_err(){break;}
+                            continue;
+                        }
+                        if labels::handles(kind) {
+                            let reply = subs.label_request(&h,m).await;
                             if send(&mut ws,reply).await.is_err(){break;}
                             continue;
                         }

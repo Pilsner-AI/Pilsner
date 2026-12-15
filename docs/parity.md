@@ -28,6 +28,9 @@ Install the client with `npm --prefix apps/workspace ci`, then
     node apps/workspace/scripts/smoke-switch.mjs target/debug/pilsner
     node apps/workspace/scripts/contract-freshness.mjs target/debug/pilsner
     node apps/workspace/scripts/smoke-fork.mjs target/debug/pilsner
+    node apps/workspace/scripts/contract-labels.mjs target/debug/pilsner
+    node apps/workspace/scripts/smoke-labels.mjs target/debug/pilsner
+    python3 -B tests/workspace_annotations.py target/debug/pilsner
 
 The contract test checks inbound and outbound messages against pinned schemas.
 The browser test requires Chrome, Python and an isolated loopback host. It uses

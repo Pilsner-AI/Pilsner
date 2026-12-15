@@ -27,6 +27,7 @@ fn prepare(db: &mut Store) -> anyhow::Result<Agent> {
         last_usage: None,
         archived_at: None,
         labels: Default::default(),
+        metadata: Default::default(),
         session_id: None,
         parent_id: None,
         background: false,
@@ -39,6 +40,77 @@ fn prepare(db: &mut Store) -> anyhow::Result<Agent> {
     assert!(!db.create_agent("a-create", a.clone(), Some("review"))?.1);
     assert!(db.create_agent("a-create", a, Some("other")).is_err());
     Ok(record)
+}
+
+#[test]
+fn annotation_receipts_survive_edits_and_limits_leave_prior_state_intact() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("host.db");
+    let mut db = Store::open(&path)?;
+    let mut agent = prepare(&mut db)?;
+    let mut ws = db.workspace(&agent.workspace_id)?;
+    ws.id.clear();
+    ws.name = "Review".into();
+    let original = json!({"review":{"team":"A"},"branch":"private note"});
+    let create = |db: &mut Store, metadata: &serde_json::Value| {
+        db.create_workspace_with_metadata(
+            "annotated-ws",
+            ws.clone(),
+            Some("Review".into()),
+            metadata,
+        )
+    };
+    let saved = create(&mut db, &original)?;
+    db.annotate_workspace(
+        &saved.id,
+        "workspace.title.set.request",
+        &json!({"title":"Renamed"}),
+    )?;
+    db.annotate_workspace(
+        &saved.id,
+        "workspace.metadata.update.request",
+        &json!({"patch":{
+        "review":{"state":"ready"},"branch":null,"labels":["only metadata"]}}),
+    )?;
+    let replay = create(&mut db, &original)?;
+    assert_eq!(replay.id, saved.id);
+    assert_eq!(replay.name, "Renamed");
+    assert!(create(&mut db, &json!({"unexpected":true})).is_err());
+    let fields = db.workspace_fields(&saved.id)?;
+    assert_eq!(
+        fields["metadata"],
+        json!({"review":{"state":"ready"},"labels":["only metadata"]})
+    );
+    assert!(fields.get("labels").is_none() && fields.get("branch").is_none());
+    assert!(
+        db.annotate_workspace(
+            &saved.id,
+            "workspace.metadata.update.request",
+            &json!({"patch":{"oversize":"z".repeat(65536)}})
+        )
+        .is_err()
+    );
+    assert_eq!(db.workspace_fields(&saved.id)?, fields);
+
+    agent.id.clear();
+    agent.workspace_id = saved.id;
+    agent.metadata = entity_metadata(&original)?;
+    let (stored, _) = db.create_agent("annotated-agent", agent.clone(), None)?;
+    let changed =
+        db.patch_agent_metadata(&stored.id, &json!({"review":{"team":"B"},"branch":null}))?;
+    assert!(
+        db.patch_agent_metadata(&stored.id, &json!({"remove":"a".repeat(65536)}))
+            .is_err()
+    );
+    drop(db);
+    let mut db = Store::open(&path)?;
+    let (retry, new) = db.create_agent("annotated-agent", agent.clone(), None)?;
+    assert!(!new);
+    assert_eq!(changed, json!({"review":{"team":"B"}}));
+    assert_eq!(json!(retry.metadata), changed);
+    agent.metadata.clear();
+    assert!(db.create_agent("annotated-agent", agent, None).is_err());
+    Ok(())
 }
 
 #[test]

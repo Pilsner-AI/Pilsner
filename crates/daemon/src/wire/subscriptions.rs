@@ -7,6 +7,7 @@ pub(super) struct Subscriptions {
     pub owned: bool,
     pub rewind: bool,
     pub provider_switches: bool,
+    pub labels: HashMap<String, i64>,
     pub timelines: HashMap<String, HashMap<String, TimelineHead>>,
     pub directories: directory_live::Directories,
     pub events: HashMap<String, HashSet<String>>,
@@ -300,13 +301,14 @@ impl Subscriptions {
     }
 
     pub fn release(&mut self, id: &str) {
+        self.labels.remove(id);
         self.timelines.remove(id);
         self.directories.release(id);
         self.events.remove(id);
     }
 
     pub fn full(&self) -> bool {
-        self.timelines.len() + self.directories.len() + self.events.len() >= 64
+        self.timelines.len() + self.directories.len() + self.events.len() + self.labels.len() >= 64
     }
 
     pub fn register(&mut self, m: &Value, reply: &mut Value) -> Result<()> {

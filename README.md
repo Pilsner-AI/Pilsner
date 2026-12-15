@@ -35,6 +35,12 @@ memory on Linux, queue depth, prompts on hold, unresolved rewinds and running
 terminals or services. The report omits prompts, paths, commands and session
 identifiers. Inspecting a host does not launch a terminal worker.
 
+Rename a workspace with `pilsner workspace rename WORKSPACE_ID "Release"`
+or restore its original name with `pilsner workspace rename WORKSPACE_ID --reset`.
+Use `workspace pin`, `workspace unpin` and `workspace inspect` with that ID.
+Titles, pins and labels belong to the workspace even when two workspaces
+share a directory.
+
 Use `pilsner provider list --workspace WORKSPACE_ID` to inspect cached provider
 models, modes and availability. Run `pilsner provider refresh --workspace WORKSPACE_ID codex`
 to probe just Codex with that working directory. A failed probe keeps the previous

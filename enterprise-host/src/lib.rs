@@ -388,9 +388,19 @@ fn classify(method: &str) -> Option<Action> {
         "agent.stop" | "cancel_agent_request" | "queue.remove" | "agent.queue.withdraw.request" => {
             Action::AgentCancel
         }
-        "project.create" | "workspace.create" | "workspace.create.request" => {
-            Action::WorkspaceCreate
-        }
+        "project.create"
+        | "workspace.create"
+        | "workspace.create.request"
+        | "workspace.rename"
+        | "workspace.pin"
+        | "workspace.title.set.request"
+        | "workspace.pin.set.request"
+        | "workspace.metadata.update.request"
+        | "agent.metadata.update.request"
+        | "update_agent_request"
+        | "workspace.label.assignment.set.request"
+        | "workspace.label.update.request"
+        | "workspace.label.delete.request" => Action::WorkspaceCreate,
         "workspace.archive"
         | "archive_workspace_request"
         | "agent.archive"
@@ -521,6 +531,8 @@ fn classify(method: &str) -> Option<Action> {
         | "list_provider_modes_request"
         | "fetch_workspaces_request"
         | "fetch_workspace_request"
+        | "workspace.label.list.request"
+        | "workspace.label.delete.inspect.request"
         | "file_explorer_request"
         | "fs.file.subscribe.request"
         | "fs.file.unsubscribe.request"

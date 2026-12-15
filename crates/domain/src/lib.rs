@@ -47,6 +47,8 @@ pub struct Agent {
     pub archived_at: Option<String>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub labels: std::collections::BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub metadata: std::collections::BTreeMap<String, serde_json::Value>,
     pub title: String,
     pub status: String,
     pub session_id: Option<String>,

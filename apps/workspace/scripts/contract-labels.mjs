@@ -190,16 +190,41 @@ try {
   mkdirSync(second);
   const first = cli("workspace", "create", cwd);
   const other = cli("workspace", "create", second);
-  const agent = cli(
-    "rpc",
-    "agent.create",
-    JSON.stringify({
-      workspaceId: first.id,
-      provider: "codex",
-      title: "Metadata fixture",
-    })
-  );
   let writer = await connect();
+  const draft = {
+    idempotencyKey: randomUUID(),
+    workspaceId: first.id,
+    config: { provider: "codex", cwd, title: "Metadata fixture" },
+    metadata: { origin: "wire" },
+    labels: { untouched: "one", stage: "initial" },
+  };
+  const create = (request) => writer.rpc("agent.create.request", request);
+  const { agent, error } = await create(draft);
+  assert.equal(error, null);
+  assert.deepEqual(agent.metadata, draft.metadata);
+  assert.deepEqual(agent.labels, draft.labels);
+  const edit = (patch) =>
+    writer.rpc("update_agent_request", { agentId: agent.id, ...patch });
+  assert.ok(
+    (await edit({ name: "  Edited  ", labels: { stage: "next" } })).accepted
+  );
+  assert.ok((await edit({ name: " ", labels: { retained: "yes" } })).accepted);
+  assert.equal((await edit({ name: "   ", labels: {} })).accepted, false);
+  assert.equal(
+    (await edit({ name: "Refused", labels: { "paseo.parent-agent-id": "x" } }))
+      .accepted,
+    false
+  );
+  const expected = { untouched: "one", stage: "next", retained: "yes" };
+  const replay = await create(draft);
+  assert.equal(replay.agent.id, agent.id);
+  assert.equal(replay.agent.title, "Edited");
+  assert.deepEqual(replay.agent.labels, expected);
+  for (const patch of [{ labels: {} }, { metadata: { origin: "other" } }]) {
+    const conflict = await create({ ...draft, ...patch });
+    assert.equal(conflict.agent, null);
+    assert.match(conflict.error, /different input/);
+  }
   const owner = await connect();
   const witness = await connect();
   const subscription = await list(owner, { subscribe: {} });
@@ -392,8 +417,11 @@ try {
     agentId: agent.id,
   });
   assert.deepEqual(fetchedAgent.agent.metadata.contract, { keep: 3 });
+  assert.equal(fetchedAgent.agent.metadata.origin, "wire");
+  assert.equal(fetchedAgent.agent.title, "Edited");
+  assert.deepEqual(fetchedAgent.agent.labels, expected);
   console.log(
-    "PASS: pinned workspace label snapshots, deltas, ownership, mutation and restart; workspace titles, pins and metadata patches."
+    "PASS: pinned label sync and restart; workspace titles, pins, agent edits, creation receipts and metadata patches."
   );
 } finally {
   try {

@@ -13,6 +13,8 @@ pub(in crate::wire) fn descriptor(w: &Workspace, p: &Project, fields: Option<&Va
             "setupStatus",
             "worktreeSlug",
             "title",
+            "pinnedAt",
+            "labels",
             "metadata",
         ] {
             if let Some(value) = fields.get(key) {
@@ -70,6 +72,8 @@ pub(super) async fn create(
         m["internal"] != true,
         "private workspaces cannot be created remotely"
     );
+    let title = pilsner_storage::normalized_title(&m["title"])?;
+    let metadata = pilsner_storage::entity_metadata(&m["metadata"])?;
     let source: WorktreeSource = serde_json::from_value(m["source"].clone())?;
     let cwd = source.cwd.clone();
     let pid = source.project_id.clone();
@@ -146,28 +150,27 @@ pub(super) async fn create(
         "worktree setup is still in progress; retry this request"
     );
     let setup = json!(ready.setup);
-    let mut fields = json!({"branch":ready.branch,"baseBranch":ready.base_ref,"setupStatus":setup["status"],"worktreeSlug":ready.path.file_name().and_then(|s|s.to_str()),"title":m["title"]});
-    if let Some(metadata) = m.get("metadata") {
-        fields["metadata"] = metadata.clone();
+    let mut fields = json!({"branch":ready.branch,"baseBranch":ready.base_ref,"setupStatus":setup["status"],"worktreeSlug":ready.path.file_name().and_then(|s|s.to_str()),"title":title});
+    if !metadata.is_empty() {
+        fields["metadata"] = json!(metadata);
     }
     let w = Workspace {
         id,
         project_id: project.id.clone(),
         cwd: ready.path.to_str().context("invalid worktree path")?.into(),
-        name: m["title"]
-            .as_str()
-            .filter(|t| !t.trim().is_empty())
-            .unwrap_or(&ready.branch)
-            .into(),
+        name: title.unwrap_or_else(|| ready.branch.clone()),
         kind: "worktree".into(),
         archived: false,
         background: m["background"] == true,
     };
-    let saved = fields.clone();
     let agent_key = format!("initial-{key}");
-    let w =
-        h.db.call(move |db| db.publish_worktree(&key, w, &saved))
-            .await?;
+    let (w, fields) =
+        h.db.call(move |db| {
+            let w = db.publish_worktree(&key, w, &fields)?;
+            let saved = db.workspace_fields(&w.id)?;
+            Ok((w, saved))
+        })
+        .await?;
     ensure!(!w.archived, "workspace is archived");
     let _ = h.events.send(json!({"workspaceChanged":w.id}));
     let mut reply = json!({"workspace":descriptor(&w,&project,Some(&fields)),"setupTerminalId":null,"error":null});

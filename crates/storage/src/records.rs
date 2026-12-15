@@ -22,6 +22,7 @@ pub(crate) fn workspace(r: &Row<'_>) -> Result<Workspace> {
 pub(crate) fn agent(r: &Row<'_>) -> Result<Agent> {
     let usage_column = r.as_ref().column_index("last_usage")?;
     let labels_column = r.as_ref().column_index("labels")?;
+    let metadata_column = r.as_ref().column_index("metadata")?;
     let options_column = r.as_ref().column_index("provider_options")?;
     Ok(Agent {
         id: r.get(0)?,
@@ -40,6 +41,13 @@ pub(crate) fn agent(r: &Row<'_>) -> Result<Agent> {
             },
         )?,
         archived_at: r.get("archived_at")?,
+        metadata: serde_json::from_str(&r.get::<_, String>(metadata_column)?).map_err(|e| {
+            rusqlite::Error::FromSqlConversionFailure(
+                metadata_column,
+                rusqlite::types::Type::Text,
+                Box::new(e),
+            )
+        })?,
         labels: serde_json::from_str(&r.get::<_, String>(labels_column)?).map_err(|e| {
             rusqlite::Error::FromSqlConversionFailure(
                 labels_column,
