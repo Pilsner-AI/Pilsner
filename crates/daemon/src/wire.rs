@@ -139,9 +139,10 @@ async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<(Value, Origin,
         hello::reject(ws, &hello, "unsupported_session", false).await;
         anyhow::bail!("restricted sessions require scoped credentials");
     }
+    let voice_output = host.config.read().await.voice.is_some();
     send(ws,session_frame("status",json!({"status":"server_info","protocolVersion":1,"serverId":host.server_id,
        "hostname":"Pilsner","version":env!("CARGO_PKG_VERSION"),"localCredentialAuth":local,"passwordConfigured":pass.is_some(),
-       "features":{"directorySync":true,"workspaceLabels":true,"workspacePinning":true,"timelineFreshnessCheck":true,"agentForkContext":true,"agentForkContextCursor":true,"providerSwitching":true,"pilsnerFinishRecord":true,"agentActiveTurnBehaviors":true,"uploadedImageAttachments":cfg!(unix),"providerOptionControls":true,"agentConfigApply":true,"archiveHeads":true,"workspaceArchiveList":true,"workspaceRecovery":true,"workspaceArchiveUndo":true,
+       "features":{"pilsnerVoiceOutput":voice_output,"directorySync":true,"workspaceLabels":true,"workspacePinning":true,"timelineFreshnessCheck":true,"agentForkContext":true,"agentForkContextCursor":true,"providerSwitching":true,"pilsnerFinishRecord":true,"agentActiveTurnBehaviors":true,"uploadedImageAttachments":cfg!(unix),"providerOptionControls":true,"agentConfigApply":true,"archiveHeads":true,"workspaceArchiveList":true,"workspaceRecovery":true,"workspaceArchiveUndo":true,
        "archivedAgentsFilter":true,"agentHistorySearch":true,"rewind":true,"timelineRewindOperations":hello["capabilities"]["timeline_rewind_operations"]==true,"ownedSubscriptions":true,"explicitEventSubscriptions":true,"agentMessageQueue":true,"nonAgentMessageQueue":true,"providerUsageList":true,"selectiveAgentTimeline":true,"workspaceMultiplicity":true,"projectList":true,"pilsnerProjection":true,"providersSnapshot":true,"terminalCollection":true,"terminal-restore-modes":true}}))).await?;
     Ok((hello["capabilities"].clone(), origin, session))
 }
@@ -643,6 +644,8 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
             .authorize(origin, identity.as_deref(), method, input)
     };
     let mut updates = h.events.subscribe();
+    let mut speaker = voice::Listener::default();
+    let mut speech = tokio::task::JoinSet::<Value>::new();
     let mut probes = tokio::task::JoinSet::<Value>::new();
     let mut provider_queries = tokio::task::JoinSet::<(Value, Value)>::new();
     let catalog_caps = Capabilities::from_client(&capabilities);
@@ -657,6 +660,14 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
     loop {
         tokio::select! {
             _=stop.changed()=>break,
+            audio=speaker.next()=>{
+                if let Ok(data)=speaker.deliver(&principal,audio).await
+                    && send(&mut ws,session_frame("audio_output",data)).await.is_err(){break;}
+            },
+            result=speech.join_next(),if !speech.is_empty()=>{
+                let Some(Ok(frame))=result else{break};
+                if send(&mut ws,frame).await.is_err(){break;}
+            },
             _=waits.deadline()=>{
                 if waits.expire(&h,&principal,&mut ws).await.is_err(){break;}
             },
@@ -777,6 +788,42 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                             if let Some(sent)=m["clientSentAt"].as_i64(){response["clientSentAt"]=json!(sent);}
                             if send(&mut ws,session_frame("pong",response)).await.is_err(){break;}
                             continue;
+                        }
+                        match m["type"].as_str() {
+                            Some("set_voice_mode") => {
+                                let response=speaker.mode(&h,&principal,m).await;
+                                if m["requestId"].is_string()
+                                    && send(&mut ws,session_frame("set_voice_mode_response",response)).await.is_err(){break;}
+                                continue;
+                            }
+                            Some("audio_played") => {
+                                speaker.played(m["id"].as_str());
+                                continue;
+                            }
+                            Some("abort_request") => {
+                                speaker.abort();
+                                continue;
+                            }
+                            Some("pilsner.request") if m["action"]=="voice.speak" => {
+                                if !speech.is_empty() || text.len()>128*1024 {
+                                    if send(&mut ws,protocol_error(&m["requestId"],"speech request limit reached")).await.is_err(){break;}
+                                    continue;
+                                }
+                                let host=h.clone();
+                                let caller=principal.clone();
+                                let id=m["requestId"].clone();
+                                let args=m["args"].clone();
+                                // A socket may both speak and play. Keep its reader available
+                                // for audio_played, abort_request and disconnection.
+                                speech.spawn(async move {
+                                    match host.speak(caller,args).await {
+                                        Ok(result)=>session_frame("pilsner.response",json!({"requestId":id,"result":result})),
+                                        Err(error)=>protocol_error(&id,&error.to_string()),
+                                    }
+                                });
+                                continue;
+                            }
+                            _ => {}
                         }
                         let (method,input)=if m["type"]=="pilsner.request"{(m["action"].as_str().unwrap_or(""),&m["args"])}else{(m["type"].as_str().unwrap_or(""),m)};
                         if m["type"]=="file.upload.request" {

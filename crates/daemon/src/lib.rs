@@ -31,6 +31,7 @@ mod upload_frames;
 mod upload_store;
 mod uploads;
 mod usage;
+mod voice;
 mod wire;
 mod workspace_actions;
 use anyhow::{Context, Result, ensure};
@@ -98,6 +99,7 @@ struct Host {
     terminals: pilsner_terminal_bridge::TerminalCatalog,
     script_ports: Mutex<scripts::Ports>,
     watches: change_request_watches::Watches,
+    voice: voice::Outputs,
     health: health::Monitor,
     files: pilsner_workspace_bridge::Bridge,
     index: index::WorkspaceIndex,
@@ -174,6 +176,7 @@ pub async fn serve_with_policy(
         grants: Default::default(),
         db: Database::new(store),
         watches: change_request_watches::Watches::open(&home),
+        voice: Default::default(),
         home,
         server_id: server_id.clone(),
         token,

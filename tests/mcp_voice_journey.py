@@ -9,6 +9,7 @@ import io
 import json
 import os
 from pathlib import Path
+import select
 import socket
 import struct
 import subprocess
@@ -150,8 +151,16 @@ class Wire:
             if enabled:
                 assert result["agentId"] == agent, result
 
-    def playback(self):
-        body = self.receive("audio_output")
+    def playback(self, child):
+        # The synth may take up to 15 seconds after MCP and CLI startup.
+        # Surface early MCP failures rather than reporting a socket timeout.
+        deadline = time.monotonic() + 35
+        while not self.buffer and not select.select([self.sock], [], [], 0.1)[0]:
+            if child.poll() is not None:
+                raise AssertionError(f"Speech ended before audio output: {response(child)}")
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Speech remained pending without an audio frame")
+        body = self.receive("audio_output", timeout=max(1, deadline - time.monotonic()))
         assert body["format"] == "wav" and body["isVoiceMode"] is True, body
         assert isinstance(body["id"], str) and body["id"], body
         with wave.open(io.BytesIO(base64.b64decode(body["audio"], validate=True)), "rb") as wav:
@@ -198,7 +207,7 @@ def mcp_request(argv, env, method, params):
                 child.wait(timeout=5)
 
 
-def response(child, timeout=5):
+def response(child, timeout=20):
     out, err = child.communicate(timeout=timeout)
     assert child.returncode == 0, err
     replies = [json.loads(line) for line in out.splitlines()]
@@ -344,7 +353,7 @@ os.execv({str(binary)!r}, [{str(binary)!r}, *sys.argv[1:]])
             assert not synth_audit.exists(), "Invalid or unowned speech invoked the synthesizer"
 
             with speak({"text": f"  {phrases['played']}\n"}, workspace, agent) as child:
-                playback_id, audio = owner.playback()
+                playback_id, audio = owner.playback(child)
                 emitted.append(audio)
                 unrelated.assert_no_audio()
                 assert_pending(child)
@@ -357,14 +366,14 @@ os.execv({str(binary)!r}, [{str(binary)!r}, *sys.argv[1:]])
                 assert_spoken(child)
 
             with speak({"text": phrases["aborted"]}, workspace, agent) as child:
-                aborted_id, audio = owner.playback()
+                aborted_id, audio = owner.playback(child)
                 emitted.append(audio)
                 owner.send("abort_request")
                 assert_error(response(child))
 
             # Aborting playback keeps the socket's voice mode bound to the same agent.
             with speak({"text": phrases["after abort"]}, workspace, agent) as child:
-                next_id, audio = owner.playback()
+                next_id, audio = owner.playback(child)
                 emitted.append(audio)
                 assert next_id != aborted_id
                 owner.send("audio_played", id=aborted_id)
@@ -373,7 +382,7 @@ os.execv({str(binary)!r}, [{str(binary)!r}, *sys.argv[1:]])
                 assert_spoken(child)
 
             with speak({"text": phrases["disabled"]}, workspace, agent) as child:
-                _, audio = owner.playback()
+                _, audio = owner.playback(child)
                 emitted.append(audio)
                 owner.mode(agent, False)
                 assert_error(response(child))
@@ -382,7 +391,7 @@ os.execv({str(binary)!r}, [{str(binary)!r}, *sys.argv[1:]])
 
             owner.mode(agent, True)
             with speak({"text": phrases["lost"]}, workspace, agent) as child:
-                stale_id, audio = owner.playback()
+                stale_id, audio = owner.playback(child)
                 emitted.append(audio)
                 owner.close()
                 assert_error(response(child))
@@ -391,7 +400,7 @@ os.execv({str(binary)!r}, [{str(binary)!r}, *sys.argv[1:]])
                 assert_error(call_speak({"text": marker}, workspace, agent))
                 reconnected.mode(agent, True)
                 with speak({"text": phrases["reattached"]}, workspace, agent) as child:
-                    fresh_id, audio = reconnected.playback()
+                    fresh_id, audio = reconnected.playback(child)
                     emitted.append(audio)
                     assert fresh_id != stale_id
                     reconnected.send("audio_played", id=stale_id)

@@ -55,6 +55,10 @@ impl Host {
         request.select_thinking(a.thinking_option_id.clone())?;
         // CLI commands launched by a provider must address this exact host and
         // conversation, even if the daemon was started from another agent.
+        request.env.insert(
+            "PILSNER_VOICE_TOOLS".into(),
+            config.voice.is_some().to_string(),
+        );
         request.env.insert("PILSNER_AGENT_ID".into(), a.id.clone());
         request
             .env
