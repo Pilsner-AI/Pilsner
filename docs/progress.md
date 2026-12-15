@@ -5,6 +5,18 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+At 382fda4 the combined client lock passed an offline npm ci dry run and
+byte-identical regeneration (SHA-256
+`e1b9e622ac2700788b79bd6d073b556187acea4f4b20d5f016057fa5d3a6acd6`).
+Expo config-plugins 9.1.7, plist 0.3.3 and XML 0.8.15 passed synthetic
+configuration and serialization checks. The follow-redirects 1.16.2 and
+tmp 0.2.7 fixtures exercised a local HTTP redirect and file cleanup.
+Wrangler 4.172.1 and stable Miniflare 5 installed with all 15 patches
+applied. The isolated relay took 168 seconds to start under load, served
+health checks and transferred data in both directions over v1 and v2.
+The offline process used Wrangler's placeholder for Cloudflare request
+metadata. See evidence/wrangler-relay-stable-02.log.
+
 Microsoft Graph confirmed Email on the verified nondefault domain.
 Exchange trace showed exactly one delivery per externally sent test,
 including the scoped redirect for an unregistered address. See business-mail.md.

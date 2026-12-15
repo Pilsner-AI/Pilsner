@@ -7,7 +7,10 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
-| M0.09 Dependency remediation | Active | Coordinator | At 1d91456: 183 open alerts, 2 critical in package fixtures, down from 369 and 5 at intake. Verify the patched benchmark track, Expo XML, Wrangler and remaining nested copies. |
+| M0.09 Dependency remediation | Active | Coordinator | At 1d91456: 183 open alerts, 2 critical in package fixtures, down from 369 and 5 at intake. Refresh after pushing the patched fixtures, XML and relay updates. Review remaining nested dependencies and PRs. |
+| M2.09 OpenCode variants | Active | opencode-variants | Check per-model variant discovery and exact selection on a fixture launch; retain plain model discovery. |
+| M2.16 Profile usage | Active | model-usage | Verify model-specific usage reports do not appear on unrelated profiles or agents. |
+| M4.13 Import recovery | Active | migration-recovery | Verify interrupted import and retry on mixed-provider data, source integrity and held work. |
 | Operations: Hermes | Deferred | Owner | Provision bot access on a separate machine when requested. No agent or Send As grant is currently required. |
 | M8.09 Website | Ready for preview | Coordinator | Public export and embedded site checked. Use the private repo and a separate deployable static artifact. Production launch remains a release task. |
 | M2.17 Permission options | Pending | Coordinator | Verify provider-specific input changes, denial messages and same-turn interrupt before offering those options. |
@@ -16,6 +19,9 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
+
+- M0.09 `55f54ef`, `382fda4`: XML, redirects, temporary files and the stable Wrangler/Miniflare toolchain passed local checks. Health and bidirectional relay v1/v2 passed offline. See evidence/wrangler-relay-stable-02.log.
+- M0.12 `4475bf2`, `1cd174a`: authenticated startup, reconnect and PTY smoke passed on both patched package references and Pilsner. See evidence/published-patched-02.json. Historical performance measurements stay separate.
 
 - Operations: Graph reports Email on the verified nondefault domain. Exchange trace confirmed one delivery each for the support alias and an unused address, with the scoped rule redirecting the latter. See [business mail](business-mail.md).
 - M0.09 PR #7 merged. Closed superseded Dependabot PRs #10, #12, #13, #14, #15, #17, #18 and #24 after matching their targets in main. Twenty PRs remained at review time.
