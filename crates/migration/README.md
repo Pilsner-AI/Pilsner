@@ -12,6 +12,24 @@ data there. It refuses a different snapshot or an unrelated destination.
 Database checkpoints can change the snapshot fingerprint without changing
 the logical records.
 
+Preview and import both build and verify a database on disk. Allow space
+for a copy of the recognized source files in your temporary directory, a new
+database and SQLite's temporary files. Preview keeps its database in the
+temporary directory; an import stages its database beside the destination
+so publication can be atomic. The importer verifies and syncs the finished
+database before publishing it and never overwrites a destination.
+
+If the import process stops unexpectedly, retry the same command with the
+same quiesced source. A stop before publication leaves no destination; a stop
+after publication lets the retry return the verified receipt without
+rewriting the database. A different snapshot or unrelated database still
+requires a new destination. An abrupt stop can leave a private
+`.pilsner-import-*` directory beside the destination or a `pilsner-paseo-*`
+directory in your temporary directory. Retries ignore these artifacts. Once
+you have confirmed no import is running, you can remove the abandoned
+temporary directories from that run; they may contain conversation data.
+Leave `.pilsner-rollback-*` directories intact if you need the parked databases.
+
 The import recognizes both pinned releases in `docs/upstream.md`. It
 preserves host, project, workspace and agent IDs, recorded worktree placement,
 local ancestry, active root timeline rows, and queued prompts in source order.

@@ -3,7 +3,7 @@ use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{collections::HashSet, path::Path};
+use std::path::Path;
 
 pub fn import(root: &Path, out: &Transaction<'_>, report: &mut MigrationReport) -> Result<()> {
     let path = root.join("paseo.db");
@@ -142,29 +142,6 @@ fn import_timeline(
     Ok(())
 }
 
-struct QueueRow {
-    agent: String,
-    id_json: String,
-    id: String,
-    keep_id: bool,
-    seq: i64,
-    at: String,
-    text_json: String,
-    text: String,
-    state: String,
-    attachments: String,
-    source: Option<String>,
-    session_mode: Option<String>,
-    provider_switch: Option<String>,
-    unarchive: bool,
-    clear_permissions: bool,
-    urgency: Option<String>,
-    held: bool,
-    attempted: Option<String>,
-    fingerprint: Option<String>,
-    known_agent: bool,
-}
-
 fn import_queue(
     db: &Connection,
     out: &Transaction<'_>,
@@ -180,6 +157,41 @@ fn import_queue(
             params![row.get::<_, String>(0)?, row.get::<_, i64>(1)?],
         )?;
     }
+    // Reserve all original IDs before allocating replacements, including an
+    // original ID that sorts after a generated one. Use SQLite's disk-backed
+    // temporary table so payloads and the ID set do not accumulate in RAM.
+    out.execute_batch(
+        "CREATE TEMP TABLE reserved_queue_ids (
+             id TEXT PRIMARY KEY NOT NULL, recipient_id TEXT NOT NULL, seq INTEGER NOT NULL
+         ) WITHOUT ROWID",
+    )?;
+    let mut agent_exists = out.prepare_cached("SELECT 1 FROM agents WHERE id=?1")?;
+    let mut reserve =
+        out.prepare("INSERT INTO reserved_queue_ids VALUES (?1,?2,?3) ON CONFLICT(id) DO NOTHING")?;
+    {
+        let mut ids = db.prepare(
+            "SELECT recipient_id,id_json,seq FROM agent_message_queue_items ORDER BY recipient_id,seq",
+        )?;
+        let mut rows = ids.query([])?;
+        while let Some(row) = rows.next()? {
+            let agent: String = row.get(0)?;
+            if agent_exists.exists([&agent])? {
+                let (id, lossy) = js_string(row.get_ref(1)?.as_str()?)?;
+                if !lossy {
+                    reserve.execute(params![id, agent, row.get::<_, i64>(2)?])?;
+                }
+            }
+        }
+    }
+
+    let mut owns_id =
+        out.prepare("SELECT 1 FROM reserved_queue_ids WHERE id=?1 AND recipient_id=?2 AND seq=?3")?;
+    let mut insert_queue = out.prepare(
+        "INSERT INTO queue(id,agent_id,prompt,held,dispatch) VALUES (?1,?2,?3,1,'imported')",
+    )?;
+    let mut insert_metadata = out.prepare(
+        "INSERT INTO paseo_import_queue_metadata VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)",
+    )?;
     let mut query = db.prepare(
         "SELECT recipient_id,id_json,seq,enqueued_at,text_json,state,attachments_json,source_json,
          session_mode_json,provider_switch_json,unarchive,clear_pending_permissions,urgency,
@@ -187,77 +199,63 @@ fn import_queue(
          FROM agent_message_queue_items ORDER BY recipient_id,seq",
     )?;
     let mut rows = query.query([])?;
-    let mut agent_exists = out.prepare_cached("SELECT 1 FROM agents WHERE id=?1")?;
-    let mut existing = HashSet::new();
-    let mut queue = Vec::new();
     let mut duplicate = 0usize;
     let mut lossy = 0usize;
     while let Some(row) = rows.next()? {
-        let agent: String = row.get(0)?;
-        let known = agent_exists.exists([&agent])?;
-        let id_json: String = row.get(1)?;
-        let (id, id_lossy) = js_string(&id_json)?;
-        let text_json: String = row.get(4)?;
-        let (text, text_lossy) = js_string(&text_json)?;
-        let keep_id = known && !id_lossy && existing.insert(id.clone());
+        let agent = row.get_ref(0)?.as_str()?;
+        let id_json = row.get_ref(1)?.as_str()?;
+        let (id, id_lossy) = js_string(id_json)?;
+        let seq: i64 = row.get(2)?;
+        let text_json = row.get_ref(4)?.as_str()?;
+        let (text, text_lossy) = js_string(text_json)?;
+        let state = row.get_ref(5)?.as_str()?;
         lossy += usize::from(id_lossy || text_lossy);
-        queue.push(QueueRow {
-            agent,
-            id_json,
-            id,
-            keep_id,
-            seq: row.get(2)?,
-            at: row.get(3)?,
-            text_json,
-            text,
-            state: row.get(5)?,
-            attachments: row.get(6)?,
-            source: row.get(7)?,
-            session_mode: row.get(8)?,
-            provider_switch: row.get(9)?,
-            unarchive: row.get(10)?,
-            clear_permissions: row.get(11)?,
-            urgency: row.get(12)?,
-            held: row.get(13)?,
-            attempted: row.get(14)?,
-            fingerprint: row.get(15)?,
-            known_agent: known,
-        });
-    }
-    for entry in queue {
-        let queue_id = if entry.known_agent {
-            let id = if entry.keep_id {
-                entry.id
+
+        let queue_id = if agent_exists.exists([agent])? {
+            let id = if !id_lossy && owns_id.exists(params![id, agent, seq])? {
+                id
             } else {
                 duplicate += 1;
                 let mut hash = Sha256::new();
-                hash.update(entry.agent.as_bytes());
-                hash.update(entry.seq.to_be_bytes());
-                hash.update(entry.id_json.as_bytes());
+                hash.update(agent.as_bytes());
+                hash.update(seq.to_be_bytes());
+                hash.update(id_json.as_bytes());
                 let base = format!("msg_paseo_{:.32x}", hash.finalize());
                 let mut id = base.clone();
                 let mut n = 0;
-                while !existing.insert(id.clone()) {
+                while reserve.execute(params![id, agent, seq])? == 0 {
                     n += 1;
                     id = format!("{base}_{n}");
                 }
                 id
             };
-            out.execute("INSERT INTO queue(id,agent_id,prompt,held,dispatch) VALUES (?1,?2,?3,1,'imported')",
-                params![id,entry.agent,entry.text])?;
+            insert_queue.execute(params![id, agent, text])?;
             report.queued_held += 1;
-            report.dispatching_held += usize::from(entry.state == "dispatching");
+            report.dispatching_held += usize::from(state == "dispatching");
             Some(id)
         } else {
             report.queue_orphans_held += 1;
             None
         };
-        out.execute(
-            "INSERT INTO paseo_import_queue_metadata VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)",
-            params![queue_id,entry.agent,entry.id_json,entry.seq,entry.at,entry.state,entry.text_json,entry.attachments,
-                entry.source,entry.session_mode,entry.provider_switch,entry.unarchive,entry.clear_permissions,
-                entry.urgency,entry.held,entry.attempted,entry.fingerprint],
-        )?;
+        insert_metadata.execute(params![
+            queue_id,
+            agent,
+            id_json,
+            seq,
+            row.get::<_, String>(3)?,
+            state,
+            text_json,
+            row.get::<_, String>(6)?,
+            row.get::<_, Option<String>>(7)?,
+            row.get::<_, Option<String>>(8)?,
+            row.get::<_, Option<String>>(9)?,
+            row.get::<_, bool>(10)?,
+            row.get::<_, bool>(11)?,
+            row.get::<_, Option<String>>(12)?,
+            row.get::<_, bool>(13)?,
+            row.get::<_, Option<String>>(14)?,
+            row.get::<_, Option<String>>(15)?,
+        ])?;
     }
     if report.queue_orphans_held != 0 {
         report.warnings.push(format!(

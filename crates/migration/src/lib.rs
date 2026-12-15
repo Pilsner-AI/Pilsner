@@ -1,6 +1,8 @@
 //! Offline, read-only import of Paseo v0.20.1 and v0.21.3 host records.
 mod config;
 mod records;
+#[cfg(test)]
+mod recovery_tests;
 mod snapshot;
 mod sqlite;
 
@@ -9,6 +11,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File},
+    io::ErrorKind,
     path::{Path, PathBuf},
 };
 
@@ -50,6 +53,20 @@ pub struct MigrationReport {
 }
 
 pub fn migrate(options: &MigrationOptions) -> Result<MigrationReport> {
+    migrate_with(options, |_| {})
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Stage {
+    BeforeCommit,
+    BeforePublish,
+    Published,
+}
+
+fn migrate_with(
+    options: &MigrationOptions,
+    mut checkpoint: impl FnMut(Stage),
+) -> Result<MigrationReport> {
     let source = options
         .source_home
         .canonicalize()
@@ -62,27 +79,28 @@ pub fn migrate(options: &MigrationOptions) -> Result<MigrationReport> {
     );
     ensure_no_sidecars(&destination)?;
     let capture = snapshot::capture(&source)?;
-    if let Some(meta) = snapshot::metadata(&destination)? {
-        ensure!(
-            meta.is_file(),
-            "destination already exists and is not an import file"
-        );
+    if snapshot::metadata(&destination)?.is_some() {
         return reuse(&destination, &capture.digest, options.dry_run);
     }
-    let staging = if options.dry_run {
+    // Keep SQLite's staging files private. Preview uses the same disk-backed
+    // database under the snapshot so a large history need not fit in memory.
+    let staging_dir = if options.dry_run {
         None
     } else {
-        Some(
-            tempfile::Builder::new()
-                .prefix(".pilsner-import-")
-                .tempfile_in(&parent)?,
-        )
+        Some(snapshot::private_tempdir(".pilsner-import-", &parent)?)
     };
-    let mut target = if let Some(staging) = &staging {
-        Connection::open(staging.path())?
-    } else {
-        Connection::open_in_memory()?
-    };
+    let staging = tempfile::Builder::new().prefix("database-").tempfile_in(
+        staging_dir
+            .as_ref()
+            .map_or_else(|| capture.path(), tempfile::TempDir::path),
+    )?;
+    let mut target = Connection::open(staging.path())?;
+    let mode: String = target.query_row("PRAGMA journal_mode=DELETE", [], |row| row.get(0))?;
+    ensure!(
+        mode == "delete",
+        "could not enable a standalone staging database"
+    );
+    target.pragma_update(None, "temp_store", "FILE")?;
     target.pragma_update(None, "foreign_keys", true)?;
     let tx = target.transaction()?;
     tx.execute_batch(include_str!("001-host.sql"))?;
@@ -159,20 +177,27 @@ pub fn migrate(options: &MigrationOptions) -> Result<MigrationReport> {
         "INSERT INTO imports(source, report) VALUES (?1, ?2)",
         params![IMPORT_KIND, serde_json::to_string(&report)?],
     )?;
+    checkpoint(Stage::BeforeCommit);
     tx.commit()?;
     let integrity: String = target.query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
     ensure!(
         integrity == "ok",
         "import database integrity verification failed"
     );
-    drop(target);
+    target.close().map_err(|(_, error)| error)?;
+    ensure_no_sidecars(staging.path())?;
 
-    if let Some(staging) = staging {
+    if !options.dry_run {
         staging.as_file().sync_all()?;
+        checkpoint(Stage::BeforePublish);
         ensure_no_sidecars(&destination)?;
-        staging
-            .persist_noclobber(&destination)
-            .context("publish new import database")?;
+        match staging.persist_noclobber(&destination) {
+            Ok(_) => checkpoint(Stage::Published),
+            Err(error) if error.error.kind() == ErrorKind::AlreadyExists => {
+                return reuse(&destination, &capture.digest, false);
+            }
+            Err(error) => return Err(error).context("publish new import database"),
+        }
         sync_dir(&parent).context("import was published, but directory sync failed")?;
     }
     Ok(report)
@@ -200,9 +225,7 @@ pub fn rollback(path: &Path) -> Result<PathBuf> {
     );
     drop(connection);
     ensure_no_sidecars(&path)?;
-    let parking = tempfile::Builder::new()
-        .prefix(".pilsner-rollback-")
-        .tempdir_in(&parent)?;
+    let parking = snapshot::private_tempdir(".pilsner-rollback-", &parent)?;
     let parked = parking
         .path()
         .join(path.file_name().context("database path has no filename")?);
@@ -262,6 +285,11 @@ fn sync_dir(path: &Path) -> Result<()> {
 }
 
 fn reuse(path: &Path, fingerprint: &str, dry_run: bool) -> Result<MigrationReport> {
+    ensure_no_sidecars(path)?;
+    ensure!(
+        snapshot::metadata(path)?.is_some_and(|info| info.is_file()),
+        "destination already exists and is not an import file"
+    );
     let connection = immutable(path)?;
     let stored: String = connection
         .query_row(
@@ -277,6 +305,18 @@ fn reuse(path: &Path, fingerprint: &str, dry_run: bool) -> Result<MigrationRepor
         report.source_snapshot == fingerprint,
         "import receipt fingerprint does not match"
     );
+    let integrity: String = connection.query_row("PRAGMA quick_check", [], |row| row.get(0))?;
+    ensure!(
+        integrity == "ok",
+        "existing import database integrity verification failed"
+    );
+    connection.close().map_err(|(_, error)| error)?;
+    ensure_no_sidecars(path)?;
+    if !dry_run {
+        // A prior process may have published the file before syncing its name.
+        sync_dir(path.parent().context("import database has no parent")?)
+            .context("import exists, but directory sync failed")?;
+    }
     report.dry_run = dry_run;
     report.already_imported = true;
     Ok(report)

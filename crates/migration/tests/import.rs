@@ -1,6 +1,7 @@
 use pilsner_migration::{MigrationOptions, migrate, rollback};
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
+use sha2::Digest;
 use std::{fs, path::Path};
 use tempfile::TempDir;
 
@@ -724,4 +725,266 @@ fn imports_project_rename_overrides_separately_from_reset_names() {
         )
         .unwrap();
     assert_eq!(names, ("organization/repo".into(), None));
+}
+
+#[test]
+fn preserves_large_mixed_provider_history_and_holds_all_pending_work() {
+    const HISTORY_ROWS: i64 = 32_000;
+    const QUEUE_ROWS: i64 = 2_048;
+    const CODEX: &str = "e906a091-a16c-411f-8aed-6b183d513fc9";
+    const OPEN_CODE: &str = "ses_opencode_fixture";
+    let root = TempDir::new().unwrap();
+    let mut opts = fixture(root.path());
+    let source = &opts.source_home;
+    let cases = [
+        (
+            "agt_codex",
+            "codex",
+            CODEX,
+            json!(CODEX),
+            "codex",
+            Some(CODEX),
+        ),
+        (
+            "agt_open",
+            "opencode",
+            OPEN_CODE,
+            json!(OPEN_CODE),
+            "opencode",
+            Some(OPEN_CODE),
+        ),
+        (
+            "agt_pi",
+            "pi",
+            "pi_fixture",
+            json!("/synthetic/provider/pi.jsonl"),
+            "pi",
+            None,
+        ),
+        (
+            "agt_omp",
+            "omp",
+            "omp_fixture",
+            json!({"sessionFile":"/synthetic/provider/omp.jsonl"}),
+            "omp",
+            None,
+        ),
+        (
+            "agt_acp",
+            "acp:fixture",
+            "acp_fixture",
+            json!("acp_fixture"),
+            "acp:fixture",
+            None,
+        ),
+        (
+            "agt_mismatch",
+            "opencode",
+            OPEN_CODE,
+            json!(OPEN_CODE),
+            "codex",
+            None,
+        ),
+    ];
+    for (id, provider, session, handle, runtime_provider, _) in &cases {
+        write(
+            source,
+            &format!("agents/{id}.json"),
+            json!({
+                "id": id, "cwd": "/some/repo-branch/subdir", "workspaceId": "wks_source",
+                "provider": provider, "createdAt": NOW, "updatedAt": NOW,
+                "lastStatus": "running", "resumeOnStartup": true,
+                "persistence": {"sessionId": session, "nativeHandle": handle, "provider": provider},
+                "runtimeInfo": {"sessionId": session, "provider": runtime_provider}
+            }),
+        );
+    }
+    let mut db = db_fixture(source, false);
+    let tx = db.transaction().unwrap();
+    let prompt = "synthetic pending queue payload ".repeat(128);
+    let mut expected_history = 0;
+    for (idx, (id, provider, ..)) in cases.iter().enumerate() {
+        let scope = idx as i64 + 3;
+        let count = HISTORY_ROWS / cases.len() as i64;
+        expected_history += count;
+        tx.execute(
+            "INSERT INTO timeline_scopes(id,agent_id,epoch,next_seq,min_seq,active_count,active_max_seq_end,retirement_count)
+             VALUES(?1,?2,'epoch',?3,1,?4,?4,0)",
+            params![scope, id, count + 1, count],
+        )
+        .unwrap();
+        let mut add = tx
+            .prepare("INSERT INTO timeline_rows VALUES(?1,?2,?2,NULL,?2,NULL,1,NULL,0,'assistant_message',NULL,?3)")
+            .unwrap();
+        for seq in 1..=count {
+            let record = json!({"timestamp":NOW, "provider":provider, "turnId":"synthetic-turn",
+                "item":{"type":"assistant_message", "text":format!("history for {id} at {seq}")}});
+            add.execute(params![scope, seq, record.to_string()])
+                .unwrap();
+        }
+    }
+    tx.execute(
+        "UPDATE agent_message_queue_recipients SET next_seq=?1 WHERE recipient_id='agt_a'",
+        [QUEUE_ROWS + 21],
+    )
+    .unwrap();
+    {
+        let mut add = tx
+            .prepare(
+                "INSERT INTO agent_message_queue_items VALUES
+             ('agt_a',?1,?2,?3,?4,'[]',NULL,NULL,NULL,0,1,NULL,0,'queued',NULL,NULL)",
+            )
+            .unwrap();
+        let text_json = json!(prompt).to_string();
+        for seq in 20..20 + QUEUE_ROWS {
+            add.execute(params![
+                json!(format!("bulk_{seq}")).to_string(),
+                seq,
+                NOW,
+                text_json
+            ])
+            .unwrap();
+        }
+    }
+    // The later agent's genuine ID collides with the replacement for agt_b's
+    // duplicate of agt_a's msg_shared. Preserve the genuine ID even though the
+    // duplicate is encountered first during the data pass.
+    let mut hash = sha2::Sha256::new();
+    hash.update(b"agt_b");
+    hash.update(5i64.to_be_bytes());
+    hash.update(br#""msg_shared""#);
+    let collision = format!("msg_paseo_{:.32x}", hash.finalize());
+    tx.execute(
+        "INSERT INTO agent_message_queue_recipients VALUES ('agt_open',2)",
+        [],
+    )
+    .unwrap();
+    tx.execute(
+        "INSERT INTO agent_message_queue_items VALUES
+         ('agt_open',?1,1,?2,?3,'[]',NULL,NULL,NULL,0,1,NULL,0,'queued',NULL,NULL)",
+        params![json!(collision).to_string(), NOW, r#""never run \ud800""#],
+    )
+    .unwrap();
+    tx.commit().unwrap();
+    drop(db);
+
+    let before = fixture_bytes(source);
+    opts.dry_run = true;
+    let preview = migrate(&opts).unwrap();
+    assert!(!opts.destination.exists());
+    assert_eq!(fixture_bytes(source), before);
+    opts.dry_run = false;
+    let imported = migrate(&opts).unwrap();
+    assert_eq!(preview.source_snapshot, imported.source_snapshot);
+    assert_eq!(preview.warnings, imported.warnings);
+    assert_eq!(imported.timeline_items as i64, expected_history + 1);
+    assert_eq!(imported.queued_held as i64, QUEUE_ROWS + 4);
+    assert_eq!(imported.dispatching_held, 1);
+    assert_eq!(imported.queue_orphans_held, 1);
+    assert_eq!(imported.sessions_resumable, 3);
+    assert_eq!(imported.sessions_not_resumable, 6);
+
+    let target = Connection::open(&opts.destination).unwrap();
+    for (id, provider, session, _, _, expected_session) in cases {
+        let (actual_provider, runtime_session, recorded_session, resumable, status): (
+            String,
+            Option<String>,
+            String,
+            bool,
+            String,
+        ) = target
+            .query_row(
+                "SELECT a.provider,a.session_id,m.session_id,m.resumable,a.status
+             FROM agents a JOIN paseo_import_agent_metadata m ON m.agent_id=a.id WHERE a.id=?1",
+                [id],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!(actual_provider, provider);
+        assert_eq!(runtime_session.as_deref(), expected_session);
+        assert_eq!(recorded_session, session);
+        assert_eq!(resumable, expected_session.is_some());
+        assert_eq!(status, "idle");
+
+        let last = HISTORY_ROWS / 6;
+        let (count, max): (i64, i64) = target
+            .query_row(
+                "SELECT count(*),max(seq) FROM timeline WHERE agent_id=?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((count, max), (last, last));
+        let (saved_provider, text): (String, String) = target
+            .query_row(
+                "SELECT json_extract(data,'$.paseo.provider'),json_extract(data,'$.text')
+             FROM timeline WHERE agent_id=?1 AND seq=?2",
+                params![id, last],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(saved_provider, provider);
+        assert_eq!(text, format!("history for {id} at {last}"));
+    }
+    let (active_agents, pending_queue, eligible_schedules): (i64, i64, i64) = target
+        .query_row(
+            "SELECT (SELECT count(*) FROM agents WHERE status<>'idle'),
+                (SELECT count(*) FROM queue WHERE held<>1 OR dispatch<>'imported'),
+                (SELECT count(*) FROM schedules WHERE enabled<>0 OR next_run IS NOT NULL)",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        (active_agents, pending_queue, eligible_schedules),
+        (0, 0, 0)
+    );
+    let (genuine_id, genuine_raw_text, replacement_id): (String, String, String) = target
+        .query_row(
+            "SELECT original.queue_id, original.original_text_json, duplicate.queue_id
+         FROM paseo_import_queue_metadata original, paseo_import_queue_metadata duplicate
+         WHERE original.recipient_id='agt_open' AND duplicate.recipient_id='agt_b'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(genuine_id, collision);
+    assert_eq!(genuine_raw_text, r#""never run \ud800""#);
+    assert_eq!(replacement_id, format!("{collision}_1"));
+    drop(target);
+    let target_bytes = fs::read(&opts.destination).unwrap();
+    assert!(migrate(&opts).unwrap().already_imported);
+    assert_eq!(fs::read(&opts.destination).unwrap(), target_bytes);
+    assert_eq!(fixture_bytes(source), before);
+}
+
+fn fixture_bytes(root: &Path) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+    fn collect(
+        root: &Path,
+        dir: &Path,
+        found: &mut std::collections::BTreeMap<std::path::PathBuf, Vec<u8>>,
+    ) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                collect(root, &path, found);
+            } else {
+                found.insert(
+                    path.strip_prefix(root).unwrap().into(),
+                    fs::read(path).unwrap(),
+                );
+            }
+        }
+    }
+    let mut files = std::collections::BTreeMap::new();
+    collect(root, root, &mut files);
+    files
 }

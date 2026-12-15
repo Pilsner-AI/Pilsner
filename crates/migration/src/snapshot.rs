@@ -122,6 +122,17 @@ fn manifest(root: &Path) -> Result<BTreeMap<PathBuf, Metadata>> {
     Ok(paths)
 }
 
+pub(crate) fn private_tempdir(prefix: &str, parent: &Path) -> Result<TempDir> {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(prefix);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(fs::Permissions::from_mode(0o700));
+    }
+    Ok(builder.tempdir_in(parent)?)
+}
+
 pub struct Snapshot {
     directory: TempDir,
     pub files: Vec<PathBuf>,
@@ -143,9 +154,7 @@ pub fn capture(root: &Path) -> Result<Snapshot> {
         !temporary.starts_with(root),
         "temporary directory must be outside the Paseo home"
     );
-    let directory = tempfile::Builder::new()
-        .prefix("pilsner-paseo-")
-        .tempdir_in(temporary)?;
+    let directory = private_tempdir("pilsner-paseo-", &temporary)?;
     let mut hash = Sha256::new();
     hash.update(b"pilsner-paseo-snapshot-v2\0");
     let mut buffer = vec![0; 64 * 1024];
