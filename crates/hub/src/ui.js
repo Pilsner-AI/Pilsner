@@ -23,7 +23,7 @@ const linkFields = [
   ["provider", "activity-provider", "", null],
   ["range", "activity-range", "all", ["all", "24h", "7d", "30d"]],
   ["dir", "activity-direction", "desc", ["desc", "asc"]],
-  ["sort", "activity-sort", "received_at", ["received_at", "status"]],
+  ["sort", "activity-sort", "received_at", ["received_at", "status", "duration"]],
   ["status", "filter", "", null],
   ["reason", "activity-reason", "", ["", "no_trigger_for_source", "trigger_filters_rejected"]],
 ];
@@ -232,12 +232,24 @@ function paintRunDetailNavigation() {
   field("run-detail-next").disabled = !id || !runNeighbour(id, 1);
 }
 
+function formatRunDuration(ms) {
+  if (!Number.isSafeInteger(ms) || ms < 0) return "Unavailable";
+  const seconds = Math.floor(ms / 1000);
+  const minutes = Math.floor(seconds / 60);
+  const hours = Math.floor(minutes / 60);
+  const pad = (value) => String(value).padStart(2, "0");
+  if (seconds < 60) return seconds + "s";
+  if (minutes < 60) return minutes + "m " + pad(seconds % 60) + "s";
+  if (hours < 24) return hours + "h " + pad(minutes % 60) + "m";
+  return Math.floor(hours / 24) + "d " + (hours % 24) + "h";
+}
+
 function showRunDetail(run) {
   const stamp = (value) => new Date(value).toLocaleString();
   const pairs = [
     ["Run", run.run_id], ["Trigger", run.trigger], ["Revision", run.revision],
     ["Source", run.source], ["Workspace", run.workspace], ["Worker", run.worker ?? "Unassigned"],
-    ["Status", run.status], ["Attempts", run.attempts], ["Created", stamp(run.created_ms)],
+    ["Status", run.status], ["Duration", formatRunDuration(run.duration_ms)], ["Attempts", run.attempts], ["Created", stamp(run.created_ms)],
     ["Updated", stamp(run.status_changed_ms)], ["Deadline", stamp(run.deadline_ms)],
     ["Completion reply", completionReply(run)],
   ];
@@ -327,7 +339,7 @@ async function loadActivityPage(view, index = activityPages[view].index, cursor 
     page.loaded = true;
     const rows = activity[view];
     if (view === "runs") {
-      fillTable("runs", rows, ["trigger", "source", "workspace", row => row.worker ?? "Unassigned", "status", completionReply, "created_ms"], runReviewButton);
+      fillTable("runs", rows, ["trigger", "source", "workspace", row => row.worker ?? "Unassigned", "status", completionReply, row => formatRunDuration(row.duration_ms), "created_ms"], runReviewButton);
       paintRunDetailNavigation();
     } else {
       fillTable("unmatched", rows.map(row => ({ ...row, reason: explain(row.reason)[0] })),

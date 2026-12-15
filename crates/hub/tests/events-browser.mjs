@@ -149,6 +149,7 @@ run:
     await runReview.click();
     await runDetail.getByText("synthetic-worker", { exact: true }).waitFor();
     assert.equal(await runDetailsTitle.evaluate(el => el === document.activeElement), true);
+    assert.match(await runDetail.getByText("Duration", { exact: true }).locator("+ dd").innerText(), /[smhd]$/);
     assert.equal(page.url(), publicUrlBeforeRun);
     const runState = await page.evaluate(() => history.state);
     assert.deepEqual(Object.keys(runState), ["runEntry"]);
@@ -408,11 +409,16 @@ run:
     await view.selectOption("runs");
     await direction.selectOption("asc");
     await sort.selectOption("status");
+    await sort.selectOption("duration");
+    await page.goBack();
+    assert.equal(await sort.inputValue(), "status");
+    await page.goForward();
+    assert.equal(await sort.inputValue(), "duration");
     await page.getByText("No runs on this page.", { exact: true }).waitFor();
     const ranked = new URL(page.url());
     assert.match(ranked.hash, /view=runs/);
     assert.match(ranked.hash, /dir=asc/);
-    assert.match(ranked.hash, /sort=status/);
+    assert.match(ranked.hash, /sort=duration/);
     await search.fill("PRIVATE-LINK-SEARCH");
     await search.press("Enter");
     assert.equal(page.url(), ranked.href);
@@ -424,7 +430,7 @@ run:
     assert.ok(!unmatchedLink.includes("sort=") && !unmatchedLink.includes("status="));
     await page.goBack();
     assert.equal(await view.inputValue(), "runs");
-    assert.equal(await sort.inputValue(), "status");
+    assert.equal(await sort.inputValue(), "duration");
     assert.equal(await search.inputValue(), "");
     assert.equal(await page.locator("#activity-worker").inputValue(), "");
     assert.equal(await page.getByLabel("Organization ID").inputValue(), "other-browser");

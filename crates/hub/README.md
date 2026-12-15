@@ -212,8 +212,12 @@ The paged API accepts `q` up to 120 bytes. Runs accept `worker` (an exact
 enrolled name) or `daemon` (the corresponding worker UUID). Search never
 looks at worker output, prompts, credentials, delivery destinations, or raw events.
 Both views accept date sort (`received_at`) with `dir=desc` or `dir=asc`;
-runs additionally accept `sort=status`. Continue with the same order.
-Status is live, so a run that changes status can move between pages.
+runs additionally accept `sort=status` and `sort=duration`. Continue with the
+same order. Status is live, so a run that changes status can move between pages.
+Duration measures elapsed time since Hub created the run, including time it
+spent queued. Completed runs stop at their terminal transition. Duration
+pages use the first page's read time for active runs; unavailable durations
+sort last in either direction. Run pages and run details expose `duration_ms`.
 To inspect a run, choose Review. The panel shows operational metadata and
 lets you step through the current page. Back and Forward revisit records in
 the current tab while the same filters and credentials are in use. Reloading

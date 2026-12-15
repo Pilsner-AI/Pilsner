@@ -87,7 +87,7 @@ run:
 <div id="runs-section">
 <h3>Runs</h3>
 <div class="activity-filters">
-<label>Sort runs<select id="activity-sort"><option value="received_at">Date</option><option value="status">Status</option></select></label>
+<label>Sort runs<select id="activity-sort"><option value="received_at">Date</option><option value="status">Status</option><option value="duration">Duration</option></select></label>
 <details class="activity-multi" id="filter">
 <summary>Status<span id="filter-count"></span></summary>
 <div role="group" aria-label="Run statuses">
@@ -106,7 +106,7 @@ run:
 <label>Trigger name<input id="activity-trigger" maxlength="64" placeholder="All triggers" autocomplete="off"></label>
 <label>Worker name<input id="activity-worker" maxlength="64" placeholder="All workers" autocomplete="off"></label>
 </div>
-<div class="scroller" tabindex="0" role="region" aria-label="Run activity"><table><thead><tr><th>Trigger</th><th>Event</th><th>Workspace</th><th>Worker</th><th>Status</th><th>Completion reply</th><th>Created</th><th>Review</th></tr></thead><tbody id="runs"></tbody></table></div>
+<div class="scroller" tabindex="0" role="region" aria-label="Run activity"><table><thead><tr><th>Trigger</th><th>Event</th><th>Workspace</th><th>Worker</th><th>Status</th><th>Completion reply</th><th>Duration</th><th>Created</th><th>Review</th></tr></thead><tbody id="runs"></tbody></table></div>
 <div class="activity-pages" role="group" aria-label="Run pages">
 <button type="button" class="quiet" id="runs-prev" disabled>Previous</button><span id="runs-page" aria-live="polite"></span><button type="button" class="quiet" id="runs-next" disabled>Next</button>
 </div>

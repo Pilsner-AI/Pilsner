@@ -226,8 +226,11 @@ async fn replay_journey(open: impl Fn() -> Store, upgrade: impl FnOnce()) {
     let run_path = format!("{activity}/runs/{}", job.run_id);
     let (status, run) = request(&restarted, Method::GET, &run_path, &reviewer.token).await;
     assert_eq!(status, StatusCode::OK, "{run}");
+    let mut metadata = run.as_object().unwrap().clone();
+    let duration = metadata.remove("duration_ms").unwrap().as_i64().unwrap();
+    assert!(duration >= 0 && duration <= now_ms() - run["created_ms"].as_i64().unwrap());
     assert_eq!(
-        run,
+        Value::Object(metadata),
         json!({
             "run_id": job.run_id, "trigger": "route", "revision": 2, "workspace": "fixture",
             "status": "leased", "source": list["runs"][0]["source"],
@@ -441,6 +444,148 @@ async fn activity_filter_sets(store: Store) {
     }
 }
 
+async fn activity_duration_sort(store: Store, set_times: impl Fn(&str, &str, i64, i64)) {
+    let org = "duration-org";
+    store.create_org(org, "Duration fixture").unwrap();
+    let token = store.issue_key(org, vec!["activity".into()]).unwrap().token;
+    store.save_trigger(org, "duration",
+        "name: duration\non:\n  manual.run: {}\nrun:\n  target: { workspace: fixture }\n  agent: { provider: fixture }\n  prompt: private-duration-prompt\n", Some(0)).unwrap();
+    let emit = |key, status, created, updated| {
+        let receipt = store
+            .ingest(
+                org,
+                None,
+                key,
+                Event::manual(None, String::new(), Default::default()),
+            )
+            .unwrap();
+        let run = &receipt.run_ids[0];
+        set_times(run, status, created, updated);
+        run.clone()
+    };
+    let start = now_ms() - 60_000;
+    let first = emit("clock-skew", "failed", start, start - 1);
+    let old = emit("old", "failed", start - 1, start + 499);
+    let mut tied = [
+        emit("tie-one", "failed", start, start + 500),
+        emit("tie-two", "failed", start, start + 500),
+    ];
+    tied.sort();
+    let leased = emit("leased", "leased", start, start + 100);
+    let running = emit("running", "running", start - 1000, start + 100);
+    let missing_start = emit("missing-start", "queued", 0, 0);
+    let missing_end = emit("missing-end", "failed", start, 0);
+    let app = server(store.clone(), org);
+    let read = |query: String| {
+        let app = &app;
+        let token = &token;
+        async move {
+            request(
+                app,
+                Method::GET,
+                &format!("/v1/organizations/{org}/activity?{query}"),
+                token,
+            )
+            .await
+        }
+    };
+    let ascending = "view=runs&sort=duration&dir=asc&provider=manual&limit=1";
+    let descending = "view=runs&sort=duration&dir=desc&provider=manual&limit=1";
+    for (query, expected) in [
+        (
+            ascending,
+            [
+                &first,
+                &old,
+                &tied[0],
+                &tied[1],
+                &leased,
+                &running,
+                &missing_start,
+                &missing_end,
+            ],
+        ),
+        (
+            descending,
+            [
+                &running,
+                &leased,
+                &tied[1],
+                &tied[0],
+                &old,
+                &first,
+                &missing_end,
+                &missing_start,
+            ],
+        ),
+    ] {
+        let mut cursor = String::new();
+        let mut frozen = None;
+        for (index, id) in expected.into_iter().enumerate() {
+            let (status, page) = read(format!("{query}{cursor}")).await;
+            assert_eq!(status, StatusCode::OK, "{page}");
+            let row = &page["runs"][0];
+            assert_eq!(row["run_id"].as_str(), Some(id.as_str()), "{page}");
+            assert!(row.get("cursor_rank").is_none());
+            assert!(!page.to_string().contains("private-duration"));
+            let next = page["next_cursor"].as_str();
+            if let Some(next) = next {
+                let clock: i64 = next.split(':').nth(1).unwrap().parse().unwrap();
+                assert_eq!(*frozen.get_or_insert(clock), clock);
+                cursor = format!("&cursor={next}");
+            } else {
+                assert_eq!(index, 7);
+            }
+            let duration = match id {
+                id if id == &first => Some(0),
+                id if id == &leased => Some(frozen.unwrap() - start),
+                id if id == &running => Some(frozen.unwrap() - start + 1000),
+                id if id == &missing_start || id == &missing_end => None,
+                _ => Some(500),
+            };
+            assert_eq!(row["duration_ms"], json!(duration));
+        }
+    }
+
+    let active = "view=runs&sort=duration&dir=asc&status=leased,running,succeeded&limit=1";
+    let (_, first_page) = read(active.into()).await;
+    assert_eq!(first_page["runs"][0]["run_id"], leased);
+    let cursor = first_page["next_cursor"].as_str().unwrap();
+    let as_of: i64 = cursor.split(':').nth(1).unwrap().parse().unwrap();
+    set_times(&running, "succeeded", start - 1000, as_of + 1);
+    emit("new-run", "running", as_of + 1, as_of + 1);
+    let (status, tail) = read(format!("{active}&cursor={cursor}")).await;
+    assert_eq!(status, StatusCode::OK, "{tail}");
+    assert_eq!(tail["runs"][0]["run_id"], running);
+    assert_eq!(tail["runs"][0]["duration_ms"], as_of - start + 1000);
+    assert!(tail["next_cursor"].is_null());
+    for query in [
+        format!("{descending}&cursor={cursor}"),
+        format!("view=runs&sort=status&cursor={cursor}"),
+        "view=unmatched&sort=duration".to_string(),
+    ] {
+        assert_eq!(read(query).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+}
+
+const SET_SQLITE_TIMES: &str =
+    "UPDATE runs SET state=?2,created_ms=?3,status_changed_ms=?4 WHERE id=?1";
+const SET_POSTGRES_TIMES: &str =
+    "UPDATE runs SET state=$2,created_ms=$3,status_changed_ms=$4 WHERE id=$1";
+
+#[tokio::test]
+async fn sqlite_activity_duration_sort_freezes_live_time_and_pages_ties() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("duration.sqlite");
+    let store = Store::open(&path, BOOTSTRAP).unwrap();
+    let db = rusqlite::Connection::open(path).unwrap();
+    activity_duration_sort(store, |id, state, created, updated| {
+        db.execute(SET_SQLITE_TIMES, (id, state, created, updated))
+            .unwrap();
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn sqlite_activity_filter_sets_compose_and_page() {
     let directory = tempfile::tempdir().unwrap();
@@ -472,4 +617,21 @@ async fn postgres_review_and_replay_is_scoped_private_and_durable() {
         std::env::var("PILSNER_TEST_POSTGRES_URL").expect("set an isolated test database URL");
     replay_journey(|| Store::open_postgres(&dsn, BOOTSTRAP).unwrap(), || {}).await;
     activity_filter_sets(Store::open_postgres(&dsn, BOOTSTRAP).unwrap()).await;
+    activity_duration_sort(
+        Store::open_postgres(&dsn, BOOTSTRAP).unwrap(),
+        |id, state, created, updated| {
+            std::thread::scope(|scope| {
+                scope
+                    .spawn(|| {
+                        postgres::Client::connect(&dsn, postgres::NoTls)
+                            .unwrap()
+                            .execute(SET_POSTGRES_TIMES, &[&id, &state, &created, &updated])
+                            .unwrap();
+                    })
+                    .join()
+                    .unwrap();
+            });
+        },
+    )
+    .await;
 }

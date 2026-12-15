@@ -17,6 +17,7 @@ pub(crate) enum Sort {
     #[default]
     ReceivedAt,
     Status,
+    Duration,
 }
 
 #[derive(Clone, Copy, Default, Deserialize, PartialEq, Eq)]
@@ -34,6 +35,20 @@ pub(crate) struct Order(pub Sort, pub Direction);
 // Keep both the seek expression and the selected rank aligned with Rust i64.
 const STATUS_RANK: &str = "CAST(CASE r.state WHEN 'succeeded' THEN 0 WHEN 'rejected' THEN 1 WHEN 'interrupted' THEN 2 WHEN 'timed_out' THEN 3 WHEN 'failed' THEN 4 WHEN 'running' THEN 5 WHEN 'leased' THEN 6 WHEN 'queued' THEN 7 ELSE 8 END AS BIGINT)";
 
+// Terminal rows are immutable, so status_changed_ms is the completion time.
+fn duration_sql(as_of: usize) -> String {
+    let terminal = "r.state IN ('succeeded','rejected','interrupted','timed_out','failed')";
+    let end = format!(
+        "CASE WHEN {terminal} AND r.status_changed_ms <= ?{as_of}
+                           THEN r.status_changed_ms ELSE ?{as_of} END"
+    );
+    format!(
+        "CAST(CASE WHEN r.created_ms <= 0 OR ({terminal} AND r.status_changed_ms <= 0) THEN NULL
+                      WHEN ({end}) < r.created_ms THEN 0
+                      ELSE ({end}) - r.created_ms END AS BIGINT)"
+    )
+}
+
 impl Order {
     fn prefix(self) -> &'static str {
         match (self.0, self.1) {
@@ -41,6 +56,8 @@ impl Order {
             (Sort::ReceivedAt, Direction::Asc) => "a:",
             (Sort::Status, Direction::Desc) => "sd:",
             (Sort::Status, Direction::Asc) => "sa:",
+            (Sort::Duration, Direction::Desc) => "dd:",
+            (Sort::Duration, Direction::Asc) => "da:",
         }
     }
 
@@ -49,16 +66,34 @@ impl Order {
             Direction::Desc => ("<", "DESC"),
             Direction::Asc => (">", "ASC"),
         };
-        let date =
-            format!("{stamp}{op}?{stamp_param} OR ({stamp}=?{stamp_param} AND r.id>?{id_param})");
-        let sequence = format!("{stamp} {direction},r.id");
-        if self.0 == Sort::Status {
-            (
-                format!("{STATUS_RANK}{op}?13 OR ({STATUS_RANK}=?13 AND ({date}))"),
-                format!("{STATUS_RANK} {direction},{sequence}"),
-            )
+        let (id_op, id_direction) = if self.0 == Sort::Duration {
+            (op, direction)
         } else {
-            (date, sequence)
+            (">", "ASC")
+        };
+        let date = format!(
+            "{stamp}{op}?{stamp_param} OR ({stamp}=?{stamp_param} AND r.id{id_op}?{id_param})"
+        );
+        let sequence = format!("{stamp} {direction},r.id {id_direction}");
+        let key = match self.0 {
+            Sort::ReceivedAt => return (date, sequence),
+            Sort::Status => STATUS_RANK.to_owned(),
+            Sort::Duration => {
+                // Missing durations sort last in either direction.
+                let missing = self.missing_duration_key();
+                format!("COALESCE({}, CAST({missing} AS BIGINT))", duration_sql(14))
+            }
+        };
+        (
+            format!("{key}{op}?13 OR ({key}=?13 AND ({date}))"),
+            format!("{key} {direction},{sequence}"),
+        )
+    }
+
+    fn missing_duration_key(self) -> i64 {
+        match self.1 {
+            Direction::Asc => i64::MAX,
+            Direction::Desc => -1,
         }
     }
 }
@@ -68,6 +103,7 @@ pub(crate) struct Window {
     offset: i64,
     cursor: Option<(i64, String)>,
     rank: Option<i64>,
+    as_of: i64,
     order: Order,
     providers: Vec<&'static str>,
     since: Option<i64>,
@@ -98,6 +134,7 @@ impl Window {
             offset,
             cursor: None,
             rank: None,
+            as_of: now_ms(),
             order: Order::default(),
             providers: Vec::new(),
             since: None,
@@ -116,28 +153,45 @@ impl Window {
     ) -> Result<Self> {
         let invalid = || Fault::Invalid("Invalid activity cursor.".into());
         let mut rank = None;
+        let now = now_ms();
+        let mut as_of = now;
         let cursor = cursor
             .map(|raw| {
-                if raw.len() > 64 {
+                if raw.len() > if order.0 == Sort::Duration { 100 } else { 64 } {
                     return Err(invalid());
                 }
                 let mut raw = raw.strip_prefix(order.prefix()).ok_or_else(invalid)?;
-                if order.0 == Sort::Status {
+                if order.0 == Sort::Duration {
+                    let (clock, tail) = raw.split_once(':').ok_or_else(invalid)?;
+                    as_of = clock
+                        .parse::<i64>()
+                        .ok()
+                        .filter(|n| (1..=now).contains(n))
+                        .ok_or_else(invalid)?;
+                    raw = tail;
+                }
+                if order.0 != Sort::ReceivedAt {
                     let (value, tail) = raw.split_once(':').ok_or_else(invalid)?;
-                    rank = Some(
+                    rank = Some(if order.0 == Sort::Duration && value == "missing" {
+                        order.missing_duration_key()
+                    } else {
                         value
                             .parse::<i64>()
                             .ok()
-                            .filter(|n| (0..=8).contains(n))
-                            .ok_or_else(invalid)?,
-                    );
+                            .filter(|n| match order.0 {
+                                Sort::Status => (0..=8).contains(n),
+                                Sort::Duration => (0..as_of).contains(n),
+                                Sort::ReceivedAt => false,
+                            })
+                            .ok_or_else(invalid)?
+                    });
                     raw = tail;
                 }
                 let (stamp, id) = raw.split_once(':').ok_or_else(invalid)?;
                 let stamp = stamp
                     .parse::<i64>()
                     .ok()
-                    .filter(|n| *n >= 0)
+                    .filter(|n| order.0 == Sort::Duration || *n >= 0)
                     .ok_or_else(invalid)?;
                 let id = Uuid::parse_str(id).map_err(|_| invalid())?.to_string();
                 Ok((stamp, id))
@@ -156,9 +210,10 @@ impl Window {
             offset: 0,
             cursor,
             rank,
+            as_of,
             order,
             providers,
-            since: days.map(|days| now_ms().saturating_sub(days * 86_400_000)),
+            since: days.map(|days| as_of.saturating_sub(days * 86_400_000)),
             search: search_pattern(search)?,
             paged: true,
         })
@@ -174,6 +229,12 @@ impl Window {
         let after = self.cursor.as_ref().map(|(stamp, _)| *stamp);
         let id = self.cursor.as_ref().map(|(_, id)| id.as_str());
         let (seek, order) = self.order.sql("r.created_ms", 5, 6);
+        let duration = duration_sql(14);
+        let cutoff = if self.order.0 == Sort::Duration {
+            "AND r.created_ms<=?14"
+        } else {
+            ""
+        };
         let mut params = params![
             org,
             self.limit,
@@ -188,6 +249,7 @@ impl Window {
             self.search.as_deref(),
             self.paged,
             self.rank,
+            self.as_of,
         ]
         .to_vec();
         let statuses = any_of(
@@ -201,12 +263,12 @@ impl Window {
             &format!("SELECT r.id,r.trigger_name,r.trigger_revision,r.workspace,r.state,
             r.created_ms,r.deadline_ms,r.status_changed_ms,r.attempts,
             CASE WHEN ?4 THEN NULL ELSE r.details END,e.source,o.state,o.attempts,w.name,
-            {STATUS_RANK} FROM runs r
+            {STATUS_RANK},{duration} FROM runs r
             JOIN receipts e ON r.receipt=e.id LEFT JOIN reply_outbox o ON o.run_id=r.id AND o.org=r.org
             LEFT JOIN workers w ON ?12 AND w.id=r.worker AND w.org=r.org
             WHERE r.org=?1
                 AND (CAST(?5 AS BIGINT) IS NULL OR ({seek}))
-                AND (CAST(?13 AS BIGINT) IS NULL OR ?13 BETWEEN 0 AND 8)
+                AND (CAST(?13 AS BIGINT) IS NULL OR ?13 >= -1)
                 AND (CAST(?7 AS BIGINT) IS NULL OR r.created_ms>=?7)
                 AND (CAST(?8 AS TEXT) IS NULL OR r.trigger_name=?8)
                 AND (CAST(?9 AS TEXT) IS NULL OR w.id=?9)
@@ -219,7 +281,7 @@ impl Window {
                     LOWER(r.state) LIKE LOWER(?11) ESCAPE '!' OR
                     LOWER(e.source) LIKE LOWER(?11) ESCAPE '!' OR
                     LOWER(w.name) LIKE LOWER(?11) ESCAPE '!')
-                {statuses} {providers}
+                {cutoff} {statuses} {providers}
             ORDER BY {order} LIMIT ?2 OFFSET ?3"),
             params, |row| {
                 let mut run = json!({
@@ -234,6 +296,7 @@ impl Window {
                 }
                 if self.paged {
                     run["worker"] = json!(row.get::<Option<String>>(13)?);
+                    run["duration_ms"] = json!(row.get::<Option<i64>>(15)?);
                 }
                 if self.order.0 == Sort::Status {
                     run["cursor_rank"] = json!(row.get::<i64>(14)?);
@@ -312,6 +375,7 @@ pub(crate) struct RunDetail {
     created_ms: i64,
     deadline_ms: i64,
     status_changed_ms: i64,
+    duration_ms: Option<i64>,
     attempts: i64,
     worker: Option<String>,
     reply_state: Option<String>,
@@ -326,13 +390,13 @@ impl Store {
             .map_err(|_| Fault::NotFound)?
             .to_string();
         conn.query_row(
-            "SELECT r.id,r.trigger_name,r.trigger_revision,r.workspace,r.state,e.source,
-                    r.created_ms,r.deadline_ms,r.status_changed_ms,r.attempts,w.name,o.state,o.attempts
+            &format!("SELECT r.id,r.trigger_name,r.trigger_revision,r.workspace,r.state,e.source,
+                    r.created_ms,r.deadline_ms,r.status_changed_ms,r.attempts,w.name,o.state,o.attempts,{}
              FROM runs r JOIN receipts e ON e.id=r.receipt AND e.org=r.org
              LEFT JOIN workers w ON w.id=r.worker AND w.org=r.org
              LEFT JOIN reply_outbox o ON o.run_id=r.id AND o.org=r.org
-             WHERE r.org=?1 AND r.id=?2",
-            params![org, id],
+             WHERE r.org=?1 AND r.id=?2", duration_sql(3)),
+            params![org, id, now_ms()],
             |row| Ok(RunDetail {
                 run_id: row.get(0)?,
                 trigger: row.get(1)?,
@@ -347,6 +411,7 @@ impl Store {
                 worker: row.get(10)?,
                 reply_state: row.get(11)?,
                 reply_attempts: row.get(12)?,
+                duration_ms: row.get(13)?,
             }),
         ).optional()?.ok_or(Fault::NotFound)
     }
@@ -401,10 +466,18 @@ impl Store {
         let next_cursor = if rows.len() == window.limit as usize {
             rows.pop();
             let last = rows.last().ok_or(Fault::Internal)?;
-            let rank = if window.order.0 == Sort::Status {
-                format!("{}:", last["cursor_rank"].as_i64().ok_or(Fault::Internal)?)
-            } else {
-                String::new()
+            let rank = match window.order.0 {
+                Sort::Status => {
+                    format!("{}:", last["cursor_rank"].as_i64().ok_or(Fault::Internal)?)
+                }
+                Sort::Duration => format!(
+                    "{}:{}:",
+                    window.as_of,
+                    last["duration_ms"]
+                        .as_i64()
+                        .map_or_else(|| "missing".to_owned(), |n| n.to_string())
+                ),
+                Sort::ReceivedAt => String::new(),
             };
             Some(format!(
                 "{}{rank}{}:{}",
