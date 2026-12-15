@@ -129,10 +129,16 @@ impl SendPrompt {
         if self.no_wait {
             return immediate(id, &receipt);
         }
-        let reply = client
-            .wait_for_finish(id, Some(Duration::from_secs(600)))
-            .await
-            .context("message accepted; could not confirm completion, use pilsner wait")?;
+        let deadline = Duration::from_secs(600);
+        let reply = if client.info["features"]["pilsnerSendOutcomes"] == true {
+            let message = receipt["messageId"]
+                .as_str()
+                .context("missing message ID")?;
+            client.wait_for_send(id, message, deadline).await
+        } else {
+            client.wait_for_finish(id, Some(deadline)).await
+        }
+        .context("message accepted; could not confirm completion, use pilsner wait")?;
         ensure!(
             reply
                 .final_agent
@@ -140,11 +146,14 @@ impl SendPrompt {
                 .is_some_and(|agent| agent["id"] == id),
             "message accepted; host did not confirm the target agent"
         );
-        Ok(finished(id, reply.status))
+        Ok(finished(id, reply.status, reply.error.as_deref()))
     }
 }
 
 fn immediate(id: &str, receipt: &Value) -> Result<Value> {
+    if let Some(reason) = receipt["deliveryError"].as_str() {
+        return Ok(finished(id, FinishStatus::Error, Some(reason)));
+    }
     let (status, message) = match receipt["deliveryStatus"].as_str() {
         Some("queued") => (
             "queued",
@@ -164,11 +173,22 @@ fn immediate(id: &str, receipt: &Value) -> Result<Value> {
     Ok(result)
 }
 
-fn finished(id: &str, status: FinishStatus) -> Value {
+fn finished(id: &str, status: FinishStatus, reason: Option<&str>) -> Value {
     // Never forward native error details, permission arguments or responses.
     let (status, message) = match status {
         FinishStatus::Idle => ("completed", "Agent completed processing the message"),
-        FinishStatus::Error => ("error", "Agent finished with error"),
+        FinishStatus::Error => (
+            "error",
+            match reason {
+                Some("held") => "Message is held for review",
+                Some("withdrawn") => "Message was withdrawn before delivery",
+                Some("cancelled") => "Agent stopped before the message completed",
+                Some("interrupted") => {
+                    "Message outcome is uncertain; inspect the agent before retrying"
+                }
+                _ => "Agent finished with error",
+            },
+        ),
         FinishStatus::Permission => ("permission", "Agent is waiting for permission"),
         FinishStatus::Timeout => ("timeout", "Timed out waiting for agent to finish"),
     };

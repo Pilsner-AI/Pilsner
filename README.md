@@ -117,19 +117,27 @@ See [provider commands and controls](docs/provider-commands.md).
 Send a local handoff with `pilsner send RECIPIENT_ID "Review this change" --from-agent SOURCE_ID`.
 The host sets `PILSNER_AGENT_ID`, `PILSNER_AGENT_SERVER_ID` and `PILSNER_HOME`
 on provider processes, so a CLI started by an agent inherits its attribution.
-Use `--active-turn-behavior queue` to wait until the recipient finishes its turn.
+Send accepts an exact ID or unique prefix. During an active turn a human
+send interrupts by default. An agent send tries to steer; a provider that
+cannot steer queues it. Use `--behavior queue` to wait behind the current
+turn, or `--no-wait` to return immediately with a delivery receipt.
+By default, the CLI waits up to ten minutes for the result. A timeout leaves
+the turn running.
 
 Both `run` and `send` take a positional prompt, `--prompt TEXT` or
 `--prompt-file PATH`. Use `--prompt-file -` to read UTF-8 from stdin.
 Repeat `--image PATH` to attach up to eight local images. An image can
 also be sent without text. For example:
 
-    pilsner send AGENT_ID --prompt-file review.txt --image screenshot.png
-    pilsner --json wait AGENT_ID --timeout 2m30s
+    pilsner send AGENT_ID --prompt-file review.txt --image screenshot.png --no-wait
+    pilsner wait AGENT_ID --timeout 2m30s --format json
 
-Wait accepts an exact title or unique ID prefix. A timeout leaves the turn
-running. The JSON result includes `status` and `lastMessage`. When status
-is `permission`, inspect `pendingPermissions` before resolving the request.
+Use `--format json` (or `-o json`) for the compact `agentId`, `status` and
+`message` result, or `--quiet` for the ID alone. An unscoped wait can also
+look up an exact title. Inside an agent's launch scope use IDs or prefixes.
+Existing scripts can still use bare `--json send` for the immediate raw
+receipt and queue-by-default human behavior. Bare `--json wait` returns
+the full snapshot including `lastMessage` and any `pendingPermissions`.
 
 Use `pilsner attach AGENT_ID` to follow a running conversation. Both interactive
 `run` and `attach` replay saved output and then stream new events. They can

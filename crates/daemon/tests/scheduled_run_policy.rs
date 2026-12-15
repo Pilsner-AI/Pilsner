@@ -24,6 +24,9 @@ struct Policy(Mutex<Vec<Value>>);
 
 impl AccessPolicy for Policy {
     fn authorize(&self, _: Origin, _: Option<&str>, method: &str, input: &Value) -> Result<()> {
+        if method == "schedule/run-once" && input["id"].is_string() {
+            anyhow::bail!("automated follow-up denied");
+        }
         if method == "workspace.archive" {
             let mut calls = self.0.lock().unwrap();
             calls.push(input.clone());
@@ -77,6 +80,17 @@ async fn denied_archive_cannot_run_on_a_later_turn() -> Result<()> {
         }
     })
     .await?;
+    let denied = client
+        .request_keyed(
+            "agent.send.scoped",
+            json!({"args":{
+                "id":&id[..16],"prompt":"must not be dispatched","activeTurnBehavior":"queue"
+            }}),
+            "automation-denied-follow-up",
+        )
+        .await
+        .unwrap_err();
+    assert!(denied.to_string().contains("automated follow-up denied"));
     client
         .request("agent.send", json!({"id":id,"prompt":"manual follow-up"}))
         .await?;

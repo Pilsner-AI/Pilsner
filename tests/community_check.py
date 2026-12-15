@@ -13,7 +13,7 @@ JOURNEYS = (
     "host_journey", "workspace_annotations", "mcp_workspace_journey",
     "mcp_scripts_journey", "script_cli_journey", "mcp_provider_journey", "mcp_activity_journey",
     "mcp_schedules_journey", "mcp_terminal_journey", "prompt_journey",
-    "wait_cli_journey", "send_cli_journey",
+    "wait_cli_journey", "send_cli_journey", "agent_attach_cli_journey",
     "mcp_create_journey", "mcp_actions_journey", "mcp_workspace_actions_journey",
     "mcp_heartbeats_journey", "mcp_permissions_journey", "mcp_hosts_journey",
     "permit_cli_journey", "provider_cli_journey", "opencode_variant_journey",

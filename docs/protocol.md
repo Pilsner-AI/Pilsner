@@ -194,6 +194,23 @@ message can be withdrawn or promoted; active deliveries cannot be withdrawn.
 The native CLI accepts --active-turn-behavior queue, steer or interrupt on
 send. A rejected steer stays queued; an uncertain one requires review.
 
+With `features.pilsnerScopedAgentSend`, `agent.send.scoped` takes the launch
+envelope `{agent?, workspace?, args}`. The host resolves an ID or unique
+prefix in that workspace and checks `agent.send` on the canonical resource.
+The sender must match the launch agent. Automation keys also require
+`schedule/run-once`. Reuse the original operation key, behavior and input
+after a lost reply. A send with `legacyReceipt: true` uses the previous
+receipt digest and output shape; do not change modes on retry.
+
+With `features.pilsnerSendOutcomes`, a non-legacy receipt's `messageId` can
+be passed as `pilsnerMessageId` on `wait_for_finish_request` together with
+the canonical `agentId`. The reply returns only `final.id` and no transcript
+or permission contents. The host checks this message's outcome when the
+queue settles. Held, withdrawn, failed, cancelled and interrupted messages
+return an error even if a different turn succeeded. Unknown outcomes require
+review. A caller cannot combine this mode with `pilsnerRecord`. Ordinary
+finish waits and clients without the extension keep the existing snapshot.
+
 Creation and follow-up requests accept inline images and structured context.
 Text, chat history, reviews, forge issues and change requests are normalized
 before admission. The provider receives history, then the prompt, then other

@@ -10,6 +10,7 @@ struct Wait {
     agent: String,
     deadline: Option<Instant>,
     record: bool,
+    message: Option<String>,
 }
 
 fn error(id: &Value, message: &str) -> Value {
@@ -79,6 +80,15 @@ impl Waits {
                 .call(move |db| db.resolve_agent_id(&identifier))
                 .await?;
             let record = m["pilsnerRecord"] == true;
+            let message = m
+                .get("pilsnerMessageId")
+                .map(|v| {
+                    v.as_str()
+                        .filter(|id| !id.is_empty() && id.len() <= 256 && !record)
+                        .map(str::to_owned)
+                        .context("invalid send wait")
+                })
+                .transpose()?;
             if record {
                 actor.check(host.policy.as_ref(), "agent.get", &json!({"id":agent}))?;
             }
@@ -93,6 +103,7 @@ impl Waits {
                     agent: agent.clone(),
                     deadline,
                     record,
+                    message,
                 },
             );
             Ok(agent)
@@ -117,15 +128,39 @@ impl Waits {
         // Event delivery and registration share this socket loop. Check current
         // durable state, not the event: another queued turn can already own it.
         let target = id.to_owned();
+        let messages: HashSet<_> = self
+            .0
+            .values()
+            .filter(|w| w.agent == id)
+            .filter_map(|w| w.message.clone())
+            .collect();
+        let needs_history = self
+            .0
+            .values()
+            .any(|w| w.agent == id && w.message.is_none());
         let result = host
             .db
             .call(move |db| {
-                let state = db.finish_state(&target)?;
+                let state = if needs_history {
+                    db.finish_state(&target)?
+                } else {
+                    pilsner_storage::FinishState {
+                        agent: db.agent(&target)?,
+                        last_message: None,
+                        error: None,
+                    }
+                };
                 let w = db.workspace(&state.agent.workspace_id)?;
-                Ok((state, w))
+                let mut outcomes = HashMap::new();
+                for msg in messages {
+                    if let Some(outcome) = db.send_outcome(&target, &msg)? {
+                        outcomes.insert(msg, outcome);
+                    }
+                }
+                Ok((state, w, outcomes))
             })
             .await;
-        let (state, workspace) = match result {
+        let (state, workspace, outcomes) = match result {
             Ok(v) => v,
             Err(e) => {
                 let keys: Vec<_> = self
@@ -156,16 +191,37 @@ impl Waits {
         let ready: Vec<_> = self
             .0
             .iter()
-            .filter(|(_, w)| {
-                w.agent == id && (status.is_some() || w.deadline.is_some_and(|t| now >= t))
+            .filter(|(_, w)| w.agent == id)
+            .filter_map(|(key, w)| {
+                let (status, error) = if let Some(message) = w.message.as_ref() {
+                    let outcome = outcomes.get(message).map(String::as_str);
+                    match outcome {
+                        Some("completed") => (status.map(|_| "idle"), None),
+                        Some("queued" | "running") if status == Some("permission") => {
+                            (status, None)
+                        }
+                        Some("queued" | "running") if status.is_none() => (None, None),
+                        Some(reason @ ("withdrawn" | "held" | "failed" | "cancelled")) => {
+                            (Some("error"), Some(reason))
+                        }
+                        _ => (Some("error"), Some("interrupted")),
+                    }
+                } else {
+                    (status, state.error.as_deref())
+                };
+                (status.is_some() || w.deadline.is_some_and(|t| now >= t))
+                    .then(|| (key.clone(), status, error))
             })
-            .map(|(key, _)| key.clone())
             .collect();
-        for key in ready {
+        for (key, status, reason) in ready {
             let Some(wait) = self.0.remove(&key) else {
                 continue;
             };
-            let mut agent = final_state.clone();
+            let mut agent = if wait.message.is_some() {
+                json!({"id":id})
+            } else {
+                final_state.clone()
+            };
             if wait.record {
                 if let Err(e) = actor.check(host.policy.as_ref(), "agent.get", &json!({"id":id})) {
                     send(ws, error(&json!(key), &e.to_string())).await?;
@@ -179,8 +235,8 @@ impl Waits {
                 Ok(()) => session_frame(
                     "wait_for_finish_response",
                     json!({"requestId":key,
-                    "status":status.unwrap_or("timeout"),"final":agent,"error":state.error,
-                    "lastMessage":if status.is_some(){state.last_message.as_ref()}else{None}}),
+                    "status":status.unwrap_or("timeout"),"final":agent,"error":reason,
+                    "lastMessage":if status.is_some() && wait.message.is_none(){state.last_message.as_ref()}else{None}}),
                 ),
                 Err(e) => error(&json!(key), &e.to_string()),
             };

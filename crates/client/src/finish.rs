@@ -34,13 +34,44 @@ impl Client {
         agent: &str,
         timeout: Option<Duration>,
     ) -> Result<FinishReply> {
+        self.finish_request(agent, None, timeout).await
+    }
+
+    /// Observe the accepted message, including holds and withdrawals, without
+    /// requesting transcript or permission contents.
+    pub async fn wait_for_send(
+        &mut self,
+        agent: &str,
+        message: &str,
+        timeout: Duration,
+    ) -> Result<FinishReply> {
+        ensure!(
+            self.info["features"]["pilsnerSendOutcomes"] == true,
+            "host does not support send outcomes"
+        );
+        ensure!(
+            !message.is_empty() && message.len() <= 256,
+            "invalid message ID"
+        );
+        self.finish_request(agent, Some(message), Some(timeout))
+            .await
+    }
+
+    async fn finish_request(
+        &mut self,
+        agent: &str,
+        message: Option<&str>,
+        timeout: Option<Duration>,
+    ) -> Result<FinishReply> {
         ensure!(
             valid_agent_identifier(agent),
             "invalid wait agent identifier"
         );
         let id = Uuid::new_v4().to_string();
         let mut request = json!({"type":"wait_for_finish_request","requestId":id,"agentId":agent});
-        if self.info["features"]["pilsnerFinishRecord"] == true {
+        if let Some(message) = message {
+            request["pilsnerMessageId"] = json!(message);
+        } else if self.info["features"]["pilsnerFinishRecord"] == true {
             request["pilsnerRecord"] = json!(true);
         }
         let deadline = if let Some(duration) = timeout {

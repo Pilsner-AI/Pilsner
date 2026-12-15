@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -109,9 +110,42 @@ def exercise(binary, root):
         assert prompts()[-1].startswith("Steer with image") and caller in prompts()[-1]
         assert raw("send", target, "Legacy queue keyed", "--key", "old")["accepted"]
         assert prompts().count("Legacy queue keyed") == 1
+        # Stopping a different turn must not turn an undispatched receipt into success.
+        send(short, "Hold for CLI timeout", "--no-wait", "--key", "stopped")
+        eventually(lambda: prompts().count("Hold for CLI timeout") == 2, "second held turn")
+        held_args = (short, "Not dispatched", "--behavior", "queue", "--key", "held")
+        assert send(*held_args, "--no-wait")["status"] == "queued"
+        raw("agent", "stop", target)
+        assert raw("wait", target)["status"] == "idle"
+        assert send(*held_args) == {"agentId": target, "status": "error",
+                                    "message": "Message is held for review"}
+        assert send(*held_args, "--no-wait")["message"] == "Message is held for review"
+        pending = raw("queue", "list", target)
+        assert len(pending) == 1 and pending[0]["held"]
+        raw("queue", "remove", target, pending[0]["id"])
+        daemon.restart()
+        assert send(*held_args)["message"] == "Message was withdrawn before delivery"
+        assert send(*held_args, "--no-wait")["message"] == "Message was withdrawn before delivery"
+        assert send(short, "Hold for CLI timeout", "--key", "stopped")["status"] == "error"
+        assert "Not dispatched" not in prompts()
+        assert prompts().count("Hold for CLI timeout") == 2
+        ssh = root / "loopback-ssh"
+        ssh.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} -B '
+                       f'{shlex.quote(str(Path(__file__).resolve()))} --ssh "$@"\n')
+        ssh.chmod(0o700)
+        remote = ("--host", f"ssh://fixture?home={home}")
+        transport = {**scope, "PILSNER_SSH_EXECUTABLE": str(ssh), "SEND_BINARY": str(binary)}
+        assert send(short, "Over SSH", *remote, scope=transport) == done
+        assert prompts().count("Over SSH") == 1
+        assert send(foreign, private, *remote, scope=transport, fail=True)["error"]
+        assert prompts().count(private) == 1
         print("PASS: scoped send, typed and raw receipts, replay, permission, failure and queue fallback")
 
 
 if __name__ == "__main__":
+    if sys.argv[1] == "--ssh":
+        argv = shlex.split(sys.argv[-1])
+        assert argv[0] == "pilsner" and argv[-1] == "ssh-stdio"
+        os.execv(os.environ["SEND_BINARY"], [os.environ["SEND_BINARY"], *argv[1:]])
     with tempfile.TemporaryDirectory(prefix="pilsner-send-") as tmp:
         exercise(Path(sys.argv[1]).resolve(strict=True), Path(tmp))

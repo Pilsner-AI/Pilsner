@@ -325,7 +325,18 @@ impl Host {
                         if detailed {
                             result["replayed"] = json!(true);
                         }
-                        if db.pending(&id)?.iter().any(|p| p.id == message) {
+                        if matches!(mode, Receipt::Scoped) {
+                            match db.send_outcome(&id, &message)?.as_deref() {
+                                Some("queued") => {
+                                    result["deliveryStatus"] = json!("queued");
+                                    result["activeTurnBehavior"] = json!("queue");
+                                }
+                                Some("completed" | "running") => {}
+                                other => {
+                                    result["deliveryError"] = json!(other.unwrap_or("interrupted"))
+                                }
+                            }
+                        } else if db.pending(&id)?.iter().any(|p| p.id == message) {
                             result["deliveryStatus"] = json!("queued");
                             if detailed {
                                 result["activeTurnBehavior"] = json!("queue");

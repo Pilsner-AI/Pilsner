@@ -345,6 +345,10 @@ fn valid_request(msg: &Value) -> bool {
                             .is_some_and(|ms| (1..=finish::MAX_TIMEOUT_MS).contains(&ms))
                     })
                     && msg.get("pilsnerRecord").is_none_or(|v| v == true)
+                    && msg.get("pilsnerMessageId").is_none_or(|v| {
+                        v.as_str()
+                            .is_some_and(|id| !id.is_empty() && id.len() <= 256)
+                    })
             }
             Some("fetch_workspace_request") => lookup(msg, "workspaceId"),
             Some("fetch_agent_request") => lookup(msg, "agentId"),
