@@ -4,6 +4,7 @@ use crate::{
 };
 use reqwest::{Client, StatusCode, redirect};
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use std::time::Duration;
 use thiserror::Error;
 use url::Url;
@@ -16,6 +17,20 @@ pub struct Config {
     pub bearer_token: Option<String>,
     #[serde(default)]
     pub include_identifiers: bool,
+    #[serde(default)]
+    pub include_pseudonyms: bool,
+    #[serde(default)]
+    pub format: DestinationFormat,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DestinationFormat {
+    #[default]
+    Batch,
+    SplunkHec,
+    OtlpHttp,
+    AzureHttp,
 }
 
 #[derive(Debug, Error)]
@@ -26,6 +41,8 @@ pub enum DeliveryError {
     Unavailable,
     #[error("audit sink returned HTTP {0}")]
     Http(StatusCode),
+    #[error("audit sink did not acknowledge the entire page")]
+    Partial,
     #[error(transparent)]
     Store(#[from] StoreError),
 }
@@ -52,10 +69,14 @@ struct Event<'a> {
     machine_id: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     object_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    subject_fingerprint: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    resource_fingerprint: Option<&'a str>,
 }
 
 impl<'a> Event<'a> {
-    fn new(event: &'a AuditEvent, identifiers: bool) -> Self {
+    fn new(event: &'a AuditEvent, identifiers: bool, pseudonyms: bool) -> Self {
         Self {
             sequence: event.sequence,
             at: event.at,
@@ -66,6 +87,8 @@ impl<'a> Event<'a> {
             organization_id: identifiers.then_some(event.organization_id.as_str()),
             machine_id: event.machine_id.as_deref().filter(|_| identifiers),
             object_id: event.object_id.as_deref().filter(|_| identifiers),
+            subject_fingerprint: event.subject_fingerprint.as_deref().filter(|_| pseudonyms),
+            resource_fingerprint: event.resource_fingerprint.as_deref().filter(|_| pseudonyms),
         }
     }
 }
@@ -74,7 +97,96 @@ impl<'a> Event<'a> {
 struct Batch<'a> {
     schema: u8,
     stream: &'a str,
-    events: Vec<Event<'a>>,
+    events: &'a [Event<'a>],
+}
+
+fn attribute(key: &str, value: impl AsRef<str>) -> Value {
+    json!({"key":key,"value":{"stringValue":value.as_ref()}})
+}
+
+fn extra_fields<'a>(event: &'a Event<'a>) -> [(&'static str, Option<&'a str>); 7] {
+    [
+        ("Action", event.action),
+        ("Decision", event.decision),
+        ("OrganizationId", event.organization_id),
+        ("MachineId", event.machine_id),
+        ("ObjectId", event.object_id),
+        ("SubjectFingerprint", event.subject_fingerprint),
+        ("ResourceFingerprint", event.resource_fingerprint),
+    ]
+}
+
+fn otlp_record(event: &Event<'_>) -> Value {
+    let mut attributes = vec![
+        json!({"key":"pilsner.sequence","value":{"intValue":event.sequence.to_string()}}),
+        json!({"key":"pilsner.revision","value":{"intValue":event.revision.to_string()}}),
+    ];
+    for (label, value) in extra_fields(event) {
+        if let Some(value) = value {
+            attributes.push(attribute(&format!("pilsner.{label}"), value));
+        }
+    }
+    let nanos = u64::try_from(event.at)
+        .unwrap_or_default()
+        .saturating_mul(1_000_000_000);
+    json!({"timeUnixNano":nanos.to_string(),"body":{"stringValue":event.kind},"attributes":attributes})
+}
+
+fn azure_row(event: &Event<'_>, stream: &str) -> Result<Value, DeliveryError> {
+    let timestamp =
+        chrono::DateTime::from_timestamp(event.at, 0).ok_or(DeliveryError::Configuration)?;
+    let mut object = serde_json::Map::from_iter([
+        (
+            "TimeGenerated".into(),
+            json!(timestamp.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)),
+        ),
+        ("Stream".into(), json!(stream)),
+        ("PilsnerSequence".into(), json!(event.sequence)),
+        ("Kind".into(), json!(event.kind)),
+        ("Revision".into(), json!(event.revision)),
+    ]);
+    for (label, value) in extra_fields(event) {
+        if let Some(value) = value {
+            object.insert(label.into(), json!(value));
+        }
+    }
+    Ok(Value::Object(object))
+}
+
+async fn verify_ack(
+    mut response: reqwest::Response,
+    format: DestinationFormat,
+) -> Result<(), DeliveryError> {
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| DeliveryError::Unavailable)?
+    {
+        if bytes.len() + chunk.len() > 16 * 1024 {
+            return Err(DeliveryError::Partial);
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    let value: Value = serde_json::from_slice(&bytes).map_err(|_| DeliveryError::Partial)?;
+    let accepted = match format {
+        DestinationFormat::SplunkHec => value.get("code").and_then(Value::as_u64) == Some(0),
+        DestinationFormat::OtlpHttp => value.as_object().is_some_and(|object| {
+            object.get("partialSuccess").is_none_or(|partial| {
+                partial.as_object().is_some_and(|data| {
+                    data.get("rejectedLogRecords").is_none_or(|rejected| {
+                        rejected.as_u64() == Some(0) || rejected.as_str() == Some("0")
+                    })
+                })
+            })
+        }),
+        _ => false,
+    };
+    if accepted {
+        Ok(())
+    } else {
+        Err(DeliveryError::Partial)
+    }
 }
 
 impl Config {
@@ -87,6 +199,10 @@ impl Config {
             || endpoint.query().is_some()
             || !endpoint.username().is_empty()
             || endpoint.password().is_some()
+            || (matches!(
+                self.format,
+                DestinationFormat::AzureHttp | DestinationFormat::SplunkHec
+            ) && self.bearer_token.is_none())
             || self.bearer_token.as_ref().is_some_and(|token| {
                 token.is_empty()
                     || token.len() > 4096
@@ -96,6 +212,52 @@ impl Config {
             return Err(DeliveryError::Configuration);
         }
         Ok(())
+    }
+
+    fn format_request(
+        &self,
+        client: &Client,
+        events: &[Event<'_>],
+    ) -> Result<reqwest::RequestBuilder, DeliveryError> {
+        let req = client.post(self.endpoint.clone());
+        let req = match self.format {
+            DestinationFormat::Batch => req.json(&Batch {
+                schema: 1,
+                stream: &self.sink,
+                events,
+            }),
+            DestinationFormat::SplunkHec => {
+                let mut payload = String::new();
+                for event in events {
+                    let value = json!({"time":event.at,"source":self.sink,"sourcetype":"pilsner:audit","event":event});
+                    payload.push_str(&value.to_string());
+                    payload.push('\n');
+                }
+                req.header(reqwest::header::CONTENT_TYPE, "application/json")
+                    .body(payload)
+            }
+            DestinationFormat::OtlpHttp => {
+                let logs: Vec<_> = events.iter().map(otlp_record).collect();
+                req.json(&json!({"resourceLogs":[{
+                    "resource":{"attributes":[attribute("service.name","pilsner-enterprise"),attribute("pilsner.stream",&self.sink)]},
+                    "scopeLogs":[{"scope":{"name":"pilsner.audit"},"logRecords":logs}]
+                }]}))
+            }
+            DestinationFormat::AzureHttp => {
+                let rows: Vec<_> = events
+                    .iter()
+                    .map(|event| azure_row(event, &self.sink))
+                    .collect::<Result<_, _>>()?;
+                req.query(&[("api-version", "2023-01-01")]).json(&rows)
+            }
+        };
+        Ok(match &self.bearer_token {
+            Some(token) if matches!(self.format, DestinationFormat::SplunkHec) => {
+                req.header(reqwest::header::AUTHORIZATION, format!("Splunk {token}"))
+            }
+            Some(token) => req.bearer_auth(token),
+            None => req,
+        })
     }
 
     /// Sends at most one durable page. Duplicate delivery is possible if interrupted after
@@ -133,23 +295,21 @@ impl Config {
         };
         let events = page
             .iter()
-            .map(|event| Event::new(event, self.include_identifiers))
-            .collect();
-        let batch = Batch {
-            schema: 1,
-            stream: &self.sink,
-            events,
-        };
-        let mut request = client.post(self.endpoint.clone()).json(&batch);
-        if let Some(token) = &self.bearer_token {
-            request = request.bearer_auth(token);
-        }
-        let response = request
+            .map(|event| Event::new(event, self.include_identifiers, self.include_pseudonyms))
+            .collect::<Vec<_>>();
+        let response = self
+            .format_request(client, &events)?
             .send()
             .await
             .map_err(|_| DeliveryError::Unavailable)?;
         if !response.status().is_success() {
             return Err(DeliveryError::Http(response.status()));
+        }
+        if matches!(
+            self.format,
+            DestinationFormat::SplunkHec | DestinationFormat::OtlpHttp
+        ) {
+            verify_ack(response, self.format).await?;
         }
         store.acknowledge_audit(organization, &self.sink, last.sequence)?;
         Ok(Delivery {
@@ -227,6 +387,8 @@ mod tests {
             endpoint,
             bearer_token: None,
             include_identifiers: false,
+            include_pseudonyms: false,
+            format: DestinationFormat::Batch,
         };
         assert!(matches!(
             config.validate(),
@@ -295,5 +457,112 @@ mod tests {
             assert!(!wire.contains(secret));
         }
         server.abort();
+    }
+
+    #[tokio::test]
+    async fn vendor_payloads_and_partial_acknowledgments_are_checked_locally() {
+        use axum::http::{HeaderMap, Uri};
+        let workspace = tempfile::tempdir().unwrap();
+        let signing = SigningKey::from_bytes(&[44; 32]);
+        let keys = BTreeMap::from([("fixture".to_owned(), signing.verifying_key().to_bytes())]);
+        let store = Store::open(
+            workspace.path().join("audit.sqlite"),
+            LicenseVerifier::new(keys.clone()).unwrap(),
+            PolicyVerifier::new(keys, None).unwrap(),
+        )
+        .unwrap();
+        store
+            .set_audit_policy("confidential-org", Default::default(), 100)
+            .unwrap();
+
+        let attempts = Arc::new(Mutex::new(BTreeMap::<String, usize>::new()));
+        let route = |State(attempts): State<Arc<Mutex<BTreeMap<String, usize>>>>,
+                     uri: Uri,
+                     headers: HeaderMap,
+                     body: String| async move {
+            assert!(!body.contains("confidential-org"));
+            let mut attempts = attempts.lock().unwrap();
+            let count = attempts.entry(uri.path().into()).or_default();
+            *count += 1;
+            match uri.path() {
+                "/services/collector/event" => {
+                    assert_eq!(headers["authorization"], "Splunk fixture-token");
+                    let event: Value = serde_json::from_str(body.trim()).unwrap();
+                    assert_eq!(event["sourcetype"], "pilsner:audit");
+                    assert_eq!(event["event"]["sequence"], 1);
+                    Json(json!({"code":if *count == 1 { 5 } else { 0 }}))
+                }
+                "/v1/logs" => {
+                    assert_eq!(headers["authorization"], "Bearer fixture-token");
+                    let message: Value = serde_json::from_str(&body).unwrap();
+                    let log = &message["resourceLogs"][0]["scopeLogs"][0]["logRecords"][0];
+                    assert_eq!(log["body"]["stringValue"], "audit_policy_updated");
+                    assert_eq!(log["timeUnixNano"], "100000000000");
+                    assert_eq!(log["attributes"][0]["value"]["intValue"], "1");
+                    if *count == 1 {
+                        Json(json!({"partialSuccess":{"rejectedLogRecords":"1"}}))
+                    } else {
+                        Json(json!({}))
+                    }
+                }
+                "/dataCollectionRules/example/streams/Custom-Pilsner" => {
+                    assert_eq!(uri.query(), Some("api-version=2023-01-01"));
+                    assert_eq!(headers["authorization"], "Bearer fixture-token");
+                    let rows: Value = serde_json::from_str(&body).unwrap();
+                    assert_eq!(rows[0]["TimeGenerated"], "1970-01-01T00:01:40Z");
+                    assert_eq!(rows[0]["PilsnerSequence"], 1);
+                    Json(json!({}))
+                }
+                _ => panic!("unexpected collector URL"),
+            }
+        };
+        let router = Router::new().fallback(post(route)).with_state(attempts);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let worker = tokio::spawn(async move {
+            axum::serve(listener, router).await.unwrap();
+        });
+        let client = Client::builder().no_proxy().build().unwrap();
+        for (sink, format, path) in [
+            (
+                "splunk",
+                DestinationFormat::SplunkHec,
+                "/services/collector/event",
+            ),
+            ("otlp", DestinationFormat::OtlpHttp, "/v1/logs"),
+            (
+                "azure",
+                DestinationFormat::AzureHttp,
+                "/dataCollectionRules/example/streams/Custom-Pilsner",
+            ),
+        ] {
+            let config = Config {
+                sink: sink.into(),
+                endpoint: format!("{origin}{path}").parse().unwrap(),
+                bearer_token: Some("fixture-token".into()),
+                include_identifiers: false,
+                include_pseudonyms: false,
+                format,
+            };
+            if !matches!(format, DestinationFormat::AzureHttp) {
+                assert!(matches!(
+                    config
+                        .deliver_with(&client, &store, "confidential-org", 100)
+                        .await,
+                    Err(DeliveryError::Partial)
+                ));
+                assert_eq!(store.audit_checkpoint("confidential-org", sink).unwrap(), 0);
+            }
+            assert_eq!(
+                config
+                    .deliver_with(&client, &store, "confidential-org", 100)
+                    .await
+                    .unwrap()
+                    .through,
+                1
+            );
+            assert_eq!(store.audit_checkpoint("confidential-org", sink).unwrap(), 1);
+        }
+        worker.abort();
     }
 }
