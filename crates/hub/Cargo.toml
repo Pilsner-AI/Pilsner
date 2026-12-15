@@ -27,6 +27,7 @@ ed25519-dalek = "2.2"
 postgres = "0.19"
 postgres-native-tls = "0.5"
 native-tls = "0.2"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"] }
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -2,6 +2,7 @@ use clap::Parser;
 use pilsner_hub::{
     http::{self, AppState, GitHubIngress},
     ingress::NativeIngress,
+    replies::ReplyWorker,
     store::{self, Store},
 };
 use std::{net::SocketAddr, path::PathBuf, time::Duration};
@@ -17,6 +18,8 @@ struct Settings {
     github_org: Option<String>,
     #[arg(long, env = "PILSNER_HUB_GITHUB_CONNECTION", default_value = "github")]
     github_connection: String,
+    #[arg(long, env = "PILSNER_HUB_REPLY_CONFIG")]
+    reply_config: Option<PathBuf>,
 }
 
 #[tokio::main]
@@ -59,6 +62,24 @@ async fn main() -> anyhow::Result<()> {
         _ => anyhow::bail!("configure both the GitHub organization and webhook secret"),
     };
     let native = NativeIngress::from_env()?;
+    let outbound = settings
+        .reply_config
+        .as_deref()
+        .map(ReplyWorker::open)
+        .transpose()?;
+    let replies = outbound.map(|outbound| {
+        let store = store.clone();
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(1));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                interval.tick().await;
+                if outbound.tick(&store).await.is_err() {
+                    eprintln!("Hub reply worker could not process its queue.");
+                }
+            }
+        })
+    });
     let scheduler = store.clone();
     let clock = tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(1));
@@ -84,6 +105,9 @@ async fn main() -> anyhow::Result<()> {
     .with_graceful_shutdown(shutdown())
     .await?;
     clock.abort();
+    if let Some(replies) = replies {
+        replies.abort();
+    }
     Ok(())
 }
 

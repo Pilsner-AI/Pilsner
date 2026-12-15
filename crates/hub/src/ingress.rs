@@ -1,6 +1,7 @@
 use crate::{
     http::{AppState, background},
     model::{self, Event},
+    replies::ReplyTarget,
     store::{Fault, now_ms},
 };
 use axum::{
@@ -216,9 +217,17 @@ async fn slack(
             str_at(&raw, "/event/text"),
             json!({"slack":{"ts":raw["event"]["ts"],"thread_ts":raw["event"]["thread_ts"]}}),
         );
-        let _receipt = s
-            .store
-            .ingest_signed(&cfg.org, delivery, &signature, event)?;
+        let target = (|| {
+            let channel = event.channel.as_deref()?;
+            let thread = if raw["event"]["thread_ts"].is_null() {
+                str_at(&raw, "/event/ts")?
+            } else {
+                str_at(&raw, "/event/thread_ts")?
+            };
+            ReplyTarget::slack(channel, thread)
+        })();
+        s.store
+            .ingest_signed_with_reply(&cfg.org, delivery, &signature, event, target)?;
         Ok(StatusCode::OK.into_response())
     })
     .await
@@ -245,6 +254,12 @@ async fn linear(
             .ok()
             .map(str::to_owned)
             .unwrap_or_else(|| format!("{:x}", Sha256::digest(&body)));
+        if raw["type"] == "Comment"
+            && (raw["actor"]["type"] == "application"
+                || str_at(&raw, "/data/body").is_some_and(crate::replies::is_completion))
+        {
+            return Ok(ignored());
+        }
         let create = raw["action"] == "create";
         let update = raw["action"] == "update";
         let is_issue = raw["type"] == "Issue";
@@ -285,9 +300,20 @@ async fn linear(
                 json!({"linear":{"id":raw["data"]["id"],"issue_id":raw["data"]["issueId"],
                 "assignee_id":raw["data"]["assigneeId"],"url":raw["url"]}}),
             );
+            let target = if is_issue {
+                str_at(&raw, "/data/id").and_then(|issue| ReplyTarget::linear(issue, None))
+            } else {
+                (|| {
+                    let issue =
+                        str_at(&raw, "/data/issueId").or_else(|| str_at(&raw, "/data/issue/id"))?;
+                    let parent =
+                        str_at(&raw, "/data/parentId").or_else(|| str_at(&raw, "/data/id"))?;
+                    ReplyTarget::linear(issue, Some(parent))
+                })()
+            };
             let fingerprint = [signature.as_slice(), source.as_bytes()].concat();
             s.store
-                .ingest_signed(&cfg.org, &delivery, &fingerprint, event)?;
+                .ingest_signed_with_reply(&cfg.org, &delivery, &fingerprint, event, target)?;
         }
         Ok(StatusCode::OK.into_response())
     })
@@ -335,7 +361,18 @@ async fn discord(
             prompt,
             json!({"discord":{"interaction_id":id}}),
         );
-        let receipt = s.store.ingest_signed(&cfg.org, id, &signature, event)?;
+        // Do not save the interaction token or turn a private command in a root
+        // channel into a public message. Thread replies use the operator's bot.
+        let target = if matches!(raw["channel"]["type"].as_u64(), Some(10..=12)) {
+            str_at(&raw, "/channel_id")
+                .filter(|channel| str_at(&raw, "/channel/id") == Some(*channel))
+                .and_then(ReplyTarget::discord)
+        } else {
+            None
+        };
+        let receipt = s
+            .store
+            .ingest_signed_with_reply(&cfg.org, id, &signature, event, target)?;
         let content = if receipt.run_ids.is_empty() {
             "No Pilsner trigger matched."
         } else {
@@ -393,7 +430,7 @@ mod tests {
         )
         .unwrap();
         store.create_org("demo", "Demo").unwrap();
-        let trigger = "name: check\non:\n  slack.mention: { filters: { from_users: [alice], workspace: synthetic-team } }\n  linear.issue_assigned: { filters: { from_users: [alice], project: synthetic-project } }\n  linear.issue_entered_scope: { filters: { project: synthetic-project } }\n  discord.mention: { filters: { from_users: [alice], guild: synthetic-guild } }\nrun:\n  target: { workspace: synthetic }\n  agent: { provider: fixture }\n  prompt: test\n";
+        let trigger = "name: check\non:\n  slack.mention: { filters: { from_users: [alice], workspace: synthetic-team } }\n  linear.issue_assigned: { filters: { from_users: [alice], project: synthetic-project } }\n  linear.issue_entered_scope: { filters: { project: synthetic-project } }\n  discord.mention: { filters: { from_users: [alice], guild: synthetic-guild } }\nrun:\n  target: { workspace: synthetic }\n  agent: { provider: fixture }\n  prompt: test\n  reply: true\n";
         store
             .save_trigger("demo", "check", trigger, Some(0))
             .unwrap();
@@ -422,7 +459,7 @@ mod tests {
         );
         let secs = (now_ms() / 1000).to_string();
         let raw = json!({"type":"event_callback","team_id":"synthetic-team","event_id":"fixture-slack",
-            "event":{"type":"app_mention","text":"fixture","channel":"fixture-channel","user":"alice"}}).to_string();
+            "event":{"type":"app_mention","text":"fixture","channel":"fixture-channel","user":"alice","ts":"1234567890.123456","thread_ts":"1234567880.123456"}}).to_string();
         let slack_sig = format!(
             "v0={}",
             mac(&[b"v0:", secs.as_bytes(), b":", raw.as_bytes()])
@@ -455,7 +492,7 @@ mod tests {
         }
 
         let raw = json!({"type":"Issue","action":"update","webhookTimestamp":now_ms(),
-            "data":{"assigneeId":"synthetic-user","projectId":"synthetic-project","title":"fixture"},
+            "data":{"id":"e41ace55-723f-4caa-a02b-3f3519b4e0c8","assigneeId":"synthetic-user","projectId":"synthetic-project","title":"fixture"},
             "updatedFrom":{"assigneeId":null,"stateId":"synthetic-state"},"actor":{"id":"alice"}}).to_string();
         let linear_sig = mac(&[raw.as_bytes()]);
         assert_eq!(
@@ -493,12 +530,19 @@ mod tests {
             StatusCode::OK
         );
 
-        let mut sources: Vec<_> = store
-            .activity("demo", 10, 0, None)
-            .unwrap()
+        let activity = store.activity("demo", 10, 0, None).unwrap();
+        let mut sources: Vec<_> = activity
             .runs
             .into_iter()
-            .map(|run| run["source"].as_str().unwrap().to_owned())
+            .map(|run| {
+                let source = run["source"].as_str().unwrap();
+                if source == "discord.mention" {
+                    assert!(run["reply_state"].is_null());
+                } else {
+                    assert_eq!(run["reply_state"], "waiting", "{source}");
+                }
+                source.to_owned()
+            })
             .collect();
         sources.sort();
         assert_eq!(

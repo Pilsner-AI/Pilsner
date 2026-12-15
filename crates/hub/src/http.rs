@@ -532,14 +532,33 @@ async fn github_event(
             .ok_or_else(|| Fault::Invalid("missing GitHub delivery identifier".into()))?;
         let raw: Value = serde_json::from_slice(&body)
             .map_err(|_| Fault::Invalid("invalid GitHub payload".into()))?;
+        // A reply from the configured GitHub App must never trigger another run.
+        if kind == "issue_comment"
+            && (raw["sender"]["type"] == "Bot"
+                || raw["comment"]["body"]
+                    .as_str()
+                    .is_some_and(crate::replies::is_completion))
+        {
+            return Ok((StatusCode::ACCEPTED, Json(json!({"ignored":true}))).into_response());
+        }
         let Some(event) = normalize_github(kind, cfg.connection, &raw) else {
             return Ok((StatusCode::ACCEPTED, Json(json!({"ignored":true}))).into_response());
         };
+        let target = (|| {
+            crate::replies::ReplyTarget::github(
+                event.resource.as_deref()?,
+                event
+                    .context
+                    .as_ref()?
+                    .pointer("/github/number")?
+                    .as_u64()?,
+            )
+        })();
         Ok((
             StatusCode::ACCEPTED,
             Json(
                 s.store
-                    .ingest_signed(&cfg.org, delivery, &signature, event)?,
+                    .ingest_signed_with_reply(&cfg.org, delivery, &signature, event, target)?,
             ),
         )
             .into_response())

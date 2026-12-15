@@ -144,3 +144,54 @@ manual prompts.
 Current differences from Paseo Hub include worker polling, no
 legacy bundle/DB import, organization browser login/invitation flows, billing,
 or scoped MCP tools.
+
+## Completion replies
+
+To send a terminal run status back to the original issue or thread, set
+`run.reply: true` in the trigger and pass `--reply-config /path/to/replies.json`
+(or set `PILSNER_HUB_REPLY_CONFIG`). Replies contain a terminal status and a run
+reference. Prompts, model output, provider errors and interaction tokens are not
+sent. Each entry matches the organization, connection slug and provider from
+authenticated native ingress. Generic event submissions and manual runs never
+create destinations.
+
+```json
+[
+  {"org":"team","connection":"github","service":"github","endpoint":"https://github-api.example.test","token_env":"HUB_GITHUB_REPLY_TOKEN"},
+  {"org":"team","connection":"slack","service":"slack","endpoint":"https://slack-api.example.test/api/chat.postMessage","token_env":"HUB_SLACK_REPLY_TOKEN"},
+  {"org":"team","connection":"linear","service":"linear","endpoint":"https://linear-api.example.test/graphql","token_env":"HUB_LINEAR_REPLY_TOKEN"},
+  {"org":"team","connection":"discord","service":"discord","endpoint":"https://discord-api.example.test/api/v10","token_env":"HUB_DISCORD_REPLY_TOKEN"}
+]
+```
+
+Use an operator-approved API endpoint and a dedicated short-scoped credential
+for each connection; never put the token in the JSON. GitHub and Discord
+entries are API base URLs; Slack and Linear entries are full method URLs.
+The sender requires HTTPS except for numeric loopback fixtures, and does not
+follow redirects or use environment proxies.
+
+- GitHub posts to the signed issue or pull request number. Pushes have no
+  reply destination.
+- Slack posts into the existing thread, or into a new thread rooted at the
+  initiating mention. It does not post a channel-level reply.
+- Linear posts to the issue, and uses the parent comment for comment events.
+- Discord only posts into an existing thread explicitly identified by the
+  signed interaction. Replies are visible to that thread. Root slash
+  commands retain the immediate private acknowledgement; their interaction
+  tokens are not stored and those commands have no outbound reply.
+
+The run and its outbox entry are written atomically. Activity exposes
+`reply_state` and `reply_attempts`; no target or token is returned there.
+A definitive connection failure or rate limit retries with bounded exponential
+backoff (six attempts total); any numeric Retry-After value is capped at five
+minutes. A timeout, server error, malformed acknowledgement, or interrupted
+delivery becomes `uncertain` rather than sending again. Look up the run
+reference in the original thread when reconciling an uncertain entry. Hub sends
+a stable Idempotency-Key, but does not assume that vendors honor it. There is
+no automated reconciliation or operator replay endpoint. Disabled connections
+leave ready entries in the outbox.
+
+The SQLite fixtures exercise authenticated routing and send only to local
+mock receivers. They do not qualify live vendor compatibility or credentials.
+The PostgreSQL outbox test requires an isolated local test database:
+`cargo test --locked -p pilsner-hub postgres_reply_claim -- --ignored`.
