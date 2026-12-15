@@ -488,6 +488,16 @@ impl Catalog {
         request.command = Some(profile.command.clone());
         request.args.clone_from(&profile.args);
         request.env.clone_from(&profile.env);
+        if profile.adapter == Adapter::Opencode {
+            request.opencode_model_probe_args = Some(
+                profile
+                    .args
+                    .iter()
+                    .chain(&profile.probe_args)
+                    .cloned()
+                    .collect(),
+            );
+        }
         let model = options.model.as_ref().or(profile.default_model.as_ref());
         if let Some(id) = model {
             config::validate_value(id, "model ID")?;

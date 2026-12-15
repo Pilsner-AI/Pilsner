@@ -1,5 +1,5 @@
 use super::{
-    MAX_ENTRIES, Rpc, acp_cleanup_reserve, close_acp, init_acp, init_codex, reap, spawn,
+    MAX_ENTRIES, ProbeKind, Rpc, acp_cleanup_reserve, close_acp, init_acp, init_codex, reap, spawn,
     supports_acp_close, text,
 };
 use crate::{Adapter, DiscoveryContext, Profile, SlashCommand, SlashCommandKind};
@@ -17,7 +17,7 @@ pub(crate) async fn commands(
     context: &DiscoveryContext,
     deadline: Instant,
 ) -> Result<Vec<SlashCommand>> {
-    let mut child = spawn(profile, program, context, deadline, true).await?;
+    let mut child = spawn(profile, program, context, deadline, ProbeKind::Commands).await?;
     let output = child
         .stdout
         .take()

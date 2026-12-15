@@ -1,12 +1,13 @@
 use crate::{Adapter, Discovered, DiscoveryContext, Mode, Model, Profile, ThinkingOption};
 use anyhow::{Context, Result, ensure};
+use pilsner_providers::opencode::{InventoryModel, read_models};
 use serde_json::{Value, json};
 use std::{collections::HashSet, path::Path, process::Stdio, time::Duration};
 mod commands;
 pub(crate) use commands::commands;
 
 use tokio::{
-    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     process::{Child, ChildStdin, ChildStdout, Command},
     time::{Instant, timeout_at},
 };
@@ -16,6 +17,13 @@ const MAX_BYTES: usize = 1024 * 1024;
 const MAX_LINES: usize = 512;
 const MAX_ENTRIES: usize = 512;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ProbeKind {
+    Models,
+    PlainModels,
+    Commands,
+}
+
 pub(crate) async fn run(
     id: &str,
     profile: &Profile,
@@ -23,40 +31,42 @@ pub(crate) async fn run(
     context: &DiscoveryContext,
     deadline: Instant,
 ) -> Result<Discovered> {
-    let mut child = spawn(profile, program, context, deadline, false).await?;
+    if profile.adapter == Adapter::Opencode {
+        let now = Instant::now();
+        let verbose_deadline = now + deadline.saturating_duration_since(now).mul_f64(0.5);
+        let verbose = async {
+            let child = spawn(
+                profile,
+                program,
+                context,
+                verbose_deadline,
+                ProbeKind::Models,
+            )
+            .await?;
+            Ok::<_, anyhow::Error>(read_models(child).await?)
+        };
+        // Leave time for plain discovery if the CLI rejects or stalls on --verbose.
+        let inventory = match timeout_at(verbose_deadline, verbose).await {
+            Ok(Ok(models)) if !models.is_empty() => models,
+            _ => {
+                let child =
+                    spawn(profile, program, context, deadline, ProbeKind::PlainModels).await?;
+                read_models(child).await?
+            }
+        };
+        return finish(Discovered {
+            models: inventory
+                .into_iter()
+                .map(|model| opencode_model(id, model))
+                .collect(),
+            ..Default::default()
+        });
+    }
+    let mut child = spawn(profile, program, context, deadline, ProbeKind::Models).await?;
     let output = child
         .stdout
         .take()
         .context("Provider stdout could not be opened")?;
-    if profile.adapter == Adapter::Opencode {
-        let mut bytes = Vec::new();
-        output
-            .take(MAX_BYTES as u64 + 1)
-            .read_to_end(&mut bytes)
-            .await?;
-        ensure!(
-            bytes.len() <= MAX_BYTES && child.wait().await?.success(),
-            "OpenCode model inventory failed"
-        );
-        let s = std::str::from_utf8(&bytes).context("Invalid OpenCode model inventory")?;
-        let models = s
-            .lines()
-            .filter_map(|line| {
-                let name = line.trim();
-                let (provider, model) = name.split_once('/')?;
-                (!provider.is_empty()
-                    && !model.is_empty()
-                    && !name.contains(char::is_whitespace)
-                    && name.len() <= 512)
-                    .then(|| Model::basic(id, name, name))
-            })
-            .take(MAX_ENTRIES)
-            .collect();
-        return finish(Discovered {
-            models,
-            ..Default::default()
-        });
-    }
     let mut rpc = Rpc::open(&mut child, output)?;
     let result = match profile.adapter {
         Adapter::Codex => codex(id, &mut rpc, deadline).await,
@@ -69,12 +79,32 @@ pub(crate) async fn run(
     finish(result?)
 }
 
+fn opencode_model(provider: &str, entry: InventoryModel) -> Model {
+    let mut model = Model::basic(provider, &entry.id, &entry.id);
+    if !entry.variants.is_empty() {
+        model.default_thinking_option_id = Some("default".into());
+        model.thinking_options.push(ThinkingOption {
+            id: "default".into(),
+            label: "Default".into(),
+            description: None,
+        });
+        model
+            .thinking_options
+            .extend(entry.variants.into_iter().map(|id| ThinkingOption {
+                label: id.clone(),
+                id,
+                description: None,
+            }));
+    }
+    model
+}
+
 async fn spawn(
     profile: &Profile,
     program: &Path,
     context: &DiscoveryContext,
     deadline: Instant,
-    slash_commands: bool,
+    kind: ProbeKind,
 ) -> Result<Child> {
     ensure!(
         context.cwd.is_absolute(),
@@ -105,13 +135,16 @@ async fn spawn(
         }
         Adapter::Omp => {
             command.args(["--mode", "rpc-ui"]);
-            if !slash_commands {
+            if kind != ProbeKind::Commands {
                 command.arg("--no-skills");
             }
             command.args(["--no-session", "--no-title"]);
         }
         Adapter::Opencode => {
             command.arg("models").stdin(Stdio::null());
+            if kind == ProbeKind::Models {
+                command.arg("--verbose");
+            }
         }
         Adapter::Claude => anyhow::bail!("Claude uses configured catalog models"),
     }

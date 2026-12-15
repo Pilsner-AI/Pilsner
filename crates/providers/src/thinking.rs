@@ -34,7 +34,10 @@ pub(crate) fn prepare(request: &mut LaunchRequest) -> Result<(), ProviderError> 
                 "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
             ) || (request.provider == Provider::Omp && value == "auto")
         }
-        Provider::OpenCode => false,
+        Provider::OpenCode => request
+            .model
+            .as_deref()
+            .is_some_and(crate::opencode::is_model_id),
     };
     if !supported {
         return Err(ProviderError::Unsupported("the requested thinking option"));

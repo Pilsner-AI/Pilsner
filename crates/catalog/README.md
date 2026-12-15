@@ -21,7 +21,11 @@ probed. Probes are subprocesses, not a security sandbox.
 - Codex uses the app-server `initialize` and paginated `model/list`
   messages, including model labels, defaults and reasoning choices.
 - Pi and Oh My Pi use their `get_available_models` RPC and no-session
-  flags. OpenCode uses its `models` inventory command.
+  flags.
+- OpenCode reads model-specific thinking variants from `models --verbose`.
+  Plain `models` remains available when verbose inventory fails or times out.
+  Only models with selectable variants offer a Default choice, which leaves
+  variant selection to OpenCode.
 - ACP uses `initialize` and a temporary `session/new` with no prompt
   or MCP servers. It maps advertised models and modes including grouped
   select options. ACP discovery is explicitly enabled per profile, since
@@ -38,6 +42,13 @@ arguments. Consuming code should keep the public provider profile ID
 separate from the returned adapter enum. Launch behavior and approval
 enforcement remain the responsibility of the launch adapter; a discovered
 name is not authority to change agent permissions.
+
+OpenCode validates a nondefault thinking choice against the selected
+`provider/model` using a fresh, bounded inventory before sending the prompt.
+The inventory uses the profile's base and probe arguments; the run uses
+its base and mode arguments. An explicit or profile-default model is
+required to verify a variant, including on resume. Default and cleared
+choices send no variant flag and do not require the inventory check.
 
 For example:
 
@@ -64,7 +75,6 @@ A template may name a package runner such as `npx` or `uvx`; templates
 are recommendations only and the library never installs or launches them
 without an explicit profile and caller action.
 
-The tests use isolated Python subprocess fixtures for the real Codex
-app-server, ACP and Pi request formats, successful and timed-out discovery
-and oversized-output refusal. They do not use existing agents or
-credentials.
+The tests use isolated Python subprocess fixtures for the Codex app-server,
+ACP, Pi and OpenCode formats, successful and timed-out discovery and
+oversized-output refusal. They do not use existing agents or credentials.

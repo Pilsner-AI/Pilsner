@@ -291,6 +291,114 @@ print("fixture/local")
 }
 
 #[tokio::test]
+async fn opencode_discovers_model_variants_and_keeps_plain_inventory_compatible() {
+    let dir = TempDir::new().unwrap();
+    let command = fixture(
+        dir.path(),
+        "fixture-opencode",
+        r#"
+import json, os, pathlib, sys, time
+assert os.environ["OPENCODE_MARKER"] == "profile"
+args = sys.argv[1:]
+assert args[:3] == ["wrapper", "inventory", "models"]
+mode = pathlib.Path("fixture-mode").read_text()
+if args[3:] == ["--verbose"]:
+    if mode == "plain":
+        raise SystemExit(2)
+    if mode == "slow":
+        time.sleep(30)
+    if mode == "oversized":
+        print("x" * (1024 * 1024))
+        time.sleep(30)
+    def model(id, variants, provider="fixture"):
+        print(json.dumps({"providerID":provider,"id":id,"variants":variants}, indent=2))
+    print("fixture/group/one")
+    model("group/one", {"default":{},"custom-high":{"nested":["fake/model"]},"value":False})
+    print("fixture/two")
+    model("two", {"low":{}})
+    print("other/two")
+    model("two", {"custom-high":{}}, provider="fixture")
+    print("fixture/plain")
+    print("fixture/default-only")
+    model("default-only", {"default":{}})
+else:
+    assert args[3:] == []
+    print("fixture/plain")
+    print("fixture/legacy")
+"#,
+    );
+    let mut profile = Profile::new(Adapter::Opencode, command);
+    profile.probe = true;
+    profile.args.push("wrapper".into());
+    profile.probe_args.push("inventory".into());
+    profile
+        .env
+        .insert("OPENCODE_MARKER".into(), "profile".into());
+    let mut config = CatalogConfig::default();
+    config.profiles.insert("fixture".into(), profile);
+    let catalog = Catalog::new(config).unwrap();
+    let mut ctx = context(dir.path());
+    ctx.max_age = Duration::ZERO;
+    let selected = ["fixture".into()];
+    for mode in ["verbose", "plain", "slow", "oversized"] {
+        fs::write(dir.path().join("fixture-mode"), mode).unwrap();
+        let snapshot = catalog.refresh_selected(&ctx, mode, Some(&selected)).await;
+        let row = snapshot
+            .entries
+            .iter()
+            .find(|e| e.provider == "fixture")
+            .unwrap();
+        assert_eq!(row.status, Status::Ready, "{mode}: {:?}", row.error);
+        assert!(row.error.is_none(), "{mode}: {:?}", row.error);
+        let ids: Vec<_> = row.models.iter().map(|m| m.id.as_str()).collect();
+        if mode == "verbose" {
+            assert_eq!(
+                ids,
+                [
+                    "fixture/group/one",
+                    "fixture/two",
+                    "other/two",
+                    "fixture/plain",
+                    "fixture/default-only"
+                ]
+            );
+            for (model, expected) in row.models[..2].iter().zip(["custom-high", "low"]) {
+                let choices: Vec<_> = model
+                    .thinking_options
+                    .iter()
+                    .map(|o| o.id.as_str())
+                    .collect();
+                assert_eq!(choices, ["default", expected]);
+                assert_eq!(model.default_thinking_option_id.as_deref(), Some("default"));
+            }
+        } else {
+            assert_eq!(ids, ["fixture/plain", "fixture/legacy"]);
+        }
+        let first_without_variants = if mode == "verbose" { 2 } else { 0 };
+        for model in &row.models[first_without_variants..] {
+            assert!(model.thinking_options.is_empty());
+            assert!(model.default_thinking_option_id.is_none());
+        }
+    }
+    let launch = catalog
+        .launch(
+            "fixture",
+            dir.path(),
+            "hello",
+            &LaunchOptions {
+                mode_id: Some("build".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(launch.args, ["wrapper", "--agent", "build"]);
+    assert_eq!(
+        launch.opencode_model_probe_args.unwrap(),
+        ["wrapper", "inventory"]
+    );
+}
+
+#[tokio::test]
 async fn rejects_oversized_discovery_and_keeps_subprocesses_opt_in_for_profiles() {
     let root = TempDir::new().unwrap();
     let path = fixture(

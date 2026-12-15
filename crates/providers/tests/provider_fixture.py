@@ -197,6 +197,36 @@ elif provider in ("pi", "omp"):
             out({"type": "response", "id": req["id"], "command": "get_session_stats", "success": True,
                  "data": {"tokens": {"input": 300, "output": 120, "cacheRead": 120, "total": 540}, "cost": 0.02, "contextUsage": {"tokens": 77, "contextWindow": 200000}}})
 elif provider == "opencode":
+    scenario = os.environ.get("OPENCODE_VARIANT_FIXTURE")
+    if scenario:
+        import pathlib
+        if argv[0] == "inventory-wrapper":
+            assert argv[1:] == ["models", "--verbose"]
+            with pathlib.Path("probes").open("a") as log:
+                log.write("probe\n")
+            if scenario == "stalled":
+                import time
+                time.sleep(30)
+            for model, variants in [("with-variant", {"custom variant": {}}), ("other", {"low": {}})]:
+                print(f"fixture/{model}")
+                print(json.dumps({"id": model, "providerID": "fixture", "variants": variants}))
+            sys.exit(0)
+        prefix = ["run-wrapper", "run", "--format", "json"]
+        model = ["--model", "fixture/with-variant"]
+        prompt = ["--", "--fixture-prompt"]
+        resume = ["--session", "oc123"]
+        if argv == prefix + model + ["--variant=custom variant"] + prompt:
+            choice = "explicit"
+        elif argv == prefix + resume + model + ["--variant=custom variant"] + prompt:
+            choice = "explicit-resume"
+        else:
+            assert argv == prefix + resume + model + prompt
+            choice = "default"
+        with pathlib.Path("prompts").open("a") as log:
+            log.write(f"{choice}\n")
+        out({"type": "text", "sessionID": "oc123", "part": {"text": "hello"}})
+        out({"type": "step_finish", "sessionID": "oc123"})
+        sys.exit(0)
     assert argv == ["run", "--format", "json", "--", "hello"]
     out({"type": "step_start", "sessionID": "oc123"})
     if os.environ.get("FIXTURE_USAGE"):

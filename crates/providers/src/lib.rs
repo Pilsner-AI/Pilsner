@@ -4,6 +4,7 @@ mod codex_controls;
 mod codex_instructions;
 mod codex_rewind;
 mod images;
+pub mod opencode;
 pub use images::PromptImage;
 mod permission;
 mod process;
@@ -98,6 +99,8 @@ pub struct LaunchRequest {
     /// Native preferences used only by the ACP adapter.
     pub acp_mode: Option<String>,
     pub thinking_option_id: Option<String>,
+    /// Profile arguments for OpenCode inventory, without run-only mode flags.
+    pub opencode_model_probe_args: Option<Vec<String>>,
     pub codex_plan_mode: Option<bool>,
     pub codex_service_tier: Option<String>,
     /// A catalog profile may explicitly authorize a static model absent from discovery.
@@ -125,6 +128,7 @@ impl LaunchRequest {
             model: None,
             acp_mode: None,
             thinking_option_id: None,
+            opencode_model_probe_args: None,
             codex_plan_mode: None,
             codex_service_tier: None,
             acp_allow_unadvertised_model: false,

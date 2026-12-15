@@ -32,10 +32,9 @@ pub struct Control {
     pub reply: oneshot::Sender<Result<(), ProviderError>>,
 }
 
-pub(crate) fn spawn_provider(
+pub(crate) fn provider_command(
     request: &LaunchRequest,
-    stderr: Stdio,
-) -> Result<Child, ProviderError> {
+) -> Result<(Command, PathBuf), ProviderError> {
     let program = request
         .command
         .clone()
@@ -70,13 +69,19 @@ pub(crate) fn spawn_provider(
         }
     });
     let mut cmd = Command::new(resolved);
-    cmd.current_dir(&cwd)
-        .args(&request.args)
-        .envs(&request.env)
+    cmd.current_dir(&cwd).envs(&request.env).kill_on_drop(true);
+    Ok((cmd, program))
+}
+
+pub(crate) fn spawn_provider(
+    request: &LaunchRequest,
+    stderr: Stdio,
+) -> Result<Child, ProviderError> {
+    let (mut cmd, program) = provider_command(request)?;
+    cmd.args(&request.args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(stderr)
-        .kill_on_drop(true);
+        .stderr(stderr);
     match request.provider {
         Provider::Codex => {
             cmd.arg("app-server");
@@ -125,6 +130,9 @@ pub(crate) fn spawn_provider(
             if let Some(model) = &request.model {
                 cmd.arg("--model").arg(model);
             }
+            if let Some(variant) = &request.thinking_option_id {
+                cmd.arg(format!("--variant={variant}"));
+            }
             cmd.arg("--").arg(&request.prompt);
         }
         Provider::Acp => {}
@@ -142,6 +150,9 @@ pub async fn launch(
     codex_instructions::validate(&request)?;
     request.provider.validate_prompt_images(&request.images)?;
     crate::thinking::prepare(&mut request)?;
+    if request.provider == Provider::OpenCode && request.thinking_option_id.is_some() {
+        crate::opencode::verify_variant(&request).await?;
+    }
     let local_images = if request.provider == Provider::Codex {
         let local = crate::images::LocalImages::create(&request.images)?;
         request.images.clear();

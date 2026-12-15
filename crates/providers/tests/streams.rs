@@ -32,6 +32,81 @@ fn codex_frames(cwd: &Path) -> Vec<serde_json::Value> {
 }
 
 #[tokio::test]
+async fn opencode_checks_variants_before_running_and_omits_default_on_resume() {
+    let dir = TempDir::new().unwrap();
+    let prompt_log = dir.path().join("prompts");
+    let probe_log = dir.path().join("probes");
+    let mut base = request(Provider::OpenCode, dir.path(), "--fixture-prompt");
+    base.args.push("run-wrapper".into());
+    base.opencode_model_probe_args = Some(vec![
+        base.args[0].clone(),
+        base.args[1].clone(),
+        "inventory-wrapper".into(),
+    ]);
+    base.model = Some("fixture/with-variant".into());
+    base.env
+        .insert("OPENCODE_VARIANT_FIXTURE".into(), "yes".into());
+    for (variant, resumed) in [
+        (Some("custom variant"), false),
+        (Some("custom variant"), true),
+        (Some("default"), true),
+        (None, true),
+    ] {
+        let mut req = base.clone();
+        req.session_id = resumed.then(|| "oc123".into());
+        req.select_thinking(variant.map(str::to_owned)).unwrap();
+        let mut run = launch(req).await.unwrap();
+        loop {
+            let event = timeout(Duration::from_secs(5), run.events.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            if event.is_terminal() {
+                assert_eq!(event, ProviderEvent::Completed);
+                break;
+            }
+        }
+    }
+    assert_eq!(
+        std::fs::read_to_string(&probe_log).unwrap(),
+        "probe\nprobe\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&prompt_log).unwrap(),
+        "explicit\nexplicit-resume\ndefault\ndefault\n"
+    );
+    let mut wrong = base.clone();
+    wrong.model = Some("fixture/other".into());
+    wrong
+        .select_thinking(Some("custom variant".into()))
+        .unwrap();
+    assert!(matches!(
+        launch(wrong).await,
+        Err(pilsner_providers::ProviderError::Unsupported(_))
+    ));
+    assert_eq!(
+        std::fs::read_to_string(&probe_log).unwrap(),
+        "probe\nprobe\nprobe\n"
+    );
+    let mut stalled = base;
+    stalled
+        .select_thinking(Some("custom variant".into()))
+        .unwrap();
+    stalled
+        .env
+        .insert("OPENCODE_VARIANT_FIXTURE".into(), "stalled".into());
+    stalled.timeout = Some(Duration::from_millis(200));
+    assert!(matches!(
+        launch(stalled).await,
+        Err(pilsner_providers::ProviderError::Timeout)
+    ));
+    assert_eq!(
+        std::fs::read_to_string(&prompt_log).unwrap(),
+        "explicit\nexplicit-resume\ndefault\ndefault\n"
+    );
+}
+
+#[tokio::test]
 async fn prompt_images_reach_each_native_transport_and_refuse_unsupported_routes() {
     let image = pilsner_providers::PromptImage {
         data: "Zml4dHVyZQ==".into(),
