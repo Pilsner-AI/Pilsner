@@ -9,7 +9,9 @@ const assert = (ok, message) => { if (!ok) throw new Error(message); };
 const now = () => performance.now();
 const sha = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
 const count = Number(process.argv[2]);
-const readinessTimeoutMs = 60_000;
+const readinessTimeoutMs = Number(process.env.PILSNER_BENCH_READY_MS ?? 60_000);
+assert(Number.isSafeInteger(readinessTimeoutMs) && readinessTimeoutMs >= 1000 && readinessTimeoutMs <= 180_000,
+    "readiness timeout must be between 1 and 180 seconds");
 const flavors = [
     { id: "pilsner", exe: "/asset/pilsner/pilsner", health: "/healthz" },
     { id: "paseo-0.21.3", exe: "/tools/node", health: "/api/health", commit: "78ce8ef31e010c3aaa8045b946b644d2a57e6db1" },
@@ -298,4 +300,4 @@ const productVersions=flavors.map(({id,commit}) => id==="pilsner" ? {
 } : {id,commit,cacheLockSha256:sha(`/asset/${id}/package-lock.json`)});
 console.log(JSON.stringify({schema:1,node:process.version,platform:process.platform,architecture:process.arch,
     kernel:readFileSync("/proc/sys/kernel/osrelease","utf8").trim(),trialsPerProduct:count,
-    productVersions,rows},null,2));
+    readinessTimeoutMs,productVersions,rows},null,2));

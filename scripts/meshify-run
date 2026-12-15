@@ -41,6 +41,28 @@ mkdir -p "$state"/{profile,cache,config,data,local,run,npm,docker,python,pilsner
 for area in "$state" "$state"/* "$scratch" "$container_tmp" "$cargo" "$cargo/home" "$cargo/$slot"; do
     verify "$area"
 done
+# The package comparison needs its own PID, network and mount namespace.
+# Stage tools in ordinary guarded slots; start the comparison sandbox as a
+# sibling because this host disallows nested user namespaces.
+if [[ "$1" == --package-benchmark ]]; then
+    shift
+    [[ $# == 5 && "$PWD" == "$root/checkout" ]] || exit 64
+    for input in "$1" "$(dirname "$1")/pilsner-terminal-worker" "$2" "$3"; do
+        verify "$input"
+    done
+    for fixture in "$2" "$3"; do
+        verify "$fixture/node_modules"
+        verify "$fixture/package-lock.json"
+    done
+    verify "$root/build/evidence"
+    [[ "$5" == "$root/build/evidence/"* && "$(dirname "$5")" == "$root/build/evidence" &&
+       "$5" == "$(realpath -m "$5")" && ! -e "$5" && ! -L "$5" ]] || exit 64
+    export TMPDIR="$scratch" TEMP="$scratch" TMP="$scratch" PILSNER_OFFLINE=1
+    export PILSNER_BENCH_SLOT="$slot"
+    [[ ! -e "$5.log" && ! -L "$5.log" ]] || exit 64
+    set -o noclobber
+    exec /bin/bash "$root/checkout/benchmarks/run.sh" "$@" 2>"$5.log"
+fi
 # The boot filesystem stays read-only. Even tools that ignore XDG settings
 # see only this slot's Meshify-backed profile and temporary directory.
 exec bwrap --die-with-parent --ro-bind / / --proc /proc --dev /dev \

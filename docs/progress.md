@@ -84,6 +84,7 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 | Reconnect and fork | The pinned codec verified cursor checks, deduplication, socket-local release and live delivery. Production Chromium branched from an earlier reply and sent one history attachment to a new native session. The later turn was absent and the original log was unchanged. | apps/workspace/scripts/contract-freshness.mjs and apps/workspace/scripts/smoke-fork.mjs |
 | Whole-turn history | 233 Community tests, five managed-host tests, strict Clippy and formatting passed. The codec verified older pages, incremental delivery, stale epochs, a restored database with an ahead cursor, a cold host and typed errors. Chromium checked branch, reconnect and rewind. | crates/storage/src/whole_turns.rs and apps/workspace/scripts/contract-freshness.mjs |
 | Linux startup diagnostic | All 18 pairs (36 starts) completed for the optimized d9e4d4f CLI and two frozen source workers. The initial interrupted run and package limitations are documented separately. | docs/performance.md and benchmarks/host_startup/README.md |
+| Packaged hosts | 27 starts, 81 authenticated reconnects and 81 shell round trips completed with the d9e4d4f release and two pinned npm releases. Severe disk contention required a longer timeout; use these results for diagnosis only. | docs/performance.md and benchmarks/README.md |
 
 The Rust tests and WebSocket contract run against synthetic providers, temporary
 worktrees and loopback services. The SSH fixture does not contact a real SSH server.

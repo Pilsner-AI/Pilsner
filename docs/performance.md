@@ -30,6 +30,36 @@ restart and required forced teardown. The completed rerun saved 18 pairs
 with no forced exits in `host-startup-d9e4d4f-source-diagnostic-r2.json`
 under the private evidence directory. See [method](../benchmarks/host_startup/README.md).
 
+## Published packages under disk contention
+
+The 2026-12-15 Linux run compared that same optimized Community CLI and its
+matching worker with the published npm packages for both pinned versions.
+Each column shows median / p95 / p99 (nearest rank). Nine rotating starts
+per product used new homes; each start contributed three authenticated
+reconnects and three checked shell responses after warm-up. For nine samples
+p95 and p99 both select the maximum.
+
+| Measurement | Pilsner d9e4d4f | Paseo 0.21.3 | Paseo 0.20.1 |
+| --- | ---: | ---: | ---: |
+| HTTP ready, ms | 1,027 / 3,455 / 3,455 | 23,846 / 86,192 / 86,192 | 88,572 / 108,516 / 108,516 |
+| Authenticated, ms | 1,028 / 3,459 / 3,459 | 23,851 / 86,209 / 86,209 | 88,578 / 108,522 / 108,522 |
+| Reconnect, ms | 0.765 / 1.603 / 1.963 | 2.196 / 8.485 / 10.178 | 2.072 / 7.210 / 8.415 |
+| Idle PSS, MiB | 15.4 / 16.9 / 16.9 | 404.9 / 468.3 / 468.3 | 612.3 / 653.0 / 653.0 |
+| Idle RSS, MiB | 17.9 / 19.4 / 19.4 | 571.1 / 634.7 / 634.7 | 779.0 / 819.6 / 819.6 |
+| PTY round trip, ms | 0.316 / 1.698 / 1.966 | 7.996 / 13.582 / 15.341 | 7.905 / 12.901 / 15.535 |
+
+**Diagnostic only.** The machine exhibited severe I/O stalls. Two prior
+attempts hit the 60 s startup budget. A 0.20.1 process was waiting on disk
+before publishing a credential or listener. The completed run allowed 180 s
+for every product and retained the full elapsed times. Repeat on quiet
+reference hardware before interpreting startup differences. This measures
+one local shell, not ten terminals under load or visible UI response.
+
+Private evidence: `host-packages-d9e4d4f-r2.json` (SHA-256
+`b018f9916c5b516d8f290e67bbf7e2b8b69c691819a8beb9441faec29d760eab`).
+The two failed attempts have separate `.json.log` and `-probe.json.log`
+files with the same revision prefix. See [benchmark procedure](../benchmarks/README.md).
+
 ## Isolated projection measurements
 
 In the b18972f fixture on this Linux development host, 40 warm search queries

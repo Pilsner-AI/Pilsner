@@ -38,6 +38,16 @@ masks the real user profile and system Docker socket. Do not override storage
 variables or use unwrapped shell redirection for logs. Run Git transport with
 the dedicated checkout-local SSH configuration outside the test namespace.
 
+The frozen npm package benchmark needs its own PID and network namespaces.
+Use `scripts/meshify-run pkgbench --package-benchmark BINARY DIR_0213 DIR_0201 TRIALS OUTPUT`
+from the checkout. The launcher checks that both frozen package trees, the
+release binary and its matching terminal worker are on this volume. Point
+OUTPUT at a new file directly in `/srv/meshify/pilsner/build/evidence`.
+The launcher saves per-trial reports and failures alongside it as OUTPUT.log.
+The probe is built in the normal guarded slot. Only read-only tools and
+fixtures and a private scratch directory are mounted for the comparison.
+Do not nest `benchmarks/run.sh` in the regular development sandbox.
+
 For local packaging only, start the temporary engine from a trusted checkout.
 The engine helper is a host operation and uses systemd-run. It does not install
 a persistent service or change the system daemon. Stop it after the job.

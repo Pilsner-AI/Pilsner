@@ -23,6 +23,14 @@ bash benchmarks/run.sh /path/to/release/pilsner \
   9 /path/to/new-result.json
 ```
 
+On the Meshify workstation use the dedicated launcher described in
+[workstation storage](../docs/workstation.md) instead of calling run.sh
+directly. The readiness limit defaults to 60 seconds per start. For diagnostics
+only, set PILSNER_BENCH_READY_MS to 1,000 through 180,000 milliseconds. The
+runner records the same limit for all products and includes the entire wait
+in each latency. A later [contended run](../docs/performance.md#published-packages-under-disk-contention)
+used the published packages and a post-TCP_NODELAY build.
+
 The matching worker must be beside the Pilsner executable. The Pilsner
 executables and npm locks are identified by SHA-256 in the output. The runner
 mounts the staged package trees read-only in a fresh Bubblewrap PID and network
