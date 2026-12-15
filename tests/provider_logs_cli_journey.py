@@ -4,12 +4,14 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
 import tempfile
 import time
 
 from mcp_fixture import FixtureHost
+from mcp_voice_journey import Wire
 
 
 PRIVATE = "private-fixture-log-material"
@@ -100,19 +102,28 @@ def provider(adapter, args):
         emit(type="step_finish", sessionID=session)
     elif adapter == "claude":
         assert "--include-partial-messages" in args, args
-        assert read()["message"]["content"][0]["text"] == "show tool activity"
+        prompt = read()["message"]["content"][0]["text"]
+        assert prompt in ("show tool activity", "show more tool activity")
+        run = 1 if prompt == "show tool activity" else 2
+        ids = [f"{NATIVE_ID}-{run}-{n}" for n in range(3)]
         emit(type="system", subtype="init", session_id=session)
-        emit(type="stream_event", session_id=session, event={
-            "type": "content_block_start", "content_block": {
-                "type": "tool_use", "id": NATIVE_ID, "name": "Read", "input": {"path": PRIVATE},
-            },
-        })
+        for call, name in zip(ids, ("Read", "Glob", "Edit")):
+            emit(type="stream_event", session_id=session, event={
+                "type": "content_block_start", "content_block": {
+                    "type": "tool_use", "id": call, "name": name, "input": {"path": PRIVATE},
+                },
+            })
         emit(type="stream_event", session_id=session, event={
             "type": "content_block_delta", "delta": {"type": "input_json_delta", "partial_json": PRIVATE},
         })
-        emit(type="user", session_id=session, message={"role": "user", "content": [{
-            "type": "tool_result", "tool_use_id": NATIVE_ID, "is_error": True, "content": PRIVATE,
-        }]}, tool_use_result={"content": PRIVATE})
+        emit(type="user", session_id=session, message={"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": ids[0], "is_error": True, "content": PRIVATE},
+            {"type": "text", "text": PRIVATE},
+            {"type": "tool_result", "content": PRIVATE},
+            {"type": "tool_result", "tool_use_id": ids[1], "content": PRIVATE},
+            {"type": "tool_result", "tool_use_id": "x" * 513, "content": PRIVATE},
+            {"type": "tool_result", "tool_use_id": ids[2], "is_error": True, "content": PRIVATE},
+        ]}, tool_use_result={"content": PRIVATE})
         emit(type="result", session_id=session, subtype="success", result="Done")
     else:
         raise AssertionError(adapter)
@@ -149,8 +160,8 @@ def exercise(binary, root):
         assert reply.returncode == 0 and not reply.stderr, (args, reply)
         return json.loads(reply.stdout)
 
-    def projected(agent, filter):
-        data = cli("logs", agent, "--filter", filter)
+    def projected(agent, filter, *options):
+        data = cli("logs", agent, "--filter", filter, *options)
         assert data["agentId"] == agent
         return data["items"]
 
@@ -158,11 +169,12 @@ def exercise(binary, root):
         "acp": [("Bash", "running"), ("Tool", "completed")],
         "pi": [("read", "running"), ("read", "completed")],
         "omp": [("read", "running"), ("read", "failed")],
-        "claude": [("Read", "running"), ("Tool", "failed")],
+        "claude": [("Read", "running"), ("Glob", "running"), ("Edit", "running"),
+                   ("Tool", "failed"), ("Tool", "completed"), ("Tool", "failed")],
         "opencode": [("bash", "completed"), ("bash", "failed")],
     }
     with FixtureHost(binary, home, env) as daemon:
-        daemon.start()
+        endpoint = daemon.start()
         wid = cli("workspace", "create", workspace)["id"]
         for name, adapter in profiles.items():
             agent = cli("run", "--workspace", wid, "--provider", name, "--no-wait", "show tool activity")["id"]
@@ -184,7 +196,16 @@ def exercise(binary, root):
                        item["type"] == "tool_call" and item["detail"] == {"type": "plain_text"} and
                        item["error"] is None and re.fullmatch(r"[0-9a-f]{64}", item["callId"])
                        for item in tools), tools
-            assert (tools[0]["callId"] != tools[1]["callId"]) == (adapter == "opencode"), tools
+            if adapter == "claude":
+                assert len({item["callId"] for item in tools[:3]}) == 3
+                assert [item["callId"] for item in tools[:3]] == [item["callId"] for item in tools[3:]]
+                assert projected(agent, "tools", "--tail", "2") == tools[-2:]
+                assert projected(agent, "tools", "--tail", "4") == tools[-4:]
+                assert projected(agent, "errors") == []
+                claude_agent = agent
+                first_tools = tools
+            else:
+                assert (tools[0]["callId"] != tools[1]["callId"]) == (adapter == "opencode"), tools
             permissions = projected(agent, "permissions")
             if permission:
                 assert permissions == [requested, {"type": "permission_resolved", "requestId": permission,
@@ -195,6 +216,66 @@ def exercise(binary, root):
             assert all(private not in summary for private in (PRIVATE, NATIVE_ID, NATIVE_APPROVAL)), name
             assert PRIVATE in json.dumps(cli("logs", agent)), name
             print(f"PASS: {name} ({adapter}) native tool activity and private field omission", flush=True)
+
+        token = (home / "runtime/local-credential").read_text().strip()
+        raw = cli("logs", claude_agent)
+        source, = [row["seq"] for row in raw if row["kind"] == "native" and row["data"]["kind"] == "user"]
+        with Wire(endpoint["listen"], token, "batched-logs") as wire:
+            for projection in ("canonical", "projected"):
+                for activity in (False, True):
+                    query = {"logActivity": True} if activity else {}
+                    request_id = f"{projection}-{activity}"
+                    wire.send("fetch_agent_timeline_request", agentId=claude_agent, direction="tail",
+                              projection=projection, requestId=request_id, limit=50, **query)
+                    page = wire.receive("fetch_agent_timeline_response", request_id)
+                    assert page["error"] is None
+                    rows = [row for row in page["entries"] if row["seqStart"] == source]
+                    if activity:
+                        row, = rows
+                        assert row["seqEnd"] == source
+                        assert row["sourceSeqRanges"] == [{"startSeq": source, "endSeq": source}]
+                        assert [row["item"], *row["additionalLogItems"]] == first_tools[3:]
+                        assert PRIVATE not in json.dumps(row) and NATIVE_ID not in json.dumps(row)
+                    else:
+                        assert not rows and all("additionalLogItems" not in row for row in page["entries"])
+
+        out, err = root / "claude-follow.out", root / "claude-follow.err"
+
+        def followed():
+            return [json.loads(line) for line in out.read_text().splitlines() if line.endswith("}")]
+
+        def wait_for_count(count):
+            deadline = time.monotonic() + 18
+            while len(items := followed()) < count:
+                assert process.poll() is None and time.monotonic() < deadline, err.read_text()
+                time.sleep(.05)
+            return items
+
+        with out.open("w") as stdout, err.open("w") as stderr:
+            process = subprocess.Popen(
+                [binary, "--home", home, "--json", "logs", claude_agent, "--follow", "--filter", "tools",
+                 "--tail", "2"], env=env, cwd=workspace, stdout=stdout, stderr=stderr,
+            )
+        try:
+            assert wait_for_count(2) == first_tools[-2:]
+            assert daemon.restart()["serverId"] == endpoint["serverId"]
+            cli("send", claude_agent, "show more tool activity")
+            assert cli("wait", claude_agent)["status"] == "idle"
+            wait_for_count(8)
+            all_tools = projected(claude_agent, "tools")
+            second_tools = all_tools[len(first_tools):]
+            assert all_tools[:len(first_tools)] == first_tools
+            assert [(row["name"], row["status"]) for row in second_tools] == expected["claude"]
+            assert {row["callId"] for row in first_tools}.isdisjoint(row["callId"] for row in second_tools)
+            process.send_signal(signal.SIGINT)
+            assert process.wait(timeout=10) == 0 and not err.read_text(), err.read_text()
+            assert followed() == first_tools[-2:] + second_tools
+            assert PRIVATE not in out.read_text() and NATIVE_ID not in out.read_text()
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=5)
+        print("PASS: Claude batches share one source cursor across filtered history and reconnect", flush=True)
 
 
 if __name__ == "__main__":

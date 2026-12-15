@@ -205,23 +205,30 @@ fn history_entries(
             if let Some(next) = switched_to(&event.kind, &event.data) {
                 provider = next;
             }
-            let it = if live_logs && event.kind == "user_message" {
+            let (it, more) = if live_logs && event.kind == "user_message" {
                 // Match the existing live text shape, without inline history images.
-                Some(json!({"type":"user_message","text":event.data["text"]}))
+                (
+                    json!({"type":"user_message","text":event.data["text"]}),
+                    Vec::new(),
+                )
+            } else if let Some(it) = item(event, provider_switches) {
+                (it, Vec::new())
+            } else if log_activity {
+                log_activity::item(event, provider)?
             } else {
-                item(event, provider_switches).or_else(|| {
-                    if log_activity {
-                        log_activity::item(event, provider)
-                    } else {
-                        None
-                    }
-                })
-            }?;
-            Some(json!({
+                return None;
+            };
+            let mut row = json!({
                 "provider":provider,"item":it,"timestamp":event.at,
                 "seqStart":event.seq,"seqEnd":event.seq,
                 "sourceSeqRanges":[{"startSeq":event.seq,"endSeq":event.seq}],"collapsed":[]
-            }))
+            });
+            if !more.is_empty() {
+                // One native event can contain several results. Keep the source
+                // cursor indivisible and preserve the primary item for older CLIs.
+                row["additionalLogItems"] = Value::Array(more);
+            }
+            Some(row)
         })
         .collect()
 }

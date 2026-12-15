@@ -3,14 +3,14 @@ use pilsner_storage::Event;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-pub(super) fn item(event: &Event, provider: &str) -> Option<Value> {
+pub(super) fn item(event: &Event, provider: &str) -> Option<(Value, Vec<Value>)> {
     let data = &event.data;
     let request_id = || {
         data["requestId"]
             .as_str()
             .and_then(|id| uuid::Uuid::parse_str(id).ok())
     };
-    Some(match event.kind.as_str() {
+    let first = match event.kind.as_str() {
         "permission_requested" => {
             let kind = match data["kind"].as_str()? {
                 kind @ ("command" | "file_change" | "tool") => kind,
@@ -31,11 +31,42 @@ pub(super) fn item(event: &Event, provider: &str) -> Option<Value> {
             json!({"type":"permission_resolved","requestId":request_id()?,"choice":choice,"reason":reason})
         }
         "native" => {
-            let (id, name, status) = native_tool(data["kind"].as_str()?, &data["payload"])?;
+            let kind = data["kind"].as_str()?;
+            let frame = &data["payload"];
+            if kind == "user" && frame["type"] == kind && frame["message"]["role"] == "user" {
+                let mut results = claude_results(frame, provider)?;
+                let first = results.next()?;
+                return Some((first, results.collect()));
+            }
+            let (id, name, status) = native_tool(kind, frame)?;
             tool(provider, id, name, status)?
         }
         _ => return None,
-    })
+    };
+    Some((first, Vec::new()))
+}
+
+fn claude_results<'a>(
+    frame: &'a Value,
+    provider: &'a str,
+) -> Option<impl Iterator<Item = Value> + 'a> {
+    Some(
+        frame
+            .pointer("/message/content")?
+            .as_array()?
+            .iter()
+            .filter_map(move |result| {
+                if result["type"] != "tool_result" {
+                    return None;
+                }
+                let status = if result["is_error"] == true {
+                    "failed"
+                } else {
+                    "completed"
+                };
+                tool(provider, result["tool_use_id"].as_str()?, "Tool", status)
+            }),
+    )
 }
 
 fn tool(provider: &str, id: &str, name: &str, state: &str) -> Option<Value> {
@@ -150,25 +181,6 @@ fn native_tool<'a>(kind: &str, frame: &'a Value) -> Option<(&'a str, &'a str, &'
                 return None;
             }
             (item["id"].as_str()?, item["name"].as_str()?, "running")
-        }
-        "user" if frame["type"] == kind && frame["message"]["role"] == "user" => {
-            let mut results = frame
-                .pointer("/message/content")?
-                .as_array()?
-                .iter()
-                .filter(|item| item["type"] == "tool_result");
-            let result = results.next()?;
-            // A source sequence identifies one log item. Do not misattribute a
-            // batched result to one of several calls.
-            if results.next().is_some() {
-                return None;
-            }
-            let status = if result["is_error"] == true {
-                "failed"
-            } else {
-                "completed"
-            };
-            (result["tool_use_id"].as_str()?, "Tool", status)
         }
         _ => return None,
     };

@@ -350,7 +350,7 @@ async fn history(
             .and_then(|c| c["seq"].as_i64())
             .unwrap_or(high.saturating_add(1));
         let mut prev = before_seq;
-        for entry in rows.iter().rev() {
+        'entries: for entry in rows.iter().rev() {
             let first = entry["seqStart"]
                 .as_i64()
                 .context("invalid timeline entry sequence")?;
@@ -362,16 +362,17 @@ async fn history(
                 "invalid timeline entry sequence"
             );
             prev = first;
-            let item = &entry["item"];
-            if selected(item, &entry["timestamp"], options.filter, since) {
-                bytes += serde_json::to_vec(item)?.len();
-                ensure!(
-                    bytes <= MAX_BYTES,
-                    "agent history exceeds 8 MiB; choose a smaller --tail"
-                );
-                items.push(item.clone());
-                if items.len() == tail {
-                    break;
+            for item in log_items(entry)?.rev() {
+                if selected(item, &entry["timestamp"], options.filter, since) {
+                    bytes += serde_json::to_vec(item)?.len();
+                    ensure!(
+                        bytes <= MAX_BYTES,
+                        "agent history exceeds 8 MiB; choose a smaller --tail"
+                    );
+                    items.push(item.clone());
+                    if items.len() == tail {
+                        break 'entries;
+                    }
                 }
             }
         }
@@ -437,6 +438,23 @@ async fn follow_activity(
     }
 }
 
+fn log_items(entry: &Value) -> Result<impl DoubleEndedIterator<Item = &Value>> {
+    let primary = &entry["item"];
+    let more = match entry.get("additionalLogItems") {
+        None => &[][..],
+        Some(Value::Array(more))
+            if entry["seqStart"] == entry["seqEnd"]
+                && primary["type"] == "tool_call"
+                && !more.is_empty()
+                && more.iter().all(|item| item["type"] == "tool_call") =>
+        {
+            more.as_slice()
+        }
+        _ => bail!("invalid additional timeline items"),
+    };
+    Ok(std::iter::once(primary).chain(more))
+}
+
 fn follow_page(
     page: &Value,
     cursor: &mut Value,
@@ -485,10 +503,13 @@ fn follow_page(
             first > previous && first == seq && seq <= last,
             "invalid timeline entry sequence"
         );
+        let _ = log_items(entry)?;
         previous = seq;
     }
     for entry in entries {
-        emit(&entry["item"], &entry["timestamp"])?;
+        for item in log_items(entry)? {
+            emit(item, &entry["timestamp"])?;
+        }
     }
     *cursor = end.clone();
     Ok(more)
