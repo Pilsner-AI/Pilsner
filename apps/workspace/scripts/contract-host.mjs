@@ -64,9 +64,26 @@ try{
   assert.equal(summary.terminalWorker.state, "absent");
   assert.ok(!diagnostic.includes(home) && !diagnostic.includes(hello.auth.token));
   await helloContract(listen,hello);
+  const suggestionDir=join(cwd,"Orchard notes");
+  const suggestionFile=join(suggestionDir,"fruit.txt");
+  mkdirSync(suggestionDir);
+  writeFileSync(suggestionFile,"directory fixture");
   const {workspace}=await rpc("workspace.create.request",{source:{kind:"directory",path:cwd}});
   assert.equal((await rpc("project.list.request")).projects[0].projectRootPath,cwd);
   assert.equal((await rpc("fetch_workspaces_request")).entries[0].id,workspace.id);
+  const directories=await rpc("directory_suggestions_request",{cwd,query:"Orchard",limit:1});
+  assert.equal(directories.error,null);
+  assert.deepEqual(directories.directories,[suggestionDir]);
+  assert.deepEqual(directories.entries,[{path:suggestionDir,kind:"directory"}]);
+  const files=await rpc("directory_suggestions_request",{
+    cwd,query:"fruit.txt",includeFiles:true,includeDirectories:false,matchMode:"suffix",
+  });
+  assert.deepEqual(files.directories,[]);
+  assert.deepEqual(files.entries,[{path:suggestionFile,kind:"file"}]);
+  const unrelated=await rpc("directory_suggestions_request",{cwd:home,query:"Orchard"});
+  assert.deepEqual(unrelated.entries,[]);
+  assert.deepEqual(unrelated.directories,[]);
+  console.log("PASS: pinned directory suggestions, suffix matching and unregistered scope.");
   await queueContract({listen,hello,cwd,workspaceId:workspace.id,cli});
   await snapshotContract({listen,hello,cwd,rpc});
   const observer=await connection(listen,hello);

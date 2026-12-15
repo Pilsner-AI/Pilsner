@@ -10965,9 +10965,10 @@
     "capability": "directory_suggestions_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "implemented",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
+      "apps/workspace/scripts/contract-host.mjs",
       "tests/index_journey.py"
     ]
   },
@@ -13434,9 +13435,10 @@
     "capability": "directory_suggestions_response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "implemented",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
+      "apps/workspace/scripts/contract-host.mjs",
       "tests/index_journey.py"
     ]
   },
