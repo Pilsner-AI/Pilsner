@@ -1,0 +1,398 @@
+//! Local persisted schedules executed through the host's authenticated CLI.
+pub mod local_cli;
+
+use anyhow::{Context, Result, ensure};
+use chrono::{DateTime, Utc};
+use croner::Cron;
+use local_cli::LocalCli;
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    fs::{self, File, OpenOptions},
+    path::{Path, PathBuf},
+    str::FromStr,
+    time::Duration,
+};
+use uuid::Uuid;
+
+const MAX_JOBS: i64 = 1000;
+const MISSED_AFTER: i64 = 15;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Trigger {
+    Cron { expression: String },
+    Heartbeat { seconds: u32 },
+}
+
+impl Trigger {
+    pub fn next(&self, after: i64) -> Result<i64> {
+        match self {
+            Self::Cron { expression } => {
+                ensure!(
+                    expression.len() <= 128 && expression.split_whitespace().count() == 5,
+                    "cron requires five fields (minute, hour, day, month, weekday)"
+                );
+                let current = DateTime::<Utc>::from_timestamp(after, 0)
+                    .context("invalid schedule timestamp")?;
+                Ok(Cron::from_str(expression)
+                    .context("invalid cron expression")?
+                    .find_next_occurrence(&current, false)
+                    .context("cron could not find a future occurrence")?
+                    .timestamp())
+            }
+            Self::Heartbeat { seconds } => {
+                ensure!(
+                    (1..=2_592_000).contains(seconds),
+                    "heartbeat must be 1 through 2592000 seconds"
+                );
+                after
+                    .checked_add(i64::from(*seconds))
+                    .context("invalid schedule timestamp")
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Target {
+    Agent {
+        id: String,
+    },
+    Workspace {
+        id: String,
+        provider: String,
+        model: Option<String>,
+    },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Spec {
+    pub name: String,
+    pub target: Target,
+    pub prompt: String,
+    pub trigger: Trigger,
+}
+
+impl Spec {
+    fn validate(&self) -> Result<()> {
+        fn nonempty(s: &str, max: usize) -> bool {
+            !s.trim().is_empty() && s.len() <= max && !s.contains('\0')
+        }
+        ensure!(
+            nonempty(&self.name, 128),
+            "invalid schedule name (128 byte limit)"
+        );
+        ensure!(
+            nonempty(&self.prompt, 32 * 1024),
+            "invalid prompt (32 KiB limit)"
+        );
+        match &self.target {
+            Target::Agent { id } => ensure!(nonempty(id, 256), "invalid agent ID"),
+            Target::Workspace {
+                id,
+                provider,
+                model,
+            } => ensure!(
+                nonempty(id, 256)
+                    && nonempty(provider, 256)
+                    && model.as_ref().is_none_or(|s| nonempty(s, 256)),
+                "invalid workspace, provider or model"
+            ),
+        }
+        Ok(())
+    }
+
+    fn request(&self) -> (&'static str, Value) {
+        match &self.target {
+            Target::Agent { id } => ("agent.send", json!({"id":id,"prompt":self.prompt})),
+            Target::Workspace {
+                id,
+                provider,
+                model,
+            } => (
+                "agent.create",
+                json!({"workspaceId":id,"provider":provider,"model":model,"prompt":self.prompt,
+                    "title":self.name,"background":true}),
+            ),
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Schedule {
+    pub id: String,
+    pub spec: Spec,
+    pub enabled: bool,
+    pub next_at: Option<i64>,
+    pub last_run: Option<String>,
+    pub last_status: Option<String>,
+    pub last_attempt_at: Option<i64>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Receipt {
+    pub schedule_id: String,
+    pub key: String,
+    pub status: &'static str,
+    pub result: Option<Value>,
+}
+
+pub struct Store {
+    db: Connection,
+    dir: PathBuf,
+}
+
+impl Store {
+    pub fn open(home: &Path) -> Result<Self> {
+        ensure!(
+            home.is_dir(),
+            "Pilsner home does not exist; select it with --home"
+        );
+        let dir = home.join("automation");
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        match builder.create(&dir) {
+            Ok(()) => (),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
+            Err(e) => return Err(e.into()),
+        }
+        ensure!(
+            dir.symlink_metadata()?.is_dir(),
+            "automation state must be a real directory"
+        );
+        let path = dir.join("schedules.db");
+        if let Ok(meta) = path.symlink_metadata() {
+            ensure!(meta.is_file(), "automation database must be a regular file");
+        }
+        let mut db = Connection::open(path)?;
+        db.busy_timeout(Duration::from_secs(5))?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let version: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        ensure!(version <= 1, "automation database requires a newer version");
+        if version == 0 {
+            tx.execute_batch(
+                "CREATE TABLE schedules(
+                    id TEXT PRIMARY KEY, spec TEXT NOT NULL, enabled INTEGER NOT NULL,
+                    next_at INTEGER, last_run TEXT, last_status TEXT, last_attempt_at INTEGER
+                 );
+                 CREATE INDEX schedules_next ON schedules(enabled,next_at,id);
+                 PRAGMA user_version=1;",
+            )?;
+        }
+        tx.commit()?;
+        Ok(Self { db, dir })
+    }
+
+    pub fn add(&mut self, spec: Spec, enabled: bool, now: i64) -> Result<Schedule> {
+        spec.validate()?;
+        let next = spec.trigger.next(now)?;
+        let id = format!("sch_{}", Uuid::new_v4().simple());
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let count: i64 = tx.query_row("SELECT count(*) FROM schedules", [], |r| r.get(0))?;
+        ensure!(count < MAX_JOBS, "schedule limit reached");
+        tx.execute(
+            "INSERT INTO schedules(id,spec,enabled,next_at) VALUES (?1,?2,?3,?4)",
+            params![
+                id,
+                serde_json::to_string(&spec)?,
+                enabled,
+                enabled.then_some(next)
+            ],
+        )?;
+        tx.commit()?;
+        self.get(&id)
+    }
+
+    pub fn list(&self) -> Result<Vec<Schedule>> {
+        let mut query = self.db.prepare("SELECT * FROM schedules ORDER BY id")?;
+        let mut rows = query.query([])?;
+        let mut schedules = Vec::new();
+        while let Some(row) = rows.next()? {
+            schedules.push(decode(row)?);
+        }
+        Ok(schedules)
+    }
+
+    pub fn get(&self, id: &str) -> Result<Schedule> {
+        get(&self.db, id)
+    }
+
+    pub fn enable(&mut self, id: &str, enabled: bool, now: i64) -> Result<Schedule> {
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let current = get(&tx, id)?;
+        if current.enabled != enabled {
+            let next = if enabled {
+                Some(current.spec.trigger.next(now)?)
+            } else {
+                None
+            };
+            tx.execute(
+                "UPDATE schedules SET enabled=?1,next_at=?2 WHERE id=?3",
+                params![enabled, next, id],
+            )?;
+        }
+        tx.commit()?;
+        self.get(id)
+    }
+
+    fn lock(&self, filename: &str) -> Result<File> {
+        let path = self.dir.join(filename);
+        if let Ok(meta) = path.symlink_metadata() {
+            ensure!(meta.is_file(), "automation lock must be a regular file");
+        }
+        let lock = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path)?;
+        lock.try_lock()
+            .map_err(|e| anyhow::anyhow!("{filename}: {e}"))?;
+        Ok(lock)
+    }
+
+    /// Acquire the scheduler singleton and discard missed occurrences without
+    /// moving times already in the future.
+    pub fn start_service(&mut self, now: i64) -> Result<File> {
+        let lease = self.lock("service.lock")?;
+        let _dispatch = self.lock("dispatch.lock")?;
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        mark_uncertain(&tx)?;
+        let missed = {
+            let mut query =
+                tx.prepare("SELECT * FROM schedules WHERE enabled=1 AND next_at<=?1")?;
+            let mut rows = query.query([now])?;
+            let mut schedules = Vec::new();
+            while let Some(row) = rows.next()? {
+                schedules.push(decode(row)?);
+            }
+            schedules
+        };
+        for job in missed {
+            tx.execute(
+                "UPDATE schedules SET next_at=?1 WHERE id=?2",
+                params![job.spec.trigger.next(now)?, job.id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(lease)
+    }
+
+    pub async fn run_once(&mut self, cli: &LocalCli, id: &str, now: i64) -> Result<Receipt> {
+        let _dispatch = self.lock("dispatch.lock")?;
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        mark_uncertain(&tx)?;
+        let job = get(&tx, id)?;
+        let key = reserve(&tx, &job.id, now)?;
+        tx.commit()?;
+        self.dispatch(cli, job, key).await
+    }
+
+    pub async fn tick(&mut self, cli: &LocalCli, now: i64) -> Result<Option<Receipt>> {
+        let _dispatch = match self.lock("dispatch.lock") {
+            Ok(lock) => lock,
+            Err(error) => return Err(error),
+        };
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        mark_uncertain(&tx)?;
+        let id = tx.query_row(
+            "SELECT id FROM schedules WHERE enabled=1 AND next_at<=?1 ORDER BY next_at,id LIMIT 1",
+            [now], |r| r.get::<_, String>(0)
+        ).optional()?;
+        let Some(id) = id else {
+            tx.commit()?;
+            return Ok(None);
+        };
+        let job = get(&tx, &id)?;
+        let missed = job.next_at.context("due schedule missing next time")? < now - MISSED_AFTER;
+        tx.execute(
+            "UPDATE schedules SET next_at=?1 WHERE id=?2",
+            params![job.spec.trigger.next(now)?, id],
+        )?;
+        if missed {
+            tx.commit()?;
+            return Ok(None);
+        }
+        let key = reserve(&tx, &id, now)?;
+        tx.commit()?;
+        self.dispatch(cli, job, key).await.map(Some)
+    }
+
+    async fn dispatch(&mut self, cli: &LocalCli, job: Schedule, key: String) -> Result<Receipt> {
+        let (method, params) = job.spec.request();
+        let result = cli.request(method, &params, &key).await;
+        let status = if result.is_ok() {
+            "accepted"
+        } else {
+            "unknown"
+        };
+        self.db.execute(
+            "UPDATE schedules SET last_status=?1 WHERE id=?2 AND last_run=?3",
+            params![status, job.id, key],
+        )?;
+        if let Err(error) = result {
+            anyhow::bail!(
+                "schedule {} outcome unknown ({error}); invocation {key} was not retried",
+                job.id
+            );
+        }
+        Ok(Receipt {
+            schedule_id: job.id,
+            key,
+            status,
+            result: result.ok(),
+        })
+    }
+}
+
+fn mark_uncertain(tx: &Connection) -> Result<()> {
+    tx.execute(
+        "UPDATE schedules SET last_status='unknown' WHERE last_status='started'",
+        [],
+    )?;
+    Ok(())
+}
+
+fn reserve(tx: &Connection, id: &str, now: i64) -> Result<String> {
+    let key = format!("automation-{id}-{}", Uuid::new_v4().simple());
+    tx.execute(
+        "UPDATE schedules SET last_run=?1,last_status='started',last_attempt_at=?2 WHERE id=?3",
+        params![key, now, id],
+    )?;
+    Ok(key)
+}
+
+fn get(conn: &Connection, id: &str) -> Result<Schedule> {
+    let mut query = conn.prepare("SELECT * FROM schedules WHERE id=?1")?;
+    let mut rows = query.query([id])?;
+    decode(rows.next()?.context("unknown schedule ID")?)
+}
+
+fn decode(row: &rusqlite::Row<'_>) -> Result<Schedule> {
+    Ok(Schedule {
+        id: row.get(0)?,
+        spec: serde_json::from_str(&row.get::<_, String>(1)?)?,
+        enabled: row.get(2)?,
+        next_at: row.get(3)?,
+        last_run: row.get(4)?,
+        last_status: row.get(5)?,
+        last_attempt_at: row.get(6)?,
+    })
+}
