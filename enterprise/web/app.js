@@ -89,7 +89,8 @@ action("more", async () => {
   const events = await request(`/audit?after=${auditAfter}&limit=100`);
   for (const event of events) {
     const row = document.createElement("tr");
-    for (const value of [event.sequence,utc(event.at),human(event.kind),event.object_id || event.machine_id]) {
+    const detail = event.action ? [event.kind, event.action, event.decision].map(human).join(" / ") : human(event.kind);
+    for (const value of [event.sequence,utc(event.at),detail,event.object_id || event.machine_id]) {
       const cell = document.createElement("td");
       cell.textContent = text(value);
       row.append(cell);

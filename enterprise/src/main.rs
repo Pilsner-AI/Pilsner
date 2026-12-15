@@ -7,6 +7,7 @@ use pilsner_enterprise::{
     http::{Management, Role, ScopedCredential, hex32, utc_seconds},
     license::LicenseVerifier,
     policy::PolicyVerifier,
+    siem,
     sso::{Provider, Sso},
     store::Store,
 };
@@ -55,6 +56,13 @@ enum Command {
         limit: u32,
         #[arg(long)]
         ndjson: bool,
+    },
+    DeliverAudit {
+        organization: String,
+        #[arg(long)]
+        sink_file: PathBuf,
+        #[arg(long, default_value_t = 100)]
+        limit: u32,
     },
     MintEnrollment {
         organization: String,
@@ -124,6 +132,20 @@ struct CredentialFile {
 
 fn read(path: &PathBuf) -> Result<String> {
     fs::read_to_string(path).with_context(|| format!("could not read {}", path.display()))
+}
+
+fn read_private(path: &PathBuf) -> Result<Zeroizing<String>> {
+    let metadata = fs::metadata(path)?;
+    ensure!(metadata.is_file(), "configuration must be a regular file");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        ensure!(
+            metadata.permissions().mode() & 0o077 == 0,
+            "configuration must have private permissions"
+        );
+    }
+    Ok(Zeroizing::new(read(path)?))
 }
 
 fn keys(input: BTreeMap<String, String>) -> Result<BTreeMap<String, [u8; 32]>> {
@@ -251,6 +273,15 @@ async fn main() -> Result<()> {
                 print(events)
             }
         }
+        Command::DeliverAudit {
+            organization,
+            sink_file,
+            limit,
+        } => {
+            let sink: siem::Config = serde_json::from_str(&read_private(&sink_file)?)
+                .map_err(|_| anyhow::anyhow!("invalid audit sink configuration"))?;
+            print(sink.deliver(&store, &organization, limit).await?)
+        }
         Command::MintEnrollment {
             organization,
             machine,
@@ -307,17 +338,8 @@ async fn main() -> Result<()> {
             let store = Arc::new(store);
             let mut app = Management::new(store.clone(), credentials)?.router();
             if let Some(sso_file) = sso_file {
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    let metadata = fs::metadata(&sso_file)?;
-                    ensure!(
-                        metadata.is_file() && metadata.permissions().mode() & 0o077 == 0,
-                        "SSO configuration must be a private regular file"
-                    );
-                }
-                let providers: Vec<Provider> =
-                    serde_json::from_str(&read(&sso_file)?).context("invalid SSO configuration")?;
+                let providers: Vec<Provider> = serde_json::from_str(&read_private(&sso_file)?)
+                    .map_err(|_| anyhow::anyhow!("invalid SSO configuration"))?;
                 app = app.merge(Sso::new(store, providers, utc_seconds)?.router());
             }
             let listener = tokio::net::TcpListener::bind(listen).await?;

@@ -542,6 +542,14 @@ fn layered_policy_restricts_in_order_and_cannot_approve_sensitive_actions_offlin
         Access::LiveApprovalRequired
     );
     assert_eq!(
+        gate.managed(100, &request(Action::HookInstall, "repo/private-hook")),
+        Access::LiveApprovalRequired
+    );
+    assert_eq!(
+        gate.managed(100, &request(Action::HookExecute, "repo/private-hook")),
+        Access::AllowManaged
+    );
+    assert_eq!(
         gate.managed(149, &request(Action::AgentPrompt, "repo/agent")),
         Access::AllowManaged
     );
@@ -553,4 +561,18 @@ fn layered_policy_restricts_in_order_and_cannot_approve_sensitive_actions_offlin
         gate.managed(200, &request(Action::AgentPrompt, "repo/agent")),
         Access::UseCommunityAuthorization
     );
+    let events = db.audit_events("alpha", 0, 100).unwrap();
+    assert!(events.iter().any(|event| {
+        event.action.as_deref() == Some("hook_install")
+            && event.decision.as_deref() == Some("live_approval_required")
+    }));
+    assert!(events.iter().any(|event| {
+        event.action.as_deref() == Some("hook_execute")
+            && event.decision.as_deref() == Some("allow")
+    }));
+    assert_eq!(events.last().unwrap().at, 150);
+    let exported = serde_json::to_string(&events).unwrap();
+    for secret in ["private-hook", "member", "developers", "repo/"] {
+        assert!(!exported.contains(secret));
+    }
 }
