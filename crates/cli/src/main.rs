@@ -21,7 +21,12 @@ use std::{
 struct Cli {
     #[arg(long, global = true, env = "PILSNER_HOME")]
     home: Option<PathBuf>,
-    #[arg(id = "remote_endpoint", long = "host", global = true, env = "PILSNER_HOST")]
+    #[arg(
+        id = "remote_endpoint",
+        long = "host",
+        global = true,
+        env = "PILSNER_HOST"
+    )]
     host: Option<String>,
     #[arg(long, global = true)]
     json: bool,

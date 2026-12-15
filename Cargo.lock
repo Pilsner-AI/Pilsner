@@ -2121,6 +2121,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "pilsner-forge"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "pilsner-host-links"
 version = "0.1.0"
 dependencies = [
