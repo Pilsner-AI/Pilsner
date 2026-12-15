@@ -339,11 +339,14 @@ async fn handle(h: &Arc<Host>, m: &Value, watch: &mut HashSet<String>) -> Result
                     .await?;
             let work: HashMap<_, _> = workspaces.iter().map(|w| (&w.id, w)).collect();
             let parents: HashMap<_, _> = projects.iter().map(|p| (&p.id, p)).collect();
-            let entries=agents.iter().filter(|a|show||!a.background).filter_map(|a|{
+            let mut entries=agents.iter().filter(|a|show||!a.background).filter_map(|a|{
              let w=work.get(&a.workspace_id)?;
              let p=parents.get(&w.project_id)?;
              Some(json!({"agent":snapshot(a,w),"project":{"projectKey":p.id,"projectName":p.name,"workspaceName":w.name,"checkout":{"cwd":w.cwd,"isGit":p.kind=="git","currentBranch":null,"remoteUrl":null,"isPaseoOwnedWorktree":false,"mainRepoRoot":null}}}))
           }).collect::<Vec<_>>();
+            for entry in &mut entries {
+                h.decorate(&mut entry["agent"]).await;
+            }
             Ok(frame(
                 "fetch_agents_response",
                 json!({"entries":entries,"pageInfo":page(entries.len())}),
@@ -394,6 +397,12 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
             next=updates.recv()=>{
                 let Ok(ev)=next else{break};
                 if let Some(id)=ev["agentId"].as_str(){
+                    if let Some(event)=ev.get("permission"){
+                        if let Some(provider)=viewed.get(id)
+                            && let Ok(frame)=permissions::frame(id,provider,event)
+                            && send(&mut ws,frame).await.is_err(){break;}
+                        continue;
+                    }
                     if let Some(provider)=viewed.get(id) {
                         if let Ok(Some(frame))=timeline::as_frame(&ev,provider) && send(&mut ws,frame).await.is_err(){break;}
                         if matches!(ev["kind"].as_str(),Some("completed"|"failed"|"cancelled"|"user_message")) && let Ok(a)=timeline::snapshot_for(&h,id.to_string()).await
@@ -420,6 +429,15 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                             continue;
                         }
                         let kind=m["type"].as_str().unwrap_or("");
+                        if kind=="agent_permission_response" {
+                            let result:Result<()>=async {
+                                let agent=super::dispatch::string(m,"agentId")?;
+                                let request=super::dispatch::string(m,"requestId")?.parse()?;
+                                h.resolve(&agent,request,permissions::response(m)?).await
+                            }.await;
+                            if let Err(e)=result && send(&mut ws,protocol_error(&m["requestId"],&e.to_string())).await.is_err(){break;}
+                            continue;
+                        }
                         if kind=="refresh_providers_snapshot_request" {
                             let admitted=probes.len()<2;
                             if admitted {

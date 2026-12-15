@@ -262,6 +262,21 @@ impl Host {
                 }
                 Ok(json!({"messageId":msg,"accepted":true}))
             }
+            "permission.list" => {
+                let id = string(&args, "id")?;
+                Ok(json!(self.pending_permissions(&id).await))
+            }
+            "permission.resolve" => {
+                let id = string(&args, "id")?;
+                let request = string(&args, "requestId")?.parse()?;
+                self.resolve(
+                    &id,
+                    request,
+                    serde_json::from_value(args["choice"].clone())?,
+                )
+                .await?;
+                Ok(json!({"resolved":true,"requestId":request}))
+            }
             "agent.logs" => {
                 let id = string(&args, "id")?;
                 let after = args["after"].as_i64().unwrap_or_default();

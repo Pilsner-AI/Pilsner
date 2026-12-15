@@ -46,6 +46,9 @@ print("local/fixture-model")
                       "modes": [{"id": "focus", "label": "Focus"}]},
             "orchard": {"adapter":"opencode", "command":sys.executable,
                         "args":[str(probe)], "env":{"SCOPE":"fixture"}, "probe":True},
+            "approvals": {"adapter":"codex", "command":sys.executable,
+                          "args":[str(fixture.with_name("permissions_fixture.py")), "codex"],
+                          "env":{"PILSNER_PERMISSION_FIXTURE":"allow"}},
         }
     }
     (home / "config.json").write_text(json.dumps(config))
@@ -90,6 +93,15 @@ print("local/fixture-model")
         assert run("--key", "turn-1", "run", "--workspace", ws["id"], "--mode", "focus", "hello")["id"] == agent["id"]
         assert len([e for e in run("logs", agent["id"]) if e["kind"] == "user_message"]) == 1
         assert len(run("ls")) == 1
+        decision_agent = run("run", "--workspace", ws["id"], "--no-wait", "--provider", "approvals", "ask")["id"]
+        request = eventually(lambda: run("permission","list",decision_agent),bool)[0]
+        assert "allow_once" in request["choices"]
+        run("permission","resolve",agent["id"],request["id"],"allow-once",fail=True)
+        assert run("permission","resolve",decision_agent,request["id"],"allow-once")["resolved"]
+        run("permission","resolve",decision_agent,request["id"],"allow-once",fail=True)
+        assert run("wait",decision_agent)["status"]=="idle"
+        assert run("permission","list",decision_agent)==[]
+        assert "echo fixture" not in str(run("logs",decision_agent))
         term = run("terminal","create","--cwd",str(checkout),"--program","/bin/sh")
         run("terminal","input",term["id"],"echo $((619 * 4))","--enter")
         eventually(lambda: run("terminal","capture",term["id"]), lambda v: "2476" in v["text"])
@@ -97,6 +109,8 @@ print("local/fixture-model")
         live = run("daemon", "restart")
         assert live["pid"] != previous["pid"] and live["serverId"] == previous["serverId"]
         assert run("agent", "inspect", agent["id"])["modeId"] == "focus"
+        assert run("permission","list",decision_agent)==[]
+        run("permission","resolve",decision_agent,request["id"],"allow-once",fail=True)
         assert "2476" in run("terminal","capture",term["id"])["text"]
         run("terminal","close",term["id"])
         run("send",agent["id"],"again")

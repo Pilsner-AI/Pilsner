@@ -13,7 +13,7 @@ const home=mkdtempSync(join(tmpdir(),"pilsner-contract-"));
 const cli=(...args)=>JSON.parse(execFileSync(resolve(process.argv[2]),["--json","--home",home,...args],{timeout:15000,env:{PATH:process.env.PATH,HOME:home}}));
 const fixture=fileURLToPath(new URL("../../../crates/providers/tests/provider_fixture.py",import.meta.url));
 const cwd=mkdtempSync(join(tmpdir(),"pilsner-orchard-"));
-writeFileSync(join(home,"config.json"),JSON.stringify({listen:"127.0.0.1:0",providers:{codex:{command:"python3",args:[fixture,"codex"]}}}));
+writeFileSync(join(home,"config.json"),JSON.stringify({listen:"127.0.0.1:0",providers:{codex:{command:"python3",args:[fixture,"codex"]},review:{adapter:"codex",command:"python3",args:[fixture.replace("provider_fixture.py","permissions_fixture.py"),"codex"],env:{PILSNER_PERMISSION_FIXTURE:"file"}}}}));
 const inbox=[];
 const binary=[];
 let active=false,ws;
@@ -96,6 +96,30 @@ try{
   assert.equal(catchup.entries.length,0);
   const reset=await rpc("fetch_agent_timeline_request",{agentId:agent.id,direction:"after",cursor:{epoch:"retired",seq:1}});
   assert.equal(reset.reset,true);
+  const {agent:review}=await rpc("agent.create.request",{config:{cwd,provider:"review"},workspaceId:workspace.id});
+  await rpc("agent.timeline.set_subscription.request",{agentIds:[review.id]});
+  await rpc("send_agent_message_request",{agentId:review.id,text:"review",messageId:randomUUID()});
+  async function permissionMessage(type) {
+    for (;;) {
+      if (!inbox.length) await once(ws,"message");
+      if (!inbox.length) continue;
+      const {message}=WSOutboundMessageSchema.parse(inbox.shift());
+      if (message.type===type && message.payload.agentId===review.id) return message.payload;
+    }
+  }
+  const {request}=await permissionMessage("agent_permission_request");
+  assert.equal(request.provider,"review");
+  const pending=(await rpc("fetch_agent_request",{agentId:review.id})).agent.pendingPermissions;
+  assert.deepEqual(pending.map(p=>p.id),[request.id]);
+  const deny={type:"session",message:{type:"agent_permission_response",agentId:review.id,
+      requestId:request.id,response:{behavior:"deny",selectedActionId:"deny"}}};
+  WSInboundMessageSchema.parse(deny);
+  ws.send(JSON.stringify(deny));
+  const resolved=await permissionMessage("agent_permission_resolved");
+  assert.equal(resolved.requestId,request.id);
+  assert.equal(resolved.resolution.behavior,"deny");
+  cli("wait",review.id);
+  assert.deepEqual((await rpc("fetch_agent_request",{agentId:review.id})).agent.pendingPermissions,[]);
   const {terminal}=await rpc("create_terminal_request",{cwd,workspaceId:workspace.id,command:"/bin/sh"});
   const terminalId=terminal.id;
   const live=await rpc("subscribe_terminal_request",{terminalId,restore:{mode:"live"}});

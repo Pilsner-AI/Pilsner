@@ -7,6 +7,7 @@ use tokio::sync::Notify;
 pub(super) struct Worker {
     pub wake: Arc<Notify>,
     pub runtime: AgentRuntime,
+    pub pending: permissions::Pending,
 }
 
 impl Host {
@@ -61,13 +62,26 @@ impl Host {
             }
         };
         let (send, recv) = mpsc::channel(128);
+        let (requests, mut permissions) = mpsc::channel(32);
+        let listener = pilsner_runtime::PermissionListener::new(requests, Duration::from_secs(300));
         let worker = Worker {
+            pending: Default::default(),
             wake: Arc::new(Notify::new()),
-            runtime: AgentRuntime::spawn_durable(template, send),
+            runtime: AgentRuntime::spawn_durable_with_permissions(template, send, listener),
         };
         workers.insert(a.id.clone(), worker.clone());
         let host = self.clone();
+        let permission_events = self.events.clone();
+        let pending = worker.pending.clone();
+        let aid = a.id.clone();
         tokio::spawn(async move {
+            while let Some(event) = permissions.recv().await {
+                pending.update(&event);
+                let _ = permission_events.send(json!({"agentId":aid,"permission":event}));
+            }
+        });
+        tokio::spawn(async move {
+            let wake = worker.wake.clone();
             if let Err(error) = host.drive(&a.id, worker, recv).await {
                 tracing::error!(%error,agent_id=%a.id,"agent execution failed");
                 let id = a.id.clone();
@@ -76,7 +90,13 @@ impl Host {
                     .call(move |db| db.record(&id, "failed", json!({"message":error.to_string()})))
                     .await;
             }
-            host.workers.lock().await.remove(&a.id);
+            let mut workers = host.workers.lock().await;
+            if workers
+                .get(&a.id)
+                .is_some_and(|current| Arc::ptr_eq(&current.wake, &wake))
+            {
+                workers.remove(&a.id);
+            }
         });
         Ok(())
     }

@@ -48,8 +48,10 @@ pub(super) async fn history(h: &Host, m: &Value) -> Result<Value> {
         pilsner_client_engine::project(entries)
     };
     let cursor = |e: &Event| json!({"epoch":window.epoch,"seq":e.seq});
+    let mut agent = snapshot(&a, &w);
+    h.decorate(&mut agent).await;
     Ok(
-        json!({"agentId":a.id,"agent":snapshot(&a,&w),"direction":direction,"projection":m["projection"].as_str().unwrap_or("projected"),
+        json!({"agentId":a.id,"agent":agent,"direction":direction,"projection":m["projection"].as_str().unwrap_or("projected"),
         "epoch":window.epoch,"reset":window.stale,"staleCursor":window.stale,"gap":false,
         "window":{"minSeq":i64::from(window.last>0),"maxSeq":window.last,"nextSeq":window.last+1},
         "startCursor":window.events.first().map(cursor),"endCursor":window.events.last().map(cursor),
@@ -58,12 +60,15 @@ pub(super) async fn history(h: &Host, m: &Value) -> Result<Value> {
     )
 }
 pub(super) async fn snapshot_for(h: &Host, id: String) -> Result<Value> {
-    h.db.call(move |db| {
-        let a = db.agent(&id)?;
-        let w = db.workspace(&a.workspace_id)?;
-        Ok(snapshot(&a, &w))
-    })
-    .await
+    let mut result =
+        h.db.call(move |db| {
+            let a = db.agent(&id)?;
+            let w = db.workspace(&a.workspace_id)?;
+            Ok(snapshot(&a, &w))
+        })
+        .await?;
+    h.decorate(&mut result).await;
+    Ok(result)
 }
 
 pub(super) fn as_frame(raw: &Value, provider: &str) -> Result<Option<Value>> {

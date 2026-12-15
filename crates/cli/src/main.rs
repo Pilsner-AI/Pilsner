@@ -66,6 +66,9 @@ enum Command {
     Queue(Queue),
     #[command(subcommand)]
     Provider(Provider),
+    /// Inspect and decide one-time requests from a running provider.
+    #[command(subcommand)]
+    Permission(Permission),
     Run(Run),
     #[command(alias = "list")]
     Ls {
@@ -212,6 +215,18 @@ enum Agent {
     },
     Attach {
         id: String,
+    },
+}
+#[derive(Subcommand)]
+enum Permission {
+    List {
+        agent: String,
+    },
+    Resolve {
+        agent: String,
+        request: String,
+        #[arg(value_parser=["allow-once","deny","cancel"])]
+        choice: String,
     },
 }
 #[derive(Subcommand)]
@@ -614,6 +629,15 @@ async fn execute(cli: Cli) -> Result<()> {
         }) => (
             "provider.refresh",
             json!({"workspaceId":workspace,"providers":(!providers.is_empty()).then_some(providers)}),
+        ),
+        Command::Permission(Permission::List { agent }) => ("permission.list", json!({"id":agent})),
+        Command::Permission(Permission::Resolve {
+            agent,
+            request,
+            choice,
+        }) => (
+            "permission.resolve",
+            json!({"id":agent,"requestId":request,"choice":choice.replace('-',"_")}),
         ),
         Command::Queue(q) => match q {
             Queue::List { id } => ("queue.list", json!({"id":id})),

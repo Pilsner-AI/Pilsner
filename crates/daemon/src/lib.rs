@@ -3,6 +3,7 @@ pub mod access;
 mod config;
 mod dispatch;
 mod execution;
+mod permissions;
 mod wire;
 use anyhow::{Context, Result, ensure};
 use axum::{
