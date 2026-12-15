@@ -30,6 +30,13 @@ after renewal requires fresh authorization. Active provider cancellation is
 asynchronous and cannot undo an external action. Test this behavior with
 crates/daemon/tests/dispatch_policy.rs and the enterprise-host tests.
 
+Removing a child agent's parent link requires both read access to the child
+and the `agent_detach` action. For a repository binding named `alpha`, the
+action resource is `repo/alpha/agent_detach`; a machine-only binding uses
+`machine/<machine-id>/agent_detach`. A prompt grant alone cannot detach
+children. The host evaluates the operation against the resolved child and
+rejects it when the signed policy expires.
+
 Each enrolled execution identity consumes a machine slot. Viewer-only clients,
 agent count and individual users do not consume slots. The default policy lease
 is 24 hours, clipped to the license end. The installation receives verification

@@ -379,6 +379,7 @@ fn permission_callback<'a>(
 fn classify(method: &str) -> Option<Action> {
     Some(match method {
         "agent.create" | "agent.create.request" | "create_agent_request" => Action::AgentCreate,
+        "agent.detach.request" => Action::AgentDetach,
         "agent.send"
         | "agent.provider.switch.request"
         | "send_agent_message_request"
@@ -636,6 +637,7 @@ mod tests {
             assert_eq!(classify(method), Some(Action::WorkspaceCreate), "{method}");
         }
         assert_eq!(classify("agent.close"), Some(Action::AgentCancel));
+        assert_eq!(classify("agent.detach.request"), Some(Action::AgentDetach));
         assert_eq!(
             classify("provider.installation.update.request"),
             Some(Action::ToolRequest)
@@ -694,6 +696,44 @@ mod tests {
             },
             hooks: None,
         };
+        let child = json!({"id":"child","agentId":"child","workspaceId":"workspace"});
+        assert!(
+            app.check(
+                99,
+                Origin::ManagedLocal,
+                None,
+                "agent.detach.request",
+                &child
+            )
+            .is_err()
+        );
+        let revised = signed(
+            Domain::PolicyLease,
+            json!({"schema":1,"organization_id":"org","machine_id":"host",
+            "license_id":"l","license_revision":1,"revision":2,"issued_at":13,"expires_at":100,
+            "rules":[
+                {"subject":"member","action":"agent_prompt","effect":"allow","resource":"repo/alpha/*"},
+                {"subject":"member","action":"agent_detach","effect":"allow","resource":"repo/alpha/agent_detach"}
+            ],"restrictions":[]}),
+        )?;
+        app.store.install_policy("org", "host", &revised, 14)?;
+        app.check(
+            99,
+            Origin::ManagedLocal,
+            None,
+            "agent.detach.request",
+            &child,
+        )?;
+        assert!(
+            app.check(
+                100,
+                Origin::ManagedLocal,
+                None,
+                "agent.detach.request",
+                &child
+            )
+            .is_err()
+        );
         for method in ["agent.send", "send_agent_message_request"] {
             app.check(99, Origin::Local, None, method, &Value::Null)?;
             assert!(
