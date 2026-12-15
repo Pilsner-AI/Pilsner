@@ -8,8 +8,8 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
 | M0.09 Dependency remediation | Active | Coordinator / nested_updates | At c8ad964: 62 open alerts (0 critical, 30 high, 27 medium, 5 low), down from 369 at intake. Review 15 open updates, check remaining graphical transitives and refresh after the Electron and EAS updates. |
-| M2.17 CLI integration | Active | Coordinator | Verify 42 journeys in an independent Community build, including scoped agent inspection. |
-| M2.02, M2.17 Worktree commands | Active | Coordinator | Connect Rust CLI creation, scoped listing and recoverable archive to the existing host journal. Check local refs, checkout and retry with disposable repositories. |
+| M2.17 CLI integration | Active | Coordinator | Run the next export with all 43 journeys, including managed worktree commands. |
+| M2.02, M2.17 Worktree commands | Active | Coordinator | Check named archive ambiguity, launch binding and live provider/forge qualification. Recovery retains the working files. |
 | M5.15 Hub activity | Active | Coordinator / opencode_variants | Exercise the reply summary on PostgreSQL. Add scoped filters and pagination with a browser journey. |
 | M4.13 Client import | Blocked | Coordinator | Neither pinned release exposes a supported draft or layout export. Keep both stores intact and define a verified export path before import. |
 | Operations: Hermes | Deferred | Owner | Provision bot access on a separate machine when requested. No agent or Send As grant is currently required. |
@@ -20,6 +20,9 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
+
+- M9.10 `cbba4a0`: independent Community build passed 361 Rust tests and 42 journeys; 27 manifests and 6,544 checksums verified. See evidence/community-14-cbba4a0.log.
+- M2.02, M2.17: strict Clippy, build and all three Git, MCP and project journeys passed. See evidence/worktree-cli-recovery-01.log.
 
 - M5.15: five PostgreSQL 16.16 checks passed including full and summary activity from separate connections, reply status, attempt count and private output exclusion. Fixture cleanup passed; the private engine was stopped. See evidence/hub-reply-pg-01.log.
 

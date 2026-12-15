@@ -6,12 +6,19 @@ use pilsner_storage::Workspace;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::path::Path;
+mod worktrees;
 
 const CREATE: &str = "mcp.workspace.create";
 const ARCHIVE: &str = "mcp.workspace.archive";
+const TREE_CREATE: &str = "managed.worktree.create";
+const TREE_LIST: &str = "managed.worktree.list";
+const TREE_ARCHIVE: &str = "managed.worktree.archive";
 
 pub(super) fn handles(action: &str) -> bool {
-    matches!(action, CREATE | ARCHIVE)
+    matches!(
+        action,
+        CREATE | ARCHIVE | TREE_CREATE | TREE_LIST | TREE_ARCHIVE
+    )
 }
 
 #[derive(Deserialize)]
@@ -118,7 +125,7 @@ impl Host {
             "mcp-{:x}",
             Sha256::digest(serde_json::to_vec(&json!([workspace, agent, key]))?)
         );
-        let allow_archived = action == ARCHIVE;
+        let allow_archived = matches!(action, ARCHIVE | TREE_ARCHIVE);
         let (launch, caller_archived, caller_background) = self
             .db
             .call(move |db| {
@@ -151,13 +158,33 @@ impl Host {
             })
             .await?;
         match action {
-            CREATE => {
-                self.mcp_create_workspace(
+            CREATE | TREE_CREATE => {
+                let input: Create = serde_json::from_value(args)?;
+                if action == TREE_CREATE {
+                    ensure!(input.isolation == "worktree", "worktree isolation required");
+                }
+                let created = self
+                    .mcp_create_workspace(principal, input, launch, caller_background, &key)
+                    .await?;
+                if action == CREATE {
+                    return Ok(created);
+                }
+                let id = created["workspaceId"]
+                    .as_str()
+                    .context("missing workspace identity")?
+                    .to_owned();
+                let fields = self.db.call(move |db| db.workspace_fields(&id)).await?;
+                let cwd = created["cwd"].as_str().context("missing worktree path")?;
+                Ok(json!({"name":label(cwd),"branchName":fields["branch"],"worktreePath":cwd}))
+            }
+            TREE_LIST | TREE_ARCHIVE => {
+                let query = serde_json::from_value(args)?;
+                self.managed_worktrees(
                     principal,
-                    serde_json::from_value(args)?,
+                    query,
                     launch,
-                    caller_background,
-                    &key,
+                    caller_archived,
+                    (action == TREE_ARCHIVE).then_some(key),
                 )
                 .await
             }

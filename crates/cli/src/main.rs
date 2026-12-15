@@ -18,6 +18,7 @@ use prompt_input::PromptInput;
 mod ssh;
 mod stream;
 mod terminal;
+mod worktree;
 use anyhow::{Context, Result, ensure};
 use clap::{Args, Parser, Subcommand};
 use pilsner_client::{Auth, Client};
@@ -48,7 +49,7 @@ struct Cli {
     host: Option<String>,
     #[arg(long, global = true)]
     json: bool,
-    /// Output format for agent views, projects, terminals and account usage.
+    /// Output format for agent views, projects, worktrees, terminals and account usage.
     #[arg(short = 'o', long = "format", global = true, value_enum)]
     output_format: Option<output::Output>,
     /// Print only IDs for commands that support structured output.
@@ -87,6 +88,9 @@ enum Command {
     Project(project::Project),
     #[command(subcommand)]
     Workspace(Workspace),
+    /// Manage isolated Git checkouts on the selected host.
+    #[command(subcommand)]
+    Worktree(worktree::Command),
     #[command(subcommand)]
     Agent(Agent),
     #[command(subcommand)]
@@ -598,12 +602,13 @@ async fn execute(mut cli: Cli) -> Result<()> {
         matches!(
             &command,
             Command::Project(_)
+                | Command::Worktree(_)
                 | Command::Terminal(_)
                 | Command::Usage(_)
                 | Command::Ls(_)
                 | Command::Agent(Agent::Ls(_) | Agent::Inspect(_))
         ) || (!cli.quiet && cli.output_format.is_none()),
-        "--format and --quiet apply to agent views, project, terminal and usage commands only"
+        "--format and --quiet apply to agent views, project, worktree, terminal and usage commands only"
     );
     match command {
         Command::Agent(Agent::Inspect(options)) => {
@@ -789,6 +794,8 @@ async fn execute(mut cli: Cli) -> Result<()> {
     let mut client = connect(&home, cli.host.as_deref()).await.map_err(|error| {
         if matches!(&command, Command::Terminal(_)) {
             terminal::render_error(error, cli.output(), "DAEMON_NOT_RUNNING")
+        } else if matches!(&command, Command::Worktree(_)) {
+            worktree::render_error(error, cli.output(), "DAEMON_NOT_RUNNING")
         } else {
             error
         }
@@ -818,6 +825,9 @@ async fn connected(
     let private_rpc = stdin_rpc.is_some();
     let mut follow = false;
     let (action, args) = match command {
+        Command::Worktree(op) => {
+            return worktree::execute(client, op, remote, cli.output(), cli.quiet, cli.key).await;
+        }
         Command::Script(op) => {
             return script::execute(client, op, remote, cli.key, cli.json).await;
         }

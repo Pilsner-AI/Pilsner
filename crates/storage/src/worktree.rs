@@ -2,6 +2,47 @@
 use super::*;
 
 impl Store {
+    /// Resolve one repository without loading workspace metadata or agent histories.
+    pub fn worktree_project(&self, cwd: &str) -> Result<Project> {
+        let mut stmt = self.0.prepare(
+            "SELECT p.* FROM projects p WHERE p.kind='git' AND (p.root=?1 OR EXISTS (
+              SELECT 1 FROM workspaces w WHERE w.project_id=p.id AND w.cwd=?1
+                AND w.kind='worktree' AND w.archived=0)) LIMIT 2",
+        )?;
+        let mut rows = stmt.query_map([cwd], records::project)?;
+        let project = rows
+            .next()
+            .transpose()?
+            .context("register the repository before managing worktrees")?;
+        ensure!(
+            rows.next().transpose()?.is_none(),
+            "ambiguous worktree project"
+        );
+        Ok(project)
+    }
+
+    /// An archive retry can see its original row, never other retired worktrees.
+    pub fn project_worktrees(
+        &self,
+        project: &str,
+        scope: Option<&str>,
+        replay: Option<&str>,
+    ) -> Result<Vec<(Workspace, Option<String>)>> {
+        let mut stmt = self.0.prepare(
+            "SELECT w.*, (SELECT substr(a.id,1,7) FROM agents a
+              WHERE a.workspace_id=w.id AND a.internal=0
+              ORDER BY a.archived, a.updated DESC, a.id LIMIT 1) AS agent_prefix
+             FROM workspaces w WHERE w.project_id=?1 AND w.kind='worktree'
+             AND (?2 IS NULL OR w.id=?2) AND (w.archived=0 OR w.id=?3)
+             ORDER BY w.cwd,w.id",
+        )?;
+        Ok(stmt
+            .query_map(params![project, scope, replay], |r| {
+                Ok((records::workspace(r)?, r.get("agent_prefix")?))
+            })?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
     /// A checkout may have several workspace descriptors sharing its branch.
     pub fn update_checkout_branch(&mut self, cwd: &str, branch: &str) -> Result<Vec<String>> {
         let tx = self.0.transaction()?;

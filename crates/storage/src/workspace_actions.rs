@@ -56,6 +56,17 @@ impl Store {
         Ok((self.workspace(&id)?, registered))
     }
 
+    pub fn archived_workspace_for_key(&self, key: &str) -> Result<Option<String>> {
+        Ok(self
+            .0
+            .query_row(
+                "SELECT resource_id FROM operations WHERE kind=?1 AND key=?2",
+                params![ARCHIVE, key],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
     pub fn mcp_archive_receipt(&self, key: &str, workspace: &str) -> Result<Option<Vec<String>>> {
         let existing = self
             .0

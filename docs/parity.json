@@ -573,9 +573,12 @@
     "capability": "worktree/archive.ts",
     "source": "paseo/packages/cli/src/commands/worktree/archive.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/worktree.rs",
+      "tests/worktree_cli_journey.py"
+    ]
   },
   {
     "id": "CLI-15FD2963B232",
@@ -616,9 +619,12 @@
     "capability": "worktree/index.ts",
     "source": "paseo/packages/cli/src/commands/worktree/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/worktree.rs",
+      "tests/worktree_cli_journey.py"
+    ]
   },
   {
     "id": "CLI-1C1AFCAB1368",
@@ -673,9 +679,12 @@
     "capability": "worktree/create.ts",
     "source": "paseo/packages/cli/src/commands/worktree/create.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/worktree.rs",
+      "tests/worktree_cli_journey.py"
+    ]
   },
   {
     "id": "CLI-2A8251291BAE",
@@ -1000,9 +1009,12 @@
     "capability": "worktree/repository-directory.ts",
     "source": "paseo/packages/cli/src/commands/worktree/repository-directory.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/worktree.rs",
+      "tests/worktree_cli_journey.py"
+    ]
   },
   {
     "id": "CLI-6E3D751C06CB",
@@ -1138,9 +1150,12 @@
     "capability": "worktree/ls.ts",
     "source": "paseo/packages/cli/src/commands/worktree/ls.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/worktree.rs",
+      "tests/worktree_cli_journey.py"
+    ]
   },
   {
     "id": "CLI-899E83BC80B0",
@@ -1177,9 +1192,12 @@
     "capability": "worktree/create-input.ts",
     "source": "paseo/packages/cli/src/commands/worktree/create-input.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/worktree.rs",
+      "tests/worktree_cli_journey.py"
+    ]
   },
   {
     "id": "CLI-92B93F08E6B0",
@@ -3651,9 +3669,12 @@
     "capability": "worktree/index.ts: --cwd <path>",
     "source": "paseo/packages/cli/src/commands/worktree/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/worktree.rs",
+      "tests/worktree_cli_journey.py"
+    ]
   },
   {
     "id": "FLAG-14B5BA2B26BA",
@@ -4049,9 +4070,12 @@
     "capability": "worktree/index.ts: --base <ref>",
     "source": "paseo/packages/cli/src/commands/worktree/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/worktree.rs",
+      "tests/worktree_cli_journey.py"
+    ]
   },
   {
     "id": "FLAG-617C15000B75",
@@ -4164,9 +4188,12 @@
     "capability": "worktree/index.ts: --pr-number <n>",
     "source": "paseo/packages/cli/src/commands/worktree/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/worktree.rs",
+      "tests/worktree_cli_journey.py"
+    ]
   },
   {
     "id": "FLAG-77212070C7CD",
@@ -4850,9 +4877,12 @@
     "capability": "worktree/index.ts: --mode <mode>",
     "source": "paseo/packages/cli/src/commands/worktree/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/worktree.rs",
+      "tests/worktree_cli_journey.py"
+    ]
   },
   {
     "id": "FLAG-E19E771E0CBF",
@@ -4895,18 +4925,24 @@
     "capability": "worktree/index.ts: --new-branch <name>",
     "source": "paseo/packages/cli/src/commands/worktree/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/worktree.rs",
+      "tests/worktree_cli_journey.py"
+    ]
   },
   {
     "id": "FLAG-E6A4A7C6A89A",
     "capability": "worktree/index.ts: --branch <name>",
     "source": "paseo/packages/cli/src/commands/worktree/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/worktree.rs",
+      "tests/worktree_cli_journey.py"
+    ]
   },
   {
     "id": "FLAG-E75C42C141F4",

@@ -49,6 +49,21 @@ Use `pilsner project rename PROJECT_ID "Release"` to change a project label
 across its workspaces, or `pilsner project rename PROJECT_ID --reset` to
 restore the original display name. Neither operation moves files.
 
+From the root of a registered Git repository, run:
+
+    pilsner worktree create --mode branch-off --new-branch feature/review --base main
+    pilsner worktree create --mode checkout-branch --branch existing-branch
+    pilsner worktree create --mode checkout-pr --pr-number 42
+    pilsner worktree ls
+    pilsner worktree archive feature/review
+
+Use `--cwd PATH` to select another registered repository and `--key ID` to
+retry an operation. Bare base names prefer the cached origin branch; use
+`refs/heads/main` to select local commits. These commands use a local or SSH
+session, skip setup scripts and list only active Pilsner checkouts. Archive
+keeps the branch and working files, including uncommitted changes. Forced
+deletion is unavailable. An agent can list and archive only its own checkout.
+
 Rename a workspace with `pilsner workspace rename WORKSPACE_ID "Release"`
 or restore its original name with `pilsner workspace rename WORKSPACE_ID --reset`.
 Use `workspace pin`, `workspace unpin` and `workspace inspect` with that ID.

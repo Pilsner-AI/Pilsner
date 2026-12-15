@@ -5,6 +5,18 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+An independent export at cbba4a0 passed 361 Rust tests (five external
+PostgreSQL cases separate), all 42 offline journeys, 27 internal workspace
+manifests and 6,544 checksums before and after execution. No private
+workspace or Git history was present. See evidence/community-14-cbba4a0.log.
+
+The Rust worktree CLI exercised remote-first branch creation, an existing
+local branch and a detached pull request from a disposable bare repository.
+Listing excluded an unmanaged checkout and tracked an external branch change.
+Archive retained uncommitted files and recovered the original receipt after
+restart. MCP workspace actions and the project CLI passed in the same build.
+See evidence/worktree-cli-build-01.log and evidence/worktree-cli-recovery-01.log.
+
 The five isolated PostgreSQL 16.16 checks passed after dd44799. A worker
 reported synthetic private output twice with the same lease. Two claimers
 produced one reply delivery. The full activity view retained that output;
