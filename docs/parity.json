@@ -662,9 +662,12 @@
     "capability": "daemon/config.ts",
     "source": "paseo/packages/cli/src/commands/daemon/config.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/daemon_config.rs",
+      "tests/daemon_config_cli_journey.py"
+    ]
   },
   {
     "id": "CLI-2505B5455158",
@@ -3969,9 +3972,12 @@
     "capability": "daemon/config.ts: --string",
     "source": "paseo/packages/cli/src/commands/daemon/config.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/daemon_config.rs",
+      "tests/daemon_config_cli_journey.py"
+    ]
   },
   {
     "id": "FLAG-46ECDF9BC8ED",

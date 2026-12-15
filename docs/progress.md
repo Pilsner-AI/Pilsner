@@ -5,6 +5,34 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+All ten jobs passed in GitHub run 49654058326 at 0575683. At ecf8662
+GitHub cleared the six SemVer alerts (40 open: 22 high, 17 medium, one
+low). The installed app, protocol manifests and workspace lock matched
+the remote blobs. PRs #32, #34, #48 and #49 were closed as superseded.
+The editor subset of #47 passed 185 highlighter tests and a Chromium
+TypeScript and Vim edit. All eight consumers resolved the same editor
+state package. The separate app Diff 9 update passed 224 tests and app
+typecheck. EAS still requires Diff 7; this is tracked separately from #50.
+
+The independent Community export at ecf8662 passed 380 Rust tests and
+52 offline journeys with 6,577 before/after source checksums. All five
+PostgreSQL Hub cases passed in disposable databases. See
+evidence/community-21-ecf8662.log and evidence/hub-postgres-ecf8662-01.log.
+The earlier export at 259f20f hit the CLI fixture's 20-second process
+timeout twice. At 0d74000 only startup and restart get extra time for
+the CLI's own 30-second readiness window. All 12 affected journeys
+passed across evidence/daemon-lifecycle-deadlines-01.log and
+evidence/daemon-lifecycle-deadlines-02.log.
+
+The core and Community runner jobs in 49666029066 failed because the
+status test relied on umask 077 when creating the parent of its runtime
+directory. The fix sets the home to 0700 explicitly. The Cargo updater
+also tried to resolve an unpublished GPUI path dependency as a standalone
+crate. The five independent production roots and five CLI fixtures under
+umask 022 passed locally (evidence/runner-umask-01.log). Unix configuration
+editing, live reload, privacy, lock and scope checks passed in
+evidence/daemon-config-combined-01.log.
+
 At f4ca4db, daemon status observes local readiness and endpoint health
 without creating the home. The loopback, stale record, rejected credential,
 PID mismatch, raw status, full host and SSH fixture checks passed, along

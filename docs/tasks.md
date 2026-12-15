@@ -7,8 +7,8 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
-| M0.09 Dependency remediation | Active | Coordinator | 46 open at 0575683 (0 critical, 22 high, 23 medium, 1 low). Recheck SemVer and PRs #32, #34 and #48 against the next remote head. Investigate the 75-update group separately. |
-| M9.10 Community export | Active | Coordinator | GitHub accepted the SQLite and SHA-2 export at 0575683. Verify the 51-journey export from 259f20f and the additional daemon status journey in the next CI run. |
+| M0.09 Dependency remediation | Active | Coordinator | 40 alerts at ecf8662 (0 critical, 22 high, 17 medium, 1 low). PRs #32, #34, #48 and #49 superseded. Check #50 after push; EAS still pins Diff 7. |
+| M9.10 Community export | Active | Coordinator | Local ecf8662 passed 380 Rust tests, 52 journeys and 6,577 checksums. Confirm status fixture permissions on the Linux runner and include the configuration journey. |
 | M4.13 Large host import | Pending | Coordinator | Forced-interruption fixture passed. Qualify supported native handles and additional source formats. |
 | M4.05 SSH command parity | Pending | Coordinator | Test the negotiated terminal extension and live log follow on a real remote account before claiming OpenSSH interoperability. |
 | M0.09 Private dependency scope | Pending | Coordinator | Monitor the remaining OpenID Connect parent for RSA 0.10 support and qualify on the management identity suite. |
@@ -16,8 +16,8 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M3.08 Draft recovery | Pending | Coordinator | Qualify platform storage faults and cross-window recovery in packaged native and mobile clients. |
 | M1.09, M4.10 Rust transport | Pending | Coordinator | Qualify desktop terminal rendering under concurrent agent streams. The SSH terminal extension requires peer negotiation. |
 | M2.17 Agent update and logs | Pending | Coordinator | Qualify native thinking changes and log projections on vendor accounts. |
-| M1.02, M1.05 Daemon configuration | Active | log_activity | Read and edit local settings safely, preserve unrelated values and distinguish saved state from applied changes. |
-| M0.09 Editor dependencies | Active | hub_filters | Check CodeMirror and Lezer together, including shared state identity, parsing, editing and app types. |
+| M1.02, M1.05 Daemon configuration | Active | Coordinator / log_activity | Unix edits, locking and redaction passed. Add accurate reload paths and launch override reporting. Non-Unix config edits remain unavailable. |
+| M0.09 Editor dependencies | Pending | Coordinator | Native editor and platform-level qualification. All 22 CodeMirror/Lezer updates and the shared state check passed. |
 | M1.10, M2.17 Agent send and wait | Pending | Coordinator | Verify on external providers. Synthetic queue, SSH, supervision and recovery fixtures passed. |
 | M2.15, M2.17 Parent links | Pending | Coordinator | Qualify provider-managed child histories and cross-host workflows in addition to local MCP attribution. |
 | M2.17 Agent lifecycle | Pending | Coordinator | Verify names and real provider interruption. Additional requests racing an archive must remain recoverable. |
@@ -27,8 +27,8 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | Operations: Hermes | Deferred | Owner | Provision bot access on a separate machine when requested. No agent or Send As grant is currently required. |
 | M8.09 Website | Ready for preview | Coordinator | Public export and embedded site checked. Use the private repo and a separate deployable static artifact. Production launch remains a release task. |
 | M2.13, M2.17 Permission options | Pending | Coordinator | Qualify live vendors and additional providers. Protect secret entries; Claude interactive permission support is separate. |
-| M0.09 Cargo updates | Blocked | Coordinator | Job 152695052728 lost the updater image after pulling it. GitHub declined a rerun of this dynamic workflow. Confirm the next Cargo job resolves all configured roots. |
-| M0.08 GitHub Actions | Active | Coordinator | Confirm the follow-up push with checkout v7 and all workspace lock changes. Run 49642626017 passed all ten jobs. |
+| M0.09 Cargo updates | Active | Coordinator | Job 152977246939 reached the resolver but the experimental GPUI child needs an npm-provided path. All five production roots resolve locally at 8bcdf00. Confirm GitHub result. |
+| M0.08 GitHub Actions | Active | Coordinator | Run 49654058326 was green. In 49666029066, core and Community failed on the status home mode under umask 022. Verify 9f41c22 remotely. |
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
