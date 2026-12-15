@@ -77,3 +77,14 @@ Stop Pilsner before rollback. Rollback recognizes import markers and parks
 the database in a private sibling directory. It refuses databases with
 SQLite sidecars. Tests use only disposable fixtures and do not start a
 provider.
+
+The optional scale fixture generates four years of synthetic history across
+Codex, Claude, OpenCode, Pi, and a custom ACP provider. It checks preview,
+120,000 active timeline rows, 2,000 held queue records, source bytes, and
+receipt reuse. On the Meshify workstation, run it from the checkout with:
+
+```sh
+PILSNER_OFFLINE=1 scripts/meshify-run importscale cargo +1.97.1 test --locked \
+  -p pilsner-migration --test import -- \
+  scale::qualifies_multi_year_mixed_provider_import_at_scale --ignored --exact --nocapture
+```

@@ -1,3 +1,6 @@
+#[path = "fixtures/scale.rs"]
+mod scale;
+
 use pilsner_migration::{MigrationOptions, migrate, rollback};
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
