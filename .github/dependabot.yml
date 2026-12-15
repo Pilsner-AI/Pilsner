@@ -19,7 +19,9 @@ updates:
       - "/enterprise-host"
       - "/commercial/billing"
       - "/commercial/issuer"
-      - "/apps/workspace/packages/app/gpui/desktop"
+      # The experimental GPUI app requires npm-provided Rust crates and
+      # a generated autolink/Cargo.toml. Dependabot cannot resolve it from
+      # Git. Its owning npm workspace is tracked above.
       - "/apps/workspace/packages/react-native-enriched-markdown/desktop"
     schedule:
       interval: weekly
