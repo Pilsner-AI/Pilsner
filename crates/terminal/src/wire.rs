@@ -1,0 +1,572 @@
+use crate::{
+    CreateTerminal, TerminalError, TerminalInfo, TerminalManager, TerminalOutput, TerminalReplay,
+};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::{
+    io::{self, Write},
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
+use tokio::{
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
+    sync::{Semaphore, mpsc},
+    time::timeout,
+};
+
+const VERSION: u32 = 1;
+const FRAME_LIMIT: usize = 8 * 1024 * 1024;
+const NETWORK_DEADLINE: Duration = Duration::from_secs(10);
+
+#[cfg(unix)]
+type Stream = tokio::net::UnixStream;
+#[cfg(unix)]
+type Listener = tokio::net::UnixListener;
+#[cfg(windows)]
+type Stream = tokio::net::TcpStream;
+#[cfg(windows)]
+type Listener = tokio::net::TcpListener;
+
+pub(crate) mod bytes {
+    use super::*;
+    pub fn serialize<S: serde::Serializer>(data: &[u8], s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&STANDARD.encode(data))
+    }
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<u8>, D::Error> {
+        STANDARD
+            .decode(String::deserialize(d)?)
+            .map_err(serde::de::Error::custom)
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct WorkerDescriptor {
+    pub version: u32,
+    pub pid: u32,
+    pub endpoint: String,
+    token: String,
+}
+
+impl WorkerDescriptor {
+    pub fn read(path: &Path) -> Result<Self, TerminalError> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let meta = std::fs::symlink_metadata(path)?;
+            if !meta.is_file() || meta.permissions().mode() & 0o077 != 0 {
+                return Err(TerminalError::Authentication);
+            }
+        }
+        let record = std::fs::read(path)?;
+        if record.len() > 16 * 1024 {
+            return Err(TerminalError::Protocol("oversized worker record".into()));
+        }
+        let descriptor: Self = serde_json::from_slice(&record).map_err(protocol)?;
+        if descriptor.version != VERSION {
+            return Err(TerminalError::Protocol(format!(
+                "unsupported worker version {}",
+                descriptor.version
+            )));
+        }
+        Ok(descriptor)
+    }
+}
+
+impl std::fmt::Debug for WorkerDescriptor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WorkerDescriptor")
+            .field("version", &self.version)
+            .field("pid", &self.pid)
+            .field("endpoint", &self.endpoint)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Hello {
+    version: u32,
+    token: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Request {
+    Create {
+        options: CreateTerminal,
+    },
+    List,
+    Input {
+        id: String,
+        #[serde(with = "bytes")]
+        bytes: Vec<u8>,
+    },
+    Resize {
+        id: String,
+        rows: u16,
+        cols: u16,
+    },
+    Replay {
+        id: String,
+    },
+    Observe {
+        id: String,
+    },
+    Close {
+        id: String,
+    },
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Response {
+    Authenticated,
+    Error { message: String },
+    Created { terminal: TerminalInfo },
+    Listed { terminals: Vec<TerminalInfo> },
+    Replay { replay: TerminalReplay },
+    Output { output: TerminalOutput },
+    Ok,
+}
+
+fn protocol(err: impl std::fmt::Display) -> TerminalError {
+    TerminalError::Protocol(err.to_string())
+}
+
+async fn send_frame(
+    writer: &mut (impl AsyncWrite + Unpin),
+    value: &impl Serialize,
+) -> Result<(), TerminalError> {
+    let body = serde_json::to_vec(value).map_err(protocol)?;
+    let size = u32::try_from(body.len()).map_err(protocol)?;
+    if body.len() > FRAME_LIMIT {
+        return Err(protocol("frame exceeds worker limit"));
+    }
+    timeout(NETWORK_DEADLINE, async {
+        writer.write_u32(size).await?;
+        writer.write_all(&body).await
+    })
+    .await
+    .map_err(protocol)??;
+    Ok(())
+}
+
+async fn read_frame<T: DeserializeOwned>(
+    reader: &mut (impl AsyncRead + Unpin),
+) -> Result<T, TerminalError> {
+    let size = reader.read_u32().await? as usize;
+    if size > FRAME_LIMIT {
+        return Err(protocol("frame exceeds worker limit"));
+    }
+    let mut bytes = vec![0; size];
+    reader.read_exact(&mut bytes).await?;
+    serde_json::from_slice(&bytes).map_err(protocol)
+}
+
+#[derive(Clone, Debug)]
+pub struct TerminalClient {
+    descriptor: WorkerDescriptor,
+}
+
+impl TerminalClient {
+    /// Attach to the published worker or start a detached worker and wait for
+    /// its authenticated listener. Existing but unverifiable records are left
+    /// untouched; callers may report them or recover by inspecting the host.
+    pub async fn ensure(record: &Path, executable: &Path) -> Result<Self, TerminalError> {
+        let record = record.to_owned();
+        let path = record.clone();
+        match tokio::task::spawn_blocking(move || WorkerDescriptor::read(&path))
+            .await
+            .map_err(protocol)?
+        {
+            Ok(descriptor) => return Self::connect(descriptor).await,
+            Err(TerminalError::Io(error)) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+
+        let mut launcher = tokio::process::Command::new(executable);
+        launcher
+            .args([
+                std::ffi::OsStr::new("--launch"),
+                std::ffi::OsStr::new("--record"),
+                record.as_os_str(),
+            ])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .kill_on_drop(true);
+        let status = timeout(NETWORK_DEADLINE, launcher.status())
+            .await
+            .map_err(protocol)??;
+        if !status.success() {
+            return Err(protocol(format!(
+                "terminal worker launcher failed ({status})"
+            )));
+        }
+        timeout(NETWORK_DEADLINE, async {
+            loop {
+                let path = record.clone();
+                match tokio::task::spawn_blocking(move || WorkerDescriptor::read(&path))
+                    .await
+                    .map_err(protocol)?
+                {
+                    Ok(descriptor) => return Self::connect(descriptor).await,
+                    Err(TerminalError::Io(error)) if error.kind() == io::ErrorKind::NotFound => {
+                        tokio::time::sleep(Duration::from_millis(25)).await;
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+        })
+        .await
+        .map_err(|_| protocol("terminal worker did not publish a ready record"))?
+    }
+
+    /// Verify the local worker immediately. Subsequent requests establish
+    /// independent authenticated connections so observation cannot starve input.
+    pub async fn connect(descriptor: WorkerDescriptor) -> Result<Self, TerminalError> {
+        let client = Self { descriptor };
+        client.open().await?;
+        Ok(client)
+    }
+
+    async fn open(&self) -> Result<Stream, TerminalError> {
+        #[cfg(unix)]
+        let connection = Stream::connect(&self.descriptor.endpoint);
+        #[cfg(windows)]
+        let connection = {
+            let address: std::net::SocketAddr =
+                self.descriptor.endpoint.parse().map_err(protocol)?;
+            if !address.ip().is_loopback() {
+                return Err(TerminalError::Authentication);
+            }
+            Stream::connect(address)
+        };
+        let mut stream = timeout(NETWORK_DEADLINE, connection)
+            .await
+            .map_err(protocol)??;
+        send_frame(
+            &mut stream,
+            &Hello {
+                version: self.descriptor.version,
+                token: self.descriptor.token.clone(),
+            },
+        )
+        .await?;
+        match timeout(NETWORK_DEADLINE, read_frame(&mut stream))
+            .await
+            .map_err(protocol)?
+        {
+            Ok(Response::Authenticated) => Ok(stream),
+            _ => Err(TerminalError::Authentication),
+        }
+    }
+
+    async fn request(&self, request: Request) -> Result<Response, TerminalError> {
+        let mut stream = self.open().await?;
+        send_frame(&mut stream, &request).await?;
+        match timeout(NETWORK_DEADLINE, read_frame(&mut stream))
+            .await
+            .map_err(protocol)??
+        {
+            Response::Error { message } => Err(protocol(message)),
+            response => Ok(response),
+        }
+    }
+
+    pub async fn create(&self, options: CreateTerminal) -> Result<TerminalInfo, TerminalError> {
+        match self.request(Request::Create { options }).await? {
+            Response::Created { terminal } => Ok(terminal),
+            _ => Err(protocol("invalid create reply")),
+        }
+    }
+
+    pub async fn list(&self) -> Result<Vec<TerminalInfo>, TerminalError> {
+        match self.request(Request::List).await? {
+            Response::Listed { terminals } => Ok(terminals),
+            _ => Err(protocol("invalid list reply")),
+        }
+    }
+
+    pub async fn input(&self, id: &str, bytes: Vec<u8>) -> Result<(), TerminalError> {
+        self.mutation(Request::Input {
+            id: id.into(),
+            bytes,
+        })
+        .await
+    }
+
+    pub async fn resize(&self, id: &str, rows: u16, cols: u16) -> Result<(), TerminalError> {
+        self.mutation(Request::Resize {
+            id: id.into(),
+            rows,
+            cols,
+        })
+        .await
+    }
+
+    pub async fn close(&self, id: &str) -> Result<(), TerminalError> {
+        self.mutation(Request::Close { id: id.into() }).await
+    }
+
+    async fn mutation(&self, request: Request) -> Result<(), TerminalError> {
+        match self.request(request).await? {
+            Response::Ok => Ok(()),
+            _ => Err(protocol("invalid mutation reply")),
+        }
+    }
+
+    pub async fn replay(&self, id: &str) -> Result<TerminalReplay, TerminalError> {
+        match self.request(Request::Replay { id: id.into() }).await? {
+            Response::Replay { replay } => Ok(replay),
+            _ => Err(protocol("invalid replay reply")),
+        }
+    }
+
+    /// Atomic screen capture and live output. Reattach on channel closure or
+    /// a worker disconnect; revisions identify the newest commit in the replay.
+    pub async fn observe(
+        &self,
+        id: &str,
+    ) -> Result<(TerminalReplay, mpsc::Receiver<TerminalOutput>), TerminalError> {
+        let mut stream = self.open().await?;
+        send_frame(&mut stream, &Request::Observe { id: id.into() }).await?;
+        let replay = match timeout(NETWORK_DEADLINE, read_frame(&mut stream))
+            .await
+            .map_err(protocol)??
+        {
+            Response::Replay { replay } => replay,
+            Response::Error { message } => return Err(protocol(message)),
+            _ => return Err(protocol("invalid observe reply")),
+        };
+        let (send, receive) = mpsc::channel(128);
+        tokio::spawn(async move {
+            loop {
+                let read = tokio::select! {
+                    _ = send.closed() => break,
+                    read = read_frame(&mut stream) => read,
+                };
+                if let Ok(Response::Output { output }) = read {
+                    if send.send(output).await.is_err() {
+                        break;
+                    }
+                } else {
+                    break;
+                }
+            }
+        });
+        Ok((replay, receive))
+    }
+}
+
+fn token_matches(expected: &str, incoming: &str) -> bool {
+    if expected.len() != incoming.len() {
+        return false;
+    }
+    expected
+        .bytes()
+        .zip(incoming.bytes())
+        .fold(0, |diff, (a, b)| diff | (a ^ b))
+        == 0
+}
+
+async fn handle(
+    mut stream: Stream,
+    token: &str,
+    terminals: TerminalManager,
+) -> Result<(), TerminalError> {
+    let hello: Hello = timeout(NETWORK_DEADLINE, read_frame(&mut stream))
+        .await
+        .map_err(protocol)??;
+    if hello.version != VERSION || !token_matches(token, &hello.token) {
+        return Err(TerminalError::Authentication);
+    }
+    send_frame(&mut stream, &Response::Authenticated).await?;
+    let request: Request = timeout(NETWORK_DEADLINE, read_frame(&mut stream))
+        .await
+        .map_err(protocol)??;
+    let result = match request {
+        Request::Observe { id } => match terminals.observe(&id).await {
+            Ok((replay, mut updates)) => {
+                send_frame(&mut stream, &Response::Replay { replay }).await?;
+                let (mut reader, mut writer) = tokio::io::split(stream);
+                let mut sentinel = [0u8; 1];
+                loop {
+                    tokio::select! {
+                        _ = reader.read(&mut sentinel) => return Ok(()),
+                        output = updates.recv() => match output {
+                            Ok(output) => send_frame(&mut writer, &Response::Output { output }).await?,
+                            Err(_) => return Ok(()),
+                        }
+                    }
+                }
+            }
+            Err(error) => Err(error),
+        },
+        Request::Create { options } => terminals
+            .create(options)
+            .await
+            .map(|terminal| Response::Created { terminal }),
+        Request::List => Ok(Response::Listed {
+            terminals: terminals.list().await,
+        }),
+        Request::Input { id, bytes } => terminals.input(&id, bytes).await.map(|()| Response::Ok),
+        Request::Resize { id, rows, cols } => terminals
+            .resize(&id, rows, cols)
+            .await
+            .map(|()| Response::Ok),
+        Request::Replay { id } => terminals
+            .replay(&id)
+            .await
+            .map(|replay| Response::Replay { replay }),
+        Request::Close { id } => terminals.close(&id).await.map(|()| Response::Ok),
+    };
+    send_frame(
+        &mut stream,
+        &result.unwrap_or_else(|error| Response::Error {
+            message: error.to_string(),
+        }),
+    )
+    .await
+}
+
+#[cfg(unix)]
+fn private_directory(parent: &Path) -> Result<(), TerminalError> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    match std::fs::DirBuilder::new().mode(0o700).create(parent) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            let meta = std::fs::symlink_metadata(parent)?;
+            if !meta.is_dir() || meta.permissions().mode() & 0o077 != 0 {
+                return Err(TerminalError::Authentication);
+            }
+            Ok(())
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+#[cfg(windows)]
+fn private_directory(parent: &Path) -> Result<(), TerminalError> {
+    // Use the caller's per-user profile directory. The record of a worker
+    // contains its controller credential and must not be shared.
+    std::fs::create_dir_all(parent)?;
+    Ok(())
+}
+
+fn write_record(path: &Path, descriptor: &WorkerDescriptor) -> Result<(), TerminalError> {
+    #[cfg(unix)]
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let temporary = path.with_file_name(format!(".worker-{}.tmp", uuid::Uuid::new_v4().simple()));
+    let mut options = std::fs::OpenOptions::new();
+    options.create_new(true).write(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut file = options.open(&temporary)?;
+    let result = (|| {
+        #[cfg(unix)]
+        if path
+            .parent()
+            .ok_or(TerminalError::Authentication)?
+            .metadata()?
+            .uid()
+            != file.metadata()?.uid()
+        {
+            return Err(TerminalError::Authentication);
+        }
+        file.write_all(&serde_json::to_vec(&descriptor).map_err(protocol)?)?;
+        file.sync_all()?;
+        // Do not replace a record for another worker.
+        std::fs::hard_link(&temporary, path)?;
+        Ok(())
+    })();
+    let _ = std::fs::remove_file(&temporary);
+    result
+}
+
+struct Cleanup(Vec<PathBuf>);
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        for path in &self.0 {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+/// Run an isolated terminal worker until `stop` resolves. Record publication
+/// occurs only after the private listener is ready.
+pub async fn serve_worker(
+    record: &Path,
+    stop: impl std::future::Future<Output = ()>,
+) -> Result<(), TerminalError> {
+    let record = if record.is_absolute() {
+        record.to_owned()
+    } else {
+        std::env::current_dir()?.join(record)
+    };
+    let parent = record
+        .parent()
+        .ok_or_else(|| protocol("worker record requires a parent directory"))?;
+    private_directory(parent)?;
+    let mut cleanup = Cleanup(Vec::new());
+    #[cfg(unix)]
+    let (listener, endpoint) = {
+        use std::os::unix::fs::PermissionsExt;
+        let socket = parent.join(format!(
+            "p-{}",
+            &uuid::Uuid::new_v4().simple().to_string()[..16]
+        ));
+        let listener = Listener::bind(&socket)?;
+        cleanup.0.push(socket.clone());
+        std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600))?;
+        let endpoint = socket
+            .to_str()
+            .ok_or_else(|| protocol("worker socket path is not UTF-8"))?
+            .to_owned();
+        (listener, endpoint)
+    };
+    #[cfg(windows)]
+    let (listener, endpoint) = {
+        let listener = Listener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
+        let endpoint = listener.local_addr()?.to_string();
+        (listener, endpoint)
+    };
+    let token = format!(
+        "{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    );
+    write_record(
+        &record,
+        &WorkerDescriptor {
+            version: VERSION,
+            pid: std::process::id(),
+            endpoint,
+            token: token.clone(),
+        },
+    )?;
+    cleanup.0.push(record);
+    let manager = TerminalManager::new();
+    let connections = Arc::new(Semaphore::new(128));
+    tokio::pin!(stop);
+    loop {
+        tokio::select! {
+            _ = &mut stop => break,
+            accepted = listener.accept() => {
+                let (stream, _) = accepted?;
+                if let Ok(permit) = connections.clone().try_acquire_owned() {
+                    let token = token.clone();
+                    let sessions = manager.clone();
+                    tokio::spawn(async move {
+                        let _permit = permit;
+                        let _ = handle(stream, &token, sessions).await;
+                    });
+                }
+            }
+        }
+    }
+    for session in manager.list().await {
+        let _ = manager.close(&session.id).await;
+    }
+    Ok(())
+}
