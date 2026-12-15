@@ -1,0 +1,36 @@
+# Workspace configuration
+
+Put `pilsner.json` at the workspace root. Pilsner also reads `paseo.json` when
+there is no `pilsner.json`. If both files are present, `pilsner.json` supplies
+the entire configuration and the inventory reports a conflict. A malformed
+`pilsner.json` reports an error and never activates `paseo.json`.
+
+```json
+{
+  "worktree": {
+    "setup": ["npm ci", "npm run build"],
+    "terminals": [{ "name": "logs", "command": "tail -f app.log" }]
+  },
+  "scripts": {
+    "test": { "command": "npm test" },
+    "web": { "type": "service", "command": "npm run dev", "port": 3000 }
+  }
+}
+```
+
+Setup and teardown accept a command string (including a multiline shell script)
+or a list of commands. Services can omit `port`; ports, when present, must be
+integers from 1 to 65535. Terminal preset names are optional. The parser accepts
+unknown fields for compatibility, but rejects invalid values in the supported
+fields, non-files, symlinks, and files larger than 256 KiB.
+
+Reading and listing configuration never runs it. Worktree setup runs only when
+the host explicitly trusts the source; config fields cannot grant trust. A setup
+error leaves the checkout available for inspection. The reader also exposes
+teardown commands and terminal presets for host integrations. It does not
+launch them itself.
+
+`pilsner_workspaces::config::read` reports the selected file, conflict status,
+and the parsed configuration or error. `script.list` returns script and service
+metadata without command text. `service.list` includes configured services
+alongside the existing runtime list.

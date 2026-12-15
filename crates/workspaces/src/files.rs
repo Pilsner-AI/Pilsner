@@ -90,6 +90,26 @@ fn nofollow(read: bool, write: bool) -> OpenOptions {
     options
 }
 
+pub(crate) fn bounded_text(root: &Dir, name: &str, limit: usize) -> Result<String> {
+    let mut options = nofollow(true, false);
+    #[cfg(unix)]
+    {
+        use cap_std::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = root.open_with(name, &options)?;
+    let metadata = file.metadata()?;
+    anyhow::ensure!(metadata.is_file(), "Configuration must be a regular file");
+    anyhow::ensure!(
+        metadata.len() <= limit as u64,
+        "Configuration exceeds {limit} bytes"
+    );
+    let mut text = String::new();
+    file.take(limit as u64 + 1).read_to_string(&mut text)?;
+    anyhow::ensure!(text.len() <= limit, "Configuration exceeds {limit} bytes");
+    Ok(text)
+}
+
 fn stat(metadata: cap_std::fs::Metadata) -> Value {
     let kind = if metadata.is_symlink() {
         "symlink"

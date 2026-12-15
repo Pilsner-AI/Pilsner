@@ -189,6 +189,41 @@ async fn checkout_will_not_invoke_a_filter_configured_only_for_its_new_gitdir() 
 
 #[cfg(unix)]
 #[tokio::test]
+async fn worktree_setup_runs_only_the_trusted_preferred_config() {
+    let (_dir, repo, trees) = fixture(Some(json!({"worktree":{"setup":"touch legacy-ran"}})));
+    fs::write(
+        repo.join("pilsner.json"),
+        r#"{"trusted":true,"worktree":{"setup":"touch preferred-ran"}}"#,
+    )
+    .unwrap();
+    git(&repo, &["add", "--", "pilsner.json"]);
+    git(&repo, &["commit", "-m", "Add preferred config"]);
+    let request = source(json!({"worktreeSlug":"config"}));
+    let blocked = prepare_worktree(&repo, &trees, FIRST, &request, false)
+        .await
+        .unwrap();
+    assert!(matches!(blocked.setup, SetupState::Blocked { .. }));
+    assert!(!blocked.path.join("preferred-ran").exists());
+    assert!(!blocked.path.join("legacy-ran").exists());
+    let trusted = prepare_worktree(&repo, &trees, SECOND, &request, true)
+        .await
+        .unwrap();
+    assert_eq!(trusted.setup, SetupState::Completed);
+    assert!(trusted.path.join("preferred-ran").is_file());
+    assert!(!trusted.path.join("legacy-ran").exists());
+    fs::write(repo.join("pilsner.json"), "{").unwrap();
+    git(&repo, &["commit", "-am", "Break preferred config"]);
+    let invalid = prepare_worktree(&repo, &trees, THIRD, &request, true)
+        .await
+        .unwrap();
+    assert!(
+        matches!(invalid.setup, SetupState::Failed { error } if error.contains("pilsner.json"))
+    );
+    assert!(!invalid.path.join("legacy-ran").exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn setup_status_does_not_duplicate_or_remove_an_interrupted_or_failed_checkout() {
     let (_dir, repo, trees) = fixture(Some(
         json!({"worktree":{"setup":["printf started > setup-started; while [ ! -e continue ]; do sleep 0.05; done", "exit 7"]}}),

@@ -1,3 +1,4 @@
+use crate::config::{self, ScriptKind};
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -175,7 +176,8 @@ pub async fn execute(root: &Path, action: &str, args: Value) -> Result<Value> {
             let stopped = stop.is_some_and(|stop| stop.send(()).is_ok());
             Ok(json!({"stopping":stopped}))
         }
-        "service.list" => {
+        "script.list" | "service.list" => {
+            let report = config::read(root).await?;
             let mut services = Vec::new();
             let sessions = SERVICES.lock().unwrap_or_else(|e| e.into_inner());
             for ((path, name), service) in sessions.iter() {
@@ -189,7 +191,27 @@ pub async fn execute(root: &Path, action: &str, args: Value) -> Result<Value> {
                 }
             }
             services.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
-            Ok(json!({"services":services}))
+            let (configs, error) = match report.config() {
+                Ok(config) => (config, None),
+                Err(error) => (None, Some(error.to_string())),
+            };
+            let definitions: Vec<Value> = configs.into_iter().flat_map(|config| &config.scripts)
+                .filter(|(_, config)| action == "script.list" || config.kind == ScriptKind::Service)
+                .map(|(name, config)| {
+                    let live = services.iter().find(|service| service["name"].as_str() == Some(name));
+                    let running = live.is_some_and(|service| service["exit_code"].is_null());
+                    let port = live.and_then(|service| service["port"].as_u64()).or(config.port.map(u64::from));
+                    json!({"scriptName":name, "type":config.kind, "hostname":"127.0.0.1", "port":port,
+                        "lifecycle":if running { "running" } else { "stopped" }, "health":null,
+                        "exitCode":live.and_then(|service| service["exit_code"].as_i64()), "terminalId":null})
+                }).collect();
+            let config =
+                json!({"selected":report.selected, "conflict":report.conflict, "error":error});
+            if action == "service.list" {
+                Ok(json!({"services":services,"configured":definitions,"config":config}))
+            } else {
+                Ok(json!({"scripts":definitions,"config":config}))
+            }
         }
         _ => bail!("unknown workspace action: {action}"),
     }

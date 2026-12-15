@@ -1,6 +1,9 @@
 //! Local Git worktree creation. The host owns repository authorization and workspace records.
 
-use crate::git;
+use crate::{
+    config::{self, AutomationTrust},
+    git,
+};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -536,20 +539,32 @@ async fn save(path: &Path, record: &Record) -> Result<()> {
 }
 
 async fn run_setup(repo: &Path, path: &Path, trusted: bool) -> Result<SetupState> {
-    let commands = setup_commands(path).await?;
+    let report = config::read(path).await?;
     if !trusted {
-        return Ok(if commands.is_empty() {
-            SetupState::Completed
-        } else {
-            SetupState::Blocked {
-                reason: "Worktree setup requires a trusted repository".into(),
-            }
-        });
+        return Ok(
+            if report
+                .config()?
+                .is_none_or(|config| config.setup.is_empty())
+            {
+                SetupState::Completed
+            } else {
+                SetupState::Blocked {
+                    reason: "Worktree setup requires a trusted repository".into(),
+                }
+            },
+        );
     }
+    let commands = report
+        .automation(AutomationTrust::Trusted)?
+        .map_or(&[][..], |config| config.setup.as_slice());
     git::copy_included(repo, path)
         .await
         .context("Copy .worktreeinclude files")?;
-    let env = BTreeMap::from([("PASEO_ROOT_PATH", repo), ("PASEO_WORKTREE_PATH", path)]);
+    let env = BTreeMap::from([
+        ("PASEO_ROOT_PATH", repo),
+        ("PASEO_SOURCE_CHECKOUT_PATH", repo),
+        ("PASEO_WORKTREE_PATH", path),
+    ]);
     let setup = async {
         for (index, command) in commands.iter().enumerate() {
             let (program, args) = if cfg!(windows) {
@@ -574,41 +589,4 @@ async fn run_setup(repo: &Path, path: &Path, trusted: bool) -> Result<SetupState
         Ok::<_, anyhow::Error>(SetupState::Completed)
     };
     setup.await
-}
-
-async fn setup_commands(path: &Path) -> Result<Vec<String>> {
-    match fs::symlink_metadata(path.join("paseo.json")).await {
-        Ok(metadata) => ensure!(
-            metadata.is_file() && metadata.len() <= 256 * 1024,
-            "Invalid worktree paseo.json"
-        ),
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(vec![]),
-        Err(error) => return Err(error.into()),
-    }
-    let config = crate::execute(path, "file.read", json!({"path":"paseo.json"})).await?;
-    let config: Value = serde_json::from_str(
-        config["text"]
-            .as_str()
-            .context("Invalid worktree paseo.json text")?
-            .trim_start_matches('\u{feff}'),
-    )
-    .context("Invalid worktree paseo.json")?;
-    let commands: Vec<_> = match &config["worktree"]["setup"] {
-        Value::Array(commands) => commands.iter().filter_map(Value::as_str).collect(),
-        Value::String(command) => vec![command],
-        _ => vec![],
-    };
-    let commands: Vec<_> = commands
-        .into_iter()
-        .filter(|command| !command.trim().is_empty())
-        .map(str::to_owned)
-        .collect();
-    ensure!(
-        commands.len() <= 16
-            && commands
-                .iter()
-                .all(|command| command.len() <= 8192 && !command.contains('\0')),
-        "Worktree setup exceeds command limits"
-    );
-    Ok(commands)
 }
