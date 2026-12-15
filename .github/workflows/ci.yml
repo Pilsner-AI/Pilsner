@@ -1,0 +1,37 @@
+name: Pilsner
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: core-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  core:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, Linux, X64, local-docker]
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Verify runner and immutable inputs
+        run: |
+          test "$RUNNER_OS" = Linux
+          test "$RUNNER_ARCH" = X64
+          docker version --format '{{.Server.Version}}'
+          df -h .
+          python3 scripts/parity.py
+      - name: Run Rust checks in a disposable builder
+        run: |
+          docker run --rm -v "$PWD:/source:ro" -w /build rust:1.97.1-bookworm \
+            bash -euc 'cp -R /source/{Cargo.toml,Cargo.lock,LICENSE,LICENSE-APACHE,rust-toolchain.toml,crates} .
+            rustup component add rustfmt clippy
+            cargo fmt --all --check
+            cargo clippy --locked --workspace --all-targets -- -D warnings
+            cargo test --locked --workspace
+            cargo build --locked --release'
