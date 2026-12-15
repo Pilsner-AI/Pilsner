@@ -5,7 +5,8 @@ use pilsner_providers::{
 };
 pub use pilsner_providers::{
     PermissionChoice, PermissionDecision, PermissionEvent, PermissionId, PermissionKind,
-    PermissionListener, PermissionReason, PermissionRequest, PermissionResolution, PromptImage,
+    PermissionListener, PermissionQuestions, PermissionReason, PermissionRequest,
+    PermissionResolution, PromptImage,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;

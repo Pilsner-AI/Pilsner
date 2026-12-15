@@ -5,7 +5,7 @@ use clap::Subcommand;
 use pilsner_client::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Read, Write};
 use uuid::Uuid;
 
 #[derive(Subcommand)]
@@ -13,13 +13,15 @@ pub(crate) enum Permit {
     /// List visible pending permissions.
     #[command(alias = "list")]
     Ls,
+    /// Show public question text and choices for one pending request.
+    Inspect { agent: String, request: Uuid },
     /// Allow one pending request, or all current requests when no ID is supplied.
     Allow {
         agent: String,
         request: Option<String>,
         #[arg(long, conflicts_with = "request")]
         all: bool,
-        /// Answer a supported question with a JSON object keyed by question header.
+        /// Answer a question using JSON keyed by header; use '-' to read privately from stdin.
         #[arg(long)]
         input: Option<String>,
     },
@@ -65,14 +67,50 @@ struct Selection {
     agent: String,
     request: Option<String>,
     decision: Decision,
-    input: Option<Value>,
+    input: Option<AnswerInput>,
     message: Option<String>,
+}
+
+enum AnswerInput {
+    Argument(Value),
+    Stdin,
+}
+
+const MAX_INPUT: usize = 32 * 1024;
+
+fn parse_input(bytes: &[u8]) -> Result<Value> {
+    ensure!(bytes.len() <= MAX_INPUT, "--input exceeds 32 KiB");
+    let value: Value = serde_json::from_slice(bytes)
+        .map_err(|_| anyhow::anyhow!("--input must be a JSON object"))?;
+    ensure!(value.is_object(), "--input must be a JSON object");
+    Ok(value)
+}
+
+impl AnswerInput {
+    fn read(self) -> Result<Value> {
+        match self {
+            Self::Argument(value) => Ok(value),
+            Self::Stdin => {
+                let input = io::stdin().lock();
+                ensure!(
+                    !input.is_terminal(),
+                    "pipe the answers into --input -; terminal input is not private"
+                );
+                let mut bytes = Vec::new();
+                input
+                    .take((MAX_INPUT + 1) as u64)
+                    .read_to_end(&mut bytes)
+                    .map_err(|_| anyhow::anyhow!("could not read permission answers from stdin"))?;
+                parse_input(&bytes)
+            }
+        }
+    }
 }
 
 impl Permit {
     fn selection(self) -> Result<Option<Selection>> {
         let (agent, request, all, decision, input, message) = match self {
-            Self::Ls => return Ok(None),
+            Self::Ls | Self::Inspect { .. } => return Ok(None),
             Self::Allow {
                 agent,
                 request,
@@ -85,11 +123,11 @@ impl Permit {
                             request.is_some() && !all,
                             "--input requires a single request ID"
                         );
-                        ensure!(raw.len() <= 32 * 1024, "--input exceeds 32 KiB");
-                        let input: Value = serde_json::from_str(&raw)
-                            .map_err(|_| anyhow::anyhow!("--input must be a JSON object"))?;
-                        ensure!(input.is_object(), "--input must be a JSON object");
-                        Ok::<_, anyhow::Error>(input)
+                        if raw == "-" {
+                            Ok(AnswerInput::Stdin)
+                        } else {
+                            parse_input(raw.as_bytes()).map(AnswerInput::Argument)
+                        }
                     })
                     .transpose()?;
                 (agent, request, all, Decision::Allow, input, None)
@@ -225,7 +263,97 @@ fn targets<'a>(
     Ok(vec![only])
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Question {
+    header: String,
+    question: String,
+    choices: Vec<String>,
+    multiple: bool,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Inspection {
+    agent_id: String,
+    request_id: Uuid,
+    questions: Vec<Question>,
+}
+
+fn safe_text(text: &str, limit: usize) -> bool {
+    !text.trim().is_empty()
+        && text.len() <= limit
+        && !text
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
+}
+
+async fn inspect(
+    client: &mut Client,
+    agent: String,
+    request: Uuid,
+    json_output: bool,
+) -> Result<()> {
+    ensure!(valid_id(&agent, 256), "invalid agent ID or prefix");
+    ensure!(
+        client.info["features"]["pilsnerPermissionQuestionInspect"] == true,
+        "Update the host to inspect permission questions."
+    );
+    let scope = Scope::from_env()?;
+    let result = client
+        .request(
+            "permission.question.inspect",
+            scope.request(json!({
+                "agentId":agent, "requestId":request
+            })),
+        )
+        .await
+        .map_err(|e| {
+            let message = e.to_string();
+            if message == "protected provider questions cannot be inspected or answered here" {
+                anyhow::anyhow!("{message}")
+            } else if message == "this permission request has no public questions" {
+                anyhow::anyhow!("{message}")
+            } else {
+                anyhow::anyhow!("could not inspect a pending question in this scope")
+            }
+        })?;
+    let reply: Inspection = serde_json::from_value(result)
+        .map_err(|_| anyhow::anyhow!("invalid permission question reply"))?;
+    ensure!(
+        reply.request_id == request
+            && valid_id(&reply.agent_id, 256)
+            && reply
+                .agent_id
+                .to_ascii_lowercase()
+                .starts_with(&agent.to_ascii_lowercase())
+            && (1..=16).contains(&reply.questions.len())
+            && reply.questions.iter().all(|q| safe_text(&q.header, 256)
+                && safe_text(&q.question, 1024)
+                && q.choices.len() <= 16
+                && q.choices.iter().all(|choice| safe_text(choice, 128))),
+        "invalid permission question reply"
+    );
+    let mut out = io::stdout().lock();
+    if json_output {
+        return print_json(out, &reply);
+    }
+    for q in &reply.questions {
+        writeln!(out, "{}: {}", q.header, q.question)?;
+        for choice in &q.choices {
+            writeln!(out, "  - {choice}")?;
+        }
+        if q.multiple {
+            writeln!(out, "  Multiple selections: separate choices with commas.")?;
+        }
+    }
+    Ok(())
+}
+
 pub(crate) async fn execute(client: &mut Client, command: Permit, json_output: bool) -> Result<()> {
+    if let Permit::Inspect { agent, request } = command {
+        return inspect(client, agent, request, json_output).await;
+    }
     let selection = command.selection()?;
     let interrupt = selection
         .as_ref()
@@ -293,6 +421,7 @@ pub(crate) async fn execute(client: &mut Client, command: Permit, json_output: b
             "This permission does not support --message"
         );
     }
+    let input = selection.input.map(AnswerInput::read).transpose()?;
     let mut accepted = Vec::new();
     for (index, entry) in pending.iter().enumerate() {
         // Interrupt on the last denial so each earlier decision gets its own
@@ -301,7 +430,7 @@ pub(crate) async fn execute(client: &mut Client, command: Permit, json_output: b
         if interrupt && index + 1 == pending.len() {
             response["interrupt"] = json!(true);
         }
-        if let Some(input) = &selection.input {
+        if let Some(input) = &input {
             response["updatedInput"] = input.clone();
         }
         if let Some(message) = &selection.message {

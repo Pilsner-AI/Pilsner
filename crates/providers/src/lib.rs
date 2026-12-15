@@ -19,7 +19,8 @@ pub use codex_rewind::{
 
 pub use permission::{
     PermissionChoice, PermissionDecision, PermissionEvent, PermissionId, PermissionKind,
-    PermissionListener, PermissionReason, PermissionRequest, PermissionResolution,
+    PermissionListener, PermissionQuestions, PermissionReason, PermissionRequest,
+    PermissionResolution,
 };
 
 use serde::{Deserialize, Serialize};

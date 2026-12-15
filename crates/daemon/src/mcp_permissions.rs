@@ -1,12 +1,15 @@
 //! Scoped MCP access to the host's live permission requests.
 use super::*;
 use crate::access::{Origin, Principal};
-use pilsner_runtime::{PermissionId, PermissionKind, PermissionRequest};
+use pilsner_runtime::{PermissionId, PermissionKind, PermissionQuestions, PermissionRequest};
 use pilsner_storage::Agent;
 use std::collections::HashSet;
 
 pub(super) fn handles(action: &str) -> bool {
-    matches!(action, "mcp.permission.list" | "mcp.permission.respond")
+    matches!(
+        action,
+        "mcp.permission.list" | "mcp.permission.respond" | "permission.question.inspect"
+    )
 }
 
 #[derive(serde::Deserialize)]
@@ -30,6 +33,13 @@ struct Respond {
     agent_id: String,
     request_id: PermissionId,
     response: Value,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Inspect {
+    agent_id: String,
+    request_id: PermissionId,
 }
 
 fn valid_context(id: &str) -> bool {
@@ -199,6 +209,42 @@ impl Host {
                         Ok(json!({"permissions":visible}))
                     })
                     .await
+            }
+            "permission.question.inspect" => {
+                let Inspect {
+                    agent_id,
+                    request_id,
+                } = serde_json::from_value(request.args.clone())?;
+                let agent = self
+                    .db
+                    .call(move |db| {
+                        let launch = Launch::resolve(db, request, &actor, policy.as_ref())?;
+                        let id = db.resolve_tool_agent(&agent_id, launch.workspace.as_deref())?;
+                        let agent = db.agent(&id)?;
+                        ensure!(
+                            launch.allows(db, &agent)?,
+                            "permission target is outside the launch scope"
+                        );
+                        let resource = scope(&agent);
+                        actor.check(policy.as_ref(), "agent.get", &resource)?;
+                        actor.check(policy.as_ref(), "permission.list", &resource)?;
+                        Ok(agent.id)
+                    })
+                    .await?;
+                let pending = self
+                    .pending_permissions(&agent)
+                    .await
+                    .into_iter()
+                    .find(|item| item.id == request_id)
+                    .context("permission request is not pending")?;
+                let questions = match pending.questions {
+                    Some(PermissionQuestions::Public(questions)) => questions,
+                    Some(PermissionQuestions::Protected) => anyhow::bail!(
+                        "protected provider questions cannot be inspected or answered here"
+                    ),
+                    None => anyhow::bail!("this permission request has no public questions"),
+                };
+                Ok(json!({"agentId":agent,"requestId":request_id,"questions":questions}))
             }
             "mcp.permission.respond" => {
                 let Respond {

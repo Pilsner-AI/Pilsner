@@ -43,11 +43,18 @@ def provider(root):
                 callback = f"{NATIVE}-{ordinal}"
                 pending.add(callback)
                 params = {"threadId": thread, "turnId": turn, "itemId": f"{callback}-item"}
-                if prompt == "question":
+                if prompt in ("question", "secret-question"):
                     params["questions"] = [
-                        {"id": "native-one", "header": "Topic", "question": PRIVATE},
-                        {"id": "native-two", "header": "Choices", "question": PRIVATE, "multiSelect": True},
+                        {"id": "native-one", "header": "Topic", "question": "Which topic?",
+                         "default": PRIVATE, "metadata": {"credential": PRIVATE}},
+                        {"id": "native-two", "header": "Choices", "question": "Pick some colors.",
+                         "multiSelect": True, "options": [
+                             {"label": "One", "description": PRIVATE, "id": NATIVE},
+                             {"label": "Two", "default": PRIVATE},
+                         ]},
                     ]
+                    if prompt == "secret-question":
+                        params["questions"][1].update(isSecret=True, header=PRIVATE, question=PRIVATE)
                     emit(method="item/tool/requestUserInput", id=callback, params=params)
                 else:
                     params.update(command=PRIVATE, cwd=PRIVATE, proposedExecpolicyAmendment=[PRIVATE])
@@ -99,10 +106,10 @@ def exercise(binary, root):
         "TOKIO_WORKER_THREADS": "2",
     }
 
-    def cli(*args, scope=None, fail=False):
+    def cli(*args, scope=None, fail=False, stdin=None):
         reply = subprocess.run(
             [binary, "--home", home, "--json", *args], cwd=checkout,
-            env={**env, **(scope or {})}, capture_output=True, text=True, timeout=45,
+            env={**env, **(scope or {})}, input=stdin, capture_output=True, text=True, timeout=45,
         )
         diagnostic = reply.stdout + reply.stderr
         if args[0] == "permit":
@@ -277,6 +284,15 @@ def exercise(binary, root):
         question_request = next(iter(waiting))
         question_ref = waiting[question_request]["agentId"]
         assert waiting[question_request]["name"] == "tool"
+        assert "questions" not in cli("rpc", "permission.list", json.dumps({"id": question}))[0]
+        details = permit("inspect", question_ref, question_request, scope=scope)
+        assert details == {"agentId": question, "requestId": question_request, "questions": [
+            {"header": "Topic", "question": "Which topic?", "choices": [], "multiple": False},
+            {"header": "Choices", "question": "Pick some colors.", "choices": ["One", "Two"], "multiple": True},
+        ]}, details
+        assert "native-one" not in json.dumps(details) and "native-two" not in json.dumps(details)
+        permit("inspect", question_ref, question_request, scope=wrong, fail=True)
+        permit("inspect", question_ref, outside_req, scope=scope, fail=True)
         edit = json.dumps({"answers": {"Topic": "Synthetic topic", "Choices": "One, Two"}})
         for options in (
             (),
@@ -299,7 +315,10 @@ def exercise(binary, root):
         ):
             cli("rpc", "mcp.permission.respond", json.dumps({"args": {**rpc_args, "response": response}}), fail=True)
             assert listed() == waiting and not recorded(question)
-        granted = permit("allow", question_ref, question_request, "--input", edit, scope=scope)
+        for invalid in ("{\"" + PRIVATE, " " * (32 * 1024 + 1)):
+            permit("allow", question_ref, question_request, "--input", "-", stdin=invalid, scope=scope, fail=True)
+            assert listed() == waiting and not recorded(question)
+        granted = permit("allow", question_ref, question_request, "--input", "-", stdin=edit, scope=scope)
         assert_decisions(granted, waiting, "allowed")
         assert "Synthetic topic" not in json.dumps(granted)
         replied = wait_for(lambda: recorded(question), lambda rows: len(rows) == 1)
@@ -308,6 +327,23 @@ def exercise(binary, root):
             "native-two": {"answers": ["One", "Two"]},
         }}], replied
         assert listed() == {}
+        permit("inspect", question_ref, question_request, scope=scope, fail=True)
+
+        secret = create(workspace, "secret-question", caller)
+        waiting = wait_for(listed, lambda rows: len(rows) == 1)
+        secret_request = next(iter(waiting))
+        secret_ref = waiting[secret_request]["agentId"]
+        protected = permit("inspect", secret_ref, secret_request, scope=scope, fail=True)
+        assert "protected provider questions" in protected and "Which topic?" not in protected
+        permit("allow", secret_ref, secret_request, "--input", "-", stdin=edit, scope=scope, fail=True)
+        cli("rpc", "mcp.permission.respond", json.dumps({"args": {
+            "agentId": secret, "requestId": secret_request,
+            "response":{"behavior":"allow","updatedInput":{"answers":{"Topic":"X","Choices":"Y"}}},
+        }}), fail=True)
+        assert listed() == waiting and not recorded(secret)
+        assert_decisions(permit("deny", secret_ref, secret_request, scope=scope), waiting, "denied")
+        replies = wait_for(lambda: recorded(secret), lambda rows: len(rows) == 1)
+        assert replies == [{"callback": f"{NATIVE}-0", "answers": {}}], replies
 
         old = root / "synthetic-legacy-ssh"
         old.write_text(f"#!{sys.executable}\n" + """
@@ -322,7 +358,7 @@ if sys.stdin.buffer.read(4):
 """)
         old.chmod(0o700)
         seen = root / "legacy-received-request"
-        for cmd in (("allow", "--input", edit), ("deny", "--message", "fixture-denial")):
+        for cmd in (("allow", "--input", edit), ("deny", "--message", "fixture-denial"), ("inspect",)):
             message = cli("--host", "ssh://legacy-permit-fixture", "permit", cmd[0], question_ref,
                           question_request, *cmd[1:], scope={
                               "PILSNER_SSH_EXECUTABLE": str(old), "LEGACY_SEEN": str(seen),
@@ -332,7 +368,7 @@ if sys.stdin.buffer.read(4):
         daemon.restart()
         assert cli("queue", "list", child) == held
         assert listed() == {}
-        print("PASS: permit scope, validated edited answers, denial notes, scoped interrupt and persistent holds")
+        print("PASS: permit scope, safe question inspection and stdin, protected refusal, denial notes and interrupt")
 
 
 if __name__ == "__main__":

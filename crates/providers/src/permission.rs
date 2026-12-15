@@ -131,6 +131,30 @@ pub struct PermissionRequest {
     pub accepts_input: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub accepts_message: bool,
+    // Question content is available only through an explicitly authorized lookup.
+    #[serde(skip)]
+    pub questions: Option<PermissionQuestions>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub enum PermissionQuestions {
+    Public(Vec<PublicQuestion>),
+    Protected,
+}
+
+impl fmt::Debug for PermissionQuestions {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("PermissionQuestions")
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PublicQuestion {
+    header: String,
+    question: String,
+    choices: Vec<String>,
+    multiple: bool,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -188,6 +212,7 @@ struct Pending {
 enum Options {
     Codex,
     CodexQuestion(Vec<Question>),
+    CodexProtectedQuestion,
     Acp {
         allow_once: Option<String>,
         reject_once: Option<String>,
@@ -196,8 +221,7 @@ enum Options {
 
 struct Question {
     id: String,
-    header: String,
-    multiple: bool,
+    public: PublicQuestion,
 }
 
 fn codex_questions(params: &Value) -> Option<Vec<Question>> {
@@ -214,10 +238,27 @@ fn codex_questions(params: &Value) -> Option<Vec<Question>> {
             if !ids.insert(id) || !headers.insert(header) {
                 return None;
             }
+            let question = string(row, "question").filter(|s| valid_text(s, 1024))?;
+            let choices = match row.get("options") {
+                None | Some(Value::Null) => Vec::new(),
+                Some(Value::Array(items)) if items.len() <= 16 => items
+                    .iter()
+                    .map(|item| {
+                        string(item, "label")
+                            .filter(|s| valid_text(s, 128))
+                            .map(str::to_owned)
+                    })
+                    .collect::<Option<Vec<_>>>()?,
+                _ => return None,
+            };
             Some(Question {
                 id: id.into(),
-                header: header.into(),
-                multiple: row["multiSelect"] == true || row["isMultiSelect"] == true,
+                public: PublicQuestion {
+                    header: header.into(),
+                    question: question.into(),
+                    choices,
+                    multiple: row["multiSelect"] == true || row["isMultiSelect"] == true,
+                },
             })
         })
         .collect()
@@ -234,11 +275,11 @@ fn codex_answers(questions: &[Question], input: Option<&Value>) -> Result<Value,
     let mut mapped = serde_json::Map::new();
     for question in questions {
         let raw = answers
-            .get(&question.header)
+            .get(&question.public.header)
             .and_then(Value::as_str)
             .filter(|s| valid_text(s, 2048))
             .ok_or(ProviderError::InvalidPermissionAnswers)?;
-        let choices: Vec<_> = if question.multiple {
+        let choices: Vec<_> = if question.public.multiple {
             raw.split(',').map(str::trim).collect()
         } else {
             vec![raw.trim()]
@@ -257,7 +298,20 @@ impl Options {
     }
 
     fn accepts_message(&self) -> bool {
-        matches!(self, Self::Codex | Self::CodexQuestion(_))
+        matches!(
+            self,
+            Self::Codex | Self::CodexQuestion(_) | Self::CodexProtectedQuestion
+        )
+    }
+
+    fn public_questions(&self) -> Option<PermissionQuestions> {
+        match self {
+            Self::CodexQuestion(questions) => Some(PermissionQuestions::Public(
+                questions.iter().map(|q| q.public.clone()).collect(),
+            )),
+            Self::CodexProtectedQuestion => Some(PermissionQuestions::Protected),
+            _ => None,
+        }
     }
 
     fn supports_allow(&self) -> bool {
@@ -279,7 +333,7 @@ impl Options {
                 PermissionChoice::Deny => "decline",
                 PermissionChoice::Cancel => "cancel",
             }}),
-            Self::CodexQuestion(_) => json!({"answers":{}}),
+            Self::CodexQuestion(_) | Self::CodexProtectedQuestion => json!({"answers":{}}),
             Self::Acp {
                 allow_once,
                 reject_once,
@@ -400,14 +454,32 @@ impl Permissions {
                 )
             }
             (Provider::Codex, "item/tool/requestUserInput" | "tool/requestUserInput") => {
-                let Some(questions) = codex_questions(params) else {
+                // Fail closed for a mixed request or a malformed protection marker.
+                let protected = params["questions"].as_array().is_some_and(|questions| {
+                    questions.iter().any(|q| {
+                        [
+                            "isSecret",
+                            "is_secret",
+                            "isSensitive",
+                            "sensitive",
+                            "secret",
+                        ]
+                        .iter()
+                        .any(|key| q.get(*key).is_some_and(|value| value != false))
+                    })
+                });
+                let options = if protected {
+                    Options::CodexProtectedQuestion
+                } else if let Some(questions) = codex_questions(params) {
+                    Options::CodexQuestion(questions)
+                } else {
                     return Some(json!({"jsonrpc":"2.0","id":id,"result":{"answers":{}}}));
                 };
                 (
                     PermissionKind::Tool,
                     "Answer a provider question".into(),
                     None,
-                    Options::CodexQuestion(questions),
+                    options,
                 )
             }
             (Provider::Acp, "session/request_permission") => {
@@ -470,6 +542,7 @@ impl Permissions {
         choices.extend([PermissionChoice::Deny, PermissionChoice::Cancel]);
         let accepts_input = options.accepts_input();
         let accepts_message = options.accepts_message();
+        let questions = options.public_questions();
         self.pending.insert(
             normalized,
             Pending {
@@ -489,6 +562,7 @@ impl Permissions {
                 choices,
                 accepts_input,
                 accepts_message,
+                questions,
             },
         });
         None
