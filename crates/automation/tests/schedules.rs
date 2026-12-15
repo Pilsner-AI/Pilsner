@@ -424,11 +424,12 @@ fn binary_routes_run_once_to_the_selected_home_and_workspace() {
     assert_eq!(payload["workspaceId"], "wks_fixture");
     assert_eq!(payload["prompt"], "a prompt");
     assert!(payload.get("scheduleRun").is_none());
+    assert!(payload.get("thinkingOptionId").is_none());
     assert_eq!(run(&["inspect", id])["enabled"], false);
 }
 
 #[test]
-fn binary_requires_workspace_and_explicit_archive_choice_for_worktrees() {
+fn binary_checks_workspace_options_and_explicit_archive_choice_for_worktrees() {
     let root = TempDir::new().unwrap();
     let cli = cli_fixture(&root);
     let run = |args: &[&str]| {
@@ -468,12 +469,19 @@ fn binary_requires_workspace_and_explicit_archive_choice_for_worktrees() {
             .status
             .success()
     );
+    assert!(
+        !create(&["--agent", "agt_fixture", "--thinking-option-id", "high"])
+            .status
+            .success()
+    );
     let added = create(&[
         "--workspace",
         "wks_fixture",
         "--worktree",
         "--archive-on-finish",
         "false",
+        "--thinking-option-id",
+        "high",
     ]);
     assert!(
         added.status.success(),
@@ -481,6 +489,7 @@ fn binary_requires_workspace_and_explicit_archive_choice_for_worktrees() {
         String::from_utf8_lossy(&added.stderr)
     );
     let schedule: Value = serde_json::from_slice(&added.stdout).unwrap();
+    assert_eq!(schedule["spec"]["target"]["thinking_option_id"], "high");
     assert_eq!(schedule["spec"]["target"]["worktree"], true);
     assert_eq!(schedule["spec"]["target"]["archive_on_finish"], false);
     assert_eq!(schedule["enabled"], false);
@@ -493,6 +502,7 @@ fn binary_requires_workspace_and_explicit_archive_choice_for_worktrees() {
     );
     let line = fs::read_to_string(root.path().join("calls")).unwrap();
     let payload: Value = serde_json::from_str(line.trim_end().split('\t').nth(2).unwrap()).unwrap();
+    assert_eq!(payload["thinkingOptionId"], "high");
     assert_eq!(
         payload["scheduleRun"],
         json!({"archiveOnFinish":false,"isolation":"worktree"})
@@ -515,6 +525,57 @@ fn legacy_workspace_agent_spec_keeps_its_receipt_input_and_dispatch_shape() {
             })
         )
     );
+}
+
+#[test]
+fn workspace_thinking_option_validates_text_and_is_part_of_creation_receipt() -> anyhow::Result<()>
+{
+    let root = TempDir::new()?;
+    let mut store = Store::open(root.path())?;
+    let spec_with = |option| Spec {
+        target: Target::WorkspaceAgent {
+            id: "wks_source".into(),
+            provider: "fixture".into(),
+            model: None,
+            mode_id: None,
+            title: None,
+            archive_on_finish: None,
+            worktree: false,
+            thinking_option_id: Some(option),
+        },
+        ..spec("thinking", 10)
+    };
+    let create = |store: &mut Store, value| {
+        store.create(
+            spec_with(value),
+            false,
+            100,
+            Default::default(),
+            Some("thinking"),
+        )
+    };
+    for invalid in [
+        "".into(),
+        " high ".into(),
+        "hi\tgh".into(),
+        "\u{e9}".repeat(257),
+    ] {
+        assert!(
+            create(&mut store, invalid).is_err(),
+            "invalid thinking option was accepted"
+        );
+    }
+    assert!(store.list()?.is_empty());
+    let limit = "\u{e9}".repeat(256);
+    let (created, new) = create(&mut store, limit.clone())?;
+    assert!(new);
+    assert_eq!(store.get(&created.id)?.spec, spec_with(limit.clone()));
+    assert_eq!(created.spec.request().1["thinkingOptionId"], limit);
+    let (replayed, new) = create(&mut store, limit)?;
+    assert!(!new);
+    assert_eq!(replayed.id, created.id);
+    assert!(create(&mut store, "high".into()).is_err());
+    Ok(())
 }
 
 #[test]
@@ -584,6 +645,7 @@ async fn isolated_run_receipts_use_the_workspace_returned_by_the_daemon() -> any
                 title: Some("Fixture title".into()),
                 archive_on_finish: Some(archive),
                 worktree,
+                thinking_option_id: None,
             },
             ..spec("Fixture", 10)
         };

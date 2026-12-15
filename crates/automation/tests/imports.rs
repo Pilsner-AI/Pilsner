@@ -138,7 +138,8 @@ fn utc_workspace_schedule_preserves_mode_model_and_title_and_rejects_unsupported
     let db = fixture(home.path());
     let cron = json!({"type":"cron","expression":"15 8 * * MON","timezone":"UTC"});
     let target = json!({"type":"new-agent","config":{"provider":"claude","cwd":"/synthetic",
-        "modeId":"plan","model":"fixture-model","title":"Native title","isolation":"local"}});
+        "modeId":"plan","model":"fixture-model","title":"Native title","isolation":"local",
+        "thinkingOptionId":"high"}});
     let valid = data(cron, target.clone());
     save(&db, "weekday", valid.clone());
     for (id, path, value) in [
@@ -152,6 +153,11 @@ fn utc_workspace_schedule_preserves_mode_model_and_title_and_rejects_unsupported
             json!("unsafe-mode"),
         ),
         ("unmapped", "/target/config/cwd", json!("/elsewhere")),
+        (
+            "invalid-thinking",
+            "/target/config/thinkingOptionId",
+            json!(" high "),
+        ),
     ] {
         let mut change = valid.clone();
         *change.pointer_mut(path).unwrap() = value;
@@ -187,6 +193,7 @@ fn utc_workspace_schedule_preserves_mode_model_and_title_and_rejects_unsupported
     assert_eq!(review["status"], "ready");
     assert_eq!(review["spec"]["target"]["id"], "wks_fixture");
     assert_eq!(review["spec"]["target"]["archive_on_finish"], true);
+    assert_eq!(review["spec"]["target"]["thinking_option_id"], "high");
     let key = review["review_key"].as_str().unwrap();
     let adopted = run(
         home.path(),
@@ -216,6 +223,7 @@ printf '{"accepted":true}\n'
     assert_eq!(args["provider"], "claude");
     assert_eq!(args["model"], "fixture-model");
     assert_eq!(args["modeId"], "plan");
+    assert_eq!(args["thinkingOptionId"], "high");
     assert_eq!(args["title"], "Native title");
     assert_eq!(args["prompt"], "reviewed-only");
     assert_eq!(args["scheduleRun"], json!({"archiveOnFinish":true}));

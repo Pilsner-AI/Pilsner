@@ -105,6 +105,9 @@ struct Input {
     model: Option<String>,
     #[arg(long, requires = "workspace")]
     mode: Option<String>,
+    /// Use this provider thinking option on each new agent.
+    #[arg(long, requires = "workspace", conflicts_with = "agent")]
+    thinking_option_id: Option<String>,
     #[arg(long, requires = "workspace")]
     title: Option<String>,
     /// Run each invocation in its own Git worktree.
@@ -140,6 +143,7 @@ impl Input {
                 title: self.title,
                 archive_on_finish: self.archive_on_finish,
                 worktree: self.worktree,
+                thinking_option_id: self.thinking_option_id,
             }
         };
         Ok((

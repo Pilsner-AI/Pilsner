@@ -463,11 +463,9 @@ fn convert(
                 Some("worktree") => true,
                 Some(_) => anyhow::bail!("unknown schedule isolation"),
             };
-            ensure!(
-                config.thinking_option_id.is_none(),
-                "thinking overrides cannot be represented"
-            );
-            has_legacy_review = !worktree && config.archive_on_finish != Some(true);
+            has_legacy_review = !worktree
+                && config.archive_on_finish != Some(true)
+                && config.thinking_option_id.is_none();
             ensure!(
                 matches!(
                     config.provider.as_str(),
@@ -521,6 +519,7 @@ fn convert(
                 // Paseo archives by default when this option was omitted.
                 archive_on_finish: Some(config.archive_on_finish.unwrap_or(true)),
                 worktree,
+                thinking_option_id: config.thinking_option_id,
             }
         }
     };

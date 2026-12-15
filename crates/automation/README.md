@@ -30,6 +30,7 @@ workspace. Pass `--archive-on-finish true` or `false` to create a separate run
 workspace and either archive it after its initial turn or keep it active.
 Add `--worktree` with that choice to give each run its own checkout from a
 Git-backed source workspace. Archiving a run keeps its checkout on disk.
+Use `--thinking-option-id` to select a thinking option for new workspace agents.
 A paused schedule can still run manually; `run-once` does not change the next
 recurring time.
 Pause a schedule before using `edit` or `remove`. Edit accepts `--name`,
@@ -56,10 +57,11 @@ use a uniquely matching active workspace as the source of a new agent's run
 workspace. Worktree targets require a Git-backed source. Schedule runs cannot
 be used as sources. Review shows the effective archive choice, including
 Paseo's default of archiving when no choice was saved. New agent targets
-preserve the supported provider, model, mode and title. Review explains why
-a schedule cannot be converted, for example if it uses a non-UTC timezone,
-a thinking override, expiry, or a run limit. Previously adopted schedules
-keep their original settings.
+preserve the supported provider, model, mode, thinking option and title.
+The host checks whether the configured provider can use the option at
+dispatch. Review explains why a schedule cannot be converted, for example
+if it uses a non-UTC timezone, expiry, or a run limit. Previously adopted
+schedules keep their original settings.
 
 The local automation database lives under `PATH/automation`. One service per
 home is allowed. The service advances the next occurrence before dispatch and

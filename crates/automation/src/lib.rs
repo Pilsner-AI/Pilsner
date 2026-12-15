@@ -97,6 +97,8 @@ pub enum Target {
         archive_on_finish: Option<bool>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         worktree: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thinking_option_id: Option<String>,
     },
 }
 
@@ -145,6 +147,7 @@ impl Spec {
             title,
             archive_on_finish,
             worktree,
+            thinking_option_id,
             ..
         } = &self.target
         {
@@ -152,6 +155,15 @@ impl Spec {
                 mode_id.as_deref().is_none_or(|value| nonempty(value, 256))
                     && title.as_deref().is_none_or(|value| nonempty(value, 256)),
                 "invalid workspace agent title or mode"
+            );
+            ensure!(
+                thinking_option_id.as_deref().is_none_or(|value| {
+                    !value.is_empty()
+                        && value.trim() == value
+                        && value.len() <= 512
+                        && !value.chars().any(char::is_control)
+                }),
+                "invalid thinking option ID"
             );
             ensure!(
                 !worktree || archive_on_finish.is_some(),
@@ -186,9 +198,13 @@ impl Spec {
                 title: configured_title,
                 archive_on_finish,
                 worktree,
+                thinking_option_id,
             } => {
                 let mut args = json!({"workspaceId":id,"provider":provider,"model":model,"modeId":mode_id,
                     "prompt":self.prompt,"title":configured_title.as_deref().unwrap_or(title),"background":true});
+                if let Some(thinking_option_id) = thinking_option_id {
+                    args["thinkingOptionId"] = json!(thinking_option_id);
+                }
                 if *worktree {
                     args["scheduleRun"] =
                         json!({"archiveOnFinish":archive_on_finish,"isolation":"worktree"});
