@@ -1,0 +1,20 @@
+appId: app.pilsner.desktop
+productName: Pilsner
+electronVersion: 44.12.2
+npmRebuild: false
+publish: null
+directories:
+  output: release
+files:
+  - launch.cjs
+  - preload.cjs
+  - projection.cjs
+extraResources:
+  - from: resources/pilsner-client-engine.node
+    to: pilsner-client-engine.node
+  - from: ../workspace/packages/app/dist
+    to: app-dist
+  - from: ../workspace/scripts/serve-web.mjs
+    to: serve-web.mjs
+  - from: ../workspace/packages/desktop/assets/icon.png
+    to: icon.png

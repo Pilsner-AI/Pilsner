@@ -4,13 +4,46 @@ let disabled = false;
 let next = 0;
 const pending = new Map<number, (value?: unknown[]) => void>();
 
+function desktopTimeline() {
+  const bridge = (
+    globalThis as typeof globalThis & {
+      pilsnerNativeProjection?: {
+        version: number;
+        timeline(input: string): Promise<string | null>;
+      };
+    }
+  ).pilsnerNativeProjection;
+  return bridge?.version === 1 && typeof bridge.timeline === "function"
+    ? bridge
+    : undefined;
+}
+
 export function canProject(): boolean {
-  return !disabled && typeof document !== "undefined" && typeof Worker !== "undefined" &&
-    typeof WebAssembly !== "undefined";
+  return (
+    Boolean(desktopTimeline()) ||
+    (!disabled &&
+      typeof document !== "undefined" &&
+      typeof Worker !== "undefined" &&
+      typeof WebAssembly !== "undefined")
+  );
 }
 
 export async function project<T>(rows: T[]): Promise<T[] | undefined> {
-  if (!canProject()) return;
+  const desktop = desktopTimeline();
+  if (desktop) {
+    try {
+      const result = await desktop.timeline(JSON.stringify(rows));
+      if (typeof result === "string") return JSON.parse(result) as T[];
+    } catch {
+      // The browser worker or daemon projection remains available.
+    }
+  }
+  if (
+    disabled ||
+    typeof Worker === "undefined" ||
+    typeof WebAssembly === "undefined"
+  )
+    return;
   if (!worker) {
     try {
       worker = new Worker("/pilsner-worker.js");
@@ -36,7 +69,10 @@ export async function project<T>(rows: T[]): Promise<T[] | undefined> {
       if (!output) disabled = true;
       resolve(output as T[] | undefined);
     });
-    try { active.postMessage({id,rows}); }
-    catch { pending.get(id)?.(); }
+    try {
+      active.postMessage({ id, rows });
+    } catch {
+      pending.get(id)?.();
+    }
   });
 }

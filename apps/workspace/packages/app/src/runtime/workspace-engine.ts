@@ -54,7 +54,29 @@ export function bindWorkspaceEngine(
   };
 }
 
-let engine: WorkspaceEngine | undefined;
+function desktopEngine(): WorkspaceEngine | undefined {
+  const bridge = (
+    globalThis as typeof globalThis & {
+      pilsnerNativeProjection?: {
+        version: number;
+        workspace(input: string): string | null;
+      };
+    }
+  ).pilsnerNativeProjection;
+  if (bridge?.version !== 1 || typeof bridge.workspace !== "function") return;
+  return <Result>(request: object): Result | undefined => {
+    try {
+      const result = bridge.workspace(JSON.stringify(request));
+      return typeof result === "string"
+        ? (JSON.parse(result) as Result)
+        : undefined;
+    } catch {
+      return;
+    }
+  };
+}
+
+let engine: WorkspaceEngine | undefined = desktopEngine();
 let loaded = false;
 let nextId = 0;
 const listeners = new Set<() => void>();
@@ -68,6 +90,7 @@ export function nextWorkspaceModelId(): number {
 function subscribe(listener: () => void) {
   listeners.add(listener);
   if (
+    !engine &&
     !loaded &&
     typeof document !== "undefined" &&
     typeof WebAssembly !== "undefined"

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chromium } from "playwright";
+import { _electron, chromium } from "playwright";
 import { execFileSync } from "node:child_process";
 import {
   mkdtempSync,
@@ -69,6 +69,7 @@ writeFileSync(
   })
 );
 let browser,
+  desktop,
   page,
   started = false;
 const messages = new Set();
@@ -85,8 +86,27 @@ try {
     readFileSync(join(dir, "runtime/endpoint.json"))
   );
   const base = "http://" + listen;
-  browser = await chromium.launch({ channel: "chrome", headless: true });
-  page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const executablePath = process.env.PILSNER_TEST_DESKTOP;
+  if (executablePath) {
+    desktop = await _electron.launch({
+      executablePath,
+      args:
+        process.env.PILSNER_TEST_DESKTOP_NO_SANDBOX === "1"
+          ? ["--no-sandbox"]
+          : [],
+      env: {
+        ...process.env,
+        PILSNER_DESKTOP_RENDERER: base,
+        XDG_CONFIG_HOME: join(dir, "electron-config"),
+        XDG_CACHE_HOME: join(dir, "electron-cache"),
+        XDG_DATA_HOME: join(dir, "electron-data"),
+      },
+    });
+    page = await desktop.firstWindow();
+  } else {
+    browser = await chromium.launch({ channel: "chrome", headless: true });
+    page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  }
   page.setDefaultTimeout(7500);
   await page.route("**/*", (route) =>
     route
@@ -290,11 +310,21 @@ try {
   const rows = cli("logs", agents[0].id);
   await page.keyboard.press("Control+k");
   await page.getByTestId("command-center-input").fill("Citrus");
-  await page.waitForFunction(() =>
-    ["sidebar", "search"].every((kind) =>
-      globalThis.pilsnerFixtureProjections.has(kind)
-    )
-  );
+  if (desktop) {
+    assert.equal(
+      await page.evaluate(() => globalThis.pilsnerNativeProjection?.version),
+      1
+    );
+    await page.waitForFunction(
+      () => !globalThis.pilsnerFixtureProjections.size
+    );
+  } else {
+    await page.waitForFunction(() =>
+      ["sidebar", "search"].every((kind) =>
+        globalThis.pilsnerFixtureProjections.has(kind)
+      )
+    );
+  }
   await page.keyboard.press("Escape");
   assert.deepEqual(
     rows
@@ -303,6 +333,32 @@ try {
     [prompt, "How should I care for it?"]
   );
   const projection = await page.evaluate(async () => {
+    const rows = ["pea", "ch"].map((text, i) => ({
+      seqStart: i + 1,
+      seqEnd: i + 1,
+      item: { type: "assistant_message", text },
+      sourceSeqRanges: [{ startSeq: i + 1, endSeq: i + 1 }],
+      collapsed: [],
+      provider: "codex",
+    }));
+    if (globalThis.pilsnerNativeProjection?.version === 1) {
+      const bridge = globalThis.pilsnerNativeProjection;
+      const workspace = JSON.parse(
+        bridge.workspace(
+          JSON.stringify({
+            id: 65000,
+            kind: "search",
+            removed: [],
+            changed: [],
+            tokens: [],
+          })
+        )
+      );
+      if (workspace.length !== 0)
+        throw new Error("Unexpected native search fixture");
+      bridge.workspace(JSON.stringify({ id: 65000, kind: "release" }));
+      return { rows: JSON.parse(await bridge.timeline(JSON.stringify(rows))) };
+    }
     const worker = new Worker("/pilsner-worker.js");
     const reply = new Promise((resolve, reject) => {
       worker.onmessage = ({ data }) => resolve(data);
@@ -314,14 +370,7 @@ try {
     });
     worker.postMessage({
       id: 1,
-      rows: ["pea", "ch"].map((text, i) => ({
-        seqStart: i + 1,
-        seqEnd: i + 1,
-        item: { type: "assistant_message", text },
-        sourceSeqRanges: [{ startSeq: i + 1, endSeq: i + 1 }],
-        collapsed: [],
-        provider: "codex",
-      })),
+      rows,
     });
     try {
       return await reply;
@@ -336,7 +385,9 @@ try {
   ]);
   assert.deepEqual(errors, []);
   console.log(
-    "PASS: browser selected a Rust workspace, created an agent, streamed a response, reconnected without duplicates, and sent a follow-up.",
+    `PASS: ${
+      desktop ? "native desktop" : "browser"
+    } selected a Rust workspace, created an agent, streamed a response, reconnected without duplicates, and sent a follow-up.`,
     [...messages]
   );
 } catch (e) {
@@ -366,6 +417,7 @@ try {
     }
   } finally {
     try {
+      await desktop?.close();
       await browser?.close();
       if (started) cli("daemon", "stop");
     } finally {
