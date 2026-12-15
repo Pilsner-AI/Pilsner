@@ -810,7 +810,7 @@ impl Host {
                     self.db
                         .call(move |db| {
                             db.agent(&id)?;
-                            db.timeline(&id, after, limit)
+                            db.legacy_timeline(&id, after, limit)
                         })
                         .await?
                 ))

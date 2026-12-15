@@ -5,7 +5,7 @@ use crate::{
 };
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Args, ValueEnum};
-use pilsner_client::Client;
+use pilsner_client::{AgentStreamDisconnected, Client};
 use serde_json::{Value, json};
 use std::{
     io::{self, Write},
@@ -15,6 +15,7 @@ use std::{
 use tokio::time::{Instant, timeout_at};
 use uuid::Uuid;
 
+const LOG_ACTIVITY_FEATURE: &str = "pilsnerProjectedLogActivity";
 const DEFAULT_TAIL: usize = 250;
 const MAX_TAIL: u16 = 1000;
 const PAGE_LIMIT: u16 = 100;
@@ -46,6 +47,10 @@ pub(super) struct Logs {
 #[derive(Clone, Copy, ValueEnum)]
 enum Filter {
     Text,
+    #[value(alias = "tool", alias = "tool-call")]
+    Tools,
+    #[value(alias = "permission")]
+    Permissions,
     Errors,
     UserMessage,
     AssistantMessage,
@@ -94,7 +99,7 @@ async fn run(home: &Path, host: Option<&str>, options: Logs, format: Format) -> 
     );
     let scope = Scope::from_env()?;
     let mut client = crate::connect(home, host).await?;
-    let result = read(&mut client, target, scope, host.is_some(), &options, format).await;
+    let result = read(&mut client, target, scope, home, host, &options, format).await;
     let _ = client.close().await;
     result
 }
@@ -103,12 +108,13 @@ async fn read(
     client: &mut Client,
     target: &str,
     scope: Scope,
-    remote: bool,
+    home: &Path,
+    host: Option<&str>,
     options: &Logs,
     format: Format,
 ) -> Result<()> {
     let scoped = scope.is_bound();
-    scope.verify_host(&client.info, remote)?;
+    scope.verify_host(&client.info, host.is_some())?;
     let raw = options.after.is_some()
         || (format.raw_json
             && !options.follow
@@ -159,11 +165,26 @@ async fn read(
         options.since.is_none() || since.is_some(),
         "host did not validate --since"
     );
-    let (items, mut cursor) = history(client, id, options, since).await?;
+    let log_activity = client.info["features"][LOG_ACTIVITY_FEATURE] == true;
+    let (items, mut cursor, epoch) = history(client, id, options, since, log_activity).await?;
     let json = matches!(format.output, Output::Json);
     if options.follow {
         for item in &items {
             print_item(item, json)?;
+        }
+        if log_activity {
+            let epoch = epoch.context("missing timeline epoch")?;
+            let mut cursor = json!({"epoch":epoch,"seq":cursor});
+            let follow = follow_activity(client, home, host, id, &mut cursor, |item, timestamp| {
+                if selected(item, timestamp, options.filter, since) {
+                    print_item(item, json)?;
+                }
+                Ok(())
+            });
+            return tokio::select! {
+                result = follow => result,
+                signal = tokio::signal::ctrl_c() => { signal?; Ok(()) },
+            };
         }
         loop {
             let read = client.stream_agent(id, &mut cursor, |row| {
@@ -210,20 +231,32 @@ async fn page(
     client: &mut Client,
     id: &str,
     cursor: Option<&Value>,
+    direction: &str,
+    log_activity: bool,
     limit: u16,
     deadline: Instant,
 ) -> Result<Value> {
     let request_id = Uuid::new_v4().to_string();
+    let projection = if direction == "after" {
+        "canonical"
+    } else {
+        "projected"
+    };
     let mut query = json!({"type":"fetch_agent_timeline_request","agentId":id,
-        "requestId":request_id,"projection":"projected",
-        "direction":if cursor.is_some() {"before"} else {"tail"}, "limit":limit});
+        "requestId":request_id,"projection":projection,"direction":direction,"limit":limit});
+    if log_activity {
+        query["logActivity"] = json!(true);
+    }
     if let Some(cursor) = cursor {
         query["cursor"] = cursor.clone();
     }
     timeout_at(deadline, async {
-        client.send_session(query).await?;
+        client
+            .send_session(query)
+            .await
+            .context(AgentStreamDisconnected)?;
         loop {
-            let mut frame = client.recv().await?;
+            let mut frame = client.recv().await.context(AgentStreamDisconnected)?;
             if frame["type"] != "session" || frame["message"]["payload"]["requestId"] != request_id
             {
                 continue;
@@ -237,7 +270,7 @@ async fn page(
                         bail!("host could not read the resolved agent timeline");
                     }
                     ensure!(
-                        body["agentId"] == id && body["projection"] == "projected",
+                        body["agentId"] == id && body["projection"] == projection,
                         "host returned an unrelated timeline"
                     );
                     ensure!(
@@ -261,14 +294,15 @@ async fn history(
     id: &str,
     options: &Logs,
     since: Option<&str>,
-) -> Result<(Vec<Value>, i64)> {
+    log_activity: bool,
+) -> Result<(Vec<Value>, i64, Option<String>)> {
     let tail =
         options
             .tail
             .map(usize::from)
             .unwrap_or(if options.follow { 10 } else { DEFAULT_TAIL });
     if tail == 0 && !options.follow {
-        return Ok((vec![], 0));
+        return Ok((vec![], 0, None));
     }
     let deadline = Instant::now() + Duration::from_secs(30);
     let mut items = Vec::new();
@@ -278,7 +312,17 @@ async fn history(
     let mut bytes = 0;
     for _ in 0..MAX_PAGES {
         let limit = if tail == 0 { 1 } else { PAGE_LIMIT };
-        let page = page(client, id, cursor.as_ref(), limit, deadline).await?;
+        let direction = if cursor.is_some() { "before" } else { "tail" };
+        let page = page(
+            client,
+            id,
+            cursor.as_ref(),
+            direction,
+            log_activity,
+            limit,
+            deadline,
+        )
+        .await?;
         let at = page["epoch"]
             .as_str()
             .filter(|epoch| !epoch.is_empty())
@@ -296,7 +340,7 @@ async fn history(
                 .context("invalid timeline head")?;
         }
         if tail == 0 {
-            return Ok((items, high));
+            return Ok((items, high, epoch));
         }
         let rows = page["entries"]
             .as_array()
@@ -333,7 +377,7 @@ async fn history(
         }
         if items.len() == tail || page["hasOlder"] == false {
             items.reverse();
-            return Ok((items, high));
+            return Ok((items, high, epoch));
         }
         let next = &page["startCursor"];
         ensure!(
@@ -348,11 +392,115 @@ async fn history(
     bail!("agent history reached the scan limit; narrow the request")
 }
 
+async fn follow_activity(
+    client: &mut Client,
+    home: &Path,
+    host: Option<&str>,
+    id: &str,
+    cursor: &mut Value,
+    mut emit: impl FnMut(&Value, &Value) -> Result<()>,
+) -> Result<()> {
+    let server = client.info["serverId"]
+        .as_str()
+        .context("missing stream host identity")?
+        .to_owned();
+    let backoff = [100, 250, 500, 1_000, 2_000, 4_000];
+    let mut delays = backoff.into_iter();
+    loop {
+        let page = match page(
+            client,
+            id,
+            Some(cursor),
+            "after",
+            true,
+            PAGE_LIMIT,
+            Instant::now() + Duration::from_secs(30),
+        )
+        .await
+        {
+            Ok(page) => page,
+            Err(error) if error.is::<AgentStreamDisconnected>() => {
+                crate::stream::reconnect(client, home, host, &server, &mut delays).await?;
+                ensure!(
+                    client.info["features"][LOG_ACTIVITY_FEATURE] == true,
+                    "host no longer supports projected agent log follow"
+                );
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
+        delays = backoff.into_iter();
+        let more = follow_page(&page, cursor, &mut emit)?;
+        if !more {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    }
+}
+
+fn follow_page(
+    page: &Value,
+    cursor: &mut Value,
+    mut emit: impl FnMut(&Value, &Value) -> Result<()>,
+) -> Result<bool> {
+    ensure!(
+        page["epoch"] == cursor["epoch"],
+        "timeline changed while following; run logs again"
+    );
+    let after = cursor["seq"].as_i64().context("invalid log cursor")?;
+    let head = page["window"]["maxSeq"]
+        .as_i64()
+        .filter(|seq| *seq >= after)
+        .context("invalid timeline head")?;
+    let entries = page["entries"]
+        .as_array()
+        .context("invalid timeline entries")?;
+    let more = page["hasNewer"]
+        .as_bool()
+        .context("invalid timeline page")?;
+    let end = &page["endCursor"];
+    if end.is_null() {
+        ensure!(
+            entries.is_empty() && !more && after == head,
+            "timeline page did not advance"
+        );
+        return Ok(false);
+    }
+    let last = end["seq"]
+        .as_i64()
+        .filter(|seq| *seq > after && *seq <= head)
+        .context("invalid timeline cursor")?;
+    ensure!(
+        end["epoch"] == cursor["epoch"] && more == (last < head),
+        "invalid timeline cursor"
+    );
+    let mut previous = after;
+    for entry in entries {
+        let first = entry["seqStart"]
+            .as_i64()
+            .context("invalid timeline entry sequence")?;
+        let seq = entry["seqEnd"]
+            .as_i64()
+            .context("invalid timeline entry sequence")?;
+        ensure!(
+            first > previous && first == seq && seq <= last,
+            "invalid timeline entry sequence"
+        );
+        previous = seq;
+    }
+    for entry in entries {
+        emit(&entry["item"], &entry["timestamp"])?;
+    }
+    *cursor = end.clone();
+    Ok(more)
+}
+
 fn selected(item: &Value, timestamp: &Value, filter: Option<Filter>, since: Option<&str>) -> bool {
     let kind = item["type"].as_str().unwrap_or_default();
     let condition = match filter {
         None => !kind.is_empty(),
         Some(Filter::Text) => matches!(kind, "user_message" | "assistant_message" | "reasoning"),
+        Some(Filter::Tools) => kind == "tool_call",
+        Some(Filter::Permissions) => matches!(kind, "permission_requested" | "permission_resolved"),
         Some(Filter::Errors) => kind == "error",
         Some(Filter::UserMessage) => kind == "user_message",
         Some(Filter::AssistantMessage) => kind == "assistant_message",
@@ -407,16 +555,44 @@ fn print_item(item: &Value, json: bool) -> Result<()> {
             Some("assistant_message") => ("", "text"),
             Some("reasoning") => ("[Thought] ", "text"),
             Some("error") => ("[Error] ", "message"),
+            Some("tool_call") => {
+                let name = terminal_text(item["name"].as_str().unwrap_or("Tool"));
+                let status = terminal_text(item["status"].as_str().unwrap_or("unknown"));
+                writeln!(out, "[{name}] {status}")?;
+                return Ok(out.flush()?);
+            }
+            Some("permission_requested") => {
+                let kind = match item["kind"].as_str() {
+                    Some("command") => "command",
+                    Some("file_change") => "file change",
+                    _ => "tool",
+                };
+                writeln!(out, "[Permission] Requested: {kind}")?;
+                return Ok(out.flush()?);
+            }
+            Some("permission_resolved") => {
+                let choice = match item["choice"].as_str() {
+                    Some("allow_once") => "allowed once",
+                    Some("deny") => "denied",
+                    Some("cancel") => "cancelled",
+                    _ => "resolved",
+                };
+                writeln!(out, "[Permission] {choice}")?;
+                return Ok(out.flush()?);
+            }
             _ => return Ok(()),
         };
         if let Some(text) = item[field].as_str() {
-            let text: String = text
-                .chars()
-                .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
-                .collect();
+            let text = terminal_text(text);
             writeln!(out, "{prefix}{text}")?;
         }
     }
     out.flush()?;
     Ok(())
+}
+
+fn terminal_text(text: &str) -> String {
+    text.chars()
+        .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+        .collect()
 }

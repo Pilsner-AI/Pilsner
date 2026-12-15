@@ -26,6 +26,20 @@ impl Pending {
         }
     }
 }
+/// Persist only activity metadata. The live request and response may carry private data.
+pub(super) fn log_activity(event: &PermissionEvent) -> (&'static str, Value) {
+    match event {
+        PermissionEvent::Requested { request } => (
+            "permission_requested",
+            json!({"requestId":request.id,"kind":request.kind}),
+        ),
+        PermissionEvent::Resolved { resolution } => (
+            "permission_resolved",
+            json!({"requestId":resolution.id,"choice":resolution.choice,"reason":resolution.reason}),
+        ),
+    }
+}
+
 pub(super) fn request_payload(request: &PermissionRequest, provider: &str) -> Value {
     let actions=request.choices.iter().map(|choice|match choice {
         PermissionChoice::AllowOnce=>json!({"id":"allow_once","label":"Allow once","behavior":"allow","variant":"primary"}),

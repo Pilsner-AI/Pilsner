@@ -199,11 +199,21 @@ impl Host {
         workers.insert(a.id.clone(), worker.clone());
         let host = self.clone();
         let permission_events = self.events.clone();
+        let permission_db = self.db.clone();
         let pending = worker.pending.clone();
         let aid = a.id.clone();
         let workspace = a.workspace_id.clone();
         tokio::spawn(async move {
             while let Some(event) = permissions.recv().await {
+                let (kind, data) = permissions::log_activity(&event);
+                let agent = aid.clone();
+                if permission_db
+                    .call(move |db| db.record(&agent, kind, data))
+                    .await
+                    .is_err()
+                {
+                    tracing::warn!(agent_id=%aid, "could not record permission activity");
+                }
                 pending.update(&event);
                 let _ = permission_events.send(json!({"agentId":aid,"permission":event}));
                 let _ = permission_events.send(json!({"workspaceChanged":workspace}));

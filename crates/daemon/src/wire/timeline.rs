@@ -1,3 +1,5 @@
+mod log_activity;
+
 use super::*;
 use pilsner_storage::Event;
 
@@ -117,6 +119,8 @@ async fn page(h: &Host, m: &Value, direction: &str, provider_switches: bool) -> 
     let n = m["limit"].as_u64().unwrap_or(200) as usize;
     let dir = direction.to_owned();
     let canonical = m["projection"] == "canonical";
+    let log_activity = m["logActivity"] == true;
+    let live_logs = log_activity && canonical && direction == "after";
     let whole_turns = m["wholeTurns"] == true;
     let path = h.home.join("data/pilsner.db");
     let permit = tokio::time::timeout(Duration::from_secs(5), PAGE_READERS.acquire())
@@ -141,7 +145,13 @@ async fn page(h: &Host, m: &Value, direction: &str, provider_switches: bool) -> 
             };
             Ok((agent, workspace, window, segment, provider))
         })?;
-        let entries = history_entries(&window.events, &provider, provider_switches);
+        let entries = history_entries(
+            &window.events,
+            &provider,
+            provider_switches,
+            log_activity,
+            live_logs,
+        );
         let entries = if canonical {
             entries
         } else {
@@ -157,8 +167,14 @@ async fn page(h: &Host, m: &Value, direction: &str, provider_switches: bool) -> 
         .filter(|ev| ev.kind == "rewind")
         .map(|ev| json!({"seq":ev.seq,"retireFromSeq":ev.data["retireFromSeq"]}))
         .collect::<Vec<_>>();
-    let mut agent = snapshot(&a, &w);
-    h.decorate(&mut agent).await;
+    let agent = if log_activity {
+        // The log reader needs no agent snapshot, which can contain details of live approvals.
+        Value::Null
+    } else {
+        let mut agent = snapshot(&a, &w);
+        h.decorate(&mut agent).await;
+        agent
+    };
     let has_older = window.events.first().map_or_else(
         || direction == "after" && window.first > 0 && seq.is_some_and(|s| s >= window.first),
         |e| e.seq > window.first,
@@ -179,6 +195,8 @@ fn history_entries(
     events: &[Event],
     initial_provider: &str,
     provider_switches: bool,
+    log_activity: bool,
+    live_logs: bool,
 ) -> Vec<Value> {
     let mut provider = initial_provider;
     events
@@ -187,13 +205,23 @@ fn history_entries(
             if let Some(next) = switched_to(&event.kind, &event.data) {
                 provider = next;
             }
-            item(event, provider_switches).map(|it| {
-                json!({
-                    "provider":provider,"item":it,"timestamp":event.at,
-                    "seqStart":event.seq,"seqEnd":event.seq,
-                    "sourceSeqRanges":[{"startSeq":event.seq,"endSeq":event.seq}],"collapsed":[]
+            let it = if live_logs && event.kind == "user_message" {
+                // Match the existing live text shape, without inline history images.
+                Some(json!({"type":"user_message","text":event.data["text"]}))
+            } else {
+                item(event, provider_switches).or_else(|| {
+                    if log_activity {
+                        log_activity::item(event, provider)
+                    } else {
+                        None
+                    }
                 })
-            })
+            }?;
+            Some(json!({
+                "provider":provider,"item":it,"timestamp":event.at,
+                "seqStart":event.seq,"seqEnd":event.seq,
+                "sourceSeqRanges":[{"startSeq":event.seq,"endSeq":event.seq}],"collapsed":[]
+            }))
         })
         .collect()
 }
@@ -284,11 +312,11 @@ mod tests {
             ),
             ev(5, "text_delta", json!({"text":"after"})),
         ];
-        let legacy = history_entries(&events, "codex", false);
+        let legacy = history_entries(&events, "codex", false, false, false);
         assert_eq!(legacy.len(), 2);
         assert_eq!(legacy[0]["provider"], "codex");
         assert_eq!(legacy[1]["provider"], "pi");
-        let modern = history_entries(&events, "codex", true);
+        let modern = history_entries(&events, "codex", true, false, false);
         assert_eq!(modern.len(), 3);
         assert_eq!(modern[1]["provider"], "pi");
         assert_eq!(modern[1]["item"]["type"], "provider_switch");

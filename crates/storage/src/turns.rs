@@ -686,9 +686,27 @@ impl Store {
         Ok(ev)
     }
     pub fn timeline(&self, agent: &str, after: i64, limit: usize) -> Result<Vec<Event>> {
-        let mut q = self.0.prepare_cached(
-            "SELECT * FROM timeline WHERE agent_id=?1 AND seq>?2 AND retired_by IS NULL ORDER BY seq LIMIT ?3",
-        )?;
+        self.timeline_rows(agent, after, limit, true)
+    }
+
+    /// Preserve the raw RPC contract: approval summaries belong to the log projection.
+    pub fn legacy_timeline(&self, agent: &str, after: i64, limit: usize) -> Result<Vec<Event>> {
+        self.timeline_rows(agent, after, limit, false)
+    }
+
+    fn timeline_rows(
+        &self,
+        agent: &str,
+        after: i64,
+        limit: usize,
+        log_activity: bool,
+    ) -> Result<Vec<Event>> {
+        let mut q = self.0.prepare_cached(if log_activity {
+            "SELECT * FROM timeline WHERE agent_id=?1 AND seq>?2 AND retired_by IS NULL ORDER BY seq LIMIT ?3"
+        } else {
+            "SELECT * FROM timeline WHERE agent_id=?1 AND seq>?2 AND retired_by IS NULL
+             AND kind NOT IN ('permission_requested','permission_resolved') ORDER BY seq LIMIT ?3"
+        })?;
         Ok(q.query_map(
             params![agent, after, limit.clamp(1, 1000) as i64],
             records::event,
