@@ -8,6 +8,7 @@ mod agent_mode;
 mod agent_send;
 mod agent_update;
 mod daemon_config;
+mod daemon_lifecycle;
 mod daemon_reload;
 mod daemon_status;
 mod directory;
@@ -37,7 +38,6 @@ use serde_json::{Value, json};
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::{Command as Child, Stdio},
     time::Duration,
 };
 
@@ -181,13 +181,6 @@ enum Command {
     },
 }
 
-#[derive(Args, Default)]
-struct Start {
-    #[arg(long)]
-    listen: Option<String>,
-    #[arg(long)]
-    web: Option<PathBuf>,
-}
 #[derive(Subcommand)]
 enum Daemon {
     /// Save a verified local database snapshot, including committed WAL data.
@@ -197,10 +190,13 @@ enum Daemon {
         snapshot: PathBuf,
     },
     #[command(alias = "foreground")]
-    Run(Start),
-    Start(Start),
-    Stop,
-    Restart(Start),
+    Run(daemon_lifecycle::Launch),
+    /// Start the local daemon and wait until it is ready.
+    Start(daemon_lifecycle::Start),
+    /// Request graceful daemon shutdown.
+    Stop(daemon_lifecycle::Stop),
+    /// Stop and start the local daemon.
+    Restart(daemon_lifecycle::Start),
     Status,
     /// Show aggregate queue, recovery, storage and process statistics.
     Diagnostics,
@@ -474,67 +470,6 @@ async fn connect(home: &Path, host: Option<&str>) -> Result<Client> {
     );
     Ok(client)
 }
-async fn start_host(home: &Path, start: Start) -> Result<Value> {
-    init_home(home)?;
-    if let Ok(mut running) = connect(home, None).await {
-        return running.request("status", json!({})).await;
-    }
-    let log = fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(home.join("logs/daemon.log"))?;
-    let mut cmd = Child::new(std::env::current_exe()?);
-    cmd.arg("--home")
-        .arg(home)
-        .args(["daemon", "run"])
-        .env_remove("PILSNER_HOST")
-        .env_remove("PILSNER_AGENT_ID")
-        .env_remove("PILSNER_WORKSPACE_ID")
-        .env_remove("PILSNER_AGENT_SERVER_ID")
-        .env_remove("PILSNER_PASSWORD");
-    if let Some(listen) = start.listen {
-        cmd.arg("--listen").arg(listen);
-    }
-    if let Some(web) = start.web {
-        cmd.arg("--web").arg(web);
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x00000008 | 0x00000200);
-    }
-    let mut child = cmd
-        .stdin(Stdio::null())
-        .stdout(log.try_clone()?)
-        .stderr(log)
-        .spawn()?;
-    // Durable schema creation and pre-upgrade backups can outlast a short
-    // polling budget on a busy volume. Bound the handshake as well as retries.
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-    while tokio::time::Instant::now() < deadline {
-        if let Some(exit) = child.try_wait()? {
-            anyhow::bail!(
-                "daemon startup failed ({exit}); inspect {}",
-                home.join("logs/daemon.log").display()
-            );
-        }
-        if let Ok(Ok(mut client)) = tokio::time::timeout_at(deadline, connect(home, None)).await {
-            return tokio::time::timeout_at(deadline, client.request("status", json!({})))
-                .await
-                .context("daemon connected but did not report its status")?;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    anyhow::bail!(
-        "daemon did not report ready within 30 seconds; check status before retrying and inspect {}",
-        home.join("logs/daemon.log").display()
-    )
-}
 fn print_result(value: &Value, compact: bool) {
     if compact {
         println!("{value}");
@@ -576,10 +511,9 @@ async fn execute(mut cli: Cli) -> Result<()> {
             .context("specify --home")?,
     )?;
     let remote = cli.host.is_some();
-    let mut command = cli
-        .command
-        .take()
-        .unwrap_or(Command::Daemon(Daemon::Start(Start::default())));
+    let mut command = cli.command.take().unwrap_or(Command::Daemon(Daemon::Start(
+        daemon_lifecycle::Start::default(),
+    )));
     ensure!(
         matches!(
             &command,
@@ -589,7 +523,14 @@ async fn execute(mut cli: Cli) -> Result<()> {
                     Workspace::Ls { .. } | Workspace::Create(_) | Workspace::Archive(_)
                 )
                 | Command::Terminal(_)
-                | Command::Daemon(Daemon::Status | Daemon::Config(_) | Daemon::Reload)
+                | Command::Daemon(
+                    Daemon::Status
+                        | Daemon::Config(_)
+                        | Daemon::Reload
+                        | Daemon::Start(_)
+                        | Daemon::Stop(_)
+                        | Daemon::Restart(_)
+                )
                 | Command::Usage(_)
                 | Command::Ls(_)
                 | Command::Stop(_)
@@ -752,29 +693,38 @@ async fn execute(mut cli: Cli) -> Result<()> {
             print_result(&links::execute(&home, op).await?, cli.json);
             return Ok(());
         }
-        Command::Daemon(Daemon::Run(start)) => {
-            ensure!(!remote, "--host cannot start a local daemon");
-            return pilsner_daemon::serve(home, start.listen, start.web).await;
+        Command::Daemon(Daemon::Run(launch)) => {
+            return daemon_lifecycle::foreground(home, cli.host.as_deref(), launch).await;
         }
         Command::Daemon(Daemon::Start(start)) => {
-            ensure!(!remote, "--host cannot start a local daemon");
-            print_result(&start_host(&home, start).await?, cli.json);
-            return Ok(());
+            return daemon_lifecycle::execute(
+                &home,
+                cli.host.as_deref(),
+                cli.key.as_deref(),
+                daemon_lifecycle::Operation::Start(start),
+                lifecycle_format,
+            )
+            .await;
+        }
+        Command::Daemon(Daemon::Stop(stop)) => {
+            return daemon_lifecycle::execute(
+                &home,
+                cli.host.as_deref(),
+                cli.key.as_deref(),
+                daemon_lifecycle::Operation::Stop(stop),
+                lifecycle_format,
+            )
+            .await;
         }
         Command::Daemon(Daemon::Restart(start)) => {
-            ensure!(!remote, "remote restart is not supported");
-            let mut client = connect(&home, None).await?;
-            let old = read_endpoint(&home)?;
-            client.request("daemon.stop", json!({})).await?;
-            for _ in 0..200 {
-                if read_endpoint(&home).map(|e| e.pid).ok() != Some(old.pid) {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            }
-            ensure!(read_endpoint(&home).is_err(), "daemon did not shut down");
-            print_result(&start_host(&home, start).await?, cli.json);
-            return Ok(());
+            return daemon_lifecycle::execute(
+                &home,
+                cli.host.as_deref(),
+                cli.key.as_deref(),
+                daemon_lifecycle::Operation::Restart(start),
+                lifecycle_format,
+            )
+            .await;
         }
         Command::Import {
             source,
@@ -912,7 +862,6 @@ async fn connected(
         }
         Command::Daemon(Daemon::Status) => ("status", json!({})),
         Command::Daemon(Daemon::Diagnostics) => ("daemon.diagnostics", json!({})),
-        Command::Daemon(Daemon::Stop) => ("daemon.stop", json!({})),
         Command::Workspace(w) => match w {
             Workspace::Ls {
                 background,

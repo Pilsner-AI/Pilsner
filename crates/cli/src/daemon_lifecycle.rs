@@ -1,0 +1,689 @@
+//! Manage the selected daemon using its runtime lock and authenticated identity.
+use crate::{
+    agent_lifecycle::Format,
+    launch_scope::Scope,
+    output::{Output, RenderedError, structured},
+};
+use anyhow::{Context, Result, anyhow, ensure};
+use clap::Args;
+use pilsner_client::{Auth, Client};
+use pilsner_daemon::{Endpoint, init_home};
+use serde_json::{Value, json};
+use std::{
+    fs::{File, Metadata, OpenOptions, TryLockError},
+    io::ErrorKind,
+    net::{Ipv4Addr, Ipv6Addr, SocketAddr},
+    path::{Component, Path, PathBuf},
+    process::{Command, Stdio},
+    time::Duration,
+};
+use tokio::time::{Instant, sleep, timeout_at};
+
+const POLL: Duration = Duration::from_millis(50);
+const PROBE: Duration = Duration::from_millis(1200);
+const LOG: &str = "logs/daemon.log";
+
+#[derive(Args, Default)]
+pub(super) struct Launch {
+    #[arg(long)]
+    listen: Option<String>,
+    #[arg(long)]
+    web: Option<PathBuf>,
+}
+
+#[derive(Args, Default)]
+pub(super) struct Start {
+    #[command(flatten)]
+    launch: Launch,
+    /// Readiness deadline in seconds.
+    #[arg(long, value_parser = deadline)]
+    timeout: Option<Duration>,
+}
+
+#[derive(Args)]
+pub(super) struct Stop {
+    /// Graceful shutdown deadline in seconds (default: 15).
+    #[arg(long, value_parser = deadline)]
+    timeout: Option<Duration>,
+}
+
+pub(super) enum Operation {
+    Start(Start),
+    Stop(Stop),
+    Restart(Start),
+}
+
+fn deadline(raw: &str) -> std::result::Result<Duration, &'static str> {
+    let seconds: f64 = raw.parse().map_err(|_| "Expected a number of seconds.")?;
+    if !seconds.is_finite() || seconds <= 0.0 || seconds > 600.0 {
+        return Err("Timeout must be greater than zero and at most 600 seconds.");
+    }
+    Ok(Duration::from_millis((seconds * 1000.0).ceil() as u64))
+}
+
+pub(super) async fn foreground(home: PathBuf, host: Option<&str>, launch: Launch) -> Result<()> {
+    ensure!(
+        unscoped(),
+        "Run the daemon outside an agent or workspace launch."
+    );
+    ensure!(
+        host.is_none(),
+        "Running a daemon requires a local Pilsner home."
+    );
+    check_home(&home).context("The selected Pilsner home or a runtime path is unsafe.")?;
+    pilsner_daemon::serve(home, launch.listen, launch.web).await
+}
+
+struct Failure(&'static str, &'static str);
+type Outcome<T> = std::result::Result<T, Failure>;
+
+const UNSAFE: Failure = Failure(
+    "DAEMON_HOME_UNSAFE",
+    "The selected Pilsner home or a runtime path is unsafe. Use a private home without symlinks.",
+);
+const NOT_READY: Failure = Failure(
+    "DAEMON_NOT_READY",
+    "The daemon owns this home, but its identity and readiness could not be verified.",
+);
+const REPLACED: Failure = Failure(
+    "DAEMON_REPLACED",
+    "The daemon or its published endpoint changed during this operation.",
+);
+const START_FAILED: Failure = Failure(
+    "DAEMON_START_FAILED",
+    "The daemon exited or never reported ready. Check daemon status and logs.",
+);
+const STOP_FAILED: Failure = Failure(
+    "DAEMON_STOP_NOT_CONFIRMED",
+    "Daemon shutdown could not be confirmed. Check daemon status before retrying.",
+);
+const CONNECT_FAILED: Failure = Failure(
+    "DAEMON_UNREACHABLE",
+    "Could not connect to the selected daemon. Check daemon status and authentication.",
+);
+
+fn unscoped() -> bool {
+    Scope::from_env().is_ok_and(|scope| !scope.is_bound())
+}
+
+pub(super) async fn execute(
+    home: &Path,
+    host: Option<&str>,
+    key: Option<&str>,
+    op: Operation,
+    format: Format,
+) -> Result<()> {
+    let result = if !unscoped() {
+        Err(Failure(
+            "DAEMON_LIFECYCLE_SCOPE",
+            "Manage the daemon outside an agent or workspace launch.",
+        ))
+    } else {
+        match (op, host) {
+            (Operation::Stop(stop), Some(host)) => remote_stop(home, host, key, stop).await,
+            (Operation::Start(_) | Operation::Restart(_), Some(_)) => Err(Failure(
+                "DAEMON_LIFECYCLE_LOCAL_ONLY",
+                "Starting or restarting a daemon requires a local Pilsner home.",
+            )),
+            (op, None) => local(home, key, op).await,
+        }
+    };
+    let report = result.map_err(|Failure(code, message)| {
+        if matches!(format.output, Output::Table) {
+            anyhow!("{message}")
+        } else {
+            RenderedError(structured(
+                format.output,
+                &json!({"error":{"code":code,"message":message}}),
+            ))
+            .into()
+        }
+    })?;
+    report.render(format);
+    Ok(())
+}
+
+struct Report {
+    view: Value,
+    legacy: Value,
+    id: String,
+    text: String,
+}
+
+impl Report {
+    fn render(self, format: Format) {
+        if format.quiet {
+            println!("{}", self.id);
+        } else if format.raw_json {
+            println!("{}", self.legacy);
+        } else if matches!(format.output, Output::Table) {
+            println!("{}", self.text);
+        } else {
+            println!("{}", structured(format.output, &self.view));
+        }
+    }
+}
+
+struct Ready {
+    endpoint: Endpoint,
+    snapshot: Value,
+    client: Client,
+}
+
+async fn local(home: &Path, key: Option<&str>, op: Operation) -> Outcome<Report> {
+    let exists = check_home(home).map_err(|_| UNSAFE)?;
+    match op {
+        Operation::Start(start) => {
+            let end = Instant::now() + start.timeout.unwrap_or(Duration::from_secs(30));
+            init_home(home).map_err(|_| UNSAFE)?;
+            let _lock = lock(home)?;
+            let (ready, spawned) = start_local(home, start.launch, end, None).await?;
+            let action = if spawned {
+                "started"
+            } else {
+                "already_running"
+            };
+            Ok(start_report(home, ready, action))
+        }
+        Operation::Stop(stop) => {
+            let end = Instant::now() + stop.timeout.unwrap_or(Duration::from_secs(15));
+            let pid = if exists && owned(home)? {
+                let _lock = lock(home)?;
+                match wait_ready(home, end).await? {
+                    Some(ready) => Some(stop_local(home, ready, key, end).await?.0.pid),
+                    None => None,
+                }
+            } else {
+                None
+            };
+            let action = if pid.is_some() {
+                "stopped"
+            } else {
+                "not_running"
+            };
+            Ok(Report {
+                view: json!({
+                    "action":action,"home":home,"pid":pid,"forced":false,"usedLifecycleRpc":pid.is_some()
+                }),
+                legacy: json!({"stopping":pid.is_some()}),
+                id: action.into(),
+                text: format!(
+                    "{}: {}",
+                    action.replace('_', " "),
+                    home.to_string_lossy().escape_debug()
+                ),
+            })
+        }
+        Operation::Restart(start) => {
+            let end = Instant::now() + start.timeout.unwrap_or(Duration::from_secs(45));
+            if !exists || !owned(home)? {
+                return Err(Failure(
+                    "DAEMON_NOT_RUNNING",
+                    "The selected daemon is not running. Use pilsner daemon start.",
+                ));
+            }
+            let _lock = lock(home)?;
+            let ready = wait_ready(home, end).await?.ok_or(REPLACED)?;
+            check_launch(home, &start.launch)?;
+            let (old, acknowledged) = stop_local(home, ready, key, end).await?;
+            let (ready, _) = start_local(home, start.launch, end, Some(&old)).await?;
+            let pid = ready.endpoint.pid;
+            Ok(Report {
+                view: json!({
+                    "action":"restarted","target":home,"supervisorPid":null,
+                    "previousWorkerPid":old.pid,"workerPid":pid,"acknowledged":acknowledged
+                }),
+                legacy: ready.snapshot,
+                id: "restarted".into(),
+                text: format!(
+                    "Restarted worker {} -> {pid} at {}.",
+                    old.pid,
+                    home.to_string_lossy().escape_debug()
+                ),
+            })
+        }
+    }
+}
+
+fn start_report(home: &Path, ready: Ready, action: &str) -> Report {
+    let Endpoint { pid, listen, .. } = ready.endpoint;
+    let log = home.join(LOG);
+    Report {
+        view: json!({"action":action,"home":home,"pid":pid,"listen":listen,"logPath":log}),
+        legacy: ready.snapshot,
+        id: pid.to_string(),
+        text: format!(
+            "{}: PID {pid}, listening on {listen}\nLogs: {}",
+            if action == "started" {
+                "Started"
+            } else {
+                "Already running"
+            },
+            log.to_string_lossy().escape_debug()
+        ),
+    }
+}
+
+async fn start_local(
+    home: &Path,
+    launch: Launch,
+    end: Instant,
+    previous: Option<&Endpoint>,
+) -> Outcome<(Ready, bool)> {
+    if let Some(ready) = wait_ready(home, end).await? {
+        return if previous.is_none() {
+            Ok((ready, false))
+        } else {
+            Err(REPLACED)
+        };
+    }
+    check_launch(home, &launch)?;
+    if Instant::now() >= end {
+        return Err(START_FAILED);
+    }
+    let log = open_log(home)?;
+    let mut command = Command::new(std::env::current_exe().map_err(|_| START_FAILED)?);
+    command.arg("--home").arg(home).args(["daemon", "run"]);
+    for name in [
+        "PILSNER_HOST",
+        "PILSNER_AGENT_ID",
+        "PILSNER_WORKSPACE_ID",
+        "PILSNER_AGENT_SERVER_ID",
+        "PILSNER_PASSWORD",
+    ] {
+        command.env_remove(name);
+    }
+    if let Some(listen) = launch.listen {
+        command.arg("--listen").arg(listen);
+    }
+    if let Some(web) = launch.web {
+        command.arg("--web").arg(web);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x00000008 | 0x00000200);
+    }
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(log.try_clone().map_err(|_| START_FAILED)?)
+        .stderr(log)
+        .spawn()
+        .map_err(|_| START_FAILED)?;
+    let pid = child.id();
+    while Instant::now() < end {
+        if child.try_wait().map_err(|_| START_FAILED)?.is_some() {
+            return Err(START_FAILED);
+        }
+        if owned(home)?
+            && let Some(ready) = probe(home, Some(pid), end).await
+        {
+            if previous
+                .is_some_and(|old| old.pid == pid || old.server_id != ready.endpoint.server_id)
+            {
+                return Err(REPLACED);
+            }
+            return Ok((ready, true));
+        }
+        pause(end).await;
+    }
+    // The child may still be recovering storage; do not kill it after a readiness timeout.
+    Err(START_FAILED)
+}
+
+async fn wait_ready(home: &Path, end: Instant) -> Outcome<Option<Ready>> {
+    while owned(home)? {
+        if Instant::now() >= end {
+            return Err(NOT_READY);
+        }
+        if let Some(ready) = probe(home, None, end).await {
+            return Ok(Some(ready));
+        }
+        pause(end).await;
+    }
+    Ok(None)
+}
+
+async fn stop_local(
+    home: &Path,
+    mut ready: Ready,
+    key: Option<&str>,
+    end: Instant,
+) -> Outcome<(Endpoint, bool)> {
+    if !owned(home)? || !matches_endpoint(home, &ready.endpoint) {
+        return Err(REPLACED);
+    }
+    let acknowledgement = shutdown(&mut ready.client, key, end).await;
+    // The daemon closes this request's connection on shutdown. A subsequent local
+    // lock release proves ownership ended even if the acknowledgement was lost.
+    drop(ready.client);
+    loop {
+        if !owned(home)? {
+            return Ok((ready.endpoint, acknowledgement.is_ok()));
+        }
+        // The departing daemon removes its endpoint shortly before unlocking.
+        if let Ok(Some(other)) = endpoint(home)
+            && !same_endpoint(&other, &ready.endpoint)
+        {
+            return Err(REPLACED);
+        }
+        if Instant::now() >= end {
+            return Err(STOP_FAILED);
+        }
+        pause(end).await;
+    }
+}
+
+async fn remote_stop(home: &Path, host: &str, key: Option<&str>, stop: Stop) -> Outcome<Report> {
+    let end = Instant::now() + stop.timeout.unwrap_or(Duration::from_secs(15));
+    // The SSH connector owns its deadline and reaps a failed startup.
+    let mut client = if host.starts_with("ssh://") {
+        crate::connect(home, Some(host))
+            .await
+            .map_err(|_| CONNECT_FAILED)?
+    } else {
+        timeout_at(end, crate::connect(home, Some(host)))
+            .await
+            .map_err(|_| CONNECT_FAILED)?
+            .map_err(|_| CONNECT_FAILED)?
+    };
+    let result = shutdown(&mut client, key, end).await;
+    let _ = client.close().await;
+    result?;
+    Ok(Report {
+        view: json!({"action":"shutdown_requested","host":"Remote endpoint"}),
+        legacy: json!({"stopping":true}),
+        id: "shutdown_requested".into(),
+        text: "Shutdown requested; remote process exit was not verified.".into(),
+    })
+}
+
+async fn shutdown(client: &mut Client, key: Option<&str>, end: Instant) -> Outcome<()> {
+    let result = timeout_at(end, async {
+        match key {
+            Some(key) => client.request_keyed("daemon.stop", json!({}), key).await,
+            None => client.request("daemon.stop", json!({})).await,
+        }
+    })
+    .await
+    .map_err(|_| STOP_FAILED)?
+    .map_err(|_| STOP_FAILED)?;
+    if result["stopping"] == true {
+        Ok(())
+    } else {
+        Err(STOP_FAILED)
+    }
+}
+
+async fn pause(end: Instant) {
+    sleep(POLL.min(end.saturating_duration_since(Instant::now()))).await;
+}
+
+async fn probe(home: &Path, child: Option<u32>, end: Instant) -> Option<Ready> {
+    timeout_at(end.min(Instant::now() + PROBE), async {
+        let ep = endpoint(home).ok().flatten()?;
+        if ep.pid <= 1 || ep.server_id.is_empty() || child.is_some_and(|pid| pid != ep.pid) {
+            return None;
+        }
+        let socket = local_socket(ep.listen.parse().ok()?)?;
+        let token = credential(home).ok()?;
+        if token.is_empty() {
+            return None;
+        }
+        let mut client = Client::connect(&format!("ws://{socket}/ws"), Auth::Local(token))
+            .await
+            .ok()?;
+        if client.info["serverId"] != ep.server_id {
+            return None;
+        }
+        let status = client.request("status", json!({})).await.ok()?;
+        if status["status"] != "running"
+            || status["pid"] != ep.pid
+            || status["serverId"] != ep.server_id
+            || !status["version"].is_string()
+            || !owned(home).ok()?
+            || !matches_endpoint(home, &ep)
+        {
+            return None;
+        }
+        let snapshot = json!({
+            "status":"running","pid":ep.pid,"serverId":ep.server_id,"version":status["version"],
+        });
+        Some(Ready {
+            endpoint: ep,
+            snapshot,
+            client,
+        })
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+fn local_socket(mut address: SocketAddr) -> Option<SocketAddr> {
+    if address.ip().is_unspecified() {
+        address.set_ip(if address.is_ipv4() {
+            Ipv4Addr::LOCALHOST.into()
+        } else {
+            Ipv6Addr::LOCALHOST.into()
+        });
+    }
+    address.ip().is_loopback().then_some(address)
+}
+
+fn matches_endpoint(home: &Path, wanted: &Endpoint) -> bool {
+    endpoint(home).is_ok_and(|ep| ep.is_some_and(|ep| same_endpoint(&ep, wanted)))
+}
+
+fn same_endpoint(a: &Endpoint, b: &Endpoint) -> bool {
+    a.pid == b.pid && a.server_id == b.server_id && a.listen == b.listen
+}
+
+fn check_launch(home: &Path, start: &Launch) -> Outcome<()> {
+    let config = pilsner_daemon::Config::read(home).map_err(|_| START_FAILED)?;
+    let listen = start.listen.as_deref().unwrap_or(&config.listen);
+    let addr = listen.parse::<SocketAddr>().map_err(|_| START_FAILED)?;
+    if local_socket(addr).is_none() || (!addr.ip().is_loopback() && !config.allow_remote) {
+        return Err(Failure(
+            "DAEMON_LOCAL_LISTENER_REQUIRED",
+            "Background lifecycle control needs a loopback or permitted wildcard listener.",
+        ));
+    }
+    Ok(())
+}
+
+fn check_home(home: &Path) -> Result<bool> {
+    ensure!(home.is_absolute() && home.parent().is_some() && !home.ends_with(".paseo"));
+    let mut prefix = PathBuf::new();
+    for part in home.components() {
+        ensure!(!matches!(part, Component::ParentDir), "invalid home path");
+        prefix.push(part);
+        if let Some(meta) = metadata(&prefix)? {
+            ensure!(meta.is_dir());
+            if prefix == home {
+                private_dir(&meta)?;
+            }
+        } else {
+            return Ok(false);
+        }
+    }
+    for child in [
+        "data",
+        "runtime",
+        "identities",
+        "worktrees",
+        "logs",
+        "backups",
+        "cache",
+        "models",
+    ] {
+        if let Some(meta) = metadata(&home.join(child))? {
+            ensure!(meta.is_dir());
+            private_dir(&meta)?;
+        }
+    }
+    for file in [
+        LOG,
+        "config.json",
+        "runtime/host.lock",
+        "runtime/lifecycle.lock",
+        "runtime/local-credential",
+        "runtime/endpoint.json",
+    ] {
+        check_file(&home.join(file))?;
+    }
+    Ok(true)
+}
+
+fn metadata(path: &Path) -> Result<Option<Metadata>> {
+    let meta = match path.symlink_metadata() {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(err.into()),
+    };
+    ensure!(!meta.is_symlink());
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        ensure!(
+            meta.file_attributes() & 0x400 == 0,
+            "unexpected reparse point"
+        );
+    }
+    Ok(Some(meta))
+}
+
+fn private_dir(meta: &Metadata) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        ensure!(meta.permissions().mode() & 0o077 == 0);
+    }
+    #[cfg(not(unix))]
+    let _ = meta;
+    Ok(())
+}
+
+fn check_file(path: &Path) -> Result<()> {
+    if let Some(meta) = metadata(path)? {
+        ensure!(meta.is_file());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            ensure!(meta.nlink() == 1);
+        }
+    }
+    Ok(())
+}
+
+fn lock(home: &Path) -> Outcome<File> {
+    let path = home.join("runtime/lifecycle.lock");
+    check_file(&path).map_err(|_| UNSAFE)?;
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    private_file(&mut options);
+    let lock = options.open(path).map_err(|_| UNSAFE)?;
+    match lock.try_lock() {
+        Ok(()) => Ok(lock),
+        Err(TryLockError::WouldBlock) => Err(Failure(
+            "DAEMON_LIFECYCLE_BUSY",
+            "Another lifecycle command is managing this Pilsner home.",
+        )),
+        Err(TryLockError::Error(_)) => Err(UNSAFE),
+    }
+}
+
+fn open_log(home: &Path) -> Outcome<File> {
+    let path = home.join(LOG);
+    check_file(&path).map_err(|_| UNSAFE)?;
+    let mut options = OpenOptions::new();
+    options.create(true).append(true);
+    private_file(&mut options);
+    options.open(path).map_err(|_| START_FAILED)
+}
+
+fn private_file(options: &mut OpenOptions) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    #[cfg(not(unix))]
+    let _ = options;
+}
+
+#[cfg(unix)]
+fn runtime(home: &Path) -> Result<Option<pilsner_daemon::config_home::Runtime>> {
+    match pilsner_daemon::config_home::Home::open(home)? {
+        Some(home) => home.runtime(),
+        None => Ok(None),
+    }
+}
+
+fn endpoint(home: &Path) -> Result<Option<Endpoint>> {
+    #[cfg(unix)]
+    return match runtime(home)? {
+        Some(runtime) => runtime.endpoint(),
+        None => Ok(None),
+    };
+    #[cfg(not(unix))]
+    bounded_runtime(home, "endpoint.json")?
+        .map(|bytes| serde_json::from_slice(&bytes).map_err(Into::into))
+        .transpose()
+}
+
+fn credential(home: &Path) -> Result<String> {
+    #[cfg(unix)]
+    return runtime(home)?.context("missing runtime")?.credential();
+    #[cfg(not(unix))]
+    Ok(String::from_utf8(
+        bounded_runtime(home, "local-credential")?.context("missing credential")?,
+    )?)
+}
+
+fn owned(home: &Path) -> Outcome<bool> {
+    fn held(home: &Path) -> Result<bool> {
+        #[cfg(unix)]
+        return match runtime(home)? {
+            Some(runtime) => runtime.is_owned(),
+            None => Ok(false),
+        };
+        #[cfg(not(unix))]
+        {
+            let path = home.join("runtime/host.lock");
+            check_file(&path)?;
+            let file = match File::open(path) {
+                Ok(file) => file,
+                Err(err) if err.kind() == ErrorKind::NotFound => return Ok(false),
+                Err(err) => return Err(err.into()),
+            };
+            match file.try_lock_shared() {
+                Ok(()) => Ok(false),
+                Err(TryLockError::WouldBlock) => Ok(true),
+                Err(TryLockError::Error(err)) => Err(err.into()),
+            }
+        }
+    }
+    held(home).map_err(|_| UNSAFE)
+}
+
+#[cfg(not(unix))]
+fn bounded_runtime(home: &Path, name: &str) -> Result<Option<Vec<u8>>> {
+    use std::io::Read;
+    let path = home.join("runtime").join(name);
+    check_file(&path)?;
+    let mut bytes = Vec::new();
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(err.into()),
+    };
+    file.take(8193).read_to_end(&mut bytes)?;
+    ensure!(bytes.len() <= 8192);
+    Ok(Some(bytes))
+}
