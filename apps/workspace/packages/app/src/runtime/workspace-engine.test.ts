@@ -162,6 +162,58 @@ describe.runIf(Boolean(wasm))("Rust workspace projections", () => {
     },
   );
 
+  it("joins reversed live fragments after paging without crossing a turn boundary", async () => {
+    const call = await rust();
+    const event = (seq: number, text: string): AgentStreamReducerEvent => ({
+      seq, epoch: "one", timestamp: new Date(seq), event: {
+        type: "timeline", provider: "claude",
+        item: { type: "assistant_message", text, messageId: "reply" },
+      },
+    });
+    const page = processTimelineResponse({
+      payload: {
+        agentId: "fixture", direction: "tail", projection: "projected", reset: false,
+        epoch: "one", window: { minSeq: 1, maxSeq: 40, nextSeq: 41 },
+        startCursor: { seq: 40 }, endCursor: { seq: 40 },
+        entries: [], error: null, hasNewer: false, hasOlder: true,
+      },
+      currentTail: [], currentHead: [],
+      isInitializing: true, hasActiveInitDeferred: true,
+      initRequestDirection: "tail", sendingClientMessageIds: [],
+      currentCursor: undefined,
+    });
+    const args = {
+      events: [event(42, " world"), event(41, "Hello"), event(42, " duplicate"), event(40, " replay")],
+      currentTail: page.tail, currentHead: page.head,
+      currentCursor: page.cursor ?? { epoch: "one", startSeq: 40, endSeq: 40 },
+    };
+    let receivedOrder: unknown;
+    const timed: typeof call = <Result>(request: object) => {
+      const result = call<Result>(request);
+      if ("kind" in request && request.kind === "timeline_batch") {
+        receivedOrder = (result as { order?: number[] } | undefined)?.order;
+      }
+      return result;
+    };
+    const result = processAgentStreamEvents(args, timed);
+    expect(receivedOrder).toEqual([3, 1, 0, 2]);
+    expect(result).toEqual(processAgentStreamEvents(args, () => undefined));
+    expect(result.head).toMatchObject([{ text: "Hello world" }]);
+    expect(result.cursor?.endSeq).toBe(42);
+    expect(result.sideEffects).toEqual([]);
+
+    const barrier: AgentStreamReducerEvent = {
+      seq: undefined, epoch: undefined, timestamp: new Date(42),
+      event: { type: "turn_completed", provider: "claude" },
+    };
+    const split = processAgentStreamEvents({
+      ...args, events: [event(42, " world"), barrier, event(41, "Hello")],
+    }, call);
+    expect(split.cursor?.endSeq).toBe(41);
+    expect(split.sideEffects.length).toBe(1);
+    expect(split.head).toMatchObject([{ text: "Hello" }]);
+  });
+
   it("uses one live recovery plan and applies overlapping canonical rewinds by anchor", async () => {
     const call = await rust();
     const requests: object[] = [];

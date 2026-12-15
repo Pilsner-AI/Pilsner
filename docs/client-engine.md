@@ -67,3 +67,13 @@ To reproduce, run the unit project for
 `src/agent-stream/chat-outline/rust-index.test.ts` with
 `PILSNER_PROFILE_OUTLINE=1` and `PILSNER_TEST_WORKSPACE_WASM` pointing to the
 built WASM asset.
+
+## Reordered live frames
+
+During an animation-frame batch, the live planner can recover adjacent
+source rows that arrived in reverse order. It keeps duplicates stable and
+orders at most 64 events within the epoch already certified by the cursor.
+Rewinds, provider switches, unpositioned events and foreign epochs keep
+their arrival ordering. The commit uses the progressed cursor even when
+the last packet was a stale replay. Multibatch gaps still use canonical
+catch-up; this planner does not retain event payloads across batches.

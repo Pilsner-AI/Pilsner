@@ -1,7 +1,7 @@
 import type { WorkspaceEngine } from "./workspace-engine";
 
 export interface TimelineBatchPosition {
-  kind: "timeline" | "rewind";
+  kind: "timeline" | "rewind" | "barrier";
   epoch: string;
   seq: number;
 }
@@ -47,24 +47,69 @@ export type TimelineBatchAction = "overlay" | "append" | "start" | "reset" | "re
 
 const actions = new Set(["overlay", "append", "start", "reset", "recover", "drop"]);
 
+interface TimelineBatchPlan {
+  actions?: (TimelineBatchAction | null)[];
+  order?: number[];
+}
+
+const MAX_REORDER_RUN = 64;
+
+function fallbackOrder(epoch: string, events: (TimelineBatchPosition | null)[]): number[] | undefined {
+  let order: number[] | undefined;
+  for (let start = 0; start < events.length;) {
+    const first = events[start];
+    if (first && first.epoch !== epoch) break;
+    if (first?.kind !== "timeline") {
+      start++;
+      continue;
+    }
+    let end = start + 1;
+    let reordered = false;
+    let valid = Number.isSafeInteger(first.seq) && first.seq >= 0;
+    for (; end < events.length; end++) {
+      const next = events[end];
+      if (next?.kind !== "timeline" || next.epoch !== epoch) break;
+      reordered ||= next.seq < events[end - 1]!.seq;
+      valid &&= Number.isSafeInteger(next.seq) && next.seq >= 0;
+    }
+    if (valid && reordered && end - start <= MAX_REORDER_RUN) {
+      order ??= events.map((_, index) => index);
+      const sorted = order.slice(start, end).sort((a, b) => events[a]!.seq - events[b]!.seq);
+      order.splice(start, sorted.length, ...sorted);
+    }
+    start = end;
+  }
+  return order;
+}
+
 export function planTimelineBatch(
-  engine: WorkspaceEngine,
+  engine: WorkspaceEngine | undefined,
   cursor: { epoch: string; endSeq: number } | undefined,
   authoritative: boolean,
   events: (TimelineBatchPosition | null)[],
-): (TimelineBatchAction | null)[] | undefined {
+): TimelineBatchPlan | undefined {
   if (!events.some(Boolean)) return;
-  const result = engine<unknown>({
+  const result = engine?.<TimelineBatchPlan>({
     kind: "timeline_batch",
     cursor: cursor ? { epoch: cursor.epoch, endSeq: cursor.endSeq } : null,
     authoritative,
     events,
+    reconcile: true,
   });
-  if (
-    Array.isArray(result) &&
-    result.length === events.length &&
-    result.every((action, index) => (events[index] === null ? action === null : actions.has(action)))
-  ) {
-    return result;
+  if (result?.actions?.length === events.length) {
+    const { actions: decisions, order } = result;
+    if (
+      (order === undefined || (
+        Array.isArray(order) && order.length === events.length && new Set(order).size === events.length
+        && order.every((index) => Number.isInteger(index) && index >= 0 && index < events.length)
+      ))
+      && Array.isArray(decisions)
+      && decisions.every((action, index) => (
+        events[order?.[index] ?? index] === null ? action === null : actions.has(action!)
+      ))
+    ) return result;
   }
+  return authoritative && cursor && events.length <= 4096
+    ? { order: fallbackOrder(cursor.epoch, events) }
+    : undefined;
 }

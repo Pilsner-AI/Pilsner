@@ -121,6 +121,26 @@ function applySynced(agentId: string, seq: number): void {
 afterEach(() => useSessionStore.getState().clearSession(SERVER_ID));
 
 describe("viewed timeline persistence", () => {
+  it("advances the committed cursor despite a trailing replay in an out-of-order render batch", () => {
+    useSessionStore.getState().initializeSession(SERVER_ID, null);
+    applySynced(AGENT_ID, 4);
+    const owner = createOwner({ readTimeline: async () => undefined, commitTimeline: () => undefined });
+    try {
+      for (const [seq, text] of [[6, " world"], [5, "Hello"], [4, " stale"]] as const) {
+        owner.applyStreamEvent(AGENT_ID, {
+          event: { type: "timeline", provider: "codex", item: { type: "assistant_message", text, messageId: "reply" } },
+          seq, epoch: "epoch-1", timestamp: new Date(seq),
+        });
+      }
+      owner.flushStreamAgent(AGENT_ID);
+      const session = useSessionStore.getState().sessions[SERVER_ID];
+      expect(session?.agentTimelineCursor.get(AGENT_ID)?.endSeq).toBe(6);
+      expect(session?.agentStreamHead.get(AGENT_ID)).toMatchObject([{ text: "Hello world" }]);
+    } finally {
+      owner.dispose();
+    }
+  });
+
   it("keeps one complete reply when live chunks arrive before a cached chat catches up", async () => {
     useSessionStore.getState().initializeSession(SERVER_ID, null);
     const partial = "Paragraph 1. Paragraph 2.";

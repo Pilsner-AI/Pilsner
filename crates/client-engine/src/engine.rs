@@ -87,7 +87,7 @@ impl ClientEngine {
             WorkspaceRequest::DraftMerge { rows } => {
                 serde_json::to_vec(&drafts::select(rows)?).ok()
             }
-            WorkspaceRequest::TimelineBatch(batch) => serde_json::to_vec(&batch.plan()?).ok(),
+            WorkspaceRequest::TimelineBatch(batch) => batch.process(),
             WorkspaceRequest::TimelineRetirements { ranges } => {
                 serde_json::to_vec(&timeline::merge_retirements(ranges)?).ok()
             }

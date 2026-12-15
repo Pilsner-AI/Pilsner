@@ -2,6 +2,7 @@
 use serde::{Deserialize, Serialize};
 
 const MAX_EVENTS: usize = 4096;
+const MAX_REORDER_RUN: usize = 64;
 const MAX_JS_SEQ: u64 = (1 << 53) - 1;
 
 #[derive(Deserialize)]
@@ -10,6 +11,8 @@ pub(crate) struct Batch {
     cursor: Option<Cursor>,
     authoritative: bool,
     events: Vec<Option<Event>>,
+    #[serde(default)]
+    reconcile: bool,
 }
 
 #[derive(Deserialize)]
@@ -31,6 +34,7 @@ struct Event {
 enum Kind {
     Timeline,
     Rewind,
+    Barrier,
 }
 
 #[derive(Serialize)]
@@ -45,47 +49,99 @@ pub(crate) enum Action {
 }
 
 impl Batch {
-    pub(crate) fn plan(&self) -> Option<Vec<Option<Action>>> {
+    pub(crate) fn process(&self) -> Option<Vec<u8>> {
         if self.events.len() > MAX_EVENTS
             || self.cursor.as_ref().is_some_and(|c| c.end_seq > MAX_JS_SEQ)
             || self.events.iter().flatten().any(|e| e.seq > MAX_JS_SEQ)
         {
             return None;
         }
+        let mut order: Vec<_> = (0..self.events.len()).collect();
+        if self.reconcile
+            && self.authoritative
+            && let Some(cursor) = &self.cursor
+        {
+            self.reconcile_order(&cursor.epoch, &mut order);
+        }
+        let actions = self.plan(&order);
+        if !self.reconcile {
+            return serde_json::to_vec(&actions).ok();
+        }
+        #[derive(Serialize)]
+        struct Planned {
+            actions: Vec<Option<Action>>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            order: Option<Vec<usize>>,
+        }
+        let order = order
+            .iter()
+            .copied()
+            .ne(0..self.events.len())
+            .then_some(order);
+        serde_json::to_vec(&Planned { actions, order }).ok()
+    }
+
+    fn reconcile_order(&self, epoch: &str, order: &mut [usize]) {
+        let mut start = 0;
+        while start < self.events.len() {
+            let event = self.events[start].as_ref();
+            if event.is_some_and(|event| event.epoch != epoch) {
+                // A different epoch must go through the normal reset/recovery path.
+                break;
+            }
+            if !event.is_some_and(|event| event.kind == Kind::Timeline) {
+                start += 1;
+                continue;
+            }
+            let mut end = start + 1;
+            while self
+                .events
+                .get(end)
+                .and_then(Option::as_ref)
+                .is_some_and(|event| event.epoch == epoch && event.kind == Kind::Timeline)
+            {
+                end += 1;
+            }
+            if end - start <= MAX_REORDER_RUN {
+                order[start..end].sort_by_key(|&index| self.events[index].as_ref().unwrap().seq);
+            }
+            start = end;
+        }
+    }
+
+    fn plan(&self, order: &[usize]) -> Vec<Option<Action>> {
         let mut cursor = self.cursor.as_ref().map(|c| (c.epoch.as_str(), c.end_seq));
-        Some(
-            self.events
-                .iter()
-                .map(|event| {
-                    let Event { kind, epoch, seq } = event.as_ref()?;
-                    let same_epoch_end = cursor.filter(|(previous, _)| *previous == epoch);
-                    let action = if !self.authoritative {
-                        Action::Overlay
-                    } else if let Some((_, end)) = same_epoch_end {
-                        if *seq <= end {
-                            Action::Drop
-                        } else if *seq == end + 1 {
-                            cursor = Some((epoch, *seq));
-                            Action::Append
-                        } else {
-                            Action::Recover
-                        }
-                    } else if cursor.is_none() && *seq == 1 {
-                        cursor = Some((epoch, *seq));
-                        Action::Start
-                    } else if *kind == Kind::Rewind {
-                        // Wait for a page to install a different epoch before retiring its rows.
+        order
+            .iter()
+            .map(|&index| {
+                let Event { kind, epoch, seq } = self.events[index].as_ref()?;
+                let same_epoch_end = cursor.filter(|(previous, _)| *previous == epoch);
+                let action = if !self.authoritative {
+                    Action::Overlay
+                } else if let Some((_, end)) = same_epoch_end {
+                    if *seq <= end {
                         Action::Drop
-                    } else if *seq == 1 {
+                    } else if *seq == end + 1 {
                         cursor = Some((epoch, *seq));
-                        Action::Reset
+                        Action::Append
                     } else {
                         Action::Recover
-                    };
-                    Some(action)
-                })
-                .collect(),
-        )
+                    }
+                } else if cursor.is_none() && *seq == 1 {
+                    cursor = Some((epoch, *seq));
+                    Action::Start
+                } else if *kind == Kind::Rewind {
+                    // Wait for a page to install a different epoch before retiring its rows.
+                    Action::Drop
+                } else if *seq == 1 {
+                    cursor = Some((epoch, *seq));
+                    Action::Reset
+                } else {
+                    Action::Recover
+                };
+                Some(action)
+            })
+            .collect()
     }
 }
 
@@ -144,6 +200,33 @@ mod tests {
             json!([
                 "recover", "drop", "append", "append", "drop", "recover", "reset", null, "append"
             ])
+        );
+    }
+
+    #[test]
+    fn a_reordered_run_cannot_cross_a_rewind_or_a_foreign_epoch() {
+        let batch = json!({
+            "kind": "timeline_batch", "authoritative": true, "reconcile": true,
+            "cursor": {"epoch": "a", "endSeq": 3},
+            "events": [
+                {"kind":"timeline","epoch":"a","seq":5},
+                {"kind":"timeline","epoch":"a","seq":4},
+                {"kind":"timeline","epoch":"a","seq":5},
+                {"kind":"rewind","epoch":"a","seq":6},
+                {"kind":"timeline","epoch":"b","seq":2},
+                {"kind":"timeline","epoch":"b","seq":1},
+                {"kind":"timeline","epoch":"b","seq":2}
+            ]
+        });
+        let bytes = ClientEngine::default()
+            .process_workspace(&serde_json::to_vec(&batch).unwrap())
+            .unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&bytes).unwrap(),
+            json!({
+                "order": [1, 0, 2, 3, 4, 5, 6],
+                "actions": ["append","append","drop","append","recover","reset","append"]
+            })
         );
     }
 

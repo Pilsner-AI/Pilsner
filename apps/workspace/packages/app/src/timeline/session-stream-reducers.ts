@@ -1929,7 +1929,7 @@ function liveTimelinePosition({
   if (typeof epoch !== "string" || typeof seq !== "number") return null;
   if (event.type === "rewind") return { kind: "rewind", epoch, seq };
   if (event.type !== "timeline") return null;
-  return { kind: "timeline", epoch, seq };
+  return { kind: event.item.type === "provider_switch" ? "barrier" : "timeline", epoch, seq };
 }
 
 export function processAgentStreamEvents(
@@ -1958,16 +1958,15 @@ export function processAgentStreamEvents(
   const acknowledgedClientMessageIds = new Set<string>();
   const sideEffects: AgentStreamReducerSideEffect[] = [];
   const projection = engine ?? readWorkspaceEngine();
-  const plan =
-    projection &&
-    planTimelineBatch(
-      projection,
-      input.currentCursor,
-      input.hasAuthoritativeBaseline !== false,
-      input.events.map(liveTimelinePosition),
-    );
+  const plan = planTimelineBatch(
+    projection,
+    input.currentCursor,
+    input.hasAuthoritativeBaseline !== false,
+    input.events.map(liveTimelinePosition),
+  );
 
-  for (const [index, reducerEvent] of input.events.entries()) {
+  for (let index = 0; index < input.events.length; index++) {
+    const reducerEvent = input.events[plan?.order?.[index] ?? index]!;
     const result = applyPlannedAgentStreamEvent(
       {
         event: reducerEvent.event,
@@ -1979,7 +1978,7 @@ export function processAgentStreamEvents(
         hasAuthoritativeBaseline: input.hasAuthoritativeBaseline,
         timestamp: reducerEvent.timestamp,
       },
-      plan?.[index] ?? undefined,
+      plan?.actions?.[index] ?? undefined,
     );
 
     tail = result.tail;
@@ -2255,18 +2254,10 @@ export function createSessionAgentStreamReducerQueue(
       }
       if (result.cursorChanged && result.cursor) {
         const nextCursor = result.cursor;
-        const lastEvent = events.at(-1);
         setAgentTimelineCursor(serverId, (prev) => {
           const current = prev.get(agentId);
-          if (
-            current &&
-            lastEvent &&
-            typeof lastEvent.seq === "number" &&
-            typeof lastEvent.epoch === "string" &&
-            current.epoch === lastEvent.epoch &&
-            lastEvent.seq >= current.startSeq &&
-            lastEvent.seq <= current.endSeq
-          ) {
+          // Arrival order can end with a stale duplicate after the batch advanced.
+          if (current?.epoch === nextCursor.epoch && current.endSeq > nextCursor.endSeq) {
             return prev;
           }
           if (
