@@ -13,9 +13,17 @@ use subtle::ConstantTimeEq;
 use uuid::Uuid;
 
 pub type Result<T> = std::result::Result<T, Fault>;
-type ExistingLease = (String, Vec<u8>, i64, i64, Option<String>);
+type ExistingLease = (
+    String,
+    Vec<u8>,
+    i64,
+    i64,
+    Option<String>,
+    Option<String>,
+    bool,
+);
 pub const LEASE_MS: i64 = 30_000;
-const VERSION: i64 = 1;
+const VERSION: i64 = 2;
 const WEBHOOK_LIMIT: i64 = 60;
 const SCOPES: [&str; 4] = ["configure", "dispatch", "workers", "activity"];
 
@@ -78,6 +86,7 @@ pub struct Job {
     pub prompt: String,
     pub deadline_ms: i64,
     pub attempt: i64,
+    pub agent_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -86,6 +95,9 @@ pub struct Report {
     pub lease_token: String,
     pub status: String,
     pub output: Option<Value>,
+    pub agent_id: Option<String>,
+    #[serde(default)]
+    pub session_available: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -129,7 +141,12 @@ impl Store {
         let migration = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let version: i64 = migration.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         match version {
-            0 => migration.execute_batch(include_str!("schema.sql"))?,
+            0..VERSION => {
+                if version == 0 {
+                    migration.execute_batch(include_str!("schema.sql"))?;
+                }
+                migration.execute_batch(include_str!("continuation.sql"))?;
+            }
             VERSION => {}
             _ => anyhow::bail!("unsupported Hub database version {version}"),
         }
@@ -459,20 +476,31 @@ impl Store {
         // Jobs never move to a different daemon once claimed. The pinned worker may recover
         // an expired lease and must remember the stable run ID before sending the prompt.
         let mut result: Option<Job> = tx.query_row(
-            "SELECT id,workspace,agent,prompt,deadline_ms,attempts
-             FROM runs WHERE org=?1 AND workspace IN (SELECT value FROM json_each(?2))
-               AND (state='queued' OR (state IN ('leased','running') AND worker=?3 AND lease_until_ms<=?4))
-             ORDER BY created_ms,id LIMIT 1",
+            "SELECT r.id,r.workspace,r.agent,r.prompt,r.deadline_ms,r.attempts,
+                 CASE WHEN r.state='queued' AND p.state='succeeded' AND pw.id IS NOT NULL
+                      AND p.session_available=1 THEN p.local_agent_id ELSE r.resume_agent_id END
+             FROM runs r
+             LEFT JOIN runs p ON r.continue_session=1 AND p.rowid=(
+               SELECT q.rowid FROM runs q WHERE q.org=r.org AND q.trigger_name=r.trigger_name
+               AND q.trigger_revision=r.trigger_revision AND q.rowid<r.rowid ORDER BY q.rowid DESC LIMIT 1
+             )
+             LEFT JOIN workers pw ON pw.id=p.worker AND pw.revoked_ms IS NULL
+             WHERE r.org=?1 AND r.workspace IN (SELECT value FROM json_each(?2))
+               AND ((r.state='queued'
+                 AND (p.state IS NULL OR p.state NOT IN ('queued','leased','running'))
+                 AND (p.state IS NOT 'succeeded' OR p.session_available=0 OR pw.id IS NULL OR pw.id=?3))
+                 OR (r.state IN ('leased','running') AND r.worker=?3 AND r.lease_until_ms<=?4))
+             ORDER BY CASE WHEN r.state='queued' THEN 1 ELSE 0 END,r.rowid LIMIT 1",
             params![org,workspaces,worker,now], |r| Ok((
-              r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,i64>(4)?,r.get::<_,i64>(5)?
+              r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,i64>(4)?,r.get::<_,i64>(5)?,r.get::<_,Option<String>>(6)?
             ))
-        ).optional()?.map(|(run_id,workspace,agent,prompt,deadline_ms,attempts)| -> Result<Job> {
+        ).optional()?.map(|(run_id,workspace,agent,prompt,deadline_ms,attempts,agent_id)| -> Result<Job> {
             Ok(Job{run_id,workspace,agent:serde_json::from_str(&agent)?,prompt,deadline_ms,
-                lease_token:token(),attempt:attempts+1})
+                lease_token:token(),attempt:attempts+1,agent_id})
         }).transpose()?;
         if let Some(job) = result.as_mut() {
-            tx.execute("UPDATE runs SET state='leased',worker=?2,lease_verifier=?3,lease_until_ms=?4,attempts=?5,status_changed_ms=?6 WHERE id=?1",
-                params![job.run_id,worker,digest(&job.lease_token).as_slice(),(now+LEASE_MS).min(job.deadline_ms),job.attempt,now])?;
+            tx.execute("UPDATE runs SET state='leased',worker=?2,lease_verifier=?3,lease_until_ms=?4,attempts=?5,status_changed_ms=?6,resume_agent_id=?7 WHERE id=?1",
+                params![job.run_id,worker,digest(&job.lease_token).as_slice(),(now+LEASE_MS).min(job.deadline_ms),job.attempt,now,job.agent_id])?;
         }
         tx.commit()?;
         Ok(result)
@@ -489,6 +517,17 @@ impl Store {
         if !["running", "succeeded", "failed", "interrupted"].contains(&report.status.as_str()) {
             return Err(Fault::Invalid("invalid worker run status".into()));
         }
+        if report.agent_id.as_ref().is_some_and(|id| {
+            !id.strip_prefix("agt_").is_some_and(|value| {
+                value.len() == 32 && value.bytes().all(|b| b.is_ascii_hexdigit())
+            })
+        }) || (report.session_available
+            && (report.status != "succeeded" || report.agent_id.is_none()))
+        {
+            return Err(Fault::Invalid(
+                "invalid local agent ID or session state".into(),
+            ));
+        }
         let details = report
             .output
             .as_ref()
@@ -502,15 +541,27 @@ impl Store {
         let (org, _) = worker_grant(&tx, worker, auth)?;
         expire(&tx, now)?;
         let prior: Option<ExistingLease> = tx.query_row(
-            "SELECT state,lease_verifier,lease_until_ms,deadline_ms,details FROM runs WHERE org=?1 AND worker=?2 AND id=?3",
-            params![org,worker,run], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))
+            "SELECT state,lease_verifier,lease_until_ms,deadline_ms,details,local_agent_id,session_available FROM runs WHERE org=?1 AND worker=?2 AND id=?3",
+            params![org,worker,run], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?))
         ).optional()?;
-        let (state, verifier, lease, deadline, previous) = prior.ok_or(Fault::NotFound)?;
+        let (state, verifier, lease, deadline, previous, local_agent, session_available) =
+            prior.ok_or(Fault::NotFound)?;
+        if report
+            .agent_id
+            .as_ref()
+            .zip(local_agent.as_ref())
+            .is_some_and(|(offered, bound)| offered != bound)
+        {
+            return Err(Fault::Conflict("run agent ID cannot change".into()));
+        }
         if !verify(&verifier, &report.lease_token) {
             return Err(Fault::Conflict("run lease was replaced".into()));
         }
         if !matches!(state.as_str(), "leased" | "running") {
-            if state == report.status && details == previous {
+            if state == report.status
+                && details == previous
+                && report.session_available == session_available
+            {
                 return Ok(());
             }
             return Err(Fault::Conflict("run is already terminal".into()));
@@ -518,8 +569,19 @@ impl Store {
         if now >= lease {
             return Err(Fault::Conflict("run lease expired".into()));
         }
-        tx.execute("UPDATE runs SET state=?2,details=?3,status_changed_ms=?4,lease_until_ms=?5 WHERE id=?1",
-            params![run,report.status,details,now,(now+LEASE_MS).min(deadline)])?;
+        tx.execute(
+            "UPDATE runs SET state=?2,details=?3,status_changed_ms=?4,lease_until_ms=?5,
+            local_agent_id=COALESCE(local_agent_id,?6),session_available=?7 WHERE id=?1",
+            params![
+                run,
+                report.status,
+                details,
+                now,
+                (now + LEASE_MS).min(deadline),
+                report.agent_id,
+                report.session_available
+            ],
+        )?;
         tx.execute(
             "UPDATE workers SET last_seen_ms=?2 WHERE id=?1",
             params![worker, now],
@@ -759,9 +821,9 @@ fn admit(
         let run_id = id();
         let deadline = now + model::runtime_ms(&trigger.run.max_runtime).map_err(Fault::Invalid)?;
         tx.execute("INSERT INTO runs(id,org,receipt,trigger_name,trigger_revision,workspace,agent,prompt,state,
-            created_ms,deadline_ms,status_changed_ms,details) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?10,?12)",
+            created_ms,deadline_ms,status_changed_ms,details,continue_session) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?10,?12,?13)",
             params![run_id,org,receipt_id,trigger.name,revision,trigger.run.target.workspace,
-              serde_json::to_string(&trigger.run.agent)?,prompt,state,now,deadline,details])?;
+              serde_json::to_string(&trigger.run.agent)?,prompt,state,now,deadline,details,trigger.run.continuation == model::Continuation::SameRevision])?;
         run_ids.push(run_id);
     }
     let disposition = if run_ids.is_empty() {

@@ -66,9 +66,9 @@ Enroll a daemon with `POST /v1/organizations/{org}/workers`,
 organization and the explicit workspace grant. The daemon polls
 `POST /v1/workers/{id}/claim` with its bearer token, receiving `{job:null}` or
 a job containing `run_id`, `lease_token`, `workspace`, `agent`, `prompt`,
-`deadline_ms`, and `attempt`. Renew a lease or complete the job using
+`deadline_ms`, `attempt`, and an optional continuation `agent_id`. Renew a lease or complete the job using
 `POST /v1/workers/{id}/runs/{run_id}` and
-`{lease_token,status:"running"|"succeeded"|"failed"|"interrupted",output?}`.
+`{lease_token,status:"running"|"succeeded"|"failed"|"interrupted",output?,agent_id?,session_available?}`.
 
 A job may be recovered by its original daemon after a lease expires, with an
 incremented attempt and a different lease token. The daemon must use the stable
@@ -76,7 +76,30 @@ run ID to recover the local process and avoid repeating prompts whose delivery
 status is uncertain. A worker never gets another daemon's previously claimed
 work. The hard deadline bounds the offline queue and active runs.
 
+Launch the standalone connector alongside an existing local daemon:
+
+```sh
+export PILSNER_HUB_WORKER_TOKEN='worker token from enrollment'
+cargo run -p pilsner-hub-connector -- --hub http://127.0.0.1:7880 \
+  --worker WORKER_ID --pilsner-home /path/to/pilsner-home --state /path/to/connector-state \
+  --allow-workspace WORKSPACE_ID --allow-provider codex
+```
+
+Pass additional `--allow-workspace` and `--allow-provider` flags to grant other local
+targets. Hub enrollment and the local allowlists must both grant the job's
+target, and the workspace must be active in the daemon. Keep the connector state
+directory private and dedicated to this worker. The journal and daemon use the
+Hub run ID to recover a lost dispatch response; the connector reports status
+without uploading transcripts. Hub deadlines terminate its own run record; they
+do not force-stop a daemon agent.
+
+Set `run.continuation: same_revision` to reuse the session from the preceding
+successful run on the same trigger revision when that daemon reported a provider
+session. Runs in this mode wait for their predecessor, and the next turn goes to
+the worker that owns the agent. A revision change or unsuccessful predecessor
+starts a new session. Reserve these agents for Hub jobs to avoid contention with
+manual prompts.
+
 Current differences from Paseo Hub: interval schedules, worker polling, no
-legacy bundle/DB import, and no provider session continuation, organization
-browser login/invitation flows, billing, or scoped MCP tools. The baseline
-is a standalone service; corresponding daemon worker integration is separate.
+legacy bundle/DB import, organization browser login/invitation flows, billing,
+or scoped MCP tools.
