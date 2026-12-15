@@ -119,6 +119,7 @@ import {
   type CommandCenterListMetrics,
 } from "./list-metrics";
 import { COMMAND_CENTER_SCOPE, useCommandCenterContributions } from "./provider";
+import { useWorkspaceEngine } from "@/runtime/workspace-engine";
 import { createWorkspaceRanker } from "./workspace-search";
 import {
   joinSubtitleParts,
@@ -861,7 +862,12 @@ function useCommandCenterState(
   useHoldArchivedWorkspaceHeads();
   useHoldArchivedAgentHead(activeWorkspace);
   const workspaceRows = useWorkspaceRows(open);
-  const [rankWorkspaces] = useState(createWorkspaceRanker);
+  const workspaceEngine = useWorkspaceEngine();
+  const rankWorkspaces = useMemo(
+    () => createWorkspaceRanker(workspaceEngine),
+    [workspaceEngine]
+  );
+  useEffect(() => () => rankWorkspaces.dispose?.(), [rankWorkspaces]);
   const currentWorkspaceId = workspaceResultId(activeWorkspace);
   const {
     entries: fileSearchEntries,

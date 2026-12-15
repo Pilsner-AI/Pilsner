@@ -1,3 +1,8 @@
+import { useWorkspaceEngine } from "@/runtime/workspace-engine";
+import { RustSidebarProjection } from "./rust-sidebar-projection";
+import { resolveUngroupedSortForHosts } from "./sidebar-sort";
+import { getStatusBucketLabel } from "@/hooks/sidebar-status-view-model";
+import type { SidebarStateBucket } from "@/hooks/sidebar-workspaces-view-model";
 import { useTranslation } from "react-i18next";
 import React, {
   createContext,
@@ -38,18 +43,25 @@ import {
   useWorkspaceLabelProjection,
 } from "@/workspace-labels";
 
+const EMPTY_PROJECT_STATUS: ReadonlyMap<string, SidebarStateBucket> = new Map();
+const EMPTY_GROUPS: SidebarWorkspaceGroup[] = [];
 const EMPTY_WORKSPACE_ENTRIES: ReadonlyMap<string, SidebarWorkspaceEntry> = new Map();
+// The synchronous Rust bridge returns the complete visible order. With very large
+// lists the inherited fast path is cheaper than materializing that order across Wasm.
+const MAX_RUST_SIDEBAR_ROWS = 2048;
 const useIsomorphicLayoutEffect = typeof document !== "undefined" ? useLayoutEffect : useEffect;
 
 export interface SidebarEntriesStore {
   getSnapshot: () => ReadonlyMap<string, SidebarWorkspaceEntry>;
   getEntry: (workspaceKey: string) => SidebarWorkspaceEntry | undefined;
+  getProjectStatus?: (projectKey: string) => SidebarStateBucket | undefined;
   subscribeKeys: (keys: readonly string[], listener: () => void) => () => void;
   subscribeAll: (listener: () => void) => () => void;
 }
 
 class SidebarEntriesStoreController implements SidebarEntriesStore {
   private snapshot: ReadonlyMap<string, SidebarWorkspaceEntry>;
+  private projectStatus = EMPTY_PROJECT_STATUS;
   private readonly allListeners = new Set<() => void>();
   private readonly keyListeners = new Map<string, Set<() => void>>();
 
@@ -60,6 +72,8 @@ class SidebarEntriesStoreController implements SidebarEntriesStore {
   getSnapshot = () => this.snapshot;
 
   getEntry = (workspaceKey: string) => this.snapshot.get(workspaceKey);
+
+  getProjectStatus = (projectKey: string) => this.projectStatus.get(projectKey);
 
   subscribeAll = (listener: () => void) => {
     this.allListeners.add(listener);
@@ -89,10 +103,15 @@ class SidebarEntriesStoreController implements SidebarEntriesStore {
     };
   };
 
-  publish(nextSnapshot: ReadonlyMap<string, SidebarWorkspaceEntry>): void {
+  publish(
+    nextSnapshot: ReadonlyMap<string, SidebarWorkspaceEntry>,
+    projectStatus: ReadonlyMap<string, SidebarStateBucket>
+  ): void {
     const prevSnapshot = this.snapshot;
-    if (prevSnapshot === nextSnapshot) return;
+    if (prevSnapshot === nextSnapshot && this.projectStatus === projectStatus)
+      return;
     this.snapshot = nextSnapshot;
+    this.projectStatus = projectStatus;
 
     for (const listener of this.allListeners) {
       listener();
@@ -219,17 +238,74 @@ export function SidebarModelProvider({
     list.workspacePlacements,
     modelActive || needsWorkspaceEntries,
   );
+  const allPinnedKeys = usePinnedSidebarKeys(list.projects, {
+    enabled: modelActive,
+  });
+  const engine = useWorkspaceEngine();
+  const rust = useMemo(
+    () => (engine ? new RustSidebarProjection(engine) : undefined),
+    [engine]
+  );
+  useEffect(() => () => rust?.dispose(), [rust]);
+  const rustProjection = useMemo(
+    () =>
+      workspaceEntriesByKey.size <= MAX_RUST_SIDEBAR_ROWS
+        ? rust?.project({
+          entries: workspaceEntriesByKey,
+          projectNames: list.projectNamesByViewKey,
+          mode: groupMode,
+          sort: resolveUngroupedSortForHosts(
+            workspaceSort,
+            list.workspaceSortSupported
+          ),
+          showBackground,
+          projects: resolvedProjectFilters,
+          labels: labelFilter.labels,
+          pinned: allPinnedKeys.pinnedWorkspaceKeys,
+        })
+        : undefined,
+    [
+      rust,
+      workspaceEntriesByKey,
+      list.projectNamesByViewKey,
+      groupMode,
+      workspaceSort,
+      list.workspaceSortSupported,
+      showBackground,
+      resolvedProjectFilters,
+      labelFilter,
+      allPinnedKeys,
+    ]
+  );
   const filteredWorkspaceEntriesByKey = useMemo(() => {
+    if (rustProjection) {
+      return new Map(
+        rustProjection.visible.map((key) => [
+          key,
+          workspaceEntriesByKey.get(key)!,
+        ])
+      );
+    }
     const byProject = filterWorkspacesByProjects({
       workspaces: [...workspaceEntriesByKey.values()],
       projectFilters: resolvedProjectFilters,
     });
     const filtered = filterWorkspacesByLabels({
-      workspaces: byProject.filter((workspace) => showBackground || !workspace.background),
+      workspaces: byProject.filter(
+        (workspace) => showBackground || !workspace.background
+      ),
       ...labelFilter,
     });
-    return new Map(filtered.map((workspace) => [workspace.workspaceKey, workspace]));
-  }, [showBackground, labelFilter, resolvedProjectFilters, workspaceEntriesByKey]);
+    return new Map(
+      filtered.map((workspace) => [workspace.workspaceKey, workspace])
+    );
+  }, [
+    rustProjection,
+    showBackground,
+    labelFilter,
+    resolvedProjectFilters,
+    workspaceEntriesByKey,
+  ]);
   const visibleWorkspaceKeysRef = useRef<Set<string>>(new Set());
   const visibleWorkspaceKeys = useMemo(() => {
     const next = new Set(filteredWorkspaceEntriesByKey.keys());
@@ -268,7 +344,26 @@ export function SidebarModelProvider({
     list.projects,
     visibleWorkspaceKeys,
   ]);
-  const pinnedKeys = usePinnedSidebarKeys(filteredProjects, { enabled: modelActive });
+  const pinnedKeys = useMemo(() => {
+    if (
+      filteredProjects === list.projects ||
+      !allPinnedKeys.pinnedWorkspaceKeys.length
+    ) {
+      return allPinnedKeys;
+    }
+    const keys = new Set(
+      filteredProjects.flatMap((p) => p.workspaces.map((w) => w.workspaceKey))
+    );
+    const visible = allPinnedKeys.pinnedWorkspaceKeys.filter((key) =>
+      keys.has(key)
+    );
+    return visible.length === allPinnedKeys.pinnedWorkspaceKeys.length
+      ? allPinnedKeys
+      : {
+          pinnedWorkspaceKeys: visible,
+          pinnedAtByKey: allPinnedKeys.pinnedAtByKey,
+        };
+  }, [allPinnedKeys, filteredProjects, list.projects]);
   const structuralProjection = useMemo(
     () =>
       buildSidebarStructuralProjection({
@@ -282,27 +377,35 @@ export function SidebarModelProvider({
   // status updates must not rebuild workspaceGroups or shortcutModel in project mode.
   const dynamicEntriesByKey =
     groupMode === "project" ? EMPTY_WORKSPACE_ENTRIES : filteredWorkspaceEntriesByKey;
-  const workspaceGroups = useMemo(
-    () =>
-      buildSidebarWorkspaceGroups({
-        groupMode,
-        pinnedKeys,
-        workspaceEntriesByKey: dynamicEntriesByKey,
-        projectNamesByViewKey: list.projectNamesByViewKey,
-        workspaceSort,
-        workspaceSortSupported: list.workspaceSortSupported,
-        t,
-      }),
-    [
-      dynamicEntriesByKey,
+  const workspaceGroups = useMemo<SidebarWorkspaceGroup[]>(() => {
+    if (groupMode === "project") return EMPTY_GROUPS;
+    if (rustProjection) {
+      return rustProjection.groups.map(({ status, keys }) => ({
+        key: status ?? "all",
+        label: status ? getStatusBucketLabel(status, t) : "",
+        rows: keys.map((key) => dynamicEntriesByKey.get(key)!),
+        leading: status ? { kind: "status", bucket: status } : null,
+      }));
+    }
+    return buildSidebarWorkspaceGroups({
       groupMode,
-      list.projectNamesByViewKey,
-      list.workspaceSortSupported,
       pinnedKeys,
-      t,
+      workspaceEntriesByKey: dynamicEntriesByKey,
+      projectNamesByViewKey: list.projectNamesByViewKey,
       workspaceSort,
-    ],
-  );
+      workspaceSortSupported: list.workspaceSortSupported,
+      t,
+    });
+  }, [
+    dynamicEntriesByKey,
+    groupMode,
+    list.projectNamesByViewKey,
+    list.workspaceSortSupported,
+    pinnedKeys,
+    rustProjection,
+    t,
+    workspaceSort,
+  ]);
   const shortcutModel = useMemo(
     () =>
       buildSidebarShortcutModel({
@@ -329,9 +432,16 @@ export function SidebarModelProvider({
     entriesStoreRef.current = new SidebarEntriesStoreController(filteredWorkspaceEntriesByKey);
   }
   const entriesStore = entriesStoreRef.current;
+  const projectStatus = useMemo(
+    () =>
+      rustProjection?.projectStatus.length
+        ? new Map(rustProjection.projectStatus)
+        : EMPTY_PROJECT_STATUS,
+    [rustProjection]
+  );
   useIsomorphicLayoutEffect(() => {
-    entriesStore.publish(filteredWorkspaceEntriesByKey);
-  }, [entriesStore, filteredWorkspaceEntriesByKey]);
+    entriesStore.publish(filteredWorkspaceEntriesByKey, projectStatus);
+  }, [entriesStore, filteredWorkspaceEntriesByKey, projectStatus]);
 
   const displayValue = useMemo<SidebarDisplayModel>(
     () => ({

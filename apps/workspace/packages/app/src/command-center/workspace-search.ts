@@ -1,4 +1,12 @@
-import { compareMatchClasses, type MatchClass } from "@getpaseo/protocol/search/text-match";
+import {
+  nextWorkspaceModelId,
+  type WorkspaceEngine,
+} from "@/runtime/workspace-engine";
+import {
+  compareMatchClasses,
+  tokenizeQuery,
+  type MatchClass,
+} from "@getpaseo/protocol/search/text-match";
 import {
   compareByRecency,
   compareCommandCenterScores,
@@ -108,10 +116,10 @@ function agentMatch(workspace: CommandCenterWorkspaceResult, query: string): Age
   return best;
 }
 
-export type WorkspaceRanker = (
+export type WorkspaceRanker = ((
   workspaces: readonly CommandCenterWorkspaceResult[],
-  query: string,
-) => readonly CommandCenterWorkspaceResult[];
+  query: string
+) => readonly CommandCenterWorkspaceResult[]) & { dispose?: () => void };
 
 /**
  * Rank workspaces for a query, best match first. A workspace matches on its own title, project,
@@ -128,7 +136,11 @@ export type WorkspaceRanker = (
  * sources changes, such as archived matches landing after a keystroke, and the active
  * workspaces need not be ranked again for the same query.
  */
-export function createWorkspaceRanker(): WorkspaceRanker {
+export function createWorkspaceRanker(
+  engine?: WorkspaceEngine
+): WorkspaceRanker {
+  const scope = engine ? nextWorkspaceModelId() : 0;
+  let indexed: readonly CommandCenterWorkspaceResult[] = [];
   const viaAgent = new WeakMap<
     CommandCenterWorkspaceResult,
     Map<string, CommandCenterWorkspaceResult>
@@ -156,14 +168,64 @@ export function createWorkspaceRanker(): WorkspaceRanker {
     { query: string; ranked: readonly CommandCenterWorkspaceResult[] }
   >();
 
-  return (workspaces, query) => {
+  const select: WorkspaceRanker = (workspaces, query) => {
     const last = rankings.get(workspaces);
     if (last?.query === query) return last.ranked;
-    const ranked = rank(workspaces, query);
+    const ranked = rankInRust(workspaces, query) ?? rank(workspaces, query);
     rankings.set(workspaces, { query, ranked });
     return ranked;
   };
+  select.dispose = () => {
+    engine?.({ kind: "release", id: scope });
+    indexed = [];
+  };
 
+  function rankInRust(
+    workspaces: readonly CommandCenterWorkspaceResult[],
+    query: string
+  ): CommandCenterWorkspaceResult[] | undefined {
+    // Number-shaped change requests keep their mixed text/number tie rules on the fallback.
+    if (!engine || !query.trim() || parseChangeRequestQuery(query) !== null)
+      return;
+    const changed = [];
+    if (indexed !== workspaces) {
+      for (let key = 0; key < workspaces.length; key++) {
+        const row = workspaces[key];
+        if (row === indexed[key]) continue;
+        const activity = row.activityAt?.getTime() ?? 0;
+        if (!Number.isFinite(activity)) {
+          select.dispose?.();
+          return;
+        }
+        changed.push({
+          key,
+          activity,
+          title: row.title.toLowerCase(),
+          subtitle: row.subtitle.toLowerCase(),
+          agents: row.agents.map((agent) => agent.title.toLowerCase()),
+        });
+      }
+    }
+    const removed = [];
+    for (let key = workspaces.length; key < indexed.length; key++)
+      removed.push(key);
+    const found = engine<{ key: number; agent: number | null }[]>({
+      kind: "search",
+      id: scope,
+      changed,
+      removed,
+      tokens: tokenizeQuery(query),
+    });
+    if (!found) {
+      select.dispose?.();
+      return;
+    }
+    indexed = workspaces;
+    return found.map(({ key, agent }) => {
+      const row = workspaces[key];
+      return agent === null ? row : matchedThrough(row, row.agents[agent]);
+    });
+  }
   function rank(
     workspaces: readonly CommandCenterWorkspaceResult[],
     query: string,
@@ -199,4 +261,6 @@ export function createWorkspaceRanker(): WorkspaceRanker {
       match.agent ? matchedThrough(match.workspace, match.agent) : match.workspace,
     );
   }
+
+  return select;
 }
