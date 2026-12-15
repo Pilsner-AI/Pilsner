@@ -1,4 +1,8 @@
-use super::{LaunchRequest, Provider, ProviderControl, ProviderError, ProviderEvent, ProviderRun};
+use super::{
+    LaunchRequest, PermissionChoice, PermissionId, PermissionListener, PermissionReason, Provider,
+    ProviderControl, ProviderError, ProviderEvent, ProviderRun,
+};
+use crate::permission::Settlement;
 use crate::protocol::Session;
 use serde_json::{Value, json};
 use std::{collections::VecDeque, path::PathBuf, process::Stdio, time::Duration};
@@ -19,13 +23,17 @@ const EVENT_GRACE: Duration = Duration::from_secs(5);
 pub enum Operation {
     Cancel,
     Steer(String),
+    Permission(PermissionId, PermissionChoice),
 }
 pub struct Control {
     pub op: Operation,
     pub reply: oneshot::Sender<Result<(), ProviderError>>,
 }
 
-pub async fn launch(request: LaunchRequest) -> Result<ProviderRun, ProviderError> {
+pub async fn launch(
+    request: LaunchRequest,
+    listener: Option<PermissionListener>,
+) -> Result<ProviderRun, ProviderError> {
     let program = request
         .command
         .clone()
@@ -152,6 +160,7 @@ pub async fn launch(request: LaunchRequest) -> Result<ProviderRun, ProviderError
             BufReader::new(output),
             control_rx,
             &event_tx,
+            listener,
         )
         .await;
         // No provider may remain owned by a finished run, including an RPC harness that stays idle.
@@ -226,9 +235,10 @@ async fn drive(
     mut output: impl AsyncBufRead + Unpin,
     mut control: mpsc::Receiver<Control>,
     events: &mpsc::Sender<ProviderEvent>,
+    permission_listener: Option<PermissionListener>,
 ) -> Result<ProviderEvent, ProviderError> {
     let deadline = request.timeout.map(|duration| Instant::now() + duration);
-    let mut session = Session::new(request);
+    let mut session = Session::new(request, permission_listener);
     let mut line = Vec::new();
     let mut stop: Option<(Instant, oneshot::Sender<Result<(), ProviderError>>)> = None;
     let mut control_open = true;
@@ -246,7 +256,9 @@ async fn drive(
             .map(|(until, _)| *until)
             .into_iter()
             .chain(session.control_deadline())
+            .chain(session.permissions.next_deadline())
             .min();
+        let permission_watch = session.permissions.listener_watch();
         tokio::select! {
             biased;
             _ = events.closed() => return Err(ProviderError::Closed),
@@ -261,6 +273,10 @@ async fn drive(
                     return Ok(ProviderEvent::Cancelled);
                 }
                 session.expire_controls();
+                send_settlements(&mut input, session.permissions.expire()).await?;
+            }
+            _ = async { permission_watch.as_ref().expect("guarded").closed().await }, if permission_watch.is_some() => {
+                send_settlements(&mut input, session.permissions.cancel_all(PermissionReason::NoListener)).await?;
             }
             message = control.recv(), if control_open => {
                 let Some(Control { op, reply }) = message else { control_open = false; continue };
@@ -270,6 +286,7 @@ async fn drive(
                             let _ = reply.send(Err(ProviderError::Protocol("cancellation is already pending".into())));
                             continue;
                         }
+                        send_settlements(&mut input, session.permissions.cancel_all(PermissionReason::Cancelled)).await?;
                         if let Some(frame) = session.cancel() {
                             stop = Some((Instant::now() + STOP_GRACE, reply));
                             write_json(&mut input, &frame).await?;
@@ -285,6 +302,18 @@ async fn drive(
                             let _ = reply.send(Err(ProviderError::Unsupported("steering")));
                         } else if let Some(frame) = session.steer(prompt, reply, CONTROL_GRACE) {
                             write_json(&mut input, &frame).await?;
+                        }
+                    }
+                    Operation::Permission(id, choice) => {
+                        match session.permissions.resolve(id, choice) {
+                            Ok(settlement) => {
+                                let result = write_json(&mut input, &settlement.frame).await;
+                                if result.is_ok() { settlement.delivered(); }
+                                let failed = result.is_err();
+                                let _ = reply.send(result);
+                                if failed { return Err(ProviderError::Protocol("could not deliver permission response".into())); }
+                            }
+                            Err(error) => { let _ = reply.send(Err(error)); }
                         }
                     }
                 }
@@ -322,6 +351,17 @@ async fn drive(
             }
         }
     }
+}
+
+async fn send_settlements(
+    input: &mut ChildStdin,
+    settlements: Vec<Settlement>,
+) -> Result<(), ProviderError> {
+    for settlement in settlements {
+        write_json(input, &settlement.frame).await?;
+        settlement.delivered();
+    }
+    Ok(())
 }
 
 pub fn text_input(prompt: &str) -> Value {

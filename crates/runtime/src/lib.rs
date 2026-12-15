@@ -1,6 +1,11 @@
 //! Per-agent execution ownership. Persistence and network observation are caller-owned.
 use pilsner_providers::{
     LaunchRequest, ProviderControl, ProviderError, ProviderEvent, ProviderRun, launch,
+    launch_with_permissions,
+};
+pub use pilsner_providers::{
+    PermissionChoice, PermissionEvent, PermissionId, PermissionKind, PermissionListener,
+    PermissionReason, PermissionRequest, PermissionResolution,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -66,6 +71,11 @@ enum Command {
         reply: oneshot::Sender<Result<u64, RuntimeError>>,
     },
     Stop(oneshot::Sender<Result<bool, RuntimeError>>),
+    Permission {
+        id: PermissionId,
+        choice: PermissionChoice,
+        reply: oneshot::Sender<Result<(), RuntimeError>>,
+    },
     Snapshot(oneshot::Sender<RuntimeSnapshot>),
     Shutdown(oneshot::Sender<()>),
 }
@@ -101,19 +111,36 @@ struct Actor {
     next_id: u64,
     events: broadcast::Sender<RuntimeEvent>,
     sink: Option<mpsc::Sender<RuntimeEvent>>,
+    permissions: Option<PermissionListener>,
 }
 
 impl AgentRuntime {
     pub fn spawn(template: LaunchRequest) -> Self {
-        Self::start_actor(template, None)
+        Self::start_actor(template, None, None)
     }
 
     /// Process events in order and wait for the durable consumer to accept each event.
     pub fn spawn_durable(template: LaunchRequest, sink: mpsc::Sender<RuntimeEvent>) -> Self {
-        Self::start_actor(template, Some(sink))
+        Self::start_actor(template, Some(sink), None)
     }
 
-    fn start_actor(template: LaunchRequest, sink: Option<mpsc::Sender<RuntimeEvent>>) -> Self {
+    pub fn spawn_with_permissions(template: LaunchRequest, listener: PermissionListener) -> Self {
+        Self::start_actor(template, None, Some(listener))
+    }
+
+    pub fn spawn_durable_with_permissions(
+        template: LaunchRequest,
+        sink: mpsc::Sender<RuntimeEvent>,
+        listener: PermissionListener,
+    ) -> Self {
+        Self::start_actor(template, Some(sink), Some(listener))
+    }
+
+    fn start_actor(
+        template: LaunchRequest,
+        sink: Option<mpsc::Sender<RuntimeEvent>>,
+        permissions: Option<PermissionListener>,
+    ) -> Self {
         let (commands, command_rx) = mpsc::channel(64);
         let (events, _) = broadcast::channel(512);
         let actor = Actor {
@@ -125,6 +152,7 @@ impl AgentRuntime {
             next_id: 1,
             events: events.clone(),
             sink,
+            permissions,
         };
         tokio::spawn(actor.run(command_rx));
         Self { commands, events }
@@ -151,6 +179,19 @@ impl AgentRuntime {
         let (reply, result) = oneshot::channel();
         self.commands
             .send(Command::Stop(reply))
+            .await
+            .map_err(|_| RuntimeError::Closed)?;
+        result.await.map_err(|_| RuntimeError::Closed)?
+    }
+
+    pub async fn resolve_permission(
+        &self,
+        id: PermissionId,
+        choice: PermissionChoice,
+    ) -> Result<(), RuntimeError> {
+        let (reply, result) = oneshot::channel();
+        self.commands
+            .send(Command::Permission { id, choice, reply })
             .await
             .map_err(|_| RuntimeError::Closed)?;
         result.await.map_err(|_| RuntimeError::Closed)?
@@ -219,7 +260,12 @@ impl Actor {
     async fn start(&mut self, item: PendingPrompt) -> Result<(), ProviderError> {
         let mut request = self.template.clone();
         request.prompt = item.prompt;
-        match launch(request).await {
+        let started = if let Some(listener) = &self.permissions {
+            launch_with_permissions(request, listener.clone()).await
+        } else {
+            launch(request).await
+        };
+        match started {
             Ok(ProviderRun { events, control }) => {
                 self.active = Some(Active {
                     id: item.id,
@@ -267,6 +313,20 @@ impl Actor {
                 command = commands.recv() => match command {
                     Some(Command::Send { prompt, behavior, reply }) => self.send(prompt, behavior, reply, &done).await,
                     Some(Command::Stop(reply)) => self.stop(reply, &done).await,
+                    Some(Command::Permission { id, choice, reply }) => {
+                        if let Some(active) = self.active.as_ref().filter(|active| {
+                            active.terminal.is_none()
+                                && !matches!(active.action, Some(InFlight::Stop { .. } | InFlight::Replace { .. }))
+                        }) {
+                            let control = active.control.clone();
+                            tokio::spawn(async move {
+                                let result = control.resolve_permission(id, choice).await;
+                                let _ = reply.send(result.map_err(RuntimeError::from));
+                            });
+                        } else {
+                            let _ = reply.send(Err(ProviderError::UnknownPermission.into()));
+                        }
+                    },
                     Some(Command::Snapshot(reply)) => { let _ = reply.send(self.snapshot()); }
                     Some(Command::Shutdown(reply)) => {
                         self.close().await;

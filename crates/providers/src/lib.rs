@@ -1,6 +1,12 @@
 //! Process-backed adapters for installed coding agent tools.
+mod permission;
 mod process;
 mod protocol;
+
+pub use permission::{
+    PermissionChoice, PermissionEvent, PermissionId, PermissionKind, PermissionListener,
+    PermissionReason, PermissionRequest, PermissionResolution,
+};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -138,6 +144,10 @@ pub enum ProviderError {
     Unsupported(&'static str),
     #[error("provider did not confirm the operation before its deadline")]
     Timeout,
+    #[error("permission request is not pending")]
+    UnknownPermission,
+    #[error("choice is not available for this permission request")]
+    UnsupportedPermissionChoice,
 }
 
 pub struct ProviderRun {
@@ -157,6 +167,15 @@ impl ProviderControl {
         self.submit(process::Operation::Steer(prompt)).await
     }
 
+    pub async fn resolve_permission(
+        &self,
+        id: PermissionId,
+        choice: PermissionChoice,
+    ) -> Result<(), ProviderError> {
+        self.submit(process::Operation::Permission(id, choice))
+            .await
+    }
+
     async fn submit(&self, op: process::Operation) -> Result<(), ProviderError> {
         let (reply, response) = oneshot::channel();
         self.0
@@ -168,7 +187,14 @@ impl ProviderControl {
 }
 
 pub async fn launch(request: LaunchRequest) -> Result<ProviderRun, ProviderError> {
-    process::launch(request).await
+    process::launch(request, None).await
+}
+
+pub async fn launch_with_permissions(
+    request: LaunchRequest,
+    listener: PermissionListener,
+) -> Result<ProviderRun, ProviderError> {
+    process::launch(request, Some(listener)).await
 }
 
 /// Resolve a command without running it. Resolution is relative to the launch cwd.
