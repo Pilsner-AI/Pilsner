@@ -1,0 +1,35 @@
+# Pilsner workspace
+
+This standalone npm workspace adapts Paseo v0.21.3, commit
+`78ce8ef31e010c3aaa8045b946b644d2a57e6db1` by Mohamed Boudra and contributors.
+Inherited source and applicable licenses remain available here. See
+[LICENSE](LICENSE) and individual package licenses. Third-party components
+retain their original licenses. Pilsner modifications are identified in this
+notice and the Git history: product assets and identity, separate app storage,
+direct daemon defaults, launcher/build glue, and removal of upstream update
+and plugin execution paths.
+
+With Node.js 22.16 or newer, from the repository root:
+
+```sh
+npm --prefix apps/workspace ci
+npm --prefix apps/workspace run build:web
+npm --prefix apps/workspace run serve:web
+```
+
+Open http://127.0.0.1:8081. To use the Expo development server, run
+`npm --prefix apps/workspace run web -- --host localhost --port 8081`. Browser
+assets export to `packages/app/dist`; Expo telemetry and remote configuration
+are disabled by the launcher.
+
+The GUI probes the Rust daemon at `127.0.0.1:7878`. To target an isolated
+daemon at a different endpoint, use the host connection UI or set
+`EXPO_PUBLIC_PILSNER_DAEMON_ENDPOINT` when building the GUI. Enter the daemon's
+authentication token when prompted. Use an absolute `host:port`, or the
+daemon's supported TLS endpoint form. Test the resulting app with a separate
+Pilsner daemon home.
+
+The browser implementation uses the inherited workspace, agent, terminal,
+Git, and settings views. Features depend on the daemon's RPC coverage.
+This frontend does not execute server-supplied plugins. The pinned protocol
+types and inert integration interfaces remain available for compatibility.

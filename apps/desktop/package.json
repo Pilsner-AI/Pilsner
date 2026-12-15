@@ -1,0 +1,9 @@
+{
+  "name": "pilsner-desktop",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "start": "../workspace/node_modules/.bin/electron launch.cjs"
+  },
+  "main": "launch.cjs"
+}
