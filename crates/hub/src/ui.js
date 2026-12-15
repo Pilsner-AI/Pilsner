@@ -470,12 +470,28 @@ function clearSchedule() {
   field("schedule-insert").hidden = true;
   text("schedule-status", "");
 }
-for (const id of ["schedule-preset", "schedule-weekdays", "schedule-time", "schedule-additional-times", "schedule-zone", "yaml", "org", "token"]) {
+for (const id of ["schedule-preset", "schedule-weekdays", "schedule-time", "schedule-additional-times", "schedule-zone", "schedule-month", "schedule-calendar-kind", "schedule-calendar-day", "schedule-calendar-ordinal", "schedule-calendar-weekday", "yaml", "org", "token"]) {
   field(id).addEventListener("input", clearSchedule);
 }
-field("schedule-preset").addEventListener("change", () => {
-  field("schedule-weekdays").hidden = field("schedule-preset").value !== "weekly";
-});
+function paintScheduleCalendar() {
+  const preset = field("schedule-preset").value;
+  const monthly = preset === "monthly";
+  const yearly = preset === "yearly";
+  const calendar = monthly || yearly;
+  const kind = field("schedule-calendar-kind");
+  field("schedule-calendar-ordinal-option").disabled = !monthly;
+  if (!monthly && kind.value === "weekday") kind.value = "day";
+  field("schedule-weekdays").hidden = preset !== "weekly";
+  field("schedule-month-label").hidden = !yearly;
+  field("schedule-calendar-kind-label").hidden = !calendar;
+  field("schedule-calendar-day-label").hidden = !calendar || kind.value !== "day";
+  field("schedule-calendar-ordinal-label").hidden = !monthly || kind.value !== "weekday";
+  field("schedule-calendar-weekday-label").hidden = !monthly || kind.value !== "weekday";
+  field("schedule-calendar-note").hidden = !calendar;
+  field("schedule-additional-times-label").hidden = calendar;
+}
+field("schedule-preset").addEventListener("change", paintScheduleCalendar);
+field("schedule-calendar-kind").addEventListener("change", paintScheduleCalendar);
 handle("schedule-preview","click",async () => {
   clearSchedule();
   const version = scheduleVersion;
@@ -484,7 +500,16 @@ handle("schedule-preview","click",async () => {
   const input = { preset, draft, time: field("schedule-time").value, timezone: field("schedule-zone").value.trim() };
   if (preset === "weekly") input.weekdays = checkedValues("schedule-weekdays");
   const additional = field("schedule-additional-times").value.trim();
-  if (additional) input.additional_times = additional.split(",").map(time => time.trim());
+  if (preset === "monthly" || preset === "yearly") {
+    if (preset === "yearly") input.month = Number(field("schedule-month").value);
+    const kind = field("schedule-calendar-kind").value;
+    input.calendar = { kind };
+    if (kind === "day") input.calendar.day = Number(field("schedule-calendar-day").value);
+    if (kind === "weekday") {
+      input.calendar.ordinal = Number(field("schedule-calendar-ordinal").value);
+      input.calendar.weekday = field("schedule-calendar-weekday").value;
+    }
+  } else if (additional) input.additional_times = additional.split(",").map(time => time.trim());
   text("schedule-status", "Calculating the next occurrences...");
   try {
     const preview = await request(withinOrg("/schedule-presets/preview"), {

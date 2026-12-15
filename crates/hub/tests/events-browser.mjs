@@ -247,7 +247,45 @@ run:
     const insert = page.getByRole("button", { name: "Add schedule to draft" });
     const draft = (await editor.inputValue()).replace("on:\n", "on: # Preserve this comment\n");
     await editor.fill(draft);
+    await choosePreset.selectOption("monthly");
+    const calendarKind = page.getByLabel("Calendar date");
+    await calendarKind.selectOption("weekday");
+    await page.getByLabel("Which week").selectOption("-1");
+    await page.getByLabel("Weekday of month").selectOption("friday");
+    await zone.fill("UTC");
+    await preview.click();
+    await page.getByRole("heading", { name: "Next occurrences in UTC", exact: true }).waitFor();
+    assert.match(await page.locator("#schedule-fragment").textContent(), /FREQ=MONTHLY;BYDAY=-1FR/);
+    for (const value of await page.locator("#schedule-occurrences time").evaluateAll(items => items.map(item => item.dateTime))) {
+      const day = new Date(value);
+      const nextWeek = new Date(day.getTime() + 7 * 86400000);
+      assert.equal(day.getUTCDay(), 5);
+      assert.notEqual(day.getUTCMonth(), nextWeek.getUTCMonth());
+    }
+    await calendarKind.selectOption("day");
+    await page.getByLabel("Day of month", { exact: true }).fill("31");
+    await preview.click();
+    await page.getByRole("heading", { name: "Next occurrences in UTC", exact: true }).waitFor();
+    assert.match(await page.locator("#schedule-fragment").textContent(), /FREQ=MONTHLY;BYMONTHDAY=31/);
+    for (const value of await page.locator("#schedule-occurrences time").evaluateAll(items => items.map(item => item.dateTime))) {
+      assert.equal(new Date(value).getUTCDate(), 31);
+    }
+
+    await choosePreset.selectOption("yearly");
+    await page.getByLabel("Month", { exact: true }).selectOption("2");
+    await page.getByLabel("Day of month", { exact: true }).fill("30");
+    await preview.click();
+    await page.getByText("That day does not occur in the selected month.", { exact: true }).waitFor();
+    await page.getByLabel("Day of month", { exact: true }).fill("29");
+    await preview.click();
+    await page.getByRole("heading", { name: "Next occurrences in UTC", exact: true }).waitFor();
+    assert.match(await page.locator("#schedule-fragment").textContent(), /FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=29/);
+    for (const value of await page.locator("#schedule-occurrences time").evaluateAll(items => items.map(item => item.dateTime))) {
+      assert.match(value, /^\d{4}-02-29T/);
+    }
+    assert.equal(await editor.inputValue(), draft);
     await choosePreset.selectOption("weekly");
+
     await page.getByRole("group", { name: "Days of the week" }).getByRole("checkbox", { name: "Friday" }).check();
     await page.getByLabel("Local time", { exact: true }).fill("08:15");
     await page.getByLabel("Additional local times").fill("16:45");

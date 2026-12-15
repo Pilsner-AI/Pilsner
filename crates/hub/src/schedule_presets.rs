@@ -2,7 +2,7 @@ use crate::{
     model::{EventRule, ScheduleRecurrence},
     schedule::Schedule,
 };
-use chrono::{DateTime, NaiveTime, SecondsFormat, Timelike};
+use chrono::{DateTime, NaiveDate, NaiveTime, SecondsFormat, Timelike};
 use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
 use serde_yaml::Value;
@@ -14,6 +14,8 @@ enum Preset {
     Daily,
     Weekdays,
     Weekly,
+    Monthly,
+    Yearly,
 }
 
 #[derive(Deserialize, Eq, Ord, PartialEq, PartialOrd)]
@@ -43,6 +45,14 @@ impl Weekday {
 }
 
 #[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum CalendarDay {
+    Day { day: u8 },
+    LastDay,
+    Weekday { ordinal: i8, weekday: Weekday },
+}
+
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PresetInput {
     preset: Preset,
@@ -50,6 +60,8 @@ pub(crate) struct PresetInput {
     timezone: String,
     weekday: Option<Weekday>,
     weekdays: Option<Vec<Weekday>>,
+    calendar: Option<CalendarDay>,
+    month: Option<u8>,
     #[serde(default)]
     additional_times: Vec<String>,
     draft: Option<String>,
@@ -163,7 +175,52 @@ fn add_time_pairs(rule: &mut String, times: &[NaiveTime], days: usize) -> Result
     Ok(())
 }
 
+fn calendar_rule(input: &PresetInput) -> Result<Option<String>, String> {
+    let yearly = match input.preset {
+        Preset::Monthly => false,
+        Preset::Yearly => true,
+        _ if input.calendar.is_none() && input.month.is_none() => return Ok(None),
+        _ => return Err("Calendar dates require a monthly or yearly preset.".into()),
+    };
+    if input.weekday.is_some() || input.weekdays.is_some() || !input.additional_times.is_empty() {
+        return Err("Choose one local time and use the calendar date options.".into());
+    }
+    let month = match (yearly, input.month) {
+        (true, Some(month @ 1..=12)) => Some(month),
+        (true, _) => return Err("Choose a month for the yearly preset.".into()),
+        (false, None) => None,
+        (false, Some(_)) => return Err("Choose a month only for the yearly preset.".into()),
+    };
+    let day = match input.calendar.as_ref() {
+        Some(CalendarDay::Day { day: day @ 1..=31 }) => {
+            // A leap year allows February 29 while rejecting dates that never occur.
+            if month.is_some_and(|month| {
+                NaiveDate::from_ymd_opt(2000, u32::from(month), u32::from(*day)).is_none()
+            }) {
+                return Err("That day does not occur in the selected month.".into());
+            }
+            format!("BYMONTHDAY={day}")
+        }
+        Some(CalendarDay::LastDay) => "BYMONTHDAY=-1".into(),
+        Some(CalendarDay::Weekday {
+            ordinal: ordinal @ (-1 | 1..=5),
+            weekday,
+        }) if !yearly => {
+            format!("BYDAY={ordinal}{}", weekday.code())
+        }
+        Some(CalendarDay::Weekday { .. }) => {
+            return Err("Choose first through fifth or last weekday for a monthly preset.".into());
+        }
+        _ => return Err("Choose a day of the month from 1 to 31, or the last day.".into()),
+    };
+    Ok(Some(match month {
+        Some(month) => format!("FREQ=YEARLY;BYMONTH={month};{day}"),
+        None => format!("FREQ=MONTHLY;{day}"),
+    }))
+}
+
 pub(crate) fn preview(input: PresetInput, now: i64) -> Result<PresetPreview, String> {
+    let calendar = calendar_rule(&input)?;
     let times = preset_times(&input.time, &input.additional_times)?;
     let zone = input
         .timezone
@@ -171,11 +228,12 @@ pub(crate) fn preview(input: PresetInput, now: i64) -> Result<PresetPreview, Str
         .map_err(|_| "Enter a valid IANA time zone, such as America/New_York.")?;
     let now_utc = DateTime::from_timestamp_millis(now).ok_or("Invalid preview clock")?;
     let start = now_utc.with_timezone(&zone).date_naive().and_time(times[0]);
-    let (mut rule, days) = match (input.preset, input.weekday, input.weekdays) {
-        (Preset::Daily, None, None) => ("FREQ=DAILY".into(), 1),
-        (Preset::Weekdays, None, None) => ("FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR".into(), 5),
-        (Preset::Weekly, Some(day), None) => (format!("FREQ=WEEKLY;BYDAY={}", day.code()), 1),
-        (Preset::Weekly, None, Some(mut days)) if !days.is_empty() => {
+    let (mut rule, days) = match (calendar, input.preset, input.weekday, input.weekdays) {
+        (Some(rule), _, _, _) => (rule, 1),
+        (None, Preset::Daily, None, None) => ("FREQ=DAILY".into(), 1),
+        (None, Preset::Weekdays, None, None) => ("FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR".into(), 5),
+        (None, Preset::Weekly, Some(day), None) => (format!("FREQ=WEEKLY;BYDAY={}", day.code()), 1),
+        (None, Preset::Weekly, None, Some(mut days)) if !days.is_empty() => {
             days.sort_unstable();
             if days.windows(2).any(|pair| pair[0] == pair[1]) {
                 return Err("Choose distinct days for the weekly preset.".into());
@@ -183,10 +241,10 @@ pub(crate) fn preview(input: PresetInput, now: i64) -> Result<PresetPreview, Str
             let codes = days.iter().map(Weekday::code).collect::<Vec<_>>().join(",");
             (format!("FREQ=WEEKLY;BYDAY={codes}"), days.len())
         }
-        (Preset::Weekly, Some(_), Some(_)) => {
+        (None, Preset::Weekly, Some(_), Some(_)) => {
             return Err("Choose either weekday or weekdays.".into());
         }
-        (Preset::Weekly, None, _) => return Err("Choose a day for the weekly preset.".into()),
+        (None, Preset::Weekly, None, _) => return Err("Choose a day for the weekly preset.".into()),
         _ => return Err("Choose a day only for the weekly preset.".into()),
     };
     add_time_pairs(&mut rule, &times, days)?;
@@ -435,11 +493,68 @@ mod tests {
     }
 
     #[test]
+    fn monthly_presets_skip_short_months_and_find_calendar_boundaries() {
+        let fixed = at(
+            json!({"preset":"monthly","calendar":{"kind":"day","day":31},
+                "time":"09:00","timezone":"Europe/Berlin"}),
+            "2026-02-01T00:00:00Z",
+        )
+        .unwrap();
+        assert_eq!(fixed["recurrence"]["rule"], "FREQ=MONTHLY;BYMONTHDAY=31");
+        assert_eq!(fixed["occurrences"][0]["utc"], "2026-03-31T07:00:00Z");
+        assert_eq!(fixed["occurrences"][1]["utc"], "2026-05-31T07:00:00Z");
+
+        let last = at(
+            json!({"preset":"monthly","calendar":{"kind":"last_day"},"time":"09:00","timezone":"UTC"}),
+            "2028-02-01T00:00:00Z",
+        ).unwrap();
+        assert_eq!(last["occurrences"][0]["utc"], "2028-02-29T09:00:00Z");
+        let friday = at(
+            json!({"preset":"monthly","calendar":{"kind":"weekday","ordinal":-1,"weekday":"friday"},
+                "time":"09:00","timezone":"UTC"}),
+            "2026-09-01T00:00:00Z",
+        )
+        .unwrap();
+        assert_eq!(friday["recurrence"]["rule"], "FREQ=MONTHLY;BYDAY=-1FR");
+        assert_eq!(friday["occurrences"][0]["utc"], "2026-09-25T09:00:00Z");
+    }
+
+    #[test]
+    fn yearly_presets_preview_leap_dates_without_substitution() {
+        let february = at(
+            json!({"preset":"yearly","month":2,"calendar":{"kind":"day","day":29},
+                "time":"09:00","timezone":"UTC"}),
+            "2026-02-01T00:00:00Z",
+        )
+        .unwrap();
+        assert_eq!(
+            february["recurrence"]["rule"],
+            "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=29"
+        );
+        assert_eq!(february["occurrences"][0]["utc"], "2028-02-29T09:00:00Z");
+        assert_eq!(february["occurrences"][1]["utc"], "2032-02-29T09:00:00Z");
+
+        let last = at(
+            json!({"preset":"yearly","month":2,"calendar":{"kind":"last_day"},
+                "time":"09:00","timezone":"UTC"}),
+            "2027-02-01T00:00:00Z",
+        )
+        .unwrap();
+        assert_eq!(last["occurrences"][0]["utc"], "2027-02-28T09:00:00Z");
+        assert_eq!(last["occurrences"][1]["utc"], "2028-02-29T09:00:00Z");
+    }
+
+    #[test]
     fn rejects_invalid_preset_inputs() {
         for input in [
             json!({"preset":"daily","time":"24:00","timezone":"UTC"}),
             json!({"preset":"daily","time":"09:00","timezone":"UTC-0400"}),
             json!({"preset":"weekly","time":"09:00","timezone":"UTC"}),
+            json!({"preset":"monthly","calendar":{"kind":"day","day":0},"time":"09:00","timezone":"UTC"}),
+            json!({"preset":"monthly","calendar":{"kind":"weekday","ordinal":6,"weekday":"friday"},"time":"09:00","timezone":"UTC"}),
+            json!({"preset":"yearly","month":2,"calendar":{"kind":"day","day":30},"time":"09:00","timezone":"UTC"}),
+            json!({"preset":"yearly","month":13,"calendar":{"kind":"last_day"},"time":"09:00","timezone":"UTC"}),
+            json!({"preset":"daily","calendar":{"kind":"last_day"},"time":"09:00","timezone":"UTC"}),
             json!({"preset":"weekly","weekdays":[],"time":"09:00","timezone":"UTC"}),
             json!({"preset":"weekly","weekdays":["monday","monday"],"time":"09:00","timezone":"UTC"}),
             json!({"preset":"weekly","weekday":"monday","weekdays":["tuesday"],"time":"09:00","timezone":"UTC"}),

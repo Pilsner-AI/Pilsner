@@ -252,10 +252,17 @@ insertion is unavailable, the panel still shows YAML for manual use. Custom
 and existing rules stay in the editor.
 
 The preview endpoint is `POST /v1/organizations/{org}/schedule-presets/preview`
-with `configure` access. It takes `preset` (`daily`, `weekdays`, or `weekly`),
+with `configure` access. It takes `preset` (`daily`, `weekdays`, `weekly`, `monthly`, or `yearly`),
 `time` (`HH:MM`), an IANA `timezone`, and `weekday` (for example `monday`)
 or a `weekdays` array (for example, `["monday", "friday"]`) for a weekly preset.
 Optional `additional_times` lists up to 23 more distinct local times. The
 preview keeps the exact HH:MM pairs on each selected day. Optional `draft`
 YAML enables a safe insertion preview.
+Monthly and yearly presets take one local time and a `calendar` choice:
+`{"kind":"day","day":31}` or `{"kind":"last_day"}`. Monthly presets also
+accept `{"kind":"weekday","ordinal":-1,"weekday":"friday"}`, where `1`
+through `5` select an occurrence and `-1` selects the last. For a yearly
+preset, also provide `month` from 1 through 12. Nonexistent dates are skipped:
+the 31st does not run in shorter months, and February 29 runs only in leap
+years. Dates that can never occur, such as February 30, are rejected.
 The endpoint never saves a trigger.
