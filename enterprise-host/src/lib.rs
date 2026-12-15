@@ -69,7 +69,7 @@ impl Deployment {
             .license_status(&b.organization, &b.machine, now)?;
         if !status.is_enterprise() {
             ensure!(
-                origin == Origin::Local,
+                matches!(origin, Origin::Local | Origin::RecoveryLocal),
                 "organization access is inactive; local owner recovery required"
             );
             ensure!(
@@ -85,7 +85,10 @@ impl Deployment {
             return Ok(());
         }
         let (subject, groups) = match origin {
-            Origin::Local => (b.local_subject.clone(), b.local_groups.clone()),
+            Origin::Local | Origin::ManagedLocal => {
+                (b.local_subject.clone(), b.local_groups.clone())
+            }
+            Origin::RecoveryLocal => bail!("management restored; reconnect to continue"),
             Origin::Device => (
                 format!("device:{}", session.context("device identity missing")?),
                 BTreeSet::new(),
@@ -107,7 +110,10 @@ impl Deployment {
             return Ok(());
         }
         if method == "daemon.stop" {
-            ensure!(origin == Origin::Local, "local owner required");
+            ensure!(
+                matches!(origin, Origin::Local | Origin::ManagedLocal),
+                "local owner required"
+            );
             return Ok(());
         }
         let action = classify(method).context("operation not classified for enterprise policy")?;
@@ -134,7 +140,7 @@ impl Deployment {
             }
         };
         let config = match method {
-            "agent.create" => Some(args),
+            "agent.create" | "agent.turn" => Some(args),
             "agent.create.request" | "create_agent_request" => Some(&args["config"]),
             "workspace.create.request" if args["agent"].is_object() => {
                 Some(&args["agent"]["config"])
@@ -167,6 +173,21 @@ impl Deployment {
     }
 }
 impl AccessPolicy for Deployment {
+    fn bind(&self, origin: Origin) -> Result<Origin> {
+        if origin != Origin::Local {
+            return Ok(origin);
+        }
+        let status = self.store.license_status(
+            &self.binding.organization,
+            &self.binding.machine,
+            utc_seconds(),
+        )?;
+        Ok(if status.is_enterprise() {
+            Origin::ManagedLocal
+        } else {
+            Origin::RecoveryLocal
+        })
+    }
     fn authorize(
         &self,
         origin: Origin,
@@ -363,6 +384,16 @@ mod tests {
                     .is_err()
             );
             app.check(200, Origin::Local, None, method, &Value::Null)?;
+            app.check(99, Origin::ManagedLocal, None, method, &Value::Null)?;
+            assert!(
+                app.check(200, Origin::ManagedLocal, None, method, &Value::Null)
+                    .is_err()
+            );
+            app.check(200, Origin::RecoveryLocal, None, method, &Value::Null)?;
+            assert!(
+                app.check(99, Origin::RecoveryLocal, None, method, &Value::Null)
+                    .is_err()
+            );
             for origin in [Origin::Password, Origin::Organization, Origin::Device] {
                 assert!(app.check(200, origin, None, method, &Value::Null).is_err());
             }

@@ -168,6 +168,9 @@ impl Store {
         Ok(())
     }
 
+    pub fn next_pending(&self, agent: &str) -> Result<Option<String>> {
+        Ok(self.0.query_row("SELECT id FROM queue WHERE agent_id=?1 AND held=0 AND dispatch='pending' ORDER BY ordinal LIMIT 1",[agent], |r|r.get(0)).optional()?)
+    }
     pub fn claim(&mut self, agent: &str) -> Result<Option<(String, Event)>> {
         let tx = self.0.transaction()?;
         if tx

@@ -74,7 +74,9 @@ impl Client {
 
     pub async fn close(mut self) -> Result<()> {
         match &mut self.transport {
-            Transport::Direct(ws) => timeout(Duration::from_secs(2), ws.close(None)).await??,
+            Transport::Direct(ws) => {
+                timeout(Duration::from_secs(2), ws.as_mut().close(None)).await??
+            }
             Transport::Ssh(channel) => channel.close().await?,
         }
         Ok(())

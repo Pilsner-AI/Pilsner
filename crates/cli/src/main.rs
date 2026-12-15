@@ -1,5 +1,6 @@
 //! Pilsner host supervisor and command line client.
 mod links;
+mod ssh;
 use anyhow::{Context, Result, ensure};
 use clap::{Args, Parser, Subcommand};
 use pilsner_client::{Auth, Client};
@@ -37,6 +38,8 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Command {
+    #[command(name = "ssh-stdio", hide = true)]
+    SshStdio,
     #[command(subcommand)]
     Host(links::HostCommand),
     /// Inspect or import a Paseo snapshot without invoking a provider.
@@ -49,6 +52,9 @@ enum Command {
         dry_run: bool,
         #[arg(long,conflicts_with_all=["rollback","dry_run"])]
         report: bool,
+        /// Show safe imported configuration for review without applying it.
+        #[arg(long, conflicts_with_all=["report","rollback","dry_run"])]
+        configuration: bool,
         #[arg(long)]
         rollback: bool,
     },
@@ -306,6 +312,9 @@ enum Terminal {
 }
 
 async fn connect(home: &Path, host: Option<&str>) -> Result<Client> {
+    if let Some(uri) = host.filter(|s| s.starts_with("ssh://")) {
+        return ssh::connect(uri).await;
+    }
     if let Some(host) = host {
         let url = if host.starts_with("ws://") || host.starts_with("wss://") {
             host.to_owned()
@@ -463,6 +472,10 @@ async fn execute(cli: Cli) -> Result<()> {
         .command
         .unwrap_or(Command::Daemon(Daemon::Start(Start::default())));
     match command {
+        Command::SshStdio => {
+            ensure!(!remote, "SSH stdio is local-only");
+            return ssh::serve(&home).await;
+        }
         Command::Host(op) => {
             ensure!(
                 !remote,
@@ -499,12 +512,17 @@ async fn execute(cli: Cli) -> Result<()> {
             source,
             dry_run,
             report,
+            configuration,
             rollback,
             ..
         } => {
             use fs2::FileExt;
             ensure!(!remote, "import is a local operation");
             let path = home.join("data/pilsner.db");
+            if configuration {
+                print_result(&pilsner_migration::configuration(&path)?, cli.json);
+                return Ok(());
+            }
             if report {
                 print_result(&pilsner_migration::report(&path)?, cli.json);
                 return Ok(());
@@ -726,6 +744,13 @@ async fn execute(cli: Cli) -> Result<()> {
         }
     } else {
         print_result(&result, cli.json);
+    }
+    if cli
+        .host
+        .as_deref()
+        .is_some_and(|uri| uri.starts_with("ssh://"))
+    {
+        client.close().await?;
     }
     Ok(())
 }

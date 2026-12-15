@@ -2070,6 +2070,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-tungstenite",
+ "url",
  "uuid",
 ]
 
@@ -2090,6 +2091,7 @@ dependencies = [
  "fs2",
  "futures-util",
  "pilsner-catalog",
+ "pilsner-client",
  "pilsner-client-engine",
  "pilsner-domain",
  "pilsner-forge",

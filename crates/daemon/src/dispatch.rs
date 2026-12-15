@@ -90,6 +90,7 @@ impl Host {
 
     pub(super) async fn dispatch(
         self: &Arc<Self>,
+        principal: &access::Principal,
         action: &str,
         args: Value,
         key: String,
@@ -97,6 +98,8 @@ impl Host {
         if super::index::handles_rpc(action) {
             return self.index_rpc(action, &args).await;
         }
+        let grants = self.grants.clone();
+        let principal = principal.clone();
         let opt = |key: &str| args[key].as_str().map(str::to_owned);
         let bool_opt = |key: &str| args[key].as_bool().unwrap_or_default();
         match action {
@@ -225,7 +228,7 @@ impl Host {
                                 db.create_workspace(&format!("auto-{key}"), ws)?.id
                             }
                         };
-                        db.create_agent_with_message(
+                        let (agent, created) = db.create_agent_with_message(
                             &key,
                             Agent {
                                 id: String::new(),
@@ -244,7 +247,16 @@ impl Host {
                             },
                             prompt.as_deref(),
                             client_id.as_deref(),
-                        )
+                        )?;
+                        if start && created {
+                            let msg = db
+                                .pending(&agent.id)?
+                                .into_iter()
+                                .next()
+                                .context("initial message missing")?;
+                            grants.assign(&agent.id, &msg.id, principal);
+                        }
+                        Ok((agent, created))
                     })
                     .await?;
                 if start && new {
@@ -261,6 +273,9 @@ impl Host {
                     .call(move |db| {
                         let (msg, new) =
                             db.enqueue_with_message(&id, &key, &text, client_id.as_deref())?;
+                        if new {
+                            grants.assign(&id, &msg, principal);
+                        }
                         Ok((db.agent(&id)?, msg, new))
                     })
                     .await?;
@@ -300,10 +315,17 @@ impl Host {
             "agent.stop" => {
                 let id = string(&args, "id")?;
                 let worker = self.workers.lock().await.get(&id).cloned();
+                let _dispatch = if let Some(w) = &worker {
+                    Some(w.dispatch.clone().lock_owned().await)
+                } else {
+                    None
+                };
                 self.db
                     .call(move |db| {
                         db.agent(&id)?;
-                        db.hold(&id)
+                        db.hold(&id)?;
+                        grants.clear(&id);
+                        Ok(())
                     })
                     .await?;
                 let stopped = if let Some(w) = worker {
@@ -326,6 +348,11 @@ impl Host {
                     .db
                     .call(move |db| {
                         db.update_pending(&id, &msg, &change, text.as_deref())?;
+                        if change == "remove" {
+                            grants.take(&id, &msg);
+                        } else {
+                            grants.assign(&id, &msg, principal);
+                        }
                         db.agent(&id)
                     })
                     .await?;

@@ -81,6 +81,7 @@ async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<(Value, Origin,
     } else {
         Origin::Password
     };
+    let origin = host.policy.bind(origin)?;
     let admitted = (local || password || session.is_some())
         && host
             .policy
@@ -116,7 +117,12 @@ async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<(Value, Origin,
        "features":{"selectiveAgentTimeline":true,"workspaceMultiplicity":true,"projectList":true,"pilsnerProjection":true,"providersSnapshot":true,"terminalCollection":true,"terminal-restore-modes":true}}))).await?;
     Ok((hello["capabilities"].clone(), origin, session))
 }
-async fn handle(h: &Arc<Host>, m: &Value, watch: &mut HashSet<String>) -> Result<Value> {
+async fn handle(
+    h: &Arc<Host>,
+    principal: &access::Principal,
+    m: &Value,
+    watch: &mut HashSet<String>,
+) -> Result<Value> {
     if let Some(frame) = h.index_wire(m).await? {
         return Ok(frame);
     }
@@ -140,7 +146,10 @@ async fn handle(h: &Arc<Host>, m: &Value, watch: &mut HashSet<String>) -> Result
                     watch.insert(super::dispatch::string(&m["args"], "id")?);
                     json!({"subscribed":true})
                 }
-                _ => h.dispatch(action, m["args"].clone(), key).await?,
+                _ => {
+                    h.dispatch(principal, action, m["args"].clone(), key)
+                        .await?
+                }
             };
             Ok(frame("pilsner.response", json!({"result":result})))
         }
@@ -228,7 +237,8 @@ async fn handle(h: &Arc<Host>, m: &Value, watch: &mut HashSet<String>) -> Result
         "fetch_agent_request" | "cancel_agent_request" => {
             let id = super::dispatch::string(m, "agentId")?;
             if kind == "cancel_agent_request" {
-                h.dispatch("agent.stop", json!({"id":id}), key).await?;
+                h.dispatch(principal, "agent.stop", json!({"id":id}), key)
+                    .await?;
             }
             let agent = timeline::snapshot_for(h, id.clone()).await?;
             Ok(frame(
@@ -241,7 +251,7 @@ async fn handle(h: &Arc<Host>, m: &Value, watch: &mut HashSet<String>) -> Result
             ))
         }
         "agent.create.request" | "create_agent_request" => {
-            let result = directory::create(h, m, m["workspaceId"].as_str(), &key).await;
+            let result = directory::create(h, principal, m, m["workspaceId"].as_str(), &key).await;
             Ok(match (kind, result) {
                 ("create_agent_request", Ok(agent)) => frame(
                     "status",
@@ -267,14 +277,17 @@ async fn handle(h: &Arc<Host>, m: &Value, watch: &mut HashSet<String>) -> Result
             );
             let args =
                 json!({"cwd":m["source"]["path"],"name":m["title"],"background":m["background"]});
-            let w: Workspace =
-                serde_json::from_value(h.dispatch("workspace.create", args, key.clone()).await?)?;
+            let w: Workspace = serde_json::from_value(
+                h.dispatch(principal, "workspace.create", args, key.clone())
+                    .await?,
+            )?;
             let pid = w.project_id.clone();
             let parent = h.db.call(move |db| db.project(&pid)).await?;
             let mut response =
                 json!({"workspace":workspace(&w,&parent),"setupTerminalId":null,"error":null});
             if m["agent"].is_object() {
-                response["agent"] = directory::create(h, &m["agent"], Some(&w.id), &key).await?;
+                response["agent"] =
+                    directory::create(h, principal, &m["agent"], Some(&w.id), &key).await?;
             }
             Ok(frame("workspace.create.response", response))
         }
@@ -289,6 +302,7 @@ async fn handle(h: &Arc<Host>, m: &Value, watch: &mut HashSet<String>) -> Result
                 json!({"id":m["agentId"],"prompt":m["text"],"clientMessageId":m["messageId"]});
             let result = h
                 .dispatch(
+                    principal,
                     "agent.send",
                     args,
                     m["messageId"].as_str().map(str::to_owned).unwrap_or(key),
@@ -366,6 +380,10 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
     }
     let Ok((capabilities, origin, identity)) = authenticate(&mut ws, &h).await else {
         return;
+    };
+    let principal = access::Principal {
+        origin,
+        session: identity.as_deref().map(Into::into),
     };
     let mut terminals: Option<TerminalBridge> = None;
     let mut files = pilsner_workspace_bridge::Session::default();
@@ -480,7 +498,7 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                             if send(&mut ws,session_frame("agent.timeline.set_subscription.response",json!({"requestId":m["requestId"],"agentIds":ids}))).await.is_err(){break;}
                             continue;
                         }
-                        let reply=match handle(&h,m,&mut watches).await{
+                        let reply=match handle(&h,&principal,m,&mut watches).await{
                             Ok(v)=>v,
                             Err(e)=>protocol_error(&m["requestId"],&e.to_string())
                         };

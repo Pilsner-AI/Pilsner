@@ -53,6 +53,7 @@ impl Database {
 
 struct Host {
     policy: Arc<dyn access::AccessPolicy>,
+    grants: access::DispatchGrants,
     db: Database,
     server_id: String,
     home: PathBuf,
@@ -126,6 +127,7 @@ pub async fn serve_with_policy(
     let (stop, mut stopping) = watch::channel(false);
     let host = Arc::new(Host {
         policy,
+        grants: Default::default(),
         db: Database::new(store),
         home,
         server_id: server_id.clone(),
@@ -160,8 +162,17 @@ pub async fn serve_with_policy(
                                 action,
                                 &args,
                             )?;
+                            let principal = access::Principal {
+                                origin: access::Origin::Device,
+                                session: Some(ctx.device_id.clone().into()),
+                            };
                             linked
-                                .dispatch(action, args, format!("{}:{}", ctx.device_id, ctx.key))
+                                .dispatch(
+                                    &principal,
+                                    action,
+                                    args,
+                                    format!("{}:{}", ctx.device_id, ctx.key),
+                                )
                                 .await
                         }
                     },

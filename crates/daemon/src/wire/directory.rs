@@ -34,6 +34,7 @@ pub(super) async fn checkout(h: &Host, m: &Value) -> Result<Value> {
 
 pub(super) async fn create(
     h: &Arc<Host>,
+    principal: &access::Principal,
     req: &Value,
     workspace: Option<&str>,
     key: &str,
@@ -45,6 +46,8 @@ pub(super) async fn create(
     );
     let args = json!({"provider":c["provider"],"model":c["model"],"modeId":c["modeId"],"title":c["title"],"cwd":c["cwd"],
         "workspaceId":workspace,"prompt":req["initialPrompt"],"clientMessageId":req["clientMessageId"],"background":req["background"]});
-    let result = h.dispatch("agent.create", args, key.to_owned()).await?;
+    let result = h
+        .dispatch(principal, "agent.create", args, key.to_owned())
+        .await?;
     timeline::snapshot_for(h, string(&result, "id")?).await
 }

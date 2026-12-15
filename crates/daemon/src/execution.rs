@@ -7,6 +7,8 @@ use tokio::sync::Notify;
 pub(super) struct Worker {
     pub wake: Arc<Notify>,
     pub runtime: AgentRuntime,
+    pub dispatch: Arc<Mutex<()>>,
+    pub launch: Value,
     pub pending: permissions::Pending,
 }
 
@@ -65,6 +67,8 @@ impl Host {
         let (requests, mut permissions) = mpsc::channel(32);
         let listener = pilsner_runtime::PermissionListener::new(requests, Duration::from_secs(300));
         let worker = Worker {
+            dispatch: Default::default(),
+            launch: json!({"id":a.id,"workspaceId":a.workspace_id,"provider":a.provider,"model":template.model,"modeId":a.mode_id}),
             pending: Default::default(),
             wake: Arc::new(Notify::new()),
             runtime: AgentRuntime::spawn_durable_with_permissions(template, send, listener),
@@ -110,7 +114,27 @@ impl Host {
         let mut shutdown = self.stop.subscribe();
         while !*shutdown.borrow() {
             let agent = id.to_owned();
-            let Some((prompt, event)) = self.db.call(move |db| db.claim(&agent)).await? else {
+            let dispatch = worker.dispatch.lock().await;
+            let policy = self.policy.clone();
+            let grants = self.grants.clone();
+            let launch = worker.launch.clone();
+            let ready = self
+                .db
+                .call(move |db| {
+                    let Some(next) = db.next_pending(&agent)? else {
+                        return Ok(None);
+                    };
+                    let actor = grants
+                        .take(&agent, &next)
+                        .context("queued prompt requires fresh authorization")?;
+                    actor.check(policy.as_ref(), "agent.turn", &launch)?;
+                    Ok(db
+                        .claim(&agent)?
+                        .map(|(prompt, event)| (prompt, event, actor)))
+                })
+                .await?;
+            let Some((prompt, event, actor)) = ready else {
+                drop(dispatch);
                 tokio::select! {
                     _=worker.wake.notified()=>continue,
                     _=shutdown.changed()=>break,
@@ -126,8 +150,22 @@ impl Host {
             };
             let _ = self.events.send(serde_json::to_value(event)?);
             worker.runtime.send(prompt, SendBehavior::Queue).await?;
+            drop(dispatch);
+            let mut verify = tokio::time::interval(Duration::from_secs(1));
+            verify.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let mut revoked = false;
             loop {
-                let ev = events.recv().await.context("provider runtime closed")?;
+                let ev = tokio::select! {
+                    v=events.recv()=>v.context("provider runtime closed")?,
+                    _=verify.tick(),if !revoked=>{
+                        if actor.check(self.policy.as_ref(),"connect",&Value::Null).is_err(){
+                            revoked=true;
+                            let cancel=worker.runtime.clone();
+                            tokio::spawn(async move{let _=cancel.stop().await;});
+                        }
+                        continue;
+                    }
+                };
                 let RuntimeEvent::Provider { event, .. } = ev else {
                     continue;
                 };
