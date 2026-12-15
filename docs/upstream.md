@@ -1,0 +1,16 @@
+# Upstream provenance
+
+The first parity target is fixed. Compare against the peeled commit, not the tag object.
+
+| GitHub repository | Release | Commit |
+| --- | --- | --- |
+| getpaseo/paseo | v0.21.3 | 78ce8ef31e010c3aaa8045b946b644d2a57e6db1 |
+| getpaseo/paseo | v0.20.1 (migration) | ccec0727196aa4790a681349656ac01bdd51100e |
+| getpaseo/hub | v0.12.0 | 8f090525dd0337d8de7155708d8340fd9be2c529 |
+| getpaseo/paseo-relay | 2026-11-25 | 74de39d0498525436fababc49868ddebac6f8d2e |
+
+The application, Hub and relay are Apache-2.0 subject to their third-party notices.
+The separate Conductor importer is AGPL and is not part of this fork.
+The optional registry and downloadable plugin artifacts are outside the baseline;
+all 20 bundled registrations represent first-party capabilities to preserve.
+Later updates require a recorded revision, rationale, files affected and regression evidence.
