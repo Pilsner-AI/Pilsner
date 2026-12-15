@@ -109,13 +109,14 @@ struct Core {
 
 struct Workspace {
     id: String,
-    scope: Scope,
+    scope: Arc<Scope>,
+    lexical_root: PathBuf,
     git_dir: Option<PathBuf>,
-    update: Mutex<()>,
+    update: Arc<Mutex<()>>,
     active: AtomicBool,
-    files: RwLock<Files>,
+    files: Arc<RwLock<Files>>,
     conversations: RwLock<Conversations>,
-    git: RwLock<GitSnapshot>,
+    git: Arc<RwLock<GitSnapshot>>,
 }
 
 #[derive(Default)]
@@ -181,29 +182,43 @@ impl Indexer {
     ) -> Result<()> {
         ensure!(valid_id(id), "Invalid workspace ID");
         let scope = Scope::new(root, excluded)?;
+        let mut registered = self.core.workspaces.write().unwrap();
+        ensure!(
+            !registered.contains_key(id),
+            "Workspace is already registered"
+        );
+        if let Some(shared) = registered.values().find(|w| w.scope.root == scope.root) {
+            ensure!(
+                shared.scope.excluded == scope.excluded,
+                "Workspace aliases must use the same index exclusions"
+            );
+            let workspace = Arc::new(Workspace {
+                id: id.into(),
+                lexical_root: root.into(),
+                scope: shared.scope.clone(),
+                git_dir: shared.git_dir.clone(),
+                update: shared.update.clone(),
+                active: AtomicBool::new(true),
+                files: shared.files.clone(),
+                conversations: RwLock::default(),
+                git: shared.git.clone(),
+            });
+            registered.insert(id.into(), workspace);
+            return Ok(());
+        }
         let git_dir = git::discover(&scope.root).ok().flatten();
         let workspace = Arc::new(Workspace {
             id: id.into(),
-            scope,
+            lexical_root: root.into(),
+            scope: Arc::new(scope),
             git_dir,
-            update: Mutex::new(()),
+            update: Arc::default(),
             active: AtomicBool::new(true),
-            files: RwLock::default(),
+            files: Arc::default(),
             conversations: RwLock::default(),
-            git: RwLock::default(),
+            git: Arc::default(),
         });
         {
-            let mut registered = self.core.workspaces.write().unwrap();
-            ensure!(
-                !registered.contains_key(id),
-                "Workspace is already registered"
-            );
-            ensure!(
-                registered
-                    .values()
-                    .all(|w| w.scope.root != workspace.scope.root),
-                "Workspace root is already registered"
-            );
             let mut watcher = self.watchers.lock().unwrap();
             watcher.watch(&workspace.scope.root, RecursiveMode::Recursive)?;
             if let Some(git_dir) = workspace
@@ -211,11 +226,11 @@ impl Indexer {
                 .as_ref()
                 .filter(|p| !p.starts_with(&workspace.scope.root))
             {
-                // Linked worktrees store HEAD and the index outside the checkout.
                 let _ = watcher.watch(git_dir, RecursiveMode::NonRecursive);
             }
             registered.insert(id.into(), workspace.clone());
         }
+        drop(registered);
         if let Err(error) = workspace.rescan(&self.core) {
             self.remove_workspace(id);
             return Err(error);
@@ -231,7 +246,12 @@ impl Indexer {
         };
         workspace.active.store(false, Ordering::Release);
         let mut watcher = self.watchers.lock().unwrap();
-        let _ = watcher.unwatch(&workspace.scope.root);
+        if registered
+            .values()
+            .all(|w| w.scope.root != workspace.scope.root)
+        {
+            let _ = watcher.unwatch(&workspace.scope.root);
+        }
         if let Some(git_dir) = workspace
             .git_dir
             .as_ref()
@@ -267,7 +287,9 @@ impl Indexer {
     }
 
     pub fn git_snapshot(&self, id: &str) -> Result<GitSnapshot> {
-        Ok(self.workspace(id)?.git.read().unwrap().clone())
+        let workspace = self.workspace(id)?;
+        workspace.verify_lexical()?;
+        Ok(workspace.git.read().unwrap().clone())
     }
 
     pub fn stats(&self, id: &str) -> Result<Stats> {
@@ -284,6 +306,7 @@ impl Indexer {
     pub fn search(&self, id: &str, query: &str, limit: usize) -> Result<Vec<SearchHit>> {
         validate_query(query)?;
         let w = self.workspace(id)?;
+        w.verify_lexical()?;
         Ok(w.files
             .read()
             .unwrap()
@@ -316,6 +339,7 @@ impl Indexer {
             return Ok(Vec::new());
         }
         let w = self.workspace(id)?;
+        w.verify_lexical()?;
         let files = w.files.read().unwrap();
         let mut best = BinaryHeap::with_capacity(limit + 1);
         let query = query.trim().to_lowercase();
@@ -486,6 +510,14 @@ impl Conversations {
 }
 
 impl Workspace {
+    fn verify_lexical(&self) -> Result<()> {
+        ensure!(
+            self.lexical_root.canonicalize()? == self.scope.root,
+            "Workspace root changed"
+        );
+        self.scope.verify()
+    }
+
     fn rescan(&self, core: &Core) -> Result<()> {
         let _update = self.update.lock().unwrap();
         self.rescan_locked(core)
@@ -780,7 +812,11 @@ fn watch(core: Weak<Core>, events: Receiver<notify::Result<Event>>) {
             .values()
             .cloned()
             .collect::<Vec<_>>();
+        let mut watched_roots = BTreeSet::new();
         for w in workspaces {
+            if !w.active.load(Ordering::Acquire) || !watched_roots.insert(w.scope.root.clone()) {
+                continue;
+            }
             if all {
                 let _ = w.rescan(&core);
                 let _ = w.refresh_git(&core);

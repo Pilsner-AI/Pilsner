@@ -1,5 +1,7 @@
 //! SQLite state for a single host. Commands hold no transaction across external work.
 mod records;
+mod search;
+pub use search::{IndexCursor, IndexReplay, IndexText};
 mod turns;
 use anyhow::{Context, Result, ensure};
 use pilsner_domain::id;
