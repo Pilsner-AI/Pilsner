@@ -1,0 +1,111 @@
+{{- if .Values.hub.enabled }}
+{{- $hub := .Values.hub }}
+{{- if not (has $hub.storage.mode (list "sqlite" "postgres")) }}
+{{- fail "hub.storage.mode must be sqlite or postgres" }}
+{{- end }}
+{{- $name := printf "%s-hub" (include "pilsner.name" .) }}
+{{- $selector := include "pilsner.selector" (dict "root" . "component" "hub") }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "pilsner.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels:
+      {{- $selector | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- $selector | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: hub
+          image: {{ printf "%s:%s" $hub.image.repository $hub.image.tag | quote }}
+          imagePullPolicy: {{ $hub.image.pullPolicy }}
+          securityContext:
+            {{- include "pilsner.security" . | nindent 12 }}
+          resources:
+            {{- toYaml $hub.resources | nindent 12 }}
+          ports:
+            - { name: http, containerPort: 7880 }
+          env:
+            - { name: PILSNER_HUB_BIND, value: "0.0.0.0:7880" }
+            - { name: PILSNER_HUB_STORAGE, value: {{ $hub.storage.mode | quote }} }
+            - name: PILSNER_HUB_BOOTSTRAP_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "hub.existingSecret is required" $hub.existingSecret | quote }}
+                  key: {{ required "hub.bootstrapKey is required" $hub.bootstrapKey | quote }}
+            {{- if eq $hub.storage.mode "postgres" }}
+            - name: PILSNER_HUB_POSTGRES_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $hub.existingSecret | quote }}
+                  key: {{ required "hub.storage.postgresDsnKey is required for PostgreSQL" $hub.storage.postgresDsnKey | quote }}
+            {{- end }}
+          startupProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 2
+            failureThreshold: 40
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 30
+          volumeMounts:
+            - { name: state, mountPath: /var/lib/pilsner }
+            - { name: scratch, mountPath: /tmp }
+      volumes:
+        - name: state
+          {{- if eq $hub.storage.mode "sqlite" }}
+          persistentVolumeClaim:
+            claimName: {{ include "pilsner.claim" (dict "name" $name "persistence" $hub.persistence) }}
+          {{- else }}
+          emptyDir: { sizeLimit: 64Mi }
+          {{- end }}
+        - name: scratch
+          emptyDir: { medium: Memory, sizeLimit: 64Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "pilsner.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- $selector | nindent 4 }}
+  ports:
+    - { name: http, port: 7880, targetPort: http }
+{{- if and (eq $hub.storage.mode "sqlite") (not $hub.persistence.existingClaim) }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "pilsner.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with $hub.persistence.storageClassName }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $hub.persistence.size | quote }}
+{{- end }}
+{{- end }}

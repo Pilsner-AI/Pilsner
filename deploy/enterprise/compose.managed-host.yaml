@@ -1,0 +1,42 @@
+services:
+  managed-host:
+    profiles: [managed-host]
+    image: ${PILSNER_MANAGED_HOST_IMAGE:-pilsner-managed-host:local}
+    build: { context: ../.., dockerfile: deploy/enterprise/Dockerfile.managed-host, target: managed-host }
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    stop_grace_period: 30s
+    pids_limit: 512
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=64m
+    command: ["pilsner-managed-host", "--home", "/var/lib/pilsner", "--listen", "0.0.0.0:7878", "--deployment", "/run/pilsner/deployment.json"]
+    depends_on:
+      enterprise-management:
+        condition: service_healthy
+    ports: ["127.0.0.1:${PILSNER_MANAGED_HOST_PORT:-7879}:7878"]
+    volumes:
+      - type: bind
+        source: ${PILSNER_MANAGED_HOST_STATE:-./private/managed-host}
+        target: /var/lib/pilsner
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${PILSNER_MANAGED_WORKSPACES:-./private/managed-workspaces}
+        target: /workspaces
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${PILSNER_MANAGEMENT_STATE:-./private/management}
+        target: /var/lib/pilsner-management
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${PILSNER_MANAGED_HOST_CONFIG:-./private/managed-config}
+        target: /run/pilsner
+        read_only: true
+        bind: { create_host_path: false }
+    healthcheck:
+      test: [CMD, curl, -fsS, --max-time, "3", "http://127.0.0.1:7878/healthz"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s

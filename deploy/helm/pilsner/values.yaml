@@ -1,0 +1,49 @@
+imagePullSecrets: []
+podSecurityContext:
+  fsGroup: 10001
+  fsGroupChangePolicy: OnRootMismatch
+networkPolicy:
+  enabled: true
+  # Defaults to pods in the release namespace. Add a peer for your ingress controller.
+  ingressFrom:
+    - podSelector: {}
+hub:
+  enabled: true
+  image: { repository: pilsner-hub, tag: local, pullPolicy: IfNotPresent }
+  existingSecret: pilsner-hub
+  bootstrapKey: bootstrap-token
+  storage:
+    mode: sqlite
+    postgresDsnKey: postgres-dsn
+  persistence:
+    size: 5Gi
+    existingClaim: ""
+    storageClassName: ""
+  resources:
+    requests: { cpu: 100m, memory: 64Mi }
+    limits: { cpu: "1", memory: 512Mi }
+  ingress:
+    enabled: false
+    className: ""
+    host: ""
+    tlsSecret: ""
+management:
+  enabled: true
+  image: { repository: pilsner-enterprise-management, tag: local, pullPolicy: IfNotPresent }
+  existingSecret: pilsner-management
+  trustKey: trust.json
+  credentialsKey: credentials.json
+  ssoKey: ""
+  hookTrustKey: ""
+  persistence:
+    size: 5Gi
+    existingClaim: ""
+    storageClassName: ""
+  resources:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { cpu: "2", memory: 768Mi }
+  ingress:
+    enabled: false
+    className: ""
+    host: ""
+    tlsSecret: ""

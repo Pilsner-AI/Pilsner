@@ -1,0 +1,7 @@
+apiVersion: v2
+name: pilsner
+description: Self-hosted Pilsner Hub and private Enterprise management
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+kubeVersion: ">=1.25.0-0"

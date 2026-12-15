@@ -1,0 +1,11 @@
+services:
+  hub:
+    environment:
+      PILSNER_HUB_STORAGE: postgres
+      PILSNER_HUB_POSTGRES_URL_FILE: /run/pilsner/postgres-dsn
+    volumes:
+      - type: bind
+        source: ${PILSNER_HUB_POSTGRES_DSN_FILE:-./private/postgres-dsn}
+        target: /run/pilsner/postgres-dsn
+        read_only: true
+        bind: { create_host_path: false }

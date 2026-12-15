@@ -1,0 +1,27 @@
+ARG RUST_IMAGE=rust:1.97.1-bookworm
+ARG DEBIAN_IMAGE=debian:bookworm-slim
+
+FROM ${RUST_IMAGE} AS build
+ARG CARGO_BUILD_JOBS=4
+WORKDIR /src
+RUN apt-get update && apt-get install --yes --no-install-recommends build-essential pkg-config libssl-dev \
+    && rm -rf /var/lib/apt/lists/*
+COPY Cargo.toml Cargo.lock rust-toolchain.toml LICENSE LICENSE-APACHE NOTICE ./
+COPY crates/ crates/
+RUN cargo build --locked --release -p pilsner-cli -p pilsner-terminal-worker
+COPY enterprise/ enterprise/
+COPY enterprise-host/ enterprise-host/
+RUN cargo build --locked --release --manifest-path enterprise-host/Cargo.toml
+
+FROM ${DEBIAN_IMAGE} AS managed-host
+RUN apt-get update && apt-get install --yes --no-install-recommends ca-certificates curl libssl3 git openssh-client tini \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid 10001 pilsner && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin pilsner \
+    && install -d -m 0700 -o 10001 -g 10001 /var/lib/pilsner
+COPY --from=build /src/target/release/pilsner /src/target/release/pilsner-terminal-worker /src/enterprise-host/target/release/pilsner-managed-host /usr/local/bin/
+COPY --from=build /src/LICENSE /src/LICENSE-APACHE /src/NOTICE /usr/share/doc/pilsner/
+ENV HOME=/var/lib/pilsner PILSNER_HOME=/var/lib/pilsner
+USER 10001:10001
+EXPOSE 7878
+ENTRYPOINT ["/usr/bin/tini", "-g", "--"]
+CMD ["pilsner-managed-host", "--home", "/var/lib/pilsner", "--deployment", "/run/pilsner/deployment.json"]

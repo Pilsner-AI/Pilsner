@@ -1,0 +1,16 @@
+**
+!rust-toolchain.toml
+!LICENSE
+!LICENSE-APACHE
+!NOTICE
+!enterprise
+!enterprise/Cargo.toml
+!enterprise/Cargo.lock
+!enterprise/src
+!enterprise/src/**
+!enterprise/web
+!enterprise/web/**
+!deploy
+!deploy/enterprise
+!deploy/enterprise/Dockerfile
+!deploy/enterprise/management-entrypoint.sh

@@ -1,0 +1,13 @@
+**
+!Cargo.toml
+!Cargo.lock
+!rust-toolchain.toml
+!LICENSE
+!LICENSE-APACHE
+!NOTICE
+!crates
+!crates/**
+!deploy
+!deploy/community
+!deploy/community/Dockerfile
+!deploy/community/hub-entrypoint.sh

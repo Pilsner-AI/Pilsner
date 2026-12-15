@@ -1,0 +1,30 @@
+[Unit]
+Description=Pilsner Community development host
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pilsner-host
+Group=pilsner-host
+StateDirectory=pilsner-host
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/pilsner-host
+Environment=HOME=/var/lib/pilsner-host
+Environment=PILSNER_HOME=/var/lib/pilsner-host
+ExecStart=/usr/local/bin/pilsner daemon run --listen 127.0.0.1:7878
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=30s
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/srv/pilsner/workspaces
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target
