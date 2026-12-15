@@ -100,6 +100,11 @@ enum Command {
         subject: String,
         user: String,
     },
+    UnlinkIdentity {
+        organization: String,
+        provider: String,
+        user: String,
+    },
     RevokeSessions {
         organization: String,
         user: String,
@@ -316,6 +321,14 @@ async fn main() -> Result<()> {
         }
         Command::RevokeSessions { organization, user } => {
             print(store.revoke_sessions(&organization, &user, now)?)
+        }
+        Command::UnlinkIdentity {
+            organization,
+            provider,
+            user,
+        } => {
+            store.unlink_identity(&organization, &provider, &user, now)?;
+            print(serde_json::json!({"linked":false}))
         }
         Command::MachineKey { .. } | Command::EnrollmentProof { .. } => unreachable!(),
         Command::Serve {

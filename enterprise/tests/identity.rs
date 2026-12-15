@@ -349,6 +349,120 @@ async fn scim_and_saml_provision_group_authenticate_deprovision_and_revoke() {
             .any(|event| event.kind == "user_deprovisioned"
                 && event.object_id.as_deref() == Some(user_id))
     );
+    let sign_in_again = || async {
+        let pending = store.begin_sso("org", "saml", NOW).unwrap();
+        let mut params =
+            ResponseParams::new(SAML_IDP, "persistent-subject", SAML_SP, SAML_ACS, NOW);
+        params.in_response_to = Some(pending.nonce);
+        let signed = saml::encode(&saml::sign_response(
+            &saml::response_xml(&params),
+            Sign::Assertion,
+        ));
+        let body = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("SAMLResponse", &signed)
+            .append_pair("RelayState", &pending.state)
+            .finish();
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("{SAML_PREFIX}/saml"))
+                    .header(
+                        header::COOKIE,
+                        format!("pilsner_sso_state={}", pending.state),
+                    )
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from(body))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::SEE_OTHER);
+        assert_eq!(response.headers()[header::LOCATION], "/console?org=org");
+        response
+            .headers()
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .map(|value| value.to_str().unwrap())
+            .find_map(|value| value.strip_prefix("pilsner_session="))
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .to_owned()
+    };
+    let browser_session = sign_in_again().await;
+    let active_session = sign_in_again().await;
+    let sign_out = |confirm| {
+        let mut req = Request::builder()
+            .method("DELETE")
+            .uri("/v1/organizations/org/sso/session")
+            .header(header::COOKIE, format!("pilsner_session={browser_session}"));
+        if confirm {
+            req = req.header("x-pilsner-request", "sign-out");
+        }
+        app.clone().oneshot(req.body(Body::empty()).unwrap())
+    };
+    assert_eq!(
+        sign_out(false).await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
+    assert!(
+        store
+            .session_identity("org", &browser_session, NOW)
+            .unwrap()
+            .is_some()
+    );
+    let signed_out = sign_out(true).await.unwrap();
+    assert_eq!(signed_out.status(), StatusCode::NO_CONTENT);
+    assert!(
+        signed_out.headers()[header::SET_COOKIE]
+            .to_str()
+            .unwrap()
+            .contains("Max-Age=0")
+    );
+    assert!(
+        store
+            .session_identity("org", &browser_session, NOW)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        store
+            .session_identity("org", &active_session, NOW)
+            .unwrap()
+            .is_some()
+    );
+
+    let pending = store.begin_sso("org", "saml", NOW).unwrap();
+    assert_eq!(
+        call(
+            &app,
+            "DELETE",
+            &format!("/v1/organizations/org/identity-links/saml/{user_id}"),
+            Value::Null
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    store.unlink_identity("org", "saml", user_id, NOW).unwrap();
+    assert!(
+        store
+            .session_identity("org", &active_session, NOW)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        store
+            .sso_pending("org", "saml", &pending.state, NOW)
+            .is_err()
+    );
+    assert!(store.user("org", user_id, NOW).unwrap().active);
+    store
+        .link_identity("org", "saml", "replacement-subject", user_id, NOW)
+        .unwrap();
     assert_eq!(
         call(&app, "DELETE", &user_path, Value::Null).await.0,
         StatusCode::NO_CONTENT

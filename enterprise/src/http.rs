@@ -134,6 +134,10 @@ impl Management {
                 post(link_identity),
             )
             .route(
+                "/v1/organizations/{org}/identity-links/{provider}/{user}",
+                axum::routing::delete(unlink_identity),
+            )
+            .route(
                 "/v1/organizations/{org}/users/{user}/sessions",
                 axum::routing::delete(revoke_sessions),
             )
@@ -442,4 +446,16 @@ async fn revoke_sessions(
             Ok(serde_json::json!({"revoked": store.revoke_sessions(&org, &user, now)?}))
         })
         .await
+}
+
+async fn unlink_identity(
+    State(state): State<Management>,
+    Path((org, provider, user)): Path<(String, String, String)>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, ApiError> {
+    state.authorize(&headers, &org, true)?;
+    let Json(()) = state
+        .db(move |store, now| store.unlink_identity(&org, &provider, &user, now))
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
