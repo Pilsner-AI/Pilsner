@@ -11,6 +11,10 @@ import tempfile
 from mcp_fixture import FixtureHost
 
 
+OWNER_INSTRUCTION = "owner-configured fixture instructions"
+CUSTOM_INSTRUCTION = "Custom fixture instruction 71ca\nKeep this journey synthetic."
+PRIVATE_MARKERS = (OWNER_INSTRUCTION, CUSTOM_INSTRUCTION.splitlines()[0])
+
 PEER = r"""
 import json
 import os
@@ -20,7 +24,8 @@ import sys
 def emit(**frame):
     print(json.dumps({"jsonrpc": "2.0", **frame}), flush=True)
 
-thread = "synthetic-" + str(os.getpid())
+thread = "synthetic-" + os.environ.get("PILSNER_AGENT_ID", "probe")
+turn = "synthetic-turn-" + str(os.getpid())
 for line in sys.stdin:
     request = json.loads(line)
     method = request["method"]
@@ -37,10 +42,15 @@ for line in sys.stdin:
                                                "description": "Synthetic speed"}]}]}
     elif method == "collaborationMode/list":
         result = {"data": [{"mode": "default"}, {"mode": "plan"}]}
-    elif method == "thread/start":
+    elif method == "config/read":
+        result = {"config": {"developer_instructions": os.environ["FIXTURE_OWNER_INSTRUCTION"]}}
+    elif method in ("thread/start", "thread/resume"):
+        if method == "thread/resume":
+            assert params["threadId"] == thread
         result = {"thread": {"id": thread}}
         model = params["model"]
         cwd = params["cwd"]
+        launch_method, developer_instructions = method, params.get("developerInstructions")
     elif method == "turn/start":
         assert params["threadId"] == thread
         with Path(os.environ["FIXTURE_JOURNAL"]).open("a") as journal:
@@ -52,14 +62,16 @@ for line in sys.stdin:
                 "cwd": cwd, "model": model, "input": params["input"],
                 "options": params.get("collaborationMode", {}),
                 "tier": params.get("serviceTier"),
-                "args": sys.argv[1:],
+                "args": sys.argv[1:], "pid": os.getpid(), "launchMethod": launch_method,
+                "developerInstructions": developer_instructions,
             }), file=journal)
-        emit(id=request["id"], result={"turn": {"id": "synthetic-turn"}})
+        emit(id=request["id"], result={"turn": {"id": turn}})
         emit(method="item/agentMessage/delta", params={
-            "threadId": thread, "turnId": "synthetic-turn", "delta": "Fixture completed",
+            "threadId": thread, "turnId": turn,
+            "delta": "Fixture resumed" if launch_method == "thread/resume" else "Fixture completed",
         })
         emit(method="turn/completed", params={
-            "threadId": thread, "turn": {"id": "synthetic-turn", "status": "completed"},
+            "threadId": thread, "turn": {"id": turn, "status": "completed"},
         })
         continue
     else:
@@ -78,7 +90,7 @@ def exercise(binary: Path, root: Path) -> None:
     profile = {
         "adapter": "codex", "command": sys.executable, "args": ["-B", str(fixture)],
         "probe": True,
-        "env": {"FIXTURE_JOURNAL": str(journal)},
+        "env": {"FIXTURE_JOURNAL": str(journal), "FIXTURE_OWNER_INSTRUCTION": OWNER_INSTRUCTION},
         "models": [{"id": "vendor/main", "label": "Synthetic model", "aliases": ["alias"]}],
         "modes": [
             {"id": "review", "label": "Review", "args": ["synthetic-review"]},
@@ -93,15 +105,21 @@ def exercise(binary: Path, root: Path) -> None:
             "fixture": profile,
             "disabled-fixture": {**profile, "disabled": True},
             "absent-fixture": {**profile, "command": str(root / "missing-provider")},
+            "unsupported-fixture": {**profile, "adapter": "pi", "probe": False},
         },
     }))
     env = {"HOME": str(root), "PATH": os.defpath, "LANG": "C.UTF-8",
            "TMPDIR": tempfile.gettempdir(), "GIT_CONFIG_NOSYSTEM": "1",
            "GIT_CONFIG_GLOBAL": os.devnull, "TOKIO_WORKER_THREADS": "2"}
 
-    def cli(*args, denied=False):
-        reply = subprocess.run([binary, "--home", home, "--json", *args], env=env,
+    def assert_no_instruction(text):
+        assert all(marker not in text for marker in PRIVATE_MARKERS), "Instruction leaked into output"
+
+    def cli(*args, denied=False, stdin=None):
+        reply = subprocess.run([binary, "--home", home, "--json", *args], env=env, input=stdin,
                                capture_output=True, text=True, timeout=65)
+        assert_no_instruction(reply.stdout)
+        assert_no_instruction(reply.stderr)
         if denied:
             assert reply.returncode != 0, (args, reply.stdout)
             return reply.stderr
@@ -124,6 +142,8 @@ def exercise(binary: Path, root: Path) -> None:
             scoped["PILSNER_AGENT_ID"] = caller
         process = subprocess.run(launch, input=data, text=True, capture_output=True,
                                  env=scoped, cwd=new_cwd, timeout=30)
+        assert_no_instruction(process.stdout)
+        assert_no_instruction(process.stderr)
         assert process.returncode == 0, process.stderr
         replies = [json.loads(line) for line in process.stdout.splitlines()]
         assert [reply["id"] for reply in replies] == list(range(1, len(requests) + 1)), replies
@@ -152,9 +172,15 @@ def exercise(binary: Path, root: Path) -> None:
     def turns():
         return [json.loads(line) for line in journal.read_text().splitlines()] if journal.exists() else []
 
-    def finished(agent):
+    def assert_instructions(turn):
+        text = turn["developerInstructions"]
+        assert isinstance(text, str), "Codex did not receive developer instructions"
+        assert text.startswith(OWNER_INSTRUCTION + "\n"), "Owner instructions must come first"
+        assert text.endswith(CUSTOM_INSTRUCTION), "Custom instructions were changed"
+
+    def finished(agent, message="Fixture completed"):
         result = cli("wait", agent, "--timeout", "8s")
-        assert result["status"] == "idle" and result["lastMessage"] == "Fixture completed", result
+        assert result["status"] == "idle" and result["lastMessage"] == message, result
 
     with FixtureHost(binary, home, env) as daemon:
         started = daemon.start()
@@ -168,6 +194,12 @@ def exercise(binary: Path, root: Path) -> None:
         assert "start_agent" in tools
         create = tools["create_agent"]
         assert set(create["inputSchema"]["required"]) == {"title", "provider", "initialPrompt"}
+        settings_schema = create["inputSchema"]["properties"]["settings"]
+        system_prompt = settings_schema["properties"]["systemPrompt"]
+        assert system_prompt["type"] == "string"
+        assert system_prompt["minLength"] == 1 and system_prompt["maxLength"] == 32 * 1024
+        assert "systemPrompt" not in settings_schema["required"]
+        assert not settings_schema["additionalProperties"]
         assert not create["annotations"]["readOnlyHint"]
         assert set(create["outputSchema"]["required"]) == {
             "agentId", "type", "status", "cwd", "currentModeId", "availableModes",
@@ -188,15 +220,27 @@ def exercise(binary: Path, root: Path) -> None:
             {"labels": {"paseo.parent-server-id": "forged"}},
             {"labels": {"paseo.open-agent-tab.other": "forged"}},
             {"labels": {" PaSeO.other": "forged"}},
-            {"settings": {"systemPrompt": "ignored?"}}, {"settings": {"modeId": "missing"}},
+            {"settings": {"modeId": "missing"}},
             {"settings": {"thinkingOptionId": "unknown"}},
             {"settings": {"features": {"fake": True}}}, {"notifyOnFinish": True},
         ):
             tool("create_agent", {**values, **bad}, workspace=first, denied=True)
+        for invalid in (None, 17, " \t\n", "embedded\0nul", "\u00e9" * (16 * 1024 + 1)):
+            tool("create_agent", {**values, "settings": {"systemPrompt": invalid}},
+                 workspace=first, denied=True)
+        unknown_setting = {"systemPrompt": CUSTOM_INSTRUCTION, "unknown": True}
+        tool("create_agent", {**values, "settings": unknown_setting}, workspace=first, denied=True)
+        unsupported = {**values, "provider": "unsupported-fixture/vendor/main",
+                       "settings": {"systemPrompt": CUSTOM_INSTRUCTION}}
+        tool("create_agent", unsupported, workspace=first, denied=True)
+        rejected = cli("rpc", "mcp.agent.create", "-", denied=True,
+                       stdin=json.dumps({"workspace": first, "args": unsupported}))
+        assert "systemprompt" in rejected.lower().replace(" ", "") and "support" in rejected.lower()
         assert cli("agent", "list") == [] and not turns()
         assert len(cli("workspace", "list")) == 2
 
         values["idempotencyKey"] = "first-parent"
+        values["settings"]["systemPrompt"] = f" \t{CUSTOM_INSTRUCTION}\n "
         parent = tool("create_agent", values, workspace=first)
         assert parent["type"] == "fixture" and parent["workspaceId"] == first
         assert parent["cwd"] == str(cwd) and parent["currentModeId"] == "review"
@@ -212,6 +256,8 @@ def exercise(binary: Path, root: Path) -> None:
         assert turn["agent"] == parent_id and turn["workspace"] == first and turn["home"] == str(home)
         assert turn["server"] and turn["model"] == "vendor/main" and turn["cwd"] == str(cwd)
         assert turn["args"] == ["synthetic-review", "app-server"]
+        assert turn["launchMethod"] == "thread/start"
+        assert_instructions(turn)
         assert turn["options"]["mode"] == "plan"
         assert turn["options"]["settings"]["reasoning_effort"] == "high" and turn["tier"] == "fast"
 
@@ -253,13 +299,29 @@ def exercise(binary: Path, root: Path) -> None:
         finished(keyed_agent)
         seen = turns()
         assert len(seen) == 6
+        assert all(item["developerInstructions"] is None for item in seen[1:])
         daemon.restart()
         assert keyed(receipt)["agentId"] == keyed_agent
         assert tool("create_agent", values, workspace=first)["agentId"] == parent_id
         tool("create_agent", {**values, "title": "Changed after restart"}, workspace=first, denied=True)
+        changed_instructions = {**values["settings"], "systemPrompt": "Changed instructions"}
+        tool("create_agent", {**values, "settings": changed_instructions}, workspace=first, denied=True)
         keyed({**receipt, "args": {**child, "initialPrompt": "Conflicting replay"}}, denied=True)
         assert turns() == seen
-        print("PASS: create_agent stdio, provider settings, scoped parentage and denials, legacy and restart receipts")
+
+        cli("agent", "send", parent_id, "Resume after host restart")
+        finished(parent_id, "Fixture resumed")
+        after = turns()
+        assert after[:-1] == seen
+        resumed = after[-1]
+        assert resumed["agent"] == parent_id and resumed["launchMethod"] == "thread/resume"
+        assert resumed["pid"] != turn["pid"] and resumed["input"][0]["text"] == "Resume after host restart"
+        assert_instructions(resumed)
+        assert parent_id in {row["id"] for row in cli("agent", "list")}
+        tool("list_agents", {})
+
+    assert_no_instruction(daemon.log.read_text(encoding="utf-8"))
+    print("PASS: create_agent stdio, provider settings, private instructions, scoped denials, and restart")
 
 
 if __name__ == "__main__":

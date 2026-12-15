@@ -24,6 +24,10 @@ pub(super) fn definitions() -> Vec<Value> {
         json!({
             "modeId":choice,
             "thinkingOptionId":choice,
+            "systemPrompt":{
+                "type":"string","minLength":1,"maxLength":PROMPT_LIMIT,
+                "description":"Custom instructions for the new agent. Available with Codex providers. Limited to 32 KiB of UTF-8."
+            },
             "features":{"type":"object","description":"Native feature values advertised by inspect_provider."}
         }),
         &[],
@@ -55,7 +59,7 @@ pub(super) fn definitions() -> Vec<Value> {
 }
 
 pub(super) fn prepare(
-    args: Value,
+    mut args: Value,
     workspace: Option<&str>,
     agent: Option<&str>,
 ) -> Result<(&'static str, Value), &'static str> {
@@ -71,9 +75,7 @@ pub(super) fn prepare(
                 .is_some_and(|(id, model)| {
                     bounded(id.trim(), CHOICE_LIMIT) && bounded(model.trim(), CHOICE_LIMIT)
                 }),
-            "initialPrompt" => value.as_str().is_some_and(|v| {
-                !v.trim().is_empty() && v.len() <= PROMPT_LIMIT && !v.contains('\0')
-            }),
+            "initialPrompt" => valid_prompt(value),
             "workspaceId" => value.as_str().is_some_and(|v| bounded(v, ID_LIMIT)),
             "settings" => value.as_object().is_some_and(|settings| {
                 settings.iter().all(|(field, value)| match field.as_str() {
@@ -81,6 +83,7 @@ pub(super) fn prepare(
                         value.as_str().is_some_and(|v| bounded(v, CHOICE_LIMIT))
                     }
                     "features" => value.is_object(),
+                    "systemPrompt" => valid_prompt(value),
                     _ => false,
                 })
             }),
@@ -102,8 +105,8 @@ pub(super) fn prepare(
         if !valid {
             return Err(match field.as_str() {
                 "notifyOnFinish" => "invalid notifyOnFinish flag",
-                "settings" if value.get("systemPrompt").is_some() => {
-                    "create_agent system prompts are unavailable"
+                "settings" if value.get("systemPrompt").is_some_and(|v| !valid_prompt(v)) => {
+                    "invalid create_agent systemPrompt"
                 }
                 _ => "invalid create_agent argument",
             });
@@ -114,6 +117,9 @@ pub(super) fn prepare(
         .all(|field| fields.contains_key(*field))
     {
         return Err("title, provider/model, and initialPrompt are required");
+    }
+    if let Some(Value::String(text)) = args.pointer_mut("/settings/systemPrompt") {
+        *text = text.trim().to_owned();
     }
     let mut request = json!({"args":args});
     for (field, id) in [("workspace", workspace), ("agent", agent)] {
@@ -133,6 +139,12 @@ pub(super) fn prepare(
         request["cwd"] = json!(cwd);
     }
     Ok((RPC, request))
+}
+
+fn valid_prompt(value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|v| !v.trim().is_empty() && v.len() <= PROMPT_LIMIT && !v.contains('\0'))
 }
 
 fn bounded(value: &str, limit: usize) -> bool {
