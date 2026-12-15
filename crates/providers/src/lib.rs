@@ -1,0 +1,237 @@
+//! Process-backed adapters for installed coding agent tools.
+mod process;
+mod protocol;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{
+    collections::BTreeMap,
+    ffi::OsStr,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+use tokio::sync::{mpsc, oneshot};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Provider {
+    Codex,
+    Claude,
+    Acp,
+    Pi,
+    Omp,
+    OpenCode,
+}
+
+impl Provider {
+    pub const ALL: [Self; 6] = [
+        Self::Codex,
+        Self::Claude,
+        Self::Acp,
+        Self::Pi,
+        Self::Omp,
+        Self::OpenCode,
+    ];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Codex => "codex",
+            Self::Claude => "claude",
+            Self::Acp => "acp",
+            Self::Pi => "pi",
+            Self::Omp => "omp",
+            Self::OpenCode => "opencode",
+        }
+    }
+
+    pub fn default_command(self) -> Option<&'static str> {
+        match self {
+            Self::Acp => None,
+            _ => Some(self.id()),
+        }
+    }
+}
+
+impl std::str::FromStr for Provider {
+    type Err = ProviderError;
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "codex" => Ok(Self::Codex),
+            "claude" | "claude-code" => Ok(Self::Claude),
+            "acp" => Ok(Self::Acp),
+            "pi" => Ok(Self::Pi),
+            "omp" => Ok(Self::Omp),
+            "opencode" => Ok(Self::OpenCode),
+            _ => Err(ProviderError::UnknownProvider(value.into())),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct LaunchRequest {
+    pub provider: Provider,
+    pub cwd: PathBuf,
+    pub prompt: String,
+    pub model: Option<String>,
+    pub session_id: Option<String>,
+    pub command: Option<PathBuf>,
+    pub args: Vec<String>,
+    pub env: BTreeMap<String, String>,
+    pub timeout: Option<Duration>,
+}
+
+impl LaunchRequest {
+    pub fn new(provider: Provider, cwd: impl Into<PathBuf>, prompt: impl Into<String>) -> Self {
+        Self {
+            provider,
+            cwd: cwd.into(),
+            prompt: prompt.into(),
+            model: None,
+            session_id: None,
+            command: None,
+            args: Vec::new(),
+            env: BTreeMap::new(),
+            timeout: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ProviderEvent {
+    SessionStarted { session_id: String },
+    TextDelta { text: String },
+    ReasoningDelta { text: String },
+    Native { kind: String, payload: Value },
+    Completed,
+    Cancelled,
+    Failed { message: String },
+}
+
+impl ProviderEvent {
+    pub fn is_terminal(&self) -> bool {
+        matches!(
+            self,
+            Self::Completed | Self::Cancelled | Self::Failed { .. }
+        )
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ProviderError {
+    #[error("unknown provider: {0}")]
+    UnknownProvider(String),
+    #[error("provider {0} requires an executable command")]
+    MissingCommand(&'static str),
+    #[error("could not launch {program}: {source}")]
+    Spawn {
+        program: PathBuf,
+        source: std::io::Error,
+    },
+    #[error("provider I/O: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("provider protocol: {0}")]
+    Protocol(String),
+    #[error("provider run has finished")]
+    Closed,
+    #[error("provider does not support {0} in the current execution mode")]
+    Unsupported(&'static str),
+    #[error("provider did not confirm the operation before its deadline")]
+    Timeout,
+}
+
+pub struct ProviderRun {
+    pub events: mpsc::Receiver<ProviderEvent>,
+    pub control: ProviderControl,
+}
+
+#[derive(Debug, Clone)]
+pub struct ProviderControl(mpsc::Sender<process::Control>);
+
+impl ProviderControl {
+    pub async fn cancel(&self) -> Result<(), ProviderError> {
+        self.submit(process::Operation::Cancel).await
+    }
+
+    pub async fn steer(&self, prompt: String) -> Result<(), ProviderError> {
+        self.submit(process::Operation::Steer(prompt)).await
+    }
+
+    async fn submit(&self, op: process::Operation) -> Result<(), ProviderError> {
+        let (reply, response) = oneshot::channel();
+        self.0
+            .send(process::Control { op, reply })
+            .await
+            .map_err(|_| ProviderError::Closed)?;
+        response.await.map_err(|_| ProviderError::Closed)?
+    }
+}
+
+pub async fn launch(request: LaunchRequest) -> Result<ProviderRun, ProviderError> {
+    process::launch(request).await
+}
+
+/// Resolve a command without running it. Resolution is relative to the launch cwd.
+pub fn resolve_command(program: &Path, cwd: &Path, search_path: &OsStr) -> Option<PathBuf> {
+    fn executable(path: &Path) -> bool {
+        let Ok(meta) = path.metadata() else {
+            return false;
+        };
+        if !meta.is_file() {
+            return false;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if meta.permissions().mode() & 0o111 == 0 {
+                return false;
+            }
+        }
+        true
+    }
+
+    let resolve = |p: PathBuf| {
+        let p = if p.is_absolute() { p } else { cwd.join(p) };
+        if executable(&p) {
+            return Some(p);
+        }
+        #[cfg(windows)]
+        if p.extension().is_none() {
+            for ext in ["exe", "com", "cmd", "bat"] {
+                let candidate = p.with_extension(ext);
+                if executable(&candidate) {
+                    return Some(candidate);
+                }
+            }
+        }
+        None
+    };
+
+    if program.is_absolute() || program.components().count() > 1 || program.starts_with(".") {
+        resolve(program.to_owned())
+    } else {
+        std::env::split_paths(search_path).find_map(|dir| resolve(dir.join(program)))
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProviderAvailability {
+    pub provider: Provider,
+    pub command: PathBuf,
+    pub resolved: Option<PathBuf>,
+}
+
+pub fn discover(cwd: &Path, search_path: &OsStr) -> Vec<ProviderAvailability> {
+    Provider::ALL
+        .into_iter()
+        .filter_map(|provider| {
+            let command = PathBuf::from(provider.default_command()?);
+            let resolved = resolve_command(&command, cwd, search_path);
+            Some(ProviderAvailability {
+                provider,
+                command,
+                resolved,
+            })
+        })
+        .collect()
+}
