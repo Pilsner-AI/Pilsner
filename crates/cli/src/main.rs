@@ -138,6 +138,12 @@ struct Start {
 }
 #[derive(Subcommand)]
 enum Daemon {
+    /// Save a verified local database snapshot, including committed WAL data.
+    Backup,
+    /// Restore a database snapshot into an empty local data directory.
+    Restore {
+        snapshot: PathBuf,
+    },
     #[command(alias = "foreground")]
     Run(Start),
     Start(Start),
@@ -503,6 +509,19 @@ async fn execute(cli: Cli) -> Result<()> {
         .command
         .unwrap_or(Command::Daemon(Daemon::Start(Start::default())));
     match command {
+        Command::Daemon(Daemon::Backup) => {
+            ensure!(!remote, "database backup is local-only");
+            print_result(&pilsner_daemon::backup_database(&home)?, cli.json);
+            return Ok(());
+        }
+        Command::Daemon(Daemon::Restore { snapshot }) => {
+            ensure!(!remote, "database restore is local-only");
+            print_result(
+                &pilsner_daemon::restore_database(&home, &snapshot)?,
+                cli.json,
+            );
+            return Ok(());
+        }
         Command::SshStdio => {
             ensure!(!remote, "SSH stdio is local-only");
             return ssh::serve(&home).await;

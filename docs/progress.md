@@ -43,6 +43,7 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 | 41bd18c | Pi, Oh My Pi and OpenCode native usage from synthetic RPC and CLI streams; 14 provider tests | crates/providers/tests/streams.rs and docs/provider-usage.md |
 | 70bf254 | Same-batch live reconciliation: 10 engine tests, 294 app tests with two skips, release WASM and type checking | docs/client-engine.md |
 | feb8c17 | 19 Enterprise tests with managed hooks including two audit sinks, backlog exhaustion, restart and recovery. The clean Community export matched 6,315 checksums after 126 tests and six CLI journeys. Production Chromium passed host, queue and rewind journeys against the exported binary. Four PostgreSQL cases need their separate fixture. | docs/audit-recovery.md, scripts/community.py and apps/workspace/scripts |
+| Database recovery | Live snapshot, no-overwrite restore with replayable creation receipt, committed WAL contents, interrupted migration rollback and refusal of orphaned sidecars or truncated data. Eleven storage tests and strict Community and managed-host Clippy checks passed. | tests/backup_journey.py and crates/storage/tests/upgrades.rs |
 
 The Rust tests and WebSocket contract run against synthetic providers, temporary
 worktrees and loopback services. The SSH fixture does not contact a real SSH server.

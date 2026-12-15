@@ -1,6 +1,23 @@
 # Recovery
 
-Stop the daemon before copying its data directory. Preserve the database and its
+`pilsner --json daemon backup` takes a consistent snapshot of the local
+host database while the daemon is running or stopped. Keep the returned
+file in private storage. The host also saves an automatic snapshot in
+`backups/` before upgrading an existing database. It stops the upgrade if
+the copy cannot be written or verified. These snapshots include committed
+WAL data and do not require separate sidecars.
+
+For a database-only recovery, stop the original, then run
+`pilsner --home NEW_HOME daemon restore SNAPSHOT.db`. This is local-only,
+requires an empty data directory and never overwrites existing files. Use a
+new private home and check that the returned server ID matches the expected
+host. An older supported database upgrades at its next start. Inspect the
+restored projects and held operations before resuming work. The snapshot
+excludes worktrees, runtime credentials, identities, configuration, Hub,
+pairings and the separate automation database. Restore those from a complete
+backup as applicable.
+
+For a full home backup, stop the daemon before copying its data directory. Preserve the database and its
 WAL/SHM sidecars together, the identities directory, configuration and the worktree
 directories. A Git checkout can contain uncommitted changes outside the database.
 Keep backup permissions private. Restore to a fresh home with the source stopped;

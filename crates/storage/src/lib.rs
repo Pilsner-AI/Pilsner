@@ -1,4 +1,5 @@
 //! SQLite state for a single host. Commands hold no transaction across external work.
+mod backup;
 mod records;
 mod rewind;
 pub use rewind::{Rewind, RewindOutcome};
@@ -16,6 +17,7 @@ use std::{path::Path, time::Duration};
 pub use turns::{SteerResult, Window};
 
 pub struct Store(Connection);
+const SCHEMA_VERSION: i64 = 6;
 
 /// A caller supplies the same key and body when retrying a lost response.
 fn receipt(
@@ -51,15 +53,40 @@ fn receipt(
 
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
+        Self::open_with_backups(path, &path.with_file_name("backups"))
+    }
+    pub fn open_with_backups(path: &Path, backups: &Path) -> Result<Self> {
+        let existing = match path.symlink_metadata() {
+            Ok(meta) => {
+                ensure!(
+                    meta.is_file() && meta.len() > 0,
+                    "existing host database is empty or not a regular file; restore from backup"
+                );
+                true
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+            Err(e) => return Err(e.into()),
+        };
+        if !existing {
+            for suffix in ["-wal", "-shm", "-journal"] {
+                let mut sidecar = path.as_os_str().to_owned();
+                sidecar.push(suffix);
+                ensure!(
+                    matches!(std::fs::symlink_metadata(sidecar), Err(e) if e.kind() == std::io::ErrorKind::NotFound),
+                    "host database missing but SQLite sidecar present; restore from backup"
+                );
+            }
+        }
         let mut db = Connection::open(path)?;
         db.busy_timeout(Duration::from_secs(5))?;
         db.pragma_update(None, "foreign_keys", true)?;
         let version: i64 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
         ensure!(
-            version <= 6,
+            (0..=SCHEMA_VERSION).contains(&version),
             "unsupported schema version {version}; use a newer Pilsner"
         );
         if version == 0 {
+            ensure!(!existing, "unversioned host database; refusing to recreate");
             let tables:i64=db.query_row("SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",[],|r|r.get(0))?;
             ensure!(tables == 0, "unrecognized database; refusing to overwrite");
             let tx = db.transaction()?;
@@ -68,9 +95,18 @@ impl Store {
             tx.commit()?;
         }
         let reader: i64 = db.query_row("SELECT min_reader FROM host", [], |r| r.get(0))?;
-        ensure!(reader <= 6, "database needs reader {reader}");
-        if version < 6 {
+        ensure!(reader <= SCHEMA_VERSION, "database needs reader {reader}");
+        if version < SCHEMA_VERSION {
             let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            let current: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
+            ensure!(
+                (1..=SCHEMA_VERSION).contains(&current),
+                "schema version changed while opening"
+            );
+            if existing && current < SCHEMA_VERSION {
+                backup::before_upgrade(path, backups, current)
+                    .context("could not back up host before schema upgrade")?;
+            }
             if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 1 {
                 tx.execute_batch(include_str!("002-provider-mode.sql"))?;
             }
@@ -86,6 +122,11 @@ impl Store {
             if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 5 {
                 tx.execute_batch(include_str!("006-agent-usage.sql"))?;
             }
+            ensure!(
+                tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?
+                    == SCHEMA_VERSION,
+                "incomplete host schema migration"
+            );
             tx.commit()?;
         }
         db.pragma_update(None, "journal_mode", "WAL")?;
@@ -98,11 +139,6 @@ impl Store {
     }
     pub fn checkpoint(&self) -> Result<()> {
         self.0.execute_batch("PRAGMA wal_checkpoint(PASSIVE)")?;
-        Ok(())
-    }
-    pub fn backup(&self, path: &Path) -> Result<()> {
-        ensure!(!path.exists(), "backup already exists");
-        self.0.backup("main", path, None)?;
         Ok(())
     }
     pub fn projects(&self) -> Result<Vec<Project>> {

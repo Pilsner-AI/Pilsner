@@ -13,6 +13,7 @@ ALLOW = [
     "README.md", "LICENSE", "LICENSE-APACHE", "NOTICE",
     "crates", "apps/workspace", "apps/mobile", "apps/desktop",
     "tests/host_journey.py", "tests/index_journey.py", "tests/ssh_journey.py",
+    "tests/backup_journey.py",
     "tests/rewind_journey.py", "tests/rewind_provider.py", "docs/codex-rollback.md",
     "docs/provider-usage.md",
     "tests/pairing.py", "tests/tunnel_journey.py", "docs/upstream.md", "docs/recovery.md",

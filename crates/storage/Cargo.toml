@@ -14,5 +14,4 @@ rusqlite.workspace = true
 sha2.workspace = true
 pilsner-domain = {path="../domain"}
 pilsner-client-engine = {path="../client-engine"}
-[dev-dependencies]
 tempfile.workspace = true

@@ -3,7 +3,9 @@
 A dedicated private home contains data/pilsner.db, a runtime directory, durable
 identities, worktrees, logs and replaceable caches. SQLite uses foreign keys, WAL,
 a bounded busy timeout and transactional schema changes. Unsupported versions,
-unrecognized existing tables and invalid databases fail startup. See recovery.md.
+unrecognized existing tables, zero-length databases and orphaned SQLite
+sidecars fail startup. Existing schemas are backed up under a reserved writer
+lock before migration. See recovery.md.
 
 The host and migration crates share the following numbered schema transitions:
 

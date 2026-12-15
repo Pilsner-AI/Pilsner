@@ -6,6 +6,8 @@ mod execution;
 mod index;
 mod permissions;
 mod prompts;
+mod recovery;
+pub use recovery::{backup_database, restore_database};
 mod rewind;
 mod scripts;
 mod usage;
@@ -124,7 +126,7 @@ pub async fn serve_with_policy(
         "remote binding needs allowRemote in config.json and an authenticated transport"
     );
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    let mut store = Store::open(&home.join("data/pilsner.db"))?;
+    let mut store = Store::open_with_backups(&home.join("data/pilsner.db"), &home.join("backups"))?;
     let server_id = store.server_id()?;
     let count = store.recover()?;
     if count > 0 {
