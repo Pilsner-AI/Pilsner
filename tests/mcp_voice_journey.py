@@ -29,6 +29,9 @@ VOICE_OUTBOUND = {"set_voice_mode_response", "audio_output"}
 class Wire:
     """Small client for the unfragmented text frames sent by the local fixture."""
 
+    capture_inbound = VOICE_INBOUND
+    capture_outbound = VOICE_OUTBOUND
+
     def __init__(self, listen, token, client_id, capture=None):
         host, port = listen.split(":")
         assert host == "127.0.0.1"
@@ -59,7 +62,8 @@ class Wire:
                 "type": "hello", "protocolVersion": 1, "clientId": client_id,
                 "clientType": "browser", "auth": {"kind": "localCredential", "token": token},
             })
-            assert self.receive("status")["status"] == "server_info"
+            self.server_info = self.receive("status")
+            assert self.server_info["status"] == "server_info"
         except BaseException:
             self.close()
             raise
@@ -122,10 +126,10 @@ class Wire:
     def send(self, kind, **fields):
         frame = {"type": "session", "message": {"type": kind, **fields}}
         self._send_json(frame)
-        if self.capture is not None and kind in VOICE_INBOUND:
+        if self.capture is not None and kind in self.capture_inbound:
             self.capture.append(["inbound", frame])
 
-    def receive(self, kind, request_id=None, timeout=5):
+    def receive(self, kind, request_id=None, timeout=5, *, reject_unexpected=()):
         deadline = time.monotonic() + timeout
         while True:
             frame = self._read(deadline)
@@ -133,12 +137,13 @@ class Wire:
             if frame["type"] != "session":
                 continue
             message = frame["message"]
-            if self.capture is not None and message["type"] in VOICE_OUTBOUND:
+            if self.capture is not None and message["type"] in self.capture_outbound:
                 self.capture.append(["outbound", frame])
             body = message.get("payload", {})
             if message["type"] == kind and (request_id is None or body.get("requestId") == request_id):
                 return body
             assert message["type"] != "audio_output", "Received audio on an unrelated socket"
+            assert message["type"] not in reject_unexpected, f"Unexpected {message['type']} frame"
             assert request_id is None or body.get("requestId") != request_id, message
 
     def mode(self, agent, enabled, *, accepted=True):
