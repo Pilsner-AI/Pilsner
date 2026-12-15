@@ -1,0 +1,323 @@
+use crate::{MigrationReport, fresh_host_id, snapshot::Snapshot};
+use anyhow::{Context, Result, ensure};
+use rusqlite::{Transaction, params};
+use serde::{Deserialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, HashMap},
+    fs::File,
+    io::BufReader,
+    path::Path,
+};
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Project {
+    project_id: String,
+    root_path: String,
+    kind: String,
+    display_name: String,
+    custom_name: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Workspace {
+    workspace_id: String,
+    project_id: String,
+    cwd: String,
+    kind: String,
+    display_name: String,
+    title: Option<String>,
+    archived_at: Option<String>,
+    branch: Option<String>,
+    base_branch: Option<String>,
+    head: Option<String>,
+    main_repo_root: Option<String>,
+    worktree_root: Option<String>,
+    parent_workspace_id: Option<String>,
+    #[serde(default)]
+    is_paseo_owned_worktree: bool,
+    #[serde(default)]
+    background: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Agent {
+    id: String,
+    provider: String,
+    cwd: String,
+    workspace_id: Option<String>,
+    title: Option<String>,
+    created_at: String,
+    updated_at: String,
+    archived_at: Option<String>,
+    #[serde(default)]
+    background: bool,
+    #[serde(default)]
+    internal: bool,
+    #[serde(default)]
+    labels: HashMap<String, String>,
+    config: Option<Value>,
+    persistence: Option<Session>,
+    runtime_info: Option<Session>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Session {
+    session_id: Option<String>,
+    model: Option<String>,
+}
+
+pub fn host_id(root: &Path, report: &mut MigrationReport) -> Result<String> {
+    let path = root.join("server-id");
+    if !path.exists() {
+        report
+            .warnings
+            .push("No server-id file; generated a new host ID".into());
+        return Ok(fresh_host_id());
+    }
+    let id = std::fs::read_to_string(path)?.trim().to_owned();
+    valid_key(&id, "server ID")?;
+    Ok(id)
+}
+
+fn read<T: DeserializeOwned>(path: &Path) -> Result<T> {
+    // Do not put arbitrary field values (including prompts) into diagnostics.
+    let file = File::open(path).with_context(|| format!("open {}", path.display()))?;
+    serde_json::from_reader(BufReader::new(file)).map_err(|err| {
+        anyhow::anyhow!(
+            "invalid Paseo JSON in {} at line {}, column {}",
+            path.display(),
+            err.line(),
+            err.column()
+        )
+    })
+}
+
+fn registry<T: DeserializeOwned>(snapshot: &Snapshot, path: &str) -> Result<Vec<T>> {
+    if snapshot.files.iter().any(|p| p == Path::new(path)) {
+        read(&snapshot.path().join(path))
+    } else {
+        Ok(Vec::new())
+    }
+}
+
+fn valid_key(value: &str, kind: &str) -> Result<()> {
+    ensure!(
+        !value.trim().is_empty() && !value.contains('\0'),
+        "invalid Paseo {kind}"
+    );
+    Ok(())
+}
+
+fn name(preferred: Option<&str>, fallback: &str) -> String {
+    preferred
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or(fallback)
+        .to_owned()
+}
+
+fn stable_id(prefix: &str, cwd: &str) -> String {
+    format!("{prefix}_{:.32x}", Sha256::digest(cwd.as_bytes()))
+}
+
+pub fn import(
+    snapshot: &Snapshot,
+    tx: &Transaction<'_>,
+    host_id: &str,
+    report: &mut MigrationReport,
+) -> Result<()> {
+    let mut roots = HashMap::new();
+    for project in registry::<Project>(snapshot, "projects/projects.json")? {
+        valid_key(&project.project_id, "project ID")?;
+        valid_key(&project.root_path, "project root")?;
+        let kind = match project.kind.as_str() {
+            "git" => "git",
+            "non_git" => "directory",
+            _ => anyhow::bail!("unknown Paseo project kind"),
+        };
+        ensure!(
+            roots
+                .insert(project.root_path.clone(), project.project_id.clone())
+                .is_none(),
+            "Paseo has multiple project IDs for one root; Pilsner cannot represent them without losing an ID"
+        );
+        tx.execute(
+            "INSERT INTO projects VALUES (?1,?2,?3,?4)",
+            params![
+                project.project_id,
+                name(project.custom_name.as_deref(), &project.display_name),
+                project.root_path,
+                kind
+            ],
+        )?;
+        report.projects += 1;
+    }
+
+    let mut workspaces = HashMap::new();
+    let mut by_cwd: HashMap<String, Vec<(String, bool)>> = HashMap::new();
+    for ws in registry::<Workspace>(snapshot, "projects/workspaces.json")? {
+        valid_key(&ws.workspace_id, "workspace ID")?;
+        valid_key(&ws.cwd, "workspace directory")?;
+        let kind = match ws.kind.as_str() {
+            "local_checkout" => "local_checkout",
+            "worktree" => "worktree",
+            "directory" => "directory",
+            _ => anyhow::bail!("unknown Paseo workspace kind"),
+        };
+        let archived = ws.archived_at.is_some();
+        let metadata = json!({
+            "branch": ws.branch,
+            "baseBranch": ws.base_branch,
+            "head": ws.head,
+            "mainRepoRoot": ws.main_repo_root,
+            "worktreeRoot": ws.worktree_root,
+            "parentWorkspaceId": ws.parent_workspace_id,
+            "isPaseoOwnedWorktree": ws.is_paseo_owned_worktree,
+            "archivedAt": ws.archived_at,
+        });
+        tx.execute(
+            "INSERT INTO workspaces(id,project_id,name,cwd,kind,archived,background,metadata)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
+            params![
+                ws.workspace_id,
+                ws.project_id,
+                name(ws.title.as_deref(), &ws.display_name),
+                ws.cwd,
+                kind,
+                archived,
+                ws.background,
+                metadata.to_string()
+            ],
+        )
+        .context("insert Paseo workspace (its project must be present)")?;
+        by_cwd
+            .entry(ws.cwd.clone())
+            .or_default()
+            .push((ws.workspace_id.clone(), archived));
+        workspaces.insert(ws.workspace_id, ws.cwd);
+        report.workspaces += 1;
+        report.worktrees += usize::from(kind == "worktree");
+    }
+
+    let mut agents = BTreeMap::new();
+    for file in snapshot.files.iter().filter(|p| p.starts_with("agents")) {
+        let agent: Agent = read(&snapshot.path().join(file))?;
+        valid_key(&agent.id, "agent ID")?;
+        valid_key(&agent.cwd, "agent working directory")?;
+        valid_key(&agent.provider, "provider name")?;
+        ensure!(
+            agents.insert(agent.id.clone(), agent).is_none(),
+            "duplicate Paseo agent ID"
+        );
+    }
+
+    let mut recovered_workspace_count = 0usize;
+    for agent in agents.values() {
+        let fallback = || {
+            let entries = by_cwd.get(&agent.cwd)?;
+            if let [(id, _)] = entries.as_slice() {
+                return Some(id.clone());
+            }
+            let mut active = entries.iter().filter(|(_, archived)| !archived);
+            let (id, _) = active.next()?;
+            active.next().is_none().then(|| id.clone())
+        };
+        let workspace_id = agent
+            .workspace_id
+            .clone()
+            .or_else(fallback)
+            .unwrap_or_else(|| stable_id("wks_paseo", &agent.cwd));
+        valid_key(&workspace_id, "workspace ID")?;
+        if let Some(cwd) = workspaces.get(&workspace_id) {
+            if cwd != &agent.cwd {
+                report.warnings.push("An agent working directory differs from its registered workspace; kept the workspace association".into());
+            }
+        } else {
+            // Older agents can predate the registry. Never probe or create their cwd.
+            let project = if let Some(project) = roots.get(&agent.cwd) {
+                project.clone()
+            } else {
+                let project = stable_id("prj_paseo", &agent.cwd);
+                tx.execute(
+                    "INSERT INTO projects VALUES (?1,?2,?2,'directory')",
+                    params![project, agent.cwd],
+                )?;
+                roots.insert(agent.cwd.clone(), project.clone());
+                report.projects += 1;
+                project
+            };
+            tx.execute(
+                "INSERT INTO workspaces(id,project_id,name,cwd,kind,archived) VALUES (?1,?2,?3,?3,'directory',1)",
+                params![workspace_id, project, agent.cwd],
+            )?;
+            workspaces.insert(workspace_id.clone(), agent.cwd.clone());
+            by_cwd
+                .entry(agent.cwd.clone())
+                .or_default()
+                .push((workspace_id.clone(), true));
+            report.workspaces += 1;
+            recovered_workspace_count += 1;
+        }
+        let model = agent
+            .config
+            .as_ref()
+            .and_then(|v| v["model"].as_str())
+            .or_else(|| agent.runtime_info.as_ref()?.model.as_deref());
+        tx.execute(
+            "INSERT INTO agents(id,workspace_id,provider,model,title,status,background,archived,created,updated)
+             VALUES (?1,?2,?3,?4,?5,'idle',?6,?7,?8,?9)",
+            params![agent.id, workspace_id, agent.provider, model, name(agent.title.as_deref(), &agent.id),
+                agent.background || agent.internal, agent.archived_at.is_some() || agent.internal,
+                agent.created_at, agent.updated_at],
+        )?;
+        let session = agent
+            .persistence
+            .as_ref()
+            .and_then(|s| s.session_id.as_deref())
+            .or_else(|| agent.runtime_info.as_ref()?.session_id.as_deref());
+        if let Some(session) = session {
+            tx.execute(
+                "INSERT INTO paseo_import_agent_metadata VALUES (?1,?2)",
+                params![agent.id, session],
+            )?;
+        }
+        report.agents += 1;
+    }
+    if recovered_workspace_count > 0 {
+        report.warnings.push(format!(
+            "Created {recovered_workspace_count} archived workspace records for agents without a matching registry entry"
+        ));
+    }
+
+    let mut skipped_parents = 0;
+    for agent in agents.values() {
+        let Some(parent) = agent.labels.get("paseo.parent-agent-id") else {
+            continue;
+        };
+        if parent != &agent.id
+            && agents.contains_key(parent)
+            && agent
+                .labels
+                .get("paseo.parent-server-id")
+                .is_none_or(|id| id == host_id)
+        {
+            tx.execute(
+                "UPDATE agents SET parent_id=?1 WHERE id=?2",
+                params![parent, agent.id],
+            )?;
+        } else {
+            skipped_parents += 1;
+        }
+    }
+    if skipped_parents > 0 {
+        report.warnings.push(format!(
+            "Skipped {skipped_parents} missing, external or invalid agent parent links"
+        ));
+    }
+    Ok(())
+}
