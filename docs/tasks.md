@@ -7,23 +7,27 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
-| M0.09 Dependency remediation | Active | Coordinator / nested_updates | At c8ad964: 62 open alerts (0 critical, 30 high, 27 medium, 5 low), down from 369 at intake. Review 15 open updates, check remaining graphical transitives and refresh after the Electron and EAS updates. |
+| M0.09 Dependency remediation | Active | Coordinator / graphical_deps | At 896f59f: 44 open alerts (0 critical, 22 high, 20 medium, 2 low), down from 369 at intake. Review 14 open updates, test Minimatch 11.0.10 and qualify compatible parent updates. |
+| M4.05 SSH command parity | Active | Coordinator | Qualify the binary extension and live log follow path. Test on a real remote account before claiming OpenSSH interoperability. |
+| M0.09 Private dependency scope | Active | Coordinator | Isolate the SSO dependencies to the management service and verify identity, managed-host, billing and offline issuance independently. |
 | M1.13, M4.14 Worktree recovery | Pending | Coordinator | Automatic relocation remains unsupported. Qualify explicit rebinding and moved repositories on native platforms before allowing it. |
 | M3.08 Draft recovery | Pending | Coordinator | Qualify platform storage faults and cross-window recovery in packaged native and mobile clients. |
 | M1.09, M4.10 Rust transport | Active | Coordinator | Qualify binary delivery together with desktop rendering and concurrent agent streams. SSH v1 remains JSON-only. |
-| M2.17 Agent update and logs | Pending | Coordinator | Add permission and tool activity to projected logs, qualify native thinking changes and confirm follow behavior across reconnection. |
+| M2.17 Agent update and logs | Active | log_activity | Add permission and tool activity to projected logs, qualify native thinking changes and confirm follow behavior across reconnection. |
 | M2.17 Agent lifecycle | Pending | Coordinator | Verify names and real provider interruption. Additional requests racing an archive must remain recoverable. |
 | M2.02, M2.17 Worktree commands | Pending | Coordinator | Live forge qualification and recovery after interrupted project setup. Archive keeps dirty files; forced removal is unavailable. |
-| M5.15 Hub activity | Pending | Coordinator | Multi-select and activity detail navigation. Status and date sorts, shared views and sanitized history have browser and database evidence. |
+| M5.15 Hub activity | Active | hub_filters | Qualify multi-select across both databases and browser history. Activity detail navigation remains pending. |
 | M4.13 Client import | Blocked | Coordinator | Neither pinned release exposes a supported draft or layout export. Keep both stores intact and define a verified export path before import. |
 | Operations: Hermes | Deferred | Owner | Provision bot access on a separate machine when requested. No agent or Send As grant is currently required. |
 | M8.09 Website | Ready for preview | Coordinator | Public export and embedded site checked. Use the private repo and a separate deployable static artifact. Production launch remains a release task. |
 | M2.13, M2.17 Permission options | Pending | Coordinator | Qualify live vendors and additional providers. Protect secret entries; Claude interactive permission support is separate. |
 | M0.09 Cargo updates | Blocked | Coordinator | Job 152695052728 lost the updater image after pulling it. GitHub declined a rerun of this dynamic workflow. Confirm the next Cargo job resolves all configured roots. |
-| M0.08 GitHub Actions | Active | Coordinator | After runner repair, billing and issuer passed. Managed-host twice missed root files inside Docker. Verify all jobs with the committed-source volumes on main. |
+| M0.08 GitHub Actions | Active | Coordinator | Run 49642626017 passed checkout and Enterprise after runner repair. Verify remaining jobs, especially managed-host and browser, using the committed-source volumes. |
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
+
+- M4.05: all 12 Rust client tests, strict workspace Clippy, pinned host and project codecs, direct and remote schedules, usage and SSH journeys passed. See evidence/ssh-directory-02.log (Rust checks), evidence/ssh-directory-03.log and evidence/ssh-wire-evidence-01.log.
 
 - M0.08: all six source selections passed the isolated Docker test with read-only volumes. Helm lint and both renders, seven routing checks and three package tests passed. See evidence/ci-source-volume-01.log and evidence/ci-docker-source-gates-01.log.
 - M9.10 `d1aeed2`: 364 Rust tests, 47 journeys across two invocations and 6,561 checksums. The initial pairing startup timed out at 20 seconds; unchanged pairing and tunnel fixtures passed on the same snapshot. See evidence/community-18-d1aeed2.log and evidence/community-18-pairing-resume-01.log.

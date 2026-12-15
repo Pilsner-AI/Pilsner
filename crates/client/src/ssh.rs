@@ -236,9 +236,12 @@ pub async fn serve_ssh_stdio(
 }
 
 fn valid_request(msg: &Value) -> bool {
-    msg["requestId"]
-        .as_str()
-        .is_some_and(|s| !s.is_empty() && s.len() <= 256)
+    // Stdio has no background subscription consumer. Keep the allowed operations finite.
+    msg.get("subscribe").is_none()
+        && msg.get("sync").is_none()
+        && msg["requestId"]
+            .as_str()
+            .is_some_and(|s| !s.trim().is_empty() && s.len() <= 256)
         && match msg["type"].as_str() {
             Some("pilsner.request") => {
                 msg["idempotencyKey"]
@@ -259,8 +262,54 @@ fn valid_request(msg: &Value) -> bool {
                     })
                     && msg.get("pilsnerRecord").is_none_or(|v| v == true)
             }
+            Some("fetch_workspace_request") => lookup(msg, "workspaceId"),
+            Some("fetch_agent_request") => lookup(msg, "agentId"),
+            Some("fetch_agents_request" | "fetch_workspaces_request") => {
+                msg["page"]["limit"]
+                    .as_u64()
+                    .is_some_and(|n| (1..=200).contains(&n))
+                    && msg["page"].get("cursor").is_none_or(|s| {
+                        s.as_str()
+                            .is_some_and(|s| !s.is_empty() && s.len() <= 65_536)
+                    })
+            }
+            Some("fetch_agent_timeline_request") => {
+                lookup(msg, "agentId")
+                    && msg.get("wholeTurns").is_none()
+                    && match msg["direction"].as_str() {
+                        Some("tail") => {
+                            msg["projection"] == "projected" && msg.get("cursor").is_none()
+                        }
+                        Some("before") => msg["projection"] == "projected" && timeline_cursor(msg),
+                        _ => false,
+                    }
+                    && msg["limit"]
+                        .as_u64()
+                        .is_some_and(|n| (1..=100).contains(&n))
+            }
+            Some("usage.list_reports.request" | "schedule/list") => true,
+            Some(
+                "schedule/inspect" | "schedule/logs" | "schedule/pause" | "schedule/resume"
+                | "schedule/update" | "schedule/delete" | "schedule/run-once",
+            ) => lookup(msg, "scheduleId"),
+            Some("schedule/create") => {
+                msg["prompt"].as_str().is_some_and(|s| !s.trim().is_empty())
+                    && msg["cadence"].is_object()
+                    && msg["target"].is_object()
+                    && msg.get("runOnCreate").is_none_or(Value::is_boolean)
+            }
             _ => false,
         }
+}
+
+fn timeline_cursor(msg: &Value) -> bool {
+    msg["cursor"]["seq"].as_i64().is_some_and(|n| n >= 0) && lookup(&msg["cursor"], "epoch")
+}
+
+fn lookup(msg: &Value, key: &str) -> bool {
+    msg[key]
+        .as_str()
+        .is_some_and(|s| !s.trim().is_empty() && s.len() <= 1024)
 }
 
 async fn write(output: &mut (impl AsyncWrite + Unpin), value: &Value) -> Result<()> {
@@ -332,6 +381,57 @@ impl<R: AsyncRead + Unpin> Reader<R> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stdio_only_accepts_bounded_pages_and_correlated_one_shot_operations() {
+        let directory =
+            json!({"type":"fetch_agents_request","requestId":"dir","page":{"limit":200}});
+        let history = json!({"type":"fetch_agent_timeline_request","requestId":"history",
+            "projection":"projected","agentId":"agent","direction":"before","limit":100,
+            "cursor":{"epoch":"original","seq":10}});
+        let operation = json!({"type":"schedule/run-once","requestId":"manual","scheduleId":"job"});
+        for valid in [&directory, &history, &operation] {
+            assert!(valid_request(valid));
+            for (field, value) in [
+                ("subscribe", json!({})),
+                ("sync", json!(true)),
+                ("requestId", json!(" ")),
+            ] {
+                let mut invalid = valid.clone();
+                invalid[field] = value;
+                assert!(!valid_request(&invalid));
+            }
+        }
+        for page in [
+            json!({"limit":201}),
+            json!({"limit":0}),
+            json!({"limit":5,"cursor":[]}),
+        ] {
+            let mut invalid = directory.clone();
+            invalid["page"] = page;
+            assert!(!valid_request(&invalid));
+        }
+        for (field, value) in [
+            ("limit", json!(101)),
+            ("cursor", json!({"seq":-1,"epoch":"a"})),
+            ("wholeTurns", json!(true)),
+            ("direction", json!("after")),
+            ("projection", json!("canonical")),
+        ] {
+            let mut invalid = history.clone();
+            invalid[field] = value;
+            assert!(!valid_request(&invalid));
+        }
+        assert!(!valid_request(
+            &json!({"type":"schedule/create","requestId":"empty"})
+        ));
+        assert!(!valid_request(
+            &json!({"type":"schedule/delete","requestId":"empty","scheduleId":""})
+        ));
+        assert!(!valid_request(
+            &json!({"type":"schedule/bulk","requestId":"unknown"})
+        ));
+    }
 
     #[test]
     fn ssh_destinations_reject_unsafe_arguments_and_quote_only_remote_home() {

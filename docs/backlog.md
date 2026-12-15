@@ -36,8 +36,9 @@ failures include missing example fixtures, desktop expectations and an
 unexported Wrangler CLI subpath. Do not bypass the peer resolver.
 
 CLI schedules: compare human-readable output and errors across versions;
-exercise SSH and remote installations with legacy hosts. The JSON command
-journey and flag checks are in tests/schedule_cli_journey.py.
+exercise real remote installations with legacy hosts. The synthetic SSH
+endpoint covers all schedule command types and idempotent dispatch. See
+tests/ssh_journey.py and tests/schedule_cli_journey.py.
 
 MCP lifecycle: qualify live provider launches, durable cross-host completion
 observation, Codex instructions and mode changes with real vendor accounts.

@@ -12845,9 +12845,13 @@
     "capability": "usage.list_reports.update",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-host.mjs",
+      "tests/usage_cli_journey.py",
+      "tests/ssh_journey.py"
+    ]
   },
   {
     "id": "WIRE-7C763F433DE4",
@@ -12903,9 +12907,13 @@
     "capability": "usage.list_reports.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-host.mjs",
+      "tests/usage_cli_journey.py",
+      "tests/ssh_journey.py"
+    ]
   },
   {
     "id": "WIRE-81C74547CAE1",
@@ -14613,9 +14621,13 @@
     "capability": "fetch_workspace_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-host.mjs",
+      "apps/workspace/scripts/contract-projects.mjs",
+      "tests/ssh_journey.py"
+    ]
   },
   {
     "id": "WIRE-C8A07212DD1A",
@@ -15120,9 +15132,13 @@
     "capability": "fetch_workspace_response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-host.mjs",
+      "apps/workspace/scripts/contract-projects.mjs",
+      "tests/ssh_journey.py"
+    ]
   },
   {
     "id": "WIRE-E48B4B8D6A0E",
@@ -15400,9 +15416,13 @@
     "capability": "usage.list_reports.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-host.mjs",
+      "tests/usage_cli_journey.py",
+      "tests/ssh_journey.py"
+    ]
   },
   {
     "id": "WIRE-F2A2CC89942E",

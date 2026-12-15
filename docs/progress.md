@@ -5,6 +5,15 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Rust SSH now forwards bounded agent and workspace pages, projected history,
+usage and schedule messages. The disposable endpoint rejected an ambiguous
+checkout, replayed create and dispatch across distinct processes, recorded
+one provider prompt and reaped every child. The initial test shared a path
+between two workspaces; the positive case now has a unique registered root.
+Strict Clippy, 12 client tests, both schedule paths and the pinned host and
+project contracts passed. See evidence/ssh-directory-02.log (Rust checks),
+evidence/ssh-directory-03.log and evidence/ssh-wire-evidence-01.log.
+
 Run 49625077062 passed billing and issuer after the runner repair. The
 managed-host job reached Docker twice but its source bind mount lacked the
 root manifests and notices. Rust and browser jobs now send the selected

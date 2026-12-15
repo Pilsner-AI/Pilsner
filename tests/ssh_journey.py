@@ -60,7 +60,7 @@ reply(state, {"sessionFile":str(root / "synthetic-session.jsonl")})
 prompt = read()
 assert prompt["type"] == "prompt"
 name = prompt["message"]
-assert name in {"stream-direct", "stream-ssh"}, name
+assert name in {"stream-direct", "stream-ssh", "scheduled-ssh"}, name
 with (root / "prompts").open("a") as log:
     log.write(name + "\n")
 reply(prompt)
@@ -160,11 +160,49 @@ with tempfile.TemporaryDirectory(prefix="pilsner-ssh-") as path:
             assert sum(row["kind"] == "completed" for row in rows) == 1, rows
             logged = execute("logs", agent)
             assert sum(row["kind"] == "user_message" for row in logged) == 1, logged
+            projected = execute("logs", agent, "--tail", "1", "--filter", "user-message", remote=remote)
+            assert projected["agentId"] == agent and projected["items"][0]["text"] == name
         finally:
             for child in children:
                 if child.poll() is None:
                     child.kill()
                 child.wait(timeout=5)
+
+    def schedule_journey():
+        def schedule(*args, key=None, fail=False):
+            options = ["--key", key] if key is not None else []
+            return execute(*options, "schedule", *args, remote=True, fail=fail)
+
+        # Never depend on a near-term cron tick. Only the explicit run may dispatch.
+        from datetime import datetime, timezone
+        month = (datetime.now(timezone.utc).month + 5) % 12 + 1
+        create = ("create", "original", "--cron", f"0 5 1 {month} *", "--timezone", "UTC",
+                  "--provider", "pi", "--expires-in", "1d", "--no-archive-on-finish")
+        assert "--cwd" in schedule(*create, fail=True)
+        assert "multiple workspaces" in schedule(*create, "--cwd", checkout, fail=True)
+        assert schedule("ls") == []
+        source = root / "schedule source"
+        source.mkdir()
+        execute("workspace", "create", source, remote=True)
+        create = (*create, "--cwd", source)
+        created = schedule(*create, key="ssh-create")
+        assert schedule(*create, key="ssh-create") == created
+        job = created["id"]
+        assert schedule("ls") == [created]
+        assert schedule("pause", job)["status"] == "paused"
+        updated = schedule("update", job, "--prompt", "scheduled-ssh")
+        assert updated["prompt"] == "scheduled-ssh" and updated["status"] == "paused"
+        assert schedule("inspect", job) == execute("schedule", "inspect", job)
+        assert schedule("logs", job) == []
+        (root / "scheduled-ssh.release").touch()
+        result = schedule("run-once", job, key="ssh-dispatch")
+        assert result["status"] == "paused" and result["lastRunAt"]
+        assert schedule("run-once", job, key="ssh-dispatch") == result
+        logs = schedule("logs", job)
+        assert len(logs) == 1 and logs[0]["status"] == "succeeded", logs
+        assert schedule("resume", job)["status"] == "active"
+        assert schedule("delete", job) == {"id": job, "status": "deleted"}
+        assert schedule("ls") == []
 
     with FixtureHost(binary, home, env) as host:
         local = host.start()
@@ -173,11 +211,19 @@ with tempfile.TemporaryDirectory(prefix="pilsner-ssh-") as path:
         same = execute("--key", "remote-fixture", "workspace", "create", checkout, remote=True)
         assert same["id"] == ws["id"]
         assert execute("workspace", "inspect", ws["id"])["id"] == ws["id"]
+        assert execute("workspace", "ls", remote=True) == execute("workspace", "ls")
+        assert execute("schedule", "ls", remote=True) == []
+        assert execute("usage", "ls", remote=True) == execute("usage", "ls")
+        explicit = execute("workspace", "create", "--isolation", "local", "--path", checkout,
+                           "--title", "Remote background", "--background", remote=True)
+        assert explicit["background"] and explicit["name"] == "Remote background"
+        assert len(execute("workspace", "ls", "--background", remote=True)) == 2
         # Create an idle record only. No provider command is started.
         agent = execute("rpc", "agent.create", json.dumps({
             "workspaceId": ws["id"], "provider": "codex", "title": "SSH wait fixture",
         }))
         waited = execute("wait", "SSH wait fixture", "--timeout", "1m30s", remote=True)
+        assert [row["id"] for row in execute("ls", remote=True)] == [agent["id"]]
         assert waited["id"] == agent["id"] and waited["workspaceId"] == ws["id"]
         assert waited["status"] == "idle" and waited["lastMessage"] is None
         assert execute("wait", "unknown agent", remote=True, fail=True)
@@ -188,7 +234,9 @@ with tempfile.TemporaryDirectory(prefix="pilsner-ssh-") as path:
         del env["PILSNER_SSH_FIXTURE_INVALID"]
         stream_journey(ws["id"], remote=False)
         stream_journey(ws["id"], remote=True)
-        assert (root / "prompts").read_text().splitlines() == ["stream-direct", "stream-ssh"]
+        schedule_journey()
+        assert (root / "prompts").read_text().splitlines() == [
+            "stream-direct", "stream-ssh", "scheduled-ssh"]
         assert not caller_home.exists()
         child_pids = {int(line) for line in (root / "calls").read_text().splitlines()}
         assert len(child_pids) >= 10
@@ -201,4 +249,4 @@ with tempfile.TemporaryDirectory(prefix="pilsner-ssh-") as path:
                     child_pids.remove(pid)
             assert time.monotonic() < deadline, child_pids
             time.sleep(0.025)
-        print("PASS: SSH RPC, direct and SSH CLI streams, single prompt delivery and child cleanup")
+        print("PASS: SSH RPC, directory, usage, logs, streams, schedule replay and child cleanup")

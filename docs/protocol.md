@@ -95,8 +95,10 @@ workspace-config.md and terminal-scripts.md.
 Native actions use message type pilsner.request, action, args, requestId and
 idempotencyKey. An accepted reply uses pilsner.response and payload.result.
 Use the same key with the same inputs after an ambiguous creation result. The
-Rust SDK correlates responses, and the CLI exposes --key. SSH carries this
-subset with a bounded length prefix; see crates/client/SSH.md.
+Rust SDK correlates responses, and the CLI exposes --key. SSH carries these
+actions, finish waits, bounded directory and history pages, usage reports
+and schedule requests. Schedule create and run-once use requestId for
+replay, including across a new SSH process. See crates/client/SSH.md.
 
 The local owner's `daemon.diagnostics` action returns a structured snapshot.
 The compatible `diagnostics.request` returns the same JSON as a string in

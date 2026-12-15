@@ -23,6 +23,16 @@ a big endian four byte length and at most 4 MiB of UTF-8 JSON. The first
 message is a versioned readiness record; requests retain their original
 request IDs and operation keys. There is no automatic retry.
 
+In addition to native RPC and finish waits, the bridge accepts one-shot
+agent and workspace lookups, directory pages (up to 200 entries), projected
+log pages (up to 100 entries), usage reports and schedule commands. Supply
+an absolute remote `--cwd` when creating a schedule. The daemon resolves
+the registered workspace and rejects an ambiguous path. For a creation
+or manual dispatch with an uncertain outcome, inspect the remote state
+and reuse the same `--key` and arguments to recover the original receipt.
+Directory subscriptions, synchronization and binary traffic are not
+part of this JSON protocol.
+
 The pinned Paseo client uses OpenSSH's `-W` WebSocket relay. Pilsner uses
 the same OpenSSH trust path but serves an explicit stdio protocol so it
 can authenticate on the remote machine without copying a password.
