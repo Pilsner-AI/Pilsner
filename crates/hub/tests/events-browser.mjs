@@ -529,6 +529,77 @@ run:
     } finally {
       await shared.close();
     }
+
+    // Exercise a long cursor trail without creating hundreds of database rows.
+    // The route is confined to the browser fixture organization; opening another
+    // organization must still render the real empty result.
+    const privateCursor = "PRIVATE-TRAIL-CURSOR";
+    const pagedActivity = url => url.pathname === prefix + "/activity" && url.searchParams.get("view") === "runs";
+    await page.route(pagedActivity, async route => {
+      const cursor = new URL(route.request().url()).searchParams.get("cursor");
+      const index = cursor ? Number(cursor.slice(privateCursor.length)) : 0;
+      await route.fulfill({ json: {
+        runs: [{
+          run_id: "PRIVATE-TRAIL-RUN-" + index, trigger: "Private trail row " + index,
+          source: "github.issue_created", workspace: "private trail", status: "queued",
+          duration_ms: 0, created_ms: 0,
+        }],
+        next_cursor: index < 39 ? privateCursor + (index + 1) : null,
+      } });
+    });
+    try {
+      await page.goto(base);
+      await page.getByLabel("Organization ID").fill("browser");
+      await access.fill(reviewer);
+      await open.click();
+      await runPages.getByText("Page 1", { exact: true }).waitFor();
+      const firstKey = await page.evaluate(() => history.state);
+      assert.equal(firstKey, null);
+      for (let n = 2; n <= 36; n++) {
+        await nextPage(runPages).click();
+        await runPages.getByText("Page " + n, { exact: true }).waitFor();
+      }
+      assert.equal(page.url(), base + "/");
+      const privateState = await page.evaluate(() => history.state);
+      assert.deepEqual(Object.keys(privateState), ["activityPage"]);
+      assert.ok(!JSON.stringify(privateState).includes("PRIVATE-TRAIL"));
+
+      // A recent entry remains usable in both directions.
+      await page.goBack();
+      await runPages.getByText("Page 35", { exact: true }).waitFor();
+      await page.goForward();
+      await runPages.getByText("Page 36", { exact: true }).waitFor();
+
+      await page.evaluate(() => history.go(-30));
+      await runPages.getByText("Page 6", { exact: true }).waitFor();
+      await previousPage(runPages).click();
+      await runPages.getByText("Page 5", { exact: true }).waitFor();
+      await previousPage(runPages).click();
+      await runPages.getByText("Page 4", { exact: true }).waitFor();
+      await runPages.getByRole("button", { name: "First page" }).click();
+      await runPages.getByText("Page 1", { exact: true }).waitFor();
+
+      // Moving onto an evicted entry clears the private navigation chain.
+      await page.evaluate(() => history.go(-8));
+      await page.waitForFunction(() => history.state === null);
+      await runPages.getByText("Page 1", { exact: true }).waitFor();
+      await page.goForward();
+      await page.waitForFunction(() => history.state === null);
+      await runPages.getByText("Page 1", { exact: true }).waitFor();
+
+      await page.getByLabel("Organization ID").fill("other-browser");
+      await access.fill(other);
+      await open.click();
+      await page.getByText("No runs on this page.", { exact: true }).waitFor();
+      await page.goBack();
+      await page.getByText("No runs on this page.", { exact: true }).waitFor();
+      assert.equal(await page.locator("#runs tr").count(), 0);
+      assert.equal(await page.getByText("Private trail row", { exact: false }).count(), 0);
+      assert.equal(await runDetail.isVisible(), false);
+    } finally {
+      await page.unroute(pagedActivity);
+    }
+
   } finally {
     await browser.close();
   }

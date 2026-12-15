@@ -11,13 +11,16 @@ let selectedRunEntry = null;
 let activityEntryCounter = 0;
 let activityHistoryVersion = 0;
 const activityEntries = new Map();
+const activityHistoryLimit = 32;
+const pageTrailLimit = 32;
+const firstActivityPage = { index: 0, cursor: null, previous: null };
 const activityHistorySession = [...crypto.getRandomValues(new Uint32Array(4))].join("-");
 let scheduleVersion = 0;
 let scheduleDraft = null;
 let accessVersion = 0;
 let activitySearch = "";
 const activityPages = Object.fromEntries(["runs", "unmatched"].map(view => [
-  view, { version: 0, index: 0, cursors: [null], next: null, busy: false, loaded: false },
+  view, { version: 0, position: firstActivityPage, trail: new Set(), next: null, busy: false, loaded: false },
 ]));
 const linkFields = [
   ["view", "activity-view", "both", ["both", "runs", "unmatched"]],
@@ -206,11 +209,12 @@ function hideRunDetail(restoreFocus = false) {
 function saveActivityHistory(kind, entry = {}, replace = false) {
   // Keep row IDs and cursors in this tab's memory, never in the URL or history state.
   const key = activityHistorySession + ":" + ++activityEntryCounter;
-  const pages = Object.fromEntries(Object.entries(activityPages).map(([view, page]) => [
-    view, { index: page.index, cursors: page.cursors.slice() },
-  ]));
+  const pages = Object.fromEntries(Object.entries(activityPages).map(([view, page]) => [view, page.position]));
   const saved = { ...entry, url: location.href, pages };
   activityEntries.set(key, saved);
+  if (activityEntries.size > activityHistoryLimit) {
+    activityEntries.delete(activityEntries.keys().next().value);
+  }
   history[replace ? "replaceState" : "pushState"]({ [kind]: key }, "");
   return saved;
 }
@@ -234,6 +238,7 @@ function openRunDetail(id) {
   rememberActivityPage();
   const entry = saveActivityHistory("runEntry", {
     id, opener: selectedRunEntry?.opener ?? id, depth: (selectedRunEntry?.depth ?? 0) + 1,
+    anchor: selectedRunEntry?.anchor ?? history.state?.activityPage,
   });
   loadRunDetail(entry);
 }
@@ -244,12 +249,20 @@ function runNeighbour(id, shift) {
   return index < 0 ? undefined : rows[index + shift]?.dataset.run;
 }
 
-function runNeighbourPage(id, shift) {
-  const page = activityPages.runs;
-  if (!runControl(id)) return null;
-  if (shift < 0 && page.index > 0) return { index: page.index - 1, cursor: page.cursors[page.index - 1] };
-  if (shift > 0 && page.next) return { index: page.index + 1, cursor: page.next };
+function activityNeighbourPage(view, shift) {
+  const page = activityPages[view];
+  const position = page.position;
+  if (shift < 0 && position.index > 0) return position.previous ?? firstActivityPage;
+  if (shift > 0 && page.next) return { index: position.index + 1, cursor: page.next, previous: position };
   return null;
+}
+
+function runNeighbourPage(id, shift) {
+  if (!runControl(id)) return null;
+  const position = activityPages.runs.position;
+  // At the end of the retained trail, do not skip runs by jumping pages.
+  if (shift < 0 && position.previous === null) return null;
+  return activityNeighbourPage("runs", shift);
 }
 
 function paintRunDetailNavigation() {
@@ -268,14 +281,14 @@ async function moveRunDetail(shift) {
   const target = runNeighbourPage(origin.id, shift);
   if (!target) return;
   const version = ++activityHistoryVersion;
-  if (!await loadActivityPage("runs", target.index, target.cursor) || version !== activityHistoryVersion) return;
+  if (!await loadActivityPage("runs", target) || version !== activityHistoryVersion) return;
   const controls = runRowControls();
   const adjacent = controls.at(shift < 0 ? -1 : 0);
   if (adjacent) {
     openRunDetail(adjacent.dataset.run);
   } else {
     const page = origin.pages.runs;
-    await loadActivityPage("runs", page.index, page.cursors[page.index], page.cursors);
+    await loadActivityPage("runs", page);
     if (version === activityHistoryVersion) text("run-detail-status", "No adjacent run is available.");
   }
 }
@@ -344,9 +357,8 @@ function navigateActivityHistory() {
   Promise.allSettled(visibleViews().map(view => {
     const current = activityPages[view];
     const target = entry.pages[view];
-    if (!current.busy && current.loaded && current.index === target.index
-        && current.cursors[current.index] === target.cursors[target.index]) return true;
-    return loadActivityPage(view, target.index, target.cursors[target.index], target.cursors);
+    if (!current.busy && current.loaded && current.position === target) return true;
+    return loadActivityPage(view, target);
   })).then(results => {
     if (version !== activityHistoryVersion) return;
     const runs = results[visibleViews().indexOf("runs")];
@@ -358,9 +370,10 @@ function navigateActivityHistory() {
 
 function showPageControls(view) {
   const page = activityPages[view];
-  field(view + "-prev").disabled = page.busy || page.index === 0;
+  field(view + "-prev").disabled = page.busy || page.position.index === 0;
+  text(view + "-prev", page.position.index && !page.position.previous ? "First page" : "Previous");
   field(view + "-next").disabled = page.busy || !page.next;
-  text(view + "-page", page.loaded ? "Page " + (page.index + 1) : "");
+  text(view + "-page", page.loaded ? "Page " + (page.position.index + 1) : "");
   if (view === "runs") paintRunDetailNavigation();
 }
 
@@ -380,18 +393,25 @@ function pageQuery(view, cursor) {
   return "/activity?" + query;
 }
 
-async function loadActivityPage(view, index = activityPages[view].index, cursor = activityPages[view].cursors[index], cursors = activityPages[view].cursors) {
+async function loadActivityPage(view, position = activityPages[view].position) {
   const page = activityPages[view];
   const version = ++page.version;
   page.busy = true;
   showPageControls(view);
   text(view + "-status", "Loading activity...");
   try {
-    const activity = await request(withinOrg(pageQuery(view, cursor)));
+    const activity = await request(withinOrg(pageQuery(view, position.cursor)));
     if (version !== page.version) return false;
-    page.cursors = cursors.slice(0, index + 1);
-    page.index = index;
-    page.cursors[index] = cursor;
+    page.position = position;
+    if (position !== firstActivityPage && position.previous) {
+      page.trail.add(position);
+      if (page.trail.size > pageTrailLimit) {
+        // Detach the oldest chain link even when an entry still references it.
+        const expired = page.trail.values().next().value;
+        page.trail.delete(expired);
+        expired.previous = null;
+      }
+    }
     page.next = activity.next_cursor;
     page.loaded = true;
     const rows = activity[view];
@@ -520,8 +540,8 @@ handle("refresh-activity","click",refreshActivity,"activity-status");
 function resetActivityPage(view) {
   const page = activityPages[view];
   page.version++;
-  page.index = 0;
-  page.cursors = [null];
+  page.position = firstActivityPage;
+  page.trail.clear();
   page.next = null;
   page.loaded = page.busy = false;
   field(view).replaceChildren();
@@ -649,13 +669,12 @@ for (const view of ["runs", "unmatched"]) {
     handle(view + "-" + direction, "click", async () => {
       const page = activityPages[view];
       if (page.busy) return;
-      const index = page.index + (direction === "prev" ? -1 : 1);
-      const cursor = direction === "prev" ? page.cursors[index] : page.next;
-      if (index < 0 || (direction === "next" && !cursor)) return;
+      const position = activityNeighbourPage(view, direction === "prev" ? -1 : 1);
+      if (!position) return;
       rememberActivityPage();
       const version = ++activityHistoryVersion;
       if (view === "unmatched") closeEvent();
-      const loaded = await loadActivityPage(view, index, cursor);
+      const loaded = await loadActivityPage(view, position);
       if (!loaded || version !== activityHistoryVersion) return;
       hideRunDetail();
       saveActivityHistory("activityPage");
@@ -674,7 +693,14 @@ function clearActivity() {
 field("org").addEventListener("input", clearActivity);
 field("token").addEventListener("input", clearActivity);
 handle("close-run", "click", () => {
-  if (selectedRunEntry) history.go(-selectedRunEntry.depth);
+  if (!selectedRunEntry) return;
+  if (activityEntries.has(selectedRunEntry.anchor)) {
+    history.go(-selectedRunEntry.depth);
+  } else {
+    // A long detail chain can outlive the originating history entry.
+    hideRunDetail(true);
+    saveActivityHistory("activityPage", {}, true);
+  }
 }, "run-detail-status");
 handle("retry-run-detail", "click", () => {
   if (selectedRunEntry) return loadRunDetail(selectedRunEntry);
