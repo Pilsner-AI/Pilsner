@@ -86,7 +86,7 @@ async fn mcp_permission_uses_resolved_policy_and_refuses_password_sessions() -> 
         home.join("config.json"),
         serde_json::to_vec(&json!({
             "listen":"127.0.0.1:0","passwordFile":password_file,"providers":{
-                "codex":{"command":"python3","args":[fixture,"codex"],"probe":false,
+                "codex":{"command":"python3","args":[fixture,"codex"],"probe":false,"models":[{"id":"fixture"}],
                 "env":{"PILSNER_PERMISSION_FIXTURE":"file"}}
             }
         }))?,
@@ -107,10 +107,14 @@ async fn mcp_permission_uses_resolved_policy_and_refuses_password_sessions() -> 
         .await?;
     let child = owner
         .request(
-            "agent.create",
-            json!({"workspaceId":caller["workspaceId"],"parentId":caller["id"],
-                "provider":"codex","prompt":"fixture decision"}),
+            "mcp.agent.create",
+            json!({"workspace":caller["workspaceId"],"agent":caller["id"],
+                "args":{"provider":"codex/fixture","initialPrompt":"fixture decision",
+                        "title":"Fixture child","notifyOnFinish":false}}),
         )
+        .await?;
+    let child = owner
+        .request("agent.get", json!({"id":child["agentId"]}))
         .await?;
     let list = json!({"agent":caller["id"],"args":{}});
     let visible = timeout(Duration::from_secs(15), async {

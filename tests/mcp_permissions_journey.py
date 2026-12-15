@@ -69,7 +69,7 @@ def exercise(binary, root):
     (home / "config.json").write_text(json.dumps({
         "listen": "127.0.0.1:0",
         "providers": {
-            "codex": {"command": sys.executable, "probe": False,
+            "codex": {"command": sys.executable, "probe": False, "models": [{"id": "fixture"}],
                       "args": ["-B", str(Path(__file__).resolve()), "--provider", str(root)]},
             **{name: {"disabled": True} for name in
                ("claude", "copilot", "opencode", "pi", "omp")},
@@ -149,7 +149,10 @@ def exercise(binary, root):
     def create(workspace, parent=None):
         fields = {"workspaceId": workspace, "provider": "codex", "prompt": "fixture decision"}
         if parent:
-            fields["parentId"] = parent
+            return rpc("mcp.agent.create", workspace=workspace, agent=parent, args={
+                "provider": "codex/fixture", "initialPrompt": fields["prompt"], "title": "Fixture child",
+                "notifyOnFinish": False,
+            })["agentId"]
         return rpc("agent.create", **fields)["id"]
 
     def decision(agent):
@@ -171,8 +174,8 @@ def exercise(binary, root):
         sibling = create(first, ancestor)
         child = create(first, caller)
         grandchild = create(first, child)
-        cross = create(second, caller)
-        crossed_back = create(first, cross)
+        cross = create(second)
+        crossed_back = create(first)
         agents = {ancestor, caller, sibling, child, grandchild, cross, crossed_back}
 
         def full_list():

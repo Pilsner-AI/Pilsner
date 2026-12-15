@@ -69,6 +69,16 @@ fn snapshot(a: &Agent, w: &Workspace) -> Value {
         result["lastUsage"] = usage.clone();
     }
     result["metadata"] = json!(a.metadata);
+    if let Some(labels) = result["labels"].as_object_mut() {
+        labels.remove("paseo.parent-agent-id");
+        labels.remove("paseo.parent-server-id");
+        if let Some(parent) = &a.parent_id {
+            labels.insert("paseo.parent-agent-id".into(), json!(parent));
+        }
+    }
+    if let Some(parent) = &a.parent_id {
+        result["parentAgentId"] = json!(parent);
+    }
     result
 }
 pub(super) async fn automation_agent_snapshot(h: &Host, id: String) -> Result<Value> {
@@ -158,6 +168,7 @@ async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<(Value, Origin,
         "pilsnerPermissionOptions",
         "pilsnerPermissionQuestionInspect",
         "pilsnerAgentLifecycle",
+        "agentDetach",
         "pilsnerScopedAgentSend",
         "pilsnerSendOutcomes",
         "pilsnerScopedAgentLogs",
@@ -250,6 +261,14 @@ async fn handle(
                 "update_agent_response",
                 json!({"agentId":m["agentId"],"accepted":result.is_ok(),
                 "error":result.err().map(|e|e.to_string())}),
+            ))
+        }
+        "agent.detach.request" => {
+            let result = agent_lifecycle::detach(h, principal, m).await;
+            Ok(frame(
+                "agent.detach.response",
+                json!({"agentId":m["agentId"],"accepted":result.is_ok(),
+                       "error":result.err().map(|error| error.to_string())}),
             ))
         }
         "workspace.title.set.request"
@@ -966,7 +985,7 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                             || workspace_actions::handles(method) || schedules::mcp_resolves_resource(method));
                         // MCP schedule aliases use the same checks as graphical requests.
                         let policy_method = if rpc { schedules::mcp_kind(method).unwrap_or(method) } else { method };
-                        if !resolves_resource && let Err(e)=authorized(policy_method,input){
+                        if !resolves_resource && method != "agent.detach.request" && let Err(e)=authorized(policy_method,input){
                             if send(&mut ws,protocol_error(&m["requestId"],&e.to_string())).await.is_err(){break;}
                             continue;
                         }

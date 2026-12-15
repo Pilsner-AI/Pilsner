@@ -163,17 +163,17 @@ impl Host {
         args: Value,
         key: String,
     ) -> Result<Value> {
-        self.dispatch_with_completion(principal, action, args, key, None)
+        self.dispatch_with_attribution(principal, action, args, key, None)
             .await
     }
 
-    pub(super) async fn dispatch_with_completion(
+    pub(super) async fn dispatch_with_attribution(
         self: &Arc<Self>,
         principal: &access::Principal,
         action: &str,
         args: Value,
         key: String,
-        notify: Option<agent_completion::Request>,
+        attribution: Option<mcp_create::Attribution>,
     ) -> Result<Value> {
         if super::index::handles_rpc(action) {
             return self.index_rpc(action, &args).await;
@@ -552,6 +552,14 @@ impl Host {
                 Ok(json!(self.db.call(move |db| db.agent(&id)).await?))
             }
             "agent.create" => {
+                ensure!(
+                    ["parentId", "parentAgentId", "parent_id"]
+                        .iter()
+                        .all(|key| args[*key].is_null()),
+                    "agent parentage is assigned by the host"
+                );
+                let (parent_id, notify) =
+                    attribution.map_or((None, None), mcp_create::Attribution::into_parts);
                 let provider = string(&args, "provider")?;
                 let instructions = args
                     .get("systemPrompt")
@@ -603,7 +611,6 @@ impl Host {
                 let workspace = opt("workspaceId");
                 let cwd = opt("cwd");
                 let background = bool_opt("background");
-                let parent_id = opt("parentId");
                 let metadata = pilsner_storage::entity_metadata(&args["metadata"])?;
                 let labels = pilsner_storage::agent_labels(&args["labels"])?;
                 let prompt = opt("prompt").or_else(|| (!parts.is_empty()).then(String::new));

@@ -16,10 +16,35 @@ pub fn agent_labels(input: &Value) -> Result<BTreeMap<String, String>> {
     );
     // Changing this key without changing parent_id would split history and archive ownership.
     ensure!(
-        input.get("paseo.parent-agent-id").is_none(),
+        input.get("paseo.parent-agent-id").is_none()
+            && input.get("paseo.parent-server-id").is_none(),
         "parentage is managed separately"
     );
     serde_json::from_value(input.clone()).context("labels must contain strings")
+}
+
+impl Store {
+    /// Remove a parent and its derived presentation labels without changing the
+    /// provider, queue, workspace, or archived status.
+    pub fn detach_agent_parent(&mut self, id: &str) -> Result<(Agent, bool)> {
+        let mut agent = self.agent(id)?;
+        let changed = agent.parent_id.is_some();
+        if changed {
+            agent.labels.retain(|label, _| {
+                !matches!(
+                    label.as_str(),
+                    "paseo.parent-agent-id" | "paseo.parent-server-id"
+                ) && !label.starts_with("paseo.open-agent-tab.")
+            });
+            self.0.execute(
+                "UPDATE agents SET parent_id=NULL,labels=?1,updated=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                 WHERE id=?2 AND internal=0 AND parent_id IS NOT NULL",
+                params![serde_json::to_string(&agent.labels)?, id],
+            )?;
+            agent = self.agent(id)?;
+        }
+        Ok((agent, changed))
+    }
 }
 
 pub fn entity_metadata(input: &Value) -> Result<Metadata> {

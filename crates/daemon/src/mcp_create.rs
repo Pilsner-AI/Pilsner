@@ -1,6 +1,7 @@
 //! Resolve local launch context before using the durable agent creation path.
 use super::{access::Origin, access::Principal, *};
 use crate::dispatch::discovery_context;
+use pilsner_storage::Agent;
 
 pub(super) fn handles(action: &str) -> bool {
     action == "mcp.agent.create"
@@ -13,6 +14,21 @@ struct Request {
     agent: Option<String>,
     cwd: Option<String>,
     args: Value,
+}
+
+/// Constructed only after resolving and authorizing a local MCP caller.
+pub(super) struct Attribution {
+    parent: Agent,
+    notifying: bool,
+}
+
+impl Attribution {
+    pub(super) fn into_parts(self) -> (Option<String>, Option<agent_completion::Request>) {
+        let notify = self
+            .notifying
+            .then(|| agent_completion::Request::from_agent(&self.parent));
+        (Some(self.parent.id), notify)
+    }
 }
 
 fn choice(value: Option<&Value>, what: &str, limit: usize) -> Result<Option<String>> {
@@ -136,9 +152,6 @@ impl Host {
                 }
             }
         }
-        if let Some(agent) = &agent {
-            actor.check(self.policy.as_ref(), "agent.get", &json!({"id":agent}))?;
-        }
         let (parent, target) = self
             .db
             .call(move |db| {
@@ -172,6 +185,15 @@ impl Host {
                 Ok((parent, target))
             })
             .await?;
+        if let Some(parent) = &parent {
+            actor.check(
+                self.policy.as_ref(),
+                "agent.get",
+                &json!({
+                    "id":parent.id,"agentId":parent.id,"workspaceId":parent.workspace_id,
+                }),
+            )?;
+        }
         let path = match (&target, &cwd) {
             (Some(target), None) => &target.cwd,
             (None, Some(cwd)) => cwd,
@@ -267,12 +289,16 @@ impl Host {
             "provider":provider,"model":launch.model,"modeId":mode,
             "thinkingOptionId":thinking,"providerOptions":options,"title":title,
             "workspaceId":workspace,"cwd":path,"background":background,
-            "parentId":parent.as_ref().map(|a| &a.id),"labels":labels,"prompt":prompt
+            "labels":labels,"prompt":prompt
         });
         if let Some(text) = instructions {
             request["systemPrompt"] = json!(text);
         }
-        actor.check(self.policy.as_ref(), "agent.create", &request)?;
+        let mut scope = request.clone();
+        if let Some(parent) = &parent {
+            scope["parentId"] = json!(parent.id);
+        }
+        actor.check(self.policy.as_ref(), "agent.create", &scope)?;
         if workspace.is_none() {
             actor.check(self.policy.as_ref(), "workspace.create", &request)?;
         }
@@ -293,16 +319,13 @@ impl Host {
                 "provider executable unavailable"
             );
         }
-        let completion = parent
-            .as_ref()
-            .filter(|_| notifying)
-            .map(agent_completion::Request::from_agent);
-        let agent = Box::pin(self.dispatch_with_completion(
+        let attribution = parent.map(|parent| Attribution { parent, notifying });
+        let agent = Box::pin(self.dispatch_with_attribution(
             actor,
             "agent.create",
             request,
             key,
-            completion,
+            attribution,
         ))
         .await?;
         let guidance = if agent["completionRegistered"] == true {
@@ -315,6 +338,7 @@ impl Host {
         Ok(json!({
             "agentId":snapshot["id"],"type":snapshot["provider"],"status":snapshot["status"],
             "cwd":snapshot["cwd"],"workspaceId":snapshot["workspaceId"],
+            "parentAgentId":snapshot["parentAgentId"],
             "currentModeId":snapshot["currentModeId"],"availableModes":snapshot["availableModes"],
             "guidance":guidance
         }))

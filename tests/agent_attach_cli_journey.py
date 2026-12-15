@@ -160,7 +160,7 @@ def exercise(binary, root):
         assert "not found" in call("attach", foreign, extra=scope, fail=True)
         assert "different host" in call("attach", main, extra={**scope, "PILSNER_AGENT_SERVER_ID": "bad"}, fail=True)
         assert "could not resolve" in call("attach", main, extra={**scope, "PILSNER_AGENT_ID": foreign}, fail=True)
-        assert "Press Ctrl+C" in call("agent", "detach", main, fail=True)
+        assert raw("agent", "detach", main) == {"agentId": main, "status": "detached"}
         assert "unavailable over this SSH" in call("--host", "ssh://unused", "detach", main, fail=True)
 
         first, second = root / "first", root / "second"

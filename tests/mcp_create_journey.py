@@ -9,6 +9,7 @@ import sys
 import tempfile
 
 from mcp_fixture import FixtureHost
+from mcp_voice_journey import Wire
 
 
 OWNER_INSTRUCTION = "owner-configured fixture instructions"
@@ -262,7 +263,14 @@ def exercise(binary: Path, root: Path) -> None:
         assert turn["options"]["settings"]["reasoning_effort"] == "high" and turn["tier"] == "fast"
 
         child = {"title": "Fixture child", "provider": "fixture/vendor/main",
-                 "initialPrompt": "Second synthetic turn", "notifyOnFinish": False}
+                 "initialPrompt": "Second synthetic turn", "notifyOnFinish": False,
+                 "idempotencyKey": "second-child"}
+        cli("rpc", "agent.create", json.dumps({"workspaceId": first, "provider": "fixture",
+                                              "parentId": parent_id, "prompt": "Must not start"}), denied=True)
+        tool("create_agent", {**child, "parentAgentId": parent_id}, workspace=first, denied=True)
+        tool("create_agent", {**child, "labels": {"paseo.parent-agent-id": parent_id}},
+             workspace=first, denied=True)
+        tool("create_agent", child, workspace=first, caller=parent_id[:-4], denied=True)
         tool("create_agent", child, workspace=second, caller=parent_id, denied=True)
         tool("create_agent", {**child, "workspaceId": second}, caller=parent_id, denied=True)
         tool("create_agent", {**child, "settings": {"modeId": "write"}}, caller=parent_id, denied=True)
@@ -271,17 +279,30 @@ def exercise(binary: Path, root: Path) -> None:
         assert len(turns()) == 1
         result = tool("create_agent", child, caller=parent_id)
         assert result["workspaceId"] == first and result["currentModeId"] == "review"
+        assert result["parentAgentId"] == parent_id
         child_id = result["agentId"]
         finished(child_id)
         saved = cli("agent", "inspect", child_id)
         assert saved["parentId"] == parent_id and saved["background"] is True
         assert turns()[1]["options"]["mode"] == "plan"
 
+        def wire_snapshot(endpoint, agent):
+            token = (home / "runtime/local-credential").read_text().strip()
+            with Wire(endpoint["listen"], token, "parent-relation-fixture") as wire:
+                assert wire.server_info["features"]["agentDetach"] is True
+                wire.send("fetch_agent_request", agentId=agent, requestId="snapshot")
+                return wire.receive("fetch_agent_response", "snapshot")["agent"]
+
+        snapshot = wire_snapshot(started, child_id)
+        assert snapshot["parentAgentId"] == parent_id
+        assert snapshot["labels"]["paseo.parent-agent-id"] == parent_id
+
+
         adopted = tool("create_agent", {**child, "workspaceId": second, "background": False},
                        protocol="2024-11-05")
         assert adopted["workspaceId"] == second
         finished(adopted["agentId"])
-        detached = tool("create_agent", child)
+        detached = tool("create_agent", {**child, "idempotencyKey": "standalone-fixture"})
         assert detached["workspaceId"] not in (first, second) and detached["cwd"] == str(new_cwd)
         finished(detached["agentId"])
         assert not cli("agent", "inspect", detached["agentId"])["background"]
@@ -291,6 +312,7 @@ def exercise(binary: Path, root: Path) -> None:
         finished(legacy["id"])
 
         receipt = {"workspace": first, "args": {**child, "initialPrompt": "Keyed fixture"}}
+        del receipt["args"]["idempotencyKey"]
         def keyed(request, denied=False):
             return cli("--key", "create-fixture-replay", "rpc", "mcp.agent.create",
                        json.dumps(request), denied=denied)
@@ -300,7 +322,25 @@ def exercise(binary: Path, root: Path) -> None:
         seen = turns()
         assert len(seen) == 6
         assert all(item["developerInstructions"] is None for item in seen[1:])
-        daemon.restart()
+        restarted = daemon.restart()
+        assert wire_snapshot(restarted, child_id)["parentAgentId"] == parent_id
+        token = (home / "runtime/local-credential").read_text().strip()
+        with Wire(restarted["listen"], token, "parent-detach-fixture") as wire:
+            wire.send("agent.detach.request", agentId=child_id[:-4], requestId="prefix")
+            assert wire.receive("agent.detach.response", "prefix")["accepted"] is False
+        assert wire_snapshot(restarted, child_id)["parentAgentId"] == parent_id
+        original = cli("agent", "inspect", child_id)
+        for _ in range(2):
+            assert cli("agent", "detach", child_id) == {"agentId": child_id, "status": "detached"}
+        assert tool("create_agent", child, caller=parent_id)["agentId"] == child_id
+        unparented = cli("agent", "inspect", child_id)
+        assert unparented["parentId"] is None
+        for field in ("id", "workspaceId", "provider", "status", "sessionId", "archived", "background", "labels"):
+            assert original.get(field) == unparented.get(field), (field, original, unparented)
+        assert turns() == seen
+        restarted = daemon.restart()
+        snapshot = wire_snapshot(restarted, child_id)
+        assert "parentAgentId" not in snapshot and "paseo.parent-agent-id" not in snapshot["labels"]
         assert keyed(receipt)["agentId"] == keyed_agent
         assert tool("create_agent", values, workspace=first)["agentId"] == parent_id
         tool("create_agent", {**values, "title": "Changed after restart"}, workspace=first, denied=True)

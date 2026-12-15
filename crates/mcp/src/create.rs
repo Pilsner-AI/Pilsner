@@ -50,7 +50,7 @@ pub(super) fn definitions() -> Vec<Value> {
         "outputSchema":object(json!({
             "agentId":text,"type":text,
             "status":{"enum":["initializing","idle","running","error","closed"]},
-            "cwd":text,"workspaceId":text,"currentModeId":{"type":["string","null"]},
+            "cwd":text,"workspaceId":text,"parentAgentId":{"type":["string","null"]},"currentModeId":{"type":["string","null"]},
             "availableModes":{"type":"array","items":modes},"guidance":text
         }), &["agentId","type","status","cwd","currentModeId","availableModes"]),
         "annotations":{"readOnlyHint":false,"destructiveHint":false,

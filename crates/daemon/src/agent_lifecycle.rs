@@ -31,6 +31,31 @@ struct Selection {
     hold_idle: bool,
 }
 
+pub(super) async fn detach(h: &Host, actor: &Principal, request: &Value) -> Result<()> {
+    let id = dispatch::string(request, "agentId")?;
+    ensure!(valid_id(&id), "invalid agent ID");
+    let actor = actor.clone();
+    let policy = h.policy.clone();
+    let (agent, changed) =
+        h.db.call(move |db| {
+            let target = db.agent(&id).context("Agent not found")?;
+            let scope = policy_scope(&target);
+            actor.check(policy.as_ref(), "agent.get", &scope)?;
+            actor.check(policy.as_ref(), "agent.detach.request", &scope)?;
+            db.detach_agent_parent(&id)
+        })
+        .await?;
+    if changed {
+        let _ = h
+            .events
+            .send(json!({"agentId":agent.id,"kind":"agent_detached"}));
+        let _ = h
+            .events
+            .send(json!({"workspaceChanged":agent.workspace_id,"archiveChanged":"agents"}));
+    }
+    Ok(())
+}
+
 fn busy(agent: &Agent) -> bool {
     matches!(agent.status.as_str(), "running" | "initializing")
 }

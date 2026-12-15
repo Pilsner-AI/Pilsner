@@ -90,7 +90,7 @@ def exercise(binary, root):
         "listen": "127.0.0.1:0",
         "providers": {
             "codex": {
-                "command": sys.executable, "probe": False,
+                "command": sys.executable, "probe": False, "models": [{"id": "fixture"}],
                 "args": ["-B", str(Path(__file__).resolve()), "--provider", str(root)],
             },
             **{name: {"disabled": True} for name in ("claude", "copilot", "opencode", "pi", "omp")},
@@ -175,13 +175,17 @@ def exercise(binary, root):
             if prompt is not None:
                 args["prompt"] = prompt
             if parent is not None:
-                args["parentId"] = parent
+                return cli("rpc", "mcp.agent.create", json.dumps({
+                    "workspace": workspace_id, "agent": parent,
+                    "args": {"provider": "codex/fixture", "initialPrompt": prompt,
+                             "title": "Fixture child", "notifyOnFinish": False},
+                }))["agentId"]
             return cli("rpc", "agent.create", json.dumps(args))["id"]
 
         caller = create(workspace)
         child = create(workspace, "exact", caller)
         bulk = create(workspace, "bulk", child)
-        outside = create(elsewhere, "outside", caller)
+        outside = create(elsewhere, "outside")
         scope = {"PILSNER_AGENT_ID": caller, "PILSNER_WORKSPACE_ID": workspace}
         caller_only = {"PILSNER_AGENT_ID": caller}
         outside_only = {"PILSNER_WORKSPACE_ID": elsewhere}

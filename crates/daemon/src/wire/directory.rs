@@ -156,6 +156,12 @@ pub(super) async fn create(
         !req["internal"].as_bool().unwrap_or_default(),
         "private helpers cannot be created remotely"
     );
+    ensure!(
+        ["parentId", "parentAgentId", "parent_id"]
+            .iter()
+            .all(|key| req[*key].is_null() && c[*key].is_null()),
+        "agent parentage is assigned by the host"
+    );
     let mut args = json!({"provider":c["provider"],"model":c["model"],"modeId":c["modeId"],"thinkingOptionId":c["thinkingOptionId"],"title":c["title"],"cwd":c["cwd"],
         "featureValues":c["featureValues"],"providerOptions":c["providerOptions"],
         "metadata":req["metadata"],"labels":req["labels"],
