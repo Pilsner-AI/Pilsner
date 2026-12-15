@@ -27,11 +27,47 @@ os.execv(os.environ['PILSNER_SSH_FIXTURE_BINARY'],
          [os.environ['PILSNER_SSH_FIXTURE_BINARY'], *remote[1:]])
 """
 
+# Pi waits after its first delta so attach sees both replayed and live output.
+provider = r"""import json, pathlib, sys, time
+root = pathlib.Path(sys.argv[1])
+def read():
+    return json.loads(sys.stdin.readline())
+def send(value):
+    print(json.dumps(value), flush=True)
+def reply(request, data=None):
+    send({"type":"response","id":request["id"],"command":request["type"],
+          "success":True,"data":data or {}})
+def delta(text):
+    send({"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":text}})
+state = read()
+assert state["type"] == "get_state"
+reply(state, {"sessionFile":str(root / "synthetic-session.jsonl")})
+prompt = read()
+assert prompt["type"] == "prompt"
+name = prompt["message"]
+assert name in {"stream-direct", "stream-ssh"}, name
+with (root / "prompts").open("a") as log:
+    log.write(name + "\n")
+reply(prompt)
+delta("First delta. ")
+deadline = time.monotonic() + 15
+while not (root / (name + ".release")).exists():
+    assert time.monotonic() < deadline, name
+    time.sleep(0.025)
+delta("Second delta.")
+send({"type":"agent_end","messages":[{"role":"assistant","stopReason":"stop"}]})
+"""
+
 with tempfile.TemporaryDirectory(prefix="pilsner-ssh-") as path:
     root = Path(path)
     home = root / "remote home's fixture"
     home.mkdir(mode=0o700)
-    (home / "config.json").write_text('{"listen":"127.0.0.1:0"}')
+    provider_file = root / "fixture-pi.py"
+    provider_file.write_text(provider)
+    (home / "config.json").write_text(json.dumps({
+        "listen": "127.0.0.1:0",
+        "providers": {"pi": {"command": "python3", "args": [str(provider_file), str(root)]}},
+    }))
     checkout = root / "workspace"
     checkout.mkdir()
     caller_home = root / "unused"
@@ -48,15 +84,72 @@ with tempfile.TemporaryDirectory(prefix="pilsner-ssh-") as path:
     )
     uri = "ssh://fixture-user@fixture-alias:2222?home=" + quote(str(home), safe="")
 
-    def execute(*args, remote=False, fail=False):
+    def command(*args, remote=False):
         scope = ["--host", uri, "--home", caller_home] if remote else ["--home", home]
-        result = subprocess.run([binary, *scope, "--json", *args], env=env,
+        return [binary, *scope, *args]
+
+    def execute(*args, remote=False, fail=False):
+        result = subprocess.run(command("--json", *args, remote=remote), env=env,
                                 capture_output=True, text=True, timeout=20)
         if fail:
             assert result.returncode != 0, (args, result.stdout)
             return result.stderr
         assert result.returncode == 0, (args, result.stderr)
         return json.loads(result.stdout)
+
+    def await_output(path, needle, process):
+        deadline = time.monotonic() + 8
+        while True:
+            text = path.read_text()
+            if needle in text:
+                return text
+            assert process.poll() is None and time.monotonic() < deadline, (needle, text)
+            time.sleep(0.025)
+
+    def stream_journey(workspace, remote):
+        name = "stream-ssh" if remote else "stream-direct"
+        outputs = [root / f"{name}.{suffix}" for suffix in
+                   ("run.out", "run.err", "attach.out", "attach.err")]
+        run_out, run_err, attach_out, attach_err = outputs
+        for output in outputs:
+            output.touch()
+        children = []
+        try:
+            with run_out.open("w") as out, run_err.open("w") as err:
+                run = subprocess.Popen(command("run", "--workspace", workspace, "--provider",
+                                               "pi", name, remote=remote),
+                                       env=env, stdout=out, stderr=err)
+            children.append(run)
+            started = await_output(run_err, "agent: agt_", run)
+            agent = next(line.removeprefix("agent: ").strip() for line in started.splitlines()
+                         if line.startswith("agent: agt_"))
+            await_output(run_out, "First delta. ", run)
+            with attach_out.open("w") as out, attach_err.open("w") as err:
+                attach = subprocess.Popen(command("--json", "attach", agent, remote=remote),
+                                          env=env, stdout=out, stderr=err)
+            children.append(attach)
+            await_output(attach_out, "First delta. ", attach)
+            (root / f"{name}.release").touch()
+            assert run.wait(timeout=10) == 0, run_err.read_text()
+            assert attach.wait(timeout=10) == 0, attach_err.read_text()
+            assert run_out.read_text() == "First delta. Second delta.\n", run_out.read_text()
+            rows = [json.loads(line) for line in attach_out.read_text().splitlines()]
+            seqs = [row["seq"] for row in rows]
+            assert seqs == sorted(set(seqs)), seqs
+            assert [row["data"]["text"] for row in rows if row["kind"] == "text_delta"] == [
+                "First delta. ", "Second delta.",
+            ], rows
+            assert [row["data"]["text"] for row in rows if row["kind"] == "user_message"] == [
+                name,
+            ], rows
+            assert sum(row["kind"] == "completed" for row in rows) == 1, rows
+            logged = execute("logs", agent)
+            assert sum(row["kind"] == "user_message" for row in logged) == 1, logged
+        finally:
+            for child in children:
+                if child.poll() is None:
+                    child.kill()
+                child.wait(timeout=5)
 
     started = False
     try:
@@ -76,9 +169,12 @@ with tempfile.TemporaryDirectory(prefix="pilsner-ssh-") as path:
         assert waited["status"] == "idle" and waited["lastMessage"] is None
         assert execute("wait", "unknown agent", remote=True, fail=True)
         assert execute("rpc", "workspace.get", json.dumps({"id": "absent"}), remote=True, fail=True)
+        stream_journey(ws["id"], remote=False)
+        stream_journey(ws["id"], remote=True)
+        assert (root / "prompts").read_text().splitlines() == ["stream-direct", "stream-ssh"]
         assert not caller_home.exists()
         child_pids = {int(line) for line in (root / "calls").read_text().splitlines()}
-        assert len(child_pids) >= 6
+        assert len(child_pids) >= 8
         deadline = time.monotonic() + 5
         while child_pids:
             for pid in set(child_pids):
@@ -88,7 +184,7 @@ with tempfile.TemporaryDirectory(prefix="pilsner-ssh-") as path:
                     child_pids.remove(pid)
             assert time.monotonic() < deadline, child_pids
             time.sleep(0.025)
-        print("PASS: authenticated SSH RPC and waits, fixed command, receipt retry and child cleanup")
+        print("PASS: SSH RPC, direct and SSH CLI streams, single prompt delivery and child cleanup")
     finally:
         if started:
             execute("daemon", "stop")
