@@ -10490,9 +10490,11 @@
     "capability": "wait_for_finish_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-finish.mjs"
+    ]
   },
   {
     "id": "WIRE-2A7DDB09BB7D",
@@ -11993,9 +11995,11 @@
     "capability": "wait_for_finish_response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-finish.mjs"
+    ]
   },
   {
     "id": "WIRE-7411F722D87A",

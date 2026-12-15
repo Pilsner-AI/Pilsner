@@ -4,6 +4,7 @@ use crate::dispatch::Discovery;
 mod archive;
 mod directory;
 mod directory_live;
+mod finish;
 mod hello;
 pub(super) mod managed;
 mod queue;
@@ -530,6 +531,7 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
     let mut managed_files = pilsner_workspace_bridge::Session::default();
     let mut queues = queue::Queues::default();
     let mut incoming = upload_frames::Uploads::default();
+    let mut waits = finish::Waits::default();
     let mut archives = archive::Archives::default();
     let mut refresh = tokio::time::interval(Duration::from_secs(2));
     refresh.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -552,6 +554,9 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
     loop {
         tokio::select! {
             _=stop.changed()=>break,
+            _=waits.deadline()=>{
+                if waits.expire(&h,&principal,&mut ws).await.is_err(){break;}
+            },
             result=provider_queries.join_next(),if !provider_queries.is_empty()=>{
                 let Some(Ok((request,frame)))=result else{break};
                 if authorized(request["type"].as_str().unwrap_or_default(),&request).is_err(){break;}
@@ -613,11 +618,14 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                     continue;
                 }
                 if let Some(id)=ev["queueChanged"].as_str(){
+                    if waits.update(&h,&principal,&mut ws,id).await.is_err(){break;}
                     if queues.watches(id) && (authorized("agent.queue.sync.request",&json!({"args":{"agentId":id}})).is_err()
                         || queues.updates(&h,id,&mut ws).await.is_err()){break;}
                     continue;
                 }
                 if let Some(id)=ev["agentId"].as_str(){
+                    if (ev.get("permission").is_some() || matches!(ev["kind"].as_str(),Some("completed"|"failed"|"cancelled"|"interrupted")))
+                        && waits.update(&h,&principal,&mut ws,id).await.is_err(){break;}
                     if subs.agent(&h,&principal,&mut ws,id,&ev).await.is_err(){break;}
                     if ev.get("permission").is_some(){continue;}
                     if watches.contains(id) && send(&mut ws,session_frame("pilsner.event",ev)).await.is_err(){break}
@@ -663,6 +671,10 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                             continue;
                         }
                         let kind=m["type"].as_str().unwrap_or("");
+                        if kind=="wait_for_finish_request" {
+                            if waits.register(&h,&principal,&mut ws,m).await.is_err(){break;}
+                            continue;
+                        }
                         if kind=="agent_permission_response" {
                             let result:Result<()>=async {
                                 let agent=super::dispatch::string(m,"agentId")?;

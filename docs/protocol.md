@@ -167,6 +167,13 @@ For binary_chunking_v1 with acceptBinary=true, FileEnd completes the read;
 there is no second JSON success response. Other platforms retain inline
 image transport.
 
+Use wait_for_finish_request with an agent ID, unique ID prefix or exact title.
+Each socket can have 16 concurrent waits, with independent optional timeoutMs
+values. A waiter observes queued successors and returns an idle, error,
+permission or timeout snapshot. Disconnect drops the wait without stopping
+the turn. The host searches at most 4,096 visible events for the last reply,
+returning up to 256 KiB of its UTF-8 suffix and up to 8 KiB of error detail.
+
 A live permission uses agent_permission_request and a matching
 agent_permission_response. Requests are scoped to a running provider and an
 agent. Supported decisions are allow once, deny and cancel. A resolved ID cannot

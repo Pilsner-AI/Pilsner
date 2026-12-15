@@ -491,6 +491,7 @@ fn classify(method: &str) -> Option<Action> {
         | "project.list.request"
         | "fetch_agents_request"
         | "fetch_agent_request"
+        | "wait_for_finish_request"
         | "fetch_agent_timeline_request"
         | "fetch_agent_history_request"
         | "workspace.archive.list.request"
