@@ -1,6 +1,8 @@
 //! Live, process-bound approvals. A provider's proposed command never enters the timeline.
 use super::*;
-use pilsner_runtime::{PermissionChoice, PermissionEvent, PermissionId, PermissionRequest};
+use pilsner_runtime::{
+    PermissionChoice, PermissionDecision, PermissionEvent, PermissionId, PermissionRequest,
+};
 
 #[derive(Default, Clone)]
 pub(super) struct Pending(Arc<std::sync::Mutex<HashMap<PermissionId, PermissionRequest>>>);
@@ -34,13 +36,28 @@ pub(super) fn request_payload(request: &PermissionRequest, provider: &str) -> Va
     if let Some(detail) = &request.detail {
         payload["description"] = json!(detail);
     }
+    if request.accepts_input {
+        payload["acceptsInput"] = json!(true);
+    }
+    if request.accepts_message {
+        payload["acceptsMessage"] = json!(true);
+    }
     payload
 }
-pub(super) fn response(m: &Value) -> Result<PermissionChoice> {
+pub(super) fn response(m: &Value) -> Result<PermissionDecision> {
     let reply = &m["response"];
+    let fields = reply.as_object().context("invalid permission response")?;
     ensure!(
-        reply.get("updatedInput").is_none() && reply.get("updatedPermissions").is_none(),
-        "permission changes are not supported"
+        fields.iter().all(
+            |(key, value)| match (reply["behavior"].as_str(), key.as_str()) {
+                (Some("allow" | "deny"), "behavior" | "selectedActionId") => value.is_string(),
+                (Some("allow"), "updatedInput") => value.is_object(),
+                (Some("deny"), "message") => value.is_string(),
+                (Some("deny"), "interrupt") => value.is_boolean(),
+                _ => false,
+            }
+        ),
+        "unsupported permission response fields"
     );
     let selected = reply["selectedActionId"].as_str();
     ensure!(
@@ -49,16 +66,20 @@ pub(super) fn response(m: &Value) -> Result<PermissionChoice> {
             .is_none_or(|v| v.is_boolean() && reply["behavior"] == "deny"),
         "only a denial can interrupt a turn"
     );
-    match (reply["behavior"].as_str(), selected) {
-        (Some("allow"), None | Some("allow_once")) => Ok(PermissionChoice::AllowOnce),
-        (Some("deny"), Some("cancel")) => Ok(PermissionChoice::Cancel),
-        (Some("deny"), None | Some("deny")) => Ok(if reply["interrupt"] == true {
+    let choice = match (reply["behavior"].as_str(), selected) {
+        (Some("allow"), None | Some("allow_once")) => PermissionChoice::AllowOnce,
+        (Some("deny"), Some("cancel")) => PermissionChoice::Cancel,
+        (Some("deny"), None | Some("deny")) if reply["interrupt"] == true => {
             PermissionChoice::Cancel
-        } else {
-            PermissionChoice::Deny
-        }),
+        }
+        (Some("deny"), None | Some("deny")) => PermissionChoice::Deny,
         _ => anyhow::bail!("unsupported permission response"),
-    }
+    };
+    Ok(PermissionDecision::new(
+        choice,
+        reply.get("updatedInput").cloned(),
+        reply["message"].as_str().map(str::to_owned),
+    )?)
 }
 
 pub(super) fn frame(agent: &str, provider: &str, event: &Value) -> Result<Value> {
@@ -67,14 +88,24 @@ pub(super) fn frame(agent: &str, provider: &str, event: &Value) -> Result<Value>
             "agent_permission_request",
             json!({"agentId":agent,"request":request_payload(&request,provider)}),
         ),
-        PermissionEvent::Resolved { resolution } => (
-            "agent_permission_resolved",
-            json!({"agentId":agent,"requestId":resolution.id,"resolution":match resolution.choice {
-                PermissionChoice::AllowOnce=>json!({"behavior":"allow","selectedActionId":"allow_once"}),
-                PermissionChoice::Deny=>json!({"behavior":"deny","selectedActionId":"deny"}),
-                PermissionChoice::Cancel=>json!({"behavior":"deny","selectedActionId":"cancel","interrupt":true}),
-            }}),
-        ),
+        PermissionEvent::Resolved { resolution } => {
+            let mut result = match resolution.choice {
+                PermissionChoice::AllowOnce => {
+                    json!({"behavior":"allow","selectedActionId":"allow_once"})
+                }
+                PermissionChoice::Deny => json!({"behavior":"deny","selectedActionId":"deny"}),
+                PermissionChoice::Cancel => {
+                    json!({"behavior":"deny","selectedActionId":"cancel","interrupt":true})
+                }
+            };
+            if let Some(message) = resolution.message {
+                result["message"] = json!(message);
+            }
+            (
+                "agent_permission_resolved",
+                json!({"agentId":agent,"requestId":resolution.id,"resolution":result}),
+            )
+        }
     };
     Ok(json!({"type":"session","message":{"type":kind,"payload":payload}}))
 }
@@ -123,8 +154,9 @@ impl Host {
         &self,
         agent: &str,
         id: PermissionId,
-        choice: PermissionChoice,
+        decision: PermissionDecision,
     ) -> Result<()> {
+        let choice = decision.choice();
         let worker = self
             .workers
             .lock()
@@ -140,7 +172,7 @@ impl Host {
                 .any(|p| p.id == id && p.choices.contains(&choice)),
             "permission expired or choice unavailable"
         );
-        worker.runtime.resolve_permission(id, choice).await?;
+        worker.runtime.resolve_permission(id, decision).await?;
         Ok(())
     }
 
@@ -149,7 +181,12 @@ impl Host {
         actor: &access::Principal,
         agent: &str,
         request: PermissionId,
+        decision: PermissionDecision,
     ) -> Result<()> {
+        ensure!(
+            decision.choice() == PermissionChoice::Cancel,
+            "invalid interrupt decision"
+        );
         // A late reply must never stop a subsequent turn. The provider owns
         // request validity; hold dispatch from settlement through cancellation.
         let (worker, _dispatch) = self
@@ -165,10 +202,7 @@ impl Host {
             })
             .await?;
         actor.check(self.policy.as_ref(), "agent.stop", &scope)?;
-        worker
-            .runtime
-            .resolve_permission(request, PermissionChoice::Cancel)
-            .await?;
+        worker.runtime.resolve_permission(request, decision).await?;
         // Some providers finish on the native cancellation reply itself.
         // The queue must be held in either case.
         self.hold_locked(agent, None).await?;

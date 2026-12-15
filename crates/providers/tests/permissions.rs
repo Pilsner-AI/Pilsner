@@ -1,8 +1,8 @@
 #![cfg(unix)]
 use pilsner_providers::{
-    LaunchRequest, PermissionChoice, PermissionEvent, PermissionKind, PermissionListener,
-    PermissionReason, PermissionRequest, PermissionResolution, Provider, ProviderError,
-    ProviderEvent, ProviderRun, launch, launch_with_permissions,
+    LaunchRequest, PermissionChoice, PermissionDecision, PermissionEvent, PermissionKind,
+    PermissionListener, PermissionReason, PermissionRequest, PermissionResolution, Provider,
+    ProviderError, ProviderEvent, ProviderRun, launch, launch_with_permissions,
 };
 use std::{path::PathBuf, time::Duration};
 use tempfile::TempDir;
@@ -97,7 +97,8 @@ async fn codex_allows_only_once_and_file_approval_uses_decline() {
             PermissionResolution {
                 id: req.id,
                 choice,
-                reason: PermissionReason::Explicit
+                reason: PermissionReason::Explicit,
+                message: None,
             }
         );
         assert!(matches!(
@@ -120,6 +121,24 @@ async fn acp_uses_actual_ephemeral_option_and_never_escalates_to_allow_always() 
             observe(&cwd, Provider::Acp, scenario, Duration::from_secs(2)).await;
         let req = requested(&mut events).await;
         assert_eq!(req.title, "Fixture tool");
+        assert!(!req.accepts_input && !req.accepts_message);
+        if scenario == "allow" {
+            for decision in [
+                PermissionDecision::new(
+                    PermissionChoice::AllowOnce,
+                    Some(serde_json::json!({})),
+                    None,
+                )
+                .unwrap(),
+                PermissionDecision::new(PermissionChoice::Deny, None, Some("fixture note".into()))
+                    .unwrap(),
+            ] {
+                assert!(matches!(
+                    run.control.resolve_permission(req.id, decision).await,
+                    Err(ProviderError::UnsupportedPermissionOptions)
+                ));
+            }
+        }
         if scenario == "no-once" {
             assert!(!req.choices.contains(&PermissionChoice::AllowOnce));
             assert!(matches!(

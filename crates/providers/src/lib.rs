@@ -18,8 +18,8 @@ pub use codex_rewind::{
 };
 
 pub use permission::{
-    PermissionChoice, PermissionEvent, PermissionId, PermissionKind, PermissionListener,
-    PermissionReason, PermissionRequest, PermissionResolution,
+    PermissionChoice, PermissionDecision, PermissionEvent, PermissionId, PermissionKind,
+    PermissionListener, PermissionReason, PermissionRequest, PermissionResolution,
 };
 
 use serde::{Deserialize, Serialize};
@@ -198,6 +198,12 @@ pub enum ProviderError {
     UnknownPermission,
     #[error("choice is not available for this permission request")]
     UnsupportedPermissionChoice,
+    #[error("invalid permission decision options")]
+    InvalidPermissionOptions,
+    #[error("permission decision options are unavailable for this request")]
+    UnsupportedPermissionOptions,
+    #[error("permission requires an answer for each question header in updatedInput.answers")]
+    InvalidPermissionAnswers,
 }
 
 pub struct ProviderRun {
@@ -220,9 +226,9 @@ impl ProviderControl {
     pub async fn resolve_permission(
         &self,
         id: PermissionId,
-        choice: PermissionChoice,
+        decision: impl Into<PermissionDecision>,
     ) -> Result<(), ProviderError> {
-        self.submit(process::Operation::Permission(id, choice))
+        self.submit(process::Operation::Permission(id, decision.into()))
             .await
     }
 

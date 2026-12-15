@@ -4,8 +4,8 @@ use pilsner_providers::{
     launch_with_permissions,
 };
 pub use pilsner_providers::{
-    PermissionChoice, PermissionEvent, PermissionId, PermissionKind, PermissionListener,
-    PermissionReason, PermissionRequest, PermissionResolution, PromptImage,
+    PermissionChoice, PermissionDecision, PermissionEvent, PermissionId, PermissionKind,
+    PermissionListener, PermissionReason, PermissionRequest, PermissionResolution, PromptImage,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -81,7 +81,7 @@ enum Command {
     Stop(oneshot::Sender<Result<bool, RuntimeError>>),
     Permission {
         id: PermissionId,
-        choice: PermissionChoice,
+        decision: PermissionDecision,
         reply: oneshot::Sender<Result<(), RuntimeError>>,
     },
     RebindIdle(
@@ -222,11 +222,15 @@ impl AgentRuntime {
     pub async fn resolve_permission(
         &self,
         id: PermissionId,
-        choice: PermissionChoice,
+        decision: impl Into<PermissionDecision>,
     ) -> Result<(), RuntimeError> {
         let (reply, result) = oneshot::channel();
         self.commands
-            .send(Command::Permission { id, choice, reply })
+            .send(Command::Permission {
+                id,
+                decision: decision.into(),
+                reply,
+            })
             .await
             .map_err(|_| RuntimeError::Closed)?;
         result.await.map_err(|_| RuntimeError::Closed)?
@@ -392,14 +396,14 @@ impl Actor {
                         }
                     },
                     Some(Command::Stop(reply)) => self.stop(reply, &done).await,
-                    Some(Command::Permission { id, choice, reply }) => {
+                    Some(Command::Permission { id, decision, reply }) => {
                         if let Some(active) = self.active.as_ref().filter(|active| {
                             active.terminal.is_none()
                                 && !matches!(active.action, Some(InFlight::Stop { .. } | InFlight::Replace { .. }))
                         }) {
                             let control = active.control.clone();
                             tokio::spawn(async move {
-                                let result = control.resolve_permission(id, choice).await;
+                                let result = control.resolve_permission(id, decision).await;
                                 let _ = reply.send(result.map_err(RuntimeError::from));
                             });
                         } else {

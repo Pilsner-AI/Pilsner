@@ -4,7 +4,7 @@ use anyhow::{Context, Result, bail, ensure};
 use clap::Subcommand;
 use pilsner_client::Client;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::io::{self, Write};
 use uuid::Uuid;
 
@@ -19,6 +19,7 @@ pub(crate) enum Permit {
         request: Option<String>,
         #[arg(long, conflicts_with = "request")]
         all: bool,
+        /// Answer a supported question with a JSON object keyed by question header.
         #[arg(long)]
         input: Option<String>,
     },
@@ -28,6 +29,7 @@ pub(crate) enum Permit {
         request: Option<String>,
         #[arg(long, conflicts_with = "request")]
         all: bool,
+        /// Attach a reason to a denial when the request supports it.
         #[arg(long)]
         message: Option<String>,
         /// Stop the requesting turn and hold queued prompts.
@@ -63,11 +65,13 @@ struct Selection {
     agent: String,
     request: Option<String>,
     decision: Decision,
+    input: Option<Value>,
+    message: Option<String>,
 }
 
 impl Permit {
     fn selection(self) -> Result<Option<Selection>> {
-        let (agent, request, all, decision) = match self {
+        let (agent, request, all, decision, input, message) = match self {
             Self::Ls => return Ok(None),
             Self::Allow {
                 agent,
@@ -75,11 +79,20 @@ impl Permit {
                 all,
                 input,
             } => {
-                ensure!(
-                    input.is_none(),
-                    "--input is not supported for permission decisions"
-                );
-                (agent, request, all, Decision::Allow)
+                let input = input
+                    .map(|raw| {
+                        ensure!(
+                            request.is_some() && !all,
+                            "--input requires a single request ID"
+                        );
+                        ensure!(raw.len() <= 32 * 1024, "--input exceeds 32 KiB");
+                        let input: Value = serde_json::from_str(&raw)
+                            .map_err(|_| anyhow::anyhow!("--input must be a JSON object"))?;
+                        ensure!(input.is_object(), "--input must be a JSON object");
+                        Ok::<_, anyhow::Error>(input)
+                    })
+                    .transpose()?;
+                (agent, request, all, Decision::Allow, input, None)
             }
             Self::Deny {
                 agent,
@@ -89,8 +102,12 @@ impl Permit {
                 interrupt,
             } => {
                 ensure!(
-                    message.is_none(),
-                    "--message is not supported for permission decisions"
+                    message.as_ref().is_none_or(|s| !s.trim().is_empty()
+                        && s.len() <= 8192
+                        && !s
+                            .chars()
+                            .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))),
+                    "--message must be nonempty text of at most 8192 bytes"
                 );
                 ensure!(request.is_some() || all, "pass a request ID or --all");
                 let choice = if interrupt {
@@ -98,7 +115,7 @@ impl Permit {
                 } else {
                     Decision::Deny
                 };
-                (agent, request, all, choice)
+                (agent, request, all, choice, None, message)
             }
         };
         ensure!(!all || request.is_none(), "pass a request ID or --all");
@@ -115,6 +132,8 @@ impl Permit {
             agent,
             request,
             decision,
+            input,
+            message,
         }))
     }
 }
@@ -132,10 +151,15 @@ struct Pending {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Request {
     id: Uuid,
     name: String,
     title: String,
+    #[serde(default)]
+    accepts_input: bool,
+    #[serde(default)]
+    accepts_message: bool,
 }
 
 impl Pending {
@@ -210,10 +234,22 @@ pub(crate) async fn execute(client: &mut Client, command: Permit, json_output: b
         !interrupt || client.info["features"]["pilsnerPermissionInterrupt"] == true,
         "Update the host to interrupt a turn from a permission denial."
     );
+    ensure!(
+        selection
+            .as_ref()
+            .is_none_or(|s| s.input.is_none() && s.message.is_none())
+            || client.info["features"]["pilsnerPermissionOptions"] == true,
+        "Update the host to edit permission answers or include a denial message."
+    );
     let scope = Scope::from_env()?;
+    let query = if client.info["features"]["pilsnerPermissionOptions"] == true {
+        json!({"capabilities":true})
+    } else {
+        json!({})
+    };
     let snapshot: Snapshot = serde_json::from_value(
         client
-            .request("mcp.permission.list", scope.request(json!({})))
+            .request("mcp.permission.list", scope.request(query))
             .await?,
     )
     .context("invalid permission snapshot from the host")?;
@@ -239,6 +275,24 @@ pub(crate) async fn execute(client: &mut Client, command: Permit, json_output: b
             .to_owned()
     };
     let pending = targets(&snapshot.permissions, &agent, selection.request.as_deref())?;
+    // Check the whole selection before making any decision. An absent capability
+    // is never permission to fall back to the provider's original input.
+    for entry in &pending {
+        if matches!(selection.decision, Decision::Allow) {
+            ensure!(
+                entry.request.accepts_input == selection.input.is_some(),
+                if entry.request.accepts_input {
+                    "This question requires --input and a single request ID"
+                } else {
+                    "This permission does not support --input"
+                }
+            );
+        }
+        ensure!(
+            selection.message.is_none() || entry.request.accepts_message,
+            "This permission does not support --message"
+        );
+    }
     let mut accepted = Vec::new();
     for (index, entry) in pending.iter().enumerate() {
         // Interrupt on the last denial so each earlier decision gets its own
@@ -246,6 +300,12 @@ pub(crate) async fn execute(client: &mut Client, command: Permit, json_output: b
         let mut response = json!({"behavior": selection.decision.behavior()});
         if interrupt && index + 1 == pending.len() {
             response["interrupt"] = json!(true);
+        }
+        if let Some(input) = &selection.input {
+            response["updatedInput"] = input.clone();
+        }
+        if let Some(message) = &selection.message {
+            response["message"] = json!(message);
         }
         let args = scope.request(json!({
             "agentId": agent,
@@ -351,6 +411,8 @@ mod tests {
                 id: Uuid::from_u128(n),
                 name: "command".into(),
                 title: "Approve command execution".into(),
+                accepts_input: false,
+                accepts_message: false,
             },
         }
     }
@@ -394,7 +456,7 @@ mod tests {
             );
         }
         for (message, interrupt, all) in [
-            (Some("reason".into()), false, true),
+            (Some(" ".into()), false, true),
             (None, true, false),
             (None, false, false),
         ] {

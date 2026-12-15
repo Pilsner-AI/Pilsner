@@ -723,7 +723,10 @@ impl Host {
                 self.resolve(
                     &id,
                     request,
-                    serde_json::from_value(args["choice"].clone())?,
+                    serde_json::from_value::<pilsner_runtime::PermissionChoice>(
+                        args["choice"].clone(),
+                    )?
+                    .into(),
                 )
                 .await?;
                 Ok(json!({"resolved":true,"requestId":request}))

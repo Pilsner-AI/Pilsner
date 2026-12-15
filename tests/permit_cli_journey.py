@@ -12,6 +12,7 @@ import uuid
 
 from mcp_fixture import FixtureHost
 from mcp_permissions_journey import PRIVATE
+from mcp_voice_journey import Wire
 
 
 LIST_FIELDS = {"id", "agentId", "agentShortId", "name", "description"}
@@ -41,11 +42,16 @@ def provider(root):
             for ordinal in range(3 if prompt == "bulk" else 1):
                 callback = f"{NATIVE}-{ordinal}"
                 pending.add(callback)
-                emit(method="item/commandExecution/requestApproval", id=callback, params={
-                    "threadId": thread, "turnId": turn, "itemId": f"{callback}-item",
-                    "command": PRIVATE, "cwd": PRIVATE,
-                    "proposedExecpolicyAmendment": [PRIVATE],
-                })
+                params = {"threadId": thread, "turnId": turn, "itemId": f"{callback}-item"}
+                if prompt == "question":
+                    params["questions"] = [
+                        {"id": "native-one", "header": "Topic", "question": PRIVATE},
+                        {"id": "native-two", "header": "Choices", "question": PRIVATE, "multiSelect": True},
+                    ]
+                    emit(method="item/tool/requestUserInput", id=callback, params=params)
+                else:
+                    params.update(command=PRIVATE, cwd=PRIVATE, proposedExecpolicyAmendment=[PRIVATE])
+                    emit(method="item/commandExecution/requestApproval", id=callback, params=params)
             continue
         elif method == "turn/interrupt":
             (root / f"{agent}.interrupted").touch()
@@ -59,7 +65,7 @@ def provider(root):
             pending.remove(callback)
             with (root / f"{agent}.jsonl").open("a", encoding="utf-8") as log:
                 print(json.dumps({"callback": callback, **message["result"]}), file=log)
-            if not pending and message["result"]["decision"] != "cancel":
+            if not pending and message["result"].get("decision") != "cancel":
                 emit(method="turn/completed", params={
                     "threadId": thread, "turn": {"id": turn, "status": "completed"},
                 })
@@ -118,7 +124,7 @@ def exercise(binary, root):
         assert isinstance(rows, list), rows
         assert len({row["id"] for row in rows}) == len(rows), rows
         for row in rows:
-            assert set(row) == LIST_FIELDS and row["name"] == "command", row
+            assert set(row) == LIST_FIELDS and row["name"] in ("command", "tool"), row
             assert row["agentShortId"] == row["agentId"][:7], row
             assert isinstance(row["description"], str), row
             uuid.UUID(row["id"])
@@ -152,7 +158,7 @@ def exercise(binary, root):
         } for request, entry in expected.items()}, rows
 
     with FixtureHost(binary, home, env) as daemon:
-        daemon.start()
+        endpoint = daemon.start()
         assert listed() == {}
         workspace = cli("--key", "permit-cli-first", "workspace", "create", checkout)["id"]
         elsewhere = cli("--key", "permit-cli-second", "workspace", "create", checkout)["id"]
@@ -199,7 +205,7 @@ def exercise(binary, root):
             ("deny", child_ref, "  "),
             ("allow", "agt_", req),
             ("allow", child_ref, req, "--input", "{}"),
-            ("deny", child_ref, req, "--message", "fixture"),
+            ("deny", child_ref, req, "--message", " "),
             ("deny", child_ref, outside_req, "--interrupt"),
         ):
             permit(*args, scope=scope, fail=True)
@@ -213,8 +219,17 @@ def exercise(binary, root):
         for_request = next(iter(multiple))
         prefix = next(for_request[:size] for size in range(12, len(for_request))
                       if sum(key.startswith(for_request[:size]) for key in multiple) == 1)
-        result = permit("deny", bulk_ref[:16], prefix, scope=scope)
-        assert_decisions(result, {for_request: multiple[for_request]}, "denied")
+        token = (home / "runtime/local-credential").read_text()
+        with Wire(endpoint["listen"], token, "permit-cli-note") as wire:
+            request_id = str(uuid.uuid4())
+            wire.send("agent.timeline.set_subscription.request", agentIds=[bulk], requestId=request_id)
+            wire.receive("agent.timeline.set_subscription.response", request_id)
+            result = permit("deny", bulk_ref[:16], prefix, "--message", "fixture-denial", scope=scope)
+            assert_decisions(result, {for_request: multiple[for_request]}, "denied")
+            resolved = wire.receive("agent_permission_resolved", for_request, timeout=15)
+            assert resolved["resolution"] == {
+                "behavior": "deny", "selectedActionId": "deny", "message": "fixture-denial",
+            }, resolved
         permit("deny", bulk_ref, for_request, scope=scope, fail=True)
 
         remaining = {request: row for request, row in multiple.items() if request != for_request}
@@ -241,7 +256,7 @@ def exercise(binary, root):
         assert listed() == current
         assert not (root / f"{child}.interrupted").exists()
         cli("send", child, "--active-turn-behavior", "queue", "held after denial")
-        result = permit("deny", child_ref, next(iter(current)), "--interrupt", scope=scope)
+        result = permit("deny", child_ref, next(iter(current)), "--interrupt", "--message", "fixture-interrupt", scope=scope)
         assert_decisions(result, current, "denied")
         wait_for(lambda: (root / f"{child}.interrupted").exists(), bool)
         assert recorded(child)[-1]["decision"] == "cancel"
@@ -257,10 +272,67 @@ def exercise(binary, root):
         assert [row["decision"] for row in recorded(bulk)[-3:]] == ["decline", "decline", "cancel"]
         assert cli("wait", bulk)["status"] == "idle"
         assert listed() == {}
+        question = create(workspace, "question", caller)
+        waiting = wait_for(listed, lambda rows: len(rows) == 1)
+        question_request = next(iter(waiting))
+        question_ref = waiting[question_request]["agentId"]
+        assert waiting[question_request]["name"] == "tool"
+        edit = json.dumps({"answers": {"Topic": "Synthetic topic", "Choices": "One, Two"}})
+        for options in (
+            (),
+            ("--input", "[]"),
+            ("--input", "{}"),
+            ("--input", json.dumps({"answers": {"Topic": "missing other answer"}})),
+            ("--input", json.dumps({"answers": {"Topic": "Value", "Choices": 5}})),
+            ("--input", json.dumps({"answers": {"Topic": "Value", "Choices": "One, "}})),
+            ("--input", json.dumps({"answers": {"Topic": "Value", "Other": "Bad"}})),
+        ):
+            permit("allow", question_ref, question_request, *options, scope=scope, fail=True)
+            assert listed() == waiting and not recorded(question)
+        permit("allow", question_ref, "--all", "--input", edit, scope=scope, fail=True)
+        rpc_args = {"agentId": question, "requestId": question_request}
+        for response in (
+            {"behavior": "allow", "message": "not a denial"},
+            {"behavior": "allow", "updatedInput": None},
+            {"behavior": "allow", "updatedPermissions": ["write"]},
+            {"behavior": "deny", "message": ""},
+        ):
+            cli("rpc", "mcp.permission.respond", json.dumps({"args": {**rpc_args, "response": response}}), fail=True)
+            assert listed() == waiting and not recorded(question)
+        granted = permit("allow", question_ref, question_request, "--input", edit, scope=scope)
+        assert_decisions(granted, waiting, "allowed")
+        assert "Synthetic topic" not in json.dumps(granted)
+        replied = wait_for(lambda: recorded(question), lambda rows: len(rows) == 1)
+        assert replied == [{"callback": f"{NATIVE}-0", "answers": {
+            "native-one": {"answers": ["Synthetic topic"]},
+            "native-two": {"answers": ["One", "Two"]},
+        }}], replied
+        assert listed() == {}
+
+        old = root / "synthetic-legacy-ssh"
+        old.write_text(f"#!{sys.executable}\n" + """
+import json, os, sys
+payload = json.dumps({"type":"pilsner.ssh.ready","version":1,"serverInfo":{
+    "status":"server_info","serverId":"legacy","features":{},
+}}).encode()
+sys.stdout.buffer.write(len(payload).to_bytes(4, "big") + payload)
+sys.stdout.buffer.flush()
+if sys.stdin.buffer.read(4):
+    open(os.environ["LEGACY_SEEN"], "w").close()
+""")
+        old.chmod(0o700)
+        seen = root / "legacy-received-request"
+        for cmd in (("allow", "--input", edit), ("deny", "--message", "fixture-denial")):
+            message = cli("--host", "ssh://legacy-permit-fixture", "permit", cmd[0], question_ref,
+                          question_request, *cmd[1:], scope={
+                              "PILSNER_SSH_EXECUTABLE": str(old), "LEGACY_SEEN": str(seen),
+                          }, fail=True)
+            assert "Update the host" in message and not seen.exists(), message
+
         daemon.restart()
         assert cli("queue", "list", child) == held
         assert listed() == {}
-        print("PASS: permit scope, one-use decisions, scoped interrupt, bulk denial and persistent holds")
+        print("PASS: permit scope, validated edited answers, denial notes, scoped interrupt and persistent holds")
 
 
 if __name__ == "__main__":

@@ -19,7 +19,10 @@ struct Request {
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-struct List {}
+struct List {
+    #[serde(default)]
+    capabilities: bool,
+}
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -147,7 +150,7 @@ impl Host {
         let policy = self.policy.clone();
         match action {
             "mcp.permission.list" => {
-                let _: List = serde_json::from_value(request.args.clone())?;
+                let list: List = serde_json::from_value(request.args.clone())?;
                 let mut candidates: Vec<_> = self
                     .workers
                     .lock()
@@ -157,34 +160,45 @@ impl Host {
                     .map(|(id, worker)| (id.clone(), worker.pending.clone()))
                     .collect();
                 candidates.sort_unstable_by(|left, right| left.0.cmp(&right.0));
-                self.db.call(move |db| {
-                    let launch = Launch::resolve(db, request, &actor, policy.as_ref())?;
-                    let mut visible = Vec::new();
-                    for (id, pending) in candidates {
-                        let Some(agent) = db.visible_agent(&id)? else {
-                            continue;
-                        };
-                        if !launch.allows(db, &agent)? {
-                            continue;
+                self.db
+                    .call(move |db| {
+                        let launch = Launch::resolve(db, request, &actor, policy.as_ref())?;
+                        let mut visible = Vec::new();
+                        for (id, pending) in candidates {
+                            let Some(agent) = db.visible_agent(&id)? else {
+                                continue;
+                            };
+                            if !launch.allows(db, &agent)? {
+                                continue;
+                            }
+                            let scope = scope(&agent);
+                            if actor.check(policy.as_ref(), "agent.get", &scope).is_err()
+                                || actor
+                                    .check(policy.as_ref(), "permission.list", &scope)
+                                    .is_err()
+                            {
+                                continue;
+                            }
+                            let status = match agent.status.as_str() {
+                                "initializing" | "idle" | "running" | "error" | "closed" => {
+                                    &agent.status
+                                }
+                                _ => "idle",
+                            };
+                            let mut requests = pending.list();
+                            requests.sort_unstable_by_key(|request| request.id.to_string());
+                            visible.extend(requests.iter().map(|request| {
+                                let mut item = payload(request, &agent);
+                                if list.capabilities {
+                                    item["acceptsInput"] = json!(request.accepts_input);
+                                    item["acceptsMessage"] = json!(request.accepts_message);
+                                }
+                                json!({"agentId":agent.id,"status":status,"request":item})
+                            }));
                         }
-                        let scope = scope(&agent);
-                        if actor.check(policy.as_ref(), "agent.get", &scope).is_err()
-                            || actor.check(policy.as_ref(), "permission.list", &scope).is_err()
-                        {
-                            continue;
-                        }
-                        let status = match agent.status.as_str() {
-                            "initializing" | "idle" | "running" | "error" | "closed" => &agent.status,
-                            _ => "idle",
-                        };
-                        let mut requests = pending.list();
-                        requests.sort_unstable_by_key(|request| request.id.to_string());
-                        visible.extend(requests.iter().map(|request| {
-                            json!({"agentId":agent.id,"status":status,"request":payload(request,&agent)})
-                        }));
-                    }
-                    Ok(json!({"permissions":visible}))
-                }).await
+                        Ok(json!({"permissions":visible}))
+                    })
+                    .await
             }
             "mcp.permission.respond" => {
                 let Respond {
@@ -192,25 +206,9 @@ impl Host {
                     request_id,
                     response,
                 } = serde_json::from_value(request.args.clone())?;
-                let reply = response
-                    .as_object()
-                    .context("invalid permission response")?;
-                ensure!(
-                    reply.iter().all(|(field, value)| {
-                        match (response["behavior"].as_str(), field.as_str()) {
-                            (Some("allow" | "deny"), "behavior" | "selectedActionId") => {
-                                value.is_string()
-                            }
-                            (Some("deny"), "interrupt") => value.is_boolean(),
-                            (Some("deny"), "message") => {
-                                value.as_str().is_some_and(|s| s.len() <= 8192)
-                            }
-                            _ => false,
-                        }
-                    }),
-                    "unsupported permission response fields"
-                );
-                let choice = permissions::response(&json!({"response":response}))?;
+                let interrupt = response["interrupt"] == true;
+                let decision = permissions::response(&json!({"response":response}))?;
+                let choice = decision.choice();
                 let (agent, mut resource) = self
                     .db
                     .call(move |db| {
@@ -238,11 +236,11 @@ impl Host {
                 resource["requestId"] = json!(request_id);
                 resource["choice"] = json!(choice);
                 principal.check(self.policy.as_ref(), "permission.resolve", &resource)?;
-                if response["interrupt"] == true {
-                    self.interrupt_permission(principal, &agent, request_id)
+                if interrupt {
+                    self.interrupt_permission(principal, &agent, request_id, decision)
                         .await?;
                 } else {
-                    self.resolve(&agent, request_id, choice).await?;
+                    self.resolve(&agent, request_id, decision).await?;
                 }
                 Ok(json!({"success":true}))
             }

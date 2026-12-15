@@ -39,6 +39,66 @@ pub enum PermissionChoice {
     Cancel,
 }
 
+pub struct PermissionDecision {
+    choice: PermissionChoice,
+    input: Option<Value>,
+    message: Option<String>,
+}
+
+impl From<PermissionChoice> for PermissionDecision {
+    fn from(choice: PermissionChoice) -> Self {
+        Self {
+            choice,
+            input: None,
+            message: None,
+        }
+    }
+}
+
+impl PermissionDecision {
+    pub fn new(
+        choice: PermissionChoice,
+        input: Option<Value>,
+        message: Option<String>,
+    ) -> Result<Self, ProviderError> {
+        if input.as_ref().is_some_and(|input| {
+            choice != PermissionChoice::AllowOnce
+                || !input.is_object()
+                || serde_json::to_vec(input)
+                    .ok()
+                    .is_none_or(|bytes| bytes.len() > 32 * 1024)
+        }) || message.as_ref().is_some_and(|message| {
+            choice == PermissionChoice::AllowOnce || !valid_text(message, 8192)
+        }) {
+            return Err(ProviderError::InvalidPermissionOptions);
+        }
+        Ok(Self {
+            choice,
+            input,
+            message,
+        })
+    }
+
+    pub fn choice(&self) -> PermissionChoice {
+        self.choice
+    }
+
+    pub fn has_input(&self) -> bool {
+        self.input.is_some()
+    }
+    pub fn has_message(&self) -> bool {
+        self.message.is_some()
+    }
+}
+
+fn valid_text(value: &str, max: usize) -> bool {
+    !value.trim().is_empty()
+        && value.len() <= max
+        && !value
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PermissionKind {
@@ -67,6 +127,14 @@ pub struct PermissionRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
     pub choices: Vec<PermissionChoice>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub accepts_input: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub accepts_message: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -75,6 +143,8 @@ pub struct PermissionResolution {
     pub id: PermissionId,
     pub choice: PermissionChoice,
     pub reason: PermissionReason,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -117,17 +187,84 @@ struct Pending {
 
 enum Options {
     Codex,
+    CodexQuestion(Vec<Question>),
     Acp {
         allow_once: Option<String>,
         reject_once: Option<String>,
     },
 }
 
+struct Question {
+    id: String,
+    header: String,
+    multiple: bool,
+}
+
+fn codex_questions(params: &Value) -> Option<Vec<Question>> {
+    let rows = params["questions"].as_array()?;
+    if !(1..=16).contains(&rows.len()) {
+        return None;
+    }
+    let mut ids = HashSet::new();
+    let mut headers = HashSet::new();
+    rows.iter()
+        .map(|row| {
+            let id = string(row, "id").filter(|s| valid_text(s, 256))?;
+            let header = string(row, "header").filter(|s| valid_text(s, 256))?;
+            if !ids.insert(id) || !headers.insert(header) {
+                return None;
+            }
+            Some(Question {
+                id: id.into(),
+                header: header.into(),
+                multiple: row["multiSelect"] == true || row["isMultiSelect"] == true,
+            })
+        })
+        .collect()
+}
+
+fn codex_answers(questions: &[Question], input: Option<&Value>) -> Result<Value, ProviderError> {
+    let answers = input
+        .and_then(Value::as_object)
+        .filter(|m| m.len() == 1)
+        .and_then(|m| m.get("answers"))
+        .and_then(Value::as_object)
+        .filter(|m| m.len() == questions.len())
+        .ok_or(ProviderError::InvalidPermissionAnswers)?;
+    let mut mapped = serde_json::Map::new();
+    for question in questions {
+        let raw = answers
+            .get(&question.header)
+            .and_then(Value::as_str)
+            .filter(|s| valid_text(s, 2048))
+            .ok_or(ProviderError::InvalidPermissionAnswers)?;
+        let choices: Vec<_> = if question.multiple {
+            raw.split(',').map(str::trim).collect()
+        } else {
+            vec![raw.trim()]
+        };
+        if choices.len() > 32 || choices.iter().any(|c| c.is_empty()) {
+            return Err(ProviderError::InvalidPermissionAnswers);
+        }
+        mapped.insert(question.id.clone(), json!({"answers": choices}));
+    }
+    Ok(json!({"answers":mapped}))
+}
+
 impl Options {
+    fn accepts_input(&self) -> bool {
+        matches!(self, Self::CodexQuestion(_))
+    }
+
+    fn accepts_message(&self) -> bool {
+        matches!(self, Self::Codex | Self::CodexQuestion(_))
+    }
+
     fn supports_allow(&self) -> bool {
         matches!(
             self,
             Self::Codex
+                | Self::CodexQuestion(_)
                 | Self::Acp {
                     allow_once: Some(_),
                     ..
@@ -142,6 +279,7 @@ impl Options {
                 PermissionChoice::Deny => "decline",
                 PermissionChoice::Cancel => "cancel",
             }}),
+            Self::CodexQuestion(_) => json!({"answers":{}}),
             Self::Acp {
                 allow_once,
                 reject_once,
@@ -186,6 +324,7 @@ impl Drop for Settlement {
                     id: self.resolution.id,
                     choice: PermissionChoice::Cancel,
                     reason: PermissionReason::ProviderEnded,
+                    message: None,
                 },
             });
         }
@@ -260,6 +399,17 @@ impl Permissions {
                     Options::Codex,
                 )
             }
+            (Provider::Codex, "item/tool/requestUserInput" | "tool/requestUserInput") => {
+                let Some(questions) = codex_questions(params) else {
+                    return Some(json!({"jsonrpc":"2.0","id":id,"result":{"answers":{}}}));
+                };
+                (
+                    PermissionKind::Tool,
+                    "Answer a provider question".into(),
+                    None,
+                    Options::CodexQuestion(questions),
+                )
+            }
             (Provider::Acp, "session/request_permission") => {
                 let tool = &params["toolCall"];
                 let kind = match tool["kind"].as_str() {
@@ -318,6 +468,8 @@ impl Permissions {
             choices.push(PermissionChoice::AllowOnce);
         }
         choices.extend([PermissionChoice::Deny, PermissionChoice::Cancel]);
+        let accepts_input = options.accepts_input();
+        let accepts_message = options.accepts_message();
         self.pending.insert(
             normalized,
             Pending {
@@ -335,6 +487,8 @@ impl Permissions {
                 title,
                 detail,
                 choices,
+                accepts_input,
+                accepts_message,
             },
         });
         None
@@ -343,8 +497,9 @@ impl Permissions {
     pub(crate) fn resolve(
         &mut self,
         id: PermissionId,
-        choice: PermissionChoice,
+        decision: PermissionDecision,
     ) -> Result<Settlement, ProviderError> {
+        let choice = decision.choice;
         let item = self
             .pending
             .get(&id)
@@ -355,9 +510,25 @@ impl Permissions {
         if choice == PermissionChoice::AllowOnce && !item.options.supports_allow() {
             return Err(ProviderError::UnsupportedPermissionChoice);
         }
-        Ok(self
+        if decision.has_input() && !item.options.accepts_input()
+            || decision.has_message() && !item.options.accepts_message()
+        {
+            return Err(ProviderError::UnsupportedPermissionOptions);
+        }
+        let answers = match (&item.options, choice) {
+            (Options::CodexQuestion(questions), PermissionChoice::AllowOnce) => {
+                Some(codex_answers(questions, decision.input.as_ref())?)
+            }
+            _ => None,
+        };
+        let mut settlement = self
             .settle(id, choice, PermissionReason::Explicit)
-            .expect("validated pending request"))
+            .expect("validated pending request");
+        if let Some(answers) = answers {
+            settlement.frame["result"] = answers;
+        }
+        settlement.resolution.message = decision.message;
+        Ok(settlement)
     }
 
     pub(crate) fn expire(&mut self) -> Vec<Settlement> {
@@ -395,7 +566,12 @@ impl Permissions {
         let p = self.pending.remove(&id)?;
         Some(Settlement {
             frame: p.options.response(&p.native_id, choice),
-            resolution: PermissionResolution { id, choice, reason },
+            resolution: PermissionResolution {
+                id,
+                choice,
+                reason,
+                message: None,
+            },
             permit: Some(p.permit),
         })
     }
@@ -409,6 +585,7 @@ impl Drop for Permissions {
                     id,
                     choice: PermissionChoice::Cancel,
                     reason: PermissionReason::ProviderEnded,
+                    message: None,
                 },
             });
         }

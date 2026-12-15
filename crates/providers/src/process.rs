@@ -1,6 +1,6 @@
 use super::{
-    LaunchRequest, PermissionChoice, PermissionId, PermissionListener, PermissionReason, Provider,
-    ProviderControl, ProviderError, ProviderEvent, ProviderRun,
+    LaunchRequest, PermissionDecision, PermissionId, PermissionListener, PermissionReason,
+    Provider, ProviderControl, ProviderError, ProviderEvent, ProviderRun,
 };
 use crate::codex_instructions;
 use crate::permission::Settlement;
@@ -25,7 +25,7 @@ const STATS_GRACE: Duration = Duration::from_millis(500);
 pub enum Operation {
     Cancel,
     Steer(String),
-    Permission(PermissionId, PermissionChoice),
+    Permission(PermissionId, PermissionDecision),
 }
 pub struct Control {
     pub op: Operation,
@@ -365,8 +365,8 @@ async fn drive(
                             write_json(&mut input, &frame).await?;
                         }
                     }
-                    Operation::Permission(id, choice) => {
-                        match session.permissions.resolve(id, choice) {
+                    Operation::Permission(id, decision) => {
+                        match session.permissions.resolve(id, decision) {
                             Ok(settlement) => {
                                 let result = write_json(&mut input, &settlement.frame).await;
                                 if result.is_ok() { settlement.delivered(); }
