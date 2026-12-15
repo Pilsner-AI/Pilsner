@@ -9,23 +9,45 @@ interface Exports {
 
 export type WorkspaceEngine = <Result>(request: object) => Result | undefined;
 
-export function bindWorkspaceEngine(exports: Exports): WorkspaceEngine {
+export interface WorkspaceTiming {
+  encodeMs: number;
+  wasmMs: number;
+  decodeMs: number;
+  inputBytes: number;
+  outputBytes: number;
+}
+
+export function bindWorkspaceEngine(
+  exports: Exports,
+  profile?: (request: object, timing: WorkspaceTiming) => void
+): WorkspaceEngine {
   const encode = new TextEncoder();
   const decode = new TextDecoder();
   return <Result>(request: object): Result | undefined => {
     try {
+      const started = profile ? performance.now() : 0;
       const bytes = encode.encode(JSON.stringify(request));
       const input = exports.reserve_input(bytes.length);
       if (!input) return;
       new Uint8Array(exports.memory.buffer, input, bytes.length).set(bytes);
+      const crossing = profile ? performance.now() : 0;
       const length = exports.process_workspace();
+      const returned = profile ? performance.now() : 0;
       if (!length) return;
       const result = new Uint8Array(
         exports.memory.buffer,
         exports.result_bytes(),
         length
       );
-      return JSON.parse(decode.decode(result)) as Result;
+      const value = JSON.parse(decode.decode(result)) as Result;
+      profile?.(request, {
+        encodeMs: crossing - started,
+        wasmMs: returned - crossing,
+        decodeMs: performance.now() - returned,
+        inputBytes: bytes.length,
+        outputBytes: length,
+      });
+      return value;
     } catch {
       return;
     }

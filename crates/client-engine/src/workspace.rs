@@ -48,7 +48,7 @@ pub struct SidebarRow {
     pub ordinal: u32,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub enum SidebarMode {
     Project,
@@ -56,7 +56,7 @@ pub enum SidebarMode {
     None,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub enum SidebarSort {
     Name,
@@ -66,7 +66,7 @@ pub enum SidebarSort {
     StatusChange,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SidebarQuery {
     pub mode: SidebarMode,
@@ -168,10 +168,65 @@ impl SidebarIndex {
         }
     }
 
+    pub fn incremental(
+        &mut self,
+        query: &SidebarQuery,
+        changed: Vec<SidebarRow>,
+    ) -> Result<Vec<SidebarMove>, Vec<SidebarRow>> {
+        let sort = match query.mode {
+            SidebarMode::Status => SidebarSort::Status,
+            SidebarMode::None => query.sort,
+            SidebarMode::Project => return Err(changed),
+        };
+        let filter = SidebarFilter::new(query);
+        let mut moved = Vec::new();
+        for row in &changed {
+            let Some(old) = self.rows.get(&row.key) else {
+                return Err(changed);
+            };
+            let visible = filter.visible(old);
+            if old.ordinal != row.ordinal || visible != filter.visible(row) {
+                return Err(changed);
+            }
+            if visible && !filter.pinned.contains(row.key.as_str()) {
+                let from = group_of(query.mode, old);
+                let group = group_of(query.mode, row);
+                let old_order = old.orders()[sort as usize].clone();
+                let order = row.orders()[sort as usize].clone();
+                if old_order != order || from != group {
+                    moved.push((order, from, group));
+                }
+            }
+        }
+        self.update(Vec::new(), changed);
+        // Inserting from the end guarantees the successor already exists at its new position.
+        moved.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+        Ok(moved
+            .into_iter()
+            .map(|(order, from, group)| {
+                let before = self.order[sort as usize]
+                    .range((
+                        std::ops::Bound::Excluded(&order),
+                        std::ops::Bound::Unbounded,
+                    ))
+                    .map(|entry| &self.rows[&self.input[&entry.ordinal]])
+                    .take_while(|candidate| group_of(query.mode, candidate) == group)
+                    .find(|candidate| {
+                        filter.visible(candidate) && !filter.pinned.contains(candidate.key.as_str())
+                    })
+                    .map(|candidate| candidate.ordinal);
+                SidebarMove {
+                    ordinal: order.ordinal,
+                    from,
+                    group,
+                    before,
+                }
+            })
+            .collect())
+    }
+
     pub fn project(&self, query: &SidebarQuery) -> SidebarProjection {
-        let projects: HashSet<_> = query.projects.iter().map(String::as_str).collect();
-        let labels: HashSet<_> = query.labels.iter().map(String::as_str).collect();
-        let pinned: HashSet<_> = query.pinned.iter().map(String::as_str).collect();
+        let filter = SidebarFilter::new(query);
         let mut visible = Vec::with_capacity(self.rows.len());
         let mut included = vec![
             None;
@@ -182,16 +237,11 @@ impl SidebarIndex {
         let mut activity: HashMap<&str, Status> = HashMap::new();
         for (&ordinal, key) in &self.input {
             let row = &self.rows[key];
-            if !(query.show_background || !row.background)
-                || (!projects.is_empty() && !projects.contains(row.project.as_str()))
-                || (!labels.is_empty()
-                    && !(row.labels.iter().any(|l| labels.contains(l.as_str()))
-                        || (row.labels.is_empty() && labels.contains(""))))
-            {
+            if !filter.visible(row) {
                 continue;
             }
             visible.push(ordinal);
-            if !pinned.contains(key.as_str()) {
+            if !filter.pinned.contains(key.as_str()) {
                 included[ordinal as usize] = Some(row.status);
                 if matches!(query.mode, SidebarMode::Project) {
                     let status = activity.entry(&row.project).or_insert(row.status);
@@ -234,6 +284,44 @@ impl SidebarIndex {
             groups,
             project_status,
         }
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct SidebarMove {
+    pub ordinal: u32,
+    pub from: Option<Status>,
+    pub group: Option<Status>,
+    pub before: Option<u32>,
+}
+
+fn group_of(mode: SidebarMode, row: &SidebarRow) -> Option<Status> {
+    matches!(mode, SidebarMode::Status).then_some(row.status)
+}
+
+struct SidebarFilter<'a> {
+    query: &'a SidebarQuery,
+    projects: HashSet<&'a str>,
+    labels: HashSet<&'a str>,
+    pinned: HashSet<&'a str>,
+}
+
+impl<'a> SidebarFilter<'a> {
+    fn new(query: &'a SidebarQuery) -> Self {
+        Self {
+            query,
+            projects: query.projects.iter().map(String::as_str).collect(),
+            labels: query.labels.iter().map(String::as_str).collect(),
+            pinned: query.pinned.iter().map(String::as_str).collect(),
+        }
+    }
+
+    fn visible(&self, row: &SidebarRow) -> bool {
+        (self.query.show_background || !row.background)
+            && (self.projects.is_empty() || self.projects.contains(row.project.as_str()))
+            && (self.labels.is_empty()
+                || row.labels.iter().any(|l| self.labels.contains(l.as_str()))
+                || (row.labels.is_empty() && self.labels.contains("")))
     }
 }
 
@@ -458,6 +546,49 @@ mod tests {
             index.project(&query).project_status,
             vec![("orchard".into(), Status::Attention)]
         );
+    }
+
+    #[test]
+    fn sparse_moves_name_successors_in_reverse_insertion_order() {
+        let mut index = SidebarIndex::default();
+        index.update(
+            vec![],
+            vec![
+                row("a", 0, Status::Done),
+                row("b", 1, Status::Done),
+                row("c", 2, Status::Running),
+            ],
+        );
+        let query = SidebarQuery {
+            mode: SidebarMode::Status,
+            sort: SidebarSort::Status,
+            show_background: false,
+            projects: vec![],
+            labels: vec![],
+            pinned: vec![],
+        };
+        let moves = index
+            .incremental(
+                &query,
+                vec![row("a", 0, Status::Running), row("b", 1, Status::Running)],
+            )
+            .unwrap();
+        assert_eq!(
+            moves
+                .iter()
+                .map(|m| (m.ordinal, m.before))
+                .collect::<Vec<_>>(),
+            vec![(1, Some(2)), (0, Some(1))]
+        );
+        assert_eq!(index.project(&query).groups[0].keys, vec![0, 1, 2]);
+
+        let mut hidden = row("a", 0, Status::Running);
+        hidden.background = true;
+        assert_eq!(
+            index.incremental(&query, vec![hidden]).unwrap_err().len(),
+            1
+        );
+        assert_eq!(index.project(&query).visible.len(), 3);
     }
 
     #[test]
