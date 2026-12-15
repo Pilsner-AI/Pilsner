@@ -117,6 +117,19 @@ impl IntoResponse for Fault {
     }
 }
 
+pub(crate) async fn background<T: Send + 'static>(
+    job: impl FnOnce() -> Result<T, Fault> + Send + 'static,
+) -> Result<T, Fault> {
+    static DATABASE_WORK: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(32);
+    let permit = DATABASE_WORK.acquire().await.map_err(|_| Fault::Internal)?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        job()
+    })
+    .await
+    .map_err(|_| Fault::Internal)?
+}
+
 fn bearer(headers: &HeaderMap) -> Result<&str, Fault> {
     let raw = headers
         .get(header::AUTHORIZATION)
@@ -141,9 +154,12 @@ async fn create_org(
     h: HeaderMap,
     Json(input): Json<OrgInput>,
 ) -> Result<StatusCode, Fault> {
-    s.store.require_admin(bearer(&h)?)?;
-    s.store.create_org(&input.id, &input.title)?;
-    Ok(StatusCode::CREATED)
+    background(move || {
+        s.store.require_admin(bearer(&h)?)?;
+        s.store.create_org(&input.id, &input.title)?;
+        Ok(StatusCode::CREATED)
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -157,20 +173,26 @@ async fn issue_key(
     h: HeaderMap,
     Json(input): Json<ScopesInput>,
 ) -> Result<impl IntoResponse, Fault> {
-    s.store.require_admin(bearer(&h)?)?;
-    Ok((
-        StatusCode::CREATED,
-        Json(s.store.issue_key(&org, input.scopes)?),
-    ))
+    background(move || {
+        s.store.require_admin(bearer(&h)?)?;
+        Ok((
+            StatusCode::CREATED,
+            Json(s.store.issue_key(&org, input.scopes)?),
+        ))
+    })
+    .await
 }
 async fn revoke_key(
     State(s): State<AppState>,
     Path((org, id)): Path<(String, String)>,
     h: HeaderMap,
 ) -> Result<StatusCode, Fault> {
-    s.store.require_admin(bearer(&h)?)?;
-    s.store.revoke_key(&org, &id)?;
-    Ok(StatusCode::NO_CONTENT)
+    background(move || {
+        s.store.require_admin(bearer(&h)?)?;
+        s.store.revoke_key(&org, &id)?;
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -185,20 +207,26 @@ async fn enroll_worker(
     h: HeaderMap,
     Json(input): Json<WorkerInput>,
 ) -> Result<impl IntoResponse, Fault> {
-    s.store.require(&org, bearer(&h)?, "workers")?;
-    Ok((
-        StatusCode::CREATED,
-        Json(s.store.enroll(&org, &input.name, input.workspaces)?),
-    ))
+    background(move || {
+        s.store.require(&org, bearer(&h)?, "workers")?;
+        Ok((
+            StatusCode::CREATED,
+            Json(s.store.enroll(&org, &input.name, input.workspaces)?),
+        ))
+    })
+    .await
 }
 async fn revoke_worker(
     State(s): State<AppState>,
     Path((org, id)): Path<(String, String)>,
     h: HeaderMap,
 ) -> Result<StatusCode, Fault> {
-    s.store.require(&org, bearer(&h)?, "workers")?;
-    s.store.revoke_worker(&org, &id)?;
-    Ok(StatusCode::NO_CONTENT)
+    background(move || {
+        s.store.require(&org, bearer(&h)?, "workers")?;
+        s.store.revoke_worker(&org, &id)?;
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
 }
 
 async fn triggers(
@@ -206,8 +234,11 @@ async fn triggers(
     Path(org): Path<String>,
     h: HeaderMap,
 ) -> Result<impl IntoResponse, Fault> {
-    s.store.require(&org, bearer(&h)?, "configure")?;
-    Ok(Json(s.store.list_triggers(&org)?))
+    background(move || {
+        s.store.require(&org, bearer(&h)?, "configure")?;
+        Ok(Json(s.store.list_triggers(&org)?))
+    })
+    .await
 }
 
 async fn save_trigger(
@@ -216,18 +247,21 @@ async fn save_trigger(
     h: HeaderMap,
     body: String,
 ) -> Result<impl IntoResponse, Fault> {
-    s.store.require(&org, bearer(&h)?, "configure")?;
-    let expected = h
-        .get(header::IF_MATCH)
-        .map(|v| {
-            v.to_str()
-                .ok()
-                .and_then(|s| s.trim_matches('"').parse::<i64>().ok())
-                .filter(|v| *v >= 0)
-                .ok_or_else(|| Fault::Invalid("If-Match must be a trigger revision".into()))
-        })
-        .transpose()?;
-    Ok(Json(s.store.save_trigger(&org, &name, &body, expected)?))
+    background(move || {
+        s.store.require(&org, bearer(&h)?, "configure")?;
+        let expected = h
+            .get(header::IF_MATCH)
+            .map(|v| {
+                v.to_str()
+                    .ok()
+                    .and_then(|s| s.trim_matches('"').parse::<i64>().ok())
+                    .filter(|v| *v >= 0)
+                    .ok_or_else(|| Fault::Invalid("If-Match must be a trigger revision".into()))
+            })
+            .transpose()?;
+        Ok(Json(s.store.save_trigger(&org, &name, &body, expected)?))
+    })
+    .await
 }
 
 async fn validate_trigger(
@@ -236,9 +270,12 @@ async fn validate_trigger(
     h: HeaderMap,
     body: String,
 ) -> Result<StatusCode, Fault> {
-    s.store.require(&org, bearer(&h)?, "configure")?;
-    Trigger::parse(&name, &body).map_err(Fault::Invalid)?;
-    Ok(StatusCode::NO_CONTENT)
+    background(move || {
+        s.store.require(&org, bearer(&h)?, "configure")?;
+        Trigger::parse(&name, &body).map_err(Fault::Invalid)?;
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -258,26 +295,29 @@ async fn manual_dispatch(
     h: HeaderMap,
     Json(input): Json<Dispatch>,
 ) -> Result<impl IntoResponse, Fault> {
-    s.store.require(&org, bearer(&h)?, "dispatch")?;
-    let source = Event {
-        source: "manual.run".into(),
-        connection: None,
-        actor: input.actor,
-        resource: None,
-        channel: None,
-        label: None,
-        labels: BTreeSet::new(),
-        body: input.prompt,
-        inputs: input.inputs,
-        context: None,
-    };
-    Ok((
-        StatusCode::ACCEPTED,
-        Json(
-            s.store
-                .ingest(&org, Some(&name), &input.delivery_key, source)?,
-        ),
-    ))
+    background(move || {
+        s.store.require(&org, bearer(&h)?, "dispatch")?;
+        let source = Event {
+            source: "manual.run".into(),
+            connection: None,
+            actor: input.actor,
+            resource: None,
+            channel: None,
+            label: None,
+            labels: BTreeSet::new(),
+            body: input.prompt,
+            inputs: input.inputs,
+            context: None,
+        };
+        Ok((
+            StatusCode::ACCEPTED,
+            Json(
+                s.store
+                    .ingest(&org, Some(&name), &input.delivery_key, source)?,
+            ),
+        ))
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -293,22 +333,25 @@ async fn provider_event(
     h: HeaderMap,
     Json(input): Json<Delivery>,
 ) -> Result<impl IntoResponse, Fault> {
-    s.store.require(&org, bearer(&h)?, "dispatch")?;
-    if !["github.", "linear.", "slack.", "discord."]
-        .iter()
-        .any(|p| input.event.source.starts_with(p))
-    {
-        return Err(Fault::Invalid(
-            "provider events must be GitHub, Linear, Slack, or Discord".into(),
-        ));
-    }
-    Ok((
-        StatusCode::ACCEPTED,
-        Json(
-            s.store
-                .ingest(&org, None, &input.delivery_key, input.event)?,
-        ),
-    ))
+    background(move || {
+        s.store.require(&org, bearer(&h)?, "dispatch")?;
+        if !["github.", "linear.", "slack.", "discord."]
+            .iter()
+            .any(|p| input.event.source.starts_with(p))
+        {
+            return Err(Fault::Invalid(
+                "provider events must be GitHub, Linear, Slack, or Discord".into(),
+            ));
+        }
+        Ok((
+            StatusCode::ACCEPTED,
+            Json(
+                s.store
+                    .ingest(&org, None, &input.delivery_key, input.event)?,
+            ),
+        ))
+    })
+    .await
 }
 
 async fn rotate_webhook(
@@ -316,11 +359,14 @@ async fn rotate_webhook(
     Path((org, name)): Path<(String, String)>,
     h: HeaderMap,
 ) -> Result<impl IntoResponse, Fault> {
-    s.store.require(&org, bearer(&h)?, "configure")?;
-    let key = s.store.rotate_webhook(&org, &name)?;
-    Ok(Json(
-        json!({"path":format!("/hooks/{org}/{name}"),"secret":key}),
-    ))
+    background(move || {
+        s.store.require(&org, bearer(&h)?, "configure")?;
+        let key = s.store.rotate_webhook(&org, &name)?;
+        Ok(Json(
+            json!({"path":format!("/hooks/{org}/{name}"),"secret":key}),
+        ))
+    })
+    .await
 }
 
 async fn webhook(
@@ -329,64 +375,67 @@ async fn webhook(
     h: HeaderMap,
     body: Bytes,
 ) -> Result<impl IntoResponse, Fault> {
-    let auth = bearer(&h)?;
-    if body.len() > 32 * 1024 {
-        return Ok((
-            StatusCode::PAYLOAD_TOO_LARGE,
-            Json(json!({"code":"body_too_large"})),
+    background(move || {
+        let auth = bearer(&h)?;
+        if body.len() > 32 * 1024 {
+            return Ok((
+                StatusCode::PAYLOAD_TOO_LARGE,
+                Json(json!({"code":"body_too_large"})),
+            )
+                .into_response());
+        }
+        let body = std::str::from_utf8(&body)
+            .map_err(|_| Fault::Invalid("webhook must be UTF-8".into()))?;
+        if body.contains('\0') {
+            return Err(Fault::Invalid("webhook cannot contain NUL".into()));
+        }
+        let content_type = h
+            .get(header::CONTENT_TYPE)
+            .map(|v| {
+                v.to_str()
+                    .map_err(|_| Fault::Invalid("invalid Content-Type".into()))
+            })
+            .transpose()?
+            .unwrap_or("text/plain");
+        let media = content_type
+            .split(';')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        if (media == "application/json" || media.ends_with("+json"))
+            && serde_json::from_str::<Value>(body).is_err()
+        {
+            return Err(Fault::Invalid("invalid JSON webhook body".into()));
+        }
+        let generated = uuid::Uuid::new_v4().to_string();
+        let delivery = h
+            .get("idempotency-key")
+            .map(|v| {
+                v.to_str()
+                    .map_err(|_| Fault::Invalid("invalid idempotency key".into()))
+            })
+            .transpose()?
+            .unwrap_or(&generated);
+        let event = Event {
+            source: "webhook.received".into(),
+            connection: None,
+            actor: None,
+            resource: None,
+            channel: None,
+            label: None,
+            labels: BTreeSet::new(),
+            body: body.into(),
+            inputs: BTreeMap::new(),
+            context: Some(json!({"webhook":{"contentType":content_type}})),
+        };
+        Ok((
+            StatusCode::ACCEPTED,
+            Json(s.store.webhook(&org, &name, auth, delivery, event)?),
         )
-            .into_response());
-    }
-    let body =
-        std::str::from_utf8(&body).map_err(|_| Fault::Invalid("webhook must be UTF-8".into()))?;
-    if body.contains('\0') {
-        return Err(Fault::Invalid("webhook cannot contain NUL".into()));
-    }
-    let content_type = h
-        .get(header::CONTENT_TYPE)
-        .map(|v| {
-            v.to_str()
-                .map_err(|_| Fault::Invalid("invalid Content-Type".into()))
-        })
-        .transpose()?
-        .unwrap_or("text/plain");
-    let media = content_type
-        .split(';')
-        .next()
-        .unwrap_or("")
-        .trim()
-        .to_ascii_lowercase();
-    if (media == "application/json" || media.ends_with("+json"))
-        && serde_json::from_str::<Value>(body).is_err()
-    {
-        return Err(Fault::Invalid("invalid JSON webhook body".into()));
-    }
-    let generated = uuid::Uuid::new_v4().to_string();
-    let delivery = h
-        .get("idempotency-key")
-        .map(|v| {
-            v.to_str()
-                .map_err(|_| Fault::Invalid("invalid idempotency key".into()))
-        })
-        .transpose()?
-        .unwrap_or(&generated);
-    let event = Event {
-        source: "webhook.received".into(),
-        connection: None,
-        actor: None,
-        resource: None,
-        channel: None,
-        label: None,
-        labels: BTreeSet::new(),
-        body: body.into(),
-        inputs: BTreeMap::new(),
-        context: Some(json!({"webhook":{"contentType":content_type}})),
-    };
-    Ok((
-        StatusCode::ACCEPTED,
-        Json(s.store.webhook(&org, &name, auth, delivery, event)?),
-    )
-        .into_response())
+            .into_response())
+    })
+    .await
 }
 
 #[derive(Deserialize, Default)]
@@ -401,13 +450,16 @@ async fn activity(
     h: HeaderMap,
     Query(query): Query<ActivityQuery>,
 ) -> Result<impl IntoResponse, Fault> {
-    s.store.require(&org, bearer(&h)?, "activity")?;
-    Ok(Json(s.store.activity(
-        &org,
-        query.limit.unwrap_or(25).clamp(1, 100),
-        query.offset.unwrap_or(0).max(0),
-        query.status.as_deref(),
-    )?))
+    background(move || {
+        s.store.require(&org, bearer(&h)?, "activity")?;
+        Ok(Json(s.store.activity(
+            &org,
+            query.limit.unwrap_or(25).clamp(1, 100),
+            query.offset.unwrap_or(0).max(0),
+            query.status.as_deref(),
+        )?))
+    })
+    .await
 }
 
 async fn worker_claim(
@@ -415,8 +467,11 @@ async fn worker_claim(
     Path(id): Path<String>,
     h: HeaderMap,
 ) -> Result<impl IntoResponse, Fault> {
-    let job = s.store.claim(&id, bearer(&h)?, store::now_ms())?;
-    Ok(Json(json!({"job":job})))
+    background(move || {
+        let job = s.store.claim(&id, bearer(&h)?, store::now_ms())?;
+        Ok(Json(json!({"job":job})))
+    })
+    .await
 }
 async fn worker_report(
     State(s): State<AppState>,
@@ -424,9 +479,12 @@ async fn worker_report(
     h: HeaderMap,
     Json(report): Json<Report>,
 ) -> Result<StatusCode, Fault> {
-    s.store
-        .report(&id, &run, bearer(&h)?, report, store::now_ms())?;
-    Ok(StatusCode::NO_CONTENT)
+    background(move || {
+        s.store
+            .report(&id, &run, bearer(&h)?, report, store::now_ms())?;
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
 }
 
 async fn home() -> Html<&'static str> {
@@ -450,39 +508,43 @@ async fn github_event(
     h: HeaderMap,
     body: Bytes,
 ) -> Result<impl IntoResponse, Fault> {
-    use hmac::{Hmac, Mac};
-    let cfg = s.integration.ok_or(Fault::NotFound)?;
-    let signature: [u8; 32] = h
-        .get("x-hub-signature-256")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.strip_prefix("sha256="))
-        .and_then(parse_hex)
-        .ok_or(Fault::Unauthorized)?;
-    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(&cfg.secret).map_err(|_| Fault::Internal)?;
-    mac.update(&body);
-    mac.verify_slice(&signature)
-        .map_err(|_| Fault::Unauthorized)?;
-    let kind = h
-        .get("x-github-event")
-        .and_then(|v| v.to_str().ok())
-        .ok_or_else(|| Fault::Invalid("missing GitHub event name".into()))?;
-    let delivery = h
-        .get("x-github-delivery")
-        .and_then(|v| v.to_str().ok())
-        .ok_or_else(|| Fault::Invalid("missing GitHub delivery identifier".into()))?;
-    let raw: Value = serde_json::from_slice(&body)
-        .map_err(|_| Fault::Invalid("invalid GitHub payload".into()))?;
-    let Some(event) = normalize_github(kind, cfg.connection, &raw) else {
-        return Ok((StatusCode::ACCEPTED, Json(json!({"ignored":true}))).into_response());
-    };
-    Ok((
-        StatusCode::ACCEPTED,
-        Json(
-            s.store
-                .ingest_signed(&cfg.org, delivery, &signature, event)?,
-        ),
-    )
-        .into_response())
+    background(move || {
+        use hmac::{Hmac, Mac};
+        let cfg = s.integration.ok_or(Fault::NotFound)?;
+        let signature: [u8; 32] = h
+            .get("x-hub-signature-256")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.strip_prefix("sha256="))
+            .and_then(parse_hex)
+            .ok_or(Fault::Unauthorized)?;
+        let mut mac =
+            Hmac::<sha2::Sha256>::new_from_slice(&cfg.secret).map_err(|_| Fault::Internal)?;
+        mac.update(&body);
+        mac.verify_slice(&signature)
+            .map_err(|_| Fault::Unauthorized)?;
+        let kind = h
+            .get("x-github-event")
+            .and_then(|v| v.to_str().ok())
+            .ok_or_else(|| Fault::Invalid("missing GitHub event name".into()))?;
+        let delivery = h
+            .get("x-github-delivery")
+            .and_then(|v| v.to_str().ok())
+            .ok_or_else(|| Fault::Invalid("missing GitHub delivery identifier".into()))?;
+        let raw: Value = serde_json::from_slice(&body)
+            .map_err(|_| Fault::Invalid("invalid GitHub payload".into()))?;
+        let Some(event) = normalize_github(kind, cfg.connection, &raw) else {
+            return Ok((StatusCode::ACCEPTED, Json(json!({"ignored":true}))).into_response());
+        };
+        Ok((
+            StatusCode::ACCEPTED,
+            Json(
+                s.store
+                    .ingest_signed(&cfg.org, delivery, &signature, event)?,
+            ),
+        )
+            .into_response())
+    })
+    .await
 }
 
 fn normalize_github(kind: &str, connection: String, raw: &Value) -> Option<Event> {

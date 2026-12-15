@@ -1,6 +1,6 @@
+use crate::database::{self, Connection, OptionalExtension, Transaction, params};
 use crate::model::{self, Agent, Event, Trigger};
 use crate::schedule::Schedule;
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -8,7 +8,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
     sync::{Arc, Mutex, MutexGuard},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
 use subtle::ConstantTimeEq;
 use uuid::Uuid;
@@ -24,7 +24,7 @@ type ExistingLease = (
     bool,
 );
 pub const LEASE_MS: i64 = 30_000;
-const VERSION: i64 = 2;
+const VERSION: i64 = 3;
 const WEBHOOK_LIMIT: i64 = 60;
 const SCOPES: [&str; 4] = ["configure", "dispatch", "workers", "activity"];
 
@@ -43,7 +43,7 @@ pub enum Fault {
     #[error("rate limit exceeded")]
     RateLimit,
     #[error("database operation failed")]
-    Sql(#[from] rusqlite::Error),
+    Sql(#[from] database::Error),
     #[error("stored data could not be decoded")]
     Json(#[from] serde_json::Error),
     #[error("storage is unavailable")]
@@ -130,26 +130,54 @@ fn verify(expected: &[u8], supplied: &str) -> bool {
 
 impl Store {
     pub fn open(path: &Path, bootstrap: &str) -> anyhow::Result<Self> {
+        Self::initialize(Connection::sqlite(path)?, bootstrap)
+    }
+
+    pub fn open_postgres(dsn: &str, bootstrap: &str) -> anyhow::Result<Self> {
+        Self::initialize(Connection::postgres(dsn)?, bootstrap)
+    }
+
+    fn initialize(mut conn: Connection, bootstrap: &str) -> anyhow::Result<Self> {
         anyhow::ensure!(
             (24..=1024).contains(&bootstrap.len()),
             "bootstrap token must be 24 to 1024 bytes"
         );
-        let mut conn = Connection::open(path)?;
-        conn.busy_timeout(Duration::from_secs(5))?;
-        conn.execute_batch(
-            "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;",
-        )?;
-        let migration = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let version: i64 = migration.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        match version {
-            0..VERSION => {
-                if version == 0 {
-                    migration.execute_batch(include_str!("schema.sql"))?;
-                }
-                migration.execute_batch(include_str!("continuation.sql"))?;
+        let migration = conn.transaction()?;
+        if migration.is_sqlite() {
+            let version: i64 = migration.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+            anyhow::ensure!(
+                (0..=VERSION).contains(&version),
+                "unsupported Hub database version {version}"
+            );
+            if version == 0 {
+                migration.batch(include_str!("schema.sql"))?;
             }
-            VERSION => {}
-            _ => anyhow::bail!("unsupported Hub database version {version}"),
+            if version < 2 {
+                migration.batch(include_str!("continuation.sql"))?;
+            }
+            if version < 3 {
+                migration.batch(include_str!("run_order.sql"))?;
+            }
+        } else {
+            migration.batch(
+                "CREATE TABLE IF NOT EXISTS pilsner_hub_schema_version (
+                singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK(singleton), version BIGINT NOT NULL
+            )",
+            )?;
+            let version: Option<i64> = migration
+                .query_row(
+                    "SELECT version FROM pilsner_hub_schema_version WHERE singleton=TRUE",
+                    [],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            match version {
+                None => migration.batch(include_str!("schema_postgres.sql"))?,
+                Some(VERSION) => (),
+                Some(version) => {
+                    anyhow::bail!("unsupported Hub PostgreSQL database version {version}")
+                }
+            }
         }
         migration.commit()?;
         Ok(Self {
@@ -195,10 +223,10 @@ impl Store {
             return Err(Fault::Invalid("invalid organization ID or title".into()));
         }
         let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = conn.transaction()?;
         let now = now_ms();
         if tx.execute(
-            "INSERT OR IGNORE INTO organizations VALUES(?1,?2,?3)",
+            "INSERT INTO organizations VALUES(?1,?2,?3) ON CONFLICT DO NOTHING",
             params![org, title, now],
         )? == 0
         {
@@ -216,7 +244,7 @@ impl Store {
             ));
         }
         let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = conn.transaction()?;
         require_org(&tx, org)?;
         let new = NewCredential {
             id: id(),
@@ -232,7 +260,7 @@ impl Store {
 
     pub fn revoke_key(&self, org: &str, key: &str) -> Result<()> {
         let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = conn.transaction()?;
         let now = now_ms();
         if tx.execute("UPDATE organization_keys SET revoked_ms=?3 WHERE org=?1 AND id=?2 AND revoked_ms IS NULL",
             params![org,key,now])? == 0 { return Err(Fault::NotFound); }
@@ -259,14 +287,14 @@ impl Store {
             ));
         }
         let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = conn.transaction()?;
         require_org(&tx, org)?;
         let new = NewCredential {
             id: id(),
             token: token(),
         };
         let now = now_ms();
-        if tx.execute("INSERT OR IGNORE INTO workers(id,org,name,verifier,workspaces,created_ms) VALUES(?1,?2,?3,?4,?5,?6)",
+        if tx.execute("INSERT INTO workers(id,org,name,verifier,workspaces,created_ms) VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT DO NOTHING",
             params![new.id,org,name,digest(&new.token).as_slice(),serde_json::to_string(&workspaces)?,now])? == 0 {
             return Err(Fault::Conflict("worker name already exists".into()));
         }
@@ -277,7 +305,7 @@ impl Store {
 
     pub fn revoke_worker(&self, org: &str, worker: &str) -> Result<()> {
         let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = conn.transaction()?;
         let now = now_ms();
         if tx.execute(
             "UPDATE workers SET revoked_ms=?3 WHERE org=?1 AND id=?2 AND revoked_ms IS NULL",
@@ -309,7 +337,7 @@ impl Store {
             .transpose()
             .map_err(Fault::Invalid)?;
         let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = conn.transaction()?;
         require_org(&tx, org)?;
         let now = now_ms();
         let existing: Option<(i64, bool, Option<i64>, String)> = tx.query_row(
@@ -369,22 +397,14 @@ impl Store {
     pub fn list_triggers(&self, org: &str) -> Result<Vec<TriggerRevision>> {
         let conn = self.lock()?;
         require_org(&conn, org)?;
-        let mut stmt = conn.prepare("SELECT t.name,t.active_revision,t.enabled,r.authored FROM triggers t JOIN trigger_revisions r
-            ON r.org=t.org AND r.name=t.name AND r.version=t.active_revision WHERE t.org=?1 ORDER BY t.name")?;
-        let rows = stmt.query_map([org], |r| {
-            Ok(TriggerRevision {
-                name: r.get(0)?,
-                version: r.get(1)?,
-                enabled: r.get(2)?,
-                authored: r.get(3)?,
-            })
-        })?;
-        Ok(rows.collect::<std::result::Result<_, _>>()?)
+        Ok(conn.query("SELECT t.name,t.active_revision,t.enabled,r.authored FROM triggers t JOIN trigger_revisions r
+            ON r.org=t.org AND r.name=t.name AND r.version=t.active_revision WHERE t.org=?1 ORDER BY t.name",
+            params![org], |r| Ok(TriggerRevision { name: r.get(0)?, version: r.get(1)?, enabled: r.get(2)?, authored: r.get(3)? }))?)
     }
 
     pub fn rotate_webhook(&self, org: &str, name: &str) -> Result<String> {
         let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = conn.transaction()?;
         let (_, t) = active_trigger(&tx, org, name)?.ok_or(Fault::NotFound)?;
         if !t.on.contains_key("webhook.received") {
             return Err(Fault::Invalid("trigger has no webhook event".into()));
@@ -407,7 +427,7 @@ impl Store {
         event: Event,
     ) -> Result<Receipt> {
         let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = conn.transaction()?;
         require_org(&tx, org)?;
         let result = admit(&tx, org, route, delivery, &event, now_ms())?;
         tx.commit()?;
@@ -422,7 +442,7 @@ impl Store {
         event: Event,
     ) -> Result<Receipt> {
         let mut database = self.lock()?;
-        let tx = database.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = database.transaction()?;
         require_org(&tx, org)?;
         let connection = event.connection.as_deref().ok_or(Fault::Internal)?;
         let fingerprint = Sha256::digest(verified_signature);
@@ -451,7 +471,7 @@ impl Store {
         event: Event,
     ) -> Result<Receipt> {
         let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = conn.transaction()?;
         let verifier: Option<Vec<u8>> = tx
             .query_row(
                 "SELECT webhook_verifier FROM triggers WHERE org=?1 AND name=?2",
@@ -483,7 +503,7 @@ impl Store {
 
     pub fn claim(&self, worker: &str, auth: &str, now: i64) -> Result<Option<Job>> {
         let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = conn.transaction()?;
         let (org, workspaces) = worker_grant(&tx, worker, auth)?;
         expire(&tx, now)?;
         tx.execute(
@@ -495,21 +515,21 @@ impl Store {
         let mut result: Option<Job> = tx.query_row(
             "SELECT r.id,r.workspace,r.agent,r.prompt,r.deadline_ms,r.attempts,
                  CASE WHEN r.state='queued' AND p.state='succeeded' AND pw.id IS NOT NULL
-                      AND p.session_available=1 THEN p.local_agent_id ELSE r.resume_agent_id END
+                      AND p.session_available=TRUE THEN p.local_agent_id ELSE r.resume_agent_id END
              FROM runs r
-             LEFT JOIN runs p ON r.continue_session=1 AND p.rowid=(
-               SELECT q.rowid FROM runs q WHERE q.org=r.org AND q.trigger_name=r.trigger_name
-               AND q.trigger_revision=r.trigger_revision AND q.rowid<r.rowid ORDER BY q.rowid DESC LIMIT 1
+             LEFT JOIN runs p ON r.continue_session=TRUE AND p.run_order=(
+               SELECT q.run_order FROM runs q WHERE q.org=r.org AND q.trigger_name=r.trigger_name
+               AND q.trigger_revision=r.trigger_revision AND q.run_order<r.run_order ORDER BY q.run_order DESC LIMIT 1
              )
              LEFT JOIN workers pw ON pw.id=p.worker AND pw.revoked_ms IS NULL
              WHERE r.org=?1 AND r.workspace IN (SELECT value FROM json_each(?2))
                AND ((r.state='queued'
                  AND (p.state IS NULL OR p.state NOT IN ('queued','leased','running'))
-                 AND (p.state IS NOT 'succeeded' OR p.session_available=0 OR pw.id IS NULL OR pw.id=?3))
+                 AND (p.state IS DISTINCT FROM 'succeeded' OR p.session_available=FALSE OR pw.id IS NULL OR pw.id=?3))
                  OR (r.state IN ('leased','running') AND r.worker=?3 AND r.lease_until_ms<=?4))
-             ORDER BY CASE WHEN r.state='queued' THEN 1 ELSE 0 END,r.rowid LIMIT 1",
+             ORDER BY CASE WHEN r.state='queued' THEN 1 ELSE 0 END,r.run_order LIMIT 1",
             params![org,workspaces,worker,now], |r| Ok((
-              r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,i64>(4)?,r.get::<_,i64>(5)?,r.get::<_,Option<String>>(6)?
+              r.get::<String>(0)?,r.get::<String>(1)?,r.get::<String>(2)?,r.get::<String>(3)?,r.get::<i64>(4)?,r.get::<i64>(5)?,r.get::<Option<String>>(6)?
             ))
         ).optional()?.map(|(run_id,workspace,agent,prompt,deadline_ms,attempts,agent_id)| -> Result<Job> {
             Ok(Job{run_id,workspace,agent:serde_json::from_str(&agent)?,prompt,deadline_ms,
@@ -554,7 +574,7 @@ impl Store {
             return Err(Fault::Invalid("report output exceeds 64 KiB".into()));
         }
         let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = conn.transaction()?;
         let (org, _) = worker_grant(&tx, worker, auth)?;
         expire(&tx, now)?;
         let prior: Option<ExistingLease> = tx.query_row(
@@ -609,25 +629,12 @@ impl Store {
 
     pub fn tick(&self, now: i64) -> Result<usize> {
         let mut connection = self.lock()?;
-        let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = connection.transaction()?;
         expire(&tx, now)?;
-        let due = {
-            let mut query = tx.prepare(
-                "SELECT t.org,t.name,t.next_schedule_ms,r.compiled FROM triggers t
+        let due = tx.query("SELECT t.org,t.name,t.next_schedule_ms,r.compiled FROM triggers t
                 JOIN trigger_revisions r ON r.org=t.org AND r.name=t.name AND r.version=t.active_revision
-                WHERE t.enabled=1 AND t.next_schedule_ms<=?1 ORDER BY t.next_schedule_ms LIMIT 100",
-            )?;
-            query
-                .query_map([now], |r| {
-                    Ok((
-                        r.get::<_, String>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, i64>(2)?,
-                        r.get::<_, String>(3)?,
-                    ))
-                })?
-                .collect::<std::result::Result<Vec<_>, _>>()?
-        };
+                WHERE t.enabled=TRUE AND t.next_schedule_ms<=?1 ORDER BY t.next_schedule_ms LIMIT 100",
+            params![now], |r| Ok((r.get::<String>(0)?,r.get::<String>(1)?,r.get::<i64>(2)?,r.get::<String>(3)?)))?;
         let mut accepted = 0;
         for (org, name, due, compiled) in due {
             let trigger: Trigger = serde_json::from_str(&compiled)?;
@@ -673,27 +680,24 @@ impl Store {
     ) -> Result<Activity> {
         let conn = self.lock()?;
         require_org(&conn, org)?;
-        let mut statement = conn.prepare(
+        let runs = conn.query(
             "SELECT r.id,r.trigger_name,r.trigger_revision,r.workspace,r.state,
             r.created_ms,r.deadline_ms,r.status_changed_ms,r.attempts,r.details,e.source FROM runs r
-            JOIN receipts e ON r.receipt=e.id WHERE r.org=?1 AND (?4 IS NULL OR r.state=?4)
+            JOIN receipts e ON r.receipt=e.id WHERE r.org=?1 AND (CAST(?4 AS TEXT) IS NULL OR r.state=?4)
             ORDER BY r.created_ms DESC,r.id LIMIT ?2 OFFSET ?3",
-        )?;
-        let runs = statement.query_map(params![org,limit,offset,status], |row| Ok(serde_json::json!({
-            "run_id":row.get::<_,String>(0)?, "trigger":row.get::<_,String>(1)?,"revision":row.get::<_,i64>(2)?,
-            "workspace":row.get::<_,String>(3)?,"status":row.get::<_,String>(4)?,"created_ms":row.get::<_,i64>(5)?,
-            "deadline_ms":row.get::<_,i64>(6)?,"status_changed_ms":row.get::<_,i64>(7)?,
-            "attempts":row.get::<_,i64>(8)?,"details":row.get::<_,Option<String>>(9)?,"source":row.get::<_,String>(10)?
-        })))?.collect::<std::result::Result<Vec<_>,_>>()?;
-        let mut unmatched = conn.prepare("SELECT id,source,received_ms,disposition FROM receipts WHERE org=?1 AND disposition IS NOT NULL ORDER BY received_ms DESC,id LIMIT ?2 OFFSET ?3")?;
-        let unmatched = unmatched
-            .query_map(params![org, limit, offset], |row| {
+            params![org,limit,offset,status], |row| Ok(serde_json::json!({
+            "run_id":row.get::<String>(0)?, "trigger":row.get::<String>(1)?,"revision":row.get::<i64>(2)?,
+            "workspace":row.get::<String>(3)?,"status":row.get::<String>(4)?,"created_ms":row.get::<i64>(5)?,
+            "deadline_ms":row.get::<i64>(6)?,"status_changed_ms":row.get::<i64>(7)?,
+            "attempts":row.get::<i64>(8)?,"details":row.get::<Option<String>>(9)?,"source":row.get::<String>(10)?
+        })))?;
+        let unmatched = conn.query("SELECT id,source,received_ms,disposition FROM receipts WHERE org=?1 AND disposition IS NOT NULL ORDER BY received_ms DESC,id LIMIT ?2 OFFSET ?3",
+            params![org, limit, offset], |row| {
                 Ok(serde_json::json!({
-                    "receipt_id":row.get::<_,String>(0)?,"source":row.get::<_,String>(1)?,
-                    "received_ms":row.get::<_,i64>(2)?,"reason":row.get::<_,String>(3)?
+                    "receipt_id":row.get::<String>(0)?,"source":row.get::<String>(1)?,
+                    "received_ms":row.get::<i64>(2)?,"reason":row.get::<Option<String>>(3)?
                 }))
-            })?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
+            })?;
         Ok(Activity { runs, unmatched })
     }
 }
@@ -709,8 +713,8 @@ fn audit(tx: &Transaction<'_>, org: &str, action: &str, subject: &str, now: i64)
 fn require_org(conn: &Connection, org: &str) -> Result<()> {
     if !conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM organizations WHERE id=?1)",
-        [org],
-        |r| r.get::<_, bool>(0),
+        params![org],
+        |r| r.get::<bool>(0),
     )? {
         return Err(Fault::NotFound);
     }
@@ -724,7 +728,7 @@ fn worker_grant(conn: &Connection, worker: &str, auth: &str) -> Result<(String, 
     let grant: Option<(String, String, Vec<u8>)> = conn
         .query_row(
             "SELECT org,workspaces,verifier FROM workers WHERE id=?1 AND revoked_ms IS NULL",
-            [worker],
+            params![worker],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()?;
@@ -738,7 +742,7 @@ fn expire(conn: &Connection, now: i64) -> Result<()> {
     conn.execute(
         "UPDATE runs SET state='timed_out',status_changed_ms=?1,details='run deadline reached'
         WHERE state IN ('queued','leased','running') AND deadline_ms<=?1",
-        [now],
+        params![now],
     )?;
     Ok(())
 }
@@ -746,7 +750,7 @@ fn expire(conn: &Connection, now: i64) -> Result<()> {
 fn active_trigger(conn: &Connection, org: &str, name: &str) -> Result<Option<(i64, Trigger)>> {
     conn.query_row("SELECT t.active_revision,r.compiled FROM triggers t JOIN trigger_revisions r
         ON r.org=t.org AND r.name=t.name AND r.version=t.active_revision WHERE t.org=?1 AND t.name=?2",
-        params![org,name], |r| Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?))
+        params![org,name], |r| Ok((r.get::<i64>(0)?,r.get::<String>(1)?))
     ).optional()?.map(|(v,raw)| Ok((v,serde_json::from_str(&raw)?))).transpose()
 }
 
@@ -772,13 +776,14 @@ fn duplicate(
 fn known_receipt(conn: &Connection, receipt_id: String) -> Result<Receipt> {
     let disposition: Option<String> = conn.query_row(
         "SELECT disposition FROM receipts WHERE id=?1",
-        [&receipt_id],
+        params![&receipt_id],
         |r| r.get(0),
     )?;
-    let mut stmt = conn.prepare("SELECT id FROM runs WHERE receipt=?1 ORDER BY trigger_name")?;
-    let run_ids = stmt
-        .query_map([&receipt_id], |r| r.get(0))?
-        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let run_ids = conn.query(
+        "SELECT id FROM runs WHERE receipt=?1 ORDER BY trigger_name",
+        params![&receipt_id],
+        |r| r.get(0),
+    )?;
     Ok(Receipt {
         receipt_id,
         run_ids,
@@ -817,10 +822,9 @@ fn admit(
         let (revision, trigger) = active_trigger(tx, org, route)?.ok_or(Fault::NotFound)?;
         vec![(revision, trigger)]
     } else {
-        let mut stmt = tx.prepare("SELECT t.active_revision,r.compiled FROM triggers t JOIN trigger_revisions r
-            ON t.org=r.org AND t.name=r.name AND t.active_revision=r.version WHERE t.org=?1 AND t.enabled=1 ORDER BY t.name")?;
-        stmt.query_map([org], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?
-            .collect::<std::result::Result<Vec<_>, _>>()?
+        tx.query("SELECT t.active_revision,r.compiled FROM triggers t JOIN trigger_revisions r
+            ON t.org=r.org AND t.name=r.name AND t.active_revision=r.version WHERE t.org=?1 AND t.enabled=TRUE ORDER BY t.name",
+            params![org], |r| Ok((r.get::<i64>(0)?, r.get::<String>(1)?)))?
             .into_iter()
             .map(|(v, data)| Ok((v, serde_json::from_str(&data)?)))
             .collect::<Result<Vec<_>>>()?
@@ -842,7 +846,8 @@ fn admit(
         let run_id = id();
         let deadline = now + model::runtime_ms(&trigger.run.max_runtime).map_err(Fault::Invalid)?;
         tx.execute("INSERT INTO runs(id,org,receipt,trigger_name,trigger_revision,workspace,agent,prompt,state,
-            created_ms,deadline_ms,status_changed_ms,details,continue_session) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?10,?12,?13)",
+            created_ms,deadline_ms,status_changed_ms,details,continue_session,run_order) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?10,?12,?13,
+             (SELECT COALESCE(MAX(run_order), 0) + 1 FROM runs))",
             params![run_id,org,receipt_id,trigger.name,revision,trigger.run.target.workspace,
               serde_json::to_string(&trigger.run.agent)?,prompt,state,now,deadline,details,trigger.run.continuation == model::Continuation::SameRevision])?;
         run_ids.push(run_id);
