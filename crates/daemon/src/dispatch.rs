@@ -24,6 +24,18 @@ fn name(path: &str) -> String {
         .unwrap_or(path)
         .to_owned()
 }
+fn register_project(
+    db: &mut Store,
+    events: &broadcast::Sender<Value>,
+    cwd: &str,
+    git: bool,
+) -> Result<pilsner_storage::Project> {
+    let (project, new) = db.register_project(cwd, &name(cwd), git)?;
+    if new {
+        let _ = events.send(json!({"projectChanged":project.id,"registered":true}));
+    }
+    Ok(project)
+}
 
 pub(super) fn discovery_context(cwd: PathBuf) -> pilsner_catalog::DiscoveryContext {
     let mut ctx =
@@ -310,10 +322,11 @@ impl Host {
                 let metadata = args["metadata"].clone();
                 let background = bool_opt("background");
                 let project = action == "project.create";
+                let events = self.events.clone();
                 let result = self
                     .db
                     .call(move |db| {
-                        let parent = db.register(&cwd, &name(&cwd), git)?;
+                        let parent = register_project(db, &events, &cwd, git)?;
                         if project {
                             return Ok(json!(parent));
                         }
@@ -393,6 +406,7 @@ impl Host {
                 let prompt = opt("prompt").or_else(|| (!parts.is_empty()).then(String::new));
                 let client_id = opt("clientMessageId");
                 let start = prompt.is_some();
+                let events = self.events.clone();
                 let (a, new) = self
                     .db
                     .call(move |db| {
@@ -403,7 +417,7 @@ impl Host {
                                 let p = Path::new(&cwd);
                                 ensure!(p.is_absolute() && p.is_dir(), "invalid cwd");
                                 let git = p.join(".git").exists();
-                                let project = db.register(&cwd, &name(&cwd), git)?;
+                                let project = register_project(db, &events, &cwd, git)?;
                                 let ws = Workspace {
                                     id: String::new(),
                                     project_id: project.id,
@@ -413,7 +427,9 @@ impl Host {
                                     archived: false,
                                     kind: if git { "local_checkout" } else { "directory" }.into(),
                                 };
-                                db.create_workspace(&format!("auto-{key}"), ws)?.id
+                                let id = db.create_workspace(&format!("auto-{key}"), ws)?.id;
+                                let _ = events.send(json!({"workspaceChanged":id}));
+                                id
                             }
                         };
                         let (agent, created) = db.create_agent_with_parts(

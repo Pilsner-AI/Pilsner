@@ -54,6 +54,8 @@ case "$mode" in
         TMPDIR=/tmp node apps/workspace/scripts/contract-freshness.mjs "$CARGO_TARGET_DIR/debug/pilsner"
         TMPDIR=/tmp node apps/workspace/scripts/contract-labels.mjs "$CARGO_TARGET_DIR/debug/pilsner"
         TMPDIR=/tmp node apps/workspace/scripts/contract-projects.mjs "$CARGO_TARGET_DIR/debug/pilsner"
+        TMPDIR=/tmp node apps/workspace/scripts/contract-directory-sync.mjs "$CARGO_TARGET_DIR/debug/pilsner"
+        TMPDIR=/tmp node apps/workspace/scripts/smoke-directory-sync.mjs "$CARGO_TARGET_DIR/debug/pilsner"
         TMPDIR=/tmp node apps/workspace/scripts/smoke-projects.mjs "$CARGO_TARGET_DIR/debug/pilsner"
         TMPDIR=/tmp node apps/workspace/scripts/smoke-labels.mjs "$CARGO_TARGET_DIR/debug/pilsner"
         TMPDIR=/tmp node apps/workspace/scripts/smoke-fork.mjs "$CARGO_TARGET_DIR/debug/pilsner"

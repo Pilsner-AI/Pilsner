@@ -31,6 +31,8 @@ Install the client with `npm --prefix apps/workspace ci`, then
     node apps/workspace/scripts/contract-labels.mjs target/debug/pilsner
     node apps/workspace/scripts/contract-projects.mjs target/debug/pilsner
     node apps/workspace/scripts/smoke-projects.mjs target/debug/pilsner
+    node apps/workspace/scripts/contract-directory-sync.mjs target/debug/pilsner
+    node apps/workspace/scripts/smoke-directory-sync.mjs target/debug/pilsner
     node apps/workspace/scripts/smoke-labels.mjs target/debug/pilsner
     python3 -B tests/workspace_annotations.py target/debug/pilsner
 

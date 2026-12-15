@@ -19,24 +19,31 @@ impl Subscriptions {
         principal: &access::Principal,
         ws: &mut WebSocket,
         id: &str,
+        registered: bool,
     ) -> Result<()> {
         if self.listeners("project.update").next().is_some() {
             principal.check(h.policy.as_ref(), "project.list.request", &Value::Null)?;
             let key = id.to_owned();
-            let row = h.db.call(move |db| db.project(&key)).await?;
+            let scope = directory_sync::Scope::Projects;
+            let mut index = scope.lock(h).await;
+            let item = project(&h.db.call(move |db| db.project(&key)).await?);
+            let seq = index
+                .replace(id, Some(&item))
+                .context("project version limit")?;
+            drop(index);
             for sub in self.listeners("project.update") {
                 deliver(
                     ws,
                     session_frame(
                         "project.update",
-                        json!({"kind":"upsert","project":project(&row)}),
+                        json!({"kind":"upsert","project":item,"generation":scope.generation(h),"seq":seq}),
                     ),
                     sub,
                 )
                 .await?;
             }
         }
-        if self.directories.len() == 0 {
+        if registered || self.directories.len() == 0 {
             return Ok(());
         }
         let mut after = String::new();

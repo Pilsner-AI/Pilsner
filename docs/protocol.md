@@ -38,8 +38,24 @@ Workspace and agent IDs, not directory paths, distinguish shared checkouts.
 An outstanding permission moves an agent into requiresAttention and an
 active workspace into needs_input. Internal helpers remain hidden.
 Workspace status uses stored activity and live permissions, without probing
-providers. Reconnect by fetching fresh pages. The older directory generation
-and incremental change log are not advertised.
+providers. Without a sync argument, reconnect by fetching fresh pages.
+
+When the host advertises `directorySync`, pass `sync: {}` on the first
+project, workspace or active-agent directory read. Do not use filters on
+sequenced reads; agents require `scope: "active"`. Save each collection's
+generation and headSeq independently. On reconnect send
+`sync: {generation, afterSeq}` and reestablish subscriptions. Apply the
+returned upserts and removals in sequence order. A generation mismatch,
+restart, expired removal history or cursor beyond the current head returns
+a replacement snapshot. Background-inclusive and foreground views have
+different generations. A changes response with no rows still establishes
+membership for every previously visible row on a resubscribed socket.
+
+Sequenced reads are complete, unpaged projections from a read-only WAL
+snapshot. Each view allows 65,536 rows, 16 MiB of selected SQLite data and
+48 MiB of projected JSON before envelope overhead. The host rejects larger
+reads explicitly; use ordinary pagination in that case. The in-memory
+index retains fingerprints and the last 5,000 removed IDs, not transcripts.
 
 `project.rename.request` takes a projectId and customName. Null or whitespace
 resets the override. The resulting project descriptor carries both the

@@ -10,7 +10,7 @@ are not a percent-complete estimate.
 | M0 | Verify private GitHub runner scheduling, dependency snapshot submission, Dependabot execution and repository security switches using repository administration access. Complete reference captures, attribution inventory and upstream baselines. |
 | M1 | Complete capability negotiation, migration and execution beyond the two releases' verified discovery and inspection paths. Validate physical-socket fairness under concurrent large transfers, relocated worktrees on restore and crash during initial resource reservation. |
 | M2 | Connect remaining provider-specific options, OpenCode variants, ACP extensions and account usage sources. Verify non-image uploads, Windows private previews, upload retention controls, cross-host senders, handoff tool summaries, additional switch adapters, non-Codex rewind, file restoration, child sessions, runtime resumption and permission coverage. Close graphical worktree/service and forge gaps. Qualify Codex rewind and other providers on separate test accounts. |
-| M3 | Complete native bindings, draft/cache recovery, generation-based directory reconnect, Markdown, tabs, browser surfaces, source control review and remaining desktop/mobile interaction paths. Profile representative projects. |
+| M3 | Complete native bindings, draft/cache recovery, Markdown, tabs, browser surfaces, source control review and remaining desktop/mobile interaction paths. Profile representative projects. |
 | M4 | Finish bundled usage/tunnel equivalents, voice, notifications, mobile packaging, SDK compatibility, cross-host workflows and background helpers. Validate very large, interrupted, and mixed-provider imports, including client exports and unsupported native references. |
 | M5 | Finish provider-specific Hub outbound workflows, OAuth, gateway integrations, calendar presets and filters, membership, legacy import and deployment restoration. Qualify real integrations and shared PostgreSQL. |
 | M6 | Qualify staggered rollout and recovery across enrolled fleets. Complete organization bootstrap, delegated role coverage, central PostgreSQL, identity-provider qualification and console workflows. Verify cross-host authority changes. |
@@ -18,9 +18,8 @@ are not a percent-complete estimate.
 | M8 | Connect independent automatic fulfillment, customer onboarding/recovery and invoice workflows. Verify paid revisions and machine replacement across offline installations, Stripe test mode and end-to-end renewal/cancellation. No live purchases. |
 | M9 | Run all performance and durability gates, native OS/device qualification and signed update rehearsal. Close remaining parity and licensing evidence; confirm pricing, seller, branding and distribution before publishing. |
 
-Directory follow-up: qualify incremental reconnect for project, workspace
-and agent lists, including archive changes while disconnected.
-The workspace label catalog already has independent cursor recovery.
+Directory follow-up: measure large snapshots and concurrent reconnects on
+reference hardware. Verify native clients and very large paginated fallbacks.
 
 Vendor-operated remote control and managed cloud agents (M10 and M11) are
 deferred. They are not prerequisites for any self-hosted build.

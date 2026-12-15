@@ -81,14 +81,18 @@ async function connect() {
     }, label);
     return WSOutboundMessageSchema.parse(inbox.splice(index, 1)[0]).message;
   };
-  const request = async (type, fields = {}) => {
+  const request = async (
+    type,
+    fields = {},
+    expected = type.replace(/request$/, "response")
+  ) => {
     const requestId = randomUUID();
     send({ type: "session", message: { type, requestId, ...fields } });
     const reply = await take(
       (message) => message?.payload?.requestId === requestId,
       "No response to " + type
     );
-    assert.equal(reply.type, type.replace(/request$/, "response"));
+    assert.equal(reply.type, expected);
     return reply.payload;
   };
   send({
@@ -106,11 +110,12 @@ async function connect() {
       token: readFileSync(join(home, "runtime/local-credential"), "utf8"),
     },
   });
-  await take(
+  const status = await take(
     (message) =>
       message?.type === "status" && message.payload.status === "server_info",
     "No server handshake"
   );
+  assert.equal(status.payload.features.directorySync, true);
   return { request, take, inbox };
 }
 
@@ -236,6 +241,31 @@ try {
   assert.ok(projectId);
   assert.ok(initial.workspaces.ids.includes(archived));
   assert.ok(initial.agents.ids.includes(archivedAgent));
+  for (const [type, fields] of [
+    ["fetch_agents_request", {}],
+    ["fetch_agents_request", { scope: "active", filter: {} }],
+    ["fetch_workspaces_request", { filter: { projectId } }],
+  ]) {
+    const error = await other.request(
+      type,
+      { ...fields, sync: {}, subscribe: {} },
+      "rpc_error"
+    );
+    assert.equal(error.code, "invalid_request");
+  }
+  for (const kind of ["agents", "workspaces"]) {
+    const background = await read(other, kind, cursor(initial[kind]), {
+      includeBackground: true,
+    });
+    snapshot(background, "generation_changed");
+    assert.notEqual(background.sync.generation, initial[kind].sync.generation);
+  }
+  const rejoined = await connect();
+  const resumed = await read(rejoined, "agents", cursor(initial.agents), {
+    subscribe: {},
+  });
+  change(resumed, initial.agents);
+  assert.deepEqual(resumed.ids, []);
 
   // Releasing a subscription from another socket must not affect its owner.
   await other.request("subscription.release.request", {
@@ -287,8 +317,18 @@ try {
     "workspace_update",
     initial.workspaces.subscriptionId,
     initial.workspaces,
-    (p) => p.kind === "remove" && p.workspaceId === archived
+    (p) => p.kind === "remove" && p.id === archived
   );
+  // The rejoined client saw zero rows during catch-up but still holds the
+  // archived row. Its new subscription must receive the same removal.
+  const rejoinedRemove = await live(
+    rejoined,
+    "agent_update",
+    resumed.subscriptionId,
+    resumed,
+    (p) => p.kind === "remove" && p.agentId === archivedAgent
+  );
+  assert.equal(rejoinedRemove.seq, agentRemove.seq);
 
   const caught = {};
   for (const kind of kinds) {
@@ -313,6 +353,29 @@ try {
   ]);
   assertNoLive(other);
 
+  const nextRoot = join(root, "new-project");
+  mkdirSync(nextRoot);
+  const next = cli("project", "create", nextRoot);
+  const created = await live(
+    owner,
+    "project.update",
+    eventOwner.subscriptionId,
+    caught.projects,
+    (p) => p.kind === "upsert" && p.project.projectId === next.id
+  );
+  assert.equal(created.project.projectRootPath, nextRoot);
+  assert.equal(cli("project", "create", nextRoot).id, next.id);
+  const projects = await read(owner, "projects", cursor(caught.projects));
+  assert.deepEqual(projects.ids, [next.id]);
+  assert.equal(projects.sync.headSeq, created.seq);
+  assert.ok(
+    !owner.inbox.some(
+      ({ message }) =>
+        message?.type === "project.update" &&
+        message.payload.project?.projectId === next.id
+    )
+  );
+
   for (const ws of sockets) ws.terminate();
   sockets.clear();
   cli("daemon", "restart");
@@ -322,7 +385,12 @@ try {
     snapshot(reset, "generation_changed");
     assert.notEqual(reset.sync.generation, caught[kind].sync.generation);
     if (kind === "projects") {
-      assert.equal(reset.rows[0].projectDisplayName, projectName);
+      assert.equal(
+        reset.rows.find((row) => row.projectId === projectId)
+          ?.projectDisplayName,
+        projectName
+      );
+      assert.deepEqual(reset.ids.toSorted(), [projectId, next.id].toSorted());
     } else if (kind === "workspaces") {
       assert.deepEqual(reset.ids.toSorted(), [keeper, workspace].toSorted());
     } else {

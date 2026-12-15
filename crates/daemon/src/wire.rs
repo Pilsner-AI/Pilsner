@@ -4,6 +4,8 @@ use crate::dispatch::Discovery;
 mod archive;
 mod directory;
 mod directory_live;
+pub(super) mod directory_sync;
+mod directory_versions;
 mod finish;
 mod hello;
 mod labels;
@@ -135,7 +137,7 @@ async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<(Value, Origin,
     }
     send(ws,session_frame("status",json!({"status":"server_info","protocolVersion":1,"serverId":host.server_id,
        "hostname":"Pilsner","version":env!("CARGO_PKG_VERSION"),"localCredentialAuth":local,"passwordConfigured":pass.is_some(),
-       "features":{"workspaceLabels":true,"workspacePinning":true,"timelineFreshnessCheck":true,"agentForkContext":true,"agentForkContextCursor":true,"providerSwitching":true,"pilsnerFinishRecord":true,"agentActiveTurnBehaviors":true,"uploadedImageAttachments":cfg!(unix),"providerOptionControls":true,"agentConfigApply":true,"archiveHeads":true,"workspaceArchiveList":true,"workspaceRecovery":true,"workspaceArchiveUndo":true,
+       "features":{"directorySync":true,"workspaceLabels":true,"workspacePinning":true,"timelineFreshnessCheck":true,"agentForkContext":true,"agentForkContextCursor":true,"providerSwitching":true,"pilsnerFinishRecord":true,"agentActiveTurnBehaviors":true,"uploadedImageAttachments":cfg!(unix),"providerOptionControls":true,"agentConfigApply":true,"archiveHeads":true,"workspaceArchiveList":true,"workspaceRecovery":true,"workspaceArchiveUndo":true,
        "archivedAgentsFilter":true,"agentHistorySearch":true,"rewind":true,"timelineRewindOperations":hello["capabilities"]["timeline_rewind_operations"]==true,"ownedSubscriptions":true,"explicitEventSubscriptions":true,"agentMessageQueue":true,"nonAgentMessageQueue":true,"providerUsageList":true,"selectiveAgentTimeline":true,"workspaceMultiplicity":true,"projectList":true,"pilsnerProjection":true,"providersSnapshot":true,"terminalCollection":true,"terminal-restore-modes":true}}))).await?;
     Ok((hello["capabilities"].clone(), origin, session))
 }
@@ -697,8 +699,9 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                     continue;
                 }
                 if let Some(id) = ev["projectChanged"].as_str() {
-                    if subs.project_changed(&h,&principal,&mut ws,id).await.is_err() ||
-                        archives.update(&h,&principal,&mut ws,None).await.is_err() {break;}
+                    let registered = ev["registered"]==true;
+                    if subs.project_changed(&h,&principal,&mut ws,id,registered).await.is_err() ||
+                        (!registered && archives.update(&h,&principal,&mut ws,None).await.is_err()) {break;}
                     continue;
                 }
                 if let Some(ids)=ev["workspaceLabelMembers"].as_array() {
@@ -924,6 +927,20 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                             let frame = subs.subscribe_timelines(&h,&principal,m).await
                                 .unwrap_or_else(|e|protocol_error(&m["requestId"],&e.to_string()));
                             if send(&mut ws,frame).await.is_err(){break;}
+                            continue;
+                        }
+                        if m.get("sync").is_some() && matches!(kind,"fetch_workspaces_request"|"fetch_agents_request"|"project.list.request") {
+                            let reply = match directory_sync::read(&h,m).await {
+                                Ok((mut data,seed)) => {
+                                    if authorized(kind,m).is_err() { break; }
+                                    if m["subscribe"].is_object() && kind!="project.list.request" {
+                                        subs.directories.install(m,&mut data,subs.owned,seed);
+                                    }
+                                    session_frame(&kind.replace("request","response"),data)
+                                }
+                                Err(e) => session_frame("rpc_error",json!({"requestId":m["requestId"],"requestType":kind,"code":"invalid_request","error":e.to_string()})),
+                            };
+                            if send(&mut ws,reply).await.is_err(){break;}
                             continue;
                         }
                         let mut reply=match handle(&h,&principal,m,&mut watches,capabilities["agent_active_turn_behaviors"]==true,subs.provider_switches).await{

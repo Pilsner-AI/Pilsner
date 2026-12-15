@@ -1,4 +1,5 @@
 //! Request filters and membership are scoped to one physical socket.
+use super::directory_sync::Scope;
 use super::subscriptions::deliver;
 use super::*;
 
@@ -8,6 +9,8 @@ pub(super) struct Directories(HashMap<String, Directory>);
 struct Directory {
     agents: bool,
     criteria: Value,
+    scope: Option<Scope>,
+    head: u64,
     // Agent to workspace; workspace to project. Never mirror entire snapshots.
     visible: HashMap<String, String>,
 }
@@ -22,7 +25,138 @@ fn criteria(request: &Value) -> Value {
     fields
 }
 
+fn removal(agents: bool, id: &str) -> Value {
+    if agents {
+        json!({"kind":"remove","agentId":id})
+    } else {
+        json!({"kind":"remove","id":id})
+    }
+}
+
+fn upsert(agents: bool, mut item: Value) -> Value {
+    if agents {
+        item["kind"] = json!("upsert");
+        item
+    } else {
+        let mut payload = json!({"kind":"upsert"});
+        payload["workspace"] = item;
+        payload
+    }
+}
+
 impl Directory {
+    async fn observe(&mut self, h: &Host, id: &str) -> Result<Vec<Value>> {
+        let mut lock = if let Some(scope) = self.scope {
+            Some(scope.lock(h).await)
+        } else {
+            None
+        };
+        let request = self.criteria.clone();
+        let key = id.to_owned();
+        let item = if self.agents {
+            let attention = h
+                .workers
+                .lock()
+                .await
+                .get(id)
+                .is_some_and(|w| w.pending.count() > 0);
+            let row =
+                h.db.call(move |db| db.agent_directory_member(&key, &request, attention))
+                    .await?;
+            if let Some(row) = row {
+                Some(directory::agent_item(h, row).await)
+            } else {
+                None
+            }
+        } else {
+            let pending = directory::attention(h).await;
+            h.db.call(move |db| {
+                db.workspace_directory_member_with_attention(&key, &request, &pending)
+            })
+            .await?
+            .map(directory::workspace_item)
+        };
+        if item.is_none() && !self.visible.contains_key(id) {
+            return Ok(Vec::new());
+        }
+        let version = if let (Some(scope), Some(index)) = (self.scope, lock.as_mut()) {
+            let seq = index
+                .replace(id, item.as_ref())
+                .context("directory version unavailable")?;
+            if seq <= self.head {
+                return Ok(Vec::new());
+            }
+            if seq > self.head + 1 {
+                // A different socket may have indexed a newer snapshot first.
+                // Deliver its intervening changes before advancing this cursor.
+                drop(lock);
+                return self.catch_up(h, scope).await;
+            }
+            self.head = seq;
+            Some((scope.generation(h), seq))
+        } else {
+            None
+        };
+        let mut payload = if let Some(item) = item {
+            self.remember(&item)?;
+            upsert(self.agents, item)
+        } else {
+            self.visible.remove(id);
+            removal(self.agents, id)
+        };
+        if let Some((generation, seq)) = version {
+            payload["generation"] = json!(generation);
+            payload["seq"] = json!(seq);
+        }
+        Ok(vec![payload])
+    }
+
+    async fn catch_up(&mut self, h: &Host, scope: Scope) -> Result<Vec<Value>> {
+        let mut request = self.criteria.clone();
+        request["type"] = json!(if self.agents {
+            "fetch_agents_request"
+        } else {
+            "fetch_workspaces_request"
+        });
+        request["sync"] = json!({"generation":scope.generation(h),"afterSeq":self.head});
+        let (mut page, seed) = directory_sync::read(h, &request).await?;
+        ensure!(
+            page["sync"]["mode"] == "changes",
+            "directory cursor expired during live delivery"
+        );
+        self.visible = seed.visible;
+        self.head = seed.head;
+        let mut frames = Vec::new();
+        for mut item in page["entries"]
+            .as_array_mut()
+            .context("directory rows missing")?
+            .drain(..)
+        {
+            let seq = item
+                .as_object_mut()
+                .and_then(|v| v.remove("syncSeq"))
+                .context("directory sequence missing")?;
+            let mut payload = upsert(self.agents, item);
+            payload["generation"] = json!(scope.generation(h));
+            payload["seq"] = seq;
+            frames.push(payload);
+        }
+        for entry in page["sync"]["removals"]
+            .as_array()
+            .context("directory removals missing")?
+        {
+            let mut payload = removal(
+                self.agents,
+                entry["id"].as_str().context("invalid directory removal")?,
+            );
+            payload["generation"] = json!(scope.generation(h));
+            payload["seq"] = entry["seq"].clone();
+            frames.push(payload);
+        }
+        frames.sort_unstable_by_key(|entry| entry["seq"].as_u64());
+        Ok(frames)
+    }
+
     fn remember(&mut self, item: &Value) -> Result<()> {
         let (row, key) = if self.agents {
             (&item["agent"], "workspaceId")
@@ -46,6 +180,34 @@ impl Directory {
 }
 
 impl Directories {
+    pub fn install(
+        &mut self,
+        m: &Value,
+        payload: &mut Value,
+        owned: bool,
+        seed: directory_sync::Seed,
+    ) {
+        let agents = matches!(seed.scope, Scope::Agents(_));
+        // On a delta reconnect the client still holds unchanged rows.
+        let view = Directory {
+            agents,
+            criteria: criteria(m),
+            visible: seed.visible,
+            scope: Some(seed.scope),
+            head: seed.head,
+        };
+        self.attach(view, payload, owned);
+    }
+
+    fn attach(&mut self, view: Directory, payload: &mut Value, owned: bool) {
+        if !owned {
+            self.0.retain(|_, old| old.agents != view.agents);
+        }
+        let id = pilsner_domain::id("sub");
+        payload["subscriptionId"] = json!(id);
+        self.0.insert(id, view);
+    }
+
     pub fn len(&self) -> usize {
         self.0.len()
     }
@@ -67,22 +229,19 @@ impl Directories {
                 agents,
                 criteria,
                 visible: HashMap::new(),
+                scope: None,
+                head: 0,
             };
             for item in entries {
                 view.remember(item)?;
             }
-            if !owned {
-                self.0.retain(|_, old| old.agents != agents);
-            }
-            let id = pilsner_domain::id("sub");
-            payload["subscriptionId"] = json!(id);
-            self.0.insert(id, view);
+            self.attach(view, payload, owned);
         } else if m["page"]["cursor"].is_string() {
             // A continuation page belongs to the already subscribed filter.
             for view in self
                 .0
                 .values_mut()
-                .filter(|v| v.agents == agents && v.criteria == criteria)
+                .filter(|v| v.scope.is_none() && v.agents == agents && v.criteria == criteria)
             {
                 for item in entries {
                     view.remember(item)?
@@ -99,41 +258,8 @@ impl Directories {
         ws: &mut WebSocket,
         id: &str,
     ) -> Result<()> {
-        if !self.watches(false) {
-            return Ok(());
-        }
-        let waiting = directory::attention(h).await;
-        for (sub, view) in &mut self.0 {
-            if view.agents {
-                continue;
-            }
-            let request = view.criteria.clone();
-            let key = id.to_owned();
-            let pending = waiting.clone();
-            let member =
-                h.db.call(move |db| {
-                    db.workspace_directory_member_with_attention(&key, &request, &pending)
-                })
-                .await?;
-            let payload = if let Some(row) = member {
-                let item = directory::workspace_item(row);
-                view.remember(&item)?;
-                json!({"kind":"upsert","workspace":item})
-            } else if view.visible.remove(id).is_some() {
-                json!({"kind":"remove","id":id})
-            } else {
-                continue;
-            };
-            principal.check(
-                h.policy.as_ref(),
-                "fetch_workspace_request",
-                &json!({"workspaceId":id}),
-            )?;
-            deliver(ws, session_frame("workspace_update", payload), sub).await?;
-        }
-        Ok(())
+        self.notify(h, principal, ws, id, false, true).await
     }
-
     pub async fn agent(
         &mut self,
         h: &Host,
@@ -142,49 +268,54 @@ impl Directories {
         id: &str,
         owned: bool,
     ) -> Result<()> {
-        if !self.watches(true) {
-            return Ok(());
-        }
-        let attention = h
-            .workers
-            .lock()
-            .await
-            .get(id)
-            .is_some_and(|w| w.pending.count() > 0);
+        self.notify(h, principal, ws, id, true, owned).await
+    }
+    async fn notify(
+        &mut self,
+        h: &Host,
+        principal: &access::Principal,
+        ws: &mut WebSocket,
+        id: &str,
+        agents: bool,
+        owned: bool,
+    ) -> Result<()> {
         for (sub, view) in &mut self.0 {
-            if !view.agents {
+            if view.agents != agents {
                 continue;
             }
-            let request = view.criteria.clone();
-            let key = id.to_owned();
-            let row =
-                h.db.call(move |db| db.agent_directory_member(&key, &request, attention))
-                    .await?;
-            let payload = if let Some(row) = row {
-                let mut item = directory::agent_item(h, row).await;
-                view.remember(&item)?;
-                item["kind"] = json!("upsert");
-                item
-            } else if view.visible.remove(id).is_some() {
-                json!({"kind":"remove","agentId":id})
-            } else {
-                continue;
-            };
-            principal.check(
-                h.policy.as_ref(),
-                "fetch_agent_request",
-                &json!({"agentId":id}),
-            )?;
-            deliver(
-                ws,
-                session_frame("agent_update", payload),
-                if owned { sub } else { "" },
-            )
-            .await?;
+            for payload in view.observe(h, id).await? {
+                let (kind, method, resource) = if agents {
+                    let key = payload["agentId"]
+                        .as_str()
+                        .or_else(|| payload["agent"]["id"].as_str())
+                        .context("agent update lacks id")?;
+                    (
+                        "agent_update",
+                        "fetch_agent_request",
+                        json!({"agentId":key}),
+                    )
+                } else {
+                    let key = payload["id"]
+                        .as_str()
+                        .or_else(|| payload["workspace"]["id"].as_str())
+                        .context("workspace update lacks id")?;
+                    (
+                        "workspace_update",
+                        "fetch_workspace_request",
+                        json!({"workspaceId":key}),
+                    )
+                };
+                principal.check(h.policy.as_ref(), method, &resource)?;
+                deliver(
+                    ws,
+                    session_frame(kind, payload),
+                    if owned { sub } else { "" },
+                )
+                .await?;
+            }
         }
         Ok(())
     }
-
     pub async fn workspace_members(
         &mut self,
         h: &Host,
@@ -198,38 +329,8 @@ impl Directories {
         }
         // Reconcile the whole workspace after a visibility change, including
         // agents a socket first connected too late to see before archiving.
-        let key = id.to_owned();
-        let hidden =
-            h.db.call(move |db| Ok(db.workspace(&key)?.archived))
-                .await?;
-        if hidden {
-            for (sub, view) in &mut self.0 {
-                if !view.agents {
-                    continue;
-                }
-                let remove = view
-                    .visible
-                    .iter()
-                    .filter(|(_, parent)| parent.as_str() == id)
-                    .map(|(id, _)| id.clone())
-                    .collect::<Vec<_>>();
-                for agent in remove {
-                    principal.check(
-                        h.policy.as_ref(),
-                        "fetch_agent_request",
-                        &json!({"agentId":agent}),
-                    )?;
-                    view.visible.remove(&agent);
-                    deliver(
-                        ws,
-                        session_frame("agent_update", json!({"kind":"remove","agentId":agent})),
-                        if owned { sub } else { "" },
-                    )
-                    .await?;
-                }
-            }
-            return Ok(());
-        }
+        // Re-read each row under the view's sequencing lock so an archive and
+        // rapid restore cannot turn into an obsolete removal on another socket.
         let mut after = String::new();
         loop {
             let key = id.to_owned();

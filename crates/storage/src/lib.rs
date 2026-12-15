@@ -213,19 +213,30 @@ impl Store {
             .context("project not found")
     }
     pub fn register(&mut self, root: &str, name: &str, git: bool) -> Result<Project> {
+        self.register_project(root, name, git)
+            .map(|(project, _)| project)
+    }
+
+    pub fn register_project(
+        &mut self,
+        root: &str,
+        name: &str,
+        git: bool,
+    ) -> Result<(Project, bool)> {
         ensure!(
             Path::new(root).is_absolute() && !name.trim().is_empty(),
             "invalid project"
         );
-        self.0.execute(
+        let inserted = self.0.execute(
             "INSERT INTO projects(id,name,root,kind) VALUES (?1,?2,?3,?4) ON CONFLICT(root) DO NOTHING",
             params![id("prj"), name, root, if git { "git" } else { "directory" }],
         )?;
-        Ok(self.0.query_row(
+        let project = self.0.query_row(
             "SELECT * FROM projects WHERE root=?1",
             [root],
             records::project,
-        )?)
+        )?;
+        Ok((project, inserted == 1))
     }
     pub fn workspaces(&self, archived: bool) -> Result<Vec<Workspace>> {
         let mut q = self

@@ -557,6 +557,19 @@ impl Store {
         })
     }
 
+    /// Complete project directory for a caller holding a read snapshot.
+    pub fn project_sync_rows(&self) -> Result<Vec<Project>> {
+        let mut stmt = self.0.prepare_cached("SELECT * FROM projects LIMIT ?1")?;
+        let mut rows = stmt.query([(SYNC_ROW_LIMIT + 1) as i64])?;
+        let mut entries = Vec::new();
+        let mut bytes = 0;
+        while let Some(record) = rows.next()? {
+            check_sync_row(record, entries.len(), &mut bytes)?;
+            entries.push(records::project(record)?);
+        }
+        Ok(entries)
+    }
+
     /// Complete workspace directory for a caller holding a read snapshot.
     pub fn workspace_sync_rows(
         &self,
