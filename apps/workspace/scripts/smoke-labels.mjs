@@ -237,7 +237,10 @@ try {
   await expect(menuItem("pin", restarted, id)).toContainText(/unpin/i);
   await menuItem("pin", restarted, id).click();
   await expect.poll(() => workspaceRecord(id).pinnedAt ?? null).toBeNull();
+  // The inline rename editor cancels on empty input; the CLI can reset the title.
   await rename(restarted, id, "");
+  assert.equal(workspaceRecord(id).title, displayTitle);
+  cli("workspace", "rename", id, "--reset");
   await expect.poll(() => workspaceRecord(id).title ?? null).toBeNull();
   await expect(row(restarted, id)).toContainText(originalTitle);
 
