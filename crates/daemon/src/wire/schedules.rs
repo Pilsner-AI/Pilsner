@@ -166,28 +166,38 @@ async fn perform(
                 prompt: string(m, "prompt")?,
             }
         };
-        let limits = Limits {
-            max_runs: m
-                .get("maxRuns")
-                .map(|v| serde_json::from_value(v.clone()))
-                .transpose()?,
-            expires_at: if new_agent_only {
-                m["expiresIn"]
-                    .as_str()
-                    .map(|d| expiry(now, d))
-                    .transpose()?
-            } else {
-                m["expiresAt"]
-                    .as_str()
-                    .map(DateTime::parse_from_rfc3339)
-                    .transpose()?
-                    .map(|d| d.timestamp())
-            },
-        };
+        let max_runs = m
+            .get("maxRuns")
+            .map(|v| serde_json::from_value(v.clone()))
+            .transpose()?;
+        let expires_after = m["expiresIn"]
+            .as_str()
+            .filter(|_| new_agent_only)
+            .map(expiry_seconds)
+            .transpose()?;
+        let expires_at = m["expiresAt"]
+            .as_str()
+            .map(DateTime::parse_from_rfc3339)
+            .transpose()?
+            .map(|d| d.timestamp());
         let home = h.home.clone();
         let key = request.clone();
         let (job, created) = tokio::task::spawn_blocking(move || {
-            Schedules::open(&home)?.create(spec, true, now, limits, Some(&key))
+            let mut store = Schedules::open(&home)?;
+            if let Some(seconds) = expires_after {
+                store.create_with_relative_expiry(spec, true, now, max_runs, seconds, Some(&key))
+            } else {
+                store.create(
+                    spec,
+                    true,
+                    now,
+                    Limits {
+                        max_runs,
+                        expires_at,
+                    },
+                    Some(&key),
+                )
+            }
         })
         .await??;
         id = job.id;
@@ -632,7 +642,7 @@ async fn create_mcp_spec(h: &Host, input: &Value) -> Result<Spec> {
     })
 }
 
-fn expiry(now: i64, mut input: &str) -> Result<i64> {
+fn expiry_seconds(mut input: &str) -> Result<i64> {
     let mut seconds = 0_i64;
     let bare_seconds = input.bytes().all(|byte| byte.is_ascii_digit());
     while !input.is_empty() {
@@ -652,15 +662,8 @@ fn expiry(now: i64, mut input: &str) -> Result<i64> {
             .context("expiry duration too large")?;
         input = rest.get(1..).unwrap_or_default();
     }
-    let expiry = now
-        .checked_add(seconds)
-        .and_then(|end| DateTime::from_timestamp(end, 0))
-        .context("expiry duration too large")?;
-    ensure!(
-        seconds > 0 && expiry.timestamp() <= 253_402_300_799,
-        "expiry must be positive and within the supported timestamp range"
-    );
-    Ok(expiry.timestamp())
+    ensure!(seconds > 0, "expiry must be positive");
+    Ok(seconds)
 }
 
 #[cfg(test)]

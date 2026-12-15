@@ -2,6 +2,8 @@
 use super::*;
 use sha2::{Digest, Sha256};
 
+const MAX_RFC3339_TIMESTAMP: i64 = 253_402_300_799; // 9999-12-31T23:59:59Z
+
 #[derive(Clone, Copy, Default, Debug, Serialize)]
 pub struct Limits {
     pub max_runs: Option<u32>,
@@ -18,6 +20,37 @@ impl Limits {
             "schedule already expired"
         );
         Ok(())
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum CreationLimits {
+    Absolute(Limits),
+    Relative {
+        max_runs: Option<u32>,
+        expires_after: i64,
+    },
+}
+
+impl CreationLimits {
+    pub(super) fn resolve(self, now: i64) -> Result<Limits> {
+        match self {
+            Self::Absolute(limits) => Ok(limits),
+            Self::Relative {
+                max_runs,
+                expires_after,
+            } => {
+                let expires_at = now
+                    .checked_add(expires_after)
+                    .filter(|end| *end <= MAX_RFC3339_TIMESTAMP)
+                    .context("expiry duration too large")?;
+                ensure!(expires_after > 0, "expiry must be positive");
+                Ok(Limits {
+                    max_runs,
+                    expires_at: Some(expires_at),
+                })
+            }
+        }
     }
 }
 
@@ -51,10 +84,18 @@ pub(super) fn creation(
     id: &str,
     spec: &Spec,
     enabled: bool,
-    limits: &Limits,
+    limits: CreationLimits,
 ) -> Result<Option<String>> {
     ensure!(!key.is_empty() && key.len() <= 512, "invalid creation key");
-    let digest = Sha256::digest(serde_json::to_vec(&(spec, enabled, limits))?).to_vec();
+    let input = match limits {
+        // Preserve digests for creation receipts already stored by the host.
+        CreationLimits::Absolute(limits) => serde_json::to_vec(&(spec, enabled, limits))?,
+        CreationLimits::Relative {
+            max_runs,
+            expires_after,
+        } => serde_json::to_vec(&("relative-expiry", spec, enabled, max_runs, expires_after))?,
+    };
+    let digest = Sha256::digest(input).to_vec();
     let existing: Option<(Vec<u8>, String)> = tx
         .query_row(
             "SELECT digest,schedule_id FROM schedule_receipts WHERE request_key=?1",

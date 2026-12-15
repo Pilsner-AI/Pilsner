@@ -92,6 +92,32 @@ fn deadlines_and_manual_receipts_survive_restarts() {
 }
 
 #[test]
+fn relative_creation_retry_keeps_the_original_deadline_after_restart() {
+    let root = TempDir::new().unwrap();
+    let (first, new) = Store::open(root.path())
+        .unwrap()
+        .create_with_relative_expiry(spec("relative", 10), true, 100, Some(2), 50, Some("create"))
+        .unwrap();
+    assert!(new);
+    assert_eq!(first.expires_at, Some(150));
+
+    let mut store = Store::open(root.path()).unwrap();
+    let (retry, new) = store
+        .create_with_relative_expiry(spec("relative", 10), true, 160, Some(2), 50, Some("create"))
+        .unwrap();
+    assert!(!new);
+    assert_eq!(retry.id, first.id);
+    assert_eq!(retry.expires_at, first.expires_at);
+    assert_eq!(retry.next_at, first.next_at);
+    assert!(retry.completed(160));
+    let mismatch = store
+        .create_with_relative_expiry(spec("relative", 10), true, 160, Some(2), 51, Some("create"))
+        .unwrap_err();
+    assert!(mismatch.to_string().contains("different input"));
+    assert_eq!(store.list().unwrap().len(), 1);
+}
+
+#[test]
 fn upgrade_preserves_paused_jobs_without_reissuing_old_attempts() {
     let root = TempDir::new().unwrap();
     let dir = root.path().join("automation");

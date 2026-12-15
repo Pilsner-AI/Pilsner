@@ -7,6 +7,7 @@ pub use history::{Invocation, Limits, Run};
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Utc};
 use croner::Cron;
+use history::CreationLimits;
 use local_cli::LocalCli;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -277,6 +278,45 @@ impl Store {
         limits: Limits,
         request: Option<&str>,
     ) -> Result<(Schedule, bool)> {
+        self.create_inner(
+            spec,
+            enabled,
+            now,
+            CreationLimits::Absolute(limits),
+            request,
+        )
+    }
+
+    /// Retrying the same relative-expiry request preserves the original deadline.
+    pub fn create_with_relative_expiry(
+        &mut self,
+        spec: Spec,
+        enabled: bool,
+        now: i64,
+        max_runs: Option<u32>,
+        expires_after: i64,
+        request: Option<&str>,
+    ) -> Result<(Schedule, bool)> {
+        self.create_inner(
+            spec,
+            enabled,
+            now,
+            CreationLimits::Relative {
+                max_runs,
+                expires_after,
+            },
+            request,
+        )
+    }
+
+    fn create_inner(
+        &mut self,
+        spec: Spec,
+        enabled: bool,
+        now: i64,
+        requested_limits: CreationLimits,
+        request: Option<&str>,
+    ) -> Result<(Schedule, bool)> {
         spec.validate()?;
         let next = spec.trigger.next(now)?;
         let id = format!("sch_{}", Uuid::new_v4().simple());
@@ -284,10 +324,11 @@ impl Store {
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         if let Some(key) = request
-            && let Some(known) = history::creation(&tx, key, &id, &spec, enabled, &limits)?
+            && let Some(known) = history::creation(&tx, key, &id, &spec, enabled, requested_limits)?
         {
             return Ok((get(&tx, &known)?, false));
         }
+        let limits = requested_limits.resolve(now)?;
         limits.validate(now)?;
         let count: i64 = tx.query_row("SELECT count(*) FROM schedules", [], |r| r.get(0))?;
         ensure!(count < MAX_JOBS, "schedule limit reached");

@@ -190,7 +190,17 @@ def exercise(binary, root):
         assert done["runs"][0] == manual["runs"][0]
         assert done["runs"][0]["id"] != done["runs"][1]["id"]
         assert_prompt(done["runs"][1], "manual dispatch")
+        create_args = ("--key", "same-create-request", "rpc", "schedule.tools.create")
+        expiry_args = {**common, "provider": "codex", "cwd": str(cwd), "expiresIn": "2h"}
+        expiring = cli(*create_args, json.dumps(expiry_args))
+
         cli("daemon", "restart")
+        assert cli(*create_args, json.dumps(expiry_args)) == expiring
+        assert "different input" in cli(
+            *create_args, json.dumps({**expiry_args, "expiresIn": "3h"}), fail=True,
+        )
+        assert call("pause_schedule", id=expiring["id"]) == {"success": True}
+        assert call("delete_schedule", id=expiring["id"]) == {"success": True}
         assert call("inspect_schedule", id=job_id) == done
         assert call("schedule_logs", id=job_id) == {"runs": done["runs"]}
         assert cli(*replay_args) == done
