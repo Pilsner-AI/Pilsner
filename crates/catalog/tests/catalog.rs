@@ -148,6 +148,89 @@ assert not sys.stdin.readline()
 }
 
 #[tokio::test]
+async fn custom_acp_probes_the_effective_environment_and_refreshes_after_binary_replacement() {
+    let parent = TempDir::new().unwrap();
+    let root = parent.path();
+    let bin = root.join("bin");
+    fs::create_dir(&bin).unwrap();
+    let code = r#"
+import json, os, pathlib, sys
+assert sys.argv[1:]==['custom-args','probe-args']
+assert os.environ['NO_BROWSER']=='true' and os.environ['FIXTURE']=='profile'
+pathlib.Path('attempts').open('a').write('x')
+def ask(method):
+    m=json.loads(sys.stdin.readline())
+    assert m['method']==method
+    return m
+def send(id,result):
+    print(json.dumps({'jsonrpc':'2.0','id':id,'result':result}),flush=True)
+init=ask('initialize')
+send(init['id'],{'protocolVersion':1,'agentCapabilities':{'sessionCapabilities':{'close':{}}}})
+new=ask('session/new')
+assert new['params']=={'cwd':os.getcwd(),'mcpServers':[]}
+send(new['id'],{'sessionId':'fixture','models':{'currentModelId':'good','availableModels':[
+  {'modelId':'good','name':'Good','_meta':{'reasoningEfforts':[{'id':'old-low','value':'low','label':'Low'},{'id':'high','label':'High'}]}},
+  {'modelId':'off','name':'Off','_meta':{'supportsReasoningEffort':False}}]},
+  'configOptions':[{'type':'select','category':'thought_level','currentValue':'high','options':[{'value':'high','name':'High'}]},
+                   {'type':'select','category':'mode','currentValue':'plan','options':[{'value':'plan','name':'Plan'}]}]})
+close=ask('session/close')
+assert close['params']=={'sessionId':'fixture'}
+pathlib.Path('closed').touch()
+send(close['id'],{})
+"#;
+    let binary = fixture(&bin, "fake-acp", code);
+    let mut cfg = CatalogConfig::default();
+    let mut profile = Profile::new(Adapter::Acp, "fake-acp");
+    profile.probe = true;
+    profile.args.push("custom-args".into());
+    profile.probe_args.push("probe-args".into());
+    profile
+        .env
+        .insert("PATH".into(), bin.to_string_lossy().into_owned());
+    profile.env.insert("FIXTURE".into(), "profile".into());
+    cfg.profiles.insert("custom".into(), profile);
+    let catalog = Catalog::new(cfg).unwrap();
+    let mut ctx = context(root);
+    ctx.env.insert("FIXTURE".into(), "context".into());
+    ctx.max_age = Duration::from_secs(60);
+    let selected = [String::from("custom")];
+    for request in ["first", "cached"] {
+        let got = catalog
+            .refresh_selected(&ctx, request, Some(&selected))
+            .await;
+        let entry = got
+            .entries
+            .iter()
+            .find(|row| row.provider == "custom")
+            .unwrap();
+        assert_eq!(entry.status, Status::Ready);
+        assert_eq!(entry.models[0].id, "good");
+        assert_eq!(
+            entry.models[0].default_thinking_option_id.as_deref(),
+            Some("high")
+        );
+        assert_eq!(entry.models[0].thinking_options[0].id, "low");
+        assert!(entry.models[1].thinking_options.is_empty());
+        assert_eq!(entry.default_mode_id.as_deref(), Some("plan"));
+    }
+    assert!(root.join("closed").exists());
+    assert_eq!(fs::read_to_string(root.join("attempts")).unwrap(), "x");
+    let replacement = fixture(&bin, "replacement", "raise SystemExit(1)\n");
+    fs::rename(replacement, binary).unwrap();
+    let got = catalog
+        .refresh_selected(&ctx, "replaced", Some(&selected))
+        .await;
+    let entry = got
+        .entries
+        .iter()
+        .find(|row| row.provider == "custom")
+        .unwrap();
+    assert_eq!(entry.status, Status::Ready);
+    assert!(entry.error.is_some());
+    assert_eq!(entry.models[0].id, "good");
+}
+
+#[tokio::test]
 async fn rejects_oversized_discovery_and_keeps_subprocesses_opt_in_for_profiles() {
     let root = TempDir::new().unwrap();
     let path = fixture(

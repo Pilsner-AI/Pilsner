@@ -1,0 +1,19 @@
+# Custom ACP model and mode discovery
+
+Set `probe: true` on a custom ACP profile to permit executable discovery. The
+catalog uses the configured command, `args`, `probe_args`, effective `PATH`,
+profile environment, and requested workspace directory. A probe sets
+`NO_BROWSER=true`, initializes ACP v1, and opens an empty discovery session
+without sending a prompt or attaching MCP servers. It declines server requests
+and closes the temporary session when supported.
+
+The catalog recognizes native legacy model and mode lists, grouped selectors,
+the `thought_level` selector, and model-specific reasoning choices. The
+refresh shares one deadline across all phases, including cleanup. Per-scope
+results are cached in memory, and executable replacement bypasses the cache
+age. A failed attempt reports the error alongside the last successful result
+in that scope. It never probes an unselected or opted-out profile.
+
+The daemon continues to call `Catalog::refresh_selected`. Discovery describes
+available modes; launching with a custom ACP mode still requires a configured
+mode mapping. This probe does not install agents or authenticate accounts.

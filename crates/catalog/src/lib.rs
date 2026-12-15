@@ -16,7 +16,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashMap},
     ffi::OsString,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -153,8 +153,34 @@ pub(crate) struct Discovered {
 #[derive(Clone)]
 struct Cached {
     attempted: Instant,
+    executable: ExecutableStamp,
     success: Option<(Discovered, String)>,
     error: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct ExecutableStamp {
+    path: PathBuf,
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+    #[cfg(unix)]
+    inode: (u64, u64),
+}
+
+impl ExecutableStamp {
+    fn read(path: PathBuf) -> Option<Self> {
+        let metadata = std::fs::metadata(&path).ok()?;
+        Some(Self {
+            path,
+            len: metadata.len(),
+            modified: metadata.modified().ok(),
+            #[cfg(unix)]
+            inode: {
+                use std::os::unix::fs::MetadataExt;
+                (metadata.dev(), metadata.ino())
+            },
+        })
+    }
 }
 
 type Cache = HashMap<(String, [u8; 32]), Cached>;
@@ -268,19 +294,21 @@ impl Catalog {
                         || !p.enabled
                         || !p.probe
                         || p.adapter == Adapter::Claude
-                        || cache
-                            .get(&(id.clone(), fingerprint))
-                            .is_some_and(|c| c.attempted.elapsed() < context.max_age)
                     {
                         return None;
                     }
-                    let program = resolved_for_probe(&p.command, context)?;
-                    Some((id.clone(), entry.profile.clone(), program))
+                    let executable = ExecutableStamp::read(resolved_for_probe(p, context)?)?;
+                    if cache.get(&(id.clone(), fingerprint)).is_some_and(|c| {
+                        c.executable == executable && c.attempted.elapsed() < context.max_age
+                    }) {
+                        return None;
+                    }
+                    Some((id.clone(), entry.profile.clone(), executable))
                 })
                 .collect()
         };
         let mut jobs = stream::iter(desired)
-            .map(|(id, profile, program)| {
+            .map(|(id, profile, executable)| {
                 let context = context.clone();
                 async move {
                     let result = if deadline <= tokio::time::Instant::now() {
@@ -288,7 +316,7 @@ impl Catalog {
                     } else {
                         match tokio::time::timeout_at(
                             deadline,
-                            probe::run(&id, &profile, &program, &context),
+                            probe::run(&id, &profile, &executable.path, &context, deadline),
                         )
                         .await
                         {
@@ -297,11 +325,11 @@ impl Catalog {
                             Err(_) => Err("Provider catalog probe timed out".to_owned()),
                         }
                     };
-                    (id, result)
+                    (id, executable, result)
                 }
             })
             .buffer_unordered(4);
-        while let Some((id, result)) = jobs.next().await {
+        while let Some((id, executable, result)) = jobs.next().await {
             let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
             let key = (id.clone(), fingerprint);
             if !cache.contains_key(&key)
@@ -315,10 +343,12 @@ impl Catalog {
             }
             let entry = cache.entry(key).or_insert_with(|| Cached {
                 attempted: Instant::now(),
+                executable: executable.clone(),
                 success: None,
                 error: None,
             });
             entry.attempted = Instant::now();
+            entry.executable = executable;
             match result {
                 Ok(result) => {
                     entry.success = Some((result, timestamp()));
@@ -387,8 +417,7 @@ impl Catalog {
         context: &DiscoveryContext,
     ) -> Entry {
         let profile = &configured.profile;
-        let resolved =
-            resolve_command(&profile.command, &context.cwd, &context.search_path).is_some();
+        let resolved = resolved_for_probe(profile, context).is_some();
         let success = cached.and_then(|c| c.success.as_ref());
         let mut catalog = success.map(|(v, _)| v.clone()).unwrap_or_default();
         let probe = profile.probe && profile.adapter != Adapter::Claude;
@@ -546,6 +575,19 @@ fn add_native_mode(adapter: Adapter, mode: &str, args: &mut Vec<String>) -> Resu
 }
 
 /// Resolve one configured executable against the explicit discovery PATH.
-pub(crate) fn resolved_for_probe(program: &Path, context: &DiscoveryContext) -> Option<PathBuf> {
-    resolve_command(program, &context.cwd, &context.search_path)
+fn resolved_for_probe(profile: &Profile, context: &DiscoveryContext) -> Option<PathBuf> {
+    let path = profile
+        .env
+        .iter()
+        .find(|(key, _)| {
+            if cfg!(windows) {
+                key.eq_ignore_ascii_case("PATH")
+            } else {
+                key.as_str() == "PATH"
+            }
+        })
+        .map_or(context.search_path.as_os_str(), |(_, path)| {
+            std::ffi::OsStr::new(path)
+        });
+    resolve_command(&profile.command, &context.cwd, path)
 }

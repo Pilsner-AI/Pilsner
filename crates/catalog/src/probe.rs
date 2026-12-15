@@ -1,10 +1,11 @@
 use crate::{Adapter, Discovered, DiscoveryContext, Mode, Model, Profile, ThinkingOption};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
-use std::{collections::HashSet, path::Path, process::Stdio};
+use std::{collections::HashSet, path::Path, process::Stdio, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     process::{ChildStdin, ChildStdout, Command},
+    time::{Instant, timeout_at},
 };
 
 const MAX_LINE: usize = 256 * 1024;
@@ -17,6 +18,7 @@ pub(crate) async fn run(
     profile: &Profile,
     program: &Path,
     context: &DiscoveryContext,
+    deadline: Instant,
 ) -> Result<Discovered> {
     ensure!(
         context.cwd.is_absolute(),
@@ -39,7 +41,9 @@ pub(crate) async fn run(
         Adapter::Codex => {
             command.arg("app-server");
         }
-        Adapter::Acp => (),
+        Adapter::Acp => {
+            command.env("NO_BROWSER", "true");
+        }
         Adapter::Pi => {
             command.args(["--mode", "rpc", "--no-session"]);
         }
@@ -105,14 +109,26 @@ pub(crate) async fn run(
     };
     let result = match profile.adapter {
         Adapter::Codex => codex(id, &mut rpc).await,
-        Adapter::Acp => acp(id, &mut rpc, &context.cwd).await,
+        Adapter::Acp => acp(id, &mut rpc, &context.cwd, deadline).await,
         Adapter::Pi | Adapter::Omp => pi(id, &mut rpc).await,
         _ => unreachable!(),
     };
     drop(rpc);
+    if profile.adapter == Adapter::Acp
+        && result.is_ok()
+        && timeout_at(cleanup_deadline(deadline), child.wait())
+            .await
+            .is_ok_and(|wait| wait.is_ok())
+    {
+        return finish(result?);
+    }
     let _ = child.start_kill();
     let _ = child.wait().await;
     finish(result?)
+}
+
+fn cleanup_deadline(deadline: Instant) -> Instant {
+    (Instant::now() + Duration::from_millis(100)).min(deadline - Duration::from_millis(10))
 }
 
 fn finish(mut result: Discovered) -> Result<Discovered> {
@@ -176,6 +192,12 @@ impl Rpc {
             let Ok(value) = serde_json::from_slice::<Value>(&self.scratch) else {
                 continue;
             };
+            if value.get("method").is_some() {
+                if let Some(request_id) = value.get("id") {
+                    self.send(json!({"jsonrpc":"2.0","id":request_id,"error":{"code":-32601,"message":"Catalog discovery does not expose client methods"}})).await?;
+                }
+                continue;
+            }
             if value.get("id") != Some(id) {
                 continue;
             }
@@ -312,7 +334,7 @@ async fn pi(id: &str, rpc: &mut Rpc) -> Result<Discovered> {
     })
 }
 
-async fn acp(id: &str, rpc: &mut Rpc, cwd: &Path) -> Result<Discovered> {
+async fn acp(id: &str, rpc: &mut Rpc, cwd: &Path, deadline: Instant) -> Result<Discovered> {
     let init=rpc.request(1,"initialize",json!({
         "protocolVersion":1,"clientCapabilities":{},
         "clientInfo":{"name":"pilsner","title":"Pilsner","version":env!("CARGO_PKG_VERSION")}
@@ -334,20 +356,27 @@ async fn acp(id: &str, rpc: &mut Rpc, cwd: &Path) -> Result<Discovered> {
         .pointer("/agentCapabilities/sessionCapabilities/close")
         .is_some_and(|v| !v.is_null())
     {
-        let _=rpc.send(json!({"jsonrpc":"2.0","id":3,"method":"session/close","params":{"sessionId":result["sessionId"]}})).await;
+        let _ = timeout_at(
+            cleanup_deadline(deadline),
+            rpc.request(3, "session/close", json!({"sessionId":result["sessionId"]})),
+        )
+        .await;
     }
     let model_state = &result["models"];
     let mode_state = &result["modes"];
-    let (model_select, model_options) = options(&result, "model");
-    let (mode_select, mode_options) = options(&result, "mode");
-    let default_model = text(model_state, "currentModelId").or(model_select);
-    let default_mode = text(mode_state, "currentModeId")
-        .or(mode_select)
-        .map(str::to_owned);
-    let models = if let Some(available) = model_state["availableModels"]
+    let (model_select, model_options) = options(&result, "model")?;
+    let (mode_select, mode_options) = options(&result, "mode")?;
+    let (thinking_default, thinking_options) = options(&result, "thought_level")?;
+    let default_model;
+    let mut models: Vec<_> = if let Some(available) = model_state["availableModels"]
         .as_array()
         .filter(|list| !list.is_empty())
     {
+        ensure!(
+            available.len() <= MAX_ENTRIES,
+            "ACP models exceeded entry limit"
+        );
+        default_model = text(model_state, "currentModelId");
         available
             .iter()
             .filter_map(|item| {
@@ -355,24 +384,38 @@ async fn acp(id: &str, rpc: &mut Rpc, cwd: &Path) -> Result<Discovered> {
                 let mut model = Model::basic(id, model_id, text(item, "name").unwrap_or(model_id));
                 model.description = text(item, "description").map(str::to_owned);
                 model.is_default = Some(model_id) == default_model;
+                apply_acp_thinking(
+                    &mut model,
+                    &item["_meta"],
+                    thinking_default,
+                    &thinking_options,
+                );
                 Some(model)
             })
             .collect()
     } else {
+        default_model = model_select;
         model_options
             .into_iter()
-            .map(|(value, name, desc)| {
-                let mut model = Model::basic(id, value, name);
-                model.description = desc.map(str::to_owned);
-                model.is_default = Some(value) == default_model;
+            .map(|choice| {
+                let mut model = Model::basic(id, choice.id, choice.name);
+                model.description = choice.desc.map(str::to_owned);
+                model.is_default = Some(choice.id) == default_model;
+                apply_acp_thinking(&mut model, choice.meta, thinking_default, &thinking_options);
                 model
             })
             .collect()
     };
-    let modes = if let Some(available) = mode_state["availableModes"]
+    let default_mode;
+    let modes: Vec<_> = if let Some(available) = mode_state["availableModes"]
         .as_array()
         .filter(|list| !list.is_empty())
     {
+        ensure!(
+            available.len() <= MAX_ENTRIES,
+            "ACP modes exceeded entry limit"
+        );
+        default_mode = text(mode_state, "currentModeId");
         available
             .iter()
             .filter_map(|item| {
@@ -385,49 +428,139 @@ async fn acp(id: &str, rpc: &mut Rpc, cwd: &Path) -> Result<Discovered> {
             })
             .collect()
     } else {
+        default_mode = mode_select;
         mode_options
             .into_iter()
-            .map(|(id, name, desc)| Mode {
-                id: id.into(),
-                label: name.into(),
-                description: desc.map(str::to_owned),
+            .map(|choice| Mode {
+                id: choice.id.into(),
+                label: choice.name.into(),
+                description: choice.desc.map(str::to_owned),
             })
             .collect()
     };
+    ensure!(
+        model_state["availableModels"]
+            .as_array()
+            .is_none_or(|v| v.is_empty())
+            || !models.is_empty(),
+        "ACP model catalog has no valid entries"
+    );
+    ensure!(
+        mode_state["availableModes"]
+            .as_array()
+            .is_none_or(|v| v.is_empty())
+            || !modes.is_empty(),
+        "ACP mode catalog has no valid entries"
+    );
+    if let Some(default) = default_model {
+        for model in &mut models {
+            model.is_default = model.id == default;
+        }
+    }
     Ok(Discovered {
         models,
+        default_mode: default_mode
+            .filter(|id| modes.iter().any(|mode| mode.id == *id))
+            .map(str::to_owned),
         modes,
-        default_mode,
     })
 }
 
-type Options<'a> = (Option<&'a str>, Vec<(&'a str, &'a str, Option<&'a str>)>);
+struct Choice<'a> {
+    id: &'a str,
+    name: &'a str,
+    desc: Option<&'a str>,
+    meta: &'a Value,
+}
 
-fn options<'a>(session: &'a Value, category: &str) -> Options<'a> {
+fn options<'a>(session: &'a Value, category: &str) -> Result<(Option<&'a str>, Vec<Choice<'a>>)> {
     let Some(selector) = session["configOptions"].as_array().and_then(|options| {
         options
             .iter()
             .find(|opt| opt["category"] == category && opt["type"] == "select")
     }) else {
-        return (None, Vec::new());
+        return Ok((None, Vec::new()));
     };
     let mut options = Vec::new();
     if let Some(list) = selector["options"].as_array() {
         for item in list {
             if let Some(group) = item["options"].as_array() {
-                options.extend(group.iter().filter_map(choice));
+                options.extend(group.iter().filter_map(choice).take(MAX_ENTRIES + 1));
             } else if let Some(choice) = choice(item) {
                 options.push(choice);
             }
-            if options.len() > MAX_ENTRIES {
-                break;
-            }
+            ensure!(
+                options.len() <= MAX_ENTRIES,
+                "ACP selector exceeded entry limit"
+            );
         }
     }
-    (text(selector, "currentValue"), options)
+    Ok((text(selector, "currentValue"), options))
 }
 
-fn choice(v: &Value) -> Option<(&str, &str, Option<&str>)> {
+fn choice(v: &Value) -> Option<Choice<'_>> {
     let id = text(v, "value")?;
-    Some((id, text(v, "name").unwrap_or(id), text(v, "description")))
+    Some(Choice {
+        id,
+        name: text(v, "name").unwrap_or(id),
+        desc: text(v, "description"),
+        meta: &v["_meta"],
+    })
+}
+
+fn apply_acp_thinking(
+    model: &mut Model,
+    meta: &Value,
+    session_default: Option<&str>,
+    choices: &[Choice<'_>],
+) {
+    let efforts = meta["reasoningEfforts"].as_array();
+    if meta["supportsReasoningEffort"] == false || efforts.is_some_and(Vec::is_empty) {
+        return;
+    }
+    if let Some(efforts) = efforts.filter(|efforts| efforts.len() <= 16) {
+        let mut ids = HashSet::new();
+        let items: Vec<_> = efforts
+            .iter()
+            .filter_map(|item| {
+                let id = text(item, "value").or_else(|| text(item, "id"))?;
+                ids.insert(id).then(|| ThinkingOption {
+                    id: id.into(),
+                    label: text(item, "label").unwrap_or(id).into(),
+                    description: text(item, "description").map(str::to_owned),
+                })
+            })
+            .collect();
+        if items.len() == efforts.len() {
+            let marked = efforts
+                .iter()
+                .find(|effort| effort["default"] == true)
+                .and_then(|effort| text(effort, "value").or_else(|| text(effort, "id")));
+            model.default_thinking_option_id = [
+                session_default.filter(|_| model.is_default),
+                text(meta, "reasoningEffort"),
+                marked,
+            ]
+            .into_iter()
+            .flatten()
+            .find(|id| ids.contains(id))
+            .map(str::to_owned);
+            model.thinking_options = items;
+            return;
+        }
+    }
+    let mut seen = HashSet::new();
+    model.thinking_options = choices
+        .iter()
+        .filter(|item| seen.insert(item.id))
+        .take(16)
+        .map(|item| ThinkingOption {
+            id: item.id.into(),
+            label: item.name.into(),
+            description: item.desc.map(str::to_owned),
+        })
+        .collect();
+    model.default_thinking_option_id = session_default
+        .filter(|id| model.thinking_options.iter().any(|option| option.id == *id))
+        .map(str::to_owned);
 }
