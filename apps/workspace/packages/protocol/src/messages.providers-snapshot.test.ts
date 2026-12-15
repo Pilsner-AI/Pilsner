@@ -1,4 +1,6 @@
 import { describe, expect, test } from "vitest";
+// Pilsner: load the generated validator during collection, outside the assertion deadline.
+import { validateWSOutboundMessage } from "./validation/ws-outbound.js";
 import {
   GetProvidersSnapshotRequestMessageSchema,
   GetProvidersSnapshotResponseMessageSchema,
@@ -102,8 +104,7 @@ describe("provider snapshot message schemas", () => {
   });
 });
 
-test("accepts a bodyless announcement with separate discovery freshness", async () => {
-  const { validateWSOutboundMessage } = await import("./validation/ws-outbound.js");
+test("accepts a bodyless announcement with separate discovery freshness", () => {
   const message = {
     type: "providers_snapshot_update",
     payload: {
