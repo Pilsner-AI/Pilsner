@@ -206,12 +206,14 @@ impl Host {
                 let mut result = json!({"ok":true});
                 let message = if method == "agent.send" {
                     let prompt = payload["prompt"].as_str().context("missing prompt")?;
-                    if let Some(notify) = &notify
+                    let permit = if let Some(notify) = &notify
                         && !db.has_message_receipt(&key)?
                     {
                         notify.check(db, &record.workspace_id)?;
-                        completion.check_capacity()?;
-                    }
+                        Some(completion.reserve()?)
+                    } else {
+                        None
+                    };
                     let (message, new) = db.enqueue_with_intent(
                         &id,
                         &key,
@@ -234,8 +236,8 @@ impl Host {
                         }
                         return Ok((None, result, behavior));
                     }
-                    if let Some(notify) = notify {
-                        completion.register(notify, &id, &message, actor.clone());
+                    if let Some((notify, permit)) = notify.zip(permit) {
+                        completion.register(notify, &id, &message, actor.clone(), permit);
                         result["completionRegistered"] = json!(true);
                     }
                     if running && behavior == SendBehavior::Interrupt {

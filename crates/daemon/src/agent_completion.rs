@@ -40,6 +40,7 @@ struct Notice {
     target: String,
     message: String,
     actor: Principal,
+    permit: mpsc::OwnedPermit<Agent>,
 }
 
 #[derive(Default)]
@@ -48,34 +49,54 @@ struct State {
     running: HashMap<String, Vec<Notice>>,
 }
 
-#[derive(Clone, Default)]
-pub(super) struct Registrations(Arc<std::sync::Mutex<State>>);
+#[derive(Clone)]
+pub(super) struct Registrations {
+    state: Arc<std::sync::Mutex<State>>,
+    wakes: mpsc::Sender<Agent>,
+}
 
 impl Registrations {
-    // Admission and registration both happen on the database actor.
-    pub(super) fn check_capacity(&self) -> Result<()> {
-        let state = self.0.lock().unwrap();
-        ensure!(
-            state.queued.len() + state.running.values().map(Vec::len).sum::<usize>() < LIMIT,
-            "too many pending agent completion notifications"
-        );
-        Ok(())
+    pub(super) fn new() -> (Self, mpsc::Receiver<Agent>) {
+        let (wakes, receiver) = mpsc::channel(LIMIT);
+        (
+            Self {
+                state: Default::default(),
+                wakes,
+            },
+            receiver,
+        )
     }
 
-    pub(super) fn register(&self, request: Request, target: &str, message: &str, actor: Principal) {
-        self.0.lock().unwrap().queued.insert(
+    // Reserve room before accepting the operation. Dropping an unconsumed
+    // registration frees its slot; delivering one transfers it to the wake queue.
+    pub(super) fn reserve(&self) -> Result<mpsc::OwnedPermit<Agent>> {
+        self.wakes.clone().try_reserve_owned().map_err(|_| {
+            anyhow::anyhow!("local agent completion notification capacity unavailable")
+        })
+    }
+
+    pub(super) fn register(
+        &self,
+        request: Request,
+        target: &str,
+        message: &str,
+        actor: Principal,
+        permit: mpsc::OwnedPermit<Agent>,
+    ) {
+        self.state.lock().unwrap().queued.insert(
             message.to_owned(),
             Notice {
                 request,
                 target: target.to_owned(),
                 message: message.to_owned(),
                 actor,
+                permit,
             },
         );
     }
 
     pub(super) fn activate(&self, target: &str, message: &str) {
-        let mut state = self.0.lock().unwrap();
+        let mut state = self.state.lock().unwrap();
         if let Some(notice) = state.queued.remove(message)
             && notice.target == target
         {
@@ -88,11 +109,11 @@ impl Registrations {
     }
 
     pub(super) fn withdraw(&self, message: &str) {
-        self.0.lock().unwrap().queued.remove(message);
+        self.state.lock().unwrap().queued.remove(message);
     }
 
     pub(super) fn hold(&self, target: &str) {
-        self.0
+        self.state
             .lock()
             .unwrap()
             .queued
@@ -102,7 +123,7 @@ impl Registrations {
     // A stop or close also revokes all callbacks requested by that caller.
     // Preserve observations of its running turn for other callers.
     pub(super) fn stop(&self, agent: &str) {
-        let mut state = self.0.lock().unwrap();
+        let mut state = self.state.lock().unwrap();
         state
             .queued
             .retain(|_, n| n.target != agent && n.request.caller != agent);
@@ -113,7 +134,7 @@ impl Registrations {
     }
 
     pub(super) fn archive_workspace(&self, workspace: &str) {
-        let mut state = self.0.lock().unwrap();
+        let mut state = self.state.lock().unwrap();
         state.queued.retain(|_, n| n.request.workspace != workspace);
         state.running.retain(|_, notices| {
             notices.retain(|n| n.request.workspace != workspace);
@@ -125,7 +146,6 @@ impl Registrations {
 #[derive(Clone)]
 pub(super) struct Delivery {
     pub(super) registrations: Registrations,
-    pub(super) wakes: mpsc::UnboundedSender<Agent>,
     pub(super) grants: access::DispatchGrants,
     pub(super) policy: Arc<dyn access::AccessPolicy>,
     pub(super) stop: watch::Receiver<bool>,
@@ -141,7 +161,13 @@ impl Delivery {
             "cancelled" => "cancelled",
             _ => return,
         };
-        let notices = self.registrations.0.lock().unwrap().running.remove(target);
+        let notices = self
+            .registrations
+            .state
+            .lock()
+            .unwrap()
+            .running
+            .remove(target);
         if kind != "completed" && !(kind == "cancelled" && replacing) {
             self.registrations.hold(target);
         }
@@ -161,6 +187,7 @@ impl Delivery {
             target,
             message,
             actor,
+            permit,
         } = notice;
         let recipient = db.agent(&target)?;
         ensure!(!recipient.archived, "target agent is archived");
@@ -182,7 +209,7 @@ impl Delivery {
         let (id, fresh) = db.enqueue_with_message(&request.caller, &key, &text, Some(&key))?;
         if fresh {
             self.grants.assign(&request.caller, &id, actor);
-            let _ = self.wakes.send(db.agent(&request.caller)?);
+            permit.send(db.agent(&request.caller)?);
         }
         Ok(())
     }
@@ -196,17 +223,13 @@ impl Host {
     pub(super) fn completion_delivery(&self) -> Delivery {
         Delivery {
             registrations: self.completion.clone(),
-            wakes: self.completion_wakes.clone(),
             grants: self.grants.clone(),
             policy: self.policy.clone(),
             stop: self.stop.subscribe(),
         }
     }
 
-    pub(super) async fn wake_completion_callers(
-        self: Arc<Self>,
-        mut wakes: mpsc::UnboundedReceiver<Agent>,
-    ) {
+    pub(super) async fn wake_completion_callers(self: Arc<Self>, mut wakes: mpsc::Receiver<Agent>) {
         let mut stop = self.stop.subscribe();
         while !*stop.borrow() {
             let caller = tokio::select! {

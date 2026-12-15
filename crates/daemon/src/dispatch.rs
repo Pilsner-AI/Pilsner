@@ -571,12 +571,14 @@ impl Host {
                                 id
                             }
                         };
-                        if let Some(notify) = &notify
+                        let permit = if let Some(notify) = &notify
                             && !db.has_agent_receipt(&key)?
                         {
                             notify.check(db, &workspace_id)?;
-                            completion.check_capacity()?;
-                        }
+                            Some(completion.reserve()?)
+                        } else {
+                            None
+                        };
                         let (agent, created) = db.create_agent_with_parts(
                             &key,
                             Agent {
@@ -610,8 +612,14 @@ impl Host {
                                 .into_iter()
                                 .next()
                                 .context("initial message missing")?;
-                            if let Some(notify) = notify {
-                                completion.register(notify, &agent.id, &msg.id, principal.clone());
+                            if let Some((notify, permit)) = notify.zip(permit) {
+                                completion.register(
+                                    notify,
+                                    &agent.id,
+                                    &msg.id,
+                                    principal.clone(),
+                                    permit,
+                                );
                             }
                             grants.assign(&agent.id, &msg.id, principal);
                         }
