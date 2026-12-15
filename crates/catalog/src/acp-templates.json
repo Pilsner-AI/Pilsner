@@ -1,0 +1,367 @@
+[
+  {
+    "id": "agoragentic-acp",
+    "title": "Agoragentic",
+    "command": [
+      "npx",
+      "-y",
+      "agoragentic-mcp@1.3.6",
+      "--acp"
+    ]
+  },
+  {
+    "id": "amp-acp",
+    "title": "Amp",
+    "command": [
+      "amp-acp"
+    ]
+  },
+  {
+    "id": "auggie",
+    "title": "Auggie CLI",
+    "command": [
+      "npx",
+      "-y",
+      "@augmentcode/auggie@0.36.0",
+      "--acp"
+    ]
+  },
+  {
+    "id": "autohand",
+    "title": "Autohand Code",
+    "command": [
+      "npx",
+      "-y",
+      "@autohandai/autohand-acp@0.2.1"
+    ]
+  },
+  {
+    "id": "cline",
+    "title": "Cline",
+    "command": [
+      "npx",
+      "-y",
+      "cline@3.0.73",
+      "--acp"
+    ]
+  },
+  {
+    "id": "codebuddy-code",
+    "title": "Codebuddy Code",
+    "command": [
+      "codebuddy",
+      "--acp"
+    ]
+  },
+  {
+    "id": "codewhale",
+    "title": "CodeWhale",
+    "command": [
+      "codewhale",
+      "serve",
+      "--acp"
+    ]
+  },
+  {
+    "id": "cortex-code",
+    "title": "Cortex Code",
+    "command": [
+      "cortex",
+      "acp",
+      "serve"
+    ]
+  },
+  {
+    "id": "corust-agent",
+    "title": "Corust Agent",
+    "command": [
+      "corust-agent-acp"
+    ]
+  },
+  {
+    "id": "crow-cli",
+    "title": "crow-cli",
+    "command": [
+      "crow-cli",
+      "acp"
+    ]
+  },
+  {
+    "id": "cursor",
+    "title": "Cursor",
+    "command": [
+      "cursor-agent",
+      "acp"
+    ]
+  },
+  {
+    "id": "deepagents",
+    "title": "DeepAgents",
+    "command": [
+      "npx",
+      "-y",
+      "deepagents-acp@0.1.36"
+    ]
+  },
+  {
+    "id": "devin",
+    "title": "Devin CLI",
+    "command": [
+      "devin",
+      "acp"
+    ]
+  },
+  {
+    "id": "dimcode",
+    "title": "DimCode",
+    "command": [
+      "npx",
+      "-y",
+      "dimcode@0.5.21",
+      "acp"
+    ]
+  },
+  {
+    "id": "dirac",
+    "title": "Dirac",
+    "command": [
+      "npx",
+      "-y",
+      "dirac-cli@0.5.23",
+      "--acp"
+    ]
+  },
+  {
+    "id": "factory-droid",
+    "title": "Factory Droid",
+    "command": [
+      "npx",
+      "-y",
+      "droid@1.20.0",
+      "exec",
+      "--output-format",
+      "acp-daemon"
+    ]
+  },
+  {
+    "id": "fast-agent",
+    "title": "fast-agent",
+    "command": [
+      "uvx",
+      "--from",
+      "fast-agent-acp==0.10.47",
+      "fast-agent-acp",
+      "-x"
+    ]
+  },
+  {
+    "id": "fx",
+    "title": "fx",
+    "command": [
+      "fx",
+      "acp"
+    ]
+  },
+  {
+    "id": "gemini",
+    "title": "Gemini CLI",
+    "command": [
+      "npx",
+      "-y",
+      "@google/gemini-cli@0.65.0",
+      "--acp"
+    ]
+  },
+  {
+    "id": "gjc",
+    "title": "Gajae Code",
+    "command": [
+      "gjc",
+      "acp"
+    ]
+  },
+  {
+    "id": "glm-acp-agent",
+    "title": "GLM Agent",
+    "command": [
+      "npx",
+      "-y",
+      "glm-acp-agent@1.15.0"
+    ]
+  },
+  {
+    "id": "goose",
+    "title": "goose",
+    "command": [
+      "goose",
+      "acp"
+    ]
+  },
+  {
+    "id": "grok",
+    "title": "Grok",
+    "command": [
+      "grok",
+      "agent",
+      "stdio"
+    ]
+  },
+  {
+    "id": "hermes",
+    "title": "Hermes",
+    "command": [
+      "hermes",
+      "acp"
+    ]
+  },
+  {
+    "id": "hoplite",
+    "title": "Hoplite",
+    "command": [
+      "hoplite",
+      "acp"
+    ]
+  },
+  {
+    "id": "junie",
+    "title": "Junie",
+    "command": [
+      "junie",
+      "--acp",
+      "true"
+    ]
+  },
+  {
+    "id": "kilo",
+    "title": "Kilo",
+    "command": [
+      "kilo",
+      "acp"
+    ]
+  },
+  {
+    "id": "kiro",
+    "title": "Kiro CLI",
+    "command": [
+      "kiro-cli",
+      "acp"
+    ]
+  },
+  {
+    "id": "kimi",
+    "title": "Kimi Code CLI",
+    "command": [
+      "kimi",
+      "acp"
+    ]
+  },
+  {
+    "id": "minimax-code",
+    "title": "MiniMax Code",
+    "command": [
+      "npx",
+      "-y",
+      "-p",
+      "@minimax-ai/code@0.6.13",
+      "mcode",
+      "acp"
+    ]
+  },
+  {
+    "id": "minion-code",
+    "title": "Minion Code",
+    "command": [
+      "uvx",
+      "--from",
+      "minion-code==0.1.45",
+      "minion-code",
+      "acp"
+    ]
+  },
+  {
+    "id": "mistral-vibe",
+    "title": "Mistral Vibe",
+    "command": [
+      "vibe-acp"
+    ]
+  },
+  {
+    "id": "nova",
+    "title": "Nova",
+    "command": [
+      "npx",
+      "-y",
+      "@compass-ai/nova@1.1.59",
+      "acp"
+    ]
+  },
+  {
+    "id": "poolside",
+    "title": "Poolside",
+    "command": [
+      "pool",
+      "acp"
+    ]
+  },
+  {
+    "id": "qoder",
+    "title": "Qoder CLI",
+    "command": [
+      "npx",
+      "-y",
+      "@qoder-ai/qodercli@1.1.78",
+      "--acp"
+    ]
+  },
+  {
+    "id": "qwen-code",
+    "title": "Qwen Code",
+    "command": [
+      "npx",
+      "-y",
+      "@qwen-code/qwen-code@0.26.0",
+      "--acp",
+      "--experimental-skills"
+    ]
+  },
+  {
+    "id": "sigit",
+    "title": "siGit Code",
+    "command": [
+      "sigit"
+    ]
+  },
+  {
+    "id": "stakpak",
+    "title": "Stakpak",
+    "command": [
+      "stakpak",
+      "acp"
+    ]
+  },
+  {
+    "id": "traecli",
+    "title": "TRAE CLI",
+    "command": [
+      "traecli",
+      "acp",
+      "serve"
+    ]
+  },
+  {
+    "id": "vtcode",
+    "title": "VT Code",
+    "command": [
+      "vtcode",
+      "acp"
+    ]
+  },
+  {
+    "id": "copilot",
+    "title": "Copilot",
+    "command": [
+      "copilot",
+      "--acp"
+    ]
+  }
+]
