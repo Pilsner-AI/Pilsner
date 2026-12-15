@@ -5,7 +5,7 @@ use pilsner_providers::{
 };
 pub use pilsner_providers::{
     PermissionChoice, PermissionEvent, PermissionId, PermissionKind, PermissionListener,
-    PermissionReason, PermissionRequest, PermissionResolution,
+    PermissionReason, PermissionRequest, PermissionResolution, PromptImage,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -25,6 +25,12 @@ pub enum SendBehavior {
 pub struct PendingPrompt {
     pub id: u64,
     pub prompt: String,
+}
+
+struct QueuedPrompt {
+    id: u64,
+    prompt: String,
+    images: Vec<PromptImage>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,6 +74,7 @@ enum Command {
     SteerActive(String, oneshot::Sender<Result<bool, RuntimeError>>),
     Send {
         prompt: String,
+        images: Vec<PromptImage>,
         behavior: SendBehavior,
         reply: oneshot::Sender<Result<u64, RuntimeError>>,
     },
@@ -84,11 +91,11 @@ enum Command {
 enum InFlight {
     SteerActive(oneshot::Sender<Result<bool, RuntimeError>>),
     Steer {
-        item: PendingPrompt,
+        item: QueuedPrompt,
         reply: oneshot::Sender<Result<u64, RuntimeError>>,
     },
     Replace {
-        item: PendingPrompt,
+        item: QueuedPrompt,
         reply: oneshot::Sender<Result<u64, RuntimeError>>,
     },
     Stop {
@@ -107,8 +114,8 @@ struct Active {
 struct Actor {
     template: LaunchRequest,
     active: Option<Active>,
-    queue: VecDeque<PendingPrompt>,
-    replacement: Option<PendingPrompt>,
+    queue: VecDeque<QueuedPrompt>,
+    replacement: Option<QueuedPrompt>,
     held: bool,
     next_id: u64,
     events: broadcast::Sender<RuntimeEvent>,
@@ -139,12 +146,13 @@ impl AgentRuntime {
     }
 
     fn start_actor(
-        template: LaunchRequest,
+        mut template: LaunchRequest,
         sink: Option<mpsc::Sender<RuntimeEvent>>,
         permissions: Option<PermissionListener>,
     ) -> Self {
         let (commands, command_rx) = mpsc::channel(64);
         let (events, _) = broadcast::channel(512);
+        template.images.clear();
         let actor = Actor {
             template,
             active: None,
@@ -165,10 +173,20 @@ impl AgentRuntime {
     }
 
     pub async fn send(&self, prompt: String, behavior: SendBehavior) -> Result<u64, RuntimeError> {
+        self.send_with_images(prompt, Vec::new(), behavior).await
+    }
+
+    pub async fn send_with_images(
+        &self,
+        prompt: String,
+        images: Vec<PromptImage>,
+        behavior: SendBehavior,
+    ) -> Result<u64, RuntimeError> {
         let (reply, result) = oneshot::channel();
         self.commands
             .send(Command::Send {
                 prompt,
+                images,
                 behavior,
                 reply,
             })
@@ -251,7 +269,7 @@ impl Actor {
         }
     }
 
-    async fn enqueue(&mut self, item: PendingPrompt) -> Result<u64, RuntimeError> {
+    async fn enqueue(&mut self, item: QueuedPrompt) -> Result<u64, RuntimeError> {
         if self.queue.len() >= QUEUE_LIMIT {
             return Err(RuntimeError::QueueFull);
         }
@@ -266,13 +284,21 @@ impl Actor {
             active_turn: self.active.as_ref().map(|active| active.id),
             session_id: self.template.session_id.clone(),
             held: self.held,
-            queue: self.queue.iter().cloned().collect(),
+            queue: self
+                .queue
+                .iter()
+                .map(|item| PendingPrompt {
+                    id: item.id,
+                    prompt: item.prompt.clone(),
+                })
+                .collect(),
         }
     }
 
-    async fn start(&mut self, item: PendingPrompt) -> Result<(), ProviderError> {
+    async fn start(&mut self, item: QueuedPrompt) -> Result<(), ProviderError> {
         let mut request = self.template.clone();
         request.prompt = item.prompt;
+        request.images = item.images;
         let started = if let Some(listener) = &self.permissions {
             launch_with_permissions(request, listener.clone()).await
         } else {
@@ -324,7 +350,7 @@ impl Actor {
             }
             tokio::select! {
                 command = commands.recv() => match command {
-                    Some(Command::Send { prompt, behavior, reply }) => self.send(prompt, behavior, reply, &done).await,
+                    Some(Command::Send { prompt, images, behavior, reply }) => self.send(prompt, images, behavior, reply, &done).await,
                     Some(Command::SteerActive(prompt,reply)) => {
                         if let Some(turn)=self.active.as_mut().filter(|t|t.action.is_none() && t.terminal.is_none()){
                             let control=turn.control.clone();
@@ -372,14 +398,21 @@ impl Actor {
     async fn send(
         &mut self,
         prompt: String,
+        images: Vec<PromptImage>,
         behavior: SendBehavior,
         reply: oneshot::Sender<Result<u64, RuntimeError>>,
         done: &mpsc::Sender<(u64, Result<(), ProviderError>)>,
     ) {
+        if let Err(error) = self.template.provider.validate_prompt_images(&images) {
+            let _ = reply.send(Err(error.into()));
+            return;
+        }
         let id = self.next_id;
         self.next_id += 1;
-        let item = PendingPrompt { id, prompt };
-        if behavior == SendBehavior::Queue {
+        let item = QueuedPrompt { id, prompt, images };
+        if behavior == SendBehavior::Queue
+            || (behavior == SendBehavior::Steer && !item.images.is_empty())
+        {
             let result = self.enqueue(item).await;
             if result.is_ok() {
                 self.set_held(false).await;

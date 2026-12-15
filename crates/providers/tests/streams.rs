@@ -32,6 +32,86 @@ fn codex_frames(cwd: &Path) -> Vec<serde_json::Value> {
 }
 
 #[tokio::test]
+async fn prompt_images_reach_each_native_transport_and_refuse_unsupported_routes() {
+    let image = pilsner_providers::PromptImage {
+        data: "Zml4dHVyZQ==".into(),
+        mime_type: "image/png".into(),
+    };
+    assert!(!format!("{image:?}").contains(&image.data));
+    let inline = serde_json::json!({"type":"image","data":image.data,"mimeType":"image/png"});
+    for provider in [
+        Provider::Codex,
+        Provider::Claude,
+        Provider::Acp,
+        Provider::Pi,
+        Provider::Omp,
+    ] {
+        let temporary = TempDir::new().unwrap();
+        let mut req = request(provider, temporary.path(), "hello");
+        codex_request_log(temporary.path(), &mut req);
+        req.images.push(image.clone());
+        if matches!(provider, Provider::Claude | Provider::Acp) {
+            req.session_id = Some("existing".into());
+        }
+        if provider == Provider::Acp {
+            req.model = Some("one".into());
+            req.env.insert("ACP_IMAGES".into(), "yes".into());
+        }
+        let mut run = launch(req).await.unwrap();
+        let terminal = loop {
+            let event = run.events.recv().await.unwrap();
+            if event.is_terminal() {
+                break event;
+            }
+        };
+        assert_eq!(terminal, ProviderEvent::Completed, "{provider:?}");
+        let frames = codex_frames(temporary.path());
+        match provider {
+            Provider::Codex => {
+                let item = &frames.iter().find(|f| f["method"] == "turn/start").unwrap()["params"]
+                    ["input"][1];
+                assert_eq!(item["type"], "localImage");
+                assert!(!Path::new(item["path"].as_str().unwrap()).exists());
+            }
+            Provider::Claude => assert_eq!(
+                frames[0]["message"]["content"][1],
+                serde_json::json!({
+                    "type":"image","source":{"type":"base64","media_type":"image/png","data":image.data}
+                })
+            ),
+            Provider::Acp => assert_eq!(
+                frames
+                    .iter()
+                    .find(|f| f["method"] == "session/prompt")
+                    .unwrap()["params"]["prompt"][1],
+                inline
+            ),
+            Provider::Pi | Provider::Omp => assert_eq!(
+                frames.iter().find(|f| f["type"] == "prompt").unwrap()["images"][0],
+                inline
+            ),
+            _ => unreachable!(),
+        };
+    }
+    let temporary = TempDir::new().unwrap();
+    let mut req = request(Provider::Acp, temporary.path(), "unsubmitted");
+    codex_request_log(temporary.path(), &mut req);
+    req.images.push(image.clone());
+    let mut run = launch(req).await.unwrap();
+    assert!(
+        matches!(run.events.recv().await,Some(ProviderEvent::Failed { message }) if message.contains("ACP image prompts"))
+    );
+    assert_eq!(codex_frames(temporary.path()).len(), 1);
+    let mut req = request(Provider::OpenCode, temporary.path(), "unsubmitted");
+    req.command = Some("/nonexistent-fixture".into());
+    req.images.push(image);
+    assert!(matches!(
+        launch(req).await,
+        Err(pilsner_providers::ProviderError::Unsupported(_))
+    ));
+}
+
+#[tokio::test]
 async fn codex_explicit_collaboration_mode_and_service_tier_reach_native_requests() {
     for (plan, resume, model, expected_model, effort) in [
         (

@@ -138,7 +138,15 @@ pub async fn launch(
     listener: Option<PermissionListener>,
 ) -> Result<ProviderRun, ProviderError> {
     crate::codex_controls::validate(&request)?;
+    request.provider.validate_prompt_images(&request.images)?;
     crate::thinking::prepare(&mut request)?;
+    let local_images = if request.provider == Provider::Codex {
+        let local = crate::images::LocalImages::create(&request.images)?;
+        request.images.clear();
+        local
+    } else {
+        None
+    };
     let mut child = spawn_provider(&request, Stdio::piped())?;
     let input = child.stdin.take().expect("piped stdin");
     let output = child.stdout.take().expect("piped stdout");
@@ -165,19 +173,21 @@ pub async fn launch(
     let (event_tx, events) = mpsc::channel(128);
     let (control, control_rx) = mpsc::channel(16);
     tokio::spawn(async move {
+        let mut session = Session::new(request, listener, local_images);
+        let has_images = session.has_images();
         let outcome = drive(
-            request,
+            &mut session,
             &mut child,
             input,
             BufReader::new(output),
             control_rx,
             &event_tx,
-            listener,
         )
         .await;
         // No provider may remain owned by a finished run, including an RPC harness that stays idle.
         let _ = child.start_kill();
         let _ = child.wait().await;
+        drop(session);
         let detail = match timeout(Duration::from_millis(100), stderr).await {
             Ok(Ok(value)) => value,
             _ => String::new(),
@@ -186,7 +196,12 @@ pub async fn launch(
             Ok(event) => event,
             Err(ProviderError::Closed) => return,
             Err(error) => ProviderEvent::Failed {
-                message: if detail.is_empty() {
+                message: if has_images {
+                    match error {
+                        ProviderError::Unsupported(_) | ProviderError::Timeout => error.to_string(),
+                        _ => "provider failed while handling an image prompt".into(),
+                    }
+                } else if detail.is_empty() {
                     error.to_string()
                 } else {
                     format!("{error}: {detail}")
@@ -241,17 +256,18 @@ pub(crate) async fn read_line(
 }
 
 async fn drive(
-    request: LaunchRequest,
+    session: &mut Session,
     child: &mut Child,
     mut input: ChildStdin,
     mut output: impl AsyncBufRead + Unpin,
     mut control: mpsc::Receiver<Control>,
     events: &mpsc::Sender<ProviderEvent>,
-    permission_listener: Option<PermissionListener>,
 ) -> Result<ProviderEvent, ProviderError> {
-    let deadline = request.timeout.map(|duration| Instant::now() + duration);
-    let has_pi_stats = matches!(request.provider, Provider::Pi | Provider::Omp);
-    let mut session = Session::new(request, permission_listener);
+    let deadline = session
+        .request
+        .timeout
+        .map(|duration| Instant::now() + duration);
+    let has_pi_stats = matches!(session.request.provider, Provider::Pi | Provider::Omp);
     let mut line = Vec::new();
     let mut stop: Option<(Instant, oneshot::Sender<Result<(), ProviderError>>)> = None;
     let mut control_open = true;

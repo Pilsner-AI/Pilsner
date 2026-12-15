@@ -2,6 +2,8 @@
 mod acp_selection;
 mod codex_controls;
 mod codex_rewind;
+mod images;
+pub use images::PromptImage;
 mod permission;
 mod process;
 mod protocol;
@@ -88,6 +90,7 @@ pub struct LaunchRequest {
     pub provider: Provider,
     pub cwd: PathBuf,
     pub prompt: String,
+    pub images: Vec<PromptImage>,
     pub model: Option<String>,
     /// Native preferences used only by the ACP adapter.
     pub acp_mode: Option<String>,
@@ -114,6 +117,7 @@ impl LaunchRequest {
             provider,
             cwd: cwd.into(),
             prompt: prompt.into(),
+            images: Vec::new(),
             model: None,
             acp_mode: None,
             thinking_option_id: None,

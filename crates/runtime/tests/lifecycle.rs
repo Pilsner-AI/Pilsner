@@ -38,6 +38,59 @@ async fn wait_for(
 }
 
 #[tokio::test]
+async fn image_steer_queues_intact_and_later_text_carries_no_image() {
+    let dir = TempDir::new().unwrap();
+    let log = dir.path().join("image-rpc.jsonl");
+    let mut request = template(dir.path());
+    request.env.insert(
+        "CODEX_CONTROLS_LOG".into(),
+        log.to_string_lossy().into_owned(),
+    );
+    let (sink, mut events) = mpsc::channel(32);
+    let runtime = AgentRuntime::spawn_durable(request, sink);
+    let active = runtime
+        .send("hold".into(), SendBehavior::Queue)
+        .await
+        .unwrap();
+    wait_for(&mut events,|event|matches!(event,RuntimeEvent::Provider{id,event:ProviderEvent::TextDelta{..}} if *id==active)).await;
+    let image = runtime
+        .send_with_images(
+            "image turn".into(),
+            vec![pilsner_runtime::PromptImage {
+                data: "Zml4dHVyZQ==".into(),
+                mime_type: "image/png".into(),
+            }],
+            SendBehavior::Steer,
+        )
+        .await
+        .unwrap();
+    assert_eq!(runtime.snapshot().await.unwrap().queue[0].id, image);
+    assert!(runtime.steer_active("release".into()).await.unwrap());
+    let text = runtime
+        .send("text after".into(), SendBehavior::Queue)
+        .await
+        .unwrap();
+    wait_for(&mut events,|event|matches!(event,RuntimeEvent::Provider{id,event:ProviderEvent::Completed} if *id==image)).await;
+    wait_for(&mut events,|event|matches!(event,RuntimeEvent::Provider{id,event:ProviderEvent::Completed} if *id==text)).await;
+    let log = std::fs::read_to_string(log).unwrap();
+    let inputs = log
+        .lines()
+        .filter(|line| line.contains("\"method\": \"turn/start\""))
+        .collect::<Vec<_>>();
+    assert_eq!(inputs.len(), 3);
+    assert!(!inputs[0].contains("localImage"));
+    assert!(inputs[1].contains("image turn") && inputs[1].contains("localImage"));
+    assert!(inputs[2].contains("text after") && !inputs[2].contains("localImage"));
+    assert_eq!(
+        log.lines()
+            .filter(|line| line.contains("\"method\": \"turn/steer\""))
+            .count(),
+        1
+    );
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn stop_holds_existing_prompts_and_new_admission_resumes_in_order() {
     let dir = TempDir::new().unwrap();
     let (sink, mut events) = mpsc::channel(32);

@@ -37,6 +37,11 @@ if provider == "codex":
     response(req, thread)
     req = read()
     assert req["method"] == "turn/start"
+    for image in req["params"]["input"][1:]:
+        assert image["type"] == "localImage"
+        assert os.stat(image["path"]).st_mode & 0o077 == 0
+        with open(image["path"], "rb") as source:
+            assert source.read() == b"fixture"
     if os.environ.get("THINKING_FIXTURE"):
         assert req["params"].get("effort") == "high"
     prompt = req["params"]["input"][0]["text"]
@@ -124,7 +129,8 @@ elif provider == "acp" and os.environ.get("ACP_SELECTION_FIXTURE"):
 elif provider == "acp":
     req = read()
     assert req["method"] == "initialize"
-    response(req, {"protocolVersion": 1, "agentCapabilities": {"loadSession": True}})
+    response(req, {"protocolVersion": 1, "agentCapabilities": {"loadSession": True,
+                     "promptCapabilities": {"image": os.environ.get("ACP_IMAGES") == "yes"}}})
     req = read()
     assert req["method"] == "session/load" and req["params"]["sessionId"] == "existing"
     option = {"id": "available-models", "category": "model", "type": "select", "currentValue": "initial", "options": [{"value": "one"}, {"value": "initial"}]}

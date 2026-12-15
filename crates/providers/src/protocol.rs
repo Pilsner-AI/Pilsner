@@ -1,5 +1,6 @@
 use super::{LaunchRequest, PermissionListener, Provider, ProviderError, ProviderEvent};
 use crate::acp_selection::Selection;
+use crate::images::{LocalImages, inline_images, inline_prompt};
 use crate::permission::Permissions;
 use crate::process::text_input;
 use crate::{PROVIDER_USAGE_EVENT, ProviderUsage, TokenUsage, usage};
@@ -20,7 +21,8 @@ pub struct Step {
 }
 
 pub struct Session {
-    request: LaunchRequest,
+    pub(crate) request: LaunchRequest,
+    local_images: Option<LocalImages>,
     pub(crate) permissions: Permissions,
     session_id: Option<String>,
     turn_id: Option<String>,
@@ -87,9 +89,17 @@ fn expect_string<'a>(
 }
 
 impl Session {
-    pub fn new(request: LaunchRequest, listener: Option<PermissionListener>) -> Self {
+    pub(crate) fn has_images(&self) -> bool {
+        self.local_images.is_some() || !self.request.images.is_empty()
+    }
+    pub fn new(
+        request: LaunchRequest,
+        listener: Option<PermissionListener>,
+        local_images: Option<LocalImages>,
+    ) -> Self {
         Self {
             request,
+            local_images,
             permissions: Permissions::new(listener),
             session_id: None,
             turn_id: None,
@@ -126,7 +136,7 @@ impl Session {
                 }),
             )],
             Provider::Claude => vec![json!({
-                "type":"user","message":{"role":"user","content":text_input(&self.request.prompt)},
+                "type":"user","message":{"role":"user","content":inline_prompt(Provider::Claude,&self.request.prompt,&self.request.images)},
                 "parent_tool_use_id":null,"session_id":""
             })],
             Provider::Pi | Provider::Omp => vec![json!({"type":"get_state","id":"state"})],
@@ -232,7 +242,7 @@ impl Session {
         }
     }
 
-    pub fn process(&mut self, frame: Value) -> Result<Step, ProviderError> {
+    pub fn process(&mut self, mut frame: Value) -> Result<Step, ProviderError> {
         let mut next = Step::default();
         let valid = frame.is_object();
         if !valid {
@@ -247,6 +257,9 @@ impl Session {
             Provider::OpenCode => self.opencode(&frame, &mut next),
         };
         if let Some(kind) = native {
+            if self.has_images() {
+                crate::images::omit_echoed_images(&mut frame);
+            }
             next.events.push(ProviderEvent::Native {
                 kind,
                 payload: frame,
@@ -423,6 +436,13 @@ impl Session {
                 next.writes.push(rpc(2, method, params));
             }
             1 => {
+                if !self.request.images.is_empty()
+                    && r.pointer("/agentCapabilities/promptCapabilities/image")
+                        .and_then(Value::as_bool)
+                        != Some(true)
+                {
+                    return Err(ProviderError::Unsupported("ACP image prompts"));
+                }
                 let mut params = json!({"cwd":self.request.cwd, "mcpServers":[]});
                 let method = if let Some(id) = &self.request.session_id {
                     if r.pointer("/agentCapabilities/loadSession")
@@ -440,8 +460,11 @@ impl Session {
             }
             2 if codex => {
                 let thread = expect_string(r, &["/thread/id"], "thread id")?;
-                let mut params =
-                    json!({"threadId":thread,"input":text_input(&self.request.prompt)});
+                let input = self.local_images.as_ref().map_or_else(
+                    || text_input(&self.request.prompt),
+                    |images| images.input(&self.request.prompt),
+                );
+                let mut params = json!({"threadId":thread,"input":input});
                 if let Some(model) = &self.request.model {
                     params["model"] = json!(model);
                 }
@@ -509,7 +532,7 @@ impl Session {
             4,
             "session/prompt",
             json!({
-                "sessionId":self.session_id,"prompt":text_input(&self.request.prompt)
+                "sessionId":self.session_id,"prompt":inline_prompt(Provider::Acp,&self.request.prompt,&self.request.images)
             }),
         ));
     }
@@ -760,7 +783,10 @@ impl Session {
     }
 
     fn pi_prompt(&self, next: &mut Step) {
-        next.writes
-            .push(json!({"type":"prompt","id":"prompt","message":self.request.prompt}));
+        let mut prompt = json!({"type":"prompt","id":"prompt","message":self.request.prompt});
+        if !self.request.images.is_empty() {
+            prompt["images"] = json!(inline_images(&self.request.images));
+        }
+        next.writes.push(prompt);
     }
 }
