@@ -233,7 +233,9 @@ def exercise(binary: Path, root: Path) -> None:
         }
         assert summaries["disabled"]["status"] == "unavailable"
         assert summaries["disabled"]["enabled"] is False and not logs["disabled"].exists()
-        assert summaries["other"]["status"] == "available"
+        assert summaries["other"]["status"] == "available", (
+            summaries["other"], logs["other"].exists(),
+        )
         assert logs["other"].read_text().splitlines() == [str(home)]
         assert summaries["failed"]["status"] == "error"
         assert summaries["failed"]["error"] == "Provider catalog refresh failed"
