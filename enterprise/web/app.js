@@ -104,3 +104,23 @@ action("more", async () => {
 action("sso", (values) => {
   location.assign(`/v1/organizations/${id(values.get("organization"))}/sso/${id(values.get("provider"))}/start`);
 });
+
+const sessionOrg = new URLSearchParams(location.search).get("org");
+if (sessionOrg) {
+  const sessionUrl = `/v1/organizations/${id(sessionOrg)}/sso/session`;
+  const sessionNote = el("sso-session");
+  fetch(sessionUrl, { cache: "no-store" }).then(async (response) => {
+    if (!response.ok) return;
+    const session = await response.json();
+    sessionNote.textContent = `Signed in to ${session.organization_id} as ${session.user.user_name}. Management still requires a scoped token.`;
+    sessionNote.hidden = false;
+    el("sso-signout").hidden = false;
+  }).catch(() => {});
+  action("sso-signout", async () => {
+    const response = await fetch(sessionUrl, { method: "DELETE", headers: { "X-Pilsner-Request": "sign-out" } });
+    if (!response.ok) throw new Error("Could not sign out. Try again.");
+    sessionNote.textContent = "Signed out of Pilsner.";
+    el("sso-signout").hidden = true;
+    history.replaceState(null, "", "/console");
+  });
+}

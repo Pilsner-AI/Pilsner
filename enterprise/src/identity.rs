@@ -335,6 +335,64 @@ impl Store {
         Ok(count as u64)
     }
 
+    pub fn unlink_identity(
+        &self,
+        org: &str,
+        provider: &str,
+        user: &str,
+        now: i64,
+    ) -> Result<(), StoreError> {
+        if !valid_id(provider) || !valid_id(user) {
+            return Err(StoreError::InvalidIdentity);
+        }
+        let mut db = self.conn()?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let revision = self.require_org(&tx, org, now)?;
+        if tx.execute(
+            "DELETE FROM identity_links WHERE org=?1 AND provider=?2 AND user_id=?3",
+            params![org, provider, user],
+        )? != 1
+        {
+            return Err(StoreError::IdentityNotFound);
+        }
+        tx.execute(
+            "DELETE FROM identity_sessions WHERE org=?1 AND user_id=?2",
+            params![org, user],
+        )?;
+        tx.execute(
+            "DELETE FROM identity_challenges WHERE org=?1 AND provider=?2",
+            params![org, provider],
+        )?;
+        Self::audit_identity(&tx, now, org, "identity_unlinked", Some(user), revision)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub(crate) fn sign_out(&self, org: &str, session: &str, now: i64) -> Result<(), StoreError> {
+        if session.len() != 43 {
+            return Ok(());
+        }
+        let mut db = self.conn()?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let user: Option<String> = tx
+            .query_row(
+                "DELETE FROM identity_sessions WHERE org=?1 AND token_hash=?2 RETURNING user_id",
+                params![org, digest(session)],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(user) = user {
+            let revision = match self.read_license(&tx, org) {
+                Ok(terms) => terms.map_or(0, |terms| terms.revision),
+                Err(StoreError::Signature(_) | StoreError::WrongScope) => 0,
+                Err(error) => return Err(error),
+            };
+            Self::audit_identity(&tx, now, org, "session_ended", Some(&user), revision)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn begin_sso(&self, org: &str, provider: &str, now: i64) -> Result<SsoPending, StoreError> {
         if !valid_id(provider) {
             return Err(StoreError::InvalidIdentity);

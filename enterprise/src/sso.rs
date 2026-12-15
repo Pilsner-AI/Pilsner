@@ -292,7 +292,10 @@ impl Sso {
                 "/v1/organizations/{org}/sso/{provider}/metadata",
                 get(metadata),
             )
-            .route("/v1/organizations/{org}/sso/session", get(session))
+            .route(
+                "/v1/organizations/{org}/sso/session",
+                get(session).delete(sign_out),
+            )
             .with_state(self)
     }
 
@@ -380,7 +383,7 @@ fn complete(
         .store
         .finish_sso(org, provider, state, subject, now)
         .map_err(denied)?;
-    let mut response = Redirect::to("/console").into_response();
+    let mut response = Redirect::to(&format!("/console?org={org}")).into_response();
     add_cookie(
         &mut response,
         "pilsner_sso_state=; Path=/; HttpOnly; Secure; SameSite=None; Max-Age=0".into(),
@@ -519,4 +522,30 @@ async fn session(
         .map_err(denied)?
         .ok_or(SsoError(StatusCode::UNAUTHORIZED))?;
     Ok(([(header::CACHE_CONTROL, "no-store")], axum::Json(session)).into_response())
+}
+
+async fn sign_out(
+    State(app): State<Sso>,
+    Path(org): Path<String>,
+    headers: HeaderMap,
+) -> Result<Response, SsoError> {
+    // A cross-origin browser cannot send this header without a successful CORS preflight.
+    if headers
+        .get("x-pilsner-request")
+        .and_then(|value| value.to_str().ok())
+        != Some("sign-out")
+    {
+        return Err(SsoError(StatusCode::FORBIDDEN));
+    }
+    if let Some(token) = cookie(&headers, "pilsner_session") {
+        app.store
+            .sign_out(&org, token, (app.clock)())
+            .map_err(denied)?;
+    }
+    let mut response = StatusCode::NO_CONTENT.into_response();
+    add_cookie(
+        &mut response,
+        "pilsner_session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0".into(),
+    )?;
+    Ok(response)
 }
