@@ -1,5 +1,7 @@
 #!/bin/bash
 set -euo pipefail
+python3 -B scripts/ci/check_storage.py
+if [[ -n "${PILSNER_CONTAINER_TMP:-}" ]]; then export TMPDIR="$PILSNER_CONTAINER_TMP"; fi
 work=$(mktemp -d)
 cache=
 trap 'if [[ -n "$cache" ]]; then docker volume rm "$cache" >/dev/null; fi; python3 -c "import shutil,sys; shutil.rmtree(sys.argv[1])" "$work"' EXIT

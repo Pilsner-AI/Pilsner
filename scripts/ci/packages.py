@@ -141,6 +141,9 @@ def images(root):
 
 
 if __name__ == "__main__":
+    subprocess.run(["python3", "-B", str(ROOT / "scripts/ci/check_storage.py")], check=True)
+    if "PILSNER_CONTAINER_TMP" in os.environ:
+        tempfile.tempdir = os.environ["PILSNER_CONTAINER_TMP"]
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--validate-only", action="store_true")
     options = parser.parse_args()

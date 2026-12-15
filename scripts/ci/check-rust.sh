@@ -1,5 +1,6 @@
 #!/bin/bash
 set -euo pipefail
+python3 -B scripts/ci/check_storage.py
 
 workspace=${1:?expected Rust workspace}
 cache=

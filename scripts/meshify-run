@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Local development launcher for the Meshify workstation, not a customer dependency.
+set -euo pipefail
+umask 077
+root=/srv/meshify/pilsner
+volume=/srv/meshify
+slot=${1:?supply a workspace name}
+shift
+[[ "$slot" =~ ^[a-zA-Z0-9_-]{1,24}$ && $# -gt 0 ]] || exit 64
+disk=$(stat -Lc %d "$volume")
+if ! mountpoint -q "$volume" || [[ "$disk" == "$(stat -Lc %d /)" ]]; then
+    echo 'Meshify volume unavailable; refusing to build on the boot disk.' >&2
+    exit 1
+fi
+verify() {
+    local path
+    path=$(realpath -e "$1")
+    [[ "$path" == "$root" || "$path" == "$root/"* ]] && [[ "$(stat -Lc %d "$path")" == "$disk" ]] || {
+        echo "Refusing a writable path outside $root: $1" >&2
+        exit 1
+    }
+}
+for area in "$root" "$root/checkout" "$root/build" "$root/state" "$root/scratch" "$root/docker" "$PWD"; do
+    verify "$area"
+done
+state="$root/state/$slot"
+scratch="$root/scratch/$slot"
+cargo="$root/build/cargo"
+extra=()
+if [[ "${PILSNER_OFFLINE:-0}" == 1 ]]; then
+    extra+=(--unshare-net --setenv CARGO_NET_OFFLINE true --setenv npm_config_offline true)
+fi
+if rg_bin=$(command -v rg); then
+    extra+=(--ro-bind "$rg_bin" "$rg_bin")
+fi
+mkdir -p "$state"/{profile,cache,config,data,local,run,npm,docker,python,pilsner} "$scratch" "$cargo/home" "$cargo/$slot"
+for area in "$state" "$state"/* "$scratch" "$cargo" "$cargo/home" "$cargo/$slot"; do
+    verify "$area"
+done
+# The boot filesystem stays read-only. Even tools that ignore XDG settings
+# see only this slot's Meshify-backed profile and temporary directory.
+exec bwrap --die-with-parent --ro-bind / / --proc /proc --dev /dev \
+    --bind "$root/checkout" "$root/checkout" --bind "$root/build" "$root/build" \
+    --bind "$state" "$state" --bind "$scratch" "$scratch" \
+    --tmpfs "$root/private" --tmpfs /run --ro-bind /run/systemd/resolve /run/systemd/resolve \
+    --bind "$scratch" /tmp --bind "$scratch" /var/tmp --bind "$state/profile" /home/m "${extra[@]}" \
+    --chdir "$(pwd -P)" --unsetenv SSH_AUTH_SOCK \
+    --setenv CARGO_HOME "$cargo/home" --setenv CARGO_TARGET_DIR "$cargo/$slot" \
+    --setenv CARGO_BUILD_JOBS 5 --setenv RUSTUP_HOME /srv/meshify/relocated/home/m/.rustup \
+    --setenv XDG_CONFIG_HOME "$state/config" --setenv XDG_CACHE_HOME "$state/cache" \
+    --setenv XDG_DATA_HOME "$state/data" --setenv XDG_STATE_HOME "$state/local" \
+    --setenv XDG_RUNTIME_DIR "$state/run" --setenv npm_config_cache "$state/npm" \
+    --setenv NPM_CONFIG_CACHE "$state/npm" --setenv ELECTRON_CACHE "$state/cache/electron" \
+    --setenv TMPDIR /tmp --setenv TEMP /tmp --setenv TMP /tmp --setenv PILSNER_CONTAINER_TMP "$scratch" \
+    --setenv PILSNER_HOME "$state/pilsner" --setenv PYTHONPYCACHEPREFIX "$state/python" \
+    --unsetenv DOCKER_CONTEXT --setenv DOCKER_CONFIG "$state/docker" --setenv DOCKER_HOST "unix://$root/docker/run/docker.sock" \
+    -- "$@"

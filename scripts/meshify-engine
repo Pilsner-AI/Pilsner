@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Temporary, local packaging services. No system daemon configuration is changed.
+set -euo pipefail
+umask 077
+dir=/srv/meshify/pilsner/docker
+if [[ ${1:-} == stop ]]; then
+    if systemctl is-active --quiet pilsner-build-docker; then sudo -n systemctl stop pilsner-build-docker; fi
+    exit 0
+fi
+[[ ${1:-} == start ]] || { echo "usage: $0 start|stop" >&2; exit 64; }
+mountpoint -q /srv/meshify
+[[ $(realpath -e "$dir") == "$dir" && $(stat -c %d "$dir") != "$(stat -c %d /)" ]]
+for path in run run/shims logs tmp; do
+    mkdir -p "$dir/$path"
+    [[ $(realpath -e "$dir/$path") == "$dir/$path" ]]
+done
+# Hide the system containerd socket. Docker starts its own containerd in the
+# same private mount namespace so the runtime sees the engine's overlay mounts.
+start_service() {
+    local unit="pilsner-build-$1"
+    shift
+    if systemctl is-active --quiet "$unit"; then return; fi
+    sudo -n systemd-run --quiet --collect --unit="$unit" --service-type=exec \
+        -p ProtectSystem=strict -p ProtectHome=read-only -p "ReadWritePaths=$dir" \
+        -p "BindPaths=$dir/run/shims:/run/containerd" \
+        -p Delegate=yes -p "WorkingDirectory=$dir" -p "StandardOutput=append:$dir/logs/$unit.log" \
+        -p StandardError=inherit -p RuntimeMaxSec=3h -p "UMask=0077" \
+        -E "TMPDIR=$dir/tmp" -E "DOCKER_TMPDIR=$dir/tmp" -- "$@"
+}
+wait_socket() {
+    for _ in {1..100}; do
+        if [[ -S "$1" ]]; then return; fi
+        sleep 0.1
+    done
+    echo "No $1; inspect $dir/logs" >&2
+    exit 1
+}
+printf '%s\n' '{"features":{"containerd-snapshotter":false}}' > "$dir/daemon.json"
+start_service docker /usr/bin/dockerd --config-file="$dir/daemon.json" \
+    --data-root="$dir/data" --exec-root="$dir/run/exec" --pidfile="$dir/run/docker.pid" \
+    --host="unix://$dir/run/docker.sock" --bridge=none --ip-forward=false --iptables=false \
+    --ip6tables=false --ip-masq=false \
+    --containerd-namespace=pilsner --containerd-plugins-namespace=pilsner-plugins
+wait_socket "$dir/run/docker.sock"
