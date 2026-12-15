@@ -28,7 +28,7 @@ const GH_VIEW_FIELDS: &str = "number,title,url,body,state,baseRefName,headRefNam
 
 /// Explicitly trusted Gitea-family write path, separate from tea's read login.
 /// The token is passed via stdin to curl and never added to command arguments.
-#[derive(Clone, serde::Deserialize)]
+#[derive(Clone, serde::Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct GiteaWrite {
     pub token: String,

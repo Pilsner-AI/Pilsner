@@ -5,8 +5,9 @@ import time
 
 
 class FixtureHost:
-    def __init__(self, binary, home, env):
+    def __init__(self, binary, home, env, *, run_args=()):
         self.argv = [binary, "--home", home]
+        self.run_args = run_args
         self.env = env
         self.endpoint = home / "runtime/endpoint.json"
         self.log = home / "fixture.log"
@@ -27,7 +28,7 @@ class FixtureHost:
         assert self.child is None and not self.endpoint.exists()
         with self.log.open("a") as out:
             self.child = subprocess.Popen(
-                [*self.argv, "daemon", "run"], stdin=subprocess.DEVNULL,
+                [*self.argv, "daemon", "run", *self.run_args], stdin=subprocess.DEVNULL,
                 stdout=out, stderr=out, env=self.env,
             )
         deadline = time.monotonic() + 120

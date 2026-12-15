@@ -12,7 +12,7 @@ use std::{
     time::Duration,
 };
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ForgeHostConfig {
     pub remote_host: String,
@@ -20,7 +20,7 @@ pub struct ForgeHostConfig {
     pub web_host: String,
 }
 
-#[derive(Clone, Default, Deserialize)]
+#[derive(Clone, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ForgeConfig {
     pub git: Option<PathBuf>,

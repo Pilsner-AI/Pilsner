@@ -12,6 +12,8 @@ import subprocess
 import sys
 import tempfile
 
+from mcp_fixture import FixtureHost
+
 
 REPORT = {"appliedPaths": ["providers"], "restartRequiredPaths": ["listen"],
           "overrideControlledPaths": ["relayUrl"]}
@@ -181,8 +183,62 @@ def exercise(binary, root):
     print("PASS: scoped launches are rejected before connecting")
 
 
+def live(binary, root, override):
+    home = root / ("overridden" if override else "normal")
+    home.mkdir(mode=0o700)
+    env = {"HOME": str(home), "TMPDIR": str(root), "PATH": os.defpath, "TOKIO_WORKER_THREADS": "2"}
+    config = home / "config.json"
+    initial = {"listen": "127.0.0.1:0", "providers": {"codex": {"disabled": True}}}
+    config.write_text(json.dumps(initial))
+    launch = ("--listen", "127.0.0.1:0") if override else ()
+
+    def invoke(*args, fail=False):
+        result = subprocess.run([binary, "--home", home, *args], env=env, text=True,
+                                capture_output=True, timeout=65)
+        assert SECRET not in result.stdout + result.stderr
+        assert result.returncode == int(fail), (result.returncode, result.stderr)
+        return json.loads(result.stderr if fail else result.stdout)
+
+    def report(fail=False):
+        return invoke("daemon", "reload", "--format", "json", fail=fail)
+
+    with FixtureHost(binary, home, env, run_args=launch) as daemon:
+        endpoint = daemon.start()
+        assert report()["appliedPaths"] == []
+        changed = {**initial, "listen": "127.0.0.1:7", "trustedWorkspaces": ["local-fixture"],
+                   "providers": {"codex": {"disabled": False, "probe": False, "env": {"VALUE": SECRET}}}}
+        config.write_text(json.dumps(changed))
+        updated = report()
+        assert updated["appliedPaths"] == ["providers", "trustedWorkspaces"], updated
+        assert updated["restartRequiredPaths"] == ([] if override else ["listen"])
+        assert updated["overrideControlledPaths"] == (["listen"] if override else [])
+        assert json.loads(daemon.endpoint.read_text()) == endpoint
+        steady = {**updated, "appliedPaths": [], "overrideControlledPaths": []}
+        assert report() == steady
+        config.write_text(json.dumps({**changed, "unknown": SECRET}))
+        assert report(fail=True)["error"]["code"] == "DAEMON_RELOAD_FAILED"
+        broken = {**initial, "providers": {SECRET: {"agentModeTransitions": {"bad": ["missing"]}}}}
+        config.write_text(json.dumps(broken))
+        error = report(fail=True)["error"]
+        assert error["code"] == "DAEMON_RELOAD_FAILED" and "agentModeTransitions" in error["message"]
+        config.write_text(json.dumps(changed))
+        assert report() == steady
+        config.write_text(json.dumps(initial))
+        restored = report()
+        assert restored["appliedPaths"] == ["providers", "trustedWorkspaces"]
+        assert restored["restartRequiredPaths"] == []
+        assert restored["overrideControlledPaths"] == (["listen"] if override else [])
+        assert report()["overrideControlledPaths"] == []
+        assert invoke("--json", "daemon", "reload") == {"reloaded": True}
+        assert json.loads(daemon.endpoint.read_text()) == endpoint
+    print("PASS: authenticated reload with stable listener, invalid edit recovery and override =", override)
+
+
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         sys.exit(f"usage: {Path(sys.argv[0]).name} /absolute/path/to/pilsner")
     with tempfile.TemporaryDirectory(prefix="pilsner-daemon-reload-") as directory:
-        exercise(Path(sys.argv[1]).resolve(strict=True), Path(directory))
+        binary = Path(sys.argv[1]).resolve(strict=True)
+        exercise(binary, Path(directory))
+        for override in (False, True):
+            live(binary, Path(directory), override)

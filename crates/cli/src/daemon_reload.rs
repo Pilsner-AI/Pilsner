@@ -106,7 +106,16 @@ async fn request(
         Some(key) => client.request_keyed("reload", args, key).await,
         None => client.request("reload", args).await,
     }
-    .map_err(|_| FAILED)
+    .map_err(|error| {
+        if error.to_string() == pilsner_daemon::INVALID_MODE_TRANSITIONS {
+            Failure(
+                "DAEMON_RELOAD_FAILED",
+                pilsner_daemon::INVALID_MODE_TRANSITIONS,
+            )
+        } else {
+            FAILED
+        }
+    })
 }
 
 async fn report(

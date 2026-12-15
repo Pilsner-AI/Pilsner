@@ -30,7 +30,9 @@ mod provider_diagnostic;
 mod provider_options;
 mod provider_tools;
 mod recovery;
+mod reload;
 pub use recovery::{backup_database, restore_database};
+pub use reload::INVALID_MODE_TRANSITIONS;
 mod rewind;
 mod scheduled_runs;
 mod scripts;
@@ -107,6 +109,9 @@ struct Host {
     home: PathBuf,
     token: String,
     config: tokio::sync::RwLock<config::Settings>,
+    // Under a launch override only, remember the last successfully read listen value.
+    reload_lock: Mutex<Option<String>>,
+    remote_listener: bool,
     stop: watch::Sender<bool>,
     events: broadcast::Sender<Value>,
     workers: Mutex<HashMap<String, execution::Worker>>,
@@ -165,6 +170,7 @@ pub async fn serve_with_policy(
     lock.try_lock_exclusive()
         .context("another daemon is using this home")?;
     let config = config::Settings::read(&home)?;
+    let overridden_listen = listen.as_ref().map(|_| config.listen.clone());
     let addr: std::net::SocketAddr = listen.unwrap_or_else(|| config.listen.clone()).parse()?;
     ensure!(
         addr.ip().is_loopback() || config.allow_remote,
@@ -205,6 +211,8 @@ pub async fn serve_with_policy(
         server_id: server_id.clone(),
         token,
         config: tokio::sync::RwLock::new(config),
+        reload_lock: Mutex::new(overridden_listen),
+        remote_listener: !addr.ip().is_loopback(),
         stop,
         events: broadcast::channel(1024).0,
         workers: Mutex::new(HashMap::new()),

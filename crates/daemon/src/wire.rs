@@ -91,6 +91,36 @@ fn protocol_error(id: &Value, message: &str) -> Value {
         json!({"requestId":id,"message":message,"error":message}),
     )
 }
+
+async fn reload_reply(h: &Host, principal: &access::Principal, m: &Value) -> Value {
+    let id = &m["requestId"];
+    let rejected = |code: &str, message: &str| {
+        session_frame(
+            "rpc_error",
+            json!({"requestId":id, "requestType":m["type"], "code":code, "error":message}),
+        )
+    };
+    if !id
+        .as_str()
+        .is_some_and(|id| !id.is_empty() && id.len() <= 512)
+    {
+        return rejected("invalid_request", "Missing reload request ID");
+    }
+    if principal
+        .check(h.policy.as_ref(), "reload", &json!({}))
+        .is_err()
+    {
+        return rejected("access_denied", "Configuration reload denied");
+    }
+    match h.reload_config().await {
+        Ok(mut report) => {
+            report["requestId"] = id.clone();
+            session_frame("daemon.config.reload.response", report)
+        }
+        Err(error) => rejected("handler_error", &error.to_string()),
+    }
+}
+
 async fn send(ws: &mut WebSocket, frame: Value) -> Result<()> {
     let bytes = serde_json::to_string(&frame)?;
     ensure!(bytes.len() <= 64 * 1024 * 1024, "response too large");
@@ -168,6 +198,8 @@ async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<(Value, Origin,
         "pilsnerPermissionOptions",
         "pilsnerPermissionQuestionInspect",
         "pilsnerAgentLifecycle",
+        "daemonConfigReload",
+        "pilsnerReloadReport",
         "agentDetach",
         "pilsnerScopedAgentSend",
         "pilsnerSendOutcomes",
@@ -925,6 +957,11 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                                 let response=speaker.mode(&h,&principal,m).await;
                                 if m["requestId"].is_string()
                                     && send(&mut ws,session_frame("set_voice_mode_response",response)).await.is_err(){break;}
+                                continue;
+                            }
+                            Some("daemon.config.reload.request") => {
+                                let reply = reload_reply(&h, &principal, m).await;
+                                if send(&mut ws,reply).await.is_err(){break;}
                                 continue;
                             }
                             Some("audio_played") => {

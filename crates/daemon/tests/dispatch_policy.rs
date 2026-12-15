@@ -55,6 +55,53 @@ impl AccessPolicy for HostPolicy {
 }
 
 #[tokio::test]
+async fn both_reload_protocols_require_the_same_policy_grant() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let home = directory.path().join("home");
+    pilsner_daemon::init_home(&home)?;
+    let config = home.join("config.json");
+    fs::write(&config, r#"{"listen":"127.0.0.1:0"}"#)?;
+    let policy = Arc::new(HostPolicy {
+        allowed: AtomicBool::new(false),
+        gate: "reload",
+    });
+    let daemon = DaemonFixture::start(
+        &home,
+        serve_with_policy(home.clone(), None, None, policy.clone()),
+    )
+    .await?;
+    let token = fs::read_to_string(home.join("runtime/local-credential"))?;
+    let mut client = Client::connect(
+        &format!("ws://{}/ws", daemon.endpoint.listen),
+        Auth::Local(token),
+    )
+    .await?;
+    fs::write(
+        &config,
+        r#"{"listen":"127.0.0.1:0","trustedWorkspaces":["new"]}"#,
+    )?;
+    assert!(
+        client
+            .request("reload", json!({"details":true}))
+            .await
+            .is_err()
+    );
+    client
+        .send_session(json!({"type":"daemon.config.reload.request","requestId":"denied"}))
+        .await?;
+    let denial = timeout(Duration::from_secs(5), client.recv()).await??;
+    assert_eq!(denial["message"]["type"], "rpc_error");
+    let payload = &denial["message"]["payload"];
+    assert_eq!(payload["requestId"], "denied");
+    assert_eq!(payload["requestType"], "daemon.config.reload.request");
+    assert_eq!(payload["code"], "access_denied");
+    policy.allowed.store(true, Ordering::SeqCst);
+    let report = client.request("reload", json!({"details":true})).await?;
+    assert_eq!(report["appliedPaths"], json!(["trustedWorkspaces"]));
+    daemon.stop(&mut client).await
+}
+
+#[tokio::test]
 async fn accepted_prompt_is_held_when_turn_authority_changes() -> Result<()> {
     check_held_prompt("agent.turn").await
 }

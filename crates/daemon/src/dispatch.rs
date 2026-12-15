@@ -231,13 +231,13 @@ impl Host {
                 json!({"status":"running","serverId":self.server_id,"version":env!("CARGO_PKG_VERSION"),"pid":std::process::id()}),
             ),
             "reload" => {
-                let next = config::Settings::read(&self.home)?;
-                let mut settings = self.config.write().await;
-                for id in &settings.trusted_workspaces {
-                    settings.tunnels.close_workspace(id).await;
+                let mut report = self.reload_config().await?;
+                if args["details"] == true {
+                    report["reloaded"] = json!(true);
+                    Ok(report)
+                } else {
+                    Ok(json!({"reloaded":true}))
                 }
-                *settings = next;
-                Ok(json!({"reloaded":true}))
             }
             "tunnel.list" | "tunnel.open" | "tunnel.close" | "tunnel.status" => {
                 let wid = string(&args, "workspaceId")?;

@@ -44,7 +44,7 @@ async function nextMessage(phase, deadline=AbortSignal.timeout(30000)) {
     ws.off("close", onClose);
   }
 }
-async function rpc(type,params={},requestId=randomUUID()){
+async function rpc(type,params={},requestId=randomUUID(),expectedError=false){
   const reports=[];
   const replyDeadline=AbortSignal.timeout(30000);
   const v={type:"session",message:{type,requestId,...params}};
@@ -55,6 +55,11 @@ async function rpc(type,params={},requestId=randomUUID()){
     if(!inbox.length)continue;
     const frame=WSOutboundMessageSchema.parse(inbox.shift());
     if(frame.message?.payload?.requestId===requestId){
+      if(expectedError){
+        assert.equal(frame.message.type,"rpc_error",type);
+        assert.equal(frame.message.payload.requestType,type);
+        return frame.message.payload;
+      }
       if(type==="usage.list_reports.request" && frame.message.type==="usage.list_reports.update"){
         reports.push(frame.message.payload.report);
         continue;
@@ -82,6 +87,22 @@ try{
   assert.equal(serverInfo.status,"server_info");
   assert.equal(serverInfo.features.workspaceScriptManagement,true);
   assert.equal(serverInfo.features.providerInstallation,true);
+  assert.equal(serverInfo.features.daemonConfigReload,true);
+  const reload=await rpc("daemon.config.reload.request");
+  for (const key of ["appliedPaths","restartRequiredPaths","overrideControlledPaths"]) {
+    assert.deepEqual(reload[key],[]);
+  }
+  const configFile=join(home,"config.json");
+  const original=readFileSync(configFile);
+  try{
+    writeFileSync(configFile,JSON.stringify({"private-fixture-value":true}));
+    const error=await rpc("daemon.config.reload.request",{},randomUUID(),true);
+    assert.equal(error.code,"handler_error");
+    assert.ok(!error.error.includes("private-fixture-value"));
+  }finally{
+    writeFileSync(configFile,original);
+  }
+  console.log("PASS: pinned daemon reload and correlated private configuration failure.");
   await rpc("get_daemon_config_request");
   const { diagnostic } = await rpc("diagnostics.request");
   const summary = JSON.parse(diagnostic);

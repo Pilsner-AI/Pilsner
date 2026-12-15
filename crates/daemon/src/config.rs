@@ -10,7 +10,16 @@ use std::{
 };
 use uuid::Uuid;
 
-#[derive(Default, Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug)]
+pub(super) struct InvalidModeTransitions(String);
+
+impl std::fmt::Display for InvalidModeTransitions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "invalid agentModeTransitions for provider {}", self.0)
+    }
+}
+
+#[derive(Default, Debug, Clone, Deserialize, Serialize, PartialEq)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProviderConfig {
     pub command: Option<PathBuf>,
@@ -148,7 +157,7 @@ impl Config {
         for (id, provider) in &config.providers {
             provider
                 .validate_agent_mode_transitions()
-                .with_context(|| format!("invalid agentModeTransitions for provider {id}"))?;
+                .with_context(|| InvalidModeTransitions(id.clone()))?;
         }
         if config.allow_remote {
             ensure!(
@@ -265,7 +274,7 @@ pub(crate) fn publish(runtime: &Path, ep: &Endpoint) -> Result<()> {
 
 // Replace configuration and its derived catalog together on reload.
 pub(crate) struct Settings {
-    config: Config,
+    pub(super) config: Config,
     pub(super) launch_revision: Arc<()>,
     pub tunnels: pilsner_tunnels::TunnelManager,
     pub catalog: Catalog,
