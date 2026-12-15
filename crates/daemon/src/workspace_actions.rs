@@ -152,7 +152,7 @@ impl Host {
             .await?;
         match action {
             CREATE => {
-                self.mcp_create(
+                self.mcp_create_workspace(
                     principal,
                     serde_json::from_value(args)?,
                     launch,
@@ -175,7 +175,7 @@ impl Host {
         }
     }
 
-    async fn mcp_create(
+    async fn mcp_create_workspace(
         self: &Arc<Self>,
         principal: &Principal,
         input: Create,
