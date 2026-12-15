@@ -41,6 +41,10 @@ pub enum StoreError {
     LeaseOutOfBounds,
     #[error("invalid audit paging request")]
     InvalidPaging,
+    #[error("invalid, expired or already consumed machine enrollment")]
+    InvalidEnrollment,
+    #[error("machine already enrolled")]
+    MachineAlreadyEnrolled,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -74,6 +78,20 @@ impl Store {
                 signed TEXT NOT NULL,
                 PRIMARY KEY (organization_id, machine_id)
              ) STRICT;
+             CREATE TABLE IF NOT EXISTS enrollment (
+                organization_id TEXT NOT NULL,
+                machine_id TEXT NOT NULL,
+                digest BLOB NOT NULL,
+                expires_at INTEGER NOT NULL,
+                PRIMARY KEY (organization_id, machine_id)
+             ) STRICT;
+             CREATE TABLE IF NOT EXISTS machines (
+                organization_id TEXT NOT NULL,
+                machine_id TEXT NOT NULL,
+                public_key TEXT NOT NULL,
+                enrolled_at INTEGER NOT NULL,
+                PRIMARY KEY (organization_id, machine_id)
+             ) STRICT;
              CREATE TABLE IF NOT EXISTS audit (
                 sequence INTEGER PRIMARY KEY AUTOINCREMENT,
                 at INTEGER NOT NULL,
@@ -91,11 +109,11 @@ impl Store {
         })
     }
 
-    fn conn(&self) -> Result<MutexGuard<'_, Connection>, StoreError> {
+    pub(crate) fn conn(&self) -> Result<MutexGuard<'_, Connection>, StoreError> {
         self.db.lock().map_err(|_| StoreError::StoreUnavailable)
     }
 
-    fn read_license(
+    pub(crate) fn read_license(
         &self,
         conn: &Connection,
         org_id: &str,
@@ -167,6 +185,24 @@ impl Store {
             }
             if current.revoked && !incoming.revoked {
                 return Err(StoreError::Revoked);
+            }
+            for removed in current.machine_ids.difference(&incoming.machine_ids) {
+                tx.execute(
+                    "DELETE FROM enrollment WHERE organization_id = ?1 AND machine_id = ?2",
+                    params![org_id, removed],
+                )?;
+                tx.execute(
+                    "DELETE FROM machines WHERE organization_id = ?1 AND machine_id = ?2",
+                    params![org_id, removed],
+                )?;
+                Self::audit(
+                    &tx,
+                    now,
+                    org_id,
+                    Some(removed),
+                    "machine_slot_removed",
+                    incoming.revision,
+                )?;
             }
         }
         tx.execute(
@@ -292,7 +328,7 @@ impl Store {
         Ok(lease.decision(subject, action, resource))
     }
 
-    fn audit(
+    pub(crate) fn audit(
         tx: &Transaction<'_>,
         now: i64,
         org_id: &str,

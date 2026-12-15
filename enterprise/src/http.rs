@@ -1,4 +1,5 @@
 use crate::{
+    enrollment::EnrollmentProof,
     store::{Store, StoreError},
     valid_id,
 };
@@ -126,6 +127,16 @@ impl Management {
                 post(evaluate),
             )
             .route("/v1/organizations/{org}/audit", get(audit))
+            .route(
+                "/v1/organizations/{org}/machines/{machine}/enrollment",
+                post(mint_enrollment)
+                    .put(complete_enrollment)
+                    .delete(reset_enrollment),
+            )
+            .route(
+                "/v1/organizations/{org}/machines/{machine}/identity",
+                get(identity),
+            )
             .layer(DefaultBodyLimit::max(384 * 1024))
             .with_state(self)
     }
@@ -198,15 +209,18 @@ impl IntoResponse for ApiError {
             Self::Store(
                 StoreError::RevisionConflict
                 | StoreError::LicenseIdentityChanged
-                | StoreError::Revoked,
+                | StoreError::Revoked
+                | StoreError::MachineAlreadyEnrolled,
             ) => (StatusCode::CONFLICT, "license_or_policy_conflict"),
             Self::Store(StoreError::EnterpriseInactive | StoreError::LeaseOutOfBounds) => (
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "enterprise_or_lease_inactive",
             ),
-            Self::Store(StoreError::Signature(_) | StoreError::InvalidPaging) => {
-                (StatusCode::BAD_REQUEST, "invalid_request")
-            }
+            Self::Store(
+                StoreError::Signature(_)
+                | StoreError::InvalidPaging
+                | StoreError::InvalidEnrollment,
+            ) => (StatusCode::BAD_REQUEST, "invalid_request"),
             Self::Unavailable | Self::Store(_) => (StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
         };
         (code, Json(serde_json::json!({ "error": message }))).into_response()
@@ -299,5 +313,58 @@ async fn audit(
     state.authorize(&headers, &org, false)?;
     state
         .db(move |store, _| store.audit_events(&org, page.after, page.limit.unwrap_or(100)))
+        .await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EnrollmentDuration {
+    seconds: i64,
+}
+
+async fn mint_enrollment(
+    State(state): State<Management>,
+    Path((org, machine)): Path<(String, String)>,
+    headers: HeaderMap,
+    Json(body): Json<EnrollmentDuration>,
+) -> Result<impl IntoResponse, ApiError> {
+    state.authorize(&headers, &org, true)?;
+    state
+        .db(move |store, now| {
+            let token = store.mint_enrollment(&org, &machine, body.seconds, now)?;
+            Ok(serde_json::json!({ "token": token }))
+        })
+        .await
+}
+
+async fn complete_enrollment(
+    State(state): State<Management>,
+    Path((org, machine)): Path<(String, String)>,
+    Json(proof): Json<EnrollmentProof>,
+) -> Result<impl IntoResponse, ApiError> {
+    state
+        .db(move |store, now| store.complete_enrollment(&org, &machine, &proof, now))
+        .await
+}
+
+async fn identity(
+    State(state): State<Management>,
+    Path((org, machine)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, ApiError> {
+    state.authorize(&headers, &org, false)?;
+    state
+        .db(move |store, now| store.machine_identity(&org, &machine, now))
+        .await
+}
+
+async fn reset_enrollment(
+    State(state): State<Management>,
+    Path((org, machine)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, ApiError> {
+    state.authorize(&headers, &org, true)?;
+    state
+        .db(move |store, now| store.reset_enrollment(&org, &machine, now))
         .await
 }

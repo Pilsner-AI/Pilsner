@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod enrollment;
 pub mod http;
 pub mod license;
 pub mod policy;

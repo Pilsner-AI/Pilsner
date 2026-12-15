@@ -1,21 +1,25 @@
 use anyhow::{Context, Result, ensure};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use clap::{Parser, Subcommand};
+use ed25519_dalek::{Signer, SigningKey};
 use pilsner_enterprise::{
+    enrollment::{EnrollmentProof, MAX_ENROLLMENT_SECONDS, enrollment_message},
     http::{Management, Role, ScopedCredential, hex32, utc_seconds},
     license::LicenseVerifier,
     policy::PolicyVerifier,
     store::Store,
 };
 use serde::Deserialize;
-use std::{collections::BTreeMap, fs, net::SocketAddr, path::PathBuf, sync::Arc};
+use std::{collections::BTreeMap, fs, io::Write, net::SocketAddr, path::PathBuf, sync::Arc};
+use zeroize::Zeroizing;
 
 #[derive(Parser)]
 #[command(about = "Pilsner Enterprise local management")]
 struct Cli {
     #[arg(long, value_name = "PATH")]
-    db: PathBuf,
+    db: Option<PathBuf>,
     #[arg(long, value_name = "PATH")]
-    trust_file: PathBuf,
+    trust_file: Option<PathBuf>,
     #[command(subcommand)]
     command: Command,
 }
@@ -50,6 +54,36 @@ enum Command {
         limit: u32,
         #[arg(long)]
         ndjson: bool,
+    },
+    MintEnrollment {
+        organization: String,
+        machine: String,
+        #[arg(long, default_value_t = MAX_ENROLLMENT_SECONDS)]
+        seconds: i64,
+    },
+    MachineKey {
+        output: PathBuf,
+    },
+    EnrollmentProof {
+        organization: String,
+        machine: String,
+        #[arg(long)]
+        token_file: PathBuf,
+        #[arg(long)]
+        key_file: PathBuf,
+    },
+    CompleteEnrollment {
+        organization: String,
+        machine: String,
+        proof: PathBuf,
+    },
+    MachineIdentity {
+        organization: String,
+        machine: String,
+    },
+    ResetEnrollment {
+        organization: String,
+        machine: String,
     },
     Serve {
         #[arg(long, default_value = "127.0.0.1:8890")]
@@ -94,13 +128,75 @@ fn print(value: impl serde::Serialize) -> Result<()> {
     Ok(())
 }
 
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn create_machine_key(output: &PathBuf) -> Result<()> {
+    let mut secret = Zeroizing::new([0u8; 32]);
+    getrandom::fill(&mut *secret).map_err(|_| anyhow::anyhow!("system entropy unavailable"))?;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut output = options
+        .open(output)
+        .context("could not create new machine key")?;
+    let encoded = Zeroizing::new(hex(&*secret));
+    output.write_all(encoded.as_bytes())?;
+    output.sync_all()?;
+    print(hex(&SigningKey::from_bytes(&secret)
+        .verifying_key()
+        .to_bytes()))
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
+    match &cli.command {
+        Command::MachineKey { output } => return create_machine_key(output),
+        Command::EnrollmentProof {
+            organization,
+            machine,
+            token_file,
+            key_file,
+        } => {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                for path in [key_file, token_file] {
+                    let metadata = fs::metadata(path)?;
+                    ensure!(
+                        metadata.is_file() && metadata.permissions().mode() & 0o077 == 0,
+                        "enrollment key and token files must be private regular files"
+                    );
+                }
+            }
+            let seed = Zeroizing::new(read(key_file)?);
+            let bytes = Zeroizing::new(hex32(seed.trim())?);
+            let key = SigningKey::from_bytes(&bytes);
+            let raw_token = Zeroizing::new(read(token_file)?);
+            let token = raw_token.trim();
+            let public = key.verifying_key().to_bytes();
+            let message =
+                Zeroizing::new(enrollment_message(organization, machine, token, &public)?);
+            let signature = key.sign(&message).to_bytes();
+            return print(EnrollmentProof {
+                token: token.to_owned(),
+                public_key: hex(&public),
+                signature: URL_SAFE_NO_PAD.encode(signature),
+            });
+        }
+        _ => {}
+    }
     let trust: TrustFile =
-        serde_json::from_str(&read(&cli.trust_file)?).context("invalid trust configuration")?;
+        serde_json::from_str(&read(&cli.trust_file.context("--trust-file is required")?)?)
+            .context("invalid trust configuration")?;
     let store = Store::open(
-        cli.db,
+        cli.db.context("--db is required")?,
         LicenseVerifier::new(keys(trust.license_keys)?)?,
         PolicyVerifier::new(keys(trust.policy_keys)?, trust.max_lease_seconds)?,
     )?;
@@ -142,6 +238,30 @@ async fn main() -> Result<()> {
                 print(events)
             }
         }
+        Command::MintEnrollment {
+            organization,
+            machine,
+            seconds,
+        } => print(
+            serde_json::json!({ "token": store.mint_enrollment(&organization, &machine, seconds, now)? }),
+        ),
+        Command::CompleteEnrollment {
+            organization,
+            machine,
+            proof,
+        } => {
+            let proof: EnrollmentProof = serde_json::from_str(&read(&proof)?)?;
+            print(store.complete_enrollment(&organization, &machine, &proof, now)?)
+        }
+        Command::MachineIdentity {
+            organization,
+            machine,
+        } => print(store.machine_identity(&organization, &machine, now)?),
+        Command::ResetEnrollment {
+            organization,
+            machine,
+        } => print(store.reset_enrollment(&organization, &machine, now)?),
+        Command::MachineKey { .. } | Command::EnrollmentProof { .. } => unreachable!(),
         Command::Serve {
             listen,
             credentials_file,
