@@ -19,6 +19,9 @@ use tokio::{fs, io::AsyncWriteExt, sync::Mutex};
 static PREPARE: Mutex<()> = Mutex::const_new(());
 static ACTIVE_SETUP: LazyLock<SyncMutex<HashSet<PathBuf>>> = LazyLock::new(Default::default);
 const MAX_RECORD: u64 = 32 * 1024;
+const TRUST_REQUIRED: &str = "Worktree setup requires a trusted repository";
+const SETUP_INTERRUPTED: &str =
+    "Worktree setup was interrupted; inspect the checkout before running setup manually";
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -169,17 +172,95 @@ pub async fn prepare_worktree(
         save(&file, &record).await?;
         return Ok(record.worktree);
     }
-    let _active = ActiveSetup::new(&file);
+    let active = ActiveSetup::new(&file)?;
     save(&file, &record).await?;
     drop(lock);
 
-    record.worktree.setup = match run_setup(&repo, &record.worktree.path, trusted).await {
-        Ok(setup) => setup,
-        Err(error) => SetupState::Failed {
-            error: format!("{error:#}"),
-        },
-    };
+    let setup = run_setup(&repo, &record.worktree.path, trusted).await;
+    finish_setup(&file, record, active, setup).await
+}
+
+/// Reserve the first trusted setup of a managed checkout that was blocked for lack of trust.
+/// The caller must authorize setup for this exact repository and checkout before reserving.
+/// A dropped reservation is treated as interrupted, and cannot be reserved again.
+pub async fn reserve_blocked_setup(
+    worktrees_dir: &Path,
+    workspace_id: &str,
+    expected_repo: &Path,
+    expected_path: &Path,
+) -> Result<Option<ReservedSetup>> {
+    let parent = verified_dir(worktrees_dir).await?;
+    let _lock = PREPARE.lock().await;
+    let file = record_path(&parent, workspace_id, false).await?;
+    let mut record = load(&file)
+        .await?
+        .context("Worktree creation record missing")?;
+    ensure!(
+        record.repo == expected_repo
+            && record.worktree.path == expected_path
+            && expected_repo != expected_path,
+        "Worktree identity changed"
+    );
+    ensure!(
+        !record.source.is_change_request(),
+        "Setup is disabled for change request checkouts"
+    );
+    ensure_checkout_ready(&record)?;
+    match &record.worktree.setup {
+        SetupState::Completed => return Ok(None),
+        SetupState::Running if setup_active(&file) => return Ok(None),
+        SetupState::Running => bail!("{SETUP_INTERRUPTED}"),
+        SetupState::Failed { error } => bail!("Worktree setup previously failed: {error}"),
+        SetupState::Blocked { reason } => ensure!(
+            reason == TRUST_REQUIRED,
+            "Worktree setup is blocked for a reason other than trust"
+        ),
+    }
+    verify_setup_checkout(&parent, &record).await?;
+    let active = ActiveSetup::new(&file)?;
+    record.worktree.setup = SetupState::Running;
     save(&file, &record).await?;
+    Ok(Some(ReservedSetup {
+        file,
+        parent,
+        record,
+        active,
+    }))
+}
+
+/// The one-shot permit to run setup that was previously blocked for lack of trust.
+#[must_use = "a reservation must be run to complete worktree setup"]
+pub struct ReservedSetup {
+    file: PathBuf,
+    parent: PathBuf,
+    record: Record,
+    active: ActiveSetup,
+}
+
+impl ReservedSetup {
+    pub async fn run(self) -> Result<PreparedWorktree> {
+        let setup = async {
+            verify_setup_checkout(&self.parent, &self.record).await?;
+            run_setup(&self.record.repo, &self.record.worktree.path, true).await
+        }
+        .await;
+        finish_setup(&self.file, self.record, self.active, setup).await
+    }
+}
+
+async fn finish_setup(
+    file: &Path,
+    mut record: Record,
+    active: ActiveSetup,
+    setup: Result<SetupState>,
+) -> Result<PreparedWorktree> {
+    record.worktree.setup = setup.unwrap_or_else(|error| SetupState::Failed {
+        error: format!("{error:#}"),
+    });
+    let _lock = PREPARE.lock().await;
+    let saved = save(file, &record).await;
+    drop(active);
+    saved?;
     Ok(record.worktree)
 }
 
@@ -199,12 +280,13 @@ pub async fn worktree_setup(
 struct ActiveSetup(PathBuf);
 
 impl ActiveSetup {
-    fn new(path: &Path) -> Self {
-        ACTIVE_SETUP
+    fn new(path: &Path) -> Result<Self> {
+        let inserted = ACTIVE_SETUP
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(path.to_owned());
-        Self(path.to_owned())
+        ensure!(inserted, "Worktree setup is already active");
+        Ok(Self(path.to_owned()))
     }
 }
 
@@ -217,14 +299,25 @@ impl Drop for ActiveSetup {
     }
 }
 
-async fn existing(parent: &Path, file: &Path, mut record: Record) -> Result<PreparedWorktree> {
-    if let Some(error) = record.creation_error {
+fn setup_active(file: &Path) -> bool {
+    ACTIVE_SETUP
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains(file)
+}
+
+fn ensure_checkout_ready(record: &Record) -> Result<()> {
+    if let Some(error) = &record.creation_error {
         bail!("Worktree creation previously failed: {error}");
     }
     ensure!(
         record.checkout_ready,
         "Worktree creation is in progress or was interrupted; inspect the destination before retrying"
     );
+    Ok(())
+}
+
+async fn verify_recorded_checkout(parent: &Path, record: &Record) -> Result<()> {
     ensure!(
         record.worktree.path.parent() == Some(parent),
         "Invalid recorded worktree path"
@@ -235,18 +328,34 @@ async fn existing(parent: &Path, file: &Path, mut record: Record) -> Result<Prep
         common_dir(&record.worktree.path).await? == common_dir(&record.repo).await?,
         "The recorded worktree no longer belongs to the original repository"
     );
-    if record.worktree.setup == SetupState::Running
-        && !ACTIVE_SETUP
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .contains(file)
-    {
+    Ok(())
+}
+
+async fn verify_setup_checkout(parent: &Path, record: &Record) -> Result<()> {
+    verified_dir(&record.repo).await?;
+    git::check_checkout(&record.repo, &[]).await?;
+    verify_recorded_checkout(parent, record).await?;
+    let branch = git::git_text(&record.worktree.path, &["branch", "--show-current"]).await?;
+    ensure!(
+        branch.trim_end_matches(['\r', '\n']) == record.worktree.branch,
+        "The recorded worktree is no longer on its original branch"
+    );
+    resolve(&record.worktree.path, "HEAD").await?;
+    Ok(())
+}
+
+async fn existing(parent: &Path, file: &Path, mut record: Record) -> Result<PreparedWorktree> {
+    ensure_checkout_ready(&record)?;
+    verify_recorded_checkout(parent, &record).await?;
+    if record.worktree.setup == SetupState::Running && !setup_active(file) {
         // The completing operation could have updated the record while we verified the checkout.
         if let Some(latest) = load(file).await? {
             record = latest;
         }
         if record.worktree.setup == SetupState::Running {
-            record.worktree.setup = SetupState::Failed { error: "Worktree setup was interrupted; inspect the checkout before running setup again".into() };
+            record.worktree.setup = SetupState::Failed {
+                error: SETUP_INTERRUPTED.into(),
+            };
         }
     }
     Ok(record.worktree)
@@ -557,7 +666,10 @@ async fn record_path(parent: &Path, id: &str, create: bool) -> Result<PathBuf> {
     let dir = parent.join(".pilsner-creation");
     if create {
         match fs::create_dir(&dir).await {
-            Ok(()) => (),
+            Ok(()) => {
+                #[cfg(unix)]
+                fs::File::open(parent).await?.sync_all().await?;
+            }
             Err(error) if error.kind() == ErrorKind::AlreadyExists => (),
             Err(error) => return Err(error.into()),
         }
@@ -599,6 +711,11 @@ async fn save(path: &Path, record: &Record) -> Result<()> {
         file.sync_all().await?;
         drop(file);
         fs::rename(&temp, path).await?;
+        #[cfg(unix)]
+        fs::File::open(path.parent().context("Missing creation record directory")?)
+            .await?
+            .sync_all()
+            .await?;
         Ok(())
     }
     .await;
@@ -619,7 +736,7 @@ async fn run_setup(repo: &Path, path: &Path, trusted: bool) -> Result<SetupState
                 SetupState::Completed
             } else {
                 SetupState::Blocked {
-                    reason: "Worktree setup requires a trusted repository".into(),
+                    reason: TRUST_REQUIRED.into(),
                 }
             },
         );

@@ -1,4 +1,6 @@
-use pilsner_workspaces::creation::{SetupState, WorktreeSource, prepare_worktree, worktree_setup};
+use pilsner_workspaces::creation::{
+    SetupState, WorktreeSource, prepare_worktree, reserve_blocked_setup, worktree_setup,
+};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -227,6 +229,131 @@ async fn worktree_setup_runs_only_the_trusted_preferred_config() {
 }
 
 #[cfg(unix)]
+#[tokio::test]
+async fn blocked_setup_reservation_runs_once_and_persists_completion() {
+    let (_dir, repo, trees) = fixture(Some(json!({
+        "worktree":{"setup":"printf 'ran\\n' >> setup-runs; test -f local.env"}
+    })));
+    fs::write(repo.join(".gitignore"), "local.env\n").unwrap();
+    fs::write(repo.join(".worktreeinclude"), "local.env\n").unwrap();
+    git(&repo, &["add", ".gitignore", ".worktreeinclude"]);
+    git(&repo, &["commit", "-m", "Include local fixture"]);
+    fs::write(repo.join("local.env"), "fixture input").unwrap();
+    let request = source(json!({"worktreeSlug":"allow"}));
+    let blocked = prepare_worktree(&repo, &trees, FIRST, &request, false)
+        .await
+        .unwrap();
+    assert!(matches!(blocked.setup, SetupState::Blocked { .. }));
+    assert!(!blocked.path.join("local.env").exists());
+    for (expected_repo, expected_path) in [
+        (trees.as_path(), blocked.path.as_path()),
+        (repo.as_path(), trees.as_path()),
+    ] {
+        assert!(
+            reserve_blocked_setup(&trees, FIRST, expected_repo, expected_path)
+                .await
+                .is_err()
+        );
+    }
+    assert_eq!(
+        worktree_setup(&trees, FIRST).await.unwrap(),
+        Some(blocked.clone())
+    );
+
+    let (first, second, existing) = tokio::join!(
+        reserve_blocked_setup(&trees, FIRST, &repo, &blocked.path),
+        reserve_blocked_setup(&trees, FIRST, &repo, &blocked.path),
+        prepare_worktree(&repo, &trees, FIRST, &request, true),
+    );
+    let reservation = match (first.unwrap(), second.unwrap()) {
+        (Some(reservation), None) | (None, Some(reservation)) => reservation,
+        _ => panic!("exactly one caller must reserve the setup"),
+    };
+    assert!(matches!(
+        existing.unwrap().setup,
+        SetupState::Running | SetupState::Blocked { .. }
+    ));
+    let journal = trees
+        .join(".pilsner-creation")
+        .join(format!("{FIRST}.json"));
+    let record: Value = serde_json::from_slice(&fs::read(journal).unwrap()).unwrap();
+    assert_eq!(record["worktree"]["setup"]["status"], "running");
+    assert!(!blocked.path.join("setup-runs").exists());
+
+    let finished = tokio::spawn(reservation.run()).await.unwrap().unwrap();
+    assert_eq!(finished.setup, SetupState::Completed);
+    assert_eq!(
+        fs::read_to_string(finished.path.join("setup-runs")).unwrap(),
+        "ran\n"
+    );
+    assert_eq!(
+        fs::read_to_string(finished.path.join("local.env")).unwrap(),
+        "fixture input"
+    );
+    assert_eq!(
+        worktree_setup(&trees, FIRST).await.unwrap(),
+        Some(finished.clone())
+    );
+    assert!(
+        reserve_blocked_setup(&trees, FIRST, &repo, &finished.path)
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn abandoned_reservation_and_changed_checkout_cannot_replay() {
+    let (_dir, repo, trees) = fixture(Some(json!({"worktree":{"setup":"touch setup-ran"}})));
+    let request = source(json!({"worktreeSlug":"reserve"}));
+    let blocked = prepare_worktree(&repo, &trees, FIRST, &request, false)
+        .await
+        .unwrap();
+    git(&blocked.path, &["checkout", "--detach"]);
+    assert!(
+        reserve_blocked_setup(&trees, FIRST, &repo, &blocked.path)
+            .await
+            .is_err()
+    );
+    git(&blocked.path, &["checkout", &blocked.branch]);
+    let reservation = reserve_blocked_setup(&trees, FIRST, &repo, &blocked.path)
+        .await
+        .unwrap()
+        .unwrap();
+    drop(reservation);
+    let interrupted = worktree_setup(&trees, FIRST).await.unwrap().unwrap();
+    assert!(
+        matches!(interrupted.setup, SetupState::Failed { error } if error.contains("interrupted"))
+    );
+    assert!(matches!(
+        reserve_blocked_setup(&trees, FIRST, &repo, &blocked.path).await,
+        Err(error) if error.to_string().contains("interrupted")
+    ));
+    assert!(!blocked.path.join("setup-ran").exists());
+
+    let blocked = prepare_worktree(&repo, &trees, SECOND, &request, false)
+        .await
+        .unwrap();
+    let reservation = reserve_blocked_setup(&trees, SECOND, &repo, &blocked.path)
+        .await
+        .unwrap()
+        .unwrap();
+    git(&blocked.path, &["checkout", "--detach"]);
+    let failed = reservation.run().await.unwrap();
+    assert!(
+        matches!(&failed.setup, SetupState::Failed { error } if error.contains("original branch"))
+    );
+    git(&blocked.path, &["checkout", &blocked.branch]);
+    assert_eq!(worktree_setup(&trees, SECOND).await.unwrap(), Some(failed));
+    assert!(matches!(
+        reserve_blocked_setup(&trees, SECOND, &repo, &blocked.path).await,
+        Err(error) if error.to_string().contains("previously failed")
+    ));
+    assert!(!blocked.path.join("setup-ran").exists());
+}
+
+#[cfg(unix)]
 async fn wait_for_setup(
     path: &Path,
     worker: &tokio::task::JoinHandle<pilsner_workspaces::creation::PreparedWorktree>,
@@ -274,6 +401,12 @@ async fn setup_status_does_not_duplicate_or_remove_an_interrupted_or_failed_chec
     wait_for_setup(&path, &worker).await;
     let running = worktree_setup(&trees, SECOND).await.unwrap().unwrap();
     assert_eq!(running.setup, SetupState::Running);
+    assert!(
+        reserve_blocked_setup(&trees, SECOND, &repo, &path)
+            .await
+            .unwrap()
+            .is_none()
+    );
     assert_eq!(
         prepare_worktree(&repo, &trees, SECOND, &request, true)
             .await
@@ -283,6 +416,10 @@ async fn setup_status_does_not_duplicate_or_remove_an_interrupted_or_failed_chec
     fs::write(path.join("continue"), "keep this local file").unwrap();
     let failed = worker.await.unwrap();
     assert!(matches!(&failed.setup, SetupState::Failed { error } if error.contains("exit 7")));
+    assert!(matches!(
+        reserve_blocked_setup(&trees, SECOND, &repo, &path).await,
+        Err(error) if error.to_string().contains("previously failed")
+    ));
     assert_eq!(
         prepare_worktree(&repo, &trees, SECOND, &request, true)
             .await
@@ -295,15 +432,15 @@ async fn setup_status_does_not_duplicate_or_remove_an_interrupted_or_failed_chec
     );
     assert_eq!(git(&path, &["branch", "--show-current"]), "setup-1");
 
-    let worker = {
-        let (repo, trees, request) = (repo.clone(), trees.clone(), request.clone());
-        tokio::spawn(async move {
-            prepare_worktree(&repo, &trees, THIRD, &request, true)
-                .await
-                .unwrap()
-        })
-    };
-    let interrupted = trees.join("setup-2");
+    let blocked = prepare_worktree(&repo, &trees, THIRD, &request, false)
+        .await
+        .unwrap();
+    let reservation = reserve_blocked_setup(&trees, THIRD, &repo, &blocked.path)
+        .await
+        .unwrap()
+        .unwrap();
+    let worker = tokio::spawn(async move { reservation.run().await.unwrap() });
+    let interrupted = blocked.path;
     wait_for_setup(&interrupted, &worker).await;
     worker.abort();
     assert!(worker.await.unwrap_err().is_cancelled());
@@ -311,6 +448,10 @@ async fn setup_status_does_not_duplicate_or_remove_an_interrupted_or_failed_chec
         matches!(worktree_setup(&trees, THIRD).await.unwrap().unwrap().setup, SetupState::Failed { error } if error.contains("interrupted"))
     );
     assert!(interrupted.join("setup-started").exists());
+    assert!(matches!(
+        reserve_blocked_setup(&trees, THIRD, &repo, &interrupted).await,
+        Err(error) if error.to_string().contains("interrupted")
+    ));
 }
 
 #[tokio::test]
@@ -394,6 +535,10 @@ async fn change_request_checkout_is_exact_detached_and_never_runs_setup() {
     );
     assert!(!checked.path.join("setup-ran").exists());
     assert!(!checked.path.join("private.env").exists());
+    assert!(matches!(
+        reserve_blocked_setup(&trees, FIRST, &repo, &checked.path).await,
+        Err(error) if error.to_string().contains("change request")
+    ));
     assert_eq!(
         worktree_setup(&trees, FIRST).await.unwrap(),
         Some(checked.clone())
