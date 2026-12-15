@@ -312,3 +312,34 @@ only to the selected connection. Reply with `audio_played` and the same ID
 when playback is complete. A reply proves client acknowledgment, not that
 a human heard the audio. Abort with `abort_request` to retain the binding.
 A disconnect, disable or agent change cancels the pending utterance.
+
+## Dictation
+
+The host owner can configure an independent speech-to-text command:
+
+    { "dictation": { "executable": "/absolute/path/to/transcriber", "args": [] } }
+
+The command must read a mono signed 16-bit PCM WAV from stdin and write a
+UTF-8 transcript to stdout. The daemon does not construct a shell command
+or persist the audio. Choose a trusted adapter; it receives the recording.
+The output limit is 128 KiB and the subprocess deadline is 45 seconds. The
+host checks the installed command and policy before processing audio and
+again before returning text. Dictation does not submit a prompt.
+
+Check `capabilities.voice.dictation.enabled` in server_info. Start a
+`dictation_stream_start` with a fresh dictationId and format such as
+`audio/pcm;rate=16000;bits=16`. Each `dictation_stream_chunk` carries its
+zero-based seq, the format and base64 PCM. An ackSeq of -1 means nothing
+is contiguous yet. Only the first valid payload for a sequence is used.
+Send `dictation_stream_finish` with the inclusive finalSeq. After acceptance
+the server waits up to 60 seconds for gaps and transcription. A retry does
+not extend the deadline. Silent audio yields an empty final transcript.
+Use `dictation_stream_cancel` to discard an unfinished recording.
+
+The daemon permits two streams per connection, eight recordings and two
+transcriptions per process. Audio is limited to 8-48 kHz, 256 KiB per
+decoded chunk, 16 MiB and 16,384 chunks per stream, and 256 positions of
+reordering. Idle input expires after two minutes. On disconnect, the client
+must start a new stream and replay buffered audio from sequence zero. The
+host never routes results by logical client ID. Partial transcripts and
+hands-free voice turns are separate from this final-transcript protocol.

@@ -15,7 +15,7 @@ JOURNEYS = (
     "mcp_schedules_journey", "mcp_terminal_journey", "prompt_journey",
     "mcp_create_journey", "mcp_actions_journey", "mcp_workspace_actions_journey",
     "mcp_heartbeats_journey", "mcp_permissions_journey", "mcp_hosts_journey",
-    "mcp_watches_journey", "mcp_voice_journey", "mcp_notify_journey",
+    "mcp_watches_journey", "mcp_voice_journey", "mcp_notify_journey", "dictation_journey",
     "crash_journey", "home_recovery_journey", "index_journey", "rewind_journey",
     "backup_journey", "service_journey", "ssh_journey", "pairing", "tunnel_journey",
 )

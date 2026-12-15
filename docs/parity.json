@@ -10445,9 +10445,12 @@
     "capability": "dictation_stream_ack",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/dictation_journey.py",
+      "apps/workspace/scripts/test-support/dictation-frames.mjs"
+    ]
   },
   {
     "id": "WIRE-19A662802C2A",
@@ -10945,9 +10948,12 @@
     "capability": "dictation_stream_start",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/dictation_journey.py",
+      "apps/workspace/scripts/test-support/dictation-frames.mjs"
+    ]
   },
   {
     "id": "WIRE-392D9C509A79",
@@ -12700,9 +12706,12 @@
     "capability": "dictation_stream_final",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/dictation_journey.py",
+      "apps/workspace/scripts/test-support/dictation-frames.mjs"
+    ]
   },
   {
     "id": "WIRE-8CA110A52111",
@@ -12924,9 +12933,12 @@
     "capability": "dictation_stream_cancel",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/dictation_journey.py",
+      "apps/workspace/scripts/test-support/dictation-frames.mjs"
+    ]
   },
   {
     "id": "WIRE-986D85028D4A",
@@ -13082,9 +13094,12 @@
     "capability": "dictation_stream_chunk",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/dictation_journey.py",
+      "apps/workspace/scripts/test-support/dictation-frames.mjs"
+    ]
   },
   {
     "id": "WIRE-9E19EC70882E",
@@ -13294,18 +13309,24 @@
     "capability": "dictation_stream_finish",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/dictation_journey.py",
+      "apps/workspace/scripts/test-support/dictation-frames.mjs"
+    ]
   },
   {
     "id": "WIRE-A8591781A54C",
     "capability": "dictation_stream_finish_accepted",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/dictation_journey.py",
+      "apps/workspace/scripts/test-support/dictation-frames.mjs"
+    ]
   },
   {
     "id": "WIRE-A8DB2E962355",
@@ -13352,9 +13373,12 @@
     "capability": "dictation_stream_error",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/dictation_journey.py",
+      "apps/workspace/scripts/test-support/dictation-frames.mjs"
+    ]
   },
   {
     "id": "WIRE-ABBD45C8E97D",

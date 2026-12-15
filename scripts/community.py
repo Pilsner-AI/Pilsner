@@ -21,6 +21,7 @@ ALLOW = [
     "tests/mcp_create_journey.py", "tests/mcp_actions_journey.py", "tests/mcp_workspace_actions_journey.py",
     "tests/mcp_heartbeats_journey.py", "tests/mcp_permissions_journey.py", "tests/mcp_hosts_journey.py",
     "tests/mcp_watches_journey.py", "tests/mcp_voice_journey.py", "tests/mcp_notify_journey.py",
+    "tests/dictation_journey.py",
     "tests/home_recovery_journey.py", "tests/home_recovery_wire.mjs",
     "tests/crash_journey.py", "tests/crash_provider.py", "docs/client-connection.md",
     "tests/service_journey.py", "tests/service_fixture.py",
