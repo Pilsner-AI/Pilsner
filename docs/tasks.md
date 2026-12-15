@@ -8,18 +8,17 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
 | M8.09 Domain | External | Owner / coordinator | Two five-minute Wrangler device codes expired. Request another only when the owner is present. Verify the pilsner.app zone read-only; no DNS or deployment changes yet. |
-| M2.18 Schedule edits | Retest | Coordinator | Eight schedule tests and both daemon policy tests passed. Rerun the integrated journey after the first setup subprocess exceeded 30 s on the loaded volume. |
-| M2.18 Session close | Retest | Coordinator | The worker journey passed. Repeat the integrated journey after a post-restart command exceeded the ordinary 10 s MCP deadline. |
 | M2.18 Change-request watches | Integration | Coordinator | 795ee97 passed four Rust checks. Integrate pagination with bbbfafa, then run a page-two and over-budget GitHub simulation. |
 | M4.08 Voice | Integration | Coordinator | fcc3e4f passed the two-socket MCP journey and pinned codec. Add to the exported suite and verify the managed host. Microphone and device checks are separate. |
 | M2.18 Agent modes | Integration | Coordinator | Review f67e7ea and verify explicit owner permission mapping, planning mode, invalid config, reload and restart. |
 | M9.10 Community export | Retest | Coordinator | b1b8352 stopped in the heartbeat policy fixture with an ambiguous timeout. Test 770f800 readiness and shutdown diagnostics before rerunning the independent build. |
 | M2.18 Finish notifications | Active | Notification worker | Bound callback capacity at registration, confirm current caller policy and test interrupted, held, replayed and completed prompts. |
-| M2.18 Rust qualification | Active | Coordinator | Five terminal tests, formatting, strict Clippy and rebuild passed after 535e11b. Finish the daemon policy checks and scoped CLI reruns. |
 | M0.08 GitHub administration | External | Owner | Current development uses direct main pushes. Organization migration, GitHub App and PR workflow follow the core build. |
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
+
+- M2.18 `bbbfafa`: both integrated reruns passed at normal deadlines. Session close and resume took 16.4 s; schedule edits and removal took 7.5 s. The targeted recovery and policy run passed all 15 tests. See evidence/retest-close-schedule-02.log and evidence/registration-recovery-01.log.
 
 - M4.08 `fcc3e4f`: the pinned inbound and outbound codecs validated all five actual playback frame types. Test inputs stayed off the command line. See evidence/voice-codec-02.log.
 - M2.03 `535e11b`: all five worker checks passed in 2.03 s at unchanged readiness limits. See evidence/registration-recovery-01.log.

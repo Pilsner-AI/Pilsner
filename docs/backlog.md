@@ -34,10 +34,8 @@ its provider and ensure already closed sessions retain their native thread.
 M4.08: finish playback interoperability, microphone capture, transcription,
 dictation and native device qualification.
 
-MCP scheduling: verify integrated edits and deletion of active schedules,
-including dispatch races, retry deadlines and the separate existing-agent
-heartbeat scope. Remaining gaps include automatic archival and worktree
-targets. MCP terminal coverage is Linux only. Recheck native key modes
+MCP scheduling: finish automatic archival and worktree targets. Verify
+non-cron intervals and scheduled launches with vendor accounts. MCP terminal coverage is Linux only. Recheck native key modes
 and capture on Windows and macOS. Qualify provider settings with real
 vendors and support self-mode transitions only when the host can prove
 the new permissions stay within the current mode.

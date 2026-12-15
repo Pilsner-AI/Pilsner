@@ -6274,7 +6274,7 @@
     "capability": "delete_schedule",
     "source": "paseo/packages/server/src/server/agent/tools/paseo-tools.ts",
     "target": "mcp",
-    "status": "implemented",
+    "status": "verified",
     "test": "MCP list, scoped call and denied call",
     "evidence": [
       "tests/mcp_schedules_journey.py",
@@ -6359,7 +6359,7 @@
     "capability": "kill_agent",
     "source": "paseo/packages/server/src/server/agent/tools/paseo-tools.ts",
     "target": "mcp",
-    "status": "implemented",
+    "status": "verified",
     "test": "MCP list, scoped call and denied call",
     "evidence": [
       "tests/mcp_actions_journey.py",

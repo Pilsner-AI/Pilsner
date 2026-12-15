@@ -5,6 +5,12 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+The two failing MCP journeys were rerun together against the rebuilt host.
+Both passed at the original deadlines (16.4 s for scoped agent delivery,
+retirement and resume, 7.5 s for active schedule edits and deletion).
+The targeted suite passed 15 tests in the terminal worker and daemon.
+See evidence/retest-close-schedule-02.log and evidence/registration-recovery-01.log.
+
 At 535e11b all five terminal worker tests passed in 2.03 seconds with the
 original readiness deadlines. Endpoint, local credential and PTY worker records
 are ephemeral and privately published after a complete write. The new code
