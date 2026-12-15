@@ -1,0 +1,32 @@
+{{- range $component, $port := dict "hub" 7880 "management" 8891 }}
+{{- $settings := index $.Values $component }}
+{{- if and $settings.enabled $settings.ingress.enabled }}
+{{- $name := printf "%s-%s" (include "pilsner.name" $) $component }}
+{{- $host := required (printf "%s.ingress.host is required" $component) $settings.ingress.host }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "pilsner.labels" $ | nindent 4 }}
+spec:
+  {{- with $settings.ingress.className }}
+  ingressClassName: {{ . | quote }}
+  {{- end }}
+  tls:
+    - hosts: [{{ $host | quote }}]
+      secretName: {{ required (printf "%s.ingress.tlsSecret is required" $component) $settings.ingress.tlsSecret | quote }}
+  rules:
+    - host: {{ $host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $name }}
+                port:
+                  number: {{ $port }}
+{{- end }}
+{{- end }}

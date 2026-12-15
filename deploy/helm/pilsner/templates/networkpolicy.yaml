@@ -1,0 +1,28 @@
+{{- if and .Values.networkPolicy.enabled (or .Values.hub.enabled .Values.management.enabled) }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "pilsner.name" . }}-ingress
+  labels:
+    {{- include "pilsner.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: pilsner
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  policyTypes: [Ingress]
+  {{- if .Values.networkPolicy.ingressFrom }}
+  ingress:
+    - from:
+        {{- toYaml .Values.networkPolicy.ingressFrom | nindent 8 }}
+      ports:
+        {{- if .Values.hub.enabled }}
+        - { protocol: TCP, port: 7880 }
+        {{- end }}
+        {{- if .Values.management.enabled }}
+        - { protocol: TCP, port: 8891 }
+        {{- end }}
+  {{- else }}
+  ingress: []
+  {{- end }}
+{{- end }}

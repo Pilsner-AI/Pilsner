@@ -1,0 +1,77 @@
+x-runtime: &runtime
+  user: "10001:10001"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  restart: unless-stopped
+  stop_grace_period: 30s
+  tmpfs:
+    - /tmp:rw,nosuid,nodev,size=64m
+
+services:
+  host:
+    <<: *runtime
+    profiles: [host]
+    image: ${PILSNER_HOST_IMAGE:-pilsner-host:local}
+    build: { context: ../.., dockerfile: deploy/community/Dockerfile, target: host }
+    command: ["pilsner", "daemon", "run", "--listen", "0.0.0.0:7878"]
+    environment: { PILSNER_HOME: /var/lib/pilsner }
+    ports: ["127.0.0.1:${PILSNER_HOST_PORT:-7878}:7878"]
+    volumes:
+      - type: bind
+        source: ${PILSNER_HOST_STATE:-./private/host}
+        target: /var/lib/pilsner
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${PILSNER_WORKSPACES:-./private/workspaces}
+        target: /workspaces
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${PILSNER_HOST_PASSWORD_FILE:-./private/host-password}
+        target: /run/pilsner/host-password
+        read_only: true
+        bind: { create_host_path: false }
+    healthcheck:
+      test: [CMD, curl, -fsS, --max-time, "3", "http://127.0.0.1:7878/healthz"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+    pids_limit: 512
+
+  hub:
+    <<: *runtime
+    image: ${PILSNER_HUB_IMAGE:-pilsner-hub:local}
+    build: { context: ../.., dockerfile: deploy/community/Dockerfile, target: hub }
+    environment:
+      PILSNER_HUB_BIND: "0.0.0.0:7880"
+      PILSNER_HUB_STORAGE: sqlite
+      PILSNER_HUB_BOOTSTRAP_TOKEN_FILE: /run/pilsner/bootstrap-token
+    ports: ["127.0.0.1:${PILSNER_HUB_PORT:-7880}:7880"]
+    volumes:
+      - type: bind
+        source: ${PILSNER_HUB_STATE:-./private/hub}
+        target: /var/lib/pilsner
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${PILSNER_HUB_TOKEN_FILE:-./private/bootstrap-token}
+        target: /run/pilsner/bootstrap-token
+        read_only: true
+        bind: { create_host_path: false }
+    healthcheck:
+      test: [CMD, curl, -fsS, --max-time, "3", "http://127.0.0.1:7880/healthz"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+    pids_limit: 128
+
+  relay:
+    <<: *runtime
+    image: ${PILSNER_RELAY_IMAGE:-pilsner-relay:local}
+    build: { context: ../.., dockerfile: deploy/community/Dockerfile, target: relay }
+    ports: ["127.0.0.1:${PILSNER_RELAY_PORT:-4000}:4000"]
+    healthcheck:
+      test: [CMD, curl, -fsS, --max-time, "3", "http://127.0.0.1:4000/readyz"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+    pids_limit: 128

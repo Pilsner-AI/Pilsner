@@ -1,0 +1,112 @@
+{{- if .Values.management.enabled }}
+{{- $management := .Values.management }}
+{{- $name := printf "%s-management" (include "pilsner.name" .) }}
+{{- $selector := include "pilsner.selector" (dict "root" . "component" "management") }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "pilsner.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels:
+      {{- $selector | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- $selector | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: management
+          image: {{ printf "%s:%s" $management.image.repository $management.image.tag | quote }}
+          imagePullPolicy: {{ $management.image.pullPolicy }}
+          securityContext:
+            {{- include "pilsner.security" . | nindent 12 }}
+          resources:
+            {{- toYaml $management.resources | nindent 12 }}
+          ports:
+            - { name: http, containerPort: 8891 }
+          env:
+            - { name: PILSNER_MANAGEMENT_TRUST_FILE, value: /run/pilsner/trust.json }
+            - { name: PILSNER_MANAGEMENT_CREDENTIALS_FILE, value: /run/pilsner/credentials.json }
+            {{- if $management.ssoKey }}
+            - { name: PILSNER_MANAGEMENT_SSO_FILE, value: /run/pilsner/sso.json }
+            {{- end }}
+            {{- if $management.hookTrustKey }}
+            - { name: PILSNER_MANAGEMENT_HOOK_TRUST_FILE, value: /run/pilsner/hook-trust.json }
+            {{- end }}
+          startupProbe:
+            httpGet: { path: /console, port: http }
+            periodSeconds: 2
+            failureThreshold: 40
+          readinessProbe:
+            httpGet: { path: /console, port: http }
+          livenessProbe:
+            httpGet: { path: /console, port: http }
+            periodSeconds: 30
+          volumeMounts:
+            - { name: state, mountPath: /var/lib/pilsner }
+            - { name: settings, mountPath: /run/pilsner, readOnly: true }
+            - { name: scratch, mountPath: /tmp }
+      volumes:
+        - name: state
+          persistentVolumeClaim:
+            claimName: {{ include "pilsner.claim" (dict "name" $name "persistence" $management.persistence) }}
+        - name: settings
+          secret:
+            secretName: {{ required "management.existingSecret is required" $management.existingSecret | quote }}
+            defaultMode: 0440
+            items:
+              - { key: {{ required "management.trustKey is required" $management.trustKey | quote }}, path: trust.json }
+              - { key: {{ required "management.credentialsKey is required" $management.credentialsKey | quote }}, path: credentials.json }
+              {{- with $management.ssoKey }}
+              - { key: {{ . | quote }}, path: sso.json }
+              {{- end }}
+              {{- with $management.hookTrustKey }}
+              - { key: {{ . | quote }}, path: hook-trust.json }
+              {{- end }}
+        - name: scratch
+          emptyDir: { medium: Memory, sizeLimit: 16Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "pilsner.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- $selector | nindent 4 }}
+  ports:
+    - { name: http, port: 8891, targetPort: http }
+{{- if not $management.persistence.existingClaim }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "pilsner.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with $management.persistence.storageClassName }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $management.persistence.size | quote }}
+{{- end }}
+{{- end }}

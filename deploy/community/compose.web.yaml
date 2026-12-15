@@ -1,0 +1,9 @@
+services:
+  host:
+    command: ["pilsner", "daemon", "run", "--listen", "0.0.0.0:7878", "--web", "/srv/pilsner-web"]
+    volumes:
+      - type: bind
+        source: ${PILSNER_WEB_DIST:-./private/web}
+        target: /srv/pilsner-web
+        read_only: true
+        bind: { create_host_path: false }

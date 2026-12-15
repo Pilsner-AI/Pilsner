@@ -1,0 +1,35 @@
+[Unit]
+Description=Pilsner Enterprise management
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pilsner-enterprise
+Group=pilsner-enterprise
+StateDirectory=pilsner-enterprise
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/pilsner-enterprise
+LoadCredential=trust.json:/etc/pilsner/enterprise/trust.json
+LoadCredential=credentials.json:/etc/pilsner/enterprise/credentials.json
+ExecStart=/usr/local/bin/pilsner-enterprise --db /var/lib/pilsner-enterprise/management.sqlite --trust-file %d/trust.json serve --listen 127.0.0.1:8890 --credentials-file %d/credentials.json
+KillSignal=SIGINT
+TimeoutStopSec=30s
+Restart=on-failure
+RestartSec=5s
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target

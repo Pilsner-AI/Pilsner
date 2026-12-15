@@ -1,0 +1,24 @@
+ARG RUST_IMAGE=rust:1.97.1-bookworm
+ARG DEBIAN_IMAGE=debian:bookworm-slim
+
+FROM ${RUST_IMAGE} AS build
+ARG CARGO_BUILD_JOBS=4
+WORKDIR /src
+RUN apt-get update && apt-get install --yes --no-install-recommends build-essential pkg-config libssl-dev \
+    && rm -rf /var/lib/apt/lists/*
+COPY rust-toolchain.toml LICENSE LICENSE-APACHE NOTICE ./
+COPY enterprise/ enterprise/
+RUN cargo build --locked --release --manifest-path enterprise/Cargo.toml --features managed-hooks
+
+FROM ${DEBIAN_IMAGE} AS management
+RUN apt-get update && apt-get install --yes --no-install-recommends ca-certificates curl libssl3 socat tini \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid 10001 pilsner && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin pilsner \
+    && install -d -m 0700 -o 10001 -g 10001 /var/lib/pilsner
+COPY --from=build /src/enterprise/target/release/pilsner-enterprise /usr/local/bin/
+COPY --from=build /src/LICENSE /src/LICENSE-APACHE /src/NOTICE /usr/share/doc/pilsner/
+COPY deploy/enterprise/management-entrypoint.sh /usr/local/bin/pilsner-management-start
+ENV HOME=/var/lib/pilsner
+USER 10001:10001
+EXPOSE 8891
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/pilsner-management-start"]

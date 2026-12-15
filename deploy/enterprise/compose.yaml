@@ -1,0 +1,32 @@
+services:
+  enterprise-management:
+    image: ${PILSNER_MANAGEMENT_IMAGE:-pilsner-enterprise-management:local}
+    build: { context: ../.., dockerfile: deploy/enterprise/Dockerfile, target: management }
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    stop_grace_period: 30s
+    pids_limit: 192
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=16m
+    environment:
+      PILSNER_MANAGEMENT_TRUST_FILE: /run/pilsner/trust.json
+      PILSNER_MANAGEMENT_CREDENTIALS_FILE: /run/pilsner/credentials.json
+    ports: ["127.0.0.1:${PILSNER_MANAGEMENT_PORT:-8890}:8891"]
+    volumes:
+      - type: bind
+        source: ${PILSNER_MANAGEMENT_STATE:-./private/management}
+        target: /var/lib/pilsner
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${PILSNER_MANAGEMENT_CONFIG:-./private/management-config}
+        target: /run/pilsner
+        read_only: true
+        bind: { create_host_path: false }
+    healthcheck:
+      test: [CMD, curl, -fsS, --max-time, "3", "http://127.0.0.1:8891/console"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s

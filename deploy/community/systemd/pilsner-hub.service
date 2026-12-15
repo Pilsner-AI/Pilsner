@@ -1,0 +1,35 @@
+[Unit]
+Description=Pilsner automation Hub
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pilsner-hub
+Group=pilsner-hub
+StateDirectory=pilsner-hub
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/pilsner-hub
+LoadCredential=bootstrap-token:/etc/pilsner/hub/bootstrap-token
+Environment=PILSNER_HUB_BOOTSTRAP_TOKEN_FILE=%d/bootstrap-token
+Environment=PILSNER_HUB_DATABASE=/var/lib/pilsner-hub/hub.sqlite
+Environment=PILSNER_HUB_BIND=127.0.0.1:7880
+ExecStart=/usr/local/bin/pilsner-hub-start
+Restart=on-failure
+RestartSec=5s
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target

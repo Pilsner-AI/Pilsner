@@ -1,0 +1,4 @@
+services:
+  enterprise-management:
+    environment:
+      PILSNER_MANAGEMENT_SSO_FILE: /run/pilsner/sso.json
