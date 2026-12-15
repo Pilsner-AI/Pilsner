@@ -44,6 +44,8 @@ import {
   createDraftCheckpoint,
   DRAFT_RECOVERY_STORAGE_KEY,
   DRAFT_STORE_STORAGE_KEY,
+  isNewerDraftCheckpoint,
+  NEWER_DRAFT_CHECKPOINT_MESSAGE,
   parseCurrentDraftCheckpoint,
 } from "./checkpoint";
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
@@ -116,9 +118,21 @@ function cancelStagedDraftText(draftKey: string): void {
 
 let gcScheduled = false;
 let checkpointAfterHydration = false;
+let checkpointVerified = false;
+let newerCheckpoint = false;
+function blockNewerCheckpoint(): void {
+  checkpointVerified = false;
+  if (!newerCheckpoint) console.warn("[DraftStore] " + NEWER_DRAFT_CHECKPOINT_MESSAGE);
+  newerCheckpoint = true;
+}
 const draftPersistStorage = createDraftPersistStorage(createDraftCheckpoint(AsyncStorage, {
   migrateLegacyImages: (images) => migrateLegacyImages(images),
   repair: () => { checkpointAfterHydration = true; },
+  incompatible: blockNewerCheckpoint,
+  verified: () => {
+    newerCheckpoint = false;
+    checkpointVerified = true;
+  },
   lock: async (operation) => {
     const locks = isWeb && typeof navigator !== "undefined" ? navigator.locks : undefined;
     if (locks) await locks.request(DRAFT_STORE_STORAGE_KEY, operation);
@@ -225,7 +239,7 @@ async function runAttachmentGc(): Promise<void> {
   }
 
   try {
-    await garbageCollectAttachments({ referencedIds });
+    if (checkpointVerified) await garbageCollectAttachments({ referencedIds });
   } catch (error) {
     console.warn("[DraftStore] Attachment garbage collection failed", error);
   }
@@ -547,6 +561,7 @@ export const useDraftStore = create<DraftStore>()(
           nowMs: Date.now(),
         }),
       merge: (saved, current) => {
+        if (newerCheckpoint) return current;
         const decoded = recoverDraftEnvelope({ state: saved }, DraftRecordSchema);
         if (!decoded) return current;
         const merged = mergeDraftStoreStates(current, decoded.state);
@@ -556,7 +571,9 @@ export const useDraftStore = create<DraftStore>()(
       },
       onRehydrateStorage: () => {
         checkpointAfterHydration = false;
-        return (state) => {
+        checkpointVerified = false;
+        return (state, error) => {
+          if (error || newerCheckpoint) return;
           if (state && checkpointAfterHydration) {
             checkpointAfterHydration = false;
             draftPersistStorage?.setItem(DRAFT_STORE_STORAGE_KEY, {
@@ -593,6 +610,8 @@ function parsePersistedDraftEnvelope(rawValue: string | null): DraftStoreState |
  * intact even if the originating window closes.
  */
 export function applyPersistedDraftStorageUpdate(rawValue: string | null): boolean {
+  if (isNewerDraftCheckpoint(rawValue)) blockNewerCheckpoint();
+  if (newerCheckpoint) return false;
   const incoming = parsePersistedDraftEnvelope(rawValue);
   if (!incoming) {
     return false;

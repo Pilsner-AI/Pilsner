@@ -3,7 +3,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { describe, expect, it, vi } from "vitest";
 import { applyPersistedDraftStorageUpdate, flushDraftPersistStorage, useDraftStore } from ".";
 import { createDraftPersistStorage } from "./persistence";
-import { createDraftCheckpoint, DRAFT_RECOVERY_STORAGE_KEY } from "./checkpoint";
+import { createDraftCheckpoint, DRAFT_RECOVERY_STORAGE_KEY, NEWER_DRAFT_CHECKPOINT_MESSAGE } from "./checkpoint";
 import { DRAFT_STORE_VERSION, mergeDraftStoreStates, type DraftRecord, type DraftStoreState } from "./state";
 import { bindWorkspaceEngine } from "@/runtime/workspace-engine";
 
@@ -13,8 +13,8 @@ async function bootFromCheckpoint(raw: string, recovery?: string) {
   await flushDraftPersistStorage();
   useDraftStore.setState({ drafts: {}, createModalDraft: null });
   await flushDraftPersistStorage();
-  useDraftStore.persist.clearStorage();
-  await flushDraftPersistStorage();
+  await AsyncStorage.removeItem(key);
+  await AsyncStorage.removeItem(DRAFT_RECOVERY_STORAGE_KEY);
   await AsyncStorage.setItem(key, raw);
   if (recovery) await AsyncStorage.setItem(DRAFT_RECOVERY_STORAGE_KEY, recovery);
   await useDraftStore.persist.rehydrate();
@@ -148,6 +148,70 @@ describe("draft checkpoint recovery", () => {
     expect(useDraftStore.getState().drafts.same).toEqual(sent);
     expect(useDraftStore.getState().getDraftInput("sibling")?.text).toBe("retain legacy sibling");
     expect(await AsyncStorage.getItem(key)).not.toContain("do not revive");
+  });
+
+  it.each([key, DRAFT_RECOVERY_STORAGE_KEY])("protects a newer envelope at %s", async (futureKey) => {
+    const older = JSON.stringify({
+      version: DRAFT_STORE_VERSION,
+      state: { drafts: { stale: { lifecycle: "active", updatedAt: 5, version: 1,
+        input: { text: "not current", attachments: [] } } }, createModalDraft: null },
+    });
+    const future = JSON.stringify({ version: DRAFT_STORE_VERSION + 1, unknownShape: "private future data" });
+    const values = new Map([[key, older], [DRAFT_RECOVERY_STORAGE_KEY, older]]);
+    values.set(futureKey, future);
+    const repair = vi.fn();
+    const setItem = vi.fn();
+    const removeItem = vi.fn();
+    const storage = createDraftCheckpoint({
+      getItem: name => values.get(name) ?? null, setItem, removeItem,
+    }, { migrateLegacyImages: async () => [], repair });
+    await expect(storage.getItem(key)).rejects.toThrow(NEWER_DRAFT_CHECKPOINT_MESSAGE);
+    await expect(storage.setItem(key, { version: DRAFT_STORE_VERSION, state: {
+      drafts: {}, createModalDraft: null,
+    } })).rejects.toThrow(NEWER_DRAFT_CHECKPOINT_MESSAGE);
+    await expect(storage.removeItem(key)).rejects.toThrow(NEWER_DRAFT_CHECKPOINT_MESSAGE);
+    expect(repair).not.toHaveBeenCalled();
+    expect(setItem).not.toHaveBeenCalled();
+    expect(removeItem).not.toHaveBeenCalled();
+
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await bootFromCheckpoint(values.get(key)!, values.get(DRAFT_RECOVERY_STORAGE_KEY));
+      expect(useDraftStore.getState().getDraftInput("stale")).toBeUndefined();
+      useDraftStore.getState().editDraftText({ draftKey: "pending", text: "kept in memory" });
+      await flushDraftPersistStorage();
+      expect(useDraftStore.getState().getDraftInput("pending")?.text).toBe("kept in memory");
+      expect(applyPersistedDraftStorageUpdate(older)).toBe(false);
+      expect(await AsyncStorage.getItem(key)).toBe(values.get(key));
+      expect(await AsyncStorage.getItem(DRAFT_RECOVERY_STORAGE_KEY)).toBe(values.get(DRAFT_RECOVERY_STORAGE_KEY));
+      expect(String(warning.mock.calls[0]?.[0])).toContain(NEWER_DRAFT_CHECKPOINT_MESSAGE);
+      expect(JSON.stringify(warning.mock.calls)).not.toContain("private future data");
+    } finally {
+      warning.mockRestore();
+      await AsyncStorage.removeItem(key);
+      await AsyncStorage.removeItem(DRAFT_RECOVERY_STORAGE_KEY);
+      await useDraftStore.persist.rehydrate();
+    }
+  });
+
+  it("does not revive named or modal drafts after an interrupted whole-store clear", async () => {
+    const active: DraftRecord = { lifecycle: "active", updatedAt: 10, version: 1, input: { text: "clear me", attachments: [] } };
+    const old = JSON.stringify({ version: DRAFT_STORE_VERSION, state: { drafts: { a: active }, createModalDraft: active } });
+    const keys = new Map([[key, old], [DRAFT_RECOVERY_STORAGE_KEY, old]]);
+    const storage = createDraftCheckpoint({
+      getItem: name => keys.get(name) ?? null,
+      setItem: (name, value) => {
+        if (name === key) throw new Error("stop before primary");
+        keys.set(name, value);
+      },
+      removeItem: name => { keys.delete(name); },
+    }, { migrateLegacyImages: async () => [], repair: () => {} });
+    await expect(storage.removeItem(key)).rejects.toThrow("stop before primary");
+    expect(keys.get(key)).toBe(old);
+    expect(keys.get(DRAFT_RECOVERY_STORAGE_KEY)).not.toContain("clear me");
+    const recovered = (await storage.getItem(key))!.state;
+    expect(recovered.drafts.a).toMatchObject({ lifecycle: "abandoned", input: { text: "" } });
+    expect(recovered.createModalDraft).toMatchObject({ lifecycle: "abandoned", input: { text: "" } });
   });
 
   it("does not let a slow earlier checkpoint overwrite a later removal", async () => {

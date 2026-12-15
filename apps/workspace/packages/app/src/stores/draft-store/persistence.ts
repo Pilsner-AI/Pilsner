@@ -113,7 +113,9 @@ export function createDraftPersistStorage<T>(
       cancelTimer();
       pending = null;
       lastWriteAt = scheduler.now();
-      return ordered(() => storage.removeItem(name));
+      return ordered(() => storage.removeItem(name))?.catch(error => {
+        console.warn("[DraftStore] Failed to clear draft checkpoint", error);
+      });
     },
     flush,
   };

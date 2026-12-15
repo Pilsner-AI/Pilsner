@@ -6,12 +6,22 @@ import {
   DRAFT_STORE_VERSION,
   DraftRecordSchema,
   DraftStoreStateSchema,
+  applyClearDraftRecord,
   mergeDraftStoreStates,
   type DraftStoreState,
 } from "./state";
 
 export const DRAFT_STORE_STORAGE_KEY = "paseo-drafts";
 export const DRAFT_RECOVERY_STORAGE_KEY = "paseo-drafts-recovery";
+export const NEWER_DRAFT_CHECKPOINT_MESSAGE =
+  "A newer client saved these drafts. This client will not load or replace that checkpoint. Local edits remain in memory.";
+
+export class NewerDraftCheckpointError extends Error {
+  constructor() {
+    super(NEWER_DRAFT_CHECKPOINT_MESSAGE);
+    this.name = "NewerDraftCheckpointError";
+  }
+}
 
 const recoverableRecord = z.union([
   // A damaged payload does not invalidate a readable finalization stamp.
@@ -29,6 +39,15 @@ function decode(raw: string | null): unknown {
   } catch {
     return null;
   }
+}
+
+function isNewer(value: unknown): boolean {
+  return typeof value === "object" && value !== null && "version" in value &&
+    typeof value.version === "number" && value.version > DRAFT_STORE_VERSION;
+}
+
+export function isNewerDraftCheckpoint(raw: string | null): boolean {
+  return isNewer(decode(raw));
 }
 
 export function parseCurrentDraftCheckpoint(value: unknown): DraftStoreState | null {
@@ -52,15 +71,31 @@ type Migration = Parameters<typeof migratePersistedState>[1]["migrateLegacyImage
 
 export function createDraftCheckpoint(
   backing: StateStorage,
-  options: { lock?: Lock; migrateLegacyImages: Migration; repair: () => void },
+  options: { lock?: Lock; migrateLegacyImages: Migration; repair: () => void;
+    incompatible?: () => void; verified?: () => void },
 ): PersistStorage<DraftStoreState> {
   let readers = 0;
+  let sawNewer = false;
   const exclusive = options.lock ?? ((operation) => operation());
   const read = async (key: string) => backing.getItem(key);
   const readPair = () => Promise.all([
     read(DRAFT_STORE_STORAGE_KEY),
     read(DRAFT_RECOVERY_STORAGE_KEY),
   ]);
+  const decodeCompatible = (primary: string | null, recovery: string | null) => {
+    const values = [decode(primary), decode(recovery)] as const;
+    if (values.some(isNewer)) {
+      sawNewer = true;
+      options.incompatible?.();
+      throw new NewerDraftCheckpointError();
+    }
+    return values;
+  };
+  const publish = async (primary: string | null, recovery: string | null, state: DraftStoreState) => {
+    const raw = encode(state);
+    if (raw !== recovery) await backing.setItem(DRAFT_RECOVERY_STORAGE_KEY, raw);
+    if (raw !== primary) await backing.setItem(DRAFT_STORE_STORAGE_KEY, raw);
+  };
   return {
     async getItem() {
       readers++;
@@ -73,8 +108,13 @@ export function createDraftCheckpoint(
         }
         const primary = primaryRead.status === "fulfilled" ? primaryRead.value : null;
         const recovery = recoveryRead.status === "fulfilled" ? recoveryRead.value : null;
-        const primaryValue = decode(primary);
-        const recoveryValue = decode(recovery);
+        const [primaryValue, recoveryValue] = decodeCompatible(primary, recovery);
+        if (primaryRead.status === "fulfilled" && recoveryRead.status === "fulfilled") {
+          sawNewer = false;
+          options.verified?.();
+        } else if (sawNewer) {
+          throw new NewerDraftCheckpointError();
+        }
         let state = combine(parseCurrentDraftCheckpoint(primaryValue), parseCurrentDraftCheckpoint(recoveryValue));
         // The recovery key only contains canonical records. Legacy data from
         // the primary may fill holes, but may not compete with current stamps.
@@ -109,19 +149,33 @@ export function createDraftCheckpoint(
       if (!valid.success || value.version !== DRAFT_STORE_VERSION) return;
       await exclusive(async () => {
         const [primary, recovery] = await readPair();
+        const [primaryValue, recoveryValue] = decodeCompatible(primary, recovery);
         const durable = combine(
-          parseCurrentDraftCheckpoint(decode(primary)),
-          parseCurrentDraftCheckpoint(decode(recovery)),
+          parseCurrentDraftCheckpoint(primaryValue),
+          parseCurrentDraftCheckpoint(recoveryValue),
         );
-        const raw = encode(durable ? mergeDraftStoreStates(durable, valid.data) : valid.data);
-        if (raw !== recovery) await backing.setItem(DRAFT_RECOVERY_STORAGE_KEY, raw);
-        if (raw !== primary) await backing.setItem(DRAFT_STORE_STORAGE_KEY, raw);
+        await publish(primary, recovery, durable ? mergeDraftStoreStates(durable, valid.data) : valid.data);
       });
     },
     async removeItem() {
       await exclusive(async () => {
-        await backing.removeItem(DRAFT_STORE_STORAGE_KEY);
-        await backing.removeItem(DRAFT_RECOVERY_STORAGE_KEY);
+        const [primary, recovery] = await readPair();
+        const [primaryValue, recoveryValue] = decodeCompatible(primary, recovery);
+        const durable = combine(
+          parseCurrentDraftCheckpoint(primaryValue), parseCurrentDraftCheckpoint(recoveryValue),
+        );
+        const legacy = recoverDraftEnvelope(primaryValue, PersistedDraftRecordSchema)?.state;
+        const clear = (record: { updatedAt?: number; version?: number }) => applyClearDraftRecord({
+          nowMs: Date.now(),
+          record: { lifecycle: "abandoned", input: { text: "", attachments: [] },
+            updatedAt: record.updatedAt ?? 0, version: record.version ?? 0 },
+        });
+        const drafts = Object.fromEntries(Object.entries({ ...legacy?.drafts, ...durable?.drafts })
+          .map(([key, record]) => [key, clear(record)]));
+        const modal = durable?.createModalDraft ?? legacy?.createModalDraft;
+        // Retain tombstones so an interrupted clear or an older tab cannot
+        // restore text by reading the remaining copy.
+        await publish(primary, recovery, { drafts, createModalDraft: modal ? clear(modal) : null });
       });
     },
   };

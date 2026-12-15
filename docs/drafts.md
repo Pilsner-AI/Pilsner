@@ -29,6 +29,12 @@ Web Locks where available to coordinate this read and write across tabs.
 Other clients keep the existing per-process ordering; older builds and
 uncoordinated windows are not part of the same transaction.
 
+If either readable envelope uses a newer format, the client reports that
+condition without loading the older copy or writing to either key. Pending
+edits remain in memory. Whole-store clear writes empty finalization records
+before touching the primary, so interruption between writes cannot revive
+older text while the recovery copy is available.
+
 An edit or clear can still be lost if it stops before the first write
 completes. Both copies can fail in the same storage failure. For example,
 if the primary write after a clear failed and the recovery copy later
