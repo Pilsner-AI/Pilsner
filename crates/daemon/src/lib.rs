@@ -9,6 +9,7 @@ mod attachments;
 mod change_request_watches;
 mod config;
 mod diagnostics;
+mod dictation;
 mod dispatch;
 mod execution;
 mod health;

@@ -476,7 +476,7 @@ fn classify(method: &str) -> Option<Action> {
         | "fs.entry.duplicate.request"
         | "fs.entry.delete.request" => Action::ToolRequest,
         "provider.refresh" | "refresh_providers_snapshot_request" => Action::ProviderChoice,
-        "voice.speak" | "voice.listen" => Action::ToolRequest,
+        "voice.speak" | "voice.listen" | "voice.transcribe" => Action::ToolRequest,
         "agent.turn" => Action::AgentTurn,
         "schedule/create" | "schedule/update" | "schedule/delete" | "schedule/resume"
         | "schedule/pause" | "schedule/run-once" => Action::ScheduleDispatch,
@@ -598,7 +598,7 @@ mod tests {
         ] {
             assert!(classify(method).is_none(), "{method}");
         }
-        for method in ["voice.speak", "voice.listen"] {
+        for method in ["voice.speak", "voice.listen", "voice.transcribe"] {
             assert_eq!(classify(method), Some(Action::ToolRequest));
         }
         assert_eq!(classify("fetch_agent_request"), Some(Action::WorkspaceOpen));

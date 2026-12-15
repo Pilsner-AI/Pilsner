@@ -139,11 +139,51 @@ async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<(Value, Origin,
         hello::reject(ws, &hello, "unsupported_session", false).await;
         anyhow::bail!("restricted sessions require scoped credentials");
     }
-    let voice_output = host.config.read().await.voice.is_some();
-    send(ws,session_frame("status",json!({"status":"server_info","protocolVersion":1,"serverId":host.server_id,
-       "hostname":"Pilsner","version":env!("CARGO_PKG_VERSION"),"localCredentialAuth":local,"passwordConfigured":pass.is_some(),
-       "features":{"pilsnerVoiceOutput":voice_output,"directorySync":true,"workspaceLabels":true,"workspacePinning":true,"timelineFreshnessCheck":true,"agentForkContext":true,"agentForkContextCursor":true,"providerSwitching":true,"pilsnerFinishRecord":true,"agentActiveTurnBehaviors":true,"uploadedImageAttachments":cfg!(unix),"providerOptionControls":true,"agentConfigApply":true,"archiveHeads":true,"workspaceArchiveList":true,"workspaceRecovery":true,"workspaceArchiveUndo":true,
-       "archivedAgentsFilter":true,"agentHistorySearch":true,"rewind":true,"timelineRewindOperations":hello["capabilities"]["timeline_rewind_operations"]==true,"ownedSubscriptions":true,"explicitEventSubscriptions":true,"agentMessageQueue":true,"nonAgentMessageQueue":true,"providerUsageList":true,"selectiveAgentTimeline":true,"workspaceMultiplicity":true,"projectList":true,"pilsnerProjection":true,"providersSnapshot":true,"terminalCollection":true,"terminal-restore-modes":true}}))).await?;
+    let (voice_output, dictation) = {
+        let config = host.config.read().await;
+        (config.voice.is_some(), config.dictation.is_some())
+    };
+    let features = json!({"pilsnerVoiceOutput":voice_output,
+        "directorySync":true,
+        "workspaceLabels":true,
+        "workspacePinning":true,
+        "timelineFreshnessCheck":true,
+        "agentForkContext":true,
+        "agentForkContextCursor":true,
+        "providerSwitching":true,
+        "pilsnerFinishRecord":true,
+        "agentActiveTurnBehaviors":true,
+        "uploadedImageAttachments":cfg!(unix),
+        "providerOptionControls":true,
+        "agentConfigApply":true,
+        "archiveHeads":true,
+        "workspaceArchiveList":true,
+        "workspaceRecovery":true,
+        "workspaceArchiveUndo":true,
+       "archivedAgentsFilter":true,
+        "agentHistorySearch":true,
+        "rewind":true,
+        "timelineRewindOperations":hello["capabilities"]["timeline_rewind_operations"]==true,
+        "ownedSubscriptions":true,
+        "explicitEventSubscriptions":true,
+        "agentMessageQueue":true,
+        "nonAgentMessageQueue":true,
+        "providerUsageList":true,
+        "selectiveAgentTimeline":true,
+        "workspaceMultiplicity":true,
+        "projectList":true,
+        "pilsnerProjection":true,
+        "providersSnapshot":true,
+        "terminalCollection":true,
+        "terminal-restore-modes":true});
+    let capabilities = json!({"voice":{
+        "dictation":{"enabled":dictation,"reason":if dictation {""} else {"Dictation is not configured"}},
+        "voice":{"enabled":false,"reason":"Live voice conversations are not configured"}
+    }});
+    let info = json!({"status":"server_info","protocolVersion":1,"serverId":host.server_id,
+        "hostname":"Pilsner","version":env!("CARGO_PKG_VERSION"),"localCredentialAuth":local,
+        "passwordConfigured":pass.is_some(),"capabilities":capabilities,"features":features});
+    send(ws, session_frame("status", info)).await?;
     Ok((hello["capabilities"].clone(), origin, session))
 }
 async fn handle(
@@ -645,6 +685,7 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
     };
     let mut updates = h.events.subscribe();
     let mut speaker = voice::Listener::default();
+    let mut dictation = dictation::Session::default();
     let mut speech = tokio::task::JoinSet::<Value>::new();
     let mut probes = tokio::task::JoinSet::<Value>::new();
     let mut provider_queries = tokio::task::JoinSet::<(Value, Value)>::new();
@@ -660,6 +701,10 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
     loop {
         tokio::select! {
             _=stop.changed()=>break,
+            transcript=dictation.next()=>{
+                let reply=transcript.response(&h,&principal).await;
+                if send(&mut ws,reply).await.is_err(){break;}
+            }
             audio=speaker.next()=>{
                 if let Ok(data)=speaker.deliver(&principal,audio).await
                     && send(&mut ws,session_frame("audio_output",data)).await.is_err(){break;}
@@ -787,6 +832,11 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                                 "serverSentAt":chrono::Utc::now().timestamp_millis().max(received)});
                             if let Some(sent)=m["clientSentAt"].as_i64(){response["clientSentAt"]=json!(sent);}
                             if send(&mut ws,session_frame("pong",response)).await.is_err(){break;}
+                            continue;
+                        }
+                        if m["type"].as_str().is_some_and(dictation::handles) {
+                            if let Some(reply)=dictation.receive(&h,&principal,m).await
+                                && send(&mut ws,reply).await.is_err(){break;}
                             continue;
                         }
                         match m["type"].as_str() {

@@ -87,6 +87,8 @@ pub struct Config {
     pub forge: pilsner_forge::ForgeConfig,
     #[serde(skip_serializing)]
     pub(crate) voice: Option<super::voice::Command>,
+    #[serde(skip_serializing)]
+    pub(crate) dictation: Option<super::voice::Command>,
     pub providers: BTreeMap<String, ProviderConfig>,
     #[serde(default, skip_serializing)]
     pub(crate) agent_profiles: Vec<super::profiles::AgentProfile>,
@@ -101,6 +103,7 @@ impl Default for Config {
             trusted_workspaces: Vec::new(),
             forge: Default::default(),
             voice: None,
+            dictation: None,
             providers: BTreeMap::new(),
             agent_profiles: Vec::new(),
             password_file: None,
@@ -119,6 +122,9 @@ impl Config {
         super::profiles::validate(&config.agent_profiles)?;
         if let Some(command) = &config.voice {
             command.validate()?;
+        }
+        if let Some(command) = &config.dictation {
+            command.validate().context("invalid dictation command")?;
         }
         for (id, provider) in &config.providers {
             provider

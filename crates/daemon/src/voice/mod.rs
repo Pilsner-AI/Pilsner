@@ -15,16 +15,16 @@ static SYNTHESIZERS: Semaphore = Semaphore::const_new(2);
 #[derive(Clone, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Command {
-    executable: PathBuf,
+    pub(super) executable: PathBuf,
     #[serde(default)]
-    args: Vec<String>,
+    pub(super) args: Vec<String>,
 }
 
 impl Command {
     pub(super) fn validate(&self) -> Result<()> {
         ensure!(
             self.executable.is_absolute() && self.executable.is_file(),
-            "voice executable must be an absolute path to a file"
+            "speech executable must be an absolute path to a file"
         );
         ensure!(
             self.args.len() <= 64
@@ -32,7 +32,7 @@ impl Command {
                     .args
                     .iter()
                     .all(|a| a.len() <= 4096 && !a.contains('\0')),
-            "invalid voice command arguments"
+            "invalid speech command arguments"
         );
         Ok(())
     }

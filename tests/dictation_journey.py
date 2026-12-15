@@ -179,8 +179,9 @@ def exercise(binary, root, codec=None):
     first, middle, last, foreign, blocked, fresh, replay = (make_pcm() for _ in range(7))
     quiet = struct.pack("<hh", -299, 299) * 320
     with FixtureHost(binary, home, env) as daemon:
-        with connect(daemon.start(), enabled=False):
-            pass
+        with connect(daemon.start(), enabled=False) as disabled:
+            disabled.send(PREFIX + "start", dictationId="disabled", format=FORMAT)
+            disabled.assert_error("disabled", retryable=False)
         settings["dictation"] = {"executable": str(executable), "args": [str(root)]}
         config.write_text(json.dumps(settings), encoding="utf-8")
         endpoint = daemon.restart()
@@ -238,6 +239,11 @@ def exercise(binary, root, codec=None):
 
             pid = wait_until(blocked_pid, "The held transcriber did not start")
             assert live(pid), "The transcriber exited before cancellation"
+            # A transport retry while the command is still running must not
+            # cancel the accepted recording or start a second transcription.
+            owner.chunk(stream, 0, blocked, ack=0)
+            owner.finish(stream, 0)
+            assert live(pid) and len(audit_records(root)) == 3
             owner.cancel(stream)
             owner.assert_quiet()
             wait_until(lambda: not live(pid), "Cancellation left the transcriber running")
