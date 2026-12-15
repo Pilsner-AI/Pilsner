@@ -10,6 +10,7 @@ import {WebSocket} from "ws";
 import {once} from "node:events";
 import {connection,queueContract,snapshotContract} from "./test-support/queue-contract.mjs";
 import {scriptsContract} from "./test-support/scripts-contract.mjs";
+import {helloContract} from "./test-support/hello-contract.mjs";
 
 const home=mkdtempSync(join(tmpdir(),"pilsner-contract-"));
 const cli=(...args)=>JSON.parse(execFileSync(resolve(process.argv[2]),["--json","--home",home,...args],{timeout:15000,env:{PATH:process.env.PATH,HOME:home}}));
@@ -54,6 +55,7 @@ try{
   await once(ws,"message");
   assert.equal(WSOutboundMessageSchema.parse(inbox.shift()).message.payload.status,"server_info");
   await rpc("get_daemon_config_request");
+  await helloContract(listen,hello);
   const {workspace}=await rpc("workspace.create.request",{source:{kind:"directory",path:cwd}});
   assert.equal((await rpc("project.list.request")).projects[0].projectRootPath,cwd);
   assert.equal((await rpc("fetch_workspaces_request")).entries[0].id,workspace.id);

@@ -2,6 +2,7 @@ use super::*;
 use crate::access::Origin;
 use crate::dispatch::Discovery;
 mod directory;
+mod hello;
 pub(super) mod managed;
 mod queue;
 mod schedules;
@@ -82,17 +83,7 @@ async fn send(ws: &mut WebSocket, frame: Value) -> Result<()> {
     Ok(())
 }
 async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<(Value, Origin, Option<String>)> {
-    let first = tokio::time::timeout(Duration::from_secs(10), ws.recv())
-        .await?
-        .context("socket closed")??;
-    let Message::Text(text) = first else {
-        anyhow::bail!("expected hello")
-    };
-    let hello: Value = serde_json::from_str(&text)?;
-    ensure!(
-        hello["type"] == "hello" && hello["clientId"].as_str().is_some_and(|v| !v.is_empty()),
-        "invalid hello"
-    );
+    let hello = hello::receive(ws).await?;
     let auth = &hello["auth"];
     let local = auth["kind"] == "localCredential"
         && auth["token"]
@@ -122,33 +113,25 @@ async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<(Value, Origin,
             .policy
             .authorize(origin, session.as_deref(), "connect", &Value::Null)
             .is_ok();
-    let reason = if hello["protocolVersion"].as_u64().unwrap_or_default() < 1 {
-        Some("incompatible_protocol")
-    } else if !admitted {
-        Some(if auth.is_null() {
+    if !admitted {
+        let reason = if auth.is_null() {
             "password_required"
         } else {
             "incorrect_password"
-        })
-    } else {
-        None
-    };
-    if let Some(reason) = reason {
-        send(
-            ws,
-            json!({"type":"hello.rejected","reason":reason,"accepts":["password"]}),
-        )
-        .await?;
+        };
+        hello::reject(ws, &hello, reason, pass.is_some()).await;
         anyhow::bail!("admission refused");
     }
-    ensure!(
-        hello.get("sessionPermissions").is_none()
-            && hello["routed"] != true
-            && hello["hostLink"] != true,
-        "restricted sessions require scoped credentials"
-    );
+    if hello.get("sessionPermissions").is_some()
+        || hello["routed"] == true
+        || hello["hostLink"] == true
+        || hello.get("producer").is_some()
+    {
+        hello::reject(ws, &hello, "unsupported_session", false).await;
+        anyhow::bail!("restricted sessions require scoped credentials");
+    }
     send(ws,session_frame("status",json!({"status":"server_info","protocolVersion":1,"serverId":host.server_id,
-       "hostname":"Pilsner","version":env!("CARGO_PKG_VERSION"),"localCredentialAuth":true,"passwordConfigured":pass.is_some(),
+       "hostname":"Pilsner","version":env!("CARGO_PKG_VERSION"),"localCredentialAuth":local,"passwordConfigured":pass.is_some(),
        "features":{"archivedAgentsFilter":true,"agentHistorySearch":true,"rewind":true,"timelineRewindOperations":hello["capabilities"]["timeline_rewind_operations"]==true,"ownedSubscriptions":true,"explicitEventSubscriptions":true,"agentMessageQueue":true,"nonAgentMessageQueue":true,"providerUsageList":true,"selectiveAgentTimeline":true,"workspaceMultiplicity":true,"projectList":true,"pilsnerProjection":true,"providersSnapshot":true,"terminalCollection":true,"terminal-restore-modes":true}}))).await?;
     Ok((hello["capabilities"].clone(), origin, session))
 }
@@ -628,6 +611,7 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                 match message{
                     Message::Text(text)=>{
                         let Ok(v)=serde_json::from_str::<Value>(&text) else{break};
+                        if v["type"]=="hello"{hello::close(&mut ws,4002,"Unexpected hello").await;break;}
                         if v["type"]=="ping"{
                             if send(&mut ws,json!({"type":"pong"})).await.is_err(){break}
                             continue;

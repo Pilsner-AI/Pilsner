@@ -279,9 +279,12 @@
     "capability": "hello_rejection",
     "source": "paseo/packages/protocol/src/client-capabilities.ts",
     "target": "transport",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Old and new handshake",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/test-support/hello-contract.mjs",
+      "crates/client/tests/connection.rs"
+    ]
   },
   {
     "id": "CAP-677E8E83AF90",
@@ -324,9 +327,12 @@
     "capability": "evolvable_hello_rejection",
     "source": "paseo/packages/protocol/src/client-capabilities.ts",
     "target": "transport",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Old and new handshake",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/test-support/hello-contract.mjs",
+      "crates/client/tests/connection.rs"
+    ]
   },
   {
     "id": "CAP-742822F6103B",
@@ -14029,9 +14035,12 @@
     "capability": "hello.rejected",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/test-support/hello-contract.mjs",
+      "crates/client/tests/connection.rs"
+    ]
   },
   {
     "id": "WIRE-D5CB19C9B663",

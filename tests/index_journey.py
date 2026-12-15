@@ -19,7 +19,7 @@ const ws = new WebSocket('ws://' + address + '/ws');
 const timer = setTimeout(() => process.exit(2), 7000);
 const out = [];
 ws.onopen = () => ws.send(JSON.stringify({
-  type:'hello', clientId:'fixture-index', protocolVersion:1,
+  type:'hello', clientId:'fixture-index', clientType:'browser', protocolVersion:1,
   auth:{kind:'localCredential',token},
 }));
 ws.onerror = () => process.exit(3);

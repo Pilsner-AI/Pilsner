@@ -43,6 +43,7 @@ case "$mode" in
         cargo +1.97.1 build --locked -p pilsner-cli -p pilsner-terminal-worker -p pilsner-relay -p pilsner-mcp -p pilsner-automation
         python3 tests/host_journey.py target/debug/pilsner
         python3 tests/backup_journey.py target/debug/pilsner
+        python3 tests/crash_journey.py "$PWD/target/debug/pilsner"
         python3 tests/service_journey.py "$PWD/target/debug/pilsner"
         python3 tests/rewind_journey.py target/debug/pilsner
         python3 tests/pairing.py target/debug/pilsner

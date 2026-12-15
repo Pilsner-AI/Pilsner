@@ -100,6 +100,7 @@ async fn upgrade(State(host): State<Arc<Host>>, ws: WebSocketUpgrade) -> impl In
         .map(|pw| format!("paseo.bearer.{pw}"));
     ws.protocols(protocol)
         .max_message_size(100 * 1024 * 1024)
+        .max_frame_size(100 * 1024 * 1024)
         .on_upgrade(move |socket| wire::session(socket, host))
 }
 

@@ -35,6 +35,10 @@ request, editor revision conflicts, a permission denial and terminal replay.
 The queue browser journey exercises the production composer and checks paused
 state before disconnect as well as edits from another client while offline.
 The synthetic provider log and persisted timeline must agree after promotion.
+The direct handshake fixture also exercises close-only and structured errors,
+scoped hello rejection, duplicate greetings and a single 17 MiB input frame.
+Run `tests/crash_journey.py` on Linux with an absolute path to the CLI to
+exercise recovery after killing an isolated daemon mid-turn and mid-rewind.
 
 For WIRE rows, verified means a codec roundtrip against the pinned v0.21.3
 client using the referenced test. It does not qualify the full feature on every

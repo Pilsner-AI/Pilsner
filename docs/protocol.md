@@ -1,11 +1,22 @@
 # Host contracts
 
-Connect to /ws and begin with a version 1 hello and a nonempty clientId.
+Connect to /ws and begin within 15 seconds with a version 1 hello, a
+nonempty clientId and a clientType (mobile, browser, cli, mcp or hub).
 Development clients use a localCredential or password auth payload. An official
 managed host can accept an organization session. The first successful response
 is a session frame whose message is status with payload.status = server_info.
 Send only features negotiated on that specific socket. The host caps serialized
-JSON output at 64 MiB and applies a ten-second send timeout.
+JSON output at 64 MiB and applies a ten-second send timeout. Direct WebSocket
+input is limited to 100 MiB per frame and per assembled message.
+
+As in the two pinned hosts, a positive integer protocolVersion offers the
+v1 handshake. The server reports version 1. Invalid or repeated hellos close
+with 4002, a timeout with 4001, an incompatible version with 4003 and denied
+admission with 4401. Legacy clients without auth or a rejection capability
+receive only the close. Other clients receive hello.rejected first, with
+open-ended reasons only if evolvable_hello_rejection was advertised. A
+protocol mismatch never advertises password authentication as a remedy.
+See client-connection.md for the SDK contract.
 
 Clients advertising owned_subscriptions get socket-local timeline and
 directory handles. The session event stream selects named updates. Release

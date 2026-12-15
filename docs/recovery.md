@@ -26,6 +26,9 @@ before any schema change. The daemon refuses unsupported reader versions.
 
 If a provider's final response was not durable at restart, inspect the provider's
 history and the Pilsner timeline before resubmitting. Pending messages are held.
+After an unexpected shutdown, inspect `pilsner logs AGENT` and
+`pilsner queue list AGENT`. Replaying a creation receipt does not dispatch a
+held message. Promote a reviewed queue item explicitly when ready.
 The terminal worker may survive an ordinary daemon restart. Reattach through
 terminal list and capture instead of starting another copy of a shell command.
 
