@@ -117,6 +117,9 @@ async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<(Value, Origin,
     Ok((hello["capabilities"].clone(), origin, session))
 }
 async fn handle(h: &Arc<Host>, m: &Value, watch: &mut HashSet<String>) -> Result<Value> {
+    if let Some(frame) = h.index_wire(m).await? {
+        return Ok(frame);
+    }
     let req = &m["requestId"];
     let kind = m["type"].as_str().context("missing type")?;
     let key = m["idempotencyKey"]

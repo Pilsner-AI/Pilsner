@@ -22,19 +22,19 @@ impl Indexer {
                         continue;
                     };
                     if let Some(cwd) = select
-                        && Path::new(cwd) != workspace.scope.root
+                        && Path::new(cwd) != workspace.lexical_root
                     {
                         continue;
                     }
                     let search = if absolute {
-                        let Ok(relative) = query_path.strip_prefix(&workspace.scope.root) else {
+                        let Ok(relative) = query_path.strip_prefix(&workspace.lexical_root) else {
                             continue;
                         };
                         relative.to_string_lossy().into_owned()
                     } else {
                         query.to_owned()
                     };
-                    candidates.push((id, workspace.scope.root.clone(), search));
+                    candidates.push((id, workspace.lexical_root.clone(), search));
                 }
                 drop(spaces);
                 let mut hits = Vec::new();

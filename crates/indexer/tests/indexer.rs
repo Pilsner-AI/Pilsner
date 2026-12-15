@@ -278,3 +278,53 @@ fn ranked_conversations_and_timeline_wire_track_replacements_and_epochs() {
     );
     assert_eq!(index.stats("ws").unwrap().messages, 2);
 }
+
+#[cfg(unix)]
+#[test]
+fn identical_roots_share_live_files_and_keep_lexical_grants_and_conversations() {
+    let (_dir, root) = fixture();
+    let checkout = root.join("checkout");
+    let alias = root.join("selected-link");
+    fs::create_dir(&checkout).unwrap();
+    std::os::unix::fs::symlink(&checkout, &alias).unwrap();
+    fs::write(checkout.join("notes.txt"), "beforetoken").unwrap();
+    let index = Indexer::new().unwrap();
+    index.register_workspace("first", &checkout).unwrap();
+    index.register_workspace("second", &alias).unwrap();
+    index
+        .index_conversation("first", "agent", "entry", "workspacesecret")
+        .unwrap();
+    assert!(
+        index
+            .search_conversations("second", "workspacesecret", 4)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        index.search("second", "beforetoken", 4).unwrap()[0].path,
+        "notes.txt"
+    );
+    let result = wire(
+        &index,
+        &["second".into()],
+        json!({
+            "type":"directory_suggestions_request","requestId":"alias","cwd":alias,
+            "query":"notes","includeFiles":true,
+        }),
+        "directory_suggestions_response",
+    );
+    assert_eq!(result["entries"][0]["path"], json!(alias.join("notes.txt")));
+    assert!(index.remove_workspace("first"));
+    fs::write(checkout.join("notes.txt"), "aftertoken").unwrap();
+    let until = std::time::Instant::now() + Duration::from_secs(4);
+    loop {
+        if !index.search("second", "aftertoken", 4).unwrap().is_empty() {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < until,
+            "shared watcher stopped prematurely"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}

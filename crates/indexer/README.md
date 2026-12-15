@@ -42,3 +42,20 @@ Run the deterministic synthetic fixture benchmark with
 `cargo bench -p pilsner-indexer --bench indexer`. It creates 20,000 files in
 a temporary workspace, indexes 100,000 conversation messages, validates its
 search results, and reports ingestion, search percentiles, and path update time.
+
+The daemon registers active workspace indexes on demand and retains up to eight
+workspace slots. Workspaces that resolve to the same directory share one file
+and Git watcher, while conversation state is keyed by workspace ID. Directory
+suggestions use the workspace's registered lexical path. The daemon home is
+excluded, and archiving a workspace releases its slot; the shared watcher
+stays live until the last alias leaves.
+
+Native calls are `index.search`, `index.quick_open`,
+`index.conversations`, and `index.git`. They take `workspaceId` and
+optional `query` and `limit`. The browser accepts the equivalent
+`pilsner.index.*.request` messages and `directory_suggestions_request`.
+Conversation requests consume up to 1,024 committed SQLite text rows per
+call, retaining per-agent cursors across requests until slot eviction.
+Large workspaces can require more than one request to warm. Archived agents
+and old epochs are removed on replay, and pinned agent timeline searches
+continue to use the independent SQLite finder.

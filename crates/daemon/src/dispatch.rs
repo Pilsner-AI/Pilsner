@@ -94,6 +94,9 @@ impl Host {
         args: Value,
         key: String,
     ) -> Result<Value> {
+        if super::index::handles_rpc(action) {
+            return self.index_rpc(action, &args).await;
+        }
         let opt = |key: &str| args[key].as_str().map(str::to_owned);
         let bool_opt = |key: &str| args[key].as_bool().unwrap_or_default();
         match action {
@@ -138,9 +141,13 @@ impl Host {
             "workspace.archive" | "workspace.restore" => {
                 let id = string(&args, "id")?;
                 let archive = action.ends_with("archive");
+                let indexed = id.clone();
                 self.db
                     .call(move |db| db.set_workspace_archived(&id, archive))
                     .await?;
+                if archive {
+                    self.index.evict(&indexed).await?;
+                }
                 Ok(json!({"archived":archive}))
             }
             "workspace.create" | "project.create" => {

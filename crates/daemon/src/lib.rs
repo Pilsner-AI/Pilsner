@@ -3,6 +3,7 @@ pub mod access;
 mod config;
 mod dispatch;
 mod execution;
+mod index;
 mod permissions;
 mod wire;
 use anyhow::{Context, Result, ensure};
@@ -62,6 +63,7 @@ struct Host {
     workers: Mutex<HashMap<String, execution::Worker>>,
     terminals: pilsner_terminal_bridge::TerminalCatalog,
     files: pilsner_workspace_bridge::Bridge,
+    index: index::WorkspaceIndex,
 }
 impl Host {
     fn request_stop(&self) {
@@ -134,6 +136,7 @@ pub async fn serve_with_policy(
         workers: Mutex::new(HashMap::new()),
         terminals: Default::default(),
         files: Default::default(),
+        index: Default::default(),
     });
     let relay = if let Some(url) = host.config.read().await.relay_url.as_deref() {
         use pilsner_host_links::{Owner, RelayEndpoint, RelayHost};
