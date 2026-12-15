@@ -41,6 +41,8 @@ Install the client with `npm --prefix apps/workspace ci`, then
     python3 -B tests/mcp_activity_journey.py "$PWD/target/debug/pilsner"
     python3 -B tests/mcp_schedules_journey.py "$PWD/target/debug/pilsner"
     python3 -B tests/mcp_watches_journey.py "$PWD/target/debug/pilsner"
+    python3 -B tests/mcp_voice_journey.py "$PWD/target/debug/pilsner" --voice-codec apps/workspace/packages/protocol/dist/messages.js
+    python3 -B tests/mcp_notify_journey.py "$PWD/target/debug/pilsner"
     python3 -B tests/mcp_terminal_journey.py "$PWD/target/debug/pilsner"
 
 The contract test checks inbound and outbound messages against pinned schemas.

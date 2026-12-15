@@ -27,8 +27,8 @@ active records; restoration leaves previously archived agents alone.
 If launched by an agent, it creates a child in the same workspace and
 preserves the caller's mode restrictions. From a standalone companion,
 select a workspaceId or use the current directory. Settings may include
-modeId, thinkingOptionId and supported features. System prompts and
-completion callbacks are not available.
+modeId, thinkingOptionId and supported features. Per-agent system prompts
+are not available.
 
 `send_agent_prompt` defaults to steering from an agent and interruption
 from a standalone companion. Set activeTurnBehavior explicitly to `queue`,
@@ -36,9 +36,20 @@ from a standalone companion. Set activeTurnBehavior explicitly to `queue`,
 in the queue. An unknown outcome is held for review. `cancel_agent` stops
 the current turn and holds pending work. `archive_agent` also retains
 history and pending messages when moving the agent to the archive.
+`kill_agent` closes the provider runtime without archiving the transcript.
+After a close, an explicit new prompt can resume a saved provider session.
+
+When called by another agent, `create_agent` and `send_agent_prompt`
+request a local completion notice by default. Pass `notifyOnFinish: false`
+to opt out. Notices are scoped to the same workspace and include a fixed
+outcome, message ID and a safe agent identifier, never the provider's
+response, title or error detail. A retry cannot create a second notice.
+Undelivered registrations expire when the daemon stops. A notice already
+queued follows the same recovery rules as other prompts.
 
 Supply an optional idempotencyKey to `create_workspace`, `archive_workspace`,
-`create_agent`, `send_agent_prompt`, `create_schedule` or `run_schedule_once`.
+`create_agent`, `send_agent_prompt`, `create_schedule`, `update_schedule` or
+`run_schedule_once`.
 After a lost reply, repeat the same arguments and launch context with the
 same key. A keyed prompt retry returns the original message ID and does
 not start a second turn. Use a new key for a new operation. Without a key,
@@ -78,7 +89,13 @@ modeId, model, thinkingOptionId and features between turns. A null model,
 thinking option or feature clears that override. The host checks the
 effective launch and commits annotations and settings together. Reserved
 labels cannot be edited. An agent-scoped companion inherits PILSNER_AGENT_ID;
-it cannot switch its own mode or disable its active planning restriction.
+it cannot disable its active planning restriction. By default it cannot
+change its own mode. The host owner may explicitly authorize less privileged
+choices inside a provider profile using `agentModeTransitions`, for example
+`{"write":["review","audit"],"review":["audit"]}`. All IDs must be in the
+profile's configured modes. Include every reachable destination; cycles,
+unknown targets, duplicates and implicit transitive grants are rejected.
+The host cannot infer permissions from custom executable arguments.
 These tools return their fields at the top level on recent clients.
 
 `get_agent_activity` summarizes active timeline entries, including edit and
@@ -134,11 +151,24 @@ A keyed retry does not extend the expiry or revive a deleted job.
 `create_schedule` currently requires a registered local workspace and
 archiveOnFinish set to false. Set an optional maxRuns or expiresIn (for
 example, 2h30m). Use `run_schedule_once` without shifting the next cron
-deadline. Use `pause_schedule` before `update_schedule` or `delete_schedule`.
-Updates support name, prompt and cron with timezone. Use `resume_schedule`
-to restart automatic dispatch.
+deadline. `update_schedule` and `delete_schedule` accept active or paused
+new-agent schedules. They serialize with dispatch and do not interrupt a
+run already in progress. Updates include cadence, launch options, maxRuns,
+expiresIn and clearExpires. A keyed retry preserves the original expiry.
+The standalone automation CLI still requires a pause before direct edits.
+
+With a registered launch agent and workspace, `subscribe_change_request`
+accepts an HTTPS URL in the registered origin repository. A stale response
+contains the last complete observation. `unsubscribe_change_request` stops
+the watch and withdraws unsent notices. See the [forge limits](../forge/README.md).
+
+When configured, `speak` sends text to the active voice listener for the
+launch agent. Enable it with `--voice-tools` or `PILSNER_VOICE_TOOLS=true`.
+It waits for playback acknowledgment. See [voice output](../../docs/protocol.md#voice-output).
 
 The connection speaks newline-delimited JSON-RPC and negotiates an MCP
 protocol version on initialize. Incoming messages are limited to 128 KiB,
-and oversized input ends the connection. CLI calls have a 10-second deadline
-and bounded output. Notifications receive no reply and never invoke the CLI.
+and oversized input ends the connection. Ordinary CLI calls have a 10-second
+deadline and bounded output. Speech has a separate 330-second CLI deadline
+and reports progress every ten seconds when given a progress token.
+JSON-RPC notifications receive no reply and never invoke the CLI.

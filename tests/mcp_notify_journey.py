@@ -155,7 +155,9 @@ def exercise(binary, root):
         queued = send("finish from queue", activeTurnBehavior="queue", notifyOnFinish=True)
         assert queued["deliveryStatus"] == "queued"
         assert not any(queued["messageId"] in n for n in notices())
-        release = send("release existing turn", activeTurnBehavior="steer", notifyOnFinish=False)
+        # An agent sender cannot steer past an earlier queued agent message.
+        # The standalone owner controls the existing turn in this fixture.
+        release = send("release existing turn", actor=None, activeTurnBehavior="steer")
         assert release["disposition"] == "steered", release
         expect(target, "completed", queued["messageId"])
 

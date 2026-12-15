@@ -8,15 +8,14 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
 | M8.09 Domain | External | Owner / coordinator | Two five-minute Wrangler device codes expired. Request another only when the owner is present. Verify the pilsner.app zone read-only; no DNS or deployment changes yet. |
-| M2.18 Change-request watches | Integration | Coordinator | 795ee97 passed four Rust checks. Integrate pagination with bbbfafa, then run a page-two and over-budget GitHub simulation. |
-| M4.08 Voice | Integration | Coordinator | fcc3e4f passed the two-socket MCP journey and pinned codec. Add to the exported suite and verify the managed host. Microphone and device checks are separate. |
-| M2.18 Agent modes | Integration | Coordinator | Review f67e7ea and verify explicit owner permission mapping, planning mode, invalid config, reload and restart. |
-| M9.10 Community export | Retest | Coordinator | b1b8352 stopped in the heartbeat policy fixture with an ambiguous timeout. Test 770f800 readiness and shutdown diagnostics before rerunning the independent build. |
-| M2.18 Finish notifications | Active | Notification worker | Bound callback capacity at registration, confirm current caller policy and test interrupted, held, replayed and completed prompts. |
+| M2.18 Integrated host | Active | Coordinator | Run the full Rust workspace and managed host with voice, owner-declared modes, forge pagination and completion notices. |
+| M9.10 Community export | Retest | Coordinator | The 770f800 fixture checks passed on the host. Verify 27 journeys in a fresh independent export with read-only source and no network during tests. |
 | M0.08 GitHub administration | External | Owner | Current development uses direct main pushes. Organization migration, GitHub App and PR workflow follow the core build. |
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
+
+- M2.18, M4.08 `c2191b6`: seven offline MCP journeys passed including the separate corrected notification rerun. The forge simulation read page two, reported a stale snapshot beyond the cap, redacted check names and deduplicated notices. See evidence/combined-voice-notify-journeys-01.log and evidence/mcp-notify-dispatch-02.log.
 
 - M2.18 `bbbfafa`: both integrated reruns passed at normal deadlines. Session close and resume took 16.4 s; schedule edits and removal took 7.5 s. The targeted recovery and policy run passed all 15 tests. See evidence/retest-close-schedule-02.log and evidence/registration-recovery-01.log.
 

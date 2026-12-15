@@ -65,3 +65,20 @@ Call `rpc(cwd, action, args, can_write)` with the host's authorization result
 for that workspace. Mutations require both host configuration and a write
 grant. List accepts optional `state` and `limit`; inspect/close/reopen use a
 numeric `number`; edit takes `number` and optional `title` or `body`.
+
+## Agent watches
+
+The daemon rereads the configured origin and checks the caller's current
+permissions when polling. It admits up to 64 watches per host and runs at
+most four reads at once. A snapshot has a seven-second budget. Each activity
+source may return up to three pages of 100 records (50 with tea). Requests
+use the registered host and numbered pages; the host never follows a link
+from a response header. A read that exceeds the budget or cannot establish
+check completeness does not replace a good snapshot. This includes an
+ambiguous 100-item GitHub CLI check rollup. Polling is not a complete record
+of events that disappeared between observations.
+
+The host waits 30 seconds before queuing a change notice. Remote comments,
+check titles and author names do not become automatic agent prompts.
+Trusted local state keeps observation IDs and pending notice receipts across
+restarts. Deleting the subscription does not cancel an already running turn.

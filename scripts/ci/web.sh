@@ -35,7 +35,8 @@ case "$mode" in
         node apps/desktop/scripts/test-engine.cjs apps/desktop/resources/pilsner-client-engine.node \
             apps/workspace/packages/app/dist/pilsner-engine.wasm
         node apps/workspace/scripts/smoke-web.mjs
-        cargo +1.97.1 build --locked --offline -p pilsner-cli -p pilsner-terminal-worker -p pilsner-relay -p pilsner-automation
+        cargo +1.97.1 build --locked --offline -p pilsner-cli -p pilsner-terminal-worker -p pilsner-relay -p pilsner-automation -p pilsner-mcp
+        TMPDIR=/tmp python3 -B tests/mcp_voice_journey.py "$CARGO_TARGET_DIR/debug/pilsner" --voice-codec apps/workspace/packages/protocol/dist/messages.js
         TMPDIR=/tmp python3 -B tests/home_recovery_journey.py "$CARGO_TARGET_DIR/debug/pilsner"
         TMPDIR=/tmp node apps/workspace/scripts/smoke-host.mjs "$CARGO_TARGET_DIR/debug/pilsner"
         TMPDIR=/tmp node apps/workspace/scripts/smoke-queue.mjs "$CARGO_TARGET_DIR/debug/pilsner"

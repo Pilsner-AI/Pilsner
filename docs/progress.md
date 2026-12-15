@@ -5,6 +5,17 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+The combined build at c2191b6 passed six of seven MCP journeys on its first
+run. One synthetic sender tried to steer around another agent's queued
+prompt. The host preserved the queue; the fixture now uses the standalone
+owner to release the existing turn. The corrected local notification
+journey passed in 31.5 seconds. Other checks covered mode transitions and
+reload, caller ownership, agent creation, session retirement, workspace
+persistence, voice playback and paged forge activity. The forge test
+verified that remote check names cannot enter prompts. See the original
+evidence/combined-voice-notify-journeys-01.log and the corrected
+evidence/mcp-notify-dispatch-02.log.
+
 The two failing MCP journeys were rerun together against the rebuilt host.
 Both passed at the original deadlines (16.4 s for scoped agent delivery,
 retirement and resume, 7.5 s for active schedule edits and deletion).

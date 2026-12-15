@@ -6205,7 +6205,8 @@
     "test": "MCP list, scoped call and denied call",
     "evidence": [
       "tests/mcp_create_journey.py",
-      "crates/daemon/src/mcp_create.rs"
+      "crates/daemon/src/mcp_create.rs",
+      "tests/mcp_notify_journey.py"
     ]
   },
   {
@@ -6287,11 +6288,12 @@
     "capability": "subscribe_change_request",
     "source": "paseo/packages/server/src/server/agent/tools/paseo-tools.ts",
     "target": "mcp",
-    "status": "implemented",
+    "status": "verified",
     "test": "MCP list, scoped call and denied call",
     "evidence": [
       "tests/mcp_watches_journey.py",
-      "crates/daemon/src/change_request_watches.rs"
+      "crates/daemon/src/change_request_watches.rs",
+      "crates/forge/src/watch.rs"
     ]
   },
   {
@@ -6515,9 +6517,12 @@
     "capability": "speak",
     "source": "paseo/packages/server/src/server/agent/tools/paseo-tools.ts",
     "target": "mcp",
-    "status": "inventoried",
+    "status": "verified",
     "test": "MCP list, scoped call and denied call",
-    "evidence": []
+    "evidence": [
+      "tests/mcp_voice_journey.py",
+      "crates/daemon/src/voice/synthesis.rs"
+    ]
   },
   {
     "id": "TOOL-EBE59E4720C8",
@@ -6552,7 +6557,8 @@
     "test": "MCP list, scoped call and denied call",
     "evidence": [
       "tests/mcp_actions_journey.py",
-      "crates/daemon/src/mcp_actions.rs"
+      "crates/daemon/src/mcp_actions.rs",
+      "tests/mcp_notify_journey.py"
     ]
   },
   {
@@ -10564,9 +10570,12 @@
     "capability": "audio_output",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/mcp_voice_journey.py",
+      "apps/workspace/scripts/test-support/voice-frames.mjs"
+    ]
   },
   {
     "id": "WIRE-25276C5E3368",
@@ -13100,9 +13109,12 @@
     "capability": "set_voice_mode_response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/mcp_voice_journey.py",
+      "apps/workspace/scripts/test-support/voice-frames.mjs"
+    ]
   },
   {
     "id": "WIRE-9F229480EBC0",
@@ -13210,9 +13222,12 @@
     "capability": "set_voice_mode",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/mcp_voice_journey.py",
+      "apps/workspace/scripts/test-support/voice-frames.mjs"
+    ]
   },
   {
     "id": "WIRE-A625B20ACB17",
@@ -14235,9 +14250,12 @@
     "capability": "abort_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/mcp_voice_journey.py",
+      "apps/workspace/scripts/test-support/voice-frames.mjs"
+    ]
   },
   {
     "id": "WIRE-D0445795517D",
@@ -14657,9 +14675,12 @@
     "capability": "audio_played",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/mcp_voice_journey.py",
+      "apps/workspace/scripts/test-support/voice-frames.mjs"
+    ]
   },
   {
     "id": "WIRE-E95FAAAEF2E1",

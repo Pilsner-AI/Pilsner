@@ -21,15 +21,15 @@ are not a percent-complete estimate.
 Directory follow-up: measure large snapshots and concurrent reconnects on
 reference hardware. Verify native clients and very large paginated fallbacks.
 
-MCP lifecycle: qualify live provider launches, finish callbacks, creation
+MCP lifecycle: qualify live provider launches, durable cross-host completion observation, creation
 system prompts and session mode changes. Cover remote PR checkout, worktree
 setup, teardown and recovery. Archive currently keeps the directory and
 refuses active scripts and agents. Registered destinations have no stored
 label or reachability history. Profile usage matches configured host accounts
 by provider; model-specific accounts and vendor qualification remain open.
 
-MCP watches: qualify live forges, paginate beyond 100 activity records and
-verify delivery under sustained churn. Test closing a worker during loss of
+MCP watches: qualify live forges, verify activity under sustained churn
+and decide how to handle histories beyond the bounded page budget. Test closing a worker during loss of
 its provider and ensure already closed sessions retain their native thread.
 M4.08: finish playback interoperability, microphone capture, transcription,
 dictation and native device qualification.
@@ -37,8 +37,7 @@ dictation and native device qualification.
 MCP scheduling: finish automatic archival and worktree targets. Verify
 non-cron intervals and scheduled launches with vendor accounts. MCP terminal coverage is Linux only. Recheck native key modes
 and capture on Windows and macOS. Qualify provider settings with real
-vendors and support self-mode transitions only when the host can prove
-the new permissions stay within the current mode.
+vendors and qualify owner-declared mode transitions with native providers.
 
 Vendor-operated remote control and managed cloud agents (M10 and M11) are
 deferred. They are not prerequisites for any self-hosted build.
