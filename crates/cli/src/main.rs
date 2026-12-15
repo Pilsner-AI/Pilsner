@@ -488,6 +488,7 @@ async fn start_host(home: &Path, start: Start) -> Result<Value> {
         .args(["daemon", "run"])
         .env_remove("PILSNER_HOST")
         .env_remove("PILSNER_AGENT_ID")
+        .env_remove("PILSNER_WORKSPACE_ID")
         .env_remove("PILSNER_AGENT_SERVER_ID")
         .env_remove("PILSNER_PASSWORD");
     if let Some(listen) = start.listen {

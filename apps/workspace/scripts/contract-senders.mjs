@@ -371,7 +371,7 @@ try {
   assert.equal(delivered[0].data.steered, true);
   assert.equal(delivered[0].data.sender.agentId, source.id);
   assert.deepEqual(await queued(), []);
-  cli("send", source.id, "handoff " + [source.id, target.id, after.serverId].join(" "));
+  cli("send", source.id, "handoff " + [source.id, target.id, after.serverId, workspace.id].join(" "));
   assert.equal(cli("wait", source.id).status, "idle");
   assert.equal(cli("wait", target.id).status, "idle");
   const handoff = cli("logs", target.id).filter(

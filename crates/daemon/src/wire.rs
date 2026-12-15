@@ -2,7 +2,7 @@ use super::*;
 use crate::access::Origin;
 use crate::dispatch::Discovery;
 mod archive;
-mod directory;
+pub(super) mod directory;
 mod directory_live;
 pub(super) mod directory_sync;
 mod directory_versions;

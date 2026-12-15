@@ -44,6 +44,7 @@ case "$mode" in
         python3 tests/host_journey.py target/debug/pilsner
         python3 -B tests/prompt_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/workspace_annotations.py "$PWD/target/debug/pilsner"
+        python3 -B tests/mcp_workspace_journey.py "$PWD/target/debug/pilsner"
         python3 tests/backup_journey.py target/debug/pilsner
         python3 tests/crash_journey.py "$PWD/target/debug/pilsner"
         python3 tests/service_journey.py "$PWD/target/debug/pilsner"

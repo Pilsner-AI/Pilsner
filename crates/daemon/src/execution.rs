@@ -52,6 +52,9 @@ impl Host {
         request.env.insert("PILSNER_AGENT_ID".into(), a.id.clone());
         request
             .env
+            .insert("PILSNER_WORKSPACE_ID".into(), a.workspace_id.clone());
+        request
+            .env
             .insert("PILSNER_AGENT_SERVER_ID".into(), self.server_id.clone());
         request.env.insert(
             "PILSNER_HOME".into(),

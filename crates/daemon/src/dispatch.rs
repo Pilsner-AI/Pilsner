@@ -255,24 +255,24 @@ impl Host {
                 self.db.call(move |db| db.workspace_record(&id)).await
             }
             "workspace.discover" | "workspace.inspect" => {
-                let attention = self
-                    .workers
-                    .lock()
-                    .await
-                    .iter()
-                    .filter(|(_, worker)| worker.pending.count() > 0)
-                    .map(|(id, _)| id.clone())
-                    .collect::<Vec<_>>();
-                if action == "workspace.discover" {
-                    self.db
-                        .call(move |db| db.automation_workspaces(&args, &attention))
-                        .await
-                } else {
-                    let id = string(&args, "workspaceId")?;
-                    self.db
-                        .call(move |db| db.automation_workspace(&id, &attention))
-                        .await
-                }
+                let workspace = (action == "workspace.inspect")
+                    .then(|| string(&args, "workspaceId"))
+                    .transpose()?;
+                let attention = crate::wire::directory::attention(self).await;
+                let path = self.home.join("data/pilsner.db");
+                let permit = self
+                    .archive_queries
+                    .clone()
+                    .try_acquire_owned()
+                    .context("host read capacity reached")?;
+                tokio::task::spawn_blocking(move || {
+                    let _permit = permit;
+                    Store::read_snapshot(&path, |db| match workspace {
+                        Some(id) => db.automation_workspace(&id, &attention),
+                        None => db.automation_workspaces(&args, &attention),
+                    })
+                })
+                .await?
             }
             "workspace.update" => {
                 let id = string(&args, "workspaceId")?;

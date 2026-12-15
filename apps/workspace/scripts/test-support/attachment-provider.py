@@ -63,8 +63,9 @@ for line in sys.stdin:
         event("turn/started", turn={"id": turn})
         text = params["input"][0].get("text", "")
         if os.environ.get("PILSNER_TEST_MESSENGER") and text.startswith("handoff "):
-            _, source, target, server = text.split()
+            _, source, target, server, workspace = text.split()
             assert os.environ["PILSNER_AGENT_ID"] == source
+            assert os.environ["PILSNER_WORKSPACE_ID"] == workspace
             assert os.environ["PILSNER_AGENT_SERVER_ID"] == server
             assert Path(os.environ["PILSNER_HOME"]) == journal.parent / "home"
             command = [os.environ["PILSNER_TEST_MESSENGER"], "--json", "send",

@@ -6038,9 +6038,13 @@
     "capability": "get_agent_status",
     "source": "paseo/packages/server/src/server/agent/tools/paseo-tools.ts",
     "target": "mcp",
-    "status": "inventoried",
+    "status": "verified",
     "test": "MCP list, scoped call and denied call",
-    "evidence": []
+    "evidence": [
+      "tests/mcp_workspace_journey.py",
+      "crates/mcp/src/workspaces.rs",
+      "crates/daemon/tests/dispatch_policy.rs"
+    ]
   },
   {
     "id": "TOOL-0CC217EBF2B9",
@@ -6058,7 +6062,11 @@
     "target": "mcp",
     "status": "inventoried",
     "test": "MCP list, scoped call and denied call",
-    "evidence": []
+    "evidence": [
+      "tests/mcp_workspace_journey.py",
+      "crates/mcp/src/workspaces.rs",
+      "crates/daemon/tests/dispatch_policy.rs"
+    ]
   },
   {
     "id": "TOOL-135BED5140BD",
@@ -6101,9 +6109,12 @@
     "capability": "list_workspaces",
     "source": "paseo/packages/server/src/server/agent/tools/paseo-tools.ts",
     "target": "mcp",
-    "status": "inventoried",
+    "status": "verified",
     "test": "MCP list, scoped call and denied call",
-    "evidence": []
+    "evidence": [
+      "tests/mcp_workspace_journey.py",
+      "crates/mcp/src/workspaces.rs"
+    ]
   },
   {
     "id": "TOOL-3598CAB5F168",
@@ -6119,9 +6130,12 @@
     "capability": "inspect_workspace",
     "source": "paseo/packages/server/src/server/agent/tools/paseo-tools.ts",
     "target": "mcp",
-    "status": "inventoried",
+    "status": "verified",
     "test": "MCP list, scoped call and denied call",
-    "evidence": []
+    "evidence": [
+      "tests/mcp_workspace_journey.py",
+      "crates/mcp/src/workspaces.rs"
+    ]
   },
   {
     "id": "TOOL-39159EAC45E2",
@@ -6308,9 +6322,12 @@
     "capability": "update_workspace",
     "source": "paseo/packages/server/src/server/agent/tools/paseo-tools.ts",
     "target": "mcp",
-    "status": "inventoried",
+    "status": "verified",
     "test": "MCP list, scoped call and denied call",
-    "evidence": []
+    "evidence": [
+      "tests/mcp_workspace_journey.py",
+      "crates/mcp/src/workspaces.rs"
+    ]
   },
   {
     "id": "TOOL-C717E802978F",
@@ -6425,9 +6442,12 @@
     "capability": "rename_workspace",
     "source": "paseo/packages/server/src/server/agent/tools/paseo-tools.ts",
     "target": "mcp",
-    "status": "inventoried",
+    "status": "verified",
     "test": "MCP list, scoped call and denied call",
-    "evidence": []
+    "evidence": [
+      "tests/mcp_workspace_journey.py",
+      "crates/mcp/src/workspaces.rs"
+    ]
   },
   {
     "id": "TRIGGER-12BFEBA94EB7",

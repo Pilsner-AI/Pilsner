@@ -102,6 +102,18 @@ included Compose, Helm renders, systemd verification and restricted containers f
 the host, Hub, relay, management and managed host. These are not GitHub run records.
 The repository deploy key allows push but not Actions or repository administration.
 
+## Local tool integration
+
+The stdio fixture starts a temporary daemon, opens two workspaces on one
+directory and verifies filtering, explicit launch context, archival,
+metadata patches, prefix handling and persistence across two restarts.
+Run tests/mcp_workspace_journey.py with an absolute path to the CLI and
+the companion alongside it. The provider handoff in contract-senders.mjs
+also checks the host, agent and workspace identifiers. Five new TOOL rows
+have evidence; update_agent still lacks the runtime settings path.
+Linux worker tests cover idle registration loss, replacement and a live
+PTY. The integrated host and reconnect journeys passed with this worker.
+
 ## Site and storage
 
 On 2026-12-15, the source, output, cache and private deployment identity

@@ -21,7 +21,7 @@ pub(super) async fn agent_item(h: &Host, row: HistoryRow) -> Value {
     }})
 }
 
-pub(super) async fn attention(h: &Host) -> Vec<String> {
+pub(crate) async fn attention(h: &Host) -> Vec<String> {
     h.workers
         .lock()
         .await

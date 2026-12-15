@@ -16,6 +16,7 @@ ALLOW = [
     "tests/backup_journey.py",
     "tests/prompt_journey.py", "tests/prompt_provider.py",
     "tests/workspace_annotations.py",
+    "tests/mcp_workspace_journey.py",
     "tests/home_recovery_journey.py", "tests/home_recovery_wire.mjs",
     "tests/crash_journey.py", "tests/crash_provider.py", "docs/client-connection.md",
     "tests/service_journey.py", "tests/service_fixture.py",
