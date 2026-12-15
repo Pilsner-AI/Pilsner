@@ -303,6 +303,53 @@ try {
     "release affected another socket"
   );
   const latest = await history(reader, currentId);
+  const pageText = (page) => page.entries.map(({ item }) => item.text);
+  const tail = await history(reader, currentId, { wholeTurns: true, limit: 1 });
+  assert.deepEqual(pageText(tail), [
+    releasedPrompt,
+    "reply: " + releasedPrompt,
+  ]);
+  assert.equal(tail.hasOlder, true);
+  const older = await history(reader, currentId, {
+    direction: "before",
+    cursor: tail.startCursor,
+    wholeTurns: true,
+    limit: 1,
+    mergeWindow: true,
+  });
+  assert.equal(older.mergeWindow, true);
+  assert.deepEqual(pageText(older), [nextPrompt, "reply: " + nextPrompt]);
+  const partial = await history(reader, currentId, {
+    cursor: head,
+    wholeTurns: true,
+    limit: 1,
+  });
+  assert.equal(partial.direction, "after");
+  assert.deepEqual(pageText(partial), [nextPrompt]);
+  assert.equal(partial.hasNewer, true);
+  for (const stale of [true, false]) {
+    const cursor = {
+      epoch: stale ? "previous-epoch" : latest.epoch,
+      seq: latest.endCursor.seq + 5,
+    };
+    const reset = await history(reader, currentId, {
+      cursor,
+      wholeTurns: true,
+      limit: 1,
+    });
+    assert.equal(reset.reset, true);
+    assert.equal(reset.staleCursor, stale);
+    assert.equal(reset.gap, !stale);
+    assert.deepEqual(pageText(reset), pageText(tail));
+  }
+  const missing = await history(reader, unknownId, { mergeWindow: true });
+  assert.ok(missing.error);
+  assert.equal(missing.agent, null);
+  assert.equal(missing.mergeWindow, true);
+  assert.deepEqual(missing.entries, []);
+  console.log(
+    "PASS: whole-turn paging, incremental catch-up, stale and restored-ahead resets."
+  );
   reader.assertNoStream(
     state.subscriptionId,
     currentId,

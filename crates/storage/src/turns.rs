@@ -641,8 +641,39 @@ pub struct Window {
     pub first: i64,
     pub last: i64,
     pub stale: bool,
+    pub gap: bool,
 }
 impl Store {
+    pub(super) fn window_bounds(
+        &self,
+        agent: &str,
+        direction: &str,
+        seq: Option<i64>,
+        epoch: Option<&str>,
+    ) -> Result<Window> {
+        let (version,last):(i64,i64)=self.0.query_row("SELECT epoch,coalesce((SELECT max(seq) FROM timeline WHERE agent_id=?1),0) FROM agents WHERE id=?1",[agent],|row|Ok((row.get(0)?,row.get(1)?)))?;
+        let current = format!("ep-{agent}-{version}");
+        let stale = epoch.is_some_and(|e| e != current);
+        let first: i64 = self.0.query_row(
+            "SELECT coalesce(min(seq),0) FROM timeline WHERE agent_id=?1 AND retired_by IS NULL",
+            [agent],
+            |r| r.get(0),
+        )?;
+        // A restored database can have the same epoch and fewer committed
+        // events. Continuing from the future cursor would hide subsequent work.
+        let gap = !stale
+            && direction == "after"
+            && seq.is_some_and(|s| s > last || (first > 0 && s < first - 1));
+        Ok(Window {
+            events: Vec::new(),
+            epoch: current,
+            first,
+            last,
+            stale,
+            gap,
+        })
+    }
+
     pub fn window(
         &self,
         agent: &str,
@@ -651,22 +682,15 @@ impl Store {
         epoch: Option<&str>,
         limit: usize,
     ) -> Result<Window> {
-        let (version,last):(i64,i64)=self.0.query_row("SELECT epoch,coalesce((SELECT max(seq) FROM timeline WHERE agent_id=?1),0) FROM agents WHERE id=?1",[agent],|row|Ok((row.get(0)?,row.get(1)?)))?;
-        let current = format!("ep-{agent}-{version}");
-        let stale = epoch.is_some_and(|e| e != current);
+        let base = self.window_bounds(agent, direction, seq, epoch)?;
         let n = if limit == 0 { 1000 } else { limit.min(1000) };
-        let first = self.0.query_row(
-            "SELECT coalesce(min(seq),0) FROM timeline WHERE agent_id=?1 AND retired_by IS NULL",
-            [agent],
-            |r| r.get(0),
-        )?;
-        let events = match (direction, seq, stale) {
-            ("after", Some(s), false) => self.timeline(agent, s.max(0), n)?,
+        let events = match (direction, seq, base.stale || base.gap) {
+            ("after", cursor, false) => self.timeline(agent, cursor.unwrap_or(0).max(0), n)?,
             _ => {
-                let upper = if direction == "before" && !stale {
-                    seq.map(|s| s.saturating_sub(1)).unwrap_or(last)
+                let upper = if direction == "before" && !base.stale {
+                    seq.map(|s| s.saturating_sub(1)).unwrap_or(base.last)
                 } else {
-                    last
+                    base.last
                 };
                 let mut q=self.0.prepare_cached("SELECT * FROM timeline WHERE agent_id=?1 AND seq<=?2 AND retired_by IS NULL ORDER BY seq DESC LIMIT ?3")?;
                 let mut rows = q
@@ -676,13 +700,7 @@ impl Store {
                 rows
             }
         };
-        Ok(Window {
-            events,
-            epoch: current,
-            first,
-            last,
-            stale,
-        })
+        Ok(Window { events, ..base })
     }
     pub fn now(&self) -> Result<String> {
         Ok(self

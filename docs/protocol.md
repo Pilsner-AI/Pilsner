@@ -206,6 +206,16 @@ requested epoch and sequence returns `current` with a snapshot. All other
 answers are `behind`, requiring catch-up. Without cursors the response omits
 both maps. A subscription belongs to the requesting socket.
 
+A history fetch with a cursor defaults to `after`. This always advances
+incrementally except on reset. A stale epoch sets `staleCursor`; a position
+ahead of a restored database or before the available range sets `gap`.
+Either returns a fresh tail with `reset: true`. With `wholeTurns: true`,
+tail and before pages extend to the selected turn boundaries, including
+steers and any provider transition attached to the prompt. The host bounds
+whole-turn reads to 4,096 active rows and 8 MiB of stored event JSON. An
+oversize page returns an explicit error. `mergeWindow: true` is echoed
+for out-of-range prompt jumps, including rejected requests.
+
 `agent.fork_context.request` returns a text attachment tagged `chat_history`.
 Omit the boundary for the current transcript, or specify a projected row's
 `boundaryCursor` or `boundaryMessageId`. The cursor takes precedence.

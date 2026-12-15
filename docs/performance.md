@@ -8,6 +8,28 @@ disk activity and main-thread utilization. Check output completeness before
 interpreting latency. Use deterministic local streams to exclude model latency;
 report authenticated vendor runs separately.
 
+## Fresh and reused daemon homes
+
+The 2026-12-15 Linux diagnostic used the optimized CLI from Community export
+`d9e4d4f` and the two frozen source workers on an i5-14600K with Node 22.23.3.
+Six rotating trials per program measured first authentication, shutdown and
+restart on the same home. The benchmark verified the host identity across
+each pair. The idle sample was 350 ms after connection.
+
+| Program | Fresh median / p95 ms | Restart median / p95 ms | Fresh / restart median PSS MiB |
+| --- | ---: | ---: | ---: |
+| Pilsner release | 734 / 1,104 | 107 / 810 | 16.2 / 16.1 |
+| Paseo 0.20.1 source | 5,273 / 7,527 | 5,021 / 8,391 | 775.1 / 738.8 |
+| Paseo 0.21.3 source | 9,996 / 14,141 | 9,969 / 12,175 | 603.3 / 555.9 |
+
+These figures include tsx and bootstrap helpers on the upstream side.
+The OS page cache was not flushed. With six observations p95 and p99 are
+the sample maximum. This is neither a production-package comparison nor a
+desktop startup qualification. An earlier attempt stopped during 0.21.3
+restart and required forced teardown. The completed rerun saved 18 pairs
+with no forced exits in `host-startup-d9e4d4f-source-diagnostic-r2.json`
+under the private evidence directory. See [method](../benchmarks/host_startup/README.md).
+
 ## Isolated projection measurements
 
 In the b18972f fixture on this Linux development host, 40 warm search queries

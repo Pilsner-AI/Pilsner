@@ -2,6 +2,7 @@ use super::*;
 use pilsner_storage::Event;
 
 static FORK_READERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+static PAGE_READERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
 
 pub(super) async fn fork(h: &Host, principal: &access::Principal, m: &Value) -> Result<Value> {
     let id = crate::dispatch::string(m, "agentId")?;
@@ -77,18 +78,60 @@ fn item(ev: &Event, provider_switches: bool) -> Option<Value> {
         _ => return None,
     })
 }
-pub(super) async fn history(h: &Host, m: &Value, provider_switches: bool) -> Result<Value> {
+pub(super) async fn history(h: &Host, m: &Value, provider_switches: bool) -> Value {
+    let direction = m["direction"]
+        .as_str()
+        .unwrap_or(if m["cursor"].is_object() {
+            "after"
+        } else {
+            "tail"
+        });
+    let mut response = match page(h, m, direction, provider_switches).await {
+        Ok(page) => page,
+        Err(error) => {
+            json!({"agentId":m["agentId"],"agent":null,"direction":direction,"projection":"projected",
+            "epoch":"","reset":false,"staleCursor":false,"gap":false,"window":{"minSeq":0,"maxSeq":0,"nextSeq":0},
+            "startCursor":null,"endCursor":null,"hasOlder":false,"hasNewer":false,"entries":[],"error":error.to_string()})
+        }
+    };
+    if m["mergeWindow"] == true {
+        response["mergeWindow"] = json!(true);
+    }
+    response
+}
+
+async fn page(h: &Host, m: &Value, direction: &str, provider_switches: bool) -> Result<Value> {
     let agent_id = super::super::dispatch::string(m, "agentId")?;
-    let direction = m["direction"].as_str().unwrap_or("tail").to_owned();
+    ensure!(
+        matches!(direction, "tail" | "after" | "before"),
+        "invalid timeline direction"
+    );
     let seq = m["cursor"]["seq"].as_i64();
     let epoch = m["cursor"]["epoch"].as_str().map(str::to_owned);
+    if m.get("cursor").is_some() {
+        ensure!(
+            seq.is_some_and(|n| n >= 0) && epoch.is_some(),
+            "invalid timeline cursor"
+        );
+    }
     let n = m["limit"].as_u64().unwrap_or(200) as usize;
-    let dir = direction.clone();
-    let (a, w, window, segment, initial_provider) =
-        h.db.call(move |db| {
+    let dir = direction.to_owned();
+    let canonical = m["projection"] == "canonical";
+    let whole_turns = m["wholeTurns"] == true;
+    let path = h.home.join("data/pilsner.db");
+    let permit = tokio::time::timeout(Duration::from_secs(5), PAGE_READERS.acquire())
+        .await
+        .context("timeline readers busy; retry shortly")??;
+    let (a, w, window, segment, entries) = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        let (a, w, window, segment, provider) = Store::read_snapshot(&path, |db| {
             let agent = db.agent(&agent_id)?;
             let workspace = db.workspace(&agent.workspace_id)?;
-            let window = db.window(&agent_id, &dir, seq, epoch.as_deref(), n)?;
+            let window = if whole_turns {
+                db.turn_window(&agent_id, &dir, seq, epoch.as_deref(), n)?
+            } else {
+                db.window(&agent_id, &dir, seq, epoch.as_deref(), n)?
+            };
             let segment = db.active_segment(&agent_id)?;
             let provider = match window.events.first() {
                 Some(first) if segment > first.seq => {
@@ -97,14 +140,16 @@ pub(super) async fn history(h: &Host, m: &Value, provider_switches: bool) -> Res
                 _ => agent.provider.clone(),
             };
             Ok((agent, workspace, window, segment, provider))
-        })
-        .await?;
-    let entries = history_entries(&window.events, &initial_provider, provider_switches);
-    let entries = if m["projection"] == "canonical" {
-        entries
-    } else {
-        pilsner_client_engine::project(entries)
-    };
+        })?;
+        let entries = history_entries(&window.events, &provider, provider_switches);
+        let entries = if canonical {
+            entries
+        } else {
+            pilsner_client_engine::project(entries)
+        };
+        Ok::<_, anyhow::Error>((a, w, window, segment, entries))
+    })
+    .await??;
     let cursor = |e: &Event| json!({"epoch":window.epoch,"seq":e.seq});
     let retirements = window
         .events
@@ -114,14 +159,21 @@ pub(super) async fn history(h: &Host, m: &Value, provider_switches: bool) -> Res
         .collect::<Vec<_>>();
     let mut agent = snapshot(&a, &w);
     h.decorate(&mut agent).await;
-    Ok(
-        json!({"agentId":a.id,"agent":agent,"direction":direction,"projection":m["projection"].as_str().unwrap_or("projected"),
-        "epoch":window.epoch,"reset":window.stale,"staleCursor":window.stale,"gap":false,
+    let has_older = window.events.first().map_or_else(
+        || direction == "after" && window.first > 0 && seq.is_some_and(|s| s >= window.first),
+        |e| e.seq > window.first,
+    );
+    let has_newer = window.events.last().map_or_else(
+        || direction == "before" && window.last > 0 && seq.is_some_and(|s| s <= window.last),
+        |e| e.seq < window.last,
+    );
+    let result = json!({"agentId":a.id,"agent":agent,"direction":direction,"projection":m["projection"].as_str().unwrap_or("projected"),
+        "epoch":window.epoch,"reset":window.stale || window.gap,"staleCursor":window.stale,"gap":window.gap,
         "window":{"minSeq":window.first,"maxSeq":window.last,"nextSeq":window.last+1},
         "startCursor":window.events.first().map(cursor),"endCursor":window.events.last().map(cursor),
-        "hasOlder":window.events.first().is_some_and(|e|e.seq>window.first),"hasNewer":window.events.last().is_some_and(|e|e.seq<window.last),
-        "retirements":retirements,"activeSegmentStartSeq":segment,"entries":entries,"error":null}),
-    )
+        "hasOlder":has_older,"hasNewer":has_newer,
+        "retirements":retirements,"activeSegmentStartSeq":segment,"entries":entries,"error":null});
+    Ok(result)
 }
 fn history_entries(
     events: &[Event],

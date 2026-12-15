@@ -276,7 +276,7 @@ async fn handle(
         }
         "fetch_agent_timeline_request" => Ok(frame(
             "fetch_agent_timeline_response",
-            timeline::history(h, m, provider_switches).await?,
+            timeline::history(h, m, provider_switches).await,
         )),
         action if pilsner_forge::ForgeBridge::handles_wire(action) => {
             let cwd = super::dispatch::string(m, "cwd")?;

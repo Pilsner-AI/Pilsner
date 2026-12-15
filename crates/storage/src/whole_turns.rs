@@ -18,45 +18,45 @@ impl Store {
         epoch: Option<&str>,
         limit: usize,
     ) -> Result<Window> {
-        let tx = self.0.unchecked_transaction()?;
-        // An empty ordinary page supplies the public timeline metadata without
-        // decoding any events. Both metadata and selection use this snapshot.
-        let base = self.window(agent, "before", Some(0), None, 1)?;
-        let stale = epoch.is_some_and(|epoch| epoch != base.epoch);
-        let events = if direction == "after" && !stale {
+        let transaction = self
+            .0
+            .is_autocommit()
+            .then(|| self.0.unchecked_transaction())
+            .transpose()?;
+        let tx = &self.0;
+        let base = self.window_bounds(agent, direction, seq, epoch)?;
+        let events = if direction == "after" && !base.stale && !base.gap {
             let limit = if limit == 0 { 1000 } else { limit.min(1000) };
             read_events(
-                &tx,
+                tx,
                 agent,
                 seq.unwrap_or(0).max(0).saturating_add(1),
                 base.last,
                 limit,
             )?
         } else {
-            let before = direction == "before" && !stale;
+            let before = direction == "before" && !base.stale;
             let upper = if before {
                 seq.map_or(base.last, |seq| seq.saturating_sub(1).min(base.last))
             } else {
                 base.last
             };
             let mut inspected = 0;
-            if let Some((start, right)) = left_edge(&tx, agent, upper, limit, &mut inspected)? {
+            if let Some((start, right)) = left_edge(tx, agent, upper, limit, &mut inspected)? {
                 let end = if before {
-                    right_edge(&tx, agent, upper, base.last, right, &mut inspected)?
+                    right_edge(tx, agent, upper, base.last, right, &mut inspected)?
                 } else {
                     base.last
                 };
-                read_events(&tx, agent, start, end, MAX_ROWS + 1)?
+                read_events(tx, agent, start, end, MAX_ROWS + 1)?
             } else {
                 Vec::new()
             }
         };
-        tx.commit()?;
-        Ok(Window {
-            events,
-            stale,
-            ..base
-        })
+        if let Some(tx) = transaction {
+            tx.commit()?;
+        }
+        Ok(Window { events, ..base })
     }
 }
 

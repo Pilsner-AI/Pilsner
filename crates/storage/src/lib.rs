@@ -69,6 +69,18 @@ fn receipt(
 }
 
 impl Store {
+    /// Keep the page, agent and provider segment in one WAL snapshot, outside
+    /// the single writer's queue. The reader cannot create a missing database.
+    pub fn read_snapshot<T>(path: &Path, read: impl FnOnce(&Self) -> Result<T>) -> Result<T> {
+        let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        db.busy_timeout(Duration::from_secs(2))?;
+        let reader = Self(db);
+        let tx = reader.0.unchecked_transaction()?;
+        let value = read(&reader)?;
+        tx.commit()?;
+        Ok(value)
+    }
+
     pub fn open(path: &Path) -> Result<Self> {
         Self::open_with_backups(path, &path.with_file_name("backups"))
     }
