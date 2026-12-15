@@ -117,7 +117,8 @@ jobs:
   result:
     name: CI result
     needs: [route, core, private, browser, community, packages]
-    if: always() && needs.route.result != 'skipped'
+    # A superseded run must release its concurrency slot without queuing a runner.
+    if: ${{ !cancelled() && needs.route.result != 'skipped' }}
     runs-on: [self-hosted, Linux, X64, local-docker]
     timeout-minutes: 5
     steps:

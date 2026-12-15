@@ -5,6 +5,25 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+At dd44799, agent inspection resolved prefixes within the active workspace.
+Formatted output omitted native permission details, while plain --json
+retained the original script interface. Inspection, mode, list and OpenCode
+journeys passed. The Hub activity summary showed reply attempts without
+fetching worker details. Chrome and 21 Hub tests passed; external PostgreSQL
+checks run separately. See evidence/inspect-replies-01.log.
+
+At c8ad964, GitHub reported 62 open alerts, including no critical alerts
+and none in the benchmark fixtures. The intake had 369 alerts, five critical.
+The following local changes (6a58e8e and 1c519ac) passed clean installation,
+offline lock verification, 155 desktop updater tests and a real EAS archive
+round trip. The updater tests used the existing Electron 44.12.2 distribution
+because install scripts were disabled. See evidence/desktop-deps-01.log,
+evidence/desktop-updater-02.log and evidence/desktop-deps-smoke-01.log.
+
+Run 49607960644 was superseded while waiting for billing. Its final job
+remained queued after cancellation. The result job now skips cancelled
+runs but still evaluates component failures and intentional path skips.
+
 At bc66dec the agent and project listings passed together with the
 original host and annotation journeys. The Hub subset passed 20 tests,
 with two PostgreSQL cases separate. Google Chrome exercised authorization,

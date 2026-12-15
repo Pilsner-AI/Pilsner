@@ -7,17 +7,21 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
-| M0.09 Dependency remediation | Active | Coordinator | At 1d91456: 183 open alerts, 2 critical in package fixtures, down from 369 and 5 at intake. Refresh after pushing the patched fixtures, XML and relay updates. Review remaining nested dependencies and PRs. |
-| M2.17 CLI integration | Active | Coordinator | Verify all 41 journeys in an independent Community build and check the updated Hub browser job. |
+| M0.09 Dependency remediation | Active | Coordinator / nested_updates | At c8ad964: 62 open alerts (0 critical, 30 high, 27 medium, 5 low), down from 369 at intake. Review 15 open updates, check remaining graphical transitives and refresh after the Electron and EAS updates. |
+| M2.17 CLI integration | Active | Coordinator | Verify 42 journeys in an independent Community build, including scoped agent inspection. |
+| M5.15 Hub activity | Active | Coordinator / opencode_variants | Exercise the reply summary on PostgreSQL. Add scoped filters and pagination with a browser journey. |
 | M4.13 Client import | Blocked | Coordinator | Neither pinned release exposes a supported draft or layout export. Keep both stores intact and define a verified export path before import. |
 | Operations: Hermes | Deferred | Owner | Provision bot access on a separate machine when requested. No agent or Send As grant is currently required. |
 | M8.09 Website | Ready for preview | Coordinator | Public export and embedded site checked. Use the private repo and a separate deployable static artifact. Production launch remains a release task. |
-| M2.17 Permission options | Pending | Coordinator | Verify provider-specific input changes and denial messages before offering them through permit. |
+| M2.13, M2.17 Permission options | Active | model_usage | Check Codex user input and denial messages, legacy peer handling and unsupported provider behavior. |
 | M0.09 Cargo updates | Blocked | Coordinator | Job 152695052728 lost the updater image after pulling it. GitHub declined a rerun of this dynamic workflow. Confirm the next Cargo job resolves all configured roots. |
 | M0.08 GitHub Actions | Active | Coordinator | Qualify the next integrated Rust commands, export, browser, package and dependency changes against the transferred repository. |
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
+
+- M2.17 `befd6ad`, M5.15 `dd44799`: scoped agent inspection, modes, list and OpenCode journeys, strict Clippy, 21 Hub tests and the Chrome activity journey passed. PostgreSQL runs separately. See evidence/inspect-replies-01.log.
+- M0.09 `6a58e8e`, `1c519ac`: 155 desktop tests, clean npm resolution, archive round trip and updater metadata checks passed. See evidence/desktop-deps-01.log, evidence/desktop-updater-02.log and evidence/desktop-deps-smoke-01.log.
 
 - M2.17 `bc66dec`: CLI listing, project formats, original host workflow and workspace annotations passed together. M5.14 `3d8ecd8`: 20 Hub tests and the Chrome journey passed, with two PostgreSQL tests separate. See evidence/list-project-hub-01.log.
 - M2.01 `bb7b8dc`: project selection, atomic registration, Git initialization, replay, old project scripts, the pinned wire codec and MCP worktrees passed. See evidence/cli-project-binding-01.log.

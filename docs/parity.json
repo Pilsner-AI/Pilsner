@@ -1018,9 +1018,12 @@
     "capability": "agent/inspect.ts",
     "source": "paseo/packages/cli/src/commands/agent/inspect.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/agent_inspect.rs",
+      "tests/agent_inspect_cli_journey.py"
+    ]
   },
   {
     "id": "CLI-6EA6B0094112",

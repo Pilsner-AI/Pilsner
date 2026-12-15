@@ -12,7 +12,7 @@ are not a percent-complete estimate.
 | M2 | Connect remaining provider-specific options, OpenCode variants, ACP extensions and account usage sources. Verify non-image uploads, Windows private previews, upload retention controls, cross-host senders, handoff tool summaries, additional switch adapters, non-Codex rewind, file restoration, child sessions, runtime resumption and permission coverage. Close graphical worktree/service and forge gaps. Qualify Codex rewind and other providers on separate test accounts. |
 | M3 | Complete native bindings, draft/cache recovery, Markdown, tabs, browser surfaces, source control review and remaining desktop/mobile interaction paths. Profile representative projects. |
 | M4 | Finish bundled usage/tunnel equivalents, voice, notifications, mobile packaging, SDK compatibility, cross-host workflows and background helpers. Validate very large, interrupted, and mixed-provider imports, including client exports and unsupported native references. |
-| M5 | Finish provider-specific Hub outbound workflows, OAuth, gateway integrations, calendar presets and filters, membership, legacy import and deployment restoration. Qualify real integrations and shared PostgreSQL. |
+| M5 | Finish provider-specific Hub outbound workflows, OAuth, gateway integrations, advanced calendar choices, activity filtering and paging, membership, legacy import and deployment restoration. Qualify real integrations and shared PostgreSQL. |
 | M6 | Qualify staggered rollout and recovery across enrolled fleets. Complete organization bootstrap, delegated role coverage, central PostgreSQL, identity-provider qualification and console workflows. Verify cross-host authority changes. |
 | M7 | Enforce the complete hook event list and controlled rollout, review policy simulator coverage, content auditing and preservation holds. Qualify required audit streams with external collectors. Repeat fleet qualification on production builds and dedicated hardware. |
 | M8 | Connect independent automatic fulfillment, customer onboarding/recovery and invoice workflows. Verify paid revisions and machine replacement across offline installations, Stripe test mode and end-to-end renewal/cancellation. No live purchases. |
@@ -22,8 +22,9 @@ Directory follow-up: measure large snapshots and concurrent reconnects on
 reference hardware. Verify native clients and very large paginated fallbacks.
 
 Dependency remediation: preserve the historical measurements and use the
-separate patched-transport-2 track for new runs. Recheck the two benchmark
-alerts after GitHub ingests the patched graphs. Rust OIDC 4.1.0
+separate patched-transport-2 track for new runs. The benchmark alerts cleared
+at c8ad964. Recheck the graphical lock after the Electron and EAS changes.
+Rust OIDC 4.1.0
 depends on RSA ^0.9.2, while the fixed version requires 0.10. The Linux
 GPUI renderer uses the GTK 3 family and GLib 0.18. Verify the parent
 upgrades, including platform tests, before changing these major versions.

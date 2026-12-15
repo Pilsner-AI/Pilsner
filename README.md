@@ -39,6 +39,9 @@ Use `pilsner ls` to list active agents and `pilsner ls --all` to include
 archived and background agents. Filter with `--cwd PATH`, `--label KEY=VALUE`
 or `--thinking ID`. An agent-launched command stays in its workspace.
 For raw records, use `pilsner agent list`.
+Use `pilsner agent inspect ID_OR_PREFIX` for a readable summary, or
+`pilsner agent inspect ID_OR_PREFIX --format json` for the formatted fields.
+The original `--json` form still returns the raw agent record for scripts.
 
 Use `pilsner project ls` to find project IDs. Group a directory under an
 existing project with `pilsner workspace create PATH --project PROJECT_ID`.
