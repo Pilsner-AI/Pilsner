@@ -131,7 +131,9 @@ impl Client {
     ) -> Result<Result<Value>> {
         let id = Uuid::new_v4().to_string();
         self.send(json!({"type":"session","message":{"type":"pilsner.request","action":action,"args":args,"requestId":id,"idempotencyKey":key}})).await?;
-        timeout(Duration::from_secs(60), async {
+        // Allow up to five minutes of playback plus time to receive its acknowledgment.
+        let reply_timeout = if action == "voice.speak" { 310 } else { 60 };
+        timeout(Duration::from_secs(reply_timeout), async {
             loop {
                 let frame = self.recv().await?;
                 let m = &frame["message"];
