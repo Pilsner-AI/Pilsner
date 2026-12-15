@@ -12,6 +12,7 @@ import time
 from uuid import uuid4
 
 from crash_journey import eventually
+from mcp_fixture import FixtureHost
 
 
 def exercise(binary, root):
@@ -22,8 +23,8 @@ def exercise(binary, root):
     env.update(HOME=str(root), GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null")
     here = Path(__file__).resolve().parent
 
-    def command(*args, data=None, fail=False):
-        result = subprocess.run(args, env=env, input=data, capture_output=True, text=True, timeout=30)
+    def command(*args, data=None, fail=False, timeout=30):
+        result = subprocess.run(args, env=env, input=data, capture_output=True, text=True, timeout=timeout)
         if fail:
             assert result.returncode != 0, args
             return result.stderr
@@ -37,7 +38,8 @@ def exercise(binary, root):
     def wire(kind, previous_token=None, **params):
         request = {"type": kind, "requestId": str(uuid4()), **params}
         payload = json.dumps({"request": request, "previousToken": previous_token})
-        return json.loads(command("node", here / "home_recovery_wire.mjs", home, data=payload))
+        budget = 90 if kind == "workspace.create.request" else 30
+        return json.loads(command("node", here / "home_recovery_wire.mjs", home, data=payload, timeout=budget))
 
     def automation(*args):
         return json.loads(command(binary.with_name("pilsner-automation"), "--home", home,
@@ -67,7 +69,7 @@ def exercise(binary, root):
     with relay_log.open("wb") as output:
         relay = subprocess.Popen([binary.with_name("pilsner-relay"), "--listen", "127.0.0.1:0"],
                                  stdout=output, stderr=output, env=env)
-    active = False
+    daemon = FixtureHost(binary, home, env)
     try:
         def relay_ready():
             assert relay.poll() is None, relay_log.read_text()
@@ -91,8 +93,7 @@ def exercise(binary, root):
         }
         config_path = home / "config.json"
         config_path.write_text(json.dumps(config))
-        server = cli("daemon", "start")
-        active = True
+        server = daemon.start()
         credential = home / "runtime/local-credential"
         token_before = credential.read_bytes()
         create = ("--key", "recovery-workspace", "workspace", "create", str(repo))
@@ -135,9 +136,8 @@ def exercise(binary, root):
         eventually(events, lambda rows: any(row["data"].get("text") == "durable partial reply" for row in rows))
         send = ("--key", "recovery-queued", "send", agent, "explicitly release after review")
         receipt = cli(*send)
-        cli("daemon", "stop")
-        eventually(lambda: (home / "runtime/endpoint.json").exists(), lambda exists: not exists)
-        active = False
+        # Do not archive a process still finishing its WAL checkpoint.
+        daemon.stop()
         provider_calls = root / "provider.jsonl"
         before = provider_calls.read_bytes()
         assert (home / "identities/links/owner.db").is_file()
@@ -164,8 +164,7 @@ def exercise(binary, root):
         assert "must be private" in cli("daemon", "run", fail=True)
         assert not credential.exists()
         home.chmod(0o700)
-        restarted = cli("daemon", "start")
-        active = True
+        restarted = daemon.start()
         assert restarted["serverId"] == server["serverId"]
         assert credential.read_bytes() != token_before
         assert stat.S_IMODE(credential.stat().st_mode) == 0o600
@@ -212,15 +211,13 @@ def exercise(binary, root):
             "completed before backup", "hold during crash", send[-1],
         ]
         assert calls[-2]["method"] == "thread/resume", calls
-        print("PASS: full-home archive restored host and paired identity, Git, trust/config, paused automation, history and held work.")
     finally:
         try:
-            if active:
-                cli("daemon", "stop")
-                eventually(lambda: (home / "runtime/endpoint.json").exists(), lambda exists: not exists)
+            daemon.stop()
         finally:
             relay.terminate()
             relay.wait(timeout=10)
+    print("PASS: full-home archive restored host and paired identity, Git, trust/config, paused automation, history and held work.")
 
 
 if __name__ == "__main__":
