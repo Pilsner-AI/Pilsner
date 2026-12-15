@@ -247,8 +247,7 @@ async fn checkout(
                 &org,
                 body.interval,
                 body.quantity,
-                &attempt.reference,
-                attempt.expires_at,
+                &attempt,
             )
             .await
         {

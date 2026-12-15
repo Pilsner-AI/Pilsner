@@ -182,8 +182,7 @@ impl Client {
         org: &str,
         interval: Interval,
         quantity: u32,
-        attempt: &str,
-        expires_at: i64,
+        attempt: &crate::Attempt,
     ) -> Result<CheckoutSession> {
         let fields = vec![
             ("mode", "subscription".into()),
@@ -199,7 +198,7 @@ impl Client {
             ),
             (
                 "subscription_data[metadata][pilsner_attempt]",
-                attempt.into(),
+                attempt.reference.clone(),
             ),
             (
                 "success_url",
@@ -210,10 +209,14 @@ impl Client {
                 origin.join("pricing?checkout=cancelled")?.into(),
             ),
             ("integration_identifier", config.checkout_label.clone()),
-            ("expires_at", expires_at.to_string()),
+            ("expires_at", attempt.expires_at.to_string()),
         ];
         let result: CheckoutSession = self
-            .call("v1/checkout/sessions", Some(fields), Some(attempt))
+            .call(
+                "v1/checkout/sessions",
+                Some(fields),
+                Some(&attempt.reference),
+            )
             .await?;
         ensure!(
             !result.livemode && stripe_id(&result.id, "cs_test_"),

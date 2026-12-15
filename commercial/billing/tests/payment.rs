@@ -125,7 +125,7 @@ async fn checkout_webhook_and_invoice_reconciliation_conserve_paid_terms() {
                 assert_eq!(form["line_items[0][price]"],"price_year");
                 assert_eq!(form["line_items[0][quantity]"],"2");
                 assert_eq!(form["subscription_data[metadata][pilsner_organization]"],ORG);
-                assert!(form.get("payment_method_types").is_none() && form.get("automatic_tax[enabled]").is_none());
+                assert!(!form.contains_key("payment_method_types") && !form.contains_key("automatic_tax[enabled]"));
                 Json(json!({"id":"cs_test_fixture","status":"open","url":"https://checkout.stripe.com/c/pay/fixture","livemode":false}))
             }
         }))
