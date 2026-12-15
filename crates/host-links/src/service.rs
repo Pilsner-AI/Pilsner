@@ -1,9 +1,9 @@
 use crate::{
-    Operation, Owner, RegisteredHost, RelayEndpoint, Scope,
+    Operation, Owner, Reachability, RegisteredHost, RelayEndpoint, Scope,
     protocol::{
         Credentials, Invitation, MAX_MESSAGE, Request, Response, Welcome, valid_id, valid_secret,
     },
-    state::SavedHost,
+    state::{Observation, SavedHost},
 };
 use anyhow::{Context, Result, ensure};
 use futures_util::{SinkExt, StreamExt};
@@ -39,6 +39,7 @@ pub struct RequestContext {
 pub struct LinkClient {
     socket: ProtectedSocket,
     host: RegisteredHost,
+    observation: Observation,
 }
 
 #[derive(Clone)]
@@ -60,6 +61,7 @@ impl LinkClient {
             self.host.scope.allows(&op),
             "device scope does not permit this operation"
         );
+        ensure!(!self.socket.closed, "protected host link closed");
         let id = Uuid::new_v4();
         let attempt = timeout(DEADLINE, async {
             self.socket.send(&Request { id, op }).await?;
@@ -67,15 +69,22 @@ impl LinkClient {
         })
         .await;
         match attempt {
-            Ok(Ok(Response::Result { id: got, value })) if got == id => Ok(value),
+            Ok(Ok(Response::Result { id: got, value })) if got == id => {
+                self.observation.record(Reachability::RecentlyReachable);
+                Ok(value)
+            }
             Ok(Ok(Response::Error { id: got, code })) if got == id => {
                 if code == "device_revoked" {
                     self.socket.closed = true;
+                    self.observation.record(Reachability::RecentAttemptFailed);
+                } else {
+                    self.observation.record(Reachability::RecentlyReachable);
                 }
                 anyhow::bail!("host link request failed ({code})");
             }
             _ => {
                 self.socket.closed = true;
+                self.observation.record(Reachability::RecentAttemptFailed);
                 anyhow::bail!("host link outcome unknown; reconnect before sending new work");
             }
         }
@@ -118,6 +127,7 @@ impl LinkClient {
                     relay: invite.relay.clone(),
                     device_id: id,
                     scope,
+                    label: None,
                 },
                 key: invite.key,
                 secret,
@@ -127,8 +137,8 @@ impl LinkClient {
         .context("pairing timed out; if the invitation was consumed, ask the owner for a new one")?
     }
 
-    pub(crate) async fn authenticate(saved: SavedHost) -> Result<Self> {
-        timeout(DEADLINE, async {
+    pub(crate) async fn authenticate(saved: SavedHost, observation: Observation) -> Result<Self> {
+        let attempt = timeout(DEADLINE, async {
             let mut socket = initiate(&saved.info.relay, &saved.info.id, &saved.key).await?;
             socket
                 .send(&Credentials::Device {
@@ -143,13 +153,21 @@ impl LinkClient {
                 host_id == saved.info.id && scope == saved.info.scope,
                 "unexpected host or grant scope"
             );
-            Ok(Self {
-                socket,
-                host: saved.info,
-            })
+            Ok(socket)
         })
         .await
-        .context("host link connection timed out")?
+        .context("host link connection timed out")
+        .flatten();
+        observation.record(if attempt.is_ok() {
+            Reachability::RecentlyReachable
+        } else {
+            Reachability::RecentAttemptFailed
+        });
+        Ok(Self {
+            socket: attempt?,
+            host: saved.info,
+            observation,
+        })
     }
 }
 

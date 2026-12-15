@@ -17,11 +17,23 @@ pub enum HostCommand {
     },
     /// Read an invitation from standard input, not shell history.
     Pair {
+        /// Name this device on the host granting access.
         #[arg(long)]
         name: String,
+        /// Label the destination in this local registry.
+        #[arg(long)]
+        label: Option<String>,
     },
     #[command(alias = "ls")]
     List,
+    /// Set or clear a destination's display label.
+    Label {
+        host: String,
+        #[arg(required_unless_present = "clear", conflicts_with = "clear")]
+        label: Option<String>,
+        #[arg(long)]
+        clear: bool,
+    },
     Remove {
         host: String,
     },
@@ -78,13 +90,24 @@ pub async fn execute(home: &Path, cmd: HostCommand) -> Result<Value> {
         }
         HostCommand::Devices => return Ok(json!(owner()?.devices()?)),
         HostCommand::Revoke { device } => return Ok(json!({"revoked":owner()?.revoke(&device)?})),
-        HostCommand::Pair { name } => {
+        HostCommand::Pair { name, label } => {
             let mut text = String::new();
             std::io::stdin().take(16385).read_to_string(&mut text)?;
             ensure!(text.len() <= 16384, "oversized invitation");
-            return Ok(json!(registry()?.pair(text.trim(), &name).await?));
+            return Ok(json!(
+                registry()?
+                    .pair_with_label(text.trim(), &name, label.as_deref())
+                    .await?
+            ));
         }
-        HostCommand::List => return Ok(json!(registry()?.hosts()?)),
+        HostCommand::List => return Ok(json!(Registry::list(&directory)?)),
+        HostCommand::Label { host, label, .. } => {
+            ensure!(
+                registry()?.set_label(&host, label.as_deref())?,
+                "unknown registered host"
+            );
+            return Ok(json!({"id":host,"label":label}));
+        }
         HostCommand::Remove { host } => return Ok(json!({"removed":registry()?.remove(&host)?})),
         HostCommand::Status { host } => (host, Operation::Status),
         HostCommand::Workspaces { host } => (host, Operation::Workspaces),

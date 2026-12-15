@@ -13,7 +13,7 @@ impl Host {
             "host directory does not accept arguments"
         );
         let path = self.home.join("identities/links");
-        let registered = tokio::task::spawn_blocking(move || Registry::destination_ids(&path))
+        let registered = tokio::task::spawn_blocking(move || Registry::destinations(&path))
             .await
             .ok()
             .and_then(Result::ok)
@@ -21,11 +21,9 @@ impl Host {
         actor.check(self.policy.as_ref(), "host.directory", args)?;
         let hosts: Vec<_> = registered
             .into_iter()
-            .filter(|id| id != &self.server_id)
-            .map(|id| {
-                // The registry is keyed by server ID and does not track labels
-                // or whether a destination is currently reachable.
-                json!({"registrationId":id,"serverId":id,"label":null,"status":null})
+            .filter(|host| host.id != self.server_id)
+            .map(|host| {
+                json!({"registrationId":host.id,"serverId":host.id,"label":host.label,"status":host.status})
             })
             .collect();
         Ok(json!({"self":{"serverId":self.server_id,"label":"Pilsner"},"hosts":hosts}))

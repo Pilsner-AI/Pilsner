@@ -19,7 +19,8 @@ pub(super) fn definitions() -> Vec<Value> {
                     "required":["registrationId","serverId","label","status"],
                     "properties":{"registrationId":{"type":"string"},"serverId":{"type":"string"},
                         "label":{"type":["string","null"]},
-                        "status":{"type":["string","null"],"description":"Null when reachability is unknown."}}}}
+                        "status":{"enum":["recently_reachable","recent_attempt_failed",null],
+                            "description":"The last paired link observation within 60 seconds. A failed attempt does not establish that the host is offline. Null when unknown."}}}}
             }},
         "annotations":{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":false},
     })]

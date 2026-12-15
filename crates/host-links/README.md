@@ -17,12 +17,23 @@ connection until an operator configures a relay and the caller starts
   `owner.devices()` lists grants without secrets; `owner.revoke(device_id)`
   revokes one.
 - On a device, open `Registry::open(private_directory)`, then call
-  `registry.pair(&token, "device label").await`. `registry.hosts()` lists
-  saved hosts. `registry.connect(host_id).await` opens a fresh authenticated
-  connection for `client.request(operation).await`. A registry can store
-  multiple hosts, and a pinned host key cannot change through re-pairing.
+  `registry.pair(&token, "device name").await`. The device name is visible
+  to the granting host. Set a separate local destination label using
+  `pilsner host pair --name DEVICE --label LABEL`, change it with
+  `pilsner host label HOST LABEL`, or clear it with `pilsner host label HOST --clear`.
+  `registry.connect(host_id).await` opens a fresh authenticated connection
+  for `client.request(operation).await`. Re-pairing preserves any display
+  label unless a new label is supplied, and the pinned key cannot change.
   `registry.remove(host_id)` forgets that local entry; use owner revocation
   to invalidate the device at the host.
+
+`Registry::destinations` reads only the server ID, local label and recent
+paired link observation. Enumeration neither creates a registry nor opens
+any remote connection. A successful authenticated exchange reports
+`recently_reachable`; a failed link attempt reports `recent_attempt_failed`.
+These report evidence for up to 60 seconds and do not indicate an active
+connection or claim the destination is offline. A new or re-paired grant
+starts with no observation.
 
 An invitation expires after its configured lifetime (one second to seven days,
 at second resolution). Redeeming it consumes it and inserts the device grant

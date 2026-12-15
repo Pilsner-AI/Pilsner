@@ -1,6 +1,6 @@
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use pilsner_host_links::{
-    Operation, Owner, Registry, RelayEndpoint, RelayHost, RequestContext, Scope,
+    Operation, Owner, Reachability, Registry, RelayEndpoint, RelayHost, RequestContext, Scope,
 };
 use serde_json::{Value, json};
 use std::{
@@ -31,6 +31,9 @@ impl Running {
                     let count = count.clone();
                     async move {
                         count.fetch_add(1, Ordering::SeqCst);
+                        if matches!(&op, Operation::Agent { id } if id == "agt_missing") {
+                            anyhow::bail!("synthetic application error");
+                        }
                         let (method, args) = op.rpc();
                         Ok(json!({"host":context.host_id,"device":context.device_id,
                         "method":method,"args":args,"key":context.key}))
@@ -261,4 +264,80 @@ fn accepts_only_explicit_tls_or_literal_loopback_endpoints() {
         "wss://example.test/ws"
     );
     assert!(RelayEndpoint::parse("ws://[::1]:9876/ws").is_ok());
+}
+
+#[tokio::test]
+async fn destination_label_and_recent_evidence_follow_the_active_registration() {
+    let root = TempDir::new().unwrap();
+    let (endpoint, relay) = relay().await;
+    let owner = Owner::open(&root.path().join("owner"), "srv_fixture").unwrap();
+    let path = root.path().join("registry");
+    let registry = Registry::open(&path).unwrap();
+    let service = Running::start(owner.clone(), endpoint.clone(), Arc::default());
+    let invite = || {
+        owner
+            .invite(&endpoint, Scope::Observe, Duration::from_secs(600))
+            .unwrap()
+    };
+    let registration = || Registry::destinations(&path).unwrap().pop().unwrap();
+    let pair = registry
+        .pair_with_label(&invite(), "fixture device", Some("Build computer"))
+        .await
+        .unwrap();
+    assert_eq!(owner.devices().unwrap()[0].name, "fixture device");
+    assert_eq!(registration().label.as_deref(), Some("Build computer"));
+    assert_eq!(registration().status, None);
+
+    let mut stale = registry.connect("srv_fixture").await.unwrap();
+    assert_eq!(registration().status, Some(Reachability::RecentlyReachable));
+    let db = rusqlite::Connection::open(path.join("registry.db")).unwrap();
+    db.execute("UPDATE hosts SET observed_at=0", []).unwrap();
+    assert_eq!(registration().status, None);
+
+    let denied = stale
+        .request(Operation::Agent {
+            id: "agt_missing".into(),
+        })
+        .await
+        .unwrap_err();
+    assert!(denied.to_string().contains("host_operation_failed"));
+    assert_eq!(registration().status, Some(Reachability::RecentlyReachable));
+
+    let new = registry
+        .pair(&invite(), "replacement device")
+        .await
+        .unwrap();
+    assert_ne!(new.device_id, pair.device_id);
+    assert_eq!(registration().label.as_deref(), Some("Build computer"));
+    assert_eq!(registration().status, None);
+    stale.request(Operation::Status).await.unwrap();
+    assert_eq!(registration().status, None);
+    assert!(registry.set_label("srv_fixture", None).unwrap());
+    assert_eq!(registration().label, None);
+    assert!(
+        registry
+            .set_label("srv_fixture", Some("invalid\nlabel"))
+            .is_err()
+    );
+
+    let mut active = registry.connect("srv_fixture").await.unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER synthetic_metadata_failure BEFORE UPDATE OF observation ON hosts
+         BEGIN SELECT RAISE(ABORT, 'synthetic metadata failure'); END;",
+    )
+    .unwrap();
+    active.request(Operation::Status).await.unwrap();
+    db.execute_batch("DROP TRIGGER synthetic_metadata_failure")
+        .unwrap();
+
+    service.stop().await;
+    relay.abort();
+    assert!(relay.await.unwrap_err().is_cancelled());
+    assert!(registry.connect("srv_fixture").await.is_err());
+    assert_eq!(
+        registration().status,
+        Some(Reachability::RecentAttemptFailed)
+    );
+    assert!(registry.remove("srv_fixture").unwrap());
+    assert!(Registry::destinations(&path).unwrap().is_empty());
 }

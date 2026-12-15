@@ -17,6 +17,8 @@ use uuid::Uuid;
 
 const MAX_LABELS: i64 = 1024;
 const MAX_TTL: Duration = Duration::from_secs(7 * 24 * 3600);
+const OBSERVATION_TTL_MS: i64 = 60_000;
+const REGISTRY_VERSION: u32 = 2;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Device {
@@ -33,6 +35,43 @@ pub struct RegisteredHost {
     pub relay: RelayEndpoint,
     pub device_id: String,
     pub scope: Scope,
+    pub label: Option<String>,
+}
+
+/// Credential-free view of a registration, suitable for host discovery.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Destination {
+    pub id: String,
+    pub label: Option<String>,
+    pub status: Option<Reachability>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reachability {
+    RecentlyReachable,
+    RecentAttemptFailed,
+}
+
+impl Reachability {
+    fn recent(status: Option<i64>, at: Option<i64>, now: i64) -> Option<Self> {
+        let age = now.checked_sub(at?)?;
+        if !(0..OBSERVATION_TTL_MS).contains(&age) {
+            return None;
+        }
+        match status? {
+            1 => Some(Self::RecentlyReachable),
+            2 => Some(Self::RecentAttemptFailed),
+            _ => None,
+        }
+    }
+
+    fn stored(self) -> i64 {
+        match self {
+            Self::RecentlyReachable => 1,
+            Self::RecentAttemptFailed => 2,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -48,7 +87,34 @@ struct OwnerState {
 }
 
 pub struct Registry {
-    db: Mutex<Connection>,
+    db: Arc<Mutex<Connection>>,
+}
+
+pub(crate) struct Observation {
+    db: Arc<Mutex<Connection>>,
+    id: String,
+    device_id: String,
+}
+
+impl Observation {
+    pub(crate) fn record(&self, status: Reachability) {
+        // Observation writes cannot change the outcome of an authenticated action.
+        if let Ok(at) = observation_time() {
+            let _ = self.record_at(status, at);
+        }
+    }
+
+    fn record_at(&self, status: Reachability, at: i64) -> Result<()> {
+        let db = lock(&self.db)?;
+        // A device ID identifies one grant. Requests using old credentials
+        // must not update a removed or re-paired registration.
+        db.execute(
+            "UPDATE hosts SET observation=?1, observed_at=?2
+             WHERE id=?3 AND device_id=?4 AND (observed_at IS NULL OR observed_at<=?2)",
+            params![status.stored(), at, self.id, self.device_id],
+        )?;
+        Ok(())
+    }
 }
 
 pub(crate) struct SavedHost {
@@ -67,6 +133,23 @@ pub(crate) fn now() -> Result<i64> {
         .duration_since(UNIX_EPOCH)?
         .as_secs()
         .try_into()?)
+}
+
+fn observation_time() -> Result<i64> {
+    Ok(SystemTime::now()
+        .duration_since(UNIX_EPOCH)?
+        .as_millis()
+        .try_into()?)
+}
+
+fn check_label(label: Option<&str>) -> Result<()> {
+    ensure!(
+        label.is_none_or(|label| {
+            !label.trim().is_empty() && label.len() <= 256 && !label.chars().any(char::is_control)
+        }),
+        "invalid destination label"
+    );
+    Ok(())
 }
 
 fn digest(value: &str) -> [u8; 32] {
@@ -330,38 +413,61 @@ impl Owner {
     }
 }
 
+fn read_registry(private_dir: &Path) -> Result<Option<(Connection, u32)>> {
+    let metadata = match fs::symlink_metadata(private_dir) {
+        Ok(metadata) => metadata,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(err.into()),
+    };
+    private_directory(&metadata)?;
+    let path = private_dir.join("registry.db");
+    let metadata = match fs::symlink_metadata(&path) {
+        Ok(metadata) => metadata,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(err.into()),
+    };
+    private_database(&metadata)?;
+    let db = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    )?;
+    db.busy_timeout(Duration::from_secs(3))?;
+    db.pragma_update(None, "trusted_schema", false)?;
+    let version: u32 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    ensure!(
+        (1..=REGISTRY_VERSION).contains(&version),
+        "unsupported host registry schema"
+    );
+    Ok(Some((db, version)))
+}
+
 impl Registry {
     /// Discover paired destinations without selecting credentials, creating a
-    /// registry, or dialing any host. Reachability is not tracked here.
-    pub fn destination_ids(private_dir: &Path) -> Result<Vec<String>> {
-        let metadata = match fs::symlink_metadata(private_dir) {
-            Ok(metadata) => metadata,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(err) => return Err(err.into()),
+    /// registry, or dialing any host. Older registries have no label or evidence.
+    pub fn destinations(private_dir: &Path) -> Result<Vec<Destination>> {
+        let Some((db, version)) = read_registry(private_dir)? else {
+            return Ok(Vec::new());
         };
-        private_directory(&metadata)?;
-        let path = private_dir.join("registry.db");
-        let metadata = match fs::symlink_metadata(&path) {
-            Ok(metadata) => metadata,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(err) => return Err(err.into()),
+        let sql = if version == 1 {
+            "SELECT id,NULL,NULL,NULL FROM hosts ORDER BY id"
+        } else {
+            "SELECT id,label,observation,observed_at FROM hosts ORDER BY id"
         };
-        private_database(&metadata)?;
-        let db = Connection::open_with_flags(
-            path,
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
-        )?;
-        db.busy_timeout(Duration::from_secs(3))?;
-        db.pragma_update(None, "trusted_schema", false)?;
-        let version: u32 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        ensure!(version == 1, "unsupported host registry schema");
-        let mut query = db.prepare("SELECT id FROM hosts ORDER BY id")?;
+        let mut query = db.prepare(sql)?;
         let mut rows = query.query([])?;
+        let now = observation_time().ok();
         let mut hosts = Vec::new();
         while let Some(row) = rows.next()? {
             let id: String = row.get(0)?;
             valid_id(&id)?;
-            hosts.push(id);
+            let label: Option<String> = row.get(1)?;
+            check_label(label.as_deref())?;
+            let (status, at) = (row.get(2)?, row.get(3)?);
+            hosts.push(Destination {
+                id,
+                label,
+                status: now.and_then(|now| Reachability::recent(status, at, now)),
+            });
             ensure!(
                 hosts.len() <= MAX_LABELS as usize,
                 "host registry limit exceeded"
@@ -370,25 +476,59 @@ impl Registry {
         Ok(hosts)
     }
 
+    pub fn destination_ids(private_dir: &Path) -> Result<Vec<String>> {
+        Ok(Self::destinations(private_dir)?
+            .into_iter()
+            .map(|host| host.id)
+            .collect())
+    }
+
     pub fn open(private_dir: &Path) -> Result<Self> {
         let mut db = database(private_dir, "registry.db")?;
-        initialize(
-            &mut db,
-            "CREATE TABLE hosts (id TEXT PRIMARY KEY, relay TEXT NOT NULL, key BLOB NOT NULL,
-                 device_id TEXT NOT NULL, scope TEXT NOT NULL, secret TEXT NOT NULL);",
-        )?;
-        Ok(Self { db: Mutex::new(db) })
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let version: u32 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        ensure!(
+            version <= REGISTRY_VERSION,
+            "host registry requires a newer Pilsner"
+        );
+        if version == 0 {
+            tx.execute_batch(
+                "CREATE TABLE hosts (id TEXT PRIMARY KEY, relay TEXT NOT NULL, key BLOB NOT NULL,
+                     device_id TEXT NOT NULL, scope TEXT NOT NULL, secret TEXT NOT NULL);",
+            )?;
+        }
+        if version < REGISTRY_VERSION {
+            tx.execute_batch(
+                "ALTER TABLE hosts ADD COLUMN label TEXT;
+                 ALTER TABLE hosts ADD COLUMN observation INTEGER;
+                 ALTER TABLE hosts ADD COLUMN observed_at INTEGER;",
+            )?;
+            tx.pragma_update(None, "user_version", REGISTRY_VERSION)?;
+        }
+        tx.commit()?;
+        Ok(Self {
+            db: Arc::new(Mutex::new(db)),
+        })
+    }
+
+    /// List local registrations without creating or migrating the registry.
+    pub fn list(private_dir: &Path) -> Result<Vec<RegisteredHost>> {
+        let Some((db, version)) = read_registry(private_dir)? else {
+            return Ok(Vec::new());
+        };
+        read_hosts(&db, version)
     }
 
     pub fn hosts(&self) -> Result<Vec<RegisteredHost>> {
         let db = lock(&self.db)?;
-        let mut q = db.prepare("SELECT id,relay,device_id,scope FROM hosts ORDER BY id")?;
-        let mut rows = q.query([])?;
-        let mut hosts = Vec::new();
-        while let Some(row) = rows.next()? {
-            hosts.push(host_info(row)?);
-        }
-        Ok(hosts)
+        read_hosts(&db, REGISTRY_VERSION)
+    }
+
+    pub fn set_label(&self, id: &str, label: Option<&str>) -> Result<bool> {
+        valid_id(id)?;
+        check_label(label)?;
+        let db = lock(&self.db)?;
+        Ok(db.execute("UPDATE hosts SET label=?1 WHERE id=?2", params![label, id])? != 0)
     }
 
     pub fn remove(&self, id: &str) -> Result<bool> {
@@ -398,14 +538,26 @@ impl Registry {
     }
 
     pub async fn pair(&self, token: &str, device_name: &str) -> Result<RegisteredHost> {
+        self.pair_with_label(token, device_name, None).await
+    }
+
+    /// Pair a device and optionally set a local display label for the destination.
+    /// Re-pairing without a label preserves any existing label.
+    pub async fn pair_with_label(
+        &self,
+        token: &str,
+        device_name: &str,
+        label: Option<&str>,
+    ) -> Result<RegisteredHost> {
         check_name(device_name)?;
+        check_label(label)?;
         let invite = Invitation::decode(token)?;
         ensure!(invite.expires > now()?, "invitation has expired");
         {
             let db = lock(&self.db)?;
             check_pin(&db, &invite)?;
         }
-        let saved = LinkClient::redeem(&invite, device_name).await?;
+        let mut saved = LinkClient::redeem(&invite, device_name).await?;
         let mut db = lock(&self.db)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         check_pin(&tx, &invite)?;
@@ -415,11 +567,16 @@ impl Registry {
             |r| r.get(0),
         )?;
         ensure!(count < MAX_LABELS, "host registry limit reached");
-        tx.execute("INSERT INTO hosts(id,relay,key,device_id,scope,secret) VALUES (?1,?2,?3,?4,?5,?6)
-                    ON CONFLICT(id) DO UPDATE SET relay=excluded.relay, device_id=excluded.device_id,
-                      scope=excluded.scope,secret=excluded.secret",
+        saved.info.label = tx.query_row(
+            "INSERT INTO hosts(id,relay,key,device_id,scope,secret,label) VALUES (?1,?2,?3,?4,?5,?6,?7)
+             ON CONFLICT(id) DO UPDATE SET relay=excluded.relay,device_id=excluded.device_id,
+                scope=excluded.scope,secret=excluded.secret,label=COALESCE(excluded.label,hosts.label),
+                observation=NULL,observed_at=NULL
+             RETURNING label",
             params![saved.info.id,saved.info.relay.to_string(),saved.key.as_slice(),saved.info.device_id,
-                saved.info.scope.name(),saved.secret])?;
+                saved.info.scope.name(),saved.secret,label],
+            |row| row.get(0),
+        )?;
         tx.commit()?;
         Ok(saved.info)
     }
@@ -428,21 +585,42 @@ impl Registry {
         valid_id(id)?;
         let saved = {
             let db = lock(&self.db)?;
-            let mut query =
-                db.prepare("SELECT id,relay,device_id,scope,key,secret FROM hosts WHERE id=?1")?;
+            let mut query = db.prepare(
+                "SELECT id,relay,device_id,scope,label,key,secret FROM hosts WHERE id=?1",
+            )?;
             let mut rows = query.query([id])?;
             let row = rows.next()?.context("unknown registered host")?;
             SavedHost {
                 info: host_info(row)?,
                 key: row
-                    .get::<_, Vec<u8>>(4)?
+                    .get::<_, Vec<u8>>(5)?
                     .try_into()
                     .map_err(|_| anyhow::anyhow!("invalid stored host key"))?,
-                secret: row.get(5)?,
+                secret: row.get(6)?,
             }
         };
-        LinkClient::authenticate(saved).await
+        let observation = Observation {
+            db: self.db.clone(),
+            id: saved.info.id.clone(),
+            device_id: saved.info.device_id.clone(),
+        };
+        LinkClient::authenticate(saved, observation).await
     }
+}
+
+fn read_hosts(db: &Connection, version: u32) -> Result<Vec<RegisteredHost>> {
+    let sql = if version == 1 {
+        "SELECT id,relay,device_id,scope,NULL FROM hosts ORDER BY id"
+    } else {
+        "SELECT id,relay,device_id,scope,label FROM hosts ORDER BY id"
+    };
+    let mut query = db.prepare(sql)?;
+    let mut rows = query.query([])?;
+    let mut hosts = Vec::new();
+    while let Some(row) = rows.next()? {
+        hosts.push(host_info(row)?);
+    }
+    Ok(hosts)
 }
 
 fn host_info(row: &rusqlite::Row<'_>) -> Result<RegisteredHost> {
@@ -451,6 +629,7 @@ fn host_info(row: &rusqlite::Row<'_>) -> Result<RegisteredHost> {
         relay: RelayEndpoint::parse(&row.get::<_, String>(1)?)?,
         device_id: row.get(2)?,
         scope: Scope::from_name(&row.get::<_, String>(3)?)?,
+        label: row.get(4)?,
     })
 }
 
@@ -467,4 +646,71 @@ fn check_pin(db: &Connection, invite: &Invitation) -> Result<()> {
         "host key changed; remove and verify the existing host before replacing its pin"
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn directory_reads_legacy_registry_without_writing_or_fetching_connection_details() {
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("registry");
+        assert!(Registry::destinations(&directory).unwrap().is_empty());
+        assert!(Registry::list(&directory).unwrap().is_empty());
+        assert!(!directory.exists());
+
+        let db = database(&directory, "registry.db").unwrap();
+        db.execute_batch(
+            "CREATE TABLE hosts (id TEXT PRIMARY KEY, relay TEXT NOT NULL, key BLOB NOT NULL,
+                 device_id TEXT NOT NULL, scope TEXT NOT NULL, secret TEXT NOT NULL);
+             INSERT INTO hosts VALUES ('srv_fixture','ws://127.0.0.1:1/ws',zeroblob(32),
+                 'dev_fixture','observe','synthetic secret');
+             PRAGMA user_version=1;",
+        )
+        .unwrap();
+        let file = directory.join("registry.db");
+        let before = fs::read(&file).unwrap();
+        assert_eq!(
+            Registry::destinations(&directory).unwrap(),
+            [Destination {
+                id: "srv_fixture".into(),
+                label: None,
+                status: None,
+            }]
+        );
+        let legacy = Registry::list(&directory).unwrap();
+        assert_eq!(legacy[0].id, "srv_fixture");
+        assert_eq!(fs::read(&file).unwrap(), before);
+
+        let registry = Registry::open(&directory).unwrap();
+        assert_eq!(registry.hosts().unwrap(), legacy);
+        assert!(registry.set_label("srv_fixture", Some("Build")).unwrap());
+        assert_eq!(
+            Registry::destinations(&directory).unwrap()[0]
+                .label
+                .as_deref(),
+            Some("Build")
+        );
+    }
+
+    #[test]
+    fn observation_ages_out_and_future_observations_remain_unknown() {
+        let now = 200_000;
+        for (status, expected) in [
+            (1, Reachability::RecentlyReachable),
+            (2, Reachability::RecentAttemptFailed),
+        ] {
+            assert_eq!(
+                Reachability::recent(Some(status), Some(now - OBSERVATION_TTL_MS + 1), now),
+                Some(expected)
+            );
+            assert_eq!(
+                Reachability::recent(Some(status), Some(now - OBSERVATION_TTL_MS), now),
+                None
+            );
+            assert_eq!(Reachability::recent(Some(status), Some(now + 1), now), None);
+        }
+        assert_eq!(Reachability::recent(None, Some(now), now), None);
+    }
 }
