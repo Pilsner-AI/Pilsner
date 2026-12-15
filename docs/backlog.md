@@ -22,7 +22,7 @@ Directory follow-up: measure large snapshots and concurrent reconnects on
 reference hardware. Verify native clients and very large paginated fallbacks.
 
 Dependency remediation: preserve the historical measurements and use the
-separate patched-spawn-1 track for new runs. Recheck the two benchmark
+separate patched-transport-2 track for new runs. Recheck the two benchmark
 alerts after GitHub ingests the patched graphs. Rust OIDC 4.1.0
 depends on RSA ^0.9.2, while the fixed version requires 0.10. The Linux
 GPUI renderer uses the GTK 3 family and GLib 0.18. Verify the parent
@@ -39,8 +39,10 @@ Qualify GitHub, GitLab and Gitea-family checkouts against live forges and
 complete trusted worktree setup, teardown and recovery. Archive keeps the directory and
 refuses active scripts and agents. Registered destinations have local labels
 and a last-attempt result; qualify long-lived availability with remote peers.
-Profile usage matches configured host accounts
-by provider; model-specific accounts and vendor qualification remain open.
+Profile usage matches configured host accounts by provider and exact model,
+including configured aliases and defaults. Verify against live accounts.
+OpenCode variants have synthetic adapter coverage; qualify them on a real
+CLI and verify behavior when the vendor chooses an implicit model.
 
 MCP watches: qualify live forges, verify activity under sustained churn
 and decide how to handle histories beyond the bounded page budget. Test closing a worker during loss of

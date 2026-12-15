@@ -8,17 +8,22 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
 | M0.09 Dependency remediation | Active | Coordinator | At 1d91456: 183 open alerts, 2 critical in package fixtures, down from 369 and 5 at intake. Refresh after pushing the patched fixtures, XML and relay updates. Review remaining nested dependencies and PRs. |
-| M2.09 OpenCode variants | Active | opencode-variants | Check per-model variant discovery and exact selection on a fixture launch; retain plain model discovery. |
-| M2.16 Profile usage | Active | model-usage | Verify model-specific usage reports do not appear on unrelated profiles or agents. |
-| M4.13 Import recovery | Active | migration-recovery | Verify interrupted import and retry on mixed-provider data, source integrity and held work. |
+| M0.09 Nested client updates | Active | nested-review | Qualify compatible Ajv, ws and Babel fixes for #9, #11, #16 and #25 without downgrading newer dependencies. |
+| M2.09 OpenCode host journey | Active | opencode-variants | Exercise selected and cleared variants through the daemon and verify invalid selections never send the prompt. |
+| M4.13 Client import | Active | migration-recovery | Check supported draft/layout exports against the pinned source. |
 | Operations: Hermes | Deferred | Owner | Provision bot access on a separate machine when requested. No agent or Send As grant is currently required. |
 | M8.09 Website | Ready for preview | Coordinator | Public export and embedded site checked. Use the private repo and a separate deployable static artifact. Production launch remains a release task. |
-| M2.17 Permission options | Pending | Coordinator | Verify provider-specific input changes, denial messages and same-turn interrupt before offering those options. |
+| M2.17 Permission options | Active | Coordinator | Exercise scoped same-turn interruption and durable holds. Verify provider-specific input changes and denial messages before offering those options. |
 | M0.09 Cargo updates | Blocked | Coordinator | Job 152695052728 lost the updater image after pulling it. GitHub declined a rerun of this dynamic workflow. Confirm the next Cargo job resolves all configured roots. |
 | M0.08 GitHub Actions | Active | Coordinator | Qualify the next integrated Rust commands, export, browser, package and dependency changes against the transferred repository. |
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
+
+- M2.09 `7cf922e`: 41 provider and catalog tests plus strict Clippy passed. Explicit OpenCode variants require a selected model; launch checks membership before submission.
+- M2.16 `8a89de6`: six usage tests and the local MCP profile journey passed with model selectors, aliases and defaults.
+- M4.13 `62f21e6`: all 11 migration tests and strict Clippy passed, including three forced exits and a mixed-provider import. No live provider or power-loss tests.
+- M0.09 `3a91aba`: Axios followed a loopback redirect with follow-redirects 1.16.3. Only that lock entry changed. `f43a193` passed stage, dependency and three-product smoke checks on the patched-transport-2 track.
 
 - M0.09 `55f54ef`, `382fda4`: XML, redirects, temporary files and the stable Wrangler/Miniflare toolchain passed local checks. Health and bidirectional relay v1/v2 passed offline. See evidence/wrangler-relay-stable-02.log.
 - M0.12 `4475bf2`, `1cd174a`: authenticated startup, reconnect and PTY smoke passed on both patched package references and Pilsner. See evidence/published-patched-02.json. Historical performance measurements stay separate.

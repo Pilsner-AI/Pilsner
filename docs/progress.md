@@ -5,6 +5,25 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Rust changes integrated at 7cf922e passed 41 catalog/provider, six usage
+and 11 migration tests in their individual worktrees. The synthetic MCP
+journey matched model-specific reports without probing for vendor defaults.
+OpenCode uses bounded verbose inventory with a plain-list fallback. An
+explicit variant is validated against the selected model before launch or
+resume. Live accounts have not been exercised.
+
+The importer was interrupted in child processes before commit, before
+publication and after publication. Retry and reuse passed. The mixed
+fixture contained 31,999 active history rows and 2,053 source queue rows:
+2,052 held entries and one orphan retained in metadata. The source stayed
+byte-identical. This does not simulate a machine losing power.
+
+At 3a91aba npm updated a single lock entry to follow-redirects 1.16.3.
+The Axios redirect fixture passed on loopback, as did lock regeneration
+and the offline npm ci dry run. The benchmark track at f43a193 preserves
+the frozen published packages, including 0.20.1. See performance.md for
+the successful patched-transport-2 smoke and original graphs.
+
 At 382fda4 the combined client lock passed an offline npm ci dry run and
 byte-identical regeneration (SHA-256
 `e1b9e622ac2700788b79bd6d073b556187acea4f4b20d5f016057fa5d3a6acd6`).

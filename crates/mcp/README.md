@@ -119,7 +119,9 @@ older featureValues spelling for options. Only supported provider options
 are allowed. The profile list does not launch or probe executables.
 When usage is authorized, matching host accounts appear once in usage,
 linked by usageReportIds. The usage source's provider field overrides
-its source ID for matching. Agent-specific accounts are excluded.
+its source ID for matching. A host account may set `models` to exact model
+IDs. Matching uses configured aliases and defaults, without guessing an
+unknown vendor default. Agent-specific accounts are excluded.
 Listing never forces a manual refresh. Usage failures do not hide profiles.
 
 `inspect_provider` accepts a provider ID or provider/model, plus optional
