@@ -27,6 +27,15 @@ impl Store {
             .collect::<rusqlite::Result<_>>()?)
     }
 
+    pub fn workspace_agent_page(&self, workspace: &str, after: &str) -> Result<Vec<Agent>> {
+        let mut q = self.0.prepare_cached(
+            "SELECT * FROM agents WHERE workspace_id=?1 AND archived=0 AND internal=0
+             AND id>?2 ORDER BY id LIMIT 64",
+        )?;
+        Ok(q.query_map([workspace, after], records::agent)?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn agent(&self, id: &str) -> Result<Agent> {
         self.0
             .query_row(

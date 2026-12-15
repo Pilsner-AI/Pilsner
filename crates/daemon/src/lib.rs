@@ -63,6 +63,8 @@ impl Database {
 
 struct Host {
     started: std::time::Instant,
+    archive_epoch: String,
+    archive_queries: Arc<tokio::sync::Semaphore>,
     policy: Arc<dyn access::AccessPolicy>,
     grants: access::DispatchGrants,
     db: Database,
@@ -142,6 +144,8 @@ pub async fn serve_with_policy(
     let (stop, mut stopping) = watch::channel(false);
     let host = Arc::new(Host {
         started: std::time::Instant::now(),
+        archive_epoch: pilsner_domain::id("archive"),
+        archive_queries: Arc::new(tokio::sync::Semaphore::new(4)),
         usage: pilsner_usage::UsageService::new(&home, true),
         policy,
         grants: Default::default(),

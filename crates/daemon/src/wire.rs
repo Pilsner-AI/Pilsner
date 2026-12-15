@@ -1,6 +1,7 @@
 use super::*;
 use crate::access::Origin;
 use crate::dispatch::Discovery;
+mod archive;
 mod directory;
 mod hello;
 pub(super) mod managed;
@@ -132,7 +133,8 @@ async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<(Value, Origin,
     }
     send(ws,session_frame("status",json!({"status":"server_info","protocolVersion":1,"serverId":host.server_id,
        "hostname":"Pilsner","version":env!("CARGO_PKG_VERSION"),"localCredentialAuth":local,"passwordConfigured":pass.is_some(),
-       "features":{"archivedAgentsFilter":true,"agentHistorySearch":true,"rewind":true,"timelineRewindOperations":hello["capabilities"]["timeline_rewind_operations"]==true,"ownedSubscriptions":true,"explicitEventSubscriptions":true,"agentMessageQueue":true,"nonAgentMessageQueue":true,"providerUsageList":true,"selectiveAgentTimeline":true,"workspaceMultiplicity":true,"projectList":true,"pilsnerProjection":true,"providersSnapshot":true,"terminalCollection":true,"terminal-restore-modes":true}}))).await?;
+       "features":{"archiveHeads":true,"workspaceArchiveList":true,"workspaceRecovery":true,"workspaceArchiveUndo":true,
+       "archivedAgentsFilter":true,"agentHistorySearch":true,"rewind":true,"timelineRewindOperations":hello["capabilities"]["timeline_rewind_operations"]==true,"ownedSubscriptions":true,"explicitEventSubscriptions":true,"agentMessageQueue":true,"nonAgentMessageQueue":true,"providerUsageList":true,"selectiveAgentTimeline":true,"workspaceMultiplicity":true,"projectList":true,"pilsnerProjection":true,"providersSnapshot":true,"terminalCollection":true,"terminal-restore-modes":true}}))).await?;
     Ok((hello["capabilities"].clone(), origin, session))
 }
 async fn handle(
@@ -293,6 +295,52 @@ async fn handle(
                 result["modes"] = json!(entry.modes);
             }
             Ok(frame(&kind.replace("_request", "_response"), result))
+        }
+        "workspace.archive.list.request" => {
+            let permit = h
+                .archive_queries
+                .clone()
+                .try_acquire_owned()
+                .context("archive search busy; retry")?;
+            let path = h.home.join("data/pilsner.db");
+            let request = m.clone();
+            let payload = tokio::task::spawn_blocking(move || {
+                let _permit = permit;
+                Store::archived_workspaces(&path, &request)
+            })
+            .await??;
+            principal.check(h.policy.as_ref(), kind, m)?;
+            Ok(frame("workspace.archive.list.response", payload))
+        }
+        "workspace.recovery.inspect.request" => {
+            let id = super::dispatch::string(m, "workspaceId")?;
+            let state = archive::inspect(h, &id).await?;
+            principal.check(h.policy.as_ref(), kind, m)?;
+            Ok(frame(
+                "workspace.recovery.inspect.response",
+                json!({"state":state}),
+            ))
+        }
+        "archive_workspace_request"
+        | "workspace.archive.undo.request"
+        | "workspace.recovery.restore.request" => {
+            let id = super::dispatch::string(m, "workspaceId")?;
+            let archive = kind == "archive_workspace_request";
+            let method = if archive {
+                "workspace.archive"
+            } else {
+                "workspace.restore"
+            };
+            let outcome = h.dispatch(principal, method, json!({"id":id}), key).await;
+            let mut payload =
+                json!({"workspaceId":id,"error":outcome.as_ref().err().map(|e|e.to_string())});
+            if archive {
+                payload["archivedAt"] = outcome.ok().unwrap_or_default()["archivedAt"].clone();
+                payload["removedDirectory"] = json!(false);
+            } else {
+                payload["accepted"] = json!(outcome.is_ok());
+            }
+            Ok(frame(&kind.replace("request", "response"), payload))
         }
         "archive_agent_request" | "refresh_agent_request" => {
             let id = super::dispatch::string(m, "agentId")?;
@@ -533,6 +581,7 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
     let mut files = pilsner_workspace_bridge::Session::default();
     let mut managed_files = pilsner_workspace_bridge::Session::default();
     let mut queues = queue::Queues::default();
+    let mut archives = archive::Archives::default();
     let mut refresh = tokio::time::interval(Duration::from_secs(2));
     refresh.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut revalidate = tokio::time::interval(Duration::from_secs(5));
@@ -592,6 +641,9 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                 }
                 if let Some(id)=ev["workspaceChanged"].as_str(){
                     if subs.workspace(&h,&principal,&mut ws,id).await.is_err(){break;}
+                    if ev["archiveChanged"]=="workspaces" && subs.workspace_members(&h,&principal,&mut ws,id).await.is_err(){break;}
+                    if let Some(scope)=ev["archiveChanged"].as_str()
+                        && archives.update(&h,&principal,&mut ws,(scope=="agents").then_some(id)).await.is_err(){break;}
                     continue;
                 }
                 if let Some(id)=ev["scriptChanged"].as_str(){
@@ -689,6 +741,11 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                             if send(&mut ws,session_frame("refresh_providers_snapshot_response",json!({"requestId":m["requestId"],"acknowledged":admitted}))).await.is_err(){break;}
                             continue;
                         }
+                        if archive::Archives::handles(kind) {
+                            let reply=archives.request(&h,&principal,m).await;
+                            if send(&mut ws,reply).await.is_err(){break;}
+                            continue;
+                        }
                         if matches!(kind,"agent.queue.sync.request"|"agent.queue.promote.request"|"agent.queue.withdraw.request"){
                             let reply=queues.request(&h,&principal,m).await;
                             if send(&mut ws,reply).await.is_err(){break;}
@@ -697,6 +754,7 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                         if let Some(id)=m["subscriptionId"].as_str(){
                             if kind=="subscription.release.request"{subs.release(id);}
                             if kind=="subscription.release.request"{queues.release(id);}
+                            if kind=="subscription.release.request"{archives.release(id);}
                             if matches!(kind,"subscription.release.request"|"fs.file.unsubscribe.request"|"diff.unsubscribe.request"|"unsubscribe_checkout_diff_request"){
                                 files.release(id);managed_files.release(id);
                             }

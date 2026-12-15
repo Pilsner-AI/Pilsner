@@ -390,10 +390,15 @@ fn classify(method: &str) -> Option<Action> {
         "project.create" | "workspace.create" | "workspace.create.request" => {
             Action::WorkspaceCreate
         }
-        "workspace.archive" | "agent.archive" | "archive_agent_request" => Action::WorkspaceArchive,
+        "workspace.archive"
+        | "archive_workspace_request"
+        | "agent.archive"
+        | "archive_agent_request" => Action::WorkspaceArchive,
         "agent.restore"
         | "refresh_agent_request"
         | "workspace.restore"
+        | "workspace.archive.undo.request"
+        | "workspace.recovery.restore.request"
         | "agent.rewind"
         | "agent.rewind.request"
         | "agent.rewind.keep-original" => Action::AgentResume,
@@ -484,6 +489,10 @@ fn classify(method: &str) -> Option<Action> {
         | "fetch_agent_request"
         | "fetch_agent_timeline_request"
         | "fetch_agent_history_request"
+        | "workspace.archive.list.request"
+        | "workspace.recovery.inspect.request"
+        | "workspace.archive.sync.request"
+        | "agent.archive.sync.request"
         | "agent.timeline.set_subscription.request"
         | "agent.timeline.search.request"
         | "agent.timeline.list_prompts.request"

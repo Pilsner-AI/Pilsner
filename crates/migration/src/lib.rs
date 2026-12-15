@@ -141,6 +141,8 @@ pub fn migrate(options: &MigrationOptions) -> Result<MigrationReport> {
     records::import(&capture, &tx, &host_id, &mut report)?;
     sqlite::import(capture.path(), &tx, &mut report)?;
     config::import(&capture, &tx, &mut report)?;
+    // The archive transition backfills exact dates from imported workspace metadata.
+    tx.execute_batch(include_str!("../../storage/src/009-archive-heads.sql"))?;
     ensure!(
         !tx.prepare("PRAGMA foreign_key_check")?.exists([])?,
         "foreign key verification failed"

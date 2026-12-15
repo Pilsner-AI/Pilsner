@@ -10,6 +10,58 @@ pub(super) struct Subscriptions {
     pub events: HashMap<String, HashSet<String>>,
 }
 impl Subscriptions {
+    // A directory opened while this workspace was hidden has never seen its agents.
+    // Page them directly to the owning socket instead of flooding the host event bus.
+    pub async fn workspace_members(
+        &self,
+        h: &Host,
+        principal: &access::Principal,
+        ws: &mut WebSocket,
+        id: &str,
+    ) -> Result<()> {
+        if !self
+            .directories
+            .values()
+            .any(|(kind, _)| kind == "fetch_agents_request")
+        {
+            return Ok(());
+        }
+        let mut cursor = String::new();
+        loop {
+            let key = id.to_owned();
+            let (workspace, agents) = h
+                .db
+                .call(move |db| Ok((db.workspace(&key)?, db.workspace_agent_page(&key, &cursor)?)))
+                .await?;
+            let Some(last) = agents.last() else { break };
+            cursor = last.id.clone();
+            for agent in &agents {
+                principal.check(
+                    h.policy.as_ref(),
+                    "fetch_agent_request",
+                    &json!({"agentId":agent.id}),
+                )?;
+                let data = if workspace.archived {
+                    json!({"kind":"remove","agentId":agent.id})
+                } else {
+                    let mut item = snapshot(agent, &workspace);
+                    h.decorate(&mut item).await;
+                    json!({"kind":"upsert","agent":item})
+                };
+                let frame = session_frame("agent_update", data);
+                for (sub, (kind, background)) in &self.directories {
+                    if kind == "fetch_agents_request" && (*background || !agent.background) {
+                        deliver(ws, frame.clone(), if self.owned { sub } else { "" }).await?;
+                        if !self.owned {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub async fn workspace(
         &self,
         h: &Host,

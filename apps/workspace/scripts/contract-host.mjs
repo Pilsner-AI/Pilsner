@@ -11,6 +11,7 @@ import {once} from "node:events";
 import {connection,queueContract,snapshotContract} from "./test-support/queue-contract.mjs";
 import {scriptsContract} from "./test-support/scripts-contract.mjs";
 import {helloContract} from "./test-support/hello-contract.mjs";
+import {archiveContract} from "./test-support/archive-contract.mjs";
 
 const home=mkdtempSync(join(tmpdir(),"pilsner-contract-"));
 const cli=(...args)=>JSON.parse(execFileSync(resolve(process.argv[2]),["--json","--home",home,...args],{timeout:15000,env:{PATH:process.env.PATH,HOME:home}}));
@@ -308,6 +309,7 @@ try{
     assert.equal(snapshot.detail.worktreePath,tree);
   }
   assert.equal((await rpc("checkout_commit_request",{cwd:home,addAll:true})).success,false);
+  await archiveContract({listen,hello,cli,cwd,workspaceId:workspace.id});
   console.log("PASS: isolated worktree, idempotent branch creation, safe commit, checkout status and private home refusal.");
   console.log("PASS: real PTY interactive input, binary output, disconnect, reattach and kill.");
   console.log("PASS: pinned v0.21.3 schema accepted host hello, config, directory, provider, chat and timeline frames.");

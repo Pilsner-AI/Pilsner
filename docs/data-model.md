@@ -19,6 +19,13 @@ The host and migration crates share the following numbered schema transitions:
 | 6 | Nullable latest provider usage per agent and an index on retained usage samples |
 | 7 | Optional provider thinking selection; omission preserves earlier agent creation receipts |
 | 8 | Durable archive time, labels and internal visibility, with workspace and host archive indexes |
+| 9 | Workspace archive dates, independent host and per-workspace archive revisions, and a partial index on non-retired user turns |
+
+Workspace archive and restore update the date and visibility in one
+transaction. A repeated archive keeps its original date. Earlier imports
+use metadata.archivedAt; legacy workspaces with only a boolean use the
+Unix epoch as an unknown-date sort key. An archived workspace hides its
+directory members without overwriting individual agent archive state.
 
 An older archived record without an exact archive time uses its last recorded
 update. New Paseo imports retain the source archive date. Archived agents keep

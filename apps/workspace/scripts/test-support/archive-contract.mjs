@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { ArchivedWorkspaceHead } from "../../packages/protocol/dist/messages.js";
 import { connection } from "./queue-contract.mjs";
 
@@ -187,6 +189,38 @@ export async function archiveContract({ listen, hello, cli, cwd, workspaceId }) 
     assert.ok([workspaceId, alpha.id, beta.id].every(id => visible.includes(id)));
     await release(second, secondWs.subscriptionId);
     await release(second, secondAg.subscriptionId);
+    const original = join(cwd, unique);
+    const parked = original + "-parked";
+    mkdirSync(original);
+    writeFileSync(join(original, "unsaved.txt"), "preserve this file");
+    const { workspace: extra } = await second.rpc("workspace.create.request", {
+      source: { kind: "directory", path: original }, title: unique,
+    });
+    const target = { workspaceId: extra.id };
+    const archive = await second.rpc("archive_workspace_request", target);
+    assert.equal(archive.error, null);
+    assert.equal(archive.removedDirectory, false);
+    assert.equal((await listed(target)).workspaces[0].archivedAt, archive.archivedAt);
+    const inspect = async () => (await second.rpc("workspace.recovery.inspect.request", target)).state;
+    assert.equal((await inspect()).action, "unarchive");
+    renameSync(original, parked);
+    assert.equal((await inspect()).kind, "unavailable");
+    const denied = await second.rpc("workspace.recovery.restore.request", target);
+    assert.equal(denied.accepted, false);
+    assert.match(denied.error, /directory/);
+    assert.equal((await listed(target)).workspaces.length, 1);
+    renameSync(parked, original);
+    assert.equal((await second.rpc("workspace.recovery.restore.request", target)).accepted, true);
+    assert.equal((await inspect()).reason, "not_archived");
+    assert.equal((await second.rpc("archive_workspace_request", target)).error, null);
+    assert.equal((await second.rpc("workspace.archive.undo.request", target)).accepted, true);
+    assert.equal(readFileSync(join(original, "unsaved.txt"), "utf8"), "preserve this file");
+    assert.ok((await activeWorkspaces()).includes(extra.id));
+    const ignored = await second.rpc(agentSync, { args: { workspaceId: "missing" }, subscribe: {} });
+    assert.match(ignored.error, /workspace not found/);
+    assert.equal(ignored.subscriptionId, undefined);
+    const stale = await openHead(second, workspaceSync, {}, { sync: { epoch: "other", afterSeq: 0 } });
+    assert.equal(stale.sync.reason, "epoch_changed");
     console.log("PASS: archive heads, known agents, paged title search, cursor reconnect, and independent release.");
   } finally {
     first.close();

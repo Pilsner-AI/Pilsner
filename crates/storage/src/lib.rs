@@ -1,4 +1,7 @@
 //! SQLite state for a single host. Commands hold no transaction across external work.
+mod archive;
+mod archive_match;
+pub use archive::ArchiveHead;
 mod backup;
 mod diagnostics;
 mod history;
@@ -20,7 +23,7 @@ use std::{path::Path, time::Duration};
 pub use turns::{SteerResult, Window};
 
 pub struct Store(Connection);
-const SCHEMA_VERSION: i64 = 8;
+const SCHEMA_VERSION: i64 = 9;
 
 /// A caller supplies the same key and body when retrying a lost response.
 fn receipt(
@@ -131,6 +134,9 @@ impl Store {
             if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 7 {
                 tx.execute_batch(include_str!("008-archive.sql"))?;
             }
+            if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 8 {
+                tx.execute_batch(include_str!("009-archive-heads.sql"))?;
+            }
             ensure!(
                 tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?
                     == SCHEMA_VERSION,
@@ -209,16 +215,21 @@ impl Store {
         self.workspace(&id)
     }
     pub fn set_workspace_archived(&mut self, id: &str, archived: bool) -> Result<()> {
+        self.archive_workspace(id, archived).map(|_| ())
+    }
+    pub fn archive_workspace(&mut self, id: &str, archived: bool) -> Result<Option<String>> {
         let tx = self.0.transaction()?;
         ensure!(!tx.prepare("SELECT 1 FROM agents WHERE workspace_id=?1 AND status IN ('running','initializing')")?.exists([id])?,"workspace has active agents");
-        ensure!(
-            tx.execute(
-                "UPDATE workspaces SET archived=?1 WHERE id=?2",
-                params![archived, id]
-            )? == 1,
-            "workspace not found"
-        );
+        let at = tx
+            .query_row(
+                "UPDATE workspaces SET archived=?1, archived_at=CASE WHEN ?1 THEN
+             coalesce(archived_at,strftime('%Y-%m-%dT%H:%M:%fZ','now')) ELSE NULL END
+             WHERE id=?2 RETURNING archived_at",
+                params![archived, id],
+                |row| row.get(0),
+            )
+            .context("workspace not found")?;
         tx.commit()?;
-        Ok(())
+        Ok(at)
     }
 }

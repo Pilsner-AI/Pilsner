@@ -85,6 +85,23 @@ as `page.cursor` with the original filters and sort. Pages contain at most
 and returns `agent_refreshed`. The provider resumes on the next prompt.
 Archive and restore operate on agents in active workspaces.
 
+When `archiveHeads` is advertised, use `workspace.archive.sync.request`
+with empty args or `agent.archive.sync.request` with `args.workspaceId`.
+The first page covers 100 normal and 100 background workspaces separately,
+or 100 non-delegated archived agents in one workspace. Workspace summaries
+retain the most recent chat and up to 49 more titled chats. If `complete`
+is false, search the full archive via `workspace.archive.list.request`.
+Use a limit of 1 to 200 and page with the last row's `archivedAt` and
+`workspaceId` in `before`. This boundary remains valid after a restore.
+
+Each socket owns up to 32 archive subscriptions. An exact cursor receives
+empty changes. A stale cursor or new daemon epoch gets a fresh snapshot.
+Use `subscription.release.request` on the owning socket. Directory subscribers
+receive removals on archive and upserts for active conversations on restore.
+The archive command preserves checkout files. Inspection, restore and undo
+support existing directories. A missing directory must be recovered separately.
+There is no forced worktree deletion or automatic rebuild of a missing checkout.
+
 The daemon negotiates compact catalog bodies and hash references separately
 per socket. See provider-snapshots.md for cache validation and push shapes.
 

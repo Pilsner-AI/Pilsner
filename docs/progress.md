@@ -62,6 +62,7 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 | f2960ae | Cold home and Git archive restored on fresh storage at the original paths. Paired viewer scope, uncommitted files, worktree trust, paused automation, history and held prompts survived. The previous local credential was refused. | tests/home_recovery_journey.py and docs/recovery.md |
 | 6e5ea4b | Failed and interrupted audit attempts survived restart, deferred retries made no request, and full acknowledgments advanced ordered delivery. 25 managed-hooks Enterprise and five managed-host tests passed. | docs/audit-delivery.md |
 | d2585df | The Rust SDK inspected unmodified v0.20.1 and v0.21.3 source workers on loopback. Both rejected a wrong password, returned provider snapshots and reported a dirty checkout with the expected branch. | docs/frozen-host.md |
+| Workspace archives | Independent subscribers received inserts and removals, exact cursors resumed and older pages stayed reachable. Chromium found a hidden workspace by conversation title, restored the tab without reconnecting, then continued the same synthetic thread in a new profile after restart. Missing directories remained archived. | crates/storage/tests/archive.rs, apps/workspace/scripts/test-support/archive-contract.mjs and apps/workspace/scripts/smoke-workspace-archive.mjs |
 
 The Rust tests and WebSocket contract run against synthetic providers, temporary
 worktrees and loopback services. The SSH fixture does not contact a real SSH server.

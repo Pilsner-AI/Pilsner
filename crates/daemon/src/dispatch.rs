@@ -221,6 +221,16 @@ impl Host {
                 let id = string(&args, "id")?;
                 let archive = action.ends_with("archive");
                 let mut ports = self.script_ports.lock().await;
+                if !archive {
+                    let key = id.clone();
+                    let workspace = self.db.call(move |db| db.workspace(&key)).await?;
+                    ensure!(
+                        tokio::fs::metadata(&workspace.cwd)
+                            .await
+                            .is_ok_and(|info| info.is_dir()),
+                        "restore the workspace directory before unarchiving"
+                    );
+                }
                 if archive {
                     ensure!(
                         !self.script_runs(&id).await?.iter().any(|r| r.running),
@@ -229,8 +239,9 @@ impl Host {
                     ports.clear(&id);
                 }
                 let indexed = id.clone();
-                self.db
-                    .call(move |db| db.set_workspace_archived(&id, archive))
+                let archived_at = self
+                    .db
+                    .call(move |db| db.archive_workspace(&id, archive))
                     .await?;
                 if archive {
                     self.config
@@ -241,8 +252,10 @@ impl Host {
                         .await;
                     self.index.evict(&indexed).await?;
                 }
-                let _ = self.events.send(json!({"workspaceChanged":indexed}));
-                Ok(json!({"archived":archive}))
+                let _ = self
+                    .events
+                    .send(json!({"workspaceChanged":indexed,"archiveChanged":"workspaces"}));
+                Ok(json!({"archived":archive,"archivedAt":archived_at}))
             }
             "workspace.create" | "project.create" => {
                 let cwd = string(&args, "cwd")?;
@@ -456,9 +469,9 @@ impl Host {
                     .call(move |db| db.archive_agent(&id, archived))
                     .await?;
                 let _=self.events.send(json!({"agentId":changed,"kind":if archived{"agent_archived"}else{"agent_created"}}));
-                let _ = self
-                    .events
-                    .send(json!({"workspaceChanged":updated.workspace_id}));
+                let _ = self.events.send(
+                    json!({"workspaceChanged":updated.workspace_id,"archiveChanged":"agents"}),
+                );
                 Ok(json!({"archived":archived,"archivedAt":updated.archived_at}))
             }
             "terminal.list" => Ok(json!(self.terminal().await?.list().await?)),
