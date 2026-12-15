@@ -460,15 +460,12 @@ impl Store {
         } else {
             request.sort
         };
-        let binding = format!(
-            "{:x}",
-            Sha256::digest(serde_json::to_vec(&(
-                self.server_id()?,
-                filter,
-                &sorts,
-                ranked
-            ))?)
-        );
+        let binding = base16ct::lower::encode_string(&Sha256::digest(serde_json::to_vec(&(
+            self.server_id()?,
+            filter,
+            &sorts,
+            ranked,
+        ))?));
         let (limit, token) = request
             .page
             .map_or((200, None), |page| (page.limit, page.cursor));

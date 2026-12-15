@@ -3,7 +3,7 @@ use axum::{
     body::{Body, to_bytes},
     http::{Request, StatusCode},
 };
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use pilsner_hub::{
     http::{AppState, GitHubIngress, router},
     model::Trigger,
@@ -33,7 +33,10 @@ async fn signed(app: &Router, kind: &str, delivery: &str, raw: Value) -> Value {
                 .header("x-github-delivery", delivery)
                 .header(
                     "x-hub-signature-256",
-                    format!("sha256={:x}", mac.finalize().into_bytes()),
+                    format!(
+                        "sha256={}",
+                        base16ct::lower::encode_string(&mac.finalize().into_bytes())
+                    ),
                 )
                 .body(Body::from(body))
                 .unwrap(),

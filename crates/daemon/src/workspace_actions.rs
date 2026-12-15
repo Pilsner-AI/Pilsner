@@ -122,8 +122,10 @@ impl Host {
             .map_or_else(|| checked(&fallback_key, 512), |key| checked(key, 128))?;
         // Reused keys belong to this launch binding, not another agent or workspace.
         let key = format!(
-            "mcp-{:x}",
-            Sha256::digest(serde_json::to_vec(&json!([workspace, agent, key]))?)
+            "mcp-{}",
+            base16ct::lower::encode_string(&Sha256::digest(serde_json::to_vec(&json!([
+                workspace, agent, key
+            ]))?))
         );
         let allow_archived = matches!(action, ARCHIVE | TREE_ARCHIVE);
         let (launch, caller_archived, caller_background) = self

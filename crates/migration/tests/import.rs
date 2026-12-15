@@ -988,7 +988,10 @@ fn preserves_large_mixed_provider_history_and_holds_all_pending_work() {
     hash.update(b"agt_b");
     hash.update(5i64.to_be_bytes());
     hash.update(br#""msg_shared""#);
-    let collision = format!("msg_paseo_{:.32x}", hash.finalize());
+    let collision = format!(
+        "msg_paseo_{}",
+        base16ct::lower::encode_string(&hash.finalize()[..16])
+    );
     tx.execute(
         "INSERT INTO agent_message_queue_recipients VALUES ('agt_open',2)",
         [],

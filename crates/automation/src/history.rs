@@ -160,8 +160,8 @@ impl Store {
                 "invalid dispatch key"
             );
             let key = format!(
-                "automation-{:x}",
-                Sha256::digest(serde_json::to_vec(&(id, token))?)
+                "automation-{}",
+                base16ct::lower::encode_string(&Sha256::digest(serde_json::to_vec(&(id, token))?))
             );
             if tx
                 .prepare("SELECT 1 FROM schedule_runs WHERE invocation=?1")?

@@ -28,7 +28,7 @@ pub(in crate::wire) fn descriptor(w: &Workspace, p: &Project, fields: Option<&Va
 }
 
 fn bucket(project: &str) -> String {
-    format!("{:x}", Sha256::digest(project.as_bytes()))
+    base16ct::lower::encode_string(&Sha256::digest(project.as_bytes()))
 }
 pub(crate) fn is_managed(home: &Path, w: &Workspace) -> bool {
     let path = Path::new(&w.cwd);
@@ -66,7 +66,10 @@ pub(super) async fn setup(h: &Host, m: &Value) -> Result<Value> {
 
 pub(crate) fn operation_key(key: &str) -> Result<String> {
     ensure!(!key.is_empty() && key.len() <= 512, "invalid operation key");
-    Ok(format!("git-{:x}", Sha256::digest(key.as_bytes())))
+    Ok(format!(
+        "git-{}",
+        base16ct::lower::encode_string(&Sha256::digest(key.as_bytes()))
+    ))
 }
 
 pub(crate) fn authorize_checkout(

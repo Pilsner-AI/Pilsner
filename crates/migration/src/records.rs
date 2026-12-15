@@ -131,7 +131,10 @@ fn name(preferred: Option<&str>, fallback: &str) -> String {
 }
 
 fn stable_id(prefix: &str, cwd: &str) -> String {
-    format!("{prefix}_{:.32x}", Sha256::digest(cwd.as_bytes()))
+    format!(
+        "{prefix}_{}",
+        base16ct::lower::encode_string(&Sha256::digest(cwd.as_bytes())[..16])
+    )
 }
 
 pub fn import(
@@ -584,5 +587,18 @@ fn compatible_session(agent: &Agent) -> Option<&str> {
             Some(id)
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::stable_id;
+
+    #[test]
+    fn imported_id_keeps_its_lowercase_sha256_prefix() {
+        assert_eq!(
+            stable_id("project", "abc"),
+            "project_ba7816bf8f01cfea414140de5dae2223"
+        );
     }
 }

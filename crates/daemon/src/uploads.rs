@@ -15,7 +15,7 @@ fn owner(host: &Host, actor: &Principal) -> String {
     if let Some(session) = &actor.session {
         hash.update(session.as_bytes());
     }
-    format!("{:x}", hash.finalize())
+    base16ct::lower::encode_string(&hash.finalize())
 }
 
 fn supported(mime: &str) -> bool {

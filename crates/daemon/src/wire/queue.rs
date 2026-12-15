@@ -1,7 +1,7 @@
 //! Collection subscriptions belong to one authenticated physical socket.
 use super::*;
 use crate::dispatch::string;
-use pilsner_storage::Pending;
+use pilsner_storage::{Pending, update_json_digest};
 use sha2::{Digest, Sha256};
 
 const LIMIT: usize = 32;
@@ -48,17 +48,16 @@ impl View {
             digest.update(row.prompt.as_bytes());
             if let Some(target) = &row.provider_switch {
                 digest.update([2]);
-                serde_json::to_writer(&mut digest, target)
+                update_json_digest(&mut digest, target)
                     .expect("JSON switch target serializes to digest");
             }
             if let Some(sender) = &row.sender {
                 digest.update([1]);
-                serde_json::to_writer(&mut digest, sender)
-                    .expect("JSON sender serializes to digest");
+                update_json_digest(&mut digest, sender).expect("JSON sender serializes to digest");
             }
             if !row.attachments.is_empty() {
                 digest.update([0]);
-                serde_json::to_writer(&mut digest, &row.attachments)
+                update_json_digest(&mut digest, &row.attachments)
                     .expect("JSON values serialize to digest");
             }
             let digest: [u8; 32] = digest.finalize().into();

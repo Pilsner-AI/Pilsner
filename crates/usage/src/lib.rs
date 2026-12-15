@@ -323,7 +323,7 @@ impl UsageService {
             hash.update([0]);
             hash.update(Sha256::digest(token.as_bytes()));
         }
-        let key = format!("{:x}", hash.finalize());
+        let key = base16ct::lower::encode_string(&hash.finalize());
         let slot = {
             let mut slots = self.slots.lock().await;
             if slots.len() >= MAX_ACCOUNTS * 8 && !slots.contains_key(&key) {

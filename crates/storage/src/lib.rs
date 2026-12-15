@@ -40,6 +40,27 @@ use sha2::{Digest, Sha256};
 use std::{path::Path, time::Duration};
 pub use turns::{DispatchHead, SteerResult, TimelineHead, Window};
 
+/// Add the JSON bytes to a SHA-256 digest without buffering the whole value.
+pub fn update_json_digest(
+    digest: &mut Sha256,
+    value: &(impl serde::Serialize + ?Sized),
+) -> serde_json::Result<()> {
+    struct Writer<'a>(&'a mut Sha256);
+
+    impl std::io::Write for Writer<'_> {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.update(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    serde_json::to_writer(Writer(digest), value)
+}
+
 pub struct Store(Connection);
 const SCHEMA_VERSION: i64 = 17;
 

@@ -78,7 +78,10 @@ async fn read(root: &Path, path: &Path, max: u64) -> Result<Data> {
         mime = "text/plain";
     }
     Ok(Data {
-        revision: format!("sha256:{:x}", Sha256::digest(&bytes)),
+        revision: format!(
+            "sha256:{}",
+            base16ct::lower::encode_string(&Sha256::digest(&bytes))
+        ),
         bytes,
         text,
         mime: mime.into(),

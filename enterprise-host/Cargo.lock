@@ -2291,6 +2291,7 @@ name = "pilsner-automation"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base16ct",
  "chrono",
  "chrono-tz",
  "clap",
@@ -2298,7 +2299,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.3",
  "tokio",
  "uuid",
 ]
@@ -2313,7 +2314,7 @@ dependencies = [
  "pilsner-providers",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.3",
  "tokio",
 ]
 
@@ -2331,6 +2332,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
+ "base16ct",
  "base64 0.22.1",
  "chrono",
  "fs2",
@@ -2355,7 +2357,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.3",
  "subtle",
  "tokio",
  "tower-http 0.7.1",
@@ -2420,7 +2422,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.3",
  "tokio",
  "tokio-tungstenite 0.30.0",
  "url",
@@ -2503,12 +2505,13 @@ name = "pilsner-storage"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base16ct",
  "pilsner-client-engine",
  "pilsner-domain",
  "rusqlite",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.3",
  "tempfile",
 ]
 
@@ -2555,6 +2558,7 @@ name = "pilsner-usage"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base16ct",
  "chrono",
  "futures-util",
  "httpdate",
@@ -2562,7 +2566,7 @@ dependencies = [
  "reqwest 0.13.5",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.3",
  "tokio",
 ]
 
@@ -2571,6 +2575,7 @@ name = "pilsner-workspace-bridge"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base16ct",
  "base64 0.22.1",
  "cap-fs-ext",
  "cap-std",
@@ -2579,7 +2584,7 @@ dependencies = [
  "pilsner-workspaces",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.3",
  "thiserror 2.0.21",
  "tokio",
  "uuid",

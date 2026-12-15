@@ -220,7 +220,10 @@ fn import_queue(
                 hash.update(agent.as_bytes());
                 hash.update(seq.to_be_bytes());
                 hash.update(id_json.as_bytes());
-                let base = format!("msg_paseo_{:.32x}", hash.finalize());
+                let base = format!(
+                    "msg_paseo_{}",
+                    base16ct::lower::encode_string(&hash.finalize()[..16])
+                );
                 let mut id = base.clone();
                 let mut n = 0;
                 while reserve.execute(params![id, agent, seq])? == 0 {

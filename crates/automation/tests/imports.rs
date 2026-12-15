@@ -349,7 +349,7 @@ fn old_review_keys_replay_only_an_existing_legacy_adoption() {
         hash.update((bytes.len() as u64).to_be_bytes());
         hash.update(bytes);
     }
-    let old_key = format!("{:x}", hash.finalize());
+    let old_key = base16ct::lower::encode_string(&hash.finalize());
 
     let review = run(home.path(), &["import", "review", "legacy"], true);
     assert_eq!(review["status"], "ready");

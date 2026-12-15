@@ -206,6 +206,6 @@ pub fn capture(root: &Path) -> Result<Snapshot> {
     Ok(Snapshot {
         directory,
         files: before.into_keys().collect(),
-        digest: format!("{:x}", hash.finalize()),
+        digest: base16ct::lower::encode_string(&hash.finalize()),
     })
 }

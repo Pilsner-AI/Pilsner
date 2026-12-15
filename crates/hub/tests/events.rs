@@ -3,7 +3,7 @@ use axum::{
     body::{Body, to_bytes},
     http::{Method, Request, StatusCode},
 };
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use pilsner_hub::{
     http::{AppState, GitHubIngress, router},
     model::Event,
@@ -66,7 +66,10 @@ async fn signed_event(router: &Router) -> (StatusCode, Value) {
     .to_string();
     let mut mac = Hmac::<sha2::Sha256>::new_from_slice(SIGNING).unwrap();
     mac.update(payload.as_bytes());
-    let signature = format!("sha256={:x}", mac.finalize().into_bytes());
+    let signature = format!(
+        "sha256={}",
+        base16ct::lower::encode_string(&mac.finalize().into_bytes())
+    );
     response(
         router,
         Request::post("/integrations/github/events")

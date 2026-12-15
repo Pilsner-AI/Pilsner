@@ -617,7 +617,7 @@ async fn github_event(
     body: Bytes,
 ) -> Result<impl IntoResponse, Fault> {
     background(move || {
-        use hmac::{Hmac, Mac};
+        use hmac::{Hmac, KeyInit, Mac};
         let cfg = s.integration.ok_or(Fault::NotFound)?;
         let signature: [u8; 32] = h
             .get("x-hub-signature-256")

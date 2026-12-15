@@ -185,7 +185,8 @@ impl Store {
         } else {
             json!([filter, query, sort])
         };
-        let scope = format!("{:x}", Sha256::digest(serde_json::to_vec(&scope_input)?));
+        let scope =
+            base16ct::lower::encode_string(&Sha256::digest(serde_json::to_vec(&scope_input)?));
         let mut parts = vec![];
         let mut equals = vec![];
         let mut columns = vec![];

@@ -43,10 +43,12 @@ impl PromptParts {
             // Preserve pre-migration digests byte for byte for ordinary prompts.
             // Hash the private payload separately to keep the outer receipt small.
             let mut hash = Sha256::new();
-            serde_json::to_writer(&mut hash, &(&self.attachments, &self.images))?;
+            update_json_digest(&mut hash, &(&self.attachments, &self.images))?;
             body.as_array_mut()
                 .context("invalid receipt payload")?
-                .push(json!({"promptPartsSha256": format!("{:x}",hash.finalize())}));
+                .push(
+                    json!({"promptPartsSha256": base16ct::lower::encode_string(&hash.finalize())}),
+                );
         }
         Ok(())
     }
@@ -102,4 +104,24 @@ pub(super) fn check_budget(tx: &Transaction<'_>, agent: &str) -> Result<()> {
     )?;
     ensure!(bytes <= 32 * 1024 * 1024, "queue payload limit exceeded");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prompt_receipt_keeps_the_existing_attachment_digest() -> Result<()> {
+        let parts = PromptParts {
+            attachments: vec![json!({"type":"context"})],
+            ..Default::default()
+        };
+        let mut receipt = json!([]);
+        parts.bind(&mut receipt)?;
+        assert_eq!(
+            receipt,
+            json!([{"promptPartsSha256":"2c8c00345e90da1209369b70beb6fd77be81a39c21b5ba4bc8da29dd85f89e54"}]),
+        );
+        Ok(())
+    }
 }

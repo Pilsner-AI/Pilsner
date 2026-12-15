@@ -289,7 +289,7 @@ mod unix {
     }
 
     fn digest(bytes: &[u8]) -> String {
-        format!("{:x}", Sha256::digest(bytes))
+        base16ct::lower::encode_string(&Sha256::digest(bytes))
     }
 
     fn open_home(home: &Path) -> Result<OwnedFd> {

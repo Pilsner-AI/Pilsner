@@ -13,7 +13,7 @@ use axum::{
     routing::post,
 };
 use ed25519_dalek::{Signature, VerifyingKey};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -254,7 +254,7 @@ async fn linear(
         let delivery = header(&headers, "linear-delivery")
             .ok()
             .map(str::to_owned)
-            .unwrap_or_else(|| format!("{:x}", Sha256::digest(&body)));
+            .unwrap_or_else(|| base16ct::lower::encode_string(&Sha256::digest(&body)));
         if raw["type"] == "Comment"
             && (raw["actor"]["type"] == "application"
                 || str_at(&raw, "/data/body").is_some_and(crate::replies::is_completion))
@@ -420,6 +420,24 @@ mod tests {
             .await
             .unwrap()
             .status()
+    }
+
+    #[test]
+    fn verifies_rfc_4231_hmac_sha256() {
+        // RFC 4231 test case 1; split the input as in the ingress verifier.
+        let key = [0x0b; 20];
+        let signature =
+            parse_hex::<32>("b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7")
+                .unwrap();
+        assert!(verify_hmac(&key, &[b"Hi ", b"There"], &signature).is_ok());
+        assert!(matches!(
+            verify_hmac(&key, &[b"Hi ", b"there"], &signature),
+            Err(Fault::Unauthorized)
+        ));
+        assert!(matches!(
+            verify_hmac(&key, &[b"Hi There"], &signature[..31]),
+            Err(Fault::Unauthorized)
+        ));
     }
 
     #[tokio::test]

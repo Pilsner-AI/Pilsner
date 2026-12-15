@@ -57,7 +57,10 @@ fn request_key(
         // The operation's body is checked by its durable host receipt. Do not
         // hash it into the key: a changed body must conflict, not run again.
         let scope = json!([name, workspace, agent, key]).to_string();
-        return Ok(format!("mcp-v1-{:x}", Sha256::digest(scope)));
+        return Ok(format!(
+            "mcp-v1-{}",
+            base16ct::lower::encode_string(&Sha256::digest(scope))
+        ));
     }
     Ok(format!("mcp-{}", Uuid::new_v4().simple()))
 }

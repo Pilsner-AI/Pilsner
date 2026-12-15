@@ -55,7 +55,7 @@ fn tool(provider: &str, id: &str, name: &str, state: &str) -> Option<Value> {
     digest.update(provider);
     digest.update([0]);
     digest.update(id);
-    let call_id = format!("{:x}", digest.finalize());
+    let call_id = base16ct::lower::encode_string(&digest.finalize());
     let name = if !name.is_empty()
         && name.len() <= 128
         && name

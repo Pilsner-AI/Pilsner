@@ -385,7 +385,7 @@ fn review_key(host: &str, id: &str, body: &str, spec: &Spec) -> Result<String> {
         hash.update((bytes.len() as u64).to_be_bytes());
         hash.update(bytes);
     }
-    Ok(format!("{:x}", hash.finalize()))
+    Ok(base16ct::lower::encode_string(&hash.finalize()))
 }
 
 fn convert(

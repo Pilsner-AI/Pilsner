@@ -12,6 +12,7 @@ serde.workspace = true
 serde_json.workspace = true
 rusqlite.workspace = true
 sha2.workspace = true
+base16ct.workspace = true
 pilsner-domain = {path="../domain"}
 pilsner-client-engine = {path="../client-engine"}
 tempfile.workspace = true
