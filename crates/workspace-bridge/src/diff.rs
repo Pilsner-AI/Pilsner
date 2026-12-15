@@ -400,13 +400,7 @@ async fn snapshot(
 }
 
 async fn collect(root: &Path, blocked: &[PathBuf], compare: &Compare) -> Result<Snapshot> {
-    let top = git(root, &["rev-parse", "--show-toplevel"])
-        .await
-        .map_err(|_| GitError::Repo)?;
-    ensure!(
-        Path::new(top.trim_end_matches(['\r', '\n'])) == root,
-        GitError::Repo
-    );
+    require_checkout(root).await?;
     let head_rev = resolve(root, "HEAD").await.ok();
     let (base, head, merge, whitespace) = match compare {
         Compare::Legacy {
@@ -608,6 +602,17 @@ async fn collect(root: &Path, blocked: &[PathBuf], compare: &Compare) -> Result<
         }
     }
     Ok(result)
+}
+
+pub(crate) async fn require_checkout(root: &Path) -> Result<()> {
+    let top = git(root, &["rev-parse", "--show-toplevel"])
+        .await
+        .map_err(|_| GitError::Repo)?;
+    ensure!(
+        Path::new(top.trim_end_matches(['\r', '\n'])) == root,
+        GitError::Repo
+    );
+    Ok(())
 }
 
 fn permits_old(root: &Path, path: &Path, blocked: &[PathBuf]) -> bool {

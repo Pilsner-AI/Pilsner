@@ -1,4 +1,4 @@
-use pilsner_workspaces::execute;
+use pilsner_workspaces::{commit_checkout, execute};
 use serde_json::{Value, json};
 use std::{path::Path, process::Command, time::Duration};
 
@@ -22,6 +22,94 @@ fn repo(root: &Path) {
     git(root, &["config", "user.name", "Pilsner fixture"]);
     git(root, &["config", "user.email", "fixture@example.invalid"]);
     git(root, &["config", "commit.gpgsign", "false"]);
+}
+
+#[tokio::test]
+async fn unstage_uses_the_index_only_in_unborn_and_existing_branches() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().canonicalize().unwrap();
+    repo(&root);
+    for name in ["literal[1].txt", "literal1.txt"] {
+        std::fs::write(root.join(name), "saved\n").unwrap();
+    }
+    let selected = json!({"paths":["literal[1].txt"]});
+    execute(&root, "git.stage", selected.clone()).await.unwrap();
+    let staged = execute(&root, "git.diff", json!({"staged":true}))
+        .await
+        .unwrap();
+    assert!(staged["diff"].as_str().unwrap().contains("literal[1].txt"));
+    assert!(!staged["diff"].as_str().unwrap().contains("literal1.txt"));
+    std::fs::write(root.join("literal[1].txt"), "still uncommitted\n").unwrap();
+    execute(&root, "git.unstage", selected.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        execute(&root, "git.diff", json!({"staged":true}))
+            .await
+            .unwrap()["diff"],
+        ""
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("literal[1].txt")).unwrap(),
+        "still uncommitted\n"
+    );
+    execute(&root, "git.stage", selected.clone()).await.unwrap();
+    commit_checkout(&root, &[], Some("Commit indexed file"), false)
+        .await
+        .unwrap();
+    std::fs::remove_file(root.join("literal[1].txt")).unwrap();
+    execute(&root, "git.stage", selected.clone()).await.unwrap();
+    execute(&root, "git.unstage", selected).await.unwrap();
+    assert!(!root.join("literal[1].txt").exists());
+    assert_eq!(
+        execute(&root, "git.diff", json!({"staged":true}))
+            .await
+            .unwrap()["diff"],
+        ""
+    );
+    assert!(
+        execute(&root, "git.diff", json!({})).await.unwrap()["diff"]
+            .as_str()
+            .unwrap()
+            .contains("deleted file mode")
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn checkout_commit_does_not_execute_filters_hooks_or_signers() {
+    let home = tempfile::tempdir().unwrap();
+    let parent = home.path().canonicalize().unwrap();
+    let root = parent.join("primary");
+    std::fs::create_dir(&root).unwrap();
+    repo(&root);
+    std::fs::write(root.join(".gitattributes"), "*.txt filter=external\n").unwrap();
+    std::fs::write(root.join("changed.txt"), "local\n").unwrap();
+    git(
+        &root,
+        &[
+            "config",
+            "filter.external.clean",
+            "touch FILTER_EXECUTED; cat",
+        ],
+    );
+    let failed = commit_checkout(&root, &[], None, true).await.unwrap_err();
+    assert!(failed.to_string().contains("external content filters"));
+    assert!(!root.join("FILTER_EXECUTED").exists());
+    assert!(!root.join(".git/index").exists());
+    git(&root, &["config", "--remove-section", "filter.external"]);
+    use std::os::unix::fs::PermissionsExt;
+    let hook = root.join(".git/hooks/pre-commit");
+    std::fs::write(&hook, "#!/bin/sh\ntouch HOOK_EXECUTED\nexit 1\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    git(&root, &["config", "commit.gpgsign", "true"]);
+    git(&root, &["config", "gpg.program", "missing-fixture-signer"]);
+    commit_checkout(&root, &[], None, true).await.unwrap();
+    assert!(!root.join("HOOK_EXECUTED").exists());
+    git(&root, &["worktree", "add", "-b", "linked", "../linked"]);
+    let linked = parent.join("linked");
+    std::fs::write(linked.join("linked.txt"), "linked edit\n").unwrap();
+    commit_checkout(&linked, &[], None, true).await.unwrap();
 }
 
 #[tokio::test]

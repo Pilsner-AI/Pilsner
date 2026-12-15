@@ -1,4 +1,4 @@
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use ignore::gitignore::GitignoreBuilder;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -136,25 +136,42 @@ pub async fn execute(root: &Path, action: &str, args: Value) -> Result<Value> {
             if paths.paths.is_empty() {
                 bail!("provide at least one path");
             }
+            let stage = action == "git.stage";
+            check_checkout(root, &[]).await?;
+            if stage {
+                reject_external_filters(root).await?;
+            }
             let mut argv = if action == "git.stage" {
-                strings(["add", "--"])
+                strings(["add", "--no-ignore-errors", "--"])
             } else {
-                strings(["restore", "--staged", "--"])
+                let mut argv = strings(["restore", "--staged"]);
+                if !mutation(root, ["rev-parse", "--verify", "HEAD"])
+                    .await?
+                    .status
+                    .success()
+                {
+                    let empty = mutate(root, ["hash-object", "-t", "tree", "--stdin"]).await?;
+                    argv.push(
+                        format!("--source={}", std::str::from_utf8(&empty.stdout)?.trim()).into(),
+                    );
+                }
+                argv.push("--".into());
+                argv
             };
             for path in paths.paths {
-                argv.push(super::relative(&path, false)?.into_os_string());
+                let path = super::relative(&path, false)?;
+                if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+                    super::files::validate_existing_ancestors(root, parent, false)?;
+                }
+                argv.push(path.into_os_string());
             }
-            checked(root, argv).await?;
+            mutate(root, argv).await?;
             Ok(json!({"ok":true}))
         }
         "git.commit" => {
             let arg: Message = super::decode(args)?;
-            if arg.message.trim().is_empty() || arg.message.len() > 256 * 1024 {
-                bail!("commit message is empty or too long");
-            }
-            checked(root, ["commit", "-m", arg.message.as_str()]).await?;
-            let output = checked(root, ["rev-parse", "HEAD"]).await?;
-            Ok(json!({"commit":String::from_utf8_lossy(&output.stdout).trim()}))
+            let commit = commit_checkout(root, &[], Some(&arg.message), false).await?;
+            Ok(json!({"commit":commit}))
         }
         "git.switch" => {
             let arg: Branch = super::decode(args)?;
@@ -226,6 +243,171 @@ pub async fn execute(root: &Path, action: &str, args: Value) -> Result<Value> {
         }
         _ => bail!("unknown workspace action: {action}"),
     }
+}
+
+/// Commit a registered checkout using Git's normal index and configured identity.
+/// Callers authorize the checkout and supply the protected roots for this session.
+pub async fn commit_checkout(
+    root: &Path,
+    blocked: &[PathBuf],
+    message: Option<&str>,
+    add_all: bool,
+) -> Result<String> {
+    check_checkout(root, blocked).await?;
+    let message = match message {
+        Some(value)
+            if value.trim().is_empty() || value.len() > 256 * 1024 || value.contains('\0') =>
+        {
+            bail!("Commit message is empty, too long, or contains a NUL byte")
+        }
+        value => value,
+    };
+    // Git commit can refresh the index even without `--all`.
+    reject_external_filters(root).await?;
+    // Verify identity before changing the index in an all-files commit.
+    mutate(root, ["var", "GIT_AUTHOR_IDENT"]).await?;
+    mutate(root, ["var", "GIT_COMMITTER_IDENT"]).await?;
+    ensure!(
+        mutate(root, ["ls-files", "--unmerged", "-z"])
+            .await?
+            .stdout
+            .is_empty(),
+        "Resolve Git conflicts before committing"
+    );
+    if add_all {
+        mutate(root, ["add", "--all", "--no-ignore-errors"]).await?;
+    }
+    let changes = mutate(
+        root,
+        [
+            "diff",
+            "--cached",
+            "--name-only",
+            "-z",
+            "--no-renames",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--ignore-submodules=none",
+        ],
+    )
+    .await?;
+    let mut paths = changes
+        .stdout
+        .split(|&byte| byte == 0)
+        .filter(|path| !path.is_empty());
+    let first = paths.next().context("No staged changes to commit")?;
+    let generated;
+    let subject = if let Some(message) = message {
+        message
+    } else {
+        let count = paths.count();
+        let change = String::from_utf8_lossy(first);
+        let name: String = change
+            .chars()
+            .filter(|ch| !ch.is_control())
+            .take(60)
+            .collect();
+        generated = match (name.is_empty(), count) {
+            (true, 0) => "Update 1 file".to_owned(),
+            (true, count) => format!("Update {} files", count + 1),
+            (false, 0) => format!("Update {name}"),
+            (false, count) => format!("Update {name} and {count} more"),
+        };
+        &generated
+    };
+    mutate(
+        root,
+        [
+            "commit",
+            "--no-gpg-sign",
+            "--no-status",
+            "--no-verbose",
+            "--cleanup=verbatim",
+            "--message",
+            subject,
+        ],
+    )
+    .await?;
+    let output = mutate(root, ["rev-parse", "--verify", "HEAD"]).await?;
+    Ok(std::str::from_utf8(&output.stdout)?.trim().to_owned())
+}
+
+async fn check_checkout(root: &Path, blocked: &[PathBuf]) -> Result<()> {
+    // The index and commit operate on a whole checkout, including staged files
+    // outside any one selected path. Do not use a partially visible checkout.
+    let protected = |path: &Path| {
+        blocked
+            .iter()
+            .any(|base| path.starts_with(base) || base.starts_with(path))
+    };
+    ensure!(
+        !protected(root),
+        "The checkout contains restricted workspace paths"
+    );
+    let top = mutate(root, ["rev-parse", "--show-toplevel"]).await?;
+    ensure!(
+        Path::new(std::str::from_utf8(&top.stdout)?.trim_end_matches(['\r', '\n'])) == root,
+        "Not a Git checkout root"
+    );
+    let mut dirs = Vec::new();
+    for flag in ["--absolute-git-dir", "--git-common-dir"] {
+        let output = mutate(root, ["rev-parse", "--path-format=absolute", flag]).await?;
+        let path = Path::new(std::str::from_utf8(&output.stdout)?.trim_end_matches(['\r', '\n']));
+        let metadata = tokio::fs::canonicalize(path)
+            .await
+            .context("Resolve Git metadata")?;
+        ensure!(
+            metadata == path && !protected(&metadata),
+            "Git metadata is restricted or redirected"
+        );
+        dirs.push(metadata);
+    }
+    let gitfile = root.join(".git");
+    let marker = tokio::fs::symlink_metadata(&gitfile).await?.file_type();
+    if marker.is_dir() {
+        ensure!(
+            dirs.iter().all(|dir| *dir == gitfile),
+            "Git metadata is redirected"
+        );
+    } else {
+        // Linked worktrees put their index under the common repo's
+        // worktrees directory. Verify Git's backlink before writing there.
+        ensure!(
+            marker.is_file() && dirs[0].parent() == Some(dirs[1].join("worktrees").as_path()),
+            "Git metadata is not registered to this worktree"
+        );
+        let backlink = dirs[0].join("gitdir");
+        let metadata = tokio::fs::symlink_metadata(&backlink).await?;
+        ensure!(
+            metadata.is_file() && metadata.len() <= 4096,
+            "Invalid Git worktree backlink"
+        );
+        let target = tokio::fs::read_to_string(backlink).await?;
+        let target = dirs[0].join(target.trim_end_matches(['\r', '\n']));
+        ensure!(
+            tokio::fs::canonicalize(target).await? == gitfile,
+            "Git metadata is not registered to this worktree"
+        );
+    }
+    Ok(())
+}
+
+async fn reject_external_filters(root: &Path) -> Result<()> {
+    let filters = mutation(
+        root,
+        [
+            "config",
+            "--name-only",
+            "--get-regexp",
+            "^filter\\..*\\.(clean|process)$",
+        ],
+    )
+    .await?;
+    ensure!(
+        filters.status.code() == Some(1),
+        "Git mutation is unavailable for repositories with external content filters"
+    );
+    Ok(())
 }
 
 async fn check_branch(root: &Path, name: &str) -> Result<()> {
@@ -389,13 +571,59 @@ async fn run(
     args: impl IntoIterator<Item = impl AsRef<OsStr>>,
     stdin: Option<Vec<u8>>,
 ) -> Result<Output> {
+    run_git(root, args, stdin, false).await
+}
+
+async fn mutate(root: &Path, args: impl IntoIterator<Item = impl AsRef<OsStr>>) -> Result<Output> {
+    check(mutation(root, args).await?)
+}
+
+async fn mutation(
+    root: &Path,
+    args: impl IntoIterator<Item = impl AsRef<OsStr>>,
+) -> Result<Output> {
+    run_git(root, args, None, true).await
+}
+
+async fn run_git(
+    root: &Path,
+    args: impl IntoIterator<Item = impl AsRef<OsStr>>,
+    stdin: Option<Vec<u8>>,
+    guarded: bool,
+) -> Result<Output> {
     let mut command = Command::new("git");
+    if guarded {
+        for (name, _) in std::env::vars_os() {
+            if name.to_string_lossy().starts_with("GIT_") {
+                command.env_remove(name);
+            }
+        }
+        command
+            .args([
+                "--no-pager",
+                "-c",
+                "core.fsmonitor=false",
+                "-c",
+                "submodule.recurse=false",
+                "-c",
+                "gc.auto=0",
+                "-c",
+                "maintenance.auto=false",
+            ])
+            .env("LC_ALL", "C")
+            .env("GIT_NO_LAZY_FETCH", "1")
+            .env("GIT_ALLOW_PROTOCOL", "");
+    }
     command
         .args([
             "-c",
             "core.quotepath=false",
             "-c",
-            "core.hooksPath=/dev/null",
+            if cfg!(windows) {
+                "core.hooksPath=NUL"
+            } else {
+                "core.hooksPath=/dev/null"
+            },
         ])
         .args(args)
         .current_dir(root)

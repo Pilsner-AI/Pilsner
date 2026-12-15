@@ -1,0 +1,22 @@
+# Local Git commits
+
+The pinned app's Commit action sends `checkout_commit_request` with
+`addAll: true` and no message. The Rust bridge returns the correlated
+`checkout_commit_response`. It stages all non-ignored changes in the registered
+checkout, including deletions and untracked files, and derives a local subject
+from the staged filenames. Callers can pass a message and `addAll: false` to
+commit the current index while preserving unstaged edits. Existing diff
+subscriptions observe the new commit on their next refresh.
+
+The checkout must be registered and writable for the session. Commits are
+refused when any part of the checkout or its Git metadata is protected. Git
+uses the configured author and committer identity. The bridge does not invoke a
+provider for subjects and disables Git hooks, signing, and fsmonitor. It
+refuses repositories with configured external clean or process filters.
+Commit All uses Git's usual add-then-commit sequence: if the commit fails after
+the add succeeds, changes remain staged for inspection or retry.
+
+The pinned app has no file or hunk staging controls or corresponding session
+messages. Existing Pilsner `git.stage` and `git.unstage` workspace commands
+operate on literal paths. Unstaging only changes the index, including before
+the first commit. Hunk staging and remote Git actions are outside this workflow.

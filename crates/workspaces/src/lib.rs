@@ -4,6 +4,8 @@ mod files;
 mod git;
 mod scripts;
 
+pub use git::commit_checkout;
+
 use anyhow::{Context, Result, bail};
 use serde::de::DeserializeOwned;
 use serde_json::Value;

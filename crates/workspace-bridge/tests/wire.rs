@@ -318,6 +318,110 @@ async fn legacy_and_binary_diff_report_real_git_changes_without_leaking_blocked_
     );
 }
 
+#[tokio::test]
+async fn app_commit_all_and_staged_only_update_real_git_history_and_diff() {
+    let (_dir, root) = fixture();
+    git(&root, &["init", "-q", "-b", "main"]);
+    git(&root, &["config", "user.name", "Fixture"]);
+    git(&root, &["config", "user.email", "fixture@example.invalid"]);
+    fs::write(root.join("tracked.txt"), "initial\n").unwrap();
+    git(&root, &["add", "--", "tracked.txt"]);
+    git(&root, &["commit", "-qm", "initial"]);
+    fs::write(root.join("tracked.txt"), "staged\n").unwrap();
+    git(&root, &["add", "--", "tracked.txt"]);
+    fs::write(root.join("tracked.txt"), "working\n").unwrap();
+    fs::write(root.join("new.txt"), "untracked\n").unwrap();
+    let bridge = Bridge::default();
+    let mut session = Session::default();
+    let subscription = handle(
+        &bridge,
+        &mut session,
+        &root,
+        &[],
+        json!({"type":"subscribe_checkout_diff_request","compare":{"mode":"uncommitted"}}),
+    )
+    .await;
+    let before = payload(&subscription[0], "subscribe_checkout_diff_response");
+    assert_eq!(before["files"].as_array().unwrap().len(), 2);
+
+    let request = |add_all| json!({"type":"checkout_commit_request","addAll":add_all});
+    let blocked = [root.join("new.txt")];
+    let denied = handle(&bridge, &mut session, &root, &blocked, request(true)).await;
+    assert_eq!(
+        payload(&denied[0], "checkout_commit_response")["error"]["code"],
+        "NOT_ALLOWED"
+    );
+    let denied = handle(
+        &bridge,
+        &mut session,
+        &root,
+        &[],
+        json!({"type":"checkout_commit_request","cwd":root.parent()}),
+    )
+    .await;
+    assert_eq!(
+        payload(&denied[0], "checkout_commit_response")["error"]["code"],
+        "NOT_ALLOWED"
+    );
+
+    let staged = handle(
+        &bridge,
+        &mut session,
+        &root,
+        &[],
+        json!({"type":"checkout_commit_request","addAll":false,"message":"Keep this staged edit"}),
+    )
+    .await;
+    assert_eq!(
+        payload(&staged[0], "checkout_commit_response"),
+        json!({"cwd":root,"requestId":"fixture-req","success":true,"error":null})
+    );
+    let git_read = |args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(&root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    assert_eq!(
+        git_read(&["log", "-1", "--format=%s"]),
+        "Keep this staged edit\n"
+    );
+    assert_eq!(git_read(&["show", "HEAD:tracked.txt"]), "staged\n");
+    assert_eq!(
+        git_read(&["status", "--short"]),
+        " M tracked.txt\n?? new.txt\n"
+    );
+
+    let all = handle(&bridge, &mut session, &root, &[], request(true)).await;
+    assert_eq!(
+        payload(&all[0], "checkout_commit_response")["success"],
+        true
+    );
+    assert_eq!(
+        git_read(&["log", "-1", "--format=%s"]),
+        "Update new.txt and 1 more\n"
+    );
+    assert_eq!(git_read(&["show", "HEAD:tracked.txt"]), "working\n");
+    assert_eq!(git_read(&["show", "HEAD:new.txt"]), "untracked\n");
+    assert_eq!(git_read(&["status", "--short"]), "");
+    let updates = bridge
+        .refresh(&mut session, std::slice::from_ref(&root), &[])
+        .await;
+    let after = payload(&updates[0], "checkout_diff_update");
+    assert_eq!(after["subscriptionId"], before["subscriptionId"]);
+    assert_eq!(after["files"], json!([]));
+
+    let clean = handle(&bridge, &mut session, &root, &[], request(false)).await;
+    assert_eq!(
+        payload(&clean[0], "checkout_commit_response")["success"],
+        false
+    );
+    assert_eq!(git_read(&["rev-list", "--count", "HEAD"]), "3\n");
+}
+
 fn capture_binary(frames: &[Frame]) -> Vec<Vec<u8>> {
     use std::io::Write;
     let file = std::env::var_os("PILSNER_TEST_WIRE_BINARY").map(|path| {

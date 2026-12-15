@@ -1,6 +1,7 @@
 //! Workspace file and Git messages for the Paseo v0.21.3 session protocol.
 mod diff;
 mod files;
+mod git;
 
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -50,7 +51,9 @@ impl Bridge {
         accepts_binary: bool,
     ) -> Option<Vec<Frame>> {
         let kind = message["type"].as_str()?;
-        if matches!(
+        if kind == "checkout_commit_request" {
+            Some(vec![git::commit(self, roots, blocked, message).await])
+        } else if matches!(
             kind,
             "file_explorer_request"
                 | "fs.file.subscribe.request"
