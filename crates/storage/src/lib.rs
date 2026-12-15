@@ -1,5 +1,6 @@
 //! SQLite state for a single host. Commands hold no transaction across external work.
 mod backup;
+mod diagnostics;
 mod history;
 pub use history::{HistoryPage, HistoryRow};
 mod records;

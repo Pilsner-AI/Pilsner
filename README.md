@@ -21,6 +21,7 @@ Build from the repository root:
     pilsner run --provider codex --workspace WORKSPACE_ID "Summarize this repository"
     pilsner ls
     pilsner logs AGENT_ID
+    pilsner daemon diagnostics
     pilsner daemon stop
 
 Use installed, authenticated providers. Set PILSNER_HOME or pass --home for
@@ -28,6 +29,11 @@ separate installations. The default is ~/.pilsner; the default bind address is
 127.0.0.1:7878. Create dedicated homes with permissions 0700. A host can use
 127.0.0.1:0 to choose an available port. The local CLI reads its actual endpoint.
 Use --json for script output and --key to preserve operation identity on retry.
+
+The local owner can run `pilsner --json daemon diagnostics` to check host
+memory on Linux, queue depth, prompts on hold, unresolved rewinds and running
+terminals or services. The report omits prompts, paths, commands and session
+identifiers. Inspecting a host does not launch a terminal worker.
 
 Use `pilsner provider list --workspace WORKSPACE_ID` to inspect cached provider
 models, modes and availability. Run `pilsner provider refresh --workspace WORKSPACE_ID codex`

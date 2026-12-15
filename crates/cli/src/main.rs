@@ -150,6 +150,8 @@ enum Daemon {
     Stop,
     Restart(Start),
     Status,
+    /// Show aggregate queue, recovery, storage and process statistics.
+    Diagnostics,
     Reload,
 }
 #[derive(Subcommand)]
@@ -653,6 +655,7 @@ async fn execute(cli: Cli) -> Result<()> {
     let mut follow = false;
     let (action, args) = match command {
         Command::Daemon(Daemon::Status) => ("status", json!({})),
+        Command::Daemon(Daemon::Diagnostics) => ("daemon.diagnostics", json!({})),
         Command::Daemon(Daemon::Stop) => ("daemon.stop", json!({})),
         Command::Daemon(Daemon::Reload) => ("reload", json!({})),
         Command::Project(Project::List) => ("project.list", json!({})),

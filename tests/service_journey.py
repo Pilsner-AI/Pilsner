@@ -121,6 +121,11 @@ def journey(binary, fixture):
             assert session["port"] == port
             assert local_body(port) == token
 
+            stats = run("daemon", "diagnostics")
+            worker = stats["terminalWorker"]
+            assert worker["runningScripts"] == worker["runningServices"] == 1
+            for private in (workspace, terminal, token, str(root)):
+                assert private not in json.dumps(stats)
             restarted = run("daemon", "restart")
             assert restarted["pid"] != original["pid"]
             assert restarted["serverId"] == original["serverId"]
@@ -147,6 +152,8 @@ def journey(binary, fixture):
             command("exit")
             stopped = eventually("natural service exit", inventory, lambda row: row["lifecycle"] == "stopped")
             assert (stopped["health"], stopped["port"], stopped["exitCode"]) == (None, None, 7), stopped
+            exited = run("daemon", "diagnostics")["terminalWorker"]
+            assert exited["runningScripts"] == exited["runningServices"] == 0
             print("PASS: trusted loopback service survived daemon restart, recovered listener health, and reported exit.")
         finally:
             command("exit")

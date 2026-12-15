@@ -145,6 +145,7 @@ impl Host {
                 self.script_action(&principal, method, &request).await
             }
             "provider.usage" => self.usage_reports(args).await,
+            "daemon.diagnostics" => self.diagnostics(&principal).await,
             "status" => Ok(
                 json!({"status":"running","serverId":self.server_id,"version":env!("CARGO_PKG_VERSION"),"pid":std::process::id()}),
             ),

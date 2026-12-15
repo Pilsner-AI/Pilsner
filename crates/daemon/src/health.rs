@@ -123,16 +123,22 @@ impl Monitor {
 }
 
 impl Host {
-    async fn worker_inventory(&self) -> Result<BTreeMap<String, Vec<ScriptInfo>>> {
+    pub(super) async fn existing_worker(&self) -> Result<Option<TerminalClient>> {
         let path = self.home.join("runtime/worker.json");
         if !tokio::fs::try_exists(&path).await? {
-            return Ok(BTreeMap::new());
+            return Ok(None);
         }
         // Inspection must not start an unrequested worker.
         let descriptor =
             tokio::task::spawn_blocking(move || WorkerDescriptor::read(&path)).await??;
-        let client = TerminalClient::connect(descriptor).await?;
-        Ok(client.script_inventory().await?)
+        Ok(Some(TerminalClient::connect(descriptor).await?))
+    }
+
+    async fn worker_inventory(&self) -> Result<BTreeMap<String, Vec<ScriptInfo>>> {
+        match self.existing_worker().await? {
+            Some(client) => Ok(client.script_inventory().await?),
+            None => Ok(BTreeMap::new()),
+        }
     }
 
     pub(super) async fn watch_scripts(self: Arc<Self>) {

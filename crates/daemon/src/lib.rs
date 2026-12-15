@@ -2,6 +2,7 @@
 pub mod access;
 mod agent_config;
 mod config;
+mod diagnostics;
 mod dispatch;
 mod execution;
 mod health;
@@ -61,6 +62,7 @@ impl Database {
 }
 
 struct Host {
+    started: std::time::Instant,
     policy: Arc<dyn access::AccessPolicy>,
     grants: access::DispatchGrants,
     db: Database,
@@ -139,6 +141,7 @@ pub async fn serve_with_policy(
     let token = config::local_token(&runtime)?;
     let (stop, mut stopping) = watch::channel(false);
     let host = Arc::new(Host {
+        started: std::time::Instant::now(),
         usage: pilsner_usage::UsageService::new(&home, true),
         policy,
         grants: Default::default(),

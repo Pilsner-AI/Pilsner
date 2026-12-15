@@ -162,7 +162,10 @@ impl Deployment {
         {
             return Ok(());
         }
-        if method == "daemon.stop" {
+        if matches!(
+            method,
+            "daemon.stop" | "daemon.diagnostics" | "diagnostics.request"
+        ) {
             ensure!(
                 matches!(origin, Origin::Local | Origin::ManagedLocal),
                 "local owner required"

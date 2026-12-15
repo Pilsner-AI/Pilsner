@@ -55,6 +55,12 @@ try{
   await once(ws,"message");
   assert.equal(WSOutboundMessageSchema.parse(inbox.shift()).message.payload.status,"server_info");
   await rpc("get_daemon_config_request");
+  const { diagnostic } = await rpc("diagnostics.request");
+  const summary = JSON.parse(diagnostic);
+  assert.equal(summary.process.pid, cli("daemon", "status").pid);
+  assert.ok(summary.runtime.connections >= 1);
+  assert.equal(summary.terminalWorker.state, "absent");
+  assert.ok(!diagnostic.includes(home) && !diagnostic.includes(hello.auth.token));
   await helloContract(listen,hello);
   const {workspace}=await rpc("workspace.create.request",{source:{kind:"directory",path:cwd}});
   assert.equal((await rpc("project.list.request")).projects[0].projectRootPath,cwd);

@@ -37,6 +37,18 @@ Use the same key with the same inputs after an ambiguous creation result. The
 Rust SDK correlates responses, and the CLI exposes --key. SSH carries this
 subset with a bounded length prefix; see crates/client/SSH.md.
 
+The local owner's `daemon.diagnostics` action returns a structured snapshot.
+The compatible `diagnostics.request` returns the same JSON as a string in
+`diagnostics.response.payload.diagnostic`. A password, paired device or
+organization session cannot request this owner report. Unlike the upstream
+report, it excludes environment values and log lines. The process section
+includes the PID and, when available on Linux, RSS, peak RSS and thread count.
+Runtime counts include the requesting direct connection. SQLite counters
+share a read-only transaction; worker and process samples are independent.
+An absent worker is distinct from an unavailable one (two-second deadline).
+Older workers may omit script counts. These are observations, not a durable
+record or proof that an external operation completed.
+
 The compatibility codec is apps/workspace/packages/protocol/src/messages.ts.
 Legacy create_agent_request receives status agent_created or agent_create_failed;
 agent.create.request receives agent.create.response. Preserve clientMessageId

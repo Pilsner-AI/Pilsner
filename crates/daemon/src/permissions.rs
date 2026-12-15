@@ -5,6 +5,10 @@ use pilsner_runtime::{PermissionChoice, PermissionEvent, PermissionId, Permissio
 #[derive(Default, Clone)]
 pub(super) struct Pending(Arc<std::sync::Mutex<HashMap<PermissionId, PermissionRequest>>>);
 impl Pending {
+    pub fn count(&self) -> usize {
+        self.0.lock().unwrap().len()
+    }
+
     pub fn list(&self) -> Vec<PermissionRequest> {
         self.0.lock().unwrap().values().cloned().collect()
     }

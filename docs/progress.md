@@ -58,6 +58,7 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 | 3c63e3f | Simulated Pilsner and both pinned Paseo handshakes, typed rejection and redaction, 17 MiB direct frame, plus SSH regression | crates/client/tests/connection.rs and tests/ssh_journey.py |
 | 09b2b8f | Killed the isolated foreground daemon during a provider turn and during an unacknowledged fork. Partial output survived, queued work stayed held, and no external effect was automatically repeated. | tests/crash_journey.py |
 | Direct connections | Pinned codec verified legacy close-only clients, both rejection capabilities, duplicate hellos, unsupported versions and a 17 MiB single frame to the host. 140 Community tests passed; four external PostgreSQL cases are separate. Chromium reconnect and managed-host checks passed. | apps/workspace/scripts/test-support/hello-contract.mjs |
+| Owner diagnostics | Read-only SQLite snapshot, queue pressure, held work, uncertain rewind and permission counters. Verified absent, unreadable, attached and restarted workers, including a service exit. The pinned client decoded the text report without host paths or credentials. | tests/host_journey.py, tests/crash_journey.py, tests/service_journey.py and apps/workspace/scripts/contract-host.mjs |
 
 The Rust tests and WebSocket contract run against synthetic providers, temporary
 worktrees and loopback services. The SSH fixture does not contact a real SSH server.

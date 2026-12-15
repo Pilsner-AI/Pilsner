@@ -10925,9 +10925,11 @@
     "capability": "diagnostics.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-host.mjs"
+    ]
   },
   {
     "id": "WIRE-4706407155D8",
@@ -14714,9 +14716,11 @@
     "capability": "diagnostics.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-host.mjs"
+    ]
   },
   {
     "id": "WIRE-FA682865512D",

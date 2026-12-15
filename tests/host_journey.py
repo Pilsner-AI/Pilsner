@@ -69,6 +69,17 @@ print("local/fixture-model")
         live = run("daemon", "start")
         assert run("daemon", "status") == live
         assert run("daemon", "start") == live
+        stats = run("daemon", "diagnostics")
+        assert stats["process"]["pid"] == live["pid"]
+        assert stats["storage"]["schemaVersion"] >= stats["storage"]["minimumReader"] > 0
+        assert stats["storage"]["databaseBytes"] > 0 and stats["storage"]["walBytes"] >= 0
+        assert stats["terminalWorker"] == {"state": "absent"}
+        record = home / "runtime/worker.json"
+        assert not record.exists()
+        record.write_text("invalid-worker-descriptor")
+        assert run("daemon", "diagnostics")["terminalWorker"] == {"state": "unavailable"}
+        assert record.read_text() == "invalid-worker-descriptor"
+        record.unlink()
         ws = run("--key", "create-1", "workspace", "create", str(checkout))
         assert run("--key", "create-1", "workspace", "create", str(checkout)) == ws
         def catalog(action, *providers):
@@ -95,11 +106,15 @@ print("local/fixture-model")
         assert len(run("ls")) == 1
         decision_agent = run("run", "--workspace", ws["id"], "--no-wait", "--provider", "approvals", "ask")["id"]
         request = eventually(lambda: run("permission","list",decision_agent),bool)[0]
+        waiting = run("daemon", "diagnostics")
+        assert waiting["runtime"]["pendingPermissions"] == 1
+        assert "echo fixture" not in json.dumps(waiting)
         assert "allow_once" in request["choices"]
         run("permission","resolve",agent["id"],request["id"],"allow-once",fail=True)
         assert run("permission","resolve",decision_agent,request["id"],"allow-once")["resolved"]
         run("permission","resolve",decision_agent,request["id"],"allow-once",fail=True)
         assert run("wait",decision_agent)["status"]=="idle"
+        assert run("daemon", "diagnostics")["runtime"]["pendingPermissions"] == 0
         assert run("permission","list",decision_agent)==[]
         assert "echo fixture" not in str(run("logs",decision_agent))
         term = run("terminal","create","--cwd",str(checkout),"--program","/bin/sh")
@@ -112,6 +127,9 @@ print("local/fixture-model")
         assert run("permission","list",decision_agent)==[]
         run("permission","resolve",decision_agent,request["id"],"allow-once",fail=True)
         assert "2476" in run("terminal","capture",term["id"])["text"]
+        pty = run("daemon", "diagnostics")["terminalWorker"]
+        assert pty["state"] == "connected" and pty["runningTerminals"] == 1
+        assert pty["runningScripts"] == pty["runningServices"] == 0
         run("terminal","close",term["id"])
         run("send",agent["id"],"again")
         assert run("wait",agent["id"])["status"] == "idle"

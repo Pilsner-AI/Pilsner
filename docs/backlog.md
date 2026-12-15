@@ -8,7 +8,7 @@ are not a percent-complete estimate.
 | Milestone | Remaining work, in dependency order |
 | --- | --- |
 | M0 | Verify private GitHub runner scheduling, dependency snapshot submission, Dependabot execution and repository security switches using repository administration access. Complete reference captures, attribution inventory and upstream baselines. |
-| M1 | Complete capability negotiation and real-host migration interoperability with both reference releases, resource diagnostics and full-home restore rehearsal. Validate physical-socket fairness under concurrent large transfers and crash during initial resource reservation. |
+| M1 | Complete capability negotiation and real-host migration interoperability with both reference releases and full-home restore rehearsal. Validate physical-socket fairness under concurrent large transfers and crash during initial resource reservation. |
 | M2 | Connect remaining provider-specific options, OpenCode variants, ACP extensions and account usage sources. Verify rich queued attachments, agent senders, non-Codex rewind, file restoration, child sessions, runtime resumption and permission coverage. Close graphical worktree/service and forge gaps. Qualify Codex rewind and other providers on separate test accounts. |
 | M3 | Complete native bindings, draft/cache recovery, incremental paging, Markdown, tabs, browser surfaces, source control review and remaining desktop/mobile interaction paths. Profile representative projects. |
 | M4 | Finish bundled usage/tunnel equivalents, voice, notifications, mobile packaging, SDK compatibility, cross-host workflows and background helpers. Validate very large, interrupted, and mixed-provider imports, including client exports and unsupported native references. |

@@ -193,6 +193,13 @@ async fn handle(
             "subscription.release.response",
             json!({"subscriptionId":m["subscriptionId"]}),
         )),
+        "diagnostics.request" => {
+            let summary = h.diagnostics(principal).await?;
+            Ok(frame(
+                "diagnostics.response",
+                json!({"diagnostic":serde_json::to_string_pretty(&summary)?}),
+            ))
+        }
         "get_daemon_config_request" => Ok(frame(
             "get_daemon_config_response",
             json!({"config":{"mcp":{"injectIntoAgents":false},"pluginsEnabled":false,"browserTools":{"enabled":false},"providers":{},"idleRuntimeCleanup":true}}),

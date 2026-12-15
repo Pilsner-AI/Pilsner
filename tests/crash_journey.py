@@ -112,6 +112,14 @@ def turn_crash(host):
     receipt_args = ("--key", "crash-queued-receipt", "send", agent, queued)
     receipt = host.run(*receipt_args)
     before = host.run("queue", "list", agent)
+    diagnostics = host.run("daemon", "diagnostics")
+    assert diagnostics["storage"]["prompts"]["pending"] == 1
+    assert diagnostics["storage"]["prompts"]["started"] == 1
+    assert diagnostics["runtime"]["agentWorkers"] == 1
+    assert diagnostics["runtime"]["connections"] >= 1
+    assert diagnostics["runtime"]["databaseQueue"]["capacity"] > 0
+    for secret in [held, queued, agent, "synthetic-crash-thread", str(host.home)]:
+        assert secret not in json.dumps(diagnostics)
     assert [(row["id"], row["held"], row["prompt"]) for row in before if not row.get("dispatching")] == [
         (receipt["messageId"], False, queued)
     ], before
@@ -126,6 +134,10 @@ def turn_crash(host):
     assert host.run("agent", "inspect", agent)["sessionId"] == "synthetic-crash-thread"
 
     pending = lambda: host.run("queue", "list", agent)
+    recovered = host.run("daemon", "diagnostics")
+    assert recovered["storage"]["prompts"]["held"] == 1
+    assert recovered["storage"]["prompts"]["started"] == 0
+    assert recovered["runtime"]["agentWorkers"] == 0
     assert [(row["id"], row["held"]) for row in pending()] == [(receipt["messageId"], True)]
     retry = host.run(*receipt_args)
     assert retry["messageId"] == receipt["messageId"]
@@ -163,6 +175,7 @@ def rewind_crash(host):
         try:
             eventually(host.calls, lambda calls: any(row["method"] == "thread/fork" for row in calls))
             assert request.poll() is None
+            assert host.run("daemon", "diagnostics")["storage"]["rewinds"] == {"pending": 1, "needsReview": 0}
             host.crash()
             assert request.wait(timeout=10) != 0
         finally:
@@ -175,6 +188,7 @@ def rewind_crash(host):
     status_params = json.dumps({"id": agent})
     status = host.run("rpc", "agent.rewind.status", status_params)
     assert status["needsReview"] and status["requestId"] == "unknown-rewind", status
+    assert host.run("daemon", "diagnostics")["storage"]["rewinds"] == {"pending": 0, "needsReview": 1}
     assert host.run("logs", agent) == before
     assert host.run("agent", "inspect", agent)["sessionId"] == "synthetic-crash-thread"
     blocked = host.run("send", agent, "blocked recovery", fail=True)
@@ -190,6 +204,7 @@ def rewind_crash(host):
         "id": agent, "requestId": status["requestId"],
     }))
     assert not host.run("rpc", "agent.rewind.status", status_params)["needsReview"]
+    assert host.run("daemon", "diagnostics")["storage"]["rewinds"] == {"pending": 0, "needsReview": 0}
     host.run("send", agent, "continue original thread")
     host.run("wait", agent)
     assert [row["data"]["text"] for row in host.run("logs", agent) if row["kind"] == "user_message"] == [
