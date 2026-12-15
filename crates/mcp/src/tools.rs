@@ -173,6 +173,7 @@ pub fn definitions() -> Value {
     // Keep the legacy archived-only call discoverable on the shared name.
     workspace_tools[0]["inputSchema"]["properties"]["archived"] = json!({"type":"boolean","description":"Legacy archive listing; cannot be combined with directory filters."});
     tools.extend(workspace_tools);
+    tools.extend(super::scripts::definitions());
     json!({"tools":tools})
 }
 

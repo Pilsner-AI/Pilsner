@@ -1,4 +1,5 @@
 //! A bounded newline-delimited JSON-RPC server on standard I/O.
+mod scripts;
 mod tools;
 mod workspaces;
 
@@ -160,9 +161,13 @@ impl Server {
                     .get("arguments")
                     .cloned()
                     .unwrap_or_else(|| json!({}));
-                let modern = tools::workspace_tool(name)
-                    && !(name == "list_workspaces" && args.get("archived").is_some());
-                let prepared = if modern {
+                let script_tool = scripts::handles(name);
+                let modern = script_tool
+                    || (tools::workspace_tool(name)
+                        && !(name == "list_workspaces" && args.get("archived").is_some()));
+                let prepared = if script_tool {
+                    scripts::prepare(name, args)
+                } else if modern {
                     workspaces::prepare(name, args)
                 } else {
                     tools::prepare(name, args)
@@ -186,7 +191,14 @@ impl Server {
                     args["workspaceId"] = json!(workspace);
                 }
                 let key = format!("mcp-{}", Uuid::new_v4().simple());
-                match self.cli.request(rpc, &args, &key).await {
+                let reply = self.cli.request(rpc, &args, &key).await.and_then(|result| {
+                    if script_tool {
+                        scripts::project(rpc, result).map_err(anyhow::Error::msg)
+                    } else {
+                        Ok(result)
+                    }
+                });
+                match reply {
                     Ok(mut result) => {
                         if name == "rename_workspace" {
                             result = json!({"success":true,"workspaceId":result["workspaceId"],"title":result["title"]});
