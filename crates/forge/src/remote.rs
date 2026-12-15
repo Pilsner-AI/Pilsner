@@ -129,7 +129,7 @@ impl Repository {
     }
 }
 
-fn piece(v: &str) -> bool {
+pub(crate) fn piece(v: &str) -> bool {
     !v.is_empty()
         && v.len() <= 128
         && v != "."

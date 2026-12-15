@@ -5,6 +5,8 @@ mod model;
 mod parse;
 mod read;
 mod remote;
+mod watch;
+pub use watch::{WatchAddress, WatchCheckState, WatchSnapshot, WatchStatus};
 
 pub use bridge::{ForgeAccess, ForgeBridge, ForgeConfig, ForgeHostConfig};
 pub use model::{

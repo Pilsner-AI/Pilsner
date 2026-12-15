@@ -1,7 +1,7 @@
 //! Bind the launch context only after validating the public tool arguments.
 use super::{
-    actions, activity, create, hosts, permissions, providers, schedules, scripts, terminals, tools,
-    workspace_actions, workspaces,
+    actions, activity, change_request_watches, create, hosts, permissions, providers, schedules,
+    scripts, terminals, tools, workspace_actions, workspaces,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -87,6 +87,8 @@ impl Call {
                 reply = Reply::Mode;
             }
             activity::prepare(name, input)?
+        } else if change_request_watches::handles(name) {
+            change_request_watches::prepare(name, input, workspace, agent)?
         } else if schedules::handles(name) {
             schedules::prepare(name, input)?
         } else if actions::handles(name) {

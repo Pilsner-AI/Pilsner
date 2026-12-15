@@ -5,6 +5,7 @@ mod agent_config;
 mod agent_sender;
 mod agent_switch;
 mod attachments;
+mod change_request_watches;
 mod config;
 mod diagnostics;
 mod dispatch;
@@ -96,6 +97,7 @@ struct Host {
     workers: Mutex<HashMap<String, execution::Worker>>,
     terminals: pilsner_terminal_bridge::TerminalCatalog,
     script_ports: Mutex<scripts::Ports>,
+    watches: change_request_watches::Watches,
     health: health::Monitor,
     files: pilsner_workspace_bridge::Bridge,
     index: index::WorkspaceIndex,
@@ -171,6 +173,7 @@ pub async fn serve_with_policy(
         policy,
         grants: Default::default(),
         db: Database::new(store),
+        watches: change_request_watches::Watches::open(&home),
         home,
         server_id: server_id.clone(),
         token,
@@ -248,6 +251,7 @@ pub async fn serve_with_policy(
     };
     config::publish(&runtime, &ep)?;
     let service_monitor = tokio::spawn(host.clone().watch_scripts());
+    let forge_monitor = tokio::spawn(host.clone().poll_watches());
     tracing::info!(listen=%ep.listen,"Pilsner ready");
     let shutdown = host.clone();
     // Small terminal frames must not wait for the previous TCP segment's ACK.
@@ -276,6 +280,7 @@ pub async fn serve_with_policy(
         .await;
     host.request_stop();
     service_monitor.await?;
+    forge_monitor.await?;
     if let Some(task) = relay {
         task.await??;
     }

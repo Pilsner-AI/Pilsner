@@ -793,6 +793,7 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                         let resolves_resource = rpc && (matches!(method, "agent.status" | "agent.update" | "agent.activity")
                             || terminals::handles(method) || mcp_create::handles(method)
                             || mcp_actions::handles(method) || mcp_permissions::handles(method)
+                            || change_request_watches::handles(method)
                             || workspace_actions::handles(method) || schedules::mcp_resolves_resource(method));
                         // MCP schedule aliases use the same checks as graphical requests.
                         let policy_method = if rpc { schedules::mcp_kind(method).unwrap_or(method) } else { method };

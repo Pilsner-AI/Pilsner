@@ -154,7 +154,7 @@ pub(super) fn workspace_tool(name: &str) -> bool {
     )
 }
 
-pub fn definitions() -> Value {
+pub fn definitions(agent_scoped: bool) -> Value {
     let mut tools: Vec<Value> = TOOLS.iter().filter(|tool| !workspace_tool(tool.name)).map(|tool| {
         let properties: serde_json::Map<String, Value> = tool.fields.iter().map(|field| {
             let value = match field.kind {
@@ -191,6 +191,9 @@ pub fn definitions() -> Value {
     tools.extend(super::terminals::definitions());
     tools.extend(super::create::definitions());
     tools.extend(super::workspace_actions::definitions());
+    if agent_scoped {
+        tools.extend(super::change_request_watches::definitions());
+    }
     for tool in &mut tools {
         if tool["name"].as_str().is_some_and(super::call::keyed) {
             tool["inputSchema"]["properties"]["idempotencyKey"] = json!({

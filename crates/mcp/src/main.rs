@@ -2,6 +2,7 @@
 mod actions;
 mod activity;
 mod call;
+mod change_request_watches;
 mod create;
 mod hosts;
 mod permissions;
@@ -165,7 +166,9 @@ impl Server {
                     "initialize the MCP session first",
                 ));
             }
-            "tools/list" => tools::definitions(),
+            "tools/list" => {
+                tools::definitions(self.agent_id.is_some() && self.workspace_id.is_some())
+            }
             "tools/call" => {
                 let Some(name) = params["name"].as_str() else {
                     return Some(error(id.clone(), -32602, "tool name is required"));

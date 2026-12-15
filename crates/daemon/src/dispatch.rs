@@ -156,6 +156,9 @@ impl Host {
         if super::index::handles_rpc(action) {
             return self.index_rpc(action, &args).await;
         }
+        if change_request_watches::handles(action) {
+            return self.mcp_watch(principal, action, args).await;
+        }
         if mcp_create::handles(action) {
             return self.mcp_create(principal, args, key).await;
         }

@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
+    sync::Arc,
     time::Duration,
 };
 
@@ -51,6 +52,7 @@ pub enum ForgeAccess {
 #[derive(Clone)]
 pub struct ForgeBridge {
     client: ForgeClient,
+    configuration: Arc<()>,
     network: bool,
     writes: bool,
 }
@@ -114,9 +116,32 @@ impl ForgeBridge {
             .with_writes(config.allow_writes);
         Ok(Self {
             client,
+            configuration: Arc::new(()),
             network: config.allow_network,
             writes: config.allow_writes,
         })
+    }
+
+    pub async fn watch_repository(&self, cwd: &Path) -> Result<Repository> {
+        self.client
+            .discover(cwd)
+            .await?
+            .context("no configured forge remote for this workspace")
+    }
+    pub fn same_configuration(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.configuration, &other.configuration)
+    }
+    pub fn watch_enabled(&self) -> bool {
+        self.network
+    }
+    pub async fn watch_snapshot(
+        &self,
+        repo: &Repository,
+        cwd: &Path,
+        number: u64,
+    ) -> Result<crate::WatchSnapshot> {
+        ensure!(self.network, "forge network access is disabled");
+        self.client.watch_snapshot(repo, cwd, number).await
     }
 
     pub fn handles_wire(message_type: &str) -> bool {
