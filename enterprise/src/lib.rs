@@ -1,8 +1,12 @@
 #![forbid(unsafe_code)]
 
+pub mod approval;
+pub mod audit_policy;
 mod console;
 pub mod enrollment;
 pub mod gate;
+#[cfg(feature = "managed-hooks")]
+pub mod hooks;
 pub mod http;
 pub mod identity;
 pub mod license;
@@ -87,12 +91,14 @@ impl Trust {
 pub enum Domain {
     License,
     PolicyLease,
+    ManagedHook,
 }
 
 fn signing_prefix(domain: Domain) -> &'static [u8] {
     match domain {
         Domain::License => b"pilsner-enterprise/license/v1\0",
         Domain::PolicyLease => b"pilsner-enterprise/policy-lease/v1\0",
+        Domain::ManagedHook => b"pilsner-enterprise/managed-hook/v1\0",
     }
 }
 

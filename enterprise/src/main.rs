@@ -64,6 +64,9 @@ enum Command {
         #[arg(long, default_value_t = 100)]
         limit: u32,
     },
+    AuditPrune {
+        organization: String,
+    },
     MintEnrollment {
         organization: String,
         machine: String,
@@ -116,6 +119,9 @@ enum Command {
         credentials_file: PathBuf,
         #[arg(long)]
         sso_file: Option<PathBuf>,
+        #[cfg(feature = "managed-hooks")]
+        #[arg(long)]
+        hook_trust_file: Option<PathBuf>,
     },
 }
 
@@ -287,6 +293,7 @@ async fn main() -> Result<()> {
                 .map_err(|_| anyhow::anyhow!("invalid audit sink configuration"))?;
             print(sink.deliver(&store, &organization, limit).await?)
         }
+        Command::AuditPrune { organization } => print(store.prune_audit(&organization, now)?),
         Command::MintEnrollment {
             organization,
             machine,
@@ -335,6 +342,8 @@ async fn main() -> Result<()> {
             listen,
             credentials_file,
             sso_file,
+            #[cfg(feature = "managed-hooks")]
+            hook_trust_file,
         } => {
             ensure!(
                 listen.ip().is_loopback(),
@@ -349,7 +358,17 @@ async fn main() -> Result<()> {
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             let store = Arc::new(store);
-            let mut app = Management::new(store.clone(), credentials)?.router();
+            let management = Management::new(store.clone(), credentials)?;
+            #[cfg(feature = "managed-hooks")]
+            let management = if let Some(path) = hook_trust_file {
+                use pilsner_enterprise::hooks::{HookRuntime, HookTrust};
+                let hook_keys =
+                    serde_json::from_str(&read(&path)?).context("invalid hook trust keys")?;
+                management.with_hooks(HookTrust::new(keys(hook_keys)?)?, HookRuntime::new()?)
+            } else {
+                management
+            };
+            let mut app = management.router();
             if let Some(sso_file) = sso_file {
                 let providers: Vec<Provider> = serde_json::from_str(&read_private(&sso_file)?)
                     .map_err(|_| anyhow::anyhow!("invalid SSO configuration"))?;

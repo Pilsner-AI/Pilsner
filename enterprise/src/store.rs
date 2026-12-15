@@ -1,5 +1,6 @@
 use crate::{
     LicenseError,
+    approval::{ApprovalRequest, consume_approval},
     gate::ManagedRequest,
     license::{LicenseReason, LicenseStatus, LicenseTerms, LicenseVerifier},
     policy::{Decision, PolicyLease, PolicyVerifier},
@@ -53,6 +54,12 @@ pub enum StoreError {
     IdentityNotFound,
     #[error("identity resource conflict")]
     IdentityConflict,
+    #[error("live approval is invalid or unavailable")]
+    InvalidApproval,
+    #[error("managed operation denied by policy")]
+    PolicyDenied,
+    #[error("managed hook is invalid or unavailable")]
+    InvalidHook,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -68,6 +75,10 @@ pub struct AuditEvent {
     pub action: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub decision: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subject_fingerprint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resource_fingerprint: Option<String>,
 }
 
 impl Store {
@@ -76,7 +87,7 @@ impl Store {
         license: LicenseVerifier,
         policy: PolicyVerifier,
     ) -> Result<Self, StoreError> {
-        let db = Connection::open(path)?;
+        let mut db = Connection::open(path)?;
         db.busy_timeout(Duration::from_secs(5))?;
         db.execute_batch(
             "PRAGMA journal_mode = WAL;
@@ -91,6 +102,18 @@ impl Store {
                 machine_id TEXT NOT NULL,
                 signed TEXT NOT NULL,
                 PRIMARY KEY (organization_id, machine_id)
+             ) STRICT;
+             CREATE TABLE IF NOT EXISTS live_approvals (
+                token_hash BLOB PRIMARY KEY, organization_id TEXT NOT NULL,
+                machine_id TEXT NOT NULL, scope_hash BLOB NOT NULL,
+                policy_revision INTEGER NOT NULL, license_revision INTEGER NOT NULL,
+                expires_at INTEGER NOT NULL
+             ) STRICT;
+             CREATE INDEX IF NOT EXISTS approvals_by_org ON live_approvals (organization_id,expires_at);
+             CREATE TABLE IF NOT EXISTS managed_hooks (
+                org TEXT NOT NULL, machine TEXT NOT NULL, repository TEXT NOT NULL, id TEXT NOT NULL,
+                revision INTEGER NOT NULL, signed TEXT NOT NULL, wasm BLOB NOT NULL,
+                PRIMARY KEY (org,machine,repository,id)
              ) STRICT;
              CREATE TABLE IF NOT EXISTS enrollment (
                 organization_id TEXT NOT NULL,
@@ -123,10 +146,18 @@ impl Store {
                 sequence INTEGER PRIMARY KEY REFERENCES audit(sequence),
                 action TEXT NOT NULL, decision TEXT NOT NULL
              ) STRICT;
-             CREATE TABLE IF NOT EXISTS audit_checkpoints (
+             CREATE TABLE IF NOT EXISTS audit_offsets (
                 organization_id TEXT NOT NULL, sink TEXT NOT NULL,
-                sequence INTEGER NOT NULL REFERENCES audit(sequence),
+                sequence INTEGER NOT NULL,
                 PRIMARY KEY (organization_id, sink)
+             ) STRICT;
+             CREATE TABLE IF NOT EXISTS audit_policies (
+                org TEXT PRIMARY KEY, retention_days INTEGER NOT NULL, redact_identifiers INTEGER NOT NULL,
+                pseudonymous_context INTEGER NOT NULL, salt TEXT NOT NULL
+             ) STRICT;
+             CREATE TABLE IF NOT EXISTS audit_context (
+                sequence INTEGER PRIMARY KEY REFERENCES audit(sequence),
+                subject_fingerprint TEXT, resource_fingerprint TEXT
              ) STRICT;
              CREATE TABLE IF NOT EXISTS directory_users (
                 org TEXT NOT NULL, id TEXT NOT NULL, user_name TEXT NOT NULL COLLATE NOCASE,
@@ -161,6 +192,13 @@ impl Store {
                 PRIMARY KEY (org,provider,state_hash)
              ) STRICT;",
         )?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let legacy: bool = tx.query_row("SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='audit_checkpoints')", [], |row| row.get(0))?;
+        if legacy {
+            tx.execute_batch("INSERT OR IGNORE INTO audit_offsets SELECT organization_id,sink,sequence FROM audit_checkpoints;
+                DROP TABLE audit_checkpoints;")?;
+        }
+        tx.commit()?;
         Ok(Self {
             db: Mutex::new(db),
             directory_writes: Mutex::new(()),
@@ -392,14 +430,60 @@ impl Store {
         request: &ManagedRequest<'_>,
         now: i64,
     ) -> Result<Decision, StoreError> {
+        self.evaluate_managed_with_approval(org_id, machine_id, request, None, now)
+    }
+
+    pub fn evaluate_managed_with_approval(
+        &self,
+        org_id: &str,
+        machine_id: &str,
+        request: &ManagedRequest<'_>,
+        approval: Option<&str>,
+        now: i64,
+    ) -> Result<Decision, StoreError> {
         let mut conn = self.conn()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let (decision, revision) = self.with_policy(&tx, org_id, machine_id, now, |lease| {
+        let decision = self.authorize_managed(&tx, org_id, machine_id, request, approval, now)?;
+        tx.commit()?;
+        Ok(decision)
+    }
+
+    pub(crate) fn authorize_managed(
+        &self,
+        tx: &Transaction<'_>,
+        org_id: &str,
+        machine_id: &str,
+        request: &ManagedRequest<'_>,
+        approval: Option<&str>,
+        now: i64,
+    ) -> Result<Decision, StoreError> {
+        let mut license_revision = 0;
+        let (mut decision, revision) = self.with_policy(tx, org_id, machine_id, now, |lease| {
+            license_revision = lease.license_revision;
             lease.managed_decision(request)
         })?;
+        let granted = if decision == Decision::LiveApprovalRequired
+            && let Some(token) = approval
+        {
+            let scope = ApprovalRequest::from_managed(request);
+            consume_approval(
+                tx,
+                org_id,
+                machine_id,
+                &scope,
+                (revision, license_revision),
+                token,
+                now,
+            )?
+        } else {
+            false
+        };
+        if granted {
+            decision = Decision::Allow;
+        }
         if decision != Decision::Community {
             Self::audit(
-                &tx,
+                tx,
                 now,
                 org_id,
                 Some(machine_id),
@@ -411,15 +495,19 @@ impl Store {
                 params![
                     tx.last_insert_rowid(),
                     request.action.as_str(),
-                    decision.as_str()
+                    if granted {
+                        "approved_live"
+                    } else {
+                        decision.as_str()
+                    }
                 ],
             )?;
+            crate::audit_policy::record_context(tx, org_id, request, tx.last_insert_rowid())?;
         }
-        tx.commit()?;
         Ok(decision)
     }
 
-    fn with_policy(
+    pub(crate) fn with_policy(
         &self,
         tx: &Transaction<'_>,
         org_id: &str,
@@ -461,7 +549,7 @@ impl Store {
     ) -> Result<(), StoreError> {
         tx.execute(
             "INSERT INTO audit (at, organization_id, machine_id, kind, revision)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
+             VALUES (?1, ?2, CASE WHEN EXISTS(SELECT 1 FROM audit_policies WHERE org=?2 AND redact_identifiers) THEN NULL ELSE ?3 END, ?4, ?5)",
             params![now, org_id, machine, kind, revision as i64],
         )?;
         Ok(())
@@ -478,8 +566,9 @@ impl Store {
         Self::audit(tx, now, org, None, kind, revision)?;
         if let Some(object_id) = object_id {
             tx.execute(
-                "INSERT INTO audit_targets (sequence, object_id) VALUES (?1, ?2)",
-                params![tx.last_insert_rowid(), object_id],
+                "INSERT INTO audit_targets (sequence, object_id)
+                 SELECT ?1, ?2 WHERE NOT EXISTS(SELECT 1 FROM audit_policies WHERE org=?3 AND redact_identifiers)",
+                params![tx.last_insert_rowid(), object_id, org],
             )?;
         }
         Ok(())
@@ -497,9 +586,10 @@ impl Store {
         let conn = self.conn()?;
         let mut stmt = conn.prepare(
             "SELECT a.sequence, a.at, a.organization_id, a.machine_id, a.kind, a.revision,
-                    t.object_id, d.action, d.decision
+                    t.object_id, d.action, d.decision, c.subject_fingerprint, c.resource_fingerprint
              FROM audit a LEFT JOIN audit_targets t ON t.sequence = a.sequence
              LEFT JOIN audit_decisions d ON d.sequence = a.sequence
+             LEFT JOIN audit_context c ON c.sequence = a.sequence
              WHERE a.organization_id = ?1 AND a.sequence > ?2
              ORDER BY a.sequence LIMIT ?3",
         )?;
@@ -514,6 +604,8 @@ impl Store {
                 object_id: row.get(6)?,
                 action: row.get(7)?,
                 decision: row.get(8)?,
+                subject_fingerprint: row.get(9)?,
+                resource_fingerprint: row.get(10)?,
             })
         })?;
         Ok(items.collect::<Result<_, _>>()?)
@@ -526,7 +618,7 @@ impl Store {
         Ok(self
             .conn()?
             .query_row(
-                "SELECT sequence FROM audit_checkpoints WHERE organization_id=?1 AND sink=?2",
+                "SELECT sequence FROM audit_offsets WHERE organization_id=?1 AND sink=?2",
                 params![org, sink],
                 |row| row.get(0),
             )
@@ -541,10 +633,10 @@ impl Store {
         sequence: i64,
     ) -> Result<(), StoreError> {
         let rows = self.conn()?.execute(
-            "INSERT INTO audit_checkpoints (organization_id, sink, sequence)
+            "INSERT INTO audit_offsets (organization_id, sink, sequence)
              SELECT organization_id, ?2, sequence FROM audit WHERE organization_id=?1 AND sequence=?3
              ON CONFLICT (organization_id, sink) DO UPDATE
-             SET sequence=max(excluded.sequence, audit_checkpoints.sequence)",
+             SET sequence=max(excluded.sequence, audit_offsets.sequence)",
             params![org, sink, sequence],
         )?;
         if rows == 1 {
