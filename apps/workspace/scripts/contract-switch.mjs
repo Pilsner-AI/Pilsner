@@ -181,6 +181,7 @@ const fixtures = {
   hold: "Hold Pi before switching",
   toCodex: "Bring the thread back to Codex",
   followCodex: "Plain Codex follow-up",
+  sameCodex: "Keep the current Codex session",
 };
 
 function handoff(row, provider, prompt, prior, budget) {
@@ -204,8 +205,8 @@ try {
   const agent = cli("run", "--workspace", workspaceId, fixtures.initial);
   const id = agent.id;
   let wire = await connect();
-  const timeline = () =>
-    wire.rpc("fetch_agent_timeline_request", { agentId: id });
+  const timeline = (args = {}) =>
+    wire.rpc("fetch_agent_timeline_request", { agentId: id, ...args });
   const directory = async () =>
     (await wire.rpc("fetch_agents_request", { scope: "active" })).entries
       .map(({ agent }) => agent)
@@ -228,7 +229,12 @@ try {
     const mark = marks.at(-1);
     assert.equal(mark.item.fromProvider, from);
     assert.equal(mark.item.toProvider, to);
-    assert.equal(view.activeSegmentStartSeq, mark.seq);
+    assert.ok(mark.seqStart > 0);
+    assert.equal(mark.seqEnd, mark.seqStart);
+    assert.equal(view.activeSegmentStartSeq, mark.seqStart);
+    assert.deepEqual(mark.sourceSeqRanges, [
+      { startSeq: mark.seqStart, endSeq: mark.seqEnd },
+    ]);
     assert.ok(mark.item.context.includedItems > 0);
     assert.ok(mark.item.context.budgetChars > 0);
     assert.ok(mark.item.context.charCount <= mark.item.context.budgetChars);
@@ -283,6 +289,18 @@ try {
       cli("logs", id).some((row) => row.data.text === "Pi fixture is holding"),
     "Pi turn never started",
   );
+  const busy = await change({
+    provider: "codex",
+    messageId: randomUUID(),
+    text: "Busy direct switch must be rejected",
+  });
+  assert.equal(busy.accepted, false, JSON.stringify(busy));
+  assert.ok(busy.error);
+  assert.deepEqual(await queued(), []);
+  assert.equal((await directory()).provider, "pi");
+  assert.equal(nativePrompts().length, 4);
+  await segment("codex", "pi", 1);
+
   const back = {
     provider: "codex",
     messageId: randomUUID(),
@@ -357,7 +375,81 @@ try {
   const userText = (await timeline()).entries
     .filter(({ item }) => item.type === "user_message")
     .map(({ item }) => item.text);
-  assert.deepEqual(userText, Object.values(fixtures));
+  assert.deepEqual(userText, Object.values(fixtures).slice(0, -1));
+
+  const beforeSameProvider = (await timeline()).activeSegmentStartSeq;
+  const same = await change({
+    provider: "codex",
+    messageId: randomUUID(),
+    text: fixtures.sameCodex,
+  });
+  assert.equal(same.accepted, true, JSON.stringify(same));
+  assert.equal(cli("wait", id).status, "idle");
+  assert.deepEqual(nativePrompts()[6], {
+    provider: "codex",
+    method: "prompt",
+    session: resumed.session,
+    prompt: fixtures.sameCodex,
+  });
+  assert.equal(cli("agent", "inspect", id).sessionId, resumed.session);
+  assert.equal(
+    calls().filter(({ method }) => method === "thread/start").length,
+    2,
+  );
+  await segment("pi", "codex", 2);
+  assert.equal((await timeline()).activeSegmentStartSeq, beforeSameProvider);
+
+  const pages = [];
+  let cursor;
+  for (let i = 0; i < 50; i++) {
+    const page = await timeline({
+      direction: cursor ? "before" : "tail",
+      ...(cursor ? { cursor } : {}),
+      limit: 2,
+      projection: "canonical",
+    });
+    assert.equal(page.error, null);
+    assert.equal(page.activeSegmentStartSeq, beforeSameProvider);
+    if (cursor && page.endCursor) assert.ok(page.endCursor.seq < cursor.seq);
+    pages.unshift(page.entries);
+    if (!page.hasOlder) break;
+    assert.ok(page.startCursor);
+    cursor = page.startCursor;
+    assert.ok(i < 49, "Timeline pagination did not finish");
+  }
+  assert.ok(pages.length > 1);
+  const entries = pages.flat();
+  assert.equal(
+    new Set(entries.map((entry) => entry.seqStart)).size,
+    entries.length,
+  );
+  assert.deepEqual(
+    entries
+      .filter(({ item }) => item.type === "user_message")
+      .map(({ item, provider }) => [item.text, provider]),
+    [
+      [fixtures.initial, "codex"],
+      [fixtures.toPi, "pi"],
+      [fixtures.followPi, "pi"],
+      [fixtures.hold, "pi"],
+      [fixtures.toCodex, "codex"],
+      [fixtures.followCodex, "codex"],
+      [fixtures.sameCodex, "codex"],
+    ],
+  );
+  assert.ok(
+    entries.some(
+      ({ item, provider, seqEnd }) =>
+        item.type === "assistant_message" &&
+        item.text === "Pi fixture answer" &&
+        provider === "pi" &&
+        seqEnd < beforeSameProvider,
+    ),
+  );
+  assert.equal(
+    entries.filter(({ item }) => item.type === "provider_switch").length,
+    2,
+  );
   console.log(
     "PASS: pinned provider handoffs, native session boundaries, held switch restart, and replay/refusal.",
   );
