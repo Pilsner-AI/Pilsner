@@ -142,6 +142,8 @@ def exercise(binary: Path, root: Path) -> None:
         result = json.loads(output["content"][0]["text"])
         if context.get("protocol") == "2024-11-05":
             assert "structuredContent" not in output
+        elif name == "start_agent":
+            assert output["structuredContent"] == {"result": result}
         else:
             assert result == output["structuredContent"]
         return result
@@ -272,7 +274,7 @@ def exercise(binary: Path, root: Path) -> None:
         assert not cli("agent", "inspect", detached["agentId"])["background"]
 
         legacy = tool("start_agent", {"workspaceId": second, "provider": "fixture",
-                                      "model": "vendor/main", "prompt": "Legacy fixture"})["result"]
+                                      "model": "vendor/main", "prompt": "Legacy fixture"})
         finished(legacy["id"])
 
         receipt = {"workspace": first, "args": {**child, "initialPrompt": "Keyed fixture"}}
