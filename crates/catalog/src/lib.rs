@@ -242,6 +242,16 @@ impl Catalog {
         context: &DiscoveryContext,
         request_id: impl Into<String>,
     ) -> ProviderSnapshot {
+        self.refresh_selected(context, request_id, None).await
+    }
+
+    /// Only launch probes selected by the caller, never another profile as a side effect.
+    pub async fn refresh_selected(
+        &self,
+        context: &DiscoveryContext,
+        request_id: impl Into<String>,
+        profiles: Option<&[String]>,
+    ) -> ProviderSnapshot {
         let request_id = request_id.into();
         let deadline = tokio::time::Instant::now() + context.timeout.min(Duration::from_secs(30));
         let Ok(_gate) = tokio::time::timeout_at(deadline, self.refresh_gate.lock()).await else {
@@ -254,7 +264,8 @@ impl Catalog {
                 .iter()
                 .filter_map(|(id, entry)| {
                     let p = &entry.profile;
-                    if !p.enabled
+                    if profiles.is_some_and(|ids| !ids.contains(id))
+                        || !p.enabled
                         || !p.probe
                         || p.adapter == Adapter::Claude
                         || cache
@@ -264,27 +275,30 @@ impl Catalog {
                         return None;
                     }
                     let program = resolved_for_probe(&p.command, context)?;
-                    Some((id, entry, program))
+                    Some((id.clone(), entry.profile.clone(), program))
                 })
                 .collect()
         };
         let mut jobs = stream::iter(desired)
-            .map(|(id, entry, program)| async move {
-                let result = if deadline <= tokio::time::Instant::now() {
-                    Err("Provider refresh budget exhausted".to_owned())
-                } else {
-                    match tokio::time::timeout_at(
-                        deadline,
-                        probe::run(id, &entry.profile, &program, context),
-                    )
-                    .await
-                    {
-                        Ok(Ok(found)) => Ok(found),
-                        Ok(Err(err)) => Err(err.to_string()),
-                        Err(_) => Err("Provider catalog probe timed out".to_owned()),
-                    }
-                };
-                (id, result)
+            .map(|(id, profile, program)| {
+                let context = context.clone();
+                async move {
+                    let result = if deadline <= tokio::time::Instant::now() {
+                        Err("Provider refresh budget exhausted".to_owned())
+                    } else {
+                        match tokio::time::timeout_at(
+                            deadline,
+                            probe::run(&id, &profile, &program, &context),
+                        )
+                        .await
+                        {
+                            Ok(Ok(found)) => Ok(found),
+                            Ok(Err(err)) => Err(err.to_string()),
+                            Err(_) => Err("Provider catalog probe timed out".to_owned()),
+                        }
+                    };
+                    (id, result)
+                }
             })
             .buffer_unordered(4);
         while let Some((id, result)) = jobs.next().await {

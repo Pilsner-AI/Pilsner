@@ -25,6 +25,7 @@ pub(crate) fn agent(r: &Row<'_>) -> Result<Agent> {
         workspace_id: r.get(1)?,
         provider: r.get(2)?,
         model: r.get(3)?,
+        mode_id: r.get(13)?,
         title: r.get(4)?,
         status: r.get(5)?,
         session_id: r.get(6)?,

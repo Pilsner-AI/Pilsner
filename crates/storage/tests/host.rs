@@ -21,6 +21,7 @@ fn prepare(db: &mut Store) -> anyhow::Result<Agent> {
         status: "idle".into(),
         provider: "codex".into(),
         model: None,
+        mode_id: None,
         session_id: None,
         parent_id: None,
         background: false,
@@ -82,5 +83,36 @@ fn newer_database_is_not_replaced() -> anyhow::Result<()> {
         db.query_row("SELECT t FROM future", [], |r| r.get::<_, String>(0))?,
         "keep"
     );
+    Ok(())
+}
+
+#[test]
+fn upgrade_preserves_v1_agent_identity_and_receipts() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("host.db");
+    let db = rusqlite::Connection::open(&path)?;
+    db.execute_batch(include_str!("../src/001-host.sql"))?;
+    db.execute_batch("INSERT INTO host VALUES('existing',1);
+        INSERT INTO projects VALUES('prj','original','/tmp','directory');
+        INSERT INTO workspaces(id,project_id,name,cwd,kind) VALUES('ws','prj','original','/tmp','directory');
+        INSERT INTO agents(id,workspace_id,provider,model,title,status,background)
+            VALUES('a','ws','codex','original-model','original','idle',0);
+        INSERT INTO operations VALUES ('agent','op',X'0102','a','created');")?;
+    drop(db);
+    for _ in 0..2 {
+        let store = Store::open(&path)?;
+        let agent = store.agent("a")?;
+        assert_eq!(store.server_id()?, "existing");
+        assert_eq!(agent.model.as_deref(), Some("original-model"));
+        assert!(agent.mode_id.is_none());
+        assert!(serde_json::to_value(agent)?.get("modeId").is_none());
+    }
+    let db = rusqlite::Connection::open(&path)?;
+    let id: String = db.query_row(
+        "SELECT resource_id FROM operations WHERE key='op' AND digest=X'0102'",
+        [],
+        |r| r.get(0),
+    )?;
+    assert_eq!(id, "a");
     Ok(())
 }

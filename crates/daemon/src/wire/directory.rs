@@ -32,34 +32,6 @@ pub(super) async fn checkout(h: &Host, m: &Value) -> Result<Value> {
     Ok(status)
 }
 
-pub(super) async fn providers(h: &Host) -> Result<Vec<Value>> {
-    let search = std::env::var_os("PATH").unwrap_or_default();
-    let mut statuses = std::collections::BTreeMap::new();
-    for provider in pilsner_providers::discover(&h.home, &search) {
-        statuses.insert(
-            provider.provider.id().to_owned(),
-            (true, provider.resolved.is_some()),
-        );
-    }
-    let config = h.config.read().await;
-    for (name, setting) in &config.providers {
-        let available = setting
-            .command
-            .as_ref()
-            .map(|p| pilsner_providers::resolve_command(p, &h.home, &search).is_some())
-            .unwrap_or_else(|| statuses.get(name).is_some_and(|(_, v)| *v));
-        statuses.insert(name.clone(), (!setting.disabled, available));
-    }
-    Ok(statuses
-        .into_iter()
-        .map(|(provider, (enabled, ready))| {
-            json!({
-                "provider":provider,"enabled":enabled,"status":if ready{"ready"}else{"unavailable"},
-                "models":[],"modes":[]
-            })
-        })
-        .collect())
-}
 pub(super) async fn create(
     h: &Arc<Host>,
     req: &Value,
@@ -71,8 +43,8 @@ pub(super) async fn create(
         !req["internal"].as_bool().unwrap_or_default(),
         "private helpers cannot be created remotely"
     );
-    let args = json!({"provider":c["provider"],"model":c["model"],"title":c["title"],"cwd":c["cwd"],
-        "workspaceId":workspace,"prompt":req["initialPrompt"],"background":req["background"]});
+    let args = json!({"provider":c["provider"],"model":c["model"],"modeId":c["modeId"],"title":c["title"],"cwd":c["cwd"],
+        "workspaceId":workspace,"prompt":req["initialPrompt"],"clientMessageId":req["clientMessageId"],"background":req["background"]});
     let result = h.dispatch("agent.create", args, key.to_owned()).await?;
     timeline::snapshot_for(h, string(&result, "id")?).await
 }

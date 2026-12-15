@@ -165,6 +165,8 @@ struct Run {
     #[arg(long)]
     model: Option<String>,
     #[arg(long)]
+    mode: Option<String>,
+    #[arg(long)]
     cwd: Option<PathBuf>,
     #[arg(long)]
     workspace: Option<String>,
@@ -215,7 +217,16 @@ enum Agent {
 #[derive(Subcommand)]
 enum Provider {
     #[command(alias = "ls")]
-    List,
+    List {
+        #[arg(long)]
+        workspace: Option<String>,
+    },
+    /// Re-query selected provider model catalogs; omit names to refresh all enabled probes.
+    Refresh {
+        #[arg(long)]
+        workspace: Option<String>,
+        providers: Vec<String>,
+    },
 }
 #[derive(Subcommand)]
 enum Queue {
@@ -590,11 +601,20 @@ async fn execute(cli: Cli) -> Result<()> {
                     .unwrap_or((&r.provider, None));
                 (
                     "agent.create",
-                    json!({"provider":provider,"model":r.model.as_deref().or(model),"prompt":r.prompt,"workspaceId":r.workspace,"cwd":cwd,"title":r.title,"background":r.background}),
+                    json!({"provider":provider,"model":r.model.as_deref().or(model),"modeId":r.mode,"prompt":r.prompt,"workspaceId":r.workspace,"cwd":cwd,"title":r.title,"background":r.background}),
                 )
             }
         },
-        Command::Provider(Provider::List) => ("provider.list", json!({})),
+        Command::Provider(Provider::List { workspace }) => {
+            ("provider.list", json!({"workspaceId":workspace}))
+        }
+        Command::Provider(Provider::Refresh {
+            workspace,
+            providers,
+        }) => (
+            "provider.refresh",
+            json!({"workspaceId":workspace,"providers":(!providers.is_empty()).then_some(providers)}),
+        ),
         Command::Queue(q) => match q {
             Queue::List { id } => ("queue.list", json!({"id":id})),
             Queue::Edit {

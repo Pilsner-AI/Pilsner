@@ -24,7 +24,7 @@ fn snapshot(a: &Agent, w: &Workspace) -> Value {
        "title":a.title,"createdAt":a.created,"updatedAt":a.updated,"lastUserMessageAt":a.updated,
        "status":a.status,"background":a.background,"capabilities":{"supportsStreaming":true,
        "supportsSessionPersistence":true,"supportsDynamicModes":false,"supportsMcpServers":false,
-       "supportsReasoningStream":true,"supportsToolInvocations":true},"currentModeId":null,
+       "supportsReasoningStream":true,"supportsToolInvocations":true},"currentModeId":a.mode_id,
        "availableModes":[],"pendingPermissions":[],"persistence":null,"labels":{}})
 }
 fn page(total: usize) -> Value {
@@ -180,20 +180,34 @@ async fn handle(h: &Arc<Host>, m: &Value, watch: &mut HashSet<String>) -> Result
             "checkout_status_response",
             directory::checkout(h, m).await?,
         )),
-        "get_providers_snapshot_request" | "list_available_providers_request" => {
-            let entries = directory::providers(h).await?;
-            let now = h.db.call(|db| db.now()).await?;
+        "get_providers_snapshot_request"
+        | "list_available_providers_request"
+        | "list_provider_models_request"
+        | "list_provider_modes_request" => {
+            let snapshot = h.provider_snapshot(m, false).await?;
+            let now = &snapshot.generated_at;
             if kind == "list_available_providers_request" {
-                let providers=entries.iter().map(|p|json!({"provider":p["provider"],"available":p["enabled"]==true&&p["status"]=="ready"})).collect::<Vec<_>>();
+                let providers=snapshot.entries.iter().map(|p|json!({"provider":p.provider,"available":p.enabled && p.status!=pilsner_catalog::Status::Unavailable})).collect::<Vec<_>>();
                 return Ok(frame(
                     "list_available_providers_response",
                     json!({"providers":providers,"fetchedAt":now,"error":null}),
                 ));
             }
-            Ok(frame(
-                "get_providers_snapshot_response",
-                json!({"entries":entries,"generatedAt":now}),
-            ))
+            if kind == "get_providers_snapshot_request" {
+                return Ok(frame("get_providers_snapshot_response", json!(snapshot)));
+            }
+            let entry = snapshot
+                .entries
+                .iter()
+                .find(|p| m["provider"] == p.provider)
+                .context("unknown provider")?;
+            let mut result = json!({"provider":entry.provider,"fetchedAt":entry.fetched_at.as_ref().unwrap_or(now),"error":entry.error});
+            if kind == "list_provider_models_request" {
+                result["models"] = json!(entry.models);
+            } else {
+                result["modes"] = json!(entry.modes);
+            }
+            Ok(frame(&kind.replace("_request", "_response"), result))
         }
         "fetch_agent_request" | "cancel_agent_request" => {
             let id = super::dispatch::string(m, "agentId")?;
@@ -211,11 +225,24 @@ async fn handle(h: &Arc<Host>, m: &Value, watch: &mut HashSet<String>) -> Result
             ))
         }
         "agent.create.request" | "create_agent_request" => {
-            let agent = directory::create(h, m, m["workspaceId"].as_str(), &key).await?;
-            Ok(frame(
-                "agent.create.response",
-                json!({"agent":agent,"error":null}),
-            ))
+            let result = directory::create(h, m, m["workspaceId"].as_str(), &key).await;
+            Ok(match (kind, result) {
+                ("create_agent_request", Ok(agent)) => frame(
+                    "status",
+                    json!({"status":"agent_created","agentId":agent["id"],"agent":agent}),
+                ),
+                ("create_agent_request", Err(e)) => frame(
+                    "status",
+                    json!({"status":"agent_create_failed","error":e.to_string()}),
+                ),
+                (_, Ok(agent)) => {
+                    frame("agent.create.response", json!({"agent":agent,"error":null}))
+                }
+                (_, Err(e)) => frame(
+                    "agent.create.response",
+                    json!({"agent":null,"error":e.to_string()}),
+                ),
+            })
         }
         "workspace.create.request" => {
             ensure!(
@@ -242,7 +269,8 @@ async fn handle(h: &Arc<Host>, m: &Value, watch: &mut HashSet<String>) -> Result
                     .all(|k| m[k].as_array().is_none_or(|a| a.is_empty())),
                 "this adapter does not support attachments"
             );
-            let args = json!({"id":m["agentId"],"prompt":m["text"]});
+            let args =
+                json!({"id":m["agentId"],"prompt":m["text"],"clientMessageId":m["messageId"]});
             let result = h
                 .dispatch(
                     "agent.send",
@@ -330,11 +358,16 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
             .authorize(origin, identity.as_deref(), method, input)
     };
     let mut updates = h.events.subscribe();
+    let mut probes = tokio::task::JoinSet::new();
     let mut watches = HashSet::new();
     let mut viewed = HashMap::<String, String>::new();
     loop {
         tokio::select! {
             _=stop.changed()=>break,
+            result=probes.join_next(),if !probes.is_empty()=>{
+                let Some(Ok(frame))=result else{break};
+                if authorized("get_providers_snapshot_request",&Value::Null).is_err() || send(&mut ws,frame).await.is_err(){break;}
+            },
             _=revalidate.tick()=>if authorized("connect",&Value::Null).is_err(){break;},
             _=refresh.tick(),if !files.is_idle()=>{
                 let Ok(roots)=workspace_roots(&h).await else {break;};
@@ -374,6 +407,21 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                             continue;
                         }
                         let kind=m["type"].as_str().unwrap_or("");
+                        if kind=="refresh_providers_snapshot_request" {
+                            let admitted=probes.len()<2;
+                            if admitted {
+                                let host=h.clone();
+                                let msg=m.clone();
+                                probes.spawn(async move {
+                                    match host.provider_snapshot(&msg,true).await {
+                                        Ok(snapshot)=>session_frame("providers_snapshot_update",json!(snapshot)),
+                                        Err(e)=>protocol_error(&msg["requestId"],&e.to_string()),
+                                    }
+                                });
+                            }
+                            if send(&mut ws,session_frame("refresh_providers_snapshot_response",json!({"requestId":m["requestId"],"acknowledged":admitted}))).await.is_err(){break;}
+                            continue;
+                        }
                         if kind=="subscription.release.request" && let Some(id)=m["subscriptionId"].as_str(){files.release(id);}
                         if kind.starts_with("fs.")||kind.starts_with("diff.")||kind.contains("checkout_diff")||matches!(kind,"file_explorer_request"|"checkout.diff.get.request"){
                             let Ok(roots)=workspace_roots(&h).await else {break;};

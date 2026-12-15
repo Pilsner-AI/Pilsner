@@ -55,7 +55,7 @@ struct Host {
     server_id: String,
     home: PathBuf,
     token: String,
-    config: tokio::sync::RwLock<Config>,
+    config: tokio::sync::RwLock<config::Settings>,
     stop: watch::Sender<bool>,
     events: broadcast::Sender<Value>,
     workers: Mutex<HashMap<String, execution::Worker>>,
@@ -106,7 +106,7 @@ pub async fn serve_with_policy(
         .open(runtime.join("host.lock"))?;
     lock.try_lock_exclusive()
         .context("another daemon is using this home")?;
-    let config = Config::read(&home)?;
+    let config = config::Settings::read(&home)?;
     let addr: std::net::SocketAddr = listen.unwrap_or_else(|| config.listen.clone()).parse()?;
     ensure!(
         addr.ip().is_loopback() || config.allow_remote,

@@ -32,10 +32,23 @@ with tempfile.TemporaryDirectory(prefix="pilsner-") as d:
     checkout = tmp / "Orchard"
     subprocess.run(["git", "init", "-q", "-b", "main", str(checkout)], check=True)
     (checkout / "fruit.txt").write_text("apples\n")
-    (home / "config.json").write_text(json.dumps({
+    probe = tmp / "models.py"
+    probe.write_text("""import os, sys
+assert sys.argv[1:] == ["models"]
+assert os.getcwd().endswith("Orchard")
+assert os.environ["SCOPE"] == "fixture"
+print("local/fixture-model")
+""")
+    config = {
         "listen": "127.0.0.1:0",
-        "providers": {"codex": {"command": sys.executable, "args": [str(fixture), "codex"]}}
-    }))
+        "providers": {
+            "codex": {"command": sys.executable, "args": [str(fixture), "codex"],
+                      "modes": [{"id": "focus", "label": "Focus"}]},
+            "orchard": {"adapter":"opencode", "command":sys.executable,
+                        "args":[str(probe)], "env":{"SCOPE":"fixture"}, "probe":True},
+        }
+    }
+    (home / "config.json").write_text(json.dumps(config))
     env = {k:v for k,v in os.environ.items() if k in {"PATH", "SYSTEMROOT", "TMPDIR", "LANG"}}
     env["HOME"] = str(tmp)
 
@@ -55,11 +68,26 @@ with tempfile.TemporaryDirectory(prefix="pilsner-") as d:
         assert run("daemon", "start") == live
         ws = run("--key", "create-1", "workspace", "create", str(checkout))
         assert run("--key", "create-1", "workspace", "create", str(checkout)) == ws
+        def catalog(action, *providers):
+            data = run("provider", action, "--workspace", ws["id"], *providers)
+            assert data["cwd"] == str(checkout)
+            return next(entry for entry in data["providers"] if entry["provider"] == "orchard")
+        assert catalog("list")["status"] == "loading"
+        assert catalog("refresh", "orchard")["models"][0]["id"] == "local/fixture-model"
+        probe.write_text("raise SystemExit(7)")
+        fallback = catalog("refresh", "orchard")
+        assert fallback["error"] and fallback["models"][0]["id"] == "local/fixture-model"
+        (home / "config.json").write_text(json.dumps({"providers":{"invalid":{"adapter":"unknown"}}}))
+        run("daemon", "reload", fail=True)
+        assert catalog("list")["models"] == fallback["models"]
+        (home / "config.json").write_text(json.dumps(config))
+        assert run("daemon", "reload")["reloaded"]
+        assert catalog("list")["status"] == "loading"
         assert "fruit.txt" in str(run("exec", ws["id"], "git.status"))
         assert "operation key" in run("--key","create-1","workspace","create",str(checkout),"--name","Changed",fail=True)
-        agent = run("--key", "turn-1", "run", "--workspace", ws["id"], "hello")
+        agent = run("--key", "turn-1", "run", "--workspace", ws["id"], "--mode", "focus", "hello")
         assert agent["status"] == "idle" and agent["sessionId"] == "synthetic-thread", agent
-        assert run("--key", "turn-1", "run", "--workspace", ws["id"], "hello")["id"] == agent["id"]
+        assert run("--key", "turn-1", "run", "--workspace", ws["id"], "--mode", "focus", "hello")["id"] == agent["id"]
         assert len([e for e in run("logs", agent["id"]) if e["kind"] == "user_message"]) == 1
         assert len(run("ls")) == 1
         term = run("terminal","create","--cwd",str(checkout),"--program","/bin/sh")
@@ -68,6 +96,7 @@ with tempfile.TemporaryDirectory(prefix="pilsner-") as d:
         previous = live
         live = run("daemon", "restart")
         assert live["pid"] != previous["pid"] and live["serverId"] == previous["serverId"]
+        assert run("agent", "inspect", agent["id"])["modeId"] == "focus"
         assert "2476" in run("terminal","capture",term["id"])["text"]
         run("terminal","close",term["id"])
         run("send",agent["id"],"again")

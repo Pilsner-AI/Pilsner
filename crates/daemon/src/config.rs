@@ -1,4 +1,5 @@
 use anyhow::{Context, Result, ensure};
+use pilsner_catalog::{Adapter, Catalog, CatalogConfig, ModeConfig, ModelConfig, Profile};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -17,6 +18,14 @@ pub struct ProviderConfig {
     pub adapter: Option<String>,
     pub timeout_seconds: Option<u64>,
     pub disabled: bool,
+    pub label: Option<String>,
+    pub description: Option<String>,
+    pub models: Vec<ModelConfig>,
+    pub modes: Vec<ModeConfig>,
+    pub default_model: Option<String>,
+    pub default_mode_id: Option<String>,
+    pub probe: bool,
+    pub probe_args: Vec<String>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -158,4 +167,68 @@ pub(crate) fn publish(runtime: &Path, ep: &Endpoint) -> Result<()> {
         &runtime.join("endpoint.json"),
         &serde_json::to_vec_pretty(ep)?,
     )
+}
+
+// Replace configuration and its derived catalog together on reload.
+pub(crate) struct Settings {
+    config: Config,
+    pub catalog: Catalog,
+}
+impl std::ops::Deref for Settings {
+    type Target = Config;
+    fn deref(&self) -> &Config {
+        &self.config
+    }
+}
+impl Settings {
+    pub fn read(home: &Path) -> Result<Self> {
+        let config = Config::read(home)?;
+        let mut profiles = BTreeMap::new();
+        for (id, item) in &config.providers {
+            let adapter = item.adapter.as_deref().unwrap_or(id);
+            let (native, command, args) = match adapter {
+                "antigravity" => (Adapter::Acp, "agy", vec!["acp"]),
+                "copilot" => (Adapter::Acp, "copilot", vec!["--acp"]),
+                "fx" | "hoplite" | "goose" | "hermes" | "muse" => {
+                    (Adapter::Acp, adapter, vec!["acp"])
+                }
+                "claude-code" => (Adapter::Claude, "claude", vec![]),
+                _ => (
+                    serde_json::from_value(serde_json::json!(adapter))
+                        .with_context(|| format!("invalid adapter for provider {id}"))?,
+                    adapter,
+                    vec![],
+                ),
+            };
+            ensure!(
+                item.command.is_some() || adapter != "acp",
+                "configure a command for {id}"
+            );
+            let mut profile = Profile::new(
+                native,
+                item.command.clone().unwrap_or_else(|| command.into()),
+            );
+            profile.args = if item.args.is_empty() {
+                args.into_iter().map(str::to_owned).collect()
+            } else {
+                item.args.clone()
+            };
+            profile.enabled = !item.disabled;
+            profile.env.clone_from(&item.env);
+            profile.label.clone_from(&item.label);
+            profile.description.clone_from(&item.description);
+            profile.models.clone_from(&item.models);
+            profile.modes.clone_from(&item.modes);
+            profile.default_model.clone_from(&item.default_model);
+            profile.default_mode_id.clone_from(&item.default_mode_id);
+            profile.probe = item.probe;
+            profile.probe_args.clone_from(&item.probe_args);
+            profiles.insert(id.clone(), profile);
+        }
+        let catalog = Catalog::new(CatalogConfig {
+            profiles,
+            ..Default::default()
+        })?;
+        Ok(Self { config, catalog })
+    }
 }

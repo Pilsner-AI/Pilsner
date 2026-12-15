@@ -34,6 +34,9 @@ pub struct Agent {
     pub workspace_id: String,
     pub provider: String,
     pub model: Option<String>,
+    // Omitting absent options preserves v1 operation receipt digests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode_id: Option<String>,
     pub title: String,
     pub status: String,
     pub session_id: Option<String>,

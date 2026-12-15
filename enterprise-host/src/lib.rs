@@ -241,6 +241,8 @@ fn classify(method: &str) -> Option<Action> {
         | "checkout_status_request"
         | "get_providers_snapshot_request"
         | "list_available_providers_request"
+        | "list_provider_models_request"
+        | "list_provider_modes_request"
         | "fetch_workspaces_request"
         | "fetch_workspace_request"
         | "file_explorer_request"

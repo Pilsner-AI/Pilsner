@@ -19,6 +19,66 @@ fn name(path: &str) -> String {
 }
 
 impl Host {
+    pub(super) async fn provider_snapshot(
+        &self,
+        args: &Value,
+        refresh: bool,
+    ) -> Result<pilsner_catalog::ProviderSnapshot> {
+        let cwd = if let Some(wid) = args["workspaceId"].as_str() {
+            let id = wid.to_owned();
+            let ws = self.db.call(move |db| db.workspace(&id)).await?;
+            ensure!(!ws.archived, "workspace archived");
+            PathBuf::from(ws.cwd)
+        } else if let Some(path) = args["cwd"].as_str().filter(|p| !p.is_empty()) {
+            let target = path.to_owned();
+            let known = self
+                .db
+                .call(move |db| {
+                    Ok(db.workspaces(false)?.iter().any(|w| w.cwd == target)
+                        || db.projects()?.iter().any(|p| p.root == target))
+                })
+                .await?;
+            ensure!(known, "provider directory not registered");
+            PathBuf::from(path)
+        } else {
+            self.home.clone()
+        };
+        let mut ctx = pilsner_catalog::DiscoveryContext::new(
+            cwd,
+            std::env::var_os("PATH").unwrap_or_default(),
+        );
+        for name in [
+            "HOME",
+            "USERPROFILE",
+            "SYSTEMROOT",
+            "LANG",
+            "XDG_CONFIG_HOME",
+            "XDG_DATA_HOME",
+        ] {
+            if let Ok(value) = std::env::var(name) {
+                ctx.env.insert(name.into(), value);
+            }
+        }
+        let request = args["requestId"].as_str().unwrap_or_default().to_owned();
+        let catalog = self.config.read().await.catalog.clone();
+        if refresh {
+            ctx.max_age = Duration::ZERO;
+            let selected: Option<Vec<String>> = args
+                .get("providers")
+                .filter(|v| !v.is_null())
+                .cloned()
+                .map(serde_json::from_value)
+                .transpose()?;
+            Ok(catalog
+                .refresh_selected(&ctx, request, selected.as_deref())
+                .await)
+        } else {
+            tokio::task::spawn_blocking(move || catalog.snapshot(&ctx, request))
+                .await
+                .map_err(Into::into)
+        }
+    }
+
     pub(super) async fn terminal(&self) -> Result<TerminalClient> {
         let path = std::env::current_exe()?.with_file_name(format!(
             "pilsner-terminal-worker{}",
@@ -41,18 +101,16 @@ impl Host {
                 json!({"status":"running","serverId":self.server_id,"version":env!("CARGO_PKG_VERSION"),"pid":std::process::id()}),
             ),
             "reload" => {
-                let next = Config::read(&self.home)?;
+                let next = config::Settings::read(&self.home)?;
                 *self.config.write().await = next;
                 Ok(json!({"reloaded":true}))
             }
-            "provider.list" => {
-                let cwd = opt("cwd")
-                    .map(PathBuf::from)
-                    .unwrap_or_else(|| self.home.clone());
-                let path = std::env::var_os("PATH").unwrap_or_default();
-                let available = pilsner_providers::discover(&cwd, &path);
+            "provider.list" | "provider.refresh" => {
+                let snapshot = self
+                    .provider_snapshot(&args, action == "provider.refresh")
+                    .await?;
                 Ok(
-                    json!({"providers":available,"configured":self.config.read().await.providers.keys().collect::<Vec<_>>()}),
+                    json!({"providers":snapshot.entries,"cwd":snapshot.cwd,"generatedAt":snapshot.generated_at}),
                 )
             }
             "project.list" => Ok(json!(self.db.call(|db| db.projects()).await?)),
@@ -113,6 +171,7 @@ impl Host {
             "agent.create" => {
                 let provider = string(&args, "provider")?;
                 let model = opt("model");
+                let mode_id = opt("modeId");
                 let title = opt("title")
                     .or_else(|| opt("prompt").map(|s| s.chars().take(60).collect()))
                     .unwrap_or_else(|| "New conversation".into());
@@ -121,6 +180,7 @@ impl Host {
                 let background = bool_opt("background");
                 let parent_id = opt("parentId");
                 let prompt = opt("prompt");
+                let client_id = opt("clientMessageId");
                 let start = prompt.is_some();
                 let (a, new) = self
                     .db
@@ -145,13 +205,14 @@ impl Host {
                                 db.create_workspace(&format!("auto-{key}"), ws)?.id
                             }
                         };
-                        db.create_agent(
+                        db.create_agent_with_message(
                             &key,
                             Agent {
                                 id: String::new(),
                                 workspace_id,
                                 provider,
                                 model,
+                                mode_id,
                                 title,
                                 status: "idle".into(),
                                 session_id: None,
@@ -162,6 +223,7 @@ impl Host {
                                 updated: String::new(),
                             },
                             prompt.as_deref(),
+                            client_id.as_deref(),
                         )
                     })
                     .await?;
@@ -173,10 +235,12 @@ impl Host {
             "agent.send" => {
                 let id = string(&args, "id")?;
                 let text = string(&args, "prompt")?;
+                let client_id = opt("clientMessageId");
                 let (a, msg, new) = self
                     .db
                     .call(move |db| {
-                        let (msg, new) = db.enqueue(&id, &key, &text)?;
+                        let (msg, new) =
+                            db.enqueue_with_message(&id, &key, &text, client_id.as_deref())?;
                         Ok((db.agent(&id)?, msg, new))
                     })
                     .await?;

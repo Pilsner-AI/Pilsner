@@ -31,20 +31,37 @@ impl Store {
         agent: Agent,
         initial: Option<&str>,
     ) -> Result<(Agent, bool)> {
+        self.create_agent_with_message(key, agent, initial, None)
+    }
+    pub fn create_agent_with_message(
+        &mut self,
+        key: &str,
+        agent: Agent,
+        initial: Option<&str>,
+        client_id: Option<&str>,
+    ) -> Result<(Agent, bool)> {
+        let mut body = json!([agent, initial]);
+        if let Some(id) = client_id {
+            ensure!(
+                !id.is_empty() && id.len() <= 512,
+                "invalid client message id"
+            );
+            body.as_array_mut().unwrap().push(json!(id));
+        }
         let tx = self.0.transaction()?;
-        let (id, new) = receipt(&tx, "agent", key, &json!([agent, initial]), "agt")?;
+        let (id, new) = receipt(&tx, "agent", key, &body, "agt")?;
         if new {
             ensure!(
                 tx.prepare("SELECT 1 FROM workspaces WHERE id=?1 AND archived=0")?
                     .exists([&agent.workspace_id])?,
                 "unknown or archived workspace"
             );
-            tx.execute("INSERT INTO agents(id,workspace_id,provider,model,title,status,parent_id,background) VALUES(?1,?2,?3,?4,?5,'idle',?6,?7)",params![id,agent.workspace_id,agent.provider,agent.model,agent.title,agent.parent_id,agent.background])?;
+            tx.execute("INSERT INTO agents(id,workspace_id,provider,model,title,status,parent_id,background,mode_id) VALUES(?1,?2,?3,?4,?5,'idle',?6,?7,?8)",params![id,agent.workspace_id,agent.provider,agent.model,agent.title,agent.parent_id,agent.background,agent.mode_id])?;
             if let Some(text) = initial {
                 ensure!(!text.trim().is_empty(), "prompt is empty");
                 tx.execute(
-                    "INSERT INTO queue(id,agent_id,prompt) VALUES(?1,?2,?3)",
-                    params![pilsner_domain::id("msg"), id, text],
+                    "INSERT INTO queue(id,agent_id,prompt,client_id) VALUES(?1,?2,?3,?4)",
+                    params![pilsner_domain::id("msg"), id, text, client_id],
                 )?;
                 tx.execute("UPDATE agents SET status='initializing' WHERE id=?1", [&id])?;
             }
@@ -58,6 +75,19 @@ impl Store {
     }
 
     pub fn enqueue(&mut self, agent: &str, key: &str, prompt: &str) -> Result<(String, bool)> {
+        self.enqueue_with_message(agent, key, prompt, None)
+    }
+    pub fn enqueue_with_message(
+        &mut self,
+        agent: &str,
+        key: &str,
+        prompt: &str,
+        client_id: Option<&str>,
+    ) -> Result<(String, bool)> {
+        ensure!(
+            client_id.is_none_or(|id| !id.is_empty() && id.len() <= 512),
+            "invalid client message id"
+        );
         ensure!(!prompt.trim().is_empty(), "prompt is empty");
         let tx = self.0.transaction()?;
         let (id, new) = receipt(&tx, "message", key, &json!([agent, prompt]), "msg")?;
@@ -72,8 +102,8 @@ impl Store {
                 "queue full"
             );
             tx.execute(
-                "INSERT INTO queue(id,agent_id,prompt) VALUES(?1,?2,?3)",
-                params![id, agent, prompt],
+                "INSERT INTO queue(id,agent_id,prompt,client_id) VALUES(?1,?2,?3,?4)",
+                params![id, agent, prompt, client_id],
             )?;
             tx.execute(
                 "UPDATE queue SET held=0 WHERE agent_id=?1 AND dispatch='pending'",
@@ -146,14 +176,14 @@ impl Store {
         {
             return Ok(None);
         }
-        let Some((msg,prompt))=tx.query_row("SELECT id,prompt FROM queue WHERE agent_id=?1 AND held=0 AND dispatch='pending' ORDER BY ordinal LIMIT 1",[agent],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).optional()? else{return Ok(None)};
+        let Some((msg,prompt,client_id))=tx.query_row("SELECT id,prompt,COALESCE(client_id,id) FROM queue WHERE agent_id=?1 AND held=0 AND dispatch='pending' ORDER BY ordinal LIMIT 1",[agent],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?))).optional()? else{return Ok(None)};
         tx.execute("UPDATE queue SET dispatch='started' WHERE id=?1", [&msg])?;
         tx.execute("UPDATE agents SET status='running' WHERE id=?1", [agent])?;
         let event = append(
             &tx,
             agent,
             "user_message",
-            &json!({"text":prompt,"clientMessageId":msg}),
+            &json!({"text":prompt,"clientMessageId":client_id}),
         )?;
         tx.commit()?;
         Ok(Some((prompt, event)))

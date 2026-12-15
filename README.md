@@ -29,6 +29,23 @@ separate installations. The default is ~/.pilsner; the default bind address is
 127.0.0.1:0 to choose an available port. The local CLI reads its actual endpoint.
 Use --json for script output and --key to preserve operation identity on retry.
 
+Use `pilsner provider list --workspace WORKSPACE_ID` to inspect cached provider
+models, modes and availability. Run `pilsner provider refresh --workspace WORKSPACE_ID codex`
+to probe just Codex with that working directory. A failed probe keeps the previous
+models and reports its error. Use `pilsner run --model MODEL --mode MODE ...`
+to choose a configured mode. The mode survives a daemon restart.
+
+Each key under `providers` in config.json describes a launch profile. For example:
+
+    {"providers":{"team":{"adapter":"acp","command":"/opt/team/agent",
+      "probe":false,"models":[{"id":"reviewer","label":"Reviewer"}],
+      "defaultModel":"reviewer","modes":[{"id":"plan","label":"Plan","args":["--plan"]}]}}}
+
+Custom profiles only run discovery subprocesses with `probe: true`. Configure
+profile arguments and environment on the host, then run `pilsner daemon reload`.
+An invalid configuration leaves the running catalog intact. See the
+[catalog contract](crates/catalog/README.md) for adapter limits.
+
 ## Browser
 
 Use Node 22.16+ and npm. Add the browser compilation target before building:

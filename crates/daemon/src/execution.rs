@@ -1,5 +1,5 @@
 use super::*;
-use pilsner_providers::{LaunchRequest, Provider, ProviderEvent};
+use pilsner_providers::{LaunchRequest, ProviderEvent};
 use pilsner_runtime::{AgentRuntime, RuntimeEvent, SendBehavior};
 use pilsner_storage::Agent;
 use tokio::sync::Notify;
@@ -14,42 +14,23 @@ impl Host {
         let wid = a.workspace_id.clone();
         let ws = self.db.call(move |db| db.workspace(&wid)).await?;
         ensure!(!ws.archived && !a.archived, "archived session");
-        let setting = self
-            .config
-            .read()
-            .await
+        let config = self.config.read().await;
+        let timeout = config
             .providers
             .get(&a.provider)
-            .cloned()
-            .unwrap_or_default();
-        ensure!(!setting.disabled, "provider disabled");
-        let adapter = setting.adapter.as_deref().unwrap_or(&a.provider);
-        let acp = match adapter {
-            "antigravity" => Some(("agy", vec!["acp"])),
-            "copilot" => Some(("copilot", vec!["--acp"])),
-            "fx" | "hoplite" | "goose" | "hermes" | "muse" => Some((adapter, vec!["acp"])),
-            _ => None,
-        };
-        let provider = if acp.is_some() {
-            Provider::Acp
-        } else {
-            adapter.parse()?
-        };
-        let mut spec = LaunchRequest::new(provider, ws.cwd, "");
-        spec.model = a.model.clone();
-        spec.session_id = a.session_id.clone();
-        spec.command = setting
-            .command
-            .or_else(|| acp.as_ref().map(|(cmd, _)| PathBuf::from(cmd)));
-        spec.env = setting.env;
-        spec.args = if setting.args.is_empty() {
-            acp.map(|(_, args)| args.into_iter().map(String::from).collect())
-                .unwrap_or_default()
-        } else {
-            setting.args
-        };
-        spec.timeout = setting.timeout_seconds.map(Duration::from_secs);
-        Ok(spec)
+            .and_then(|p| p.timeout_seconds)
+            .map(Duration::from_secs);
+        config.catalog.launch(
+            &a.provider,
+            ws.cwd,
+            "",
+            &pilsner_catalog::LaunchOptions {
+                model: a.model.clone(),
+                mode_id: a.mode_id.clone(),
+                session_id: a.session_id.clone(),
+                timeout,
+            },
+        )
     }
 
     pub(super) async fn stop_workers(&self) {
