@@ -1,0 +1,86 @@
+use clap::Parser;
+use pilsner_hub::{
+    http::{self, AppState, GitHubIngress},
+    store::{self, Store},
+};
+use std::{net::SocketAddr, path::PathBuf, time::Duration};
+
+#[derive(Parser)]
+#[command(name = "pilsner-hub", about = "Self-hosted Pilsner automation")]
+struct Settings {
+    #[arg(long, env = "PILSNER_HUB_BIND", default_value = "127.0.0.1:7880")]
+    bind: SocketAddr,
+    #[arg(long, env = "PILSNER_HUB_DATABASE")]
+    database: PathBuf,
+    #[arg(long, env = "PILSNER_HUB_GITHUB_ORG")]
+    github_org: Option<String>,
+    #[arg(long, env = "PILSNER_HUB_GITHUB_CONNECTION", default_value = "github")]
+    github_connection: String,
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let settings = Settings::parse();
+    let token = std::env::var("PILSNER_HUB_BOOTSTRAP_TOKEN")
+        .map_err(|_| anyhow::anyhow!("set PILSNER_HUB_BOOTSTRAP_TOKEN to start Hub"))?;
+    let store = Store::open(&settings.database, &token)?;
+    let integration = match (
+        settings.github_org,
+        std::env::var("PILSNER_HUB_GITHUB_SECRET").ok(),
+    ) {
+        (None, None) => None,
+        (Some(org), Some(secret)) => {
+            anyhow::ensure!(
+                secret.len() >= 24,
+                "GitHub webhook secret must be at least 24 bytes"
+            );
+            anyhow::ensure!(
+                pilsner_hub::model::valid_slug(&org)
+                    && pilsner_hub::model::valid_slug(&settings.github_connection),
+                "invalid GitHub organization or connection slug"
+            );
+            Some(GitHubIngress {
+                org,
+                connection: settings.github_connection,
+                secret: secret.into_bytes(),
+            })
+        }
+        _ => anyhow::bail!("configure both the GitHub organization and webhook secret"),
+    };
+    let scheduler = store.clone();
+    let clock = tokio::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(1));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            interval.tick().await;
+            let scheduler = scheduler.clone();
+            if let Err(error) =
+                tokio::task::spawn_blocking(move || scheduler.tick(store::now_ms())).await?
+            {
+                eprintln!("Hub scheduler could not update its database: {error}");
+            }
+        }
+        #[allow(unreachable_code)]
+        Ok::<(), tokio::task::JoinError>(())
+    });
+    let listener = tokio::net::TcpListener::bind(settings.bind).await?;
+    eprintln!("Pilsner Hub listening on {}", listener.local_addr()?);
+    axum::serve(listener, http::router(AppState { store, integration }))
+        .with_graceful_shutdown(shutdown())
+        .await?;
+    clock.abort();
+    Ok(())
+}
+
+async fn shutdown() {
+    #[cfg(unix)]
+    {
+        if let Ok(mut terminate) =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        {
+            tokio::select! { _=tokio::signal::ctrl_c()=>{},_=terminate.recv()=>{} }
+            return;
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
+}

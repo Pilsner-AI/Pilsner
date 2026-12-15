@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pilsner Hub</title>
+<link rel="stylesheet" href="/hub.css">
+<script src="/hub.js" defer></script>
+</head>
+<body>
+<header><div class="mark">P</div><div><div class="brand">Pilsner Hub</div><div class="caption">Automation control room</div></div></header>
+<main>
+<section class="hero"><p>WORKER AUTOMATION / CONTROL ROOM</p><h1>From a signal<br>to a run.</h1><div class="intro">Configure a trigger, send it to a worker on your own machine, and follow its progress.</div></section>
+<section class="panel access">
+<h2>Organization access</h2>
+<form id="access">
+<label>Organization ID<input id="org" value="default" autocomplete="off" required pattern="[a-z][a-z0-9_-]+"></label>
+<label>Access key<input id="token" type="password" autocomplete="off" required></label>
+<div><button>Open organization</button> <button type="button" class="quiet" id="create">Create organization</button></div>
+</form>
+<p id="access-status" class="status" aria-live="polite"></p>
+</section>
+<section class="panel">
+<div class="bar"><div><p>01 / CONFIGURATION</p><h2>Triggers</h2></div><button type="button" class="quiet" id="refresh-triggers">Refresh</button></div>
+<label>Existing triggers<select id="trigger-list"><option value="">New trigger</option></select></label>
+<form id="trigger-editor">
+<label>Trigger name<input id="name" value="review" autocomplete="off" required pattern="[a-z][a-z0-9_-]*"></label>
+<label>YAML<textarea id="yaml" required spellcheck="false">
+name: review
+on:
+  manual.run: {}
+run:
+  target:
+    workspace: my-workspace
+  agent:
+    provider: codex
+  prompt: Review this workspace and report what you find.
+</textarea></label>
+<div><button>Save trigger</button> <button type="button" class="quiet" id="validate">Validate</button> <button type="button" class="quiet" id="rotate">Rotate webhook key</button></div>
+</form>
+<p id="editor-status" class="status" aria-live="polite"></p>
+</section>
+<section class="panel">
+<div class="bar"><div><p>02 / OPERATIONS</p><h2>Activity</h2></div><button type="button" class="quiet" id="refresh-activity">Refresh</button></div>
+<label>Status<select id="filter"><option value="">All runs</option><option>queued</option><option>leased</option><option>running</option><option>succeeded</option><option>failed</option><option>interrupted</option><option>timed_out</option><option>rejected</option></select></label>
+<div class="scroller"><table><thead><tr><th>Trigger</th><th>Event</th><th>Workspace</th><th>Status</th><th>Created</th></tr></thead><tbody id="runs"></tbody></table></div>
+<h3>Unmatched events</h3>
+<div class="scroller"><table><thead><tr><th>Event</th><th>Reason</th><th>Received</th></tr></thead><tbody id="unmatched"></tbody></table></div>
+<p id="activity-status" class="status" aria-live="polite"></p>
+</section>
+</main>
+</body>
+</html>
