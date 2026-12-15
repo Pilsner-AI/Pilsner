@@ -139,7 +139,9 @@ async fn spawn(
 }
 
 const ACP_CLOSE_GRACE: Duration = Duration::from_millis(500);
-const ACP_EXIT_GRACE: Duration = Duration::from_millis(250);
+// A close reply can precede final provider writes and process exit. Both
+// phases still share the original discovery deadline, including reaping.
+const ACP_EXIT_GRACE: Duration = Duration::from_secs(1);
 const REAP_RESERVE: Duration = Duration::from_millis(25);
 
 fn acp_cleanup_reserve(deadline: Instant) -> Duration {

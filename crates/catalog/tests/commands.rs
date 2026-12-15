@@ -101,7 +101,8 @@ time.sleep(0.2)
 pathlib.Path("closed").write_text("yes")
 send({"id":close["id"],"result":{}})
 assert not sys.stdin.readline()
-time.sleep(0.075)
+# Acknowledging close does not mean the provider has flushed its session.
+time.sleep(0.325)
 pathlib.Path("exited").write_text("yes")
 "#,
     );
