@@ -128,9 +128,9 @@ pub enum Access {
 }
 
 pub struct Gate<'a> {
-    store: &'a Store,
-    organization: &'a str,
-    machine: &'a str,
+    pub(crate) store: &'a Store,
+    pub(crate) organization: &'a str,
+    pub(crate) machine: &'a str,
 }
 
 impl<'a> Gate<'a> {
@@ -145,10 +145,23 @@ impl<'a> Gate<'a> {
     /// Use only for provider-verified managed requests. Local owner recovery uses the
     /// caller's independent local authentication and does not enter this path.
     pub fn managed(&self, now: i64, request: &ManagedRequest<'_>) -> Access {
-        match self
-            .store
-            .evaluate_managed(self.organization, self.machine, request, now)
-        {
+        self.managed_with_approval(now, request, None)
+    }
+
+    /// Consumes an approval only when current policy permits this exact scope with approval.
+    pub fn managed_with_approval(
+        &self,
+        now: i64,
+        request: &ManagedRequest<'_>,
+        token: Option<&str>,
+    ) -> Access {
+        match self.store.evaluate_managed_with_approval(
+            self.organization,
+            self.machine,
+            request,
+            token,
+            now,
+        ) {
             Ok(Decision::Community) => Access::UseCommunityAuthorization,
             Ok(Decision::Allow) => Access::AllowManaged,
             Ok(Decision::LiveApprovalRequired) => Access::LiveApprovalRequired,

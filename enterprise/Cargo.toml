@@ -8,6 +8,9 @@ edition = "2024"
 rust-version = "1.97"
 publish = false
 
+[features]
+managed-hooks = ["dep:wasmtime"]
+
 [dependencies]
 anyhow = "1"
 axum = "0.8"
@@ -23,6 +26,7 @@ subtle = "2"
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal"] }
 zeroize = "1"
+wasmtime = { version = "51", optional = true, default-features = false, features = ["anyhow", "runtime", "cranelift", "std"] }
 
 [dev-dependencies]
 rcgen = { version = "0.14", default-features = false, features = ["ring"] }
@@ -30,6 +34,7 @@ tempfile = "3"
 tokio = { version = "1", features = ["io-util"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 tower = { version = "0.5", features = ["util"] }
+wat = "1"
 
 [dependencies.chrono]
 version = "0.4"

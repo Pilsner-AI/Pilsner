@@ -1,4 +1,6 @@
 use crate::{
+    approval::{ApprovalRequest, MAX_APPROVAL_SECONDS},
+    audit_policy::AuditPolicy,
     enrollment::EnrollmentProof,
     store::{Store, StoreError},
     valid_id,
@@ -24,6 +26,8 @@ pub struct Management {
     store: Arc<Store>,
     credentials: Arc<[ScopedCredential]>,
     clock: Arc<dyn Fn() -> i64 + Send + Sync>,
+    #[cfg(feature = "managed-hooks")]
+    hooks: Option<Arc<(crate::hooks::HookTrust, crate::hooks::HookRuntime)>>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -109,12 +113,30 @@ impl Management {
             store,
             credentials: credentials.into(),
             clock: Arc::new(clock),
+            #[cfg(feature = "managed-hooks")]
+            hooks: None,
         })
+    }
+
+    #[cfg(feature = "managed-hooks")]
+    pub fn with_hooks(
+        mut self,
+        trust: crate::hooks::HookTrust,
+        runtime: crate::hooks::HookRuntime,
+    ) -> Self {
+        self.hooks = Some(Arc::new((trust, runtime)));
+        self
     }
 
     pub fn router(self) -> Router {
         let scim = crate::scim::router(self.clone());
-        Router::new()
+        let router = Router::new();
+        #[cfg(feature = "managed-hooks")]
+        let router = router.route(
+            "/v1/organizations/{org}/machines/{machine}/hooks",
+            put(install_hook),
+        );
+        router
             .route("/v1/organizations/{org}/license", put(install_license))
             .route(
                 "/v1/organizations/{org}/machines/{machine}/license",
@@ -129,6 +151,14 @@ impl Management {
                 post(evaluate),
             )
             .route("/v1/organizations/{org}/audit", get(audit))
+            .route(
+                "/v1/organizations/{org}/audit-policy",
+                get(audit_policy).put(set_audit_policy),
+            )
+            .route(
+                "/v1/organizations/{org}/machines/{machine}/approvals",
+                post(mint_approval).delete(revoke_approvals),
+            )
             .route(
                 "/v1/organizations/{org}/identity-links",
                 post(link_identity),
@@ -244,6 +274,7 @@ impl IntoResponse for ApiError {
             Self::Unauthorized => (StatusCode::UNAUTHORIZED, "unauthorized"),
             Self::Forbidden => (StatusCode::FORBIDDEN, "forbidden"),
             Self::Store(StoreError::WrongScope) => (StatusCode::FORBIDDEN, "wrong_scope"),
+            Self::Store(StoreError::PolicyDenied) => (StatusCode::FORBIDDEN, "policy_denied"),
             Self::Store(StoreError::IdentityNotFound) => {
                 (StatusCode::NOT_FOUND, "identity_not_found")
             }
@@ -262,12 +293,108 @@ impl IntoResponse for ApiError {
                 StoreError::Signature(_)
                 | StoreError::InvalidPaging
                 | StoreError::InvalidEnrollment
-                | StoreError::InvalidIdentity,
+                | StoreError::InvalidIdentity
+                | StoreError::InvalidApproval
+                | StoreError::InvalidHook,
             ) => (StatusCode::BAD_REQUEST, "invalid_request"),
             Self::Unavailable | Self::Store(_) => (StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
         };
         (code, Json(serde_json::json!({ "error": message }))).into_response()
     }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MintApproval {
+    scope: ApprovalRequest,
+    seconds: Option<i64>,
+}
+
+#[cfg(feature = "managed-hooks")]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InstallHook {
+    signed: String,
+    wasm: String,
+    approval: String,
+}
+
+#[cfg(feature = "managed-hooks")]
+async fn install_hook(
+    State(state): State<Management>,
+    Path((org, machine)): Path<(String, String)>,
+    headers: HeaderMap,
+    Json(body): Json<InstallHook>,
+) -> Result<impl IntoResponse, ApiError> {
+    use crate::{
+        gate::{Action, Gate, ManagedRequest},
+        hooks::{MANAGEMENT_PRINCIPAL, MAX_MODULE_BYTES},
+    };
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+    state.authorize(&headers, &org, true)?;
+    let hooks = state.hooks.clone().ok_or(ApiError::Unavailable)?;
+    if body.wasm.len() > MAX_MODULE_BYTES.div_ceil(3) * 4 {
+        return Err(ApiError::Store(StoreError::InvalidHook));
+    }
+    let wasm = URL_SAFE_NO_PAD
+        .decode(body.wasm)
+        .map_err(|_| ApiError::Store(StoreError::InvalidHook))?;
+    state
+        .db(move |store, now| {
+            let manifest = hooks.0.verify(&body.signed, &wasm)?;
+            let resource = manifest.resource();
+            let actor = ManagedRequest {
+                subject: MANAGEMENT_PRINCIPAL,
+                groups: &Default::default(),
+                repository: Some(&manifest.repository_id),
+                action: Action::HookInstall,
+                resource: &resource,
+            };
+            Gate::new(&store, &org, &machine).install_hook(
+                &hooks.1,
+                &hooks.0,
+                &actor,
+                &body.signed,
+                &wasm,
+                &body.approval,
+                now,
+            )
+        })
+        .await
+}
+
+async fn mint_approval(
+    State(state): State<Management>,
+    Path((org, machine)): Path<(String, String)>,
+    headers: HeaderMap,
+    Json(body): Json<MintApproval>,
+) -> Result<impl IntoResponse, ApiError> {
+    state.authorize(&headers, &org, true)?;
+    let approval = state
+        .db(move |store, now| {
+            store.mint_approval(
+                &org,
+                &machine,
+                &body.scope,
+                body.seconds.unwrap_or(MAX_APPROVAL_SECONDS),
+                now,
+            )
+        })
+        .await?;
+    Ok(([(axum::http::header::CACHE_CONTROL, "no-store")], approval))
+}
+
+async fn revoke_approvals(
+    State(state): State<Management>,
+    Path((org, machine)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, ApiError> {
+    state.authorize(&headers, &org, true)?;
+    state
+        .db(move |store, now| {
+            Ok(serde_json::json!({"revoked":store.revoke_approvals(&org, &machine, now)?}))
+        })
+        .await
 }
 
 #[derive(Deserialize)]
@@ -356,6 +483,27 @@ async fn audit(
     state.authorize(&headers, &org, false)?;
     state
         .db(move |store, _| store.audit_events(&org, page.after, page.limit.unwrap_or(100)))
+        .await
+}
+
+async fn audit_policy(
+    State(state): State<Management>,
+    Path(org): Path<String>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, ApiError> {
+    state.authorize(&headers, &org, true)?;
+    state.db(move |store, _| store.audit_policy(&org)).await
+}
+
+async fn set_audit_policy(
+    State(state): State<Management>,
+    Path(org): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<AuditPolicy>,
+) -> Result<impl IntoResponse, ApiError> {
+    state.authorize(&headers, &org, true)?;
+    state
+        .db(move |store, now| store.set_audit_policy(&org, body, now))
         .await
 }
 

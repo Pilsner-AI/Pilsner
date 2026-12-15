@@ -576,3 +576,411 @@ fn layered_policy_restricts_in_order_and_cannot_approve_sensitive_actions_offlin
         assert!(!exported.contains(secret));
     }
 }
+
+fn install_wildcard_policy(db: &Store, revision: u64, now: i64) {
+    let mut policy = lease();
+    policy.revision = revision;
+    policy.rules = vec![
+        Rule {
+            subject: "*".into(),
+            action: "*".into(),
+            resource: "repo/*".into(),
+            effect: Effect::Allow,
+        },
+        Rule {
+            subject: "*".into(),
+            action: "*".into(),
+            resource: "repo/denied".into(),
+            effect: Effect::Deny,
+        },
+    ];
+    db.install_policy("alpha", "one", &envelope(Domain::PolicyLease, &policy), now)
+        .unwrap();
+}
+
+#[test]
+fn administrator_approval_is_one_use_and_does_not_replace_current_policy() {
+    use pilsner_enterprise::{
+        approval::ApprovalRequest,
+        gate::{Access, Action, Gate, ManagedRequest},
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let db = store(&tmp.path().join("approval.sqlite"));
+    db.install_license("alpha", &envelope(Domain::License, &terms()), 100)
+        .unwrap();
+    install_wildcard_policy(&db, 1, 100);
+    let groups = BTreeSet::new();
+    let gate = Gate::new(&db, "alpha", "one");
+    let mint = |resource: &str, duration| {
+        db.mint_approval(
+            "alpha",
+            "one",
+            &ApprovalRequest {
+                subject: "member".into(),
+                repository: Some("selected".into()),
+                action: Action::PermissionGrant,
+                resource: resource.into(),
+            },
+            duration,
+            100,
+        )
+        .unwrap()
+    };
+    let request = |repository, resource| ManagedRequest {
+        subject: "member",
+        groups: &groups,
+        repository,
+        action: Action::PermissionGrant,
+        resource,
+    };
+    let good = mint("repo/selected", 20);
+    assert_eq!(good.expires_at, 120);
+    assert_eq!(
+        gate.managed_with_approval(
+            105,
+            &request(Some("foreign"), "repo/selected"),
+            Some(&good.token)
+        ),
+        Access::LiveApprovalRequired
+    );
+    assert_eq!(
+        gate.managed_with_approval(
+            105,
+            &request(Some("selected"), "repo/selected"),
+            Some(&good.token)
+        ),
+        Access::AllowManaged
+    );
+    assert_eq!(
+        gate.managed_with_approval(
+            105,
+            &request(Some("selected"), "repo/selected"),
+            Some(&good.token)
+        ),
+        Access::LiveApprovalRequired
+    );
+    let denied = mint("repo/denied", 20);
+    assert_eq!(
+        gate.managed_with_approval(
+            105,
+            &request(Some("selected"), "repo/denied"),
+            Some(&denied.token)
+        ),
+        Access::DenyManaged
+    );
+    let expired = mint("repo/selected", 5);
+    assert_eq!(
+        gate.managed_with_approval(
+            105,
+            &request(Some("selected"), "repo/selected"),
+            Some(&expired.token)
+        ),
+        Access::LiveApprovalRequired
+    );
+    let invalidated = mint("repo/selected", 20);
+    install_wildcard_policy(&db, 2, 105);
+    assert_eq!(
+        gate.managed_with_approval(
+            106,
+            &request(Some("selected"), "repo/selected"),
+            Some(&invalidated.token)
+        ),
+        Access::LiveApprovalRequired
+    );
+    let audit = serde_json::to_string(&db.audit_events("alpha", 0, 100).unwrap()).unwrap();
+    assert!(audit.contains("approved_live"));
+    assert!(!audit.contains(&good.token) && !audit.contains("repo/selected"));
+}
+
+#[cfg(feature = "managed-hooks")]
+#[test]
+fn signed_hook_needs_current_policy_and_cannot_import_or_exceed_sandbox_limits() {
+    use pilsner_enterprise::{
+        approval::ApprovalRequest,
+        gate::{Action, Gate, ManagedRequest},
+        hooks::{HookEvent, HookManifest, HookOutcome, HookRuntime, HookTrust, module_sha256},
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let db = store(&tmp.path().join("hooks.sqlite"));
+    db.install_license("alpha", &envelope(Domain::License, &terms()), 100)
+        .unwrap();
+    install_wildcard_policy(&db, 1, 100);
+    let runtime = HookRuntime::new().unwrap();
+    let trust = HookTrust::new(BTreeMap::from([(
+        "synthetic".into(),
+        signer().verifying_key().to_bytes(),
+    )]))
+    .unwrap();
+    let groups = BTreeSet::new();
+    let gate = Gate::new(&db, "alpha", "one");
+    let package = |id: &str, wat: &str| {
+        let wasm = wat::parse_str(wat).unwrap();
+        let manifest = HookManifest {
+            schema: 1,
+            organization_id: "alpha".into(),
+            repository_id: "selected".into(),
+            hook_id: id.into(),
+            revision: 1,
+            module_sha256: module_sha256(&wasm),
+            events: BTreeSet::from([HookEvent::WorktreeSetup]),
+        };
+        let signed = envelope(Domain::ManagedHook, &manifest);
+        (signed, wasm, manifest.resource())
+    };
+    fn request<'a>(
+        groups: &'a BTreeSet<String>,
+        action: Action,
+        resource: &'a str,
+    ) -> ManagedRequest<'a> {
+        ManagedRequest {
+            action,
+            resource,
+            subject: "member",
+            groups,
+            repository: Some("selected"),
+        }
+    }
+    let approve = |resource: &str| {
+        db.mint_approval(
+            "alpha",
+            "one",
+            &ApprovalRequest {
+                subject: "member".into(),
+                repository: Some("selected".into()),
+                action: Action::HookInstall,
+                resource: resource.into(),
+            },
+            30,
+            100,
+        )
+        .unwrap()
+    };
+    let (signed, wasm, resource) = package(
+        "ok",
+        r#"(module (func (export "pilsner_hook") (param i32) (result i32) local.get 0 i32.const 2 i32.ne))"#,
+    );
+    let install = request(&groups, Action::HookInstall, &resource);
+    assert!(matches!(
+        gate.install_hook(&runtime, &trust, &install, &signed, &wasm, "", 100),
+        Err(StoreError::PolicyDenied)
+    ));
+    let mut altered = wasm.clone();
+    altered.push(0);
+    assert!(matches!(
+        gate.install_hook(
+            &runtime,
+            &trust,
+            &install,
+            &signed,
+            &altered,
+            &approve(&resource).token,
+            100
+        ),
+        Err(StoreError::InvalidHook)
+    ));
+    gate.install_hook(
+        &runtime,
+        &trust,
+        &install,
+        &signed,
+        &wasm,
+        &approve(&resource).token,
+        100,
+    )
+    .unwrap();
+    let run = request(&groups, Action::HookExecute, &resource);
+    assert_eq!(
+        gate.run_hook(
+            &runtime,
+            &trust,
+            &run,
+            "ok",
+            HookEvent::WorktreeSetup,
+            None,
+            149
+        )
+        .unwrap(),
+        HookOutcome::Passed
+    );
+    assert!(matches!(
+        gate.run_hook(
+            &runtime,
+            &trust,
+            &run,
+            "ok",
+            HookEvent::BeforeAgentTurn,
+            None,
+            100
+        ),
+        Err(StoreError::WrongScope)
+    ));
+    assert!(matches!(
+        gate.run_hook(
+            &runtime,
+            &trust,
+            &run,
+            "ok",
+            HookEvent::WorktreeSetup,
+            None,
+            150
+        ),
+        Err(StoreError::PolicyDenied)
+    ));
+    for (id, wat) in [
+        (
+            "loop",
+            r#"(module (func (export "pilsner_hook") (param i32) (result i32) (loop br 0) i32.const 0))"#,
+        ),
+        (
+            "memory",
+            r#"(module (memory 1) (func (export "pilsner_hook") (param i32) (result i32) i32.const 100 memory.grow drop i32.const 0))"#,
+        ),
+    ] {
+        let (signed, wasm, resource) = package(id, wat);
+        gate.install_hook(
+            &runtime,
+            &trust,
+            &request(&groups, Action::HookInstall, &resource),
+            &signed,
+            &wasm,
+            &approve(&resource).token,
+            100,
+        )
+        .unwrap();
+        assert!(matches!(
+            gate.run_hook(
+                &runtime,
+                &trust,
+                &request(&groups, Action::HookExecute, &resource),
+                id,
+                HookEvent::WorktreeSetup,
+                None,
+                100
+            ),
+            Err(StoreError::InvalidHook)
+        ));
+    }
+    let (signed, wasm, resource) = package(
+        "imported",
+        r#"(module (import "wasi_snapshot_preview1" "fd_write" (func)) (func (export "pilsner_hook") (param i32) (result i32) i32.const 0))"#,
+    );
+    assert!(matches!(
+        gate.install_hook(
+            &runtime,
+            &trust,
+            &request(&groups, Action::HookInstall, &resource),
+            &signed,
+            &wasm,
+            &approve(&resource).token,
+            100
+        ),
+        Err(StoreError::InvalidHook)
+    ));
+    let audit = db.audit_events("alpha", 0, 100).unwrap();
+    assert!(audit.iter().any(|entry| entry.kind == "hook_passed"));
+    assert_eq!(
+        audit
+            .iter()
+            .filter(|entry| entry.kind == "hook_trapped")
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn organization_audit_policy_scrubs_identifiers_and_expires_records_without_losing_cursor() {
+    use pilsner_enterprise::{
+        audit_policy::AuditPolicy,
+        gate::{Action, Gate, ManagedRequest},
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("audit.sqlite");
+    let db = store(&path);
+    db.install_license("alpha", &envelope(Domain::License, &terms()), 100)
+        .unwrap();
+    install_wildcard_policy(&db, 1, 100);
+    let groups = BTreeSet::new();
+    let request = ManagedRequest {
+        subject: "private-member",
+        repository: Some("selected"),
+        groups: &groups,
+        action: Action::AgentPrompt,
+        resource: "repo/private-value",
+    };
+    let gate = Gate::new(&db, "alpha", "one");
+    gate.managed(101, &request);
+    assert!(
+        db.audit_events("alpha", 0, 100)
+            .unwrap()
+            .iter()
+            .any(|event| event.machine_id.as_deref() == Some("one"))
+    );
+    db.set_audit_policy(
+        "alpha",
+        AuditPolicy {
+            retention_days: 1,
+            redact_identifiers: true,
+            pseudonymous_context: true,
+        },
+        102,
+    )
+    .unwrap();
+    gate.managed(103, &request);
+    gate.managed(104, &request);
+    let before = db.audit_events("alpha", 0, 100).unwrap();
+    assert!(
+        before
+            .iter()
+            .all(|event| event.machine_id.is_none() && event.object_id.is_none())
+    );
+    assert!(before[before.len() - 2].subject_fingerprint.is_some());
+    assert_eq!(
+        before[before.len() - 2].subject_fingerprint,
+        before[before.len() - 1].subject_fingerprint
+    );
+    let wire = serde_json::to_string(&before).unwrap();
+    assert!(!wire.contains("private-member") && !wire.contains("private-value"));
+    let last = before.last().unwrap().sequence;
+    drop(db);
+    // Upgrade a cursor with the previous foreign-key schema to exercise pruning.
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute_batch("CREATE TABLE audit_checkpoints (organization_id TEXT NOT NULL, sink TEXT NOT NULL,
+                      sequence INTEGER NOT NULL REFERENCES audit(sequence), PRIMARY KEY (organization_id,sink)) STRICT;").unwrap();
+    conn.execute(
+        "INSERT INTO audit_checkpoints VALUES ('alpha','fixture',?1)",
+        [last],
+    )
+    .unwrap();
+    drop(conn);
+    let db = store(&path);
+    let redacted = db
+        .set_audit_policy(
+            "alpha",
+            AuditPolicy {
+                retention_days: 1,
+                redact_identifiers: true,
+                pseudonymous_context: false,
+            },
+            105,
+        )
+        .unwrap();
+    assert!(!redacted.pseudonymous_context);
+    assert!(
+        db.audit_events("alpha", 0, 100)
+            .unwrap()
+            .iter()
+            .all(|event| event.subject_fingerprint.is_none())
+    );
+    assert!(db.prune_audit("alpha", 100 + 86_400 * 2).unwrap() > 0);
+    assert!(db.audit_events("alpha", 0, 100).unwrap().is_empty());
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    assert_eq!(
+        conn.query_row(
+            "SELECT sequence FROM audit_offsets WHERE organization_id='alpha' AND sink='fixture'",
+            [],
+            |row| row.get::<_, i64>(0)
+        )
+        .unwrap(),
+        last
+    );
+}
