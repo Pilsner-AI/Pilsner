@@ -1,10 +1,11 @@
 //! Shared JSON boundary for browser and native hosts.
-use crate::{project, timeline, workspace};
+use crate::{chat_find, project, timeline, workspace};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 pub const MAX_INPUT_BYTES: usize = 16 * 1024 * 1024;
 const MAX_MODELS: usize = 32;
+const MAX_CHAT_FIND_MODELS: usize = 4;
 const MAX_WORKSPACE_ROWS: usize = 20_000;
 
 #[derive(Deserialize)]
@@ -13,6 +14,11 @@ enum WorkspaceRequest {
     TimelineBatch(timeline::Batch),
     TimelineRetirements {
         ranges: Vec<(u64, u64)>,
+    },
+    ChatFind {
+        id: u32,
+        #[serde(flatten)]
+        operation: chat_find::Operation,
     },
     Sidebar {
         id: u32,
@@ -38,6 +44,7 @@ pub struct ClientEngine {
     sidebars:
         std::collections::HashMap<u32, (workspace::SidebarIndex, Option<workspace::SidebarQuery>)>,
     searches: std::collections::HashMap<u32, workspace::SearchIndex>,
+    chat_finds: std::collections::HashMap<u32, chat_find::Index>,
 }
 
 impl ClientEngine {
@@ -58,6 +65,19 @@ impl ClientEngine {
             WorkspaceRequest::TimelineBatch(batch) => serde_json::to_vec(&batch.plan()?).ok(),
             WorkspaceRequest::TimelineRetirements { ranges } => {
                 serde_json::to_vec(&timeline::merge_retirements(ranges)?).ok()
+            }
+            WorkspaceRequest::ChatFind { id, operation } => {
+                if let chat_find::Operation::Start { hits } = operation {
+                    if !self.chat_finds.contains_key(&id)
+                        && self.chat_finds.len() >= MAX_CHAT_FIND_MODELS
+                    {
+                        return None;
+                    }
+                    self.chat_finds.insert(id, chat_find::Index::new(hits)?);
+                    serde_json::to_vec(&true).ok()
+                } else {
+                    self.chat_finds.get_mut(&id)?.process(operation)
+                }
             }
             WorkspaceRequest::Sidebar {
                 id,
@@ -112,6 +132,7 @@ impl ClientEngine {
             WorkspaceRequest::Release { id } => {
                 self.sidebars.remove(&id);
                 self.searches.remove(&id);
+                self.chat_finds.remove(&id);
                 serde_json::to_vec(&true).ok()
             }
         }

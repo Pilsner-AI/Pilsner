@@ -27,3 +27,23 @@ from the checkout. From `apps/workspace/packages/app`, set
 `public/pilsner-engine.wasm` and run
 `../../node_modules/.bin/vitest run --project unit src/runtime/workspace-engine.test.ts src/timeline/session-stream-reducers.test.ts`.
 Use the workstation launcher and offline flag described in [workstation.md](workstation.md).
+
+## Find in chat
+
+The host still searches history. For 1,024 to 50,000 returned hits, the
+workspace installs a Rust index to navigate the result list. The index keeps
+page order, the estimated occurrence counts, and a source-sequence lookup
+for each message role. A reveal can merge several source hits into one
+displayed message. Updating that message's verified count or finding the
+next hit takes logarithmic time; collapsing duplicates visits only the
+matching hits. The model releases its index on clear, close, or error.
+Small searches, unavailable engines, and rejected requests still work
+through the local TypeScript implementation.
+
+In the synthetic Node 22 benchmark, 200 reveals in a list of 20,000 hits took
+32.33 ms in the old TypeScript loops, compared with 1.21 ms in Rust WASM
+including bridge calls, plus 5.96 ms to build the index. These are medians
+of seven alternating measured runs after two warmups. The measurements
+include only local hit accounting and exclude daemon calls, scrolling,
+and rendering. To run it, add `PILSNER_PROFILE_CHAT_FIND=1` to the Vitest
+command above and filter tests with `-t 'pre-index Find loops'`.

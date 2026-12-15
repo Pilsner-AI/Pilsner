@@ -17,6 +17,7 @@ import {
   type SidebarWorkspaceEntry,
 } from "@/hooks/sidebar-workspaces-view-model";
 import { bindWorkspaceEngine, type WorkspaceTiming } from "./workspace-engine";
+import { ChatFindResults } from "./chat-find-results";
 
 const wasm = process.env.PILSNER_TEST_WORKSPACE_WASM;
 async function rust(profile?: Parameters<typeof bindWorkspaceEngine>[1]) {
@@ -45,6 +46,122 @@ function sidebarRow(
 }
 
 describe.runIf(Boolean(wasm))("Rust workspace projections", () => {
+  function syntheticHits(length: number) {
+    return Array.from({ length }, (_, slot) => ({
+      seq: slot + 1,
+      role: slot % 4 === 0 ? ("user" as const) : ("assistant" as const),
+      count: (slot % 3) + 1,
+    }));
+  }
+
+  function visit(results: ChatFindResults<ReturnType<typeof syntheticHits>[number]>, steps: number) {
+    let digest = 0;
+    let rank = 0;
+    for (let step = 0; step < steps; step++) {
+      const { slot, hit } = results.at(rank);
+      rank = results.collapse(slot, Math.max(0, hit.seq - 1), hit.seq + 1);
+      if (step % 17 === 0) {
+        results.remove(slot);
+      } else {
+        const [before, total] = results.count(slot, 2 + (step % 3));
+        digest += before + total + hit.seq;
+        rank++;
+      }
+      rank %= results.length;
+    }
+    return { digest, remaining: results.length };
+  }
+
+  it("preserves result ranks and counts even if the Rust Find engine stops mid-search", async () => {
+    const call = await rust();
+    const hits = syntheticHits(2_000);
+    const expected = new ChatFindResults(hits.map((hit) => ({ ...hit })), () => undefined);
+    let accepted = 0;
+    let released = false;
+    const unstable: typeof call = <Result>(request: object) => {
+      if ("kind" in request && request.kind === "release") {
+        released = true;
+        return call<Result>(request);
+      }
+      if (accepted >= 70) return;
+      const result = call<Result>(request);
+      expect(result).toBeDefined();
+      accepted++;
+      return result;
+    };
+    const actual = new ChatFindResults(hits, unstable);
+    expect(visit(actual, 100)).toEqual(visit(expected, 100));
+    expect(accepted).toBe(70);
+    expect(released).toBe(true);
+  });
+
+  it.runIf(process.env.PILSNER_PROFILE_CHAT_FIND === "1")(
+    "measures the pre-index Find loops against Rust WASM with bridge overhead",
+    async () => {
+      const call = await rust();
+      function baseline(rows: ReturnType<typeof syntheticHits>, steps: number) {
+        let digest = 0;
+        let rank = 0;
+        for (let step = 0; step < steps; step++) {
+          const hit = rows[rank]!;
+          rows = rows.filter((candidate) =>
+            candidate === hit || candidate.role !== hit.role ||
+            candidate.seq <= hit.seq - 1 || candidate.seq > hit.seq + 1
+          );
+          rank = rows.indexOf(hit);
+          if (step % 17 === 0) {
+            rows.splice(rank, 1);
+          } else {
+            hit.count = 2 + (step % 3);
+            let before = 0;
+            let total = 0;
+            for (const candidate of rows) {
+              if (candidate === hit) before = total;
+              total += candidate.count;
+            }
+            digest += before + total + hit.seq;
+            rank++;
+          }
+          rank %= rows.length;
+        }
+        return { digest, remaining: rows.length };
+      }
+      const size = 20_000;
+      const steps = 200;
+      const initialization: number[] = [];
+      const js: number[] = [];
+      const wasm: number[] = [];
+      for (let trial = 0; trial < 9; trial++) {
+        const beforeHits = syntheticHits(size);
+        const afterHits = syntheticHits(size);
+        const before = () => {
+          const started = performance.now();
+          const result = baseline(beforeHits, steps);
+          if (trial >= 2) js.push(performance.now() - started);
+          return result;
+        };
+        const after = () => {
+          const started = performance.now();
+          const results = new ChatFindResults(afterHits, call);
+          const indexed = performance.now();
+          const result = visit(results, steps);
+          if (trial >= 2) {
+            initialization.push(indexed - started);
+            wasm.push(performance.now() - indexed);
+          }
+          results.dispose();
+          return result;
+        };
+        if (trial % 2 === 0) expect(after()).toEqual(before());
+        else expect(before()).toEqual(after());
+      }
+      const median = (samples: number[]) => samples.sort((a, b) => a - b)[3]!.toFixed(2);
+      process.stdout.write(
+        `Find: ${size} hits / ${steps} reveals: JS ${median(js)} ms; Rust WASM ${median(wasm)} ms; index setup ${median(initialization)} ms\n`
+      );
+    },
+  );
+
   it("uses one live recovery plan and applies overlapping canonical rewinds by anchor", async () => {
     const call = await rust();
     const requests: object[] = [];

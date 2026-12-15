@@ -1,6 +1,7 @@
 //! Shared projection, synchronization and search for native and browser clients.
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+mod chat_find;
 mod engine;
 mod timeline;
 pub mod workspace;

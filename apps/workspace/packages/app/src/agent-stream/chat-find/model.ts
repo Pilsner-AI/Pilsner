@@ -1,4 +1,6 @@
+// Modified for Pilsner: the shared Rust engine can index large Find result sets.
 import type { AgentTimelineSearchPayload } from "@getpaseo/client/internal/daemon-client";
+import { ChatFindResults } from "@/runtime/chat-find-results";
 import type { StreamItem } from "@/types/stream";
 
 /**
@@ -80,7 +82,7 @@ export class ChatFindModel {
   private rewindSeq: number | null = null;
   /** The latest rewind when the current result set's search started; undefined until a search starts. */
   private searchedRewindSeq: number | null | undefined = undefined;
-  private locations: Location[] = [];
+  private results: ChatFindResults<Location> | undefined;
   private resolved = new Map<Location, Target>();
   private current = -1;
   private inMessage = { occurrence: 0, count: 0 };
@@ -111,14 +113,14 @@ export class ChatFindModel {
   };
   readonly close = () => {
     this.cancel();
+    this.releaseResults();
     this.publish({ open: false, phase: "idle", selectedItemId: null, count: 0, failure: null });
   };
   readonly setQuery = (query: string) => {
     this.cancel();
-    this.locations = [];
+    this.releaseResults();
     this.resultEpoch = null;
     this.searchedRewindSeq = undefined;
-    this.resolved.clear();
     this.current = -1;
     this.inMessage = { occurrence: 0, count: 0 };
     this.publish({
@@ -136,9 +138,15 @@ export class ChatFindModel {
     }, 120);
   };
   readonly retry = () => this.setQuery(this.state.query);
+  private releaseResults() {
+    this.results?.dispose();
+    this.results = undefined;
+    this.resolved.clear();
+  }
   private fail(error: unknown, signal: AbortSignal) {
     if (signal.aborted) return;
     this.cancel();
+    this.releaseResults();
     this.publish({
       phase: "error",
       selectedItemId: null,
@@ -151,6 +159,7 @@ export class ChatFindModel {
   private async search(signal: AbortSignal) {
     this.searchedRewindSeq = this.rewindSeq;
     try {
+      const locations: Location[] = [];
       let cursor: number | undefined;
       do {
         const result = await tagged("connection", this.operations.search(this.state.query, cursor));
@@ -159,7 +168,7 @@ export class ChatFindModel {
         const searchChanged = this.resultEpoch !== null && result.epoch !== this.resultEpoch;
         if (historyChanged || searchChanged) throw new ChatFindFailureError("historyChanged");
         this.resultEpoch = result.epoch;
-        this.locations.push(
+        locations.push(
           ...result.locations.map((location) => ({
             seq: location.seq,
             role: location.role,
@@ -169,6 +178,7 @@ export class ChatFindModel {
         );
         cursor = result.nextCursor ?? undefined;
       } while (cursor !== undefined);
+      this.results = new ChatFindResults(locations);
       await this.navigate(0, 1, signal);
     } catch (error) {
       this.fail(error, signal);
@@ -225,12 +235,13 @@ export class ChatFindModel {
   }
   private async navigate(index: number, direction: 1 | -1, signal: AbortSignal) {
     const epoch = this.resultEpoch;
-    if (epoch === null) return;
+    const results = this.results;
+    if (epoch === null || !results) return;
     this.publish({ phase: "loading", failure: null });
-    let remaining = this.locations.length;
-    while (remaining-- > 0 && this.locations.length) {
-      index = (index + this.locations.length) % this.locations.length;
-      const location = this.locations[index]!;
+    let remaining = results.length;
+    while (remaining-- > 0 && results.length) {
+      index = (index + results.length) % results.length;
+      const { slot, hit: location } = results.at(index);
       const cached = this.resolved.get(location);
       const stillLoaded =
         cached &&
@@ -245,14 +256,7 @@ export class ChatFindModel {
       this.resolved.set(location, target);
       // Multiple source hits may belong to the same displayed message. Resolve that
       // here, using loaded client rows, without changing the timeline's data model.
-      this.locations = this.locations.filter(
-        (candidate) =>
-          candidate === location ||
-          candidate.role !== location.role ||
-          candidate.seq <= target.before ||
-          candidate.seq > target.seq,
-      );
-      index = this.locations.indexOf(location);
+      index = results.collapse(slot, target.before, target.seq);
       this.publish({ selectedItemId: target.id });
       const result = await tagged(
         "reveal",
@@ -261,30 +265,29 @@ export class ChatFindModel {
       if (signal.aborted) return;
       if (result.count) {
         this.current = index;
-        this.publish({ phase: "ready", ...this.position(location, result) });
+        this.publish({ phase: "ready", ...this.position(results, slot, result) });
         return;
       }
-      this.locations.splice(index, 1);
+      results.remove(slot);
       if (direction === -1) index--;
     }
     this.operations.clear();
     this.publish({ phase: "ready", selectedItemId: null, count: 0, occurrence: 0 });
   }
-  private position(location: Location, revealed: { occurrence: number; count: number }) {
+  private position(
+    results: ChatFindResults<Location>,
+    slot: number,
+    revealed: { occurrence: number; count: number },
+  ) {
     this.inMessage = revealed;
-    location.count = revealed.count;
-    let before = 0;
-    let total = 0;
-    for (const candidate of this.locations) {
-      if (candidate === location) before = total;
-      total += candidate.count;
-    }
+    const [before, total] = results.count(slot, revealed.count);
     return { occurrence: before + revealed.occurrence, count: total };
   }
   private async move(direction: 1 | -1) {
     if (this.state.phase !== "ready" || !this.state.count) return;
     this.cancel();
     const signal = this.abort.signal;
+    const results = this.results;
     try {
       const occurrence = this.inMessage.occurrence + direction;
       if (occurrence >= 0 && occurrence < this.inMessage.count && this.state.selectedItemId) {
@@ -294,8 +297,9 @@ export class ChatFindModel {
           this.operations.reveal(this.state.selectedItemId, this.state.query, occurrence, signal),
         );
         if (signal.aborted) return;
-        if (result.count) {
-          this.publish({ phase: "ready", ...this.position(this.locations[this.current]!, result) });
+        if (result.count && results) {
+          const { slot } = results.at(this.current);
+          this.publish({ phase: "ready", ...this.position(results, slot, result) });
           return;
         }
       }
