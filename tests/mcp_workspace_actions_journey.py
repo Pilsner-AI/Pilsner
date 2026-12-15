@@ -7,7 +7,8 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
-import time
+
+from mcp_fixture import FixtureHost
 
 from mcp_workspace_journey import TOOLS
 
@@ -92,8 +93,8 @@ def exercise(binary: Path, root: Path) -> None:
     commit("local base")
     git("branch", "existing")
 
-    cli("daemon", "start")
-    try:
+    with FixtureHost(binary, home, env) as daemon:
+        daemon.start()
         listed = mcp("tools/list", {})["result"]["tools"]
         by_name = {row["name"]: row for row in listed}
         assert TOOLS | {"create_workspace", "archive_workspace"} <= by_name.keys()
@@ -175,14 +176,7 @@ def exercise(binary: Path, root: Path) -> None:
         assert rpc("agent.get", id=first_agent)["archived"]
         assert (checkout / "tracked").read_text(encoding="utf-8") == "dirty\n"
 
-        cli("daemon", "stop")
-        endpoint = home / "runtime" / "endpoint.json"
-        for _ in range(200):
-            if not endpoint.exists():
-                break
-            time.sleep(.025)
-        assert not endpoint.exists(), "fixture daemon did not stop"
-        cli("daemon", "start")
+        daemon.restart()
         assert tool("create_workspace", **create_args) == local
         assert tool("archive_workspace", scope=wid, agent=first_agent, **archive_args) == archived
         assert tool("create_workspace", scope=anchor, **args) == worktree
@@ -196,8 +190,6 @@ def exercise(binary: Path, root: Path) -> None:
         assert (checkout / "untracked").read_text(encoding="utf-8") == "retain me\n"
         assert git("worktree", "list", "--porcelain").count("worktree ") == 4
         print("MCP workspace actions: scope, local adoption, Git isolation, reversible archive and restart receipts passed")
-    finally:
-        cli("daemon", "stop")
 
 
 if __name__ == "__main__":

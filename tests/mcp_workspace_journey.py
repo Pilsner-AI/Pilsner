@@ -7,7 +7,8 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
-import time
+
+from mcp_fixture import FixtureHost
 
 
 TOOLS = {
@@ -134,11 +135,8 @@ def exercise(binary: Path, root: Path) -> None:
         # start cold after a restart. The agent's selected options are durable.
         return {k: v for k, v in snapshot.items() if k not in {"features", "controls"}}
 
-    endpoint = home / "runtime/endpoint.json"
-    started = False
-    try:
-        host = cli("daemon", "start")
-        started = True
+    with FixtureHost(binary, home, env) as daemon:
+        host = daemon.start()
         first = cli("--key", "mcp-first", "workspace", "create", workspace_dir)["id"]
         second = cli("--key", "mcp-second", "workspace", "create", workspace_dir)["id"]
         archived = cli("--key", "mcp-archived", "workspace", "create", workspace_dir)["id"]
@@ -259,7 +257,7 @@ def exercise(binary: Path, root: Path) -> None:
         assert other["controls"] == updated["controls"] and other["options"] == {}
         assert cli("rpc", "agent.get", json.dumps({"id": second_agent})) == original_record
 
-        assert cli("daemon", "restart")["serverId"] == host["serverId"]
+        assert daemon.restart()["serverId"] == host["serverId"]
         assert inspect(first)["metadata"]["summary"] == "Orchardmarker work"
         assert inspect(first)["title"] == "Delivery notes"
         assert stored_projection(agent_status(first_agent, first)) == stored_projection(updated)
@@ -287,19 +285,12 @@ def exercise(binary: Path, root: Path) -> None:
         assert "removeMe" not in final["metadata"]
         assert inspect(second) == untouched
 
-        cli("daemon", "restart")
+        daemon.restart()
         assert agent_status(first_agent, first) == cleared
         assert inspect(first)["metadata"]["notes"] == {"replace": 2}
         assert inspect(first)["title"] is None
         assert "removeMe" not in inspect(first)["metadata"]
         print("PASS: pinned MCP workspace and agent tools, isolation and persistence")
-    finally:
-        if started or endpoint.exists():
-            cli("daemon", "stop")
-            deadline = time.monotonic() + 5
-            while endpoint.exists() and time.monotonic() < deadline:
-                time.sleep(0.05)
-            assert not endpoint.exists(), "Fixture daemon did not stop"
 
 
 if __name__ == "__main__":

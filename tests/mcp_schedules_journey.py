@@ -7,8 +7,9 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
-import time
 import uuid
+
+from mcp_fixture import FixtureHost
 
 
 TOOLS = {
@@ -101,9 +102,8 @@ def exercise(binary, root):
         messages = [row for row in cli("logs", aid) if row["kind"] == "user_message"]
         assert len(messages) == 1 and expected in json.dumps(messages[0]), messages
 
-    endpoint = home / "runtime/endpoint.json"
-    try:
-        cli("daemon", "start")
+    with FixtureHost(binary, home, env) as daemon:
+        daemon.start()
         workspace = cli("workspace", "create", cwd)["id"]
         caller = cli("rpc", "agent.create", json.dumps({
             "workspaceId": workspace, "provider": "codex", "model": "fixture/base",
@@ -196,7 +196,7 @@ def exercise(binary, root):
         expiring = cli(*create_args, json.dumps(expiry_args))
         retried = call("create_schedule", idempotencyKey="stable-expiry", **expiry_args)
 
-        cli("daemon", "restart")
+        daemon.restart()
         assert call("create_schedule", idempotencyKey="stable-expiry", **expiry_args) == retried
         call("create_schedule", idempotencyKey="stable-expiry", fail=True,
              **{**expiry_args, "expiresIn": "3h"})
@@ -221,13 +221,6 @@ def exercise(binary, root):
         assert [s["id"] for s in call("list_schedules")["schedules"]] == [interval]
         assert automation("inspect", heartbeat)["run_count"] == 0
         print("PASS: schedule MCP discovery, target boundaries, lifecycle, and durable manual receipts")
-    finally:
-        if endpoint.exists():
-            cli("daemon", "stop")
-            deadline = time.monotonic() + 5
-            while endpoint.exists() and time.monotonic() < deadline:
-                time.sleep(0.05)
-            assert not endpoint.exists(), "Fixture daemon did not stop"
 
 
 if __name__ == "__main__":

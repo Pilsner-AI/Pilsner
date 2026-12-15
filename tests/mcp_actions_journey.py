@@ -9,6 +9,8 @@ import sys
 import tempfile
 import time
 
+from mcp_fixture import FixtureHost
+
 
 def provider(root):
     agent = os.environ["PILSNER_AGENT_ID"]
@@ -160,35 +162,9 @@ def exercise(binary, root):
         return any(row["kind"] == kind and (text is None or text in row["data"].get("text", ""))
                    for row in logs(agent))
 
-    log = root / "daemon.log"
-    process = None
-
-    def start():
-        nonlocal process
-        with log.open("a", encoding="utf-8") as output:
-            process = subprocess.Popen(
-                [binary, "--home", home, "daemon", "run"], env={**env, "RUST_LOG": "info"},
-                stdin=subprocess.DEVNULL, stdout=output, stderr=output,
-            )
-        endpoint = home / "runtime/endpoint.json"
-        deadline = time.monotonic() + 45
-        while time.monotonic() < deadline:
-            assert process.poll() is None, log.read_text()
-            if endpoint.exists():
-                record = json.loads(endpoint.read_text())
-                if record["pid"] == process.pid:
-                    return record
-            time.sleep(0.03)
-        raise AssertionError(f"daemon failed to start: {log.read_text()}")
-
-    def stop():
-        nonlocal process
-        cli("daemon", "stop")
-        assert process.wait(timeout=20) == 0, log.read_text()
-        process = None
-
-    try:
-        host = start()
+    with FixtureHost(binary, home, env) as daemon:
+        log = daemon.log
+        host = daemon.start()
         first = cli("--key", "actions-first", "workspace", "create", cwd)["id"]
         second = cli("--key", "actions-second", "workspace", "create", cwd)["id"]
         caller = create(first, 'Source & "title"')
@@ -280,8 +256,7 @@ def exercise(binary, root):
         until(lambda: saw(other, "completed"))
         assert tool("stop_agent", id=other) == {"result": {"stopped": False}}
 
-        stop()
-        restarted = start()
+        restarted = daemon.restart()
         assert restarted["serverId"] == host["serverId"]
         assert rpc("agent.get", id=target)["archived"]
         assert rpc("agent.restore", id=target)["archived"] is False
@@ -295,18 +270,6 @@ def exercise(binary, root):
         rpc("queue.promote", id=target, messageId=pending["messageId"])
         until(lambda: saw(target, "text_delta", "seen preserved on archive"))
         assert not saw(target, "user_message", "keep in original order")
-    finally:
-        if process is not None:
-            if process.poll() is None and (home / "runtime/endpoint.json").exists():
-                try:
-                    stop()
-                finally:
-                    if process is not None:
-                        process.kill()
-                        process.wait(timeout=5)
-            elif process.poll() is None:
-                process.kill()
-                process.wait(timeout=5)
 
 
 if __name__ == "__main__":

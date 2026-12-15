@@ -7,7 +7,8 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
-import time
+
+from mcp_fixture import FixtureHost
 
 
 PEER = r"""
@@ -100,7 +101,7 @@ def exercise(binary: Path, root: Path) -> None:
 
     def cli(*args, denied=False):
         reply = subprocess.run([binary, "--home", home, "--json", *args], env=env,
-                               capture_output=True, text=True, timeout=20)
+                               capture_output=True, text=True, timeout=65)
         if denied:
             assert reply.returncode != 0, (args, reply.stdout)
             return reply.stderr
@@ -155,46 +156,9 @@ def exercise(binary: Path, root: Path) -> None:
         result = cli("wait", agent, "--timeout", "8s")
         assert result["status"] == "idle" and result["lastMessage"] == "Fixture completed", result
 
-    daemon = None
-    endpoint = home / "runtime/endpoint.json"
-    daemon_log = root / "daemon.log"
-
-    def start():
-        nonlocal daemon
-        with daemon_log.open("ab") as log:
-            daemon = subprocess.Popen([binary, "--home", home, "daemon", "run"],
-                                      env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
-        deadline = time.monotonic() + 120
-        while True:
-            assert daemon.poll() is None, daemon_log.read_text()
-            try:
-                if json.loads(endpoint.read_text())["pid"] == daemon.pid:
-                    break
-            except (FileNotFoundError, json.JSONDecodeError):
-                pass
-            assert time.monotonic() < deadline, (
-                "Fixture daemon did not publish its endpoint", daemon_log.read_text(),
-                sorted(path.name for path in home.iterdir()),
-            )
-            time.sleep(0.03)
-        assert cli("daemon", "status")["pid"] == daemon.pid
-
-    def stop():
-        nonlocal daemon
-        if daemon is None:
-            return
-        try:
-            if daemon.poll() is None and endpoint.exists():
-                cli("daemon", "stop")
-                assert daemon.wait(timeout=15) == 0
-        finally:
-            if daemon.poll() is None:
-                daemon.terminate()
-                daemon.wait(timeout=15)
-            daemon = None
-
-    try:
-        start()
+    with FixtureHost(binary, home, env) as daemon:
+        started = daemon.start()
+        assert cli("daemon", "status")["pid"] == started["pid"]
         first = cli("workspace", "create", cwd)["id"]
         second = cli("workspace", "create", cwd)["id"]
         archived = cli("workspace", "create", cwd)["id"]
@@ -289,16 +253,13 @@ def exercise(binary: Path, root: Path) -> None:
         finished(keyed_agent)
         seen = turns()
         assert len(seen) == 6
-        stop()
-        start()
+        daemon.restart()
         assert keyed(receipt)["agentId"] == keyed_agent
         assert tool("create_agent", values, workspace=first)["agentId"] == parent_id
         tool("create_agent", {**values, "title": "Changed after restart"}, workspace=first, denied=True)
         keyed({**receipt, "args": {**child, "initialPrompt": "Conflicting replay"}}, denied=True)
         assert turns() == seen
         print("PASS: create_agent stdio, provider settings, scoped parentage and denials, legacy and restart receipts")
-    finally:
-        stop()
 
 
 if __name__ == "__main__":

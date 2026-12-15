@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Check activity and mode via a local daemon and the MCP stdio companion."""
 
-import fcntl
 import json
 import os
 from pathlib import Path
@@ -10,6 +9,8 @@ import subprocess
 import sys
 import tempfile
 import time
+
+from mcp_fixture import FixtureHost
 
 
 PRIVATE = "synthetic-private-provider-payload"
@@ -47,7 +48,7 @@ def exercise(binary: Path, root: Path) -> None:
             capture_output=True, timeout=20,
         )
         if reply.returncode != 0:
-            log = home / "logs/daemon.log"
+            log = daemon.log
             raise AssertionError((args, reply.stderr, log.read_text() if log.exists() else ""))
         return json.loads(reply.stdout)
 
@@ -92,26 +93,8 @@ def exercise(binary: Path, root: Path) -> None:
     def create(ws, title):
         return host_rpc("agent.create", workspaceId=ws, provider="codex", title=title)["id"]
 
-    running = False
-
-    def stop():
-        nonlocal running
-        cli("daemon", "stop")
-        running = False
-        # The stop reply precedes shutdown of the active provider worker.
-        with (home / "runtime/host.lock").open("r+") as lock:
-            deadline = time.monotonic() + 15
-            while True:
-                try:
-                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    break
-                except BlockingIOError:
-                    assert time.monotonic() < deadline, "Daemon did not release its home"
-                    time.sleep(0.03)
-
-    try:
-        host = cli("daemon", "start")
-        running = True
+    with FixtureHost(binary, home, env) as daemon:
+        host = daemon.start()
         first = cli("--key", "activity-first", "workspace", "create", cwd)["id"]
         second = cli("--key", "activity-second", "workspace", "create", cwd)["id"]
         agent = create(first, "Activity fixture")
@@ -165,7 +148,7 @@ def exercise(binary: Path, root: Path) -> None:
 
         # Add normalized lifecycle and retirement records to the fixture database while stopped.
         # The synthetic provider emits real text but does not emit canonical tool rows.
-        stop()
+        daemon.stop()
         with sqlite3.connect(home / "data/pilsner.db") as db:
             seq, = db.execute(
                 "SELECT max(seq) FROM timeline WHERE agent_id=?", (agent,),
@@ -188,8 +171,7 @@ def exercise(binary: Path, root: Path) -> None:
                 [(agent, seq + i, kind, json.dumps(data), seq + 6 if i == 5 else None)
                  for i, (kind, data) in enumerate(rows, 1)],
             )
-        restarted = cli("daemon", "start")
-        running = True
+        restarted = daemon.start()
         assert restarted["serverId"] == host["serverId"]
         summary = activity(agent)
         assert summary["updateCount"] == 8, summary
@@ -207,9 +189,6 @@ def exercise(binary: Path, root: Path) -> None:
         cli("rpc", "agent.archive", json.dumps({"id": agent}))
         assert activity(agent) == summary
         mode(agent, "review", fail=True)
-    finally:
-        if running:
-            stop()
 
 
 if __name__ == "__main__":
