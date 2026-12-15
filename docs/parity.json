@@ -186,9 +186,14 @@
     "capability": "terminal_chunked_replay",
     "source": "paseo/packages/protocol/src/client-capabilities.ts",
     "target": "transport",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Old and new handshake",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-host.mjs",
+      "apps/workspace/scripts/test-support/terminal-contract.mjs",
+      "crates/terminal-bridge/tests/graphical.rs",
+      "apps/workspace/packages/protocol/src/binary-frames/terminal.test.ts"
+    ]
   },
   {
     "id": "CAP-1C15AD9ECB0C",
@@ -5317,9 +5322,14 @@
     "capability": "terminal.ts",
     "source": "paseo/packages/protocol/src/binary-frames/terminal.ts",
     "target": "transport",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Golden frames and malformed input",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-host.mjs",
+      "apps/workspace/scripts/test-support/terminal-contract.mjs",
+      "crates/terminal-bridge/tests/graphical.rs",
+      "apps/workspace/packages/protocol/src/binary-frames/terminal.test.ts"
+    ]
   },
   {
     "id": "FRAME-121B620A7910",
@@ -5353,9 +5363,14 @@
     "capability": "terminal-wire.ts",
     "source": "paseo/packages/protocol/src/binary-frames/terminal-wire.ts",
     "target": "transport",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Golden frames and malformed input",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-host.mjs",
+      "apps/workspace/scripts/test-support/terminal-contract.mjs",
+      "crates/terminal-bridge/tests/graphical.rs",
+      "apps/workspace/packages/protocol/src/binary-frames/terminal.test.ts"
+    ]
   },
   {
     "id": "FRAME-9FC8521827D8",
@@ -10704,9 +10719,12 @@
     "capability": "list_terminals_response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-host.mjs",
+      "apps/workspace/scripts/test-support/terminal-contract.mjs"
+    ]
   },
   {
     "id": "WIRE-0D40C89E3C5B",
@@ -11010,9 +11028,12 @@
     "capability": "unsubscribe_terminal_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-host.mjs",
+      "apps/workspace/scripts/test-support/terminal-contract.mjs"
+    ]
   },
   {
     "id": "WIRE-20F38D9DA502",
@@ -11831,9 +11852,12 @@
     "capability": "terminal_stream_exit",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-host.mjs",
+      "apps/workspace/scripts/test-support/terminal-contract.mjs"
+    ]
   },
   {
     "id": "WIRE-4F237E22D192",
@@ -12305,9 +12329,12 @@
     "capability": "terminal.rename.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-host.mjs",
+      "apps/workspace/scripts/test-support/terminal-contract.mjs"
+    ]
   },
   {
     "id": "WIRE-63E2155F3004",
@@ -13116,9 +13143,12 @@
     "capability": "list_terminals_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-host.mjs",
+      "apps/workspace/scripts/test-support/terminal-contract.mjs"
+    ]
   },
   {
     "id": "WIRE-897EF101977C",
@@ -13388,9 +13418,12 @@
     "capability": "subscribe_terminals_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-host.mjs",
+      "apps/workspace/scripts/test-support/terminal-contract.mjs"
+    ]
   },
   {
     "id": "WIRE-9561887143D6",
@@ -13697,9 +13730,12 @@
     "capability": "unsubscribe_terminals_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-host.mjs",
+      "apps/workspace/scripts/test-support/terminal-contract.mjs"
+    ]
   },
   {
     "id": "WIRE-A3DC3A151139",
@@ -13785,9 +13821,12 @@
     "capability": "terminal_input",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-host.mjs",
+      "apps/workspace/scripts/test-support/terminal-contract.mjs"
+    ]
   },
   {
     "id": "WIRE-A77E168A9EDC",
@@ -14796,9 +14835,12 @@
     "capability": "terminal.rename.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-host.mjs",
+      "apps/workspace/scripts/test-support/terminal-contract.mjs"
+    ]
   },
   {
     "id": "WIRE-D0C0B79FB12F",
@@ -15053,9 +15095,12 @@
     "capability": "terminals_changed",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-host.mjs",
+      "apps/workspace/scripts/test-support/terminal-contract.mjs"
+    ]
   },
   {
     "id": "WIRE-DD8FF16F944E",

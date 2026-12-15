@@ -13,23 +13,45 @@ import {scriptsContract} from "./test-support/scripts-contract.mjs";
 import {helloContract} from "./test-support/hello-contract.mjs";
 import {archiveContract} from "./test-support/archive-contract.mjs";
 import {directoryContract} from "./test-support/directory-contract.mjs";
+import {checkTerminalInput, checkTerminalReplay, checkTerminalLifecycle} from "./test-support/terminal-contract.mjs";
 
 const home=mkdtempSync(join(tmpdir(),"pilsner-contract-"));
-const cli=(...args)=>JSON.parse(execFileSync(resolve(process.argv[2]),["--json","--home",home,...args],{timeout:15000,env:{PATH:process.env.PATH,HOME:home}}));
+const cli=(...args)=>JSON.parse(execFileSync(resolve(process.argv[2]),["--json","--home",home,...args],{
+  // Let the CLI enforce its own 30-second readiness deadline before killing it.
+  timeout:args[0]==="daemon" && args[1]==="start" ? 45000 : 15000,
+  env:{PATH:process.env.PATH,HOME:home},
+}));
 const fixture=fileURLToPath(new URL("../../../crates/providers/tests/provider_fixture.py",import.meta.url));
 const cwd=mkdtempSync(join(tmpdir(),"pilsner-orchard-"));
 writeFileSync(join(home,"config.json"),JSON.stringify({listen:"127.0.0.1:0",providers:{installcheck:{adapter:"codex",disabled:true,command:join(home,"installcheck")},codex:{command:"python3",args:[fixture,"codex"]},review:{adapter:"codex",command:"python3",args:[fixture.replace("provider_fixture.py","permissions_fixture.py"),"codex"],env:{PILSNER_PERMISSION_FIXTURE:"file"}}}}));
 const inbox=[];
 const binary=[];
 let active=false,ws;
-const timer=setTimeout(()=>{console.error("No reply from the daemon");ws?.terminate()},30000);
+// Treat a missing correlated response as a stall, not time spent on previous tests.
+const timer=setTimeout(()=>{console.error("Host contract exceeded its overall deadline");ws?.terminate()},180000);
+async function nextMessage(phase, deadline=AbortSignal.timeout(30000)) {
+  const closed = new AbortController();
+  const onClose = () => closed.abort();
+  if (ws.readyState !== WebSocket.OPEN) throw new Error("Socket closed during "+phase);
+  ws.once("close", onClose);
+  try {
+    await once(ws,"message",{signal:AbortSignal.any([deadline,closed.signal])});
+  } catch (error) {
+    if (deadline.aborted) throw new Error("Timed out waiting for "+phase,{cause:error});
+    if (closed.signal.aborted) throw new Error("Socket closed during "+phase,{cause:error});
+    throw error;
+  } finally {
+    ws.off("close", onClose);
+  }
+}
 async function rpc(type,params={},requestId=randomUUID()){
   const reports=[];
+  const replyDeadline=AbortSignal.timeout(30000);
   const v={type:"session",message:{type,requestId,...params}};
   WSInboundMessageSchema.parse(v);
   ws.send(JSON.stringify(v));
   while(true){
-    if(!inbox.length)await once(ws,"message");
+    if(!inbox.length) await nextMessage(type,replyDeadline);
     if(!inbox.length)continue;
     const frame=WSOutboundMessageSchema.parse(inbox.shift());
     if(frame.message?.payload?.requestId===requestId){
@@ -37,7 +59,8 @@ async function rpc(type,params={},requestId=randomUUID()){
         reports.push(frame.message.payload.report);
         continue;
       }
-      const expected=type==="create_agent_request" ? "status" : type.startsWith("schedule/") ? type+"/response" : type.replace(/request$/,"response");
+      const expected=type==="create_agent_request" ? "status" : type==="subscribe_terminals_request"
+        ? "terminals_changed" : type.startsWith("schedule/") ? type+"/response" : type.replace(/request$/,"response");
       assert.equal(frame.message.type,expected,type);
       if(type==="usage.list_reports.request")return {...frame.message.payload,reports};
       return frame.message.payload;
@@ -54,7 +77,7 @@ try{
   const hello={type:"hello",protocolVersion:1,clientId:randomUUID(),clientType:"cli",auth:{kind:"localCredential",token:readFileSync(join(home,"runtime/local-credential"),"utf8")}};
   WSInboundMessageSchema.parse(hello);
   ws.send(JSON.stringify(hello));
-  await once(ws,"message");
+  await nextMessage("hello");
   const serverInfo=WSOutboundMessageSchema.parse(inbox.shift()).message.payload;
   assert.equal(serverInfo.status,"server_info");
   assert.equal(serverInfo.features.workspaceScriptManagement,true);
@@ -199,7 +222,7 @@ try{
   const snapshots=[];
   let completed;
   while (!completed) {
-    if (!inbox.length) await once(ws,"message");
+    if (!inbox.length) await nextMessage("usage");
     if (!inbox.length) continue;
     const {message}=WSOutboundMessageSchema.parse(inbox.shift());
     const payload=message?.payload;
@@ -236,7 +259,7 @@ try{
   await rpc("send_agent_message_request",{agentId:review.id,text:"review",messageId:randomUUID()});
   async function permissionMessage(type) {
     for (;;) {
-      if (!inbox.length) await once(ws,"message");
+      if (!inbox.length) await nextMessage(type);
       if (!inbox.length) continue;
       const {message}=WSOutboundMessageSchema.parse(inbox.shift());
       if (message.type===type && message.payload.agentId===review.id) return message.payload;
@@ -265,23 +288,30 @@ try{
   const terminalId=terminal.id;
   const live=await rpc("subscribe_terminal_request",{terminalId,restore:{mode:"live"}});
   assert.equal(live.error,null);
-  ws.send(Buffer.concat([Buffer.from([2,live.slot]),Buffer.from("echo $((336 * 7))\r")]));
-  for(let attempt=0;attempt<50 && !binary.some(b=>b.includes("2352"));attempt++)
-    await new Promise(resolve=>setTimeout(resolve,20));
-  assert.ok(binary.some(b=>b[0]===1&&b[1]===live.slot&&b.includes("2352")));
+  await checkTerminalInput(ws, live.slot, binary);
+  ws.send(JSON.stringify(WSInboundMessageSchema.parse({
+    type:"session",message:{type:"unsubscribe_terminal_request",terminalId},
+  })));
+  binary.length=0;
+  const restoredTerminal=await rpc("subscribe_terminal_request",{terminalId,restore:{mode:"full-snapshot"}});
+  assert.equal(restoredTerminal.error,null);
+  await checkTerminalReplay(restoredTerminal.slot,binary,false);
   ws.close();
   await once(ws,"close");
   inbox.length=0;binary.length=0;
   ws=new WebSocket("ws://"+listen+"/ws");
   ws.on("message",(data,isBinary)=>isBinary ? binary.push(data) : inbox.push(JSON.parse(data)));
   await once(ws,"open");
-  ws.send(JSON.stringify({...hello,clientId:randomUUID()}));
-  await once(ws,"message");
+  ws.send(JSON.stringify(WSInboundMessageSchema.parse({...hello,clientId:randomUUID(),
+    capabilities:{terminal_chunked_replay:true}})));
+  await nextMessage("reconnect");
   assert.equal(WSOutboundMessageSchema.parse(inbox.shift()).message.payload.status,"server_info");
   const capture=await rpc("capture_terminal_request",{terminalId,stripAnsi:true});
   assert.ok(capture.lines.some(l=>l.includes("2352")));
-  const end=await rpc("kill_terminal_request",{terminalId});
-  assert.equal(end.success,true);
+  const replay=await rpc("subscribe_terminal_request",{terminalId,restore:{mode:"full-snapshot"}});
+  assert.equal(replay.error,null);
+  await checkTerminalReplay(replay.slot,binary,true);
+  await checkTerminalLifecycle({ws,rpc,terminalId,workspaceId:workspace.id,replay});
   const repo=join(cwd,"repository");
   mkdirSync(repo);
   const git=(dir,...args)=>execFileSync("git",["-C",dir,...args],{encoding:"utf8"}).trim();
@@ -379,7 +409,7 @@ try{
   await archiveContract({listen,hello,cli,cwd,workspaceId:workspace.id});
   await directoryContract({listen,hello,cli,cwd,workspaceId:workspace.id});
   console.log("PASS: isolated worktree, idempotent branch creation, safe commit, checkout status and private home refusal.");
-  console.log("PASS: real PTY interactive input, binary output, disconnect, reattach and kill.");
+  console.log("PASS: PTY input, resize, restore, chunked replay, directory, rename, release and stream exit.");
   console.log("PASS: pinned v0.21.3 schema accepted host hello, config, directory, provider, chat and timeline frames.");
 }finally{
   clearTimeout(timer);
