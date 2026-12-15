@@ -4,6 +4,8 @@ mod archive_match;
 pub use archive::ArchiveHead;
 mod backup;
 mod diagnostics;
+mod directory;
+pub use directory::{WorkspacePage, WorkspaceRow};
 mod history;
 pub use history::{HistoryPage, HistoryRow};
 mod records;

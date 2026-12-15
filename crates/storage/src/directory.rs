@@ -1,0 +1,536 @@
+use crate::{Project, Store, Workspace, records};
+use anyhow::{Context, Result, ensure};
+use rusqlite::{Row, params, params_from_iter, types::Value as Sql};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::path::{Component, PathBuf};
+
+#[derive(Debug)]
+pub struct WorkspacePage {
+    pub entries: Vec<WorkspaceRow>,
+    pub next: Option<String>,
+    pub empty_projects: Vec<Project>,
+}
+
+#[derive(Debug)]
+pub struct WorkspaceRow {
+    pub workspace: Workspace,
+    pub project: Project,
+    pub fields: Option<Value>,
+    pub activity_at: Option<String>,
+    pub status: String,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Key {
+    StatusPriority,
+    ActivityAt,
+    Name,
+    ProjectId,
+}
+
+impl Key {
+    fn column(self) -> &'static str {
+        match self {
+            Self::StatusPriority => "status_priority",
+            Self::ActivityAt => "activity_sort",
+            Self::Name => "name_sort",
+            Self::ProjectId => "project_sort",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Direction {
+    Asc,
+    Desc,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+struct Sort {
+    key: Key,
+    direction: Direction,
+}
+
+#[derive(Default, Deserialize, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Filter {
+    query: Option<String>,
+    project_id: Option<String>,
+    cwd: Option<String>,
+    include_background: bool,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Request {
+    filter: Filter,
+    include_background: bool,
+    sort: Vec<Sort>,
+    page: Option<PageRequest>,
+}
+
+#[derive(Deserialize)]
+struct PageRequest {
+    limit: usize,
+    cursor: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(untagged)]
+enum SortValue {
+    Int(i64),
+    Text(String),
+    Null,
+}
+
+impl SortValue {
+    fn sql(&self) -> Sql {
+        match self {
+            Self::Int(value) => Sql::Integer(*value),
+            Self::Text(value) => Sql::Text(value.clone()),
+            Self::Null => Sql::Null,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+struct Cursor {
+    binding: String,
+    rank: u8,
+    keys: Vec<SortValue>,
+    id: String,
+}
+
+impl Request {
+    fn parse(value: &Value, paging: bool) -> Result<Self> {
+        ensure!(value.is_object(), "invalid workspace directory request");
+        let mut value = value.clone();
+        if !paging {
+            value.as_object_mut().expect("object").remove("page");
+        }
+        let mut request: Self =
+            serde_json::from_value(value).context("invalid workspace directory request")?;
+        if let Some(page) = &request.page {
+            ensure!(
+                (1..=200).contains(&page.limit),
+                "invalid workspace directory limit"
+            );
+        }
+        request.filter.include_background |= request.include_background;
+        fn trim(value: Option<String>) -> Option<String> {
+            value
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty())
+        }
+        request.filter.query = trim(request.filter.query);
+        request.filter.project_id = trim(request.filter.project_id);
+        request.filter.cwd = trim(request.filter.cwd)
+            .map(|cwd| normalize_cwd(&cwd))
+            .transpose()?;
+        ensure!(
+            request
+                .filter
+                .query
+                .as_ref()
+                .is_none_or(|q| q.len() <= 1024 && q.split_whitespace().count() <= 64),
+            "workspace directory query is too long"
+        );
+        let mut seen = Vec::new();
+        request.sort.retain(|item| {
+            if seen.contains(&item.key) {
+                return false;
+            }
+            seen.push(item.key);
+            true
+        });
+        Ok(request)
+    }
+}
+
+fn normalize_cwd(input: &str) -> Result<String> {
+    let path = if input == "~" || input.starts_with("~/") {
+        PathBuf::from(std::env::var_os("HOME").context("workspace directory home is unavailable")?)
+            .join(input.strip_prefix("~/").unwrap_or(""))
+    } else {
+        PathBuf::from(input)
+    };
+    let path = if path.is_absolute() {
+        path
+    } else {
+        std::env::current_dir()?.join(path)
+    };
+    let mut normalized = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => (),
+            Component::ParentDir => {
+                normalized.pop();
+            }
+            _ => normalized.push(part),
+        }
+    }
+    normalized
+        .into_os_string()
+        .into_string()
+        .map_err(|_| anyhow::anyhow!("invalid workspace directory path"))
+}
+
+// The agent state and last activity are read from persisted state, never from a provider process.
+const BASE: &str = "
+    SELECT w.id,w.project_id,w.name,w.cwd,w.kind,w.archived,w.background,
+           p.name,p.root,p.kind,w.metadata,
+           nullif(max(coalesce(json_extract(w.metadata,'$.createdAt'),''),
+                      coalesce(json_extract(w.metadata,'$.updatedAt'),''),
+                      coalesce((SELECT max(a.updated) FROM agents a WHERE a.workspace_id=w.id AND a.archived=0),''),
+                      coalesce((SELECT max(t.at) FROM agents a JOIN timeline t ON t.agent_id=a.id
+                                WHERE a.workspace_id=w.id AND t.kind='user_message' AND t.retired_by IS NULL),'')), '') AS activity,
+           coalesce((SELECT min(CASE a.status WHEN 'needs_input' THEN 0 WHEN 'error' THEN 1
+                       WHEN 'failed' THEN 1 WHEN 'running' THEN 2 WHEN 'initializing' THEN 3
+                       WHEN 'waiting' THEN 3 WHEN 'attention' THEN 4 ELSE 5 END)
+                     FROM agents a WHERE a.workspace_id=w.id AND a.archived=0),5) AS status_priority,
+           lower(w.name) AS name_sort, lower(w.project_id) AS project_sort
+    FROM workspaces w JOIN projects p ON p.id=w.project_id
+    WHERE w.archived=0 AND (?1 OR w.background=0 OR w.id=?2)
+       AND (?3 IS NULL OR w.project_id=?3)
+       AND (?4 IS NULL OR w.cwd=?4 OR substr(w.cwd,1,length(?5))=?5)
+       AND (?6 IS NULL OR w.id=?6)";
+
+fn select() -> String {
+    format!(
+        "SELECT *, CAST(round((julianday(activity)-2440587.5)*86400000) AS INTEGER) AS activity_sort FROM ({BASE})"
+    )
+}
+
+fn parameters(filter: &Filter, id: Option<&str>) -> Vec<Sql> {
+    fn text(value: Option<&str>) -> Sql {
+        value.map_or(Sql::Null, |value| Sql::Text(value.to_owned()))
+    }
+    let cwd = filter.cwd.as_deref();
+    let prefix = cwd.map(|dir| {
+        if dir.ends_with(std::path::MAIN_SEPARATOR) {
+            dir.to_owned()
+        } else {
+            format!("{dir}{}", std::path::MAIN_SEPARATOR)
+        }
+    });
+    vec![
+        Sql::Integer(i64::from(filter.include_background)),
+        text(filter.query.as_deref()),
+        text(filter.project_id.as_deref()),
+        text(cwd),
+        text(prefix.as_deref()),
+        text(id),
+    ]
+}
+
+fn row(row: &Row<'_>) -> Result<WorkspaceRow> {
+    let workspace = records::workspace(row)?;
+    let project = Project {
+        id: workspace.project_id.clone(),
+        name: row.get(7)?,
+        root: row.get(8)?,
+        kind: row.get(9)?,
+    };
+    let metadata: String = row.get(10)?;
+    let fields: Value = serde_json::from_str(&metadata)?;
+    let priority: u8 = row.get(12)?;
+    Ok(WorkspaceRow {
+        workspace,
+        project,
+        fields: fields
+            .as_object()
+            .is_some_and(|fields| !fields.is_empty())
+            .then_some(fields),
+        activity_at: row.get(11)?,
+        status: [
+            "needs_input",
+            "failed",
+            "running",
+            "waiting",
+            "attention",
+            "done",
+        ][usize::from(priority)]
+        .into(),
+    })
+}
+
+fn rank(query: Option<&str>, entry: &WorkspaceRow) -> Option<u8> {
+    let Some(query) = query else {
+        return Some(0);
+    };
+    let w = &entry.workspace;
+    let mut fields = vec![
+        w.name.as_str(),
+        entry.project.name.as_str(),
+        w.project_id.as_str(),
+        w.cwd.as_str(),
+        w.id.as_str(),
+    ]
+    .into_iter()
+    .map(str::to_lowercase)
+    .collect::<Vec<_>>();
+    fn metadata(value: &Value, depth: usize, fields: &mut Vec<String>) {
+        if fields.len() >= 69 {
+            return;
+        }
+        match value {
+            Value::String(text) => fields.push(text.to_lowercase()),
+            Value::Number(number) => fields.push(number.to_string()),
+            Value::Bool(boolean) => fields.push(boolean.to_string()),
+            Value::Array(values) if depth < 2 => {
+                for item in values.iter().take(64) {
+                    metadata(item, depth + 1, fields);
+                }
+            }
+            Value::Object(values) if depth < 2 => {
+                for item in values.values().take(64) {
+                    metadata(item, depth + 1, fields);
+                }
+            }
+            _ => (),
+        }
+    }
+    if let Some(values) = entry.fields.as_ref().and_then(Value::as_object) {
+        if let Some(issues) = values.get("issues") {
+            metadata(issues, 0, &mut fields);
+        }
+        for (key, value) in values.iter().take(64) {
+            if key != "issues" {
+                metadata(value, 0, &mut fields);
+            }
+        }
+    }
+    let query = query.to_lowercase();
+    let mut worst = 0;
+    for token in query.split_whitespace() {
+        let best = fields
+            .iter()
+            .filter_map(|field| token_rank(token, field))
+            .min()?;
+        worst = worst.max(best);
+    }
+    Some(worst)
+}
+
+fn token_rank(token: &str, field: &str) -> Option<u8> {
+    let mut inside = false;
+    for (offset, _) in field.char_indices() {
+        if !field[offset..].starts_with(token) {
+            continue;
+        }
+        if offset == 0 || !field.as_bytes()[offset - 1].is_ascii_alphanumeric() {
+            return Some(0);
+        }
+        inside = true;
+    }
+    if inside {
+        return Some(1);
+    }
+    field
+        .split_whitespace()
+        .any(|word| {
+            let mut chars = word.chars();
+            token.chars().all(|wanted| chars.any(|ch| ch == wanted))
+        })
+        .then_some(2)
+}
+
+fn key_values(row: &Row<'_>, sorts: &[Sort]) -> rusqlite::Result<Vec<SortValue>> {
+    sorts
+        .iter()
+        .map(|sort| match sort.key {
+            Key::StatusPriority | Key::ActivityAt => Ok(row
+                .get::<_, Option<i64>>(sort.key.column())?
+                .map_or(SortValue::Null, SortValue::Int)),
+            _ => Ok(SortValue::Text(row.get(sort.key.column())?)),
+        })
+        .collect()
+}
+
+fn decode(cursor: &str, binding: &str, sorts: &[Sort], max_rank: u8) -> Result<Cursor> {
+    ensure!(
+        !cursor.is_empty()
+            && cursor.len() <= 16 * 1024
+            && cursor.len().is_multiple_of(2)
+            && cursor.bytes().all(|b| b.is_ascii_hexdigit()),
+        "invalid workspace directory cursor"
+    );
+    let bytes = (0..cursor.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&cursor[i..i + 2], 16))
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let cursor: Cursor =
+        serde_json::from_slice(&bytes).context("invalid workspace directory cursor")?;
+    ensure!(
+        cursor.binding == binding
+            && cursor.rank <= max_rank
+            && cursor.keys.len() == sorts.len()
+            && !cursor.id.is_empty()
+            && cursor.keys.iter().zip(sorts).all(|(value, sort)| matches!(
+                (sort.key, value),
+                (Key::ActivityAt, SortValue::Int(_) | SortValue::Null)
+                    | (Key::StatusPriority, SortValue::Int(0..=5))
+                    | (Key::Name | Key::ProjectId, SortValue::Text(_))
+            )),
+        "invalid workspace directory cursor for this query"
+    );
+    Ok(cursor)
+}
+
+fn seek(sorts: &[Sort], cursor: &Cursor, values: &mut Vec<Sql>) -> String {
+    let mut same = Vec::new();
+    let mut later = Vec::new();
+    for (sort, value) in sorts.iter().zip(&cursor.keys) {
+        values.push(value.sql());
+        let parameter = format!("?{}", values.len());
+        let column = sort.key.column();
+        let cmp = match sort.direction {
+            Direction::Asc => {
+                format!("({column} IS NOT NULL AND ({parameter} IS NULL OR {column}>{parameter}))")
+            }
+            Direction::Desc => {
+                format!("({parameter} IS NOT NULL AND ({column} IS NULL OR {column}<{parameter}))")
+            }
+        };
+        later.push(format!(
+            "({})",
+            same.iter()
+                .cloned()
+                .chain([cmp])
+                .collect::<Vec<_>>()
+                .join(" AND ")
+        ));
+        same.push(format!("{column} IS {parameter}"));
+    }
+    values.push(Sql::Text(cursor.id.clone()));
+    same.push(format!("id>?{}", values.len()));
+    later.push(format!("({})", same.join(" AND ")));
+    later.join(" OR ")
+}
+
+impl Store {
+    pub fn workspace_directory(&self, request: &Value) -> Result<WorkspacePage> {
+        let request = Request::parse(request, true)?;
+        let filter = &request.filter;
+        let ranked = request.sort.is_empty() && filter.query.is_some();
+        let sorts = if request.sort.is_empty() {
+            vec![Sort {
+                key: Key::ActivityAt,
+                direction: Direction::Desc,
+            }]
+        } else {
+            request.sort
+        };
+        let binding = format!(
+            "{:x}",
+            Sha256::digest(serde_json::to_vec(&(
+                self.server_id()?,
+                filter,
+                &sorts,
+                ranked
+            ))?)
+        );
+        let (limit, token) = request
+            .page
+            .map_or((200, None), |page| (page.limit, page.cursor));
+        let max_rank = if ranked { 2 } else { 0 };
+        let cursor = token
+            .as_deref()
+            .map(|token| decode(token, &binding, &sorts, max_rank))
+            .transpose()?;
+        let order = sorts
+            .iter()
+            .map(|sort| {
+                format!(
+                    "{} {}",
+                    sort.key.column(),
+                    match sort.direction {
+                        Direction::Asc => "ASC",
+                        Direction::Desc => "DESC",
+                    }
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        let tx = self.0.unchecked_transaction()?;
+        let mut entries = Vec::with_capacity(limit + 1);
+        let mut next = None;
+        'ranks: for current_rank in cursor.as_ref().map_or(0, |cursor| cursor.rank)..=max_rank {
+            let mut values = parameters(filter, None);
+            let after = cursor
+                .as_ref()
+                .filter(|cursor| cursor.rank == current_rank)
+                .map(|cursor| seek(&sorts, cursor, &mut values))
+                .unwrap_or_else(|| "1".into());
+            let base = select();
+            let bounded = if filter.query.is_none() {
+                format!(" LIMIT {}", limit + 1)
+            } else {
+                String::new()
+            };
+            let mut stmt = tx.prepare(&format!(
+                "SELECT * FROM ({base}) WHERE {after} ORDER BY {order},id ASC{bounded}"
+            ))?;
+            let mut rows = stmt.query(params_from_iter(&values))?;
+            while let Some(record) = rows.next()? {
+                let entry = row(record)?;
+                if !rank(filter.query.as_deref(), &entry)
+                    .is_some_and(|rank| !ranked || rank == current_rank)
+                {
+                    continue;
+                }
+                if entries.len() == limit {
+                    break 'ranks;
+                }
+                next = Some(Cursor {
+                    binding: binding.clone(),
+                    rank: current_rank,
+                    keys: key_values(record, &sorts)?,
+                    id: entry.workspace.id.clone(),
+                });
+                entries.push(entry);
+            }
+            if current_rank == max_rank {
+                next = None;
+            }
+        }
+        let empty_projects = if cursor.is_none() {
+            let mut stmt = tx.prepare("SELECT p.* FROM projects p WHERE (?1 IS NULL OR p.id=?1)
+                AND NOT EXISTS(SELECT 1 FROM workspaces w WHERE w.project_id=p.id AND w.archived=0 AND (?2 OR w.background=0))
+                ORDER BY p.name,p.id")?;
+            stmt.query_map(
+                params![filter.project_id, filter.include_background],
+                records::project,
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+        } else {
+            Vec::new()
+        };
+        Ok(WorkspacePage {
+            entries,
+            next: next
+                .map(|cursor| {
+                    serde_json::to_vec(&cursor)
+                        .map(|bytes| bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+                })
+                .transpose()?,
+            empty_projects,
+        })
+    }
+
+    pub fn workspace_directory_member(
+        &self,
+        id: &str,
+        request: &Value,
+    ) -> Result<Option<WorkspaceRow>> {
+        let request = Request::parse(request, false)?;
+        let mut stmt = self.0.prepare(&select())?;
+        let mut rows = stmt.query(params_from_iter(parameters(&request.filter, Some(id))))?;
+        let entry = rows.next()?.map(row).transpose()?;
+        Ok(entry.filter(|entry| rank(request.filter.query.as_deref(), entry).is_some()))
+    }
+}
