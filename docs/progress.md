@@ -166,6 +166,16 @@ PTY. The integrated host and reconnect journeys passed with this worker.
 
 ## Standalone Community evidence
 
+At 8c491d6 the offline container verified 6,473 source files, 27 manifests
+and the private upload cases. Its worktree-interruption test exceeded a
+fixed five-second wait for Git and the setup marker on a loaded volume.
+The fixture now detects early worker exit and gives preparation a bounded
+90 seconds. No product deadline changed. All five worktree creation tests
+and workspace formatting passed in evidence/worktree-setup-budget-01.log.
+Both container and volume inventories were empty after the failed run.
+At 5a84278 all six managed-host tests and strict Clippy passed in
+evidence/managed-profiles-01.log. These are local checks, not Actions runs.
+
 Export 13 at 582f321 contained 6,432 checked files, 27 local Cargo manifests
 and no private workspaces or Git history. The independent offline build and
 255 tests passed, with the five isolated PostgreSQL checks skipped. All 13

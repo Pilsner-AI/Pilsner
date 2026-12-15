@@ -28,10 +28,10 @@ refuses active scripts and agents. Registered destinations have no stored
 label or reachability history. Profile usage matches configured host accounts
 by provider; model-specific accounts and vendor qualification remain open.
 
-MCP scheduling: preserve direct job creation with relative expiry and the
-separate existing-agent heartbeat scope. Remaining gaps include automatic
-archival, worktree targets, broader edits and safe deletion of active
-schedules. MCP terminal coverage is Linux only. Recheck native key modes
+MCP scheduling: verify integrated edits and deletion of active schedules,
+including dispatch races, retry deadlines and the separate existing-agent
+heartbeat scope. Remaining gaps include automatic archival and worktree
+targets. MCP terminal coverage is Linux only. Recheck native key modes
 and capture on Windows and macOS. Qualify provider settings with real
 vendors and support self-mode transitions only when the host can prove
 the new permissions stay within the current mode.

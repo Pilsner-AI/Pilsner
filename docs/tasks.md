@@ -8,16 +8,21 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
 | M8.09 Domain | External | Owner / coordinator | Two five-minute Wrangler device codes expired. Request another only when the owner is present. Verify the pilsner.app zone read-only; no DNS or deployment changes yet. |
-| M2.18 Schedule edits | Active | Schedule worker | Apply paused and active edits, run limits and expiry under the dispatch lock. Reject heartbeat access and conflicting retries. |
-| M2.18 Session close | Active | Lifecycle worker | Stop and retire one resolved runtime. Preserve history, held prompts and later explicit resumption. |
-| M2.18 Change-request watches | Active | Forge worker | Restrict watches to the launch repository and agent. Test duplicate suppression, unsubscribe and recovery with a synthetic forge. |
+| M2.18 Schedule edits | Integration | Coordinator | d345b33 passed eight schedule tests and a stdio journey. Verify managed policy and the combined daemon. |
+| M2.18 Session close | Integration | Coordinator | 7493b67, 9267110 passed the synthetic lifecycle journey. Check cancellation authority, worker cleanup and combined suite. |
+| M2.18 Change-request watches | Integration | Coordinator | 14db4c7 needs compilation, authority review, duplicate suppression, unsubscribe and recovery with a synthetic forge. |
 | M4.08 Voice | Active | Coordinator | Connect opted-in speech output to one authorized socket, verify playback acknowledgments, cancellation and disconnection. |
-| M9.10 Community export | Active | Coordinator | 8c491d6 passed all 6,473 source checksums and 27 local manifest checks; offline tests and 24 journeys remain in progress. |
+| M4.08 Synthesis | Active | Speech worker | Validate size, format, process exit and cancellation for owner-configured WAV output. |
+| M1.12 Private RPC input | Active | CLI worker | Keep sensitive request JSON off the command line and bound reads, writes and deadlines. |
+| M4.08 Voice contract | Active | Fixture worker | Verify a synthetic session on two sockets and an agent-scoped MCP caller. |
+| M9.10 Community export | Retest | Coordinator | 8c491d6 passed 6,473 checksums and 27 manifests, then failed a fixture deadline. Five worktree tests passed with the corrected fixture. Repeat the independent build and 24 journeys. |
 | M2.18 Rust qualification | Active | Coordinator | Check all targets and managed-host policy after integration. Preserve failures separately from passing reruns. |
 | M0.08 GitHub administration | External | Owner | Current development uses direct main pushes. Organization migration, GitHub App and PR workflow follow the core build. |
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
+
+- M2.18 `5a84278`: all six managed-host tests and strict Clippy passed. M9.10: all five worktree creation tests and formatting passed; see evidence/worktree-setup-budget-01.log.
 
 - M5.01 `c40cab7`: all five PostgreSQL 16.16 cases passed on the isolated Unix socket with normal runtime limits. Container and volume inventories empty after cleanup.
 - M2.18 `8c491d6`: five combined stdio journeys passed: provider profiles, heartbeat creation and deletion, permission decisions, host pairing and ordinary schedules. Live integrations, model-specific usage, host labels and reachability remain open.

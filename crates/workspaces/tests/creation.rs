@@ -223,6 +223,29 @@ async fn worktree_setup_runs_only_the_trusted_preferred_config() {
 }
 
 #[cfg(unix)]
+async fn wait_for_setup(
+    path: &Path,
+    worker: &tokio::task::JoinHandle<pilsner_workspaces::creation::PreparedWorktree>,
+) {
+    // All checkouts share the preparation lock. On busy volumes the journal
+    // and Git checkout can take longer than the setup command itself.
+    let marker = path.join("setup-started");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(90);
+    while !marker.exists() {
+        assert!(
+            !worker.is_finished(),
+            "setup exited before publishing its marker"
+        );
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "setup did not start in {}",
+            path.display()
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+}
+
+#[cfg(unix)]
 #[tokio::test]
 async fn setup_status_does_not_duplicate_or_remove_an_interrupted_or_failed_checkout() {
     let (_dir, repo, trees) = fixture(Some(
@@ -244,13 +267,7 @@ async fn setup_status_does_not_duplicate_or_remove_an_interrupted_or_failed_chec
         })
     };
     let path = trees.join("setup-1");
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while !path.join("setup-started").exists() {
-            tokio::time::sleep(Duration::from_millis(25)).await;
-        }
-    })
-    .await
-    .unwrap();
+    wait_for_setup(&path, &worker).await;
     let running = worktree_setup(&trees, SECOND).await.unwrap().unwrap();
     assert_eq!(running.setup, SetupState::Running);
     assert_eq!(
@@ -283,13 +300,7 @@ async fn setup_status_does_not_duplicate_or_remove_an_interrupted_or_failed_chec
         })
     };
     let interrupted = trees.join("setup-2");
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while !interrupted.join("setup-started").exists() {
-            tokio::time::sleep(Duration::from_millis(25)).await;
-        }
-    })
-    .await
-    .unwrap();
+    wait_for_setup(&interrupted, &worker).await;
     worker.abort();
     assert!(worker.await.unwrap_err().is_cancelled());
     assert!(
