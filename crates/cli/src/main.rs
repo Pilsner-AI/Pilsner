@@ -11,6 +11,7 @@ mod daemon_config;
 mod daemon_lifecycle;
 mod daemon_reload;
 mod daemon_status;
+mod desktop_bridge;
 mod directory;
 mod launch_scope;
 mod links;
@@ -192,6 +193,8 @@ enum Daemon {
     },
     #[command(alias = "foreground")]
     Run(daemon_lifecycle::Launch),
+    #[command(hide = true)]
+    DesktopBridge(desktop_bridge::Options),
     /// Start the local daemon and wait until it is ready.
     Start(daemon_lifecycle::Start),
     /// Request graceful daemon shutdown.
@@ -567,6 +570,13 @@ async fn execute(mut cli: Cli) -> Result<()> {
         raw_json: cli.json && cli.output_format.is_none(),
     };
     match command {
+        Command::Daemon(Daemon::DesktopBridge(options)) => {
+            ensure!(
+                !cli.json && cli.key.is_none(),
+                "Desktop bridge uses its own protocol"
+            );
+            return desktop_bridge::execute(&home, cli.host.as_deref(), options).await;
+        }
         Command::Workspace(Workspace::Setup { id }) => {
             return workspace_setup::execute(
                 &home,

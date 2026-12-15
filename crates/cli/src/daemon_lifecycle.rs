@@ -164,10 +164,56 @@ impl Report {
     }
 }
 
-struct Ready {
-    endpoint: Endpoint,
+#[derive(Clone, Copy)]
+enum Listener {
+    Local,
+    Loopback,
+}
+
+pub(super) struct Ready {
+    pub(super) endpoint: Endpoint,
     snapshot: Value,
-    client: Client,
+    pub(super) client: Client,
+}
+
+impl Ready {
+    pub(super) fn still_current(&self, home: &Path) -> bool {
+        matches!(owned(home), Ok(true)) && matches_endpoint(home, &self.endpoint)
+    }
+}
+
+pub(super) async fn desktop_start(
+    home: &Path,
+    listen: Option<SocketAddr>,
+) -> Result<(Ready, bool)> {
+    ensure!(
+        unscoped(),
+        "Open the desktop bridge outside an agent or workspace launch."
+    );
+    ensure!(
+        listen.is_none_or(|addr| addr.ip().is_loopback()),
+        "Desktop bridge requires a loopback listener"
+    );
+    let start = async {
+        check_home(home).map_err(|_| UNSAFE)?;
+        init_home(home).map_err(|_| UNSAFE)?;
+        let _lock = lock(home)?;
+        let launch = Launch {
+            listen: listen.map(|addr| addr.to_string()),
+            web: None,
+        };
+        start_local(
+            home,
+            launch,
+            Instant::now() + Duration::from_secs(30),
+            None,
+            Listener::Loopback,
+        )
+        .await
+    };
+    start
+        .await
+        .map_err(|Failure(_, message)| anyhow!("{message}"))
 }
 
 async fn local(home: &Path, key: Option<&str>, op: Operation) -> Outcome<Report> {
@@ -177,7 +223,8 @@ async fn local(home: &Path, key: Option<&str>, op: Operation) -> Outcome<Report>
             let end = Instant::now() + start.timeout.unwrap_or(Duration::from_secs(30));
             init_home(home).map_err(|_| UNSAFE)?;
             let _lock = lock(home)?;
-            let (ready, spawned) = start_local(home, start.launch, end, None).await?;
+            let (ready, spawned) =
+                start_local(home, start.launch, end, None, Listener::Local).await?;
             let action = if spawned {
                 "started"
             } else {
@@ -189,7 +236,7 @@ async fn local(home: &Path, key: Option<&str>, op: Operation) -> Outcome<Report>
             let end = Instant::now() + stop.timeout.unwrap_or(Duration::from_secs(15));
             let pid = if exists && owned(home)? {
                 let _lock = lock(home)?;
-                match wait_ready(home, end).await? {
+                match wait_ready(home, end, Listener::Local).await? {
                     Some(ready) => Some(stop_local(home, ready, key, end).await?.0.pid),
                     None => None,
                 }
@@ -223,10 +270,13 @@ async fn local(home: &Path, key: Option<&str>, op: Operation) -> Outcome<Report>
                 ));
             }
             let _lock = lock(home)?;
-            let ready = wait_ready(home, end).await?.ok_or(REPLACED)?;
+            let ready = wait_ready(home, end, Listener::Local)
+                .await?
+                .ok_or(REPLACED)?;
             check_launch(home, &start.launch)?;
             let (old, acknowledged) = stop_local(home, ready, key, end).await?;
-            let (ready, _) = start_local(home, start.launch, end, Some(&old)).await?;
+            let (ready, _) =
+                start_local(home, start.launch, end, Some(&old), Listener::Local).await?;
             let pid = ready.endpoint.pid;
             Ok(Report {
                 view: json!({
@@ -269,15 +319,16 @@ async fn start_local(
     launch: Launch,
     end: Instant,
     previous: Option<&Endpoint>,
+    listener: Listener,
 ) -> Outcome<(Ready, bool)> {
-    if let Some(ready) = wait_ready(home, end).await? {
+    if let Some(ready) = wait_ready(home, end, listener).await? {
         return if previous.is_none() {
             Ok((ready, false))
         } else {
             Err(REPLACED)
         };
     }
-    check_launch(home, &launch)?;
+    check_launch_listener(home, &launch, listener)?;
     if Instant::now() >= end {
         return Err(START_FAILED);
     }
@@ -321,7 +372,7 @@ async fn start_local(
             return Err(START_FAILED);
         }
         if owned(home)?
-            && let Some(ready) = probe(home, Some(pid), end).await
+            && let Some(ready) = probe(home, Some(pid), end, listener).await
         {
             if previous
                 .is_some_and(|old| old.pid == pid || old.server_id != ready.endpoint.server_id)
@@ -336,12 +387,21 @@ async fn start_local(
     Err(START_FAILED)
 }
 
-async fn wait_ready(home: &Path, end: Instant) -> Outcome<Option<Ready>> {
+async fn wait_ready(home: &Path, end: Instant, listener: Listener) -> Outcome<Option<Ready>> {
     while owned(home)? {
         if Instant::now() >= end {
             return Err(NOT_READY);
         }
-        if let Some(ready) = probe(home, None, end).await {
+        if matches!(listener, Listener::Loopback)
+            && let Ok(Some(record)) = endpoint(home)
+            && record
+                .listen
+                .parse::<SocketAddr>()
+                .is_ok_and(|addr| !addr.ip().is_loopback())
+        {
+            return Err(DESKTOP_LISTENER);
+        }
+        if let Some(ready) = probe(home, None, end, listener).await {
             return Ok(Some(ready));
         }
         pause(end).await;
@@ -424,13 +484,17 @@ async fn pause(end: Instant) {
     sleep(POLL.min(end.saturating_duration_since(Instant::now()))).await;
 }
 
-async fn probe(home: &Path, child: Option<u32>, end: Instant) -> Option<Ready> {
+async fn probe(home: &Path, child: Option<u32>, end: Instant, listener: Listener) -> Option<Ready> {
     timeout_at(end.min(Instant::now() + PROBE), async {
         let ep = endpoint(home).ok().flatten()?;
         if ep.pid <= 1 || ep.server_id.is_empty() || child.is_some_and(|pid| pid != ep.pid) {
             return None;
         }
-        let socket = local_socket(ep.listen.parse().ok()?)?;
+        let addr: SocketAddr = ep.listen.parse().ok()?;
+        if matches!(listener, Listener::Loopback) && !addr.ip().is_loopback() {
+            return None;
+        }
+        let socket = local_socket(addr)?;
         let token = credential(home).ok()?;
         if token.is_empty() {
             return None;
@@ -484,11 +548,23 @@ fn same_endpoint(a: &Endpoint, b: &Endpoint) -> bool {
     a.pid == b.pid && a.server_id == b.server_id && a.listen == b.listen
 }
 
+const DESKTOP_LISTENER: Failure = Failure(
+    "DAEMON_LOCAL_LISTENER_REQUIRED",
+    "Desktop bridge requires a loopback listener.",
+);
+
 fn check_launch(home: &Path, start: &Launch) -> Outcome<()> {
+    check_launch_listener(home, start, Listener::Local)
+}
+
+fn check_launch_listener(home: &Path, start: &Launch, listener: Listener) -> Outcome<()> {
     let config =
         pilsner_daemon::Config::for_launch(home, start.web.as_deref()).map_err(|_| START_FAILED)?;
     let listen = start.listen.as_deref().unwrap_or(&config.listen);
     let addr = listen.parse::<SocketAddr>().map_err(|_| START_FAILED)?;
+    if matches!(listener, Listener::Loopback) && !addr.ip().is_loopback() {
+        return Err(DESKTOP_LISTENER);
+    }
     if local_socket(addr).is_none() || (!addr.ip().is_loopback() && !config.allow_remote) {
         return Err(Failure(
             "DAEMON_LOCAL_LISTENER_REQUIRED",

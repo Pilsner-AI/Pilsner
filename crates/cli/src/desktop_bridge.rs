@@ -1,0 +1,205 @@
+//! A local, ticket-only stdio bridge for the packaged desktop main process.
+use anyhow::{Result, anyhow, ensure};
+use clap::Args;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{
+    io::{self, BufRead, Read, Write},
+    net::SocketAddr,
+    path::Path,
+    time::Duration,
+};
+use tokio::time::timeout;
+
+const MAX_LINE: u64 = 1024;
+const MAX_ID: u64 = (1 << 53) - 1;
+
+#[derive(Args)]
+pub(super) struct Options {
+    #[arg(long)]
+    listen: Option<SocketAddr>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
+enum Request {
+    Ticket { id: u64 },
+}
+
+pub(super) async fn execute(home: &Path, host: Option<&str>, options: Options) -> Result<()> {
+    ensure!(
+        host.is_none(),
+        "Desktop bridge requires a local Pilsner home"
+    );
+    ensure!(
+        stdio_is_piped(),
+        "Desktop bridge requires piped stdin and stdout"
+    );
+
+    let (mut ready, started) = crate::daemon_lifecycle::desktop_start(home, options.listen).await?;
+    ensure!(
+        ready.client.info["features"]["pilsnerDesktopTickets"] == true
+            && ready.client.info["localCredentialAuth"] == true,
+        "The daemon does not support locally authenticated desktop tickets"
+    );
+    let server = &ready.endpoint.server_id;
+    // Pilsner gives each home an srv_ UUID; never forward arbitrary hello text.
+    ensure!(
+        server
+            .strip_prefix("srv_")
+            .is_some_and(|id| id.len() == 32 && uuid::Uuid::parse_str(id).is_ok()),
+        "Invalid desktop daemon identity"
+    );
+    ensure!(ready.still_current(home), "Desktop daemon identity changed");
+    send(json!({
+        "type":"ready","serverId":server,"listen":ready.endpoint.listen,
+        "pid":ready.endpoint.pid,"started":started,
+    }))?;
+    let stdin = io::stdin();
+    let mut input = stdin.lock();
+    while let Some(id) = ticket_id(&mut input)? {
+        if !ready.still_current(home) {
+            send(json!({"type":"error","id":id}))?;
+            return Err(anyhow!("Desktop daemon identity changed"));
+        }
+        let Ok(reply) = timeout(
+            Duration::from_secs(5),
+            ready.client.request("desktop.ticket", json!({})),
+        )
+        .await
+        else {
+            send(json!({"type":"error","id":id}))?;
+            return Err(anyhow!("Desktop ticket request timed out"));
+        };
+        if !ready.still_current(home) {
+            send(json!({"type":"error","id":id}))?;
+            return Err(anyhow!("Desktop daemon identity changed"));
+        }
+        let response = match reply
+            .as_ref()
+            .ok()
+            .and_then(|reply| reply["ticket"].as_str())
+        {
+            Some(ticket) if valid_ticket(ticket) => {
+                json!({"type":"ticket","id":id,"ticket":ticket})
+            }
+            _ => json!({"type":"error","id":id}),
+        };
+        send(response)?;
+    }
+    let _ = ready.client.close().await;
+    Ok(())
+}
+
+fn ticket_id(input: &mut impl BufRead) -> Result<Option<u64>> {
+    let mut line = Vec::new();
+    let n = input
+        .take(MAX_LINE + 1)
+        .read_until(b'\n', &mut line)
+        .map_err(|_| anyhow!("Could not read desktop bridge input"))?;
+    if n == 0 {
+        return Ok(None);
+    }
+    ensure!(
+        n as u64 <= MAX_LINE && line.ends_with(b"\n"),
+        "Invalid desktop bridge input"
+    );
+    let Request::Ticket { id } =
+        serde_json::from_slice(&line).map_err(|_| anyhow!("Invalid desktop bridge request"))?;
+    ensure!(
+        (1..=MAX_ID).contains(&id),
+        "Invalid desktop bridge request ID"
+    );
+    Ok(Some(id))
+}
+
+fn valid_ticket(value: &str) -> bool {
+    value.strip_prefix("pdt1_").is_some_and(|hex| {
+        hex.len() == 64
+            && hex
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    })
+}
+
+fn send(frame: Value) -> Result<()> {
+    let mut output = io::stdout().lock();
+    writeln!(&mut output, "{frame}")
+        .and_then(|()| output.flush())
+        .map_err(|_| anyhow!("Could not write desktop bridge output"))
+}
+
+#[cfg(unix)]
+fn stdio_is_piped() -> bool {
+    use std::{
+        fs::File,
+        os::{
+            fd::{AsFd, BorrowedFd},
+            unix::{fs::FileTypeExt, net::UnixStream},
+        },
+    };
+    fn piped(fd: BorrowedFd<'_>) -> io::Result<bool> {
+        let owned = fd.try_clone_to_owned()?;
+        let kind = File::from(owned.try_clone()?).metadata()?.file_type();
+        // Node uses local socket pairs for its spawn() pipe streams on Unix.
+        Ok(kind.is_fifo() || (kind.is_socket() && UnixStream::from(owned).peer_addr().is_ok()))
+    }
+    piped(io::stdin().as_fd()).unwrap_or(false) && piped(io::stdout().as_fd()).unwrap_or(false)
+}
+
+#[cfg(windows)]
+fn stdio_is_piped() -> bool {
+    use std::os::windows::io::{AsRawHandle, RawHandle};
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetFileType(handle: RawHandle) -> u32;
+    }
+    // Both handles are borrowed from standard streams for this check.
+    unsafe {
+        GetFileType(io::stdin().as_raw_handle()) == 3
+            && GetFileType(io::stdout().as_raw_handle()) == 3
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+fn stdio_is_piped() -> bool {
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn input_accepts_only_bounded_correlated_ticket_lines() -> Result<()> {
+        assert_eq!(ticket_id(&mut &b""[..])?, None);
+        assert_eq!(
+            ticket_id(&mut &b"{\"type\":\"ticket\",\"id\":3}\n"[..])?,
+            Some(3)
+        );
+        for bad in [
+            "{\"type\":\"ticket\",\"id\":0}\n",
+            "{\"type\":\"ticket\",\"id\":9007199254740992}\n",
+            "{\"type\":\"ticket\",\"id\":1.0}\n",
+            "{\"type\":\"ticket\",\"id\":1}",
+            "{\"type\":\"status\",\"id\":1}\n",
+            "{\"type\":\"ticket\",\"id\":1,\"args\":{}}\n",
+            &format!("{:1024}\n", " "),
+        ] {
+            assert!(ticket_id(&mut bad.as_bytes()).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn reply_parser_will_not_relay_local_credentials_or_bad_tickets() {
+        assert!(valid_ticket(&format!("pdt1_{}", "a0b9".repeat(16))));
+        for value in [
+            "0".repeat(64),
+            format!("pdt1_{}", "ABCD".repeat(16)),
+            format!("pdt1_{}", "a".repeat(65)),
+        ] {
+            assert!(!valid_ticket(&value));
+        }
+    }
+}
