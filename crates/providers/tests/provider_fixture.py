@@ -35,6 +35,14 @@ if provider == "codex":
     notice("turn/started", {"threadId": "synthetic-thread", "turn": {"id": "t1"}})
     notice("item/agentMessage/delta", {"threadId": "someone-else", "delta": "wrong-thread"})
     notice("item/agentMessage/delta", {"threadId": "synthetic-thread", "delta": prompt})
+    if prompt == "usage":
+        usage = {"total": {"inputTokens": 1000, "cachedInputTokens": 400, "outputTokens": 200, "reasoningOutputTokens": 20, "totalTokens": 1200},
+                 "last": {"inputTokens": 80, "cachedInputTokens": 30, "outputTokens": 20, "reasoningOutputTokens": 5, "totalTokens": 100},
+                 "modelContextWindow": 200000}
+        sample = {"threadId": "synthetic-thread", "turnId": "t1", "tokenUsage": usage}
+        for params in [sample, sample, {**sample, "threadId": "elsewhere"}, {**sample, "turnId": "stale"}]:
+            notice("thread/tokenUsage/updated", params)
+        notice("thread/tokenUsage/updated", {**sample, "tokenUsage": {"total": {"total_tokens": 1300}, "last": {"total_tokens": 30, "inputTokens": -1}, "model_context_window": 200000}})
     if prompt in ("hold", "hang"):
         try:
             req = read()
@@ -83,7 +91,12 @@ elif provider == "claude":
     out({"type": "system", "subtype": "init", "session_id": "existing"})
     out({"type": "stream_event", "event": {"delta": {"type": "text_delta", "text": "hello"}}})
     out({"type": "assistant", "message": {"content": [{"type": "text", "text": "hello"}]}})
-    out({"type": "result", "subtype": "success", "result": "hello"})
+    result = {"type": "result", "subtype": "success", "result": "hello"}
+    if os.environ.get("FIXTURE_USAGE") == "claude":
+        result.update({"usage": {"input_tokens": 100, "cache_read_input_tokens": 500, "cache_creation_input_tokens": 70, "output_tokens": 20,
+                                 "iterations": [{"input_tokens": 5, "output_tokens": 3}, {"input_tokens": 20, "cache_read_input_tokens": 35, "output_tokens": 2}]},
+                       "total_cost_usd": 0.05, "modelUsage": {"fixture-claude": {"contextWindow": 200000}}})
+    out(result)
 elif provider in ("pi", "omp"):
     assert argv == ["--mode", "rpc" if provider == "pi" else "rpc-ui"]
     req = read()

@@ -1,6 +1,6 @@
 #![cfg(unix)]
 
-use pilsner_providers::{LaunchRequest, Provider, ProviderEvent, discover, launch};
+use pilsner_providers::{LaunchRequest, Provider, ProviderEvent, UsageScope, discover, launch};
 use std::{path::Path, time::Duration};
 use tempfile::TempDir;
 use tokio::time::timeout;
@@ -90,6 +90,71 @@ async fn native_steer_and_cancel_use_the_captured_turn_and_resume_ids() {
                 );
                 break;
             }
+        }
+    }
+}
+
+#[tokio::test]
+async fn native_usage_keeps_snapshots_and_context_separate() {
+    let cwd = TempDir::new().unwrap();
+    for provider in [Provider::Codex, Provider::Claude] {
+        let mut request = request(
+            provider,
+            cwd.path(),
+            if provider == Provider::Codex {
+                "usage"
+            } else {
+                "hello"
+            },
+        );
+        if provider == Provider::Claude {
+            request.session_id = Some("existing".into());
+            request.env.insert("FIXTURE_USAGE".into(), "claude".into());
+        }
+        let mut run = launch(request).await.unwrap();
+        let mut samples = Vec::new();
+        let mut raw = 0;
+        while let Some(event) = timeout(Duration::from_secs(6), run.events.recv())
+            .await
+            .unwrap()
+        {
+            if let Some(usage) = event.usage() {
+                samples.push(usage);
+            }
+            if let ProviderEvent::Native { kind, .. } = &event
+                && matches!(kind.as_str(), "thread/tokenUsage/updated" | "result")
+            {
+                raw += 1;
+            }
+            if event.is_terminal() {
+                assert_eq!(event, ProviderEvent::Completed);
+                break;
+            }
+        }
+        assert_eq!(samples[0].context_window_max_tokens, Some(200000));
+        if provider == Provider::Codex {
+            assert_eq!(raw, 4); // duplicate and stale-turn raw frames are still forwarded
+            assert_eq!(samples.len(), 2);
+            let first = &samples[0];
+            assert_eq!(first.total_scope, UsageScope::Thread);
+            assert_eq!(first.turn_id.as_deref(), Some("t1"));
+            assert_eq!(first.context_window_used_tokens, Some(100));
+            assert_eq!(
+                first.last.as_ref().unwrap().reasoning_output_tokens,
+                Some(5)
+            );
+            assert_eq!(first.total.as_ref().unwrap().total_tokens, Some(1200));
+            assert_eq!(samples[1].total.as_ref().unwrap().total_tokens, Some(1300));
+            assert_eq!(samples[1].context_window_used_tokens, Some(30));
+            assert!(samples[1].last.as_ref().unwrap().input_tokens.is_none());
+        } else {
+            assert_eq!(raw, 1);
+            assert_eq!(samples.len(), 1);
+            let result = &samples[0];
+            assert_eq!(result.total_scope, UsageScope::Run);
+            assert_eq!(result.context_window_used_tokens, Some(57));
+            assert_eq!(result.total.as_ref().unwrap().total_tokens, Some(690));
+            assert_eq!(result.total_cost_usd, Some(0.05));
         }
     }
 }

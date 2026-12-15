@@ -1,6 +1,7 @@
 use super::{LaunchRequest, PermissionListener, Provider, ProviderError, ProviderEvent};
 use crate::permission::Permissions;
 use crate::process::text_input;
+use crate::{PROVIDER_USAGE_EVENT, ProviderUsage, usage};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, time::Duration};
 use tokio::{sync::oneshot, time::Instant};
@@ -23,6 +24,7 @@ pub struct Session {
     next_id: u64,
     has_delta: bool,
     saw_done: bool,
+    latest_usage: Option<ProviderUsage>,
 }
 
 fn rpc(id: u64, method: &str, params: Value) -> Value {
@@ -85,6 +87,7 @@ impl Session {
             next_id: 10,
             has_delta: false,
             saw_done: false,
+            latest_usage: None,
         }
     }
 
@@ -236,6 +239,18 @@ impl Session {
         Ok(next)
     }
 
+    fn emit_usage(&mut self, sample: Option<ProviderUsage>, next: &mut Step) {
+        if let Some(sample) = sample
+            && self.latest_usage.as_ref() != Some(&sample)
+        {
+            next.events.push(ProviderEvent::Native {
+                kind: PROVIDER_USAGE_EVENT.into(),
+                payload: json!(sample),
+            });
+            self.latest_usage = Some(sample);
+        }
+    }
+
     fn jsonrpc(&mut self, frame: &Value, next: &mut Step) -> Result<Option<String>, ProviderError> {
         let codex = self.request.provider == Provider::Codex;
         if let Some(method) = frame.get("method").and_then(Value::as_str) {
@@ -268,6 +283,13 @@ impl Session {
                     return Ok(None);
                 }
                 match method {
+                    "thread/tokenUsage/updated" => {
+                        let sample = self
+                            .session_id
+                            .as_deref()
+                            .and_then(|id| usage::codex(p, id, self.turn_id.as_deref()));
+                        self.emit_usage(sample, next);
+                    }
                     "turn/started" => {
                         if let Some(id) = str_at(p, &["/turn/id"]) {
                             self.turn_id = Some(id.to_owned());
@@ -497,6 +519,12 @@ impl Session {
                 }
             }
             "result" => {
+                let sample = usage::claude(
+                    frame,
+                    self.session_id.as_deref(),
+                    self.request.model.as_deref(),
+                );
+                self.emit_usage(sample, next);
                 let success = frame.get("is_error").and_then(Value::as_bool) != Some(true)
                     && str_at(frame, &["/subtype"]) == Some("success");
                 if success

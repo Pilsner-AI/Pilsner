@@ -3,6 +3,8 @@ mod codex_rewind;
 mod permission;
 mod process;
 mod protocol;
+mod usage;
+pub use usage::{PROVIDER_USAGE_EVENT, ProviderUsage, TokenUsage, UsageScope};
 
 pub use codex_rewind::{
     CodexRewindEvidence, CodexRewindOutcome, rewind_codex, verify_codex_source,
