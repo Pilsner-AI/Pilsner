@@ -28,6 +28,8 @@ pub enum TerminalError {
     InputLimit,
     #[error("terminal quota exceeded")]
     Capacity,
+    #[error("terminal worker is retiring")]
+    Retiring,
     #[error("terminal worker protocol error: {0}")]
     Protocol(String),
     #[error("terminal worker authentication failed")]
@@ -162,6 +164,7 @@ struct Script {
 
 #[derive(Default)]
 struct State {
+    retiring: bool,
     terminals: HashMap<String, Arc<Terminal>>,
     scripts: HashMap<(String, String), Script>,
 }
@@ -201,8 +204,25 @@ impl TerminalManager {
             .map_err(blocking_result)?
     }
 
+    /// Close admission under the same lock used to launch a PTY.
+    pub(crate) fn retire_if_idle(&self) -> bool {
+        let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if state
+            .terminals
+            .values()
+            .any(|terminal| exit_code(terminal).is_none())
+        {
+            return false;
+        }
+        state.retiring = true;
+        true
+    }
+
     fn open(&self, options: CreateTerminal) -> Result<TerminalInfo, TerminalError> {
         let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if state.retiring {
+            return Err(TerminalError::Retiring);
+        }
         if state.terminals.len() >= MAX_ACTIVE {
             return Err(TerminalError::Capacity);
         }
@@ -418,6 +438,9 @@ impl TerminalManager {
         let state = self.clone();
         tokio::task::spawn_blocking(move || {
             let mut state = state.0.lock().unwrap_or_else(|e| e.into_inner());
+            if state.retiring {
+                return Err(TerminalError::Retiring);
+            }
             let key = (workspace, name);
             let previous = state.scripts.get(&key);
             if let Some(script) = previous

@@ -20,6 +20,8 @@ use tokio::{
 const VERSION: u32 = 1;
 const FRAME_LIMIT: usize = 8 * 1024 * 1024;
 const NETWORK_DEADLINE: Duration = Duration::from_secs(10);
+const REGISTRATION_INTERVAL: Duration = Duration::from_secs(1);
+const RECORD_LIMIT: u64 = 16 * 1024;
 
 #[cfg(unix)]
 type Stream = tokio::net::UnixStream;
@@ -60,8 +62,12 @@ impl WorkerDescriptor {
                 return Err(TerminalError::Authentication);
             }
         }
-        let record = std::fs::read(path)?;
-        if record.len() > 16 * 1024 {
+        let mut record = Vec::new();
+        std::io::Read::read_to_end(
+            &mut std::io::Read::take(std::fs::File::open(path)?, RECORD_LIMIT + 1),
+            &mut record,
+        )?;
+        if record.len() as u64 > RECORD_LIMIT {
             return Err(TerminalError::Protocol("oversized worker record".into()));
         }
         let descriptor: Self = serde_json::from_slice(&record).map_err(protocol)?;
@@ -677,8 +683,38 @@ impl Drop for Cleanup {
     }
 }
 
-/// Run an isolated terminal worker until `stop` resolves. Record publication
-/// occurs only after the private listener is ready.
+struct Registration {
+    path: PathBuf,
+    owner: WorkerDescriptor,
+    retired: bool,
+}
+
+impl Registration {
+    // A temporary I/O error isn't evidence that the registration changed.
+    fn still_owned(&self) -> Option<bool> {
+        match WorkerDescriptor::read(&self.path) {
+            Ok(found) => Some(
+                found.pid == self.owner.pid
+                    && found.endpoint == self.owner.endpoint
+                    && token_matches(&self.owner.token, &found.token),
+            ),
+            Err(TerminalError::Io(error)) if error.kind() != io::ErrorKind::NotFound => None,
+            Err(_) => Some(false),
+        }
+    }
+}
+
+impl Drop for Registration {
+    fn drop(&mut self) {
+        // Automatic retirement never unlinks the shared registration path.
+        if !self.retired && self.still_owned() == Some(true) {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
+/// Run an isolated terminal worker until `stop` resolves or it is unregistered
+/// and idle. Publish the registration after the private listener is ready.
 pub async fn serve_worker(
     record: &Path,
     stop: impl std::future::Future<Output = ()>,
@@ -720,22 +756,35 @@ pub async fn serve_worker(
         uuid::Uuid::new_v4().simple(),
         uuid::Uuid::new_v4().simple()
     );
-    write_record(
-        &record,
-        &WorkerDescriptor {
-            version: VERSION,
-            pid: std::process::id(),
-            endpoint,
-            token: token.clone(),
-        },
-    )?;
-    cleanup.0.push(record);
+    let owner = WorkerDescriptor {
+        version: VERSION,
+        pid: std::process::id(),
+        endpoint,
+        token: token.clone(),
+    };
+    write_record(&record, &owner)?;
+    let mut registration = Registration {
+        path: record,
+        owner,
+        retired: false,
+    };
+    let mut registrations = tokio::time::interval_at(
+        tokio::time::Instant::now() + REGISTRATION_INTERVAL,
+        REGISTRATION_INTERVAL,
+    );
+    registrations.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let manager = TerminalManager::new();
     let connections = Arc::new(Semaphore::new(128));
     tokio::pin!(stop);
     loop {
         tokio::select! {
             _ = &mut stop => break,
+            _ = registrations.tick() => {
+                if registration.still_owned() == Some(false) && manager.retire_if_idle() {
+                    registration.retired = true;
+                    return Ok(());
+                }
+            }
             accepted = listener.accept() => {
                 let (stream, _) = accepted?;
                 if let Ok(permit) = connections.clone().try_acquire_owned() {

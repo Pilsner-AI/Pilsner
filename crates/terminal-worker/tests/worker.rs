@@ -149,3 +149,131 @@ impl Drop for WorkerGuard {
             .status();
     }
 }
+
+async fn spawn_worker(record: &std::path::Path) -> (tokio::process::Child, WorkerDescriptor) {
+    let mut worker = Command::new(env!("CARGO_BIN_EXE_pilsner-terminal-worker"))
+        .arg("--record")
+        .arg(record)
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let descriptor = timeout(Duration::from_secs(5), async {
+        loop {
+            if let Ok(descriptor) = WorkerDescriptor::read(record)
+                && Some(descriptor.pid) == worker.id()
+            {
+                break descriptor;
+            }
+            assert!(
+                worker.try_wait().unwrap().is_none(),
+                "fixture worker exited"
+            );
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    (worker, descriptor)
+}
+
+async fn waits_for_retirement(worker: &mut tokio::process::Child) {
+    assert!(
+        timeout(Duration::from_secs(5), worker.wait())
+            .await
+            .expect("unregistered worker did not retire")
+            .unwrap()
+            .success()
+    );
+}
+
+#[tokio::test]
+async fn worker_with_no_live_ptys_retires_when_its_home_is_removed() {
+    let home = tempfile::tempdir().unwrap();
+    let record = home.path().join("w").join("worker.json");
+    let (mut worker, descriptor) = spawn_worker(&record).await;
+    let client = TerminalClient::connect(descriptor).await.unwrap();
+    assert!(client.list().await.unwrap().is_empty());
+    // A registered idle worker has no daemon connection to keep it alive.
+    drop(client);
+    sleep(Duration::from_millis(1200)).await;
+    assert!(worker.try_wait().unwrap().is_none());
+    let client = TerminalClient::connect(WorkerDescriptor::read(&record).unwrap())
+        .await
+        .unwrap();
+    let terminal = client
+        .create(CreateTerminal {
+            cwd: home.path().into(),
+            program: PathBuf::from("/bin/sh"),
+            args: vec!["-c".into(), "exit 7".into()],
+            env: BTreeMap::new(),
+            rows: 5,
+            cols: 40,
+        })
+        .await
+        .unwrap();
+    timeout(Duration::from_secs(3), async {
+        loop {
+            let entries = client.list().await.unwrap();
+            if entries
+                .iter()
+                .any(|entry| entry.id == terminal.id && entry.exit_code == Some(7))
+            {
+                break;
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    // The retained replay of an exited PTY isn't a live session.
+    home.close().unwrap();
+    waits_for_retirement(&mut worker).await;
+}
+
+#[tokio::test]
+async fn replaced_worker_preserves_live_pty_then_retires_without_unlinking_new_owner() {
+    let home = tempfile::tempdir().unwrap();
+    let record = home.path().join("w").join("worker.json");
+    let (mut old, descriptor) = spawn_worker(&record).await;
+    let old_socket = PathBuf::from(&descriptor.endpoint);
+    let client = TerminalClient::connect(descriptor).await.unwrap();
+    let terminal = client
+        .create(CreateTerminal {
+            cwd: home.path().into(),
+            program: PathBuf::from("/bin/sh"),
+            args: vec!["-c".into(), "IFS= read -r line".into()],
+            env: BTreeMap::new(),
+            rows: 5,
+            cols: 40,
+        })
+        .await
+        .unwrap();
+    std::fs::remove_file(&record).unwrap();
+    let (mut replacement, current) = spawn_worker(&record).await;
+
+    sleep(Duration::from_millis(1200)).await;
+    assert!(old.try_wait().unwrap().is_none());
+    assert!(
+        client
+            .list()
+            .await
+            .unwrap()
+            .iter()
+            .any(|entry| entry.id == terminal.id && entry.exit_code.is_none())
+    );
+    client.close(&terminal.id).await.unwrap();
+    waits_for_retirement(&mut old).await;
+    assert!(!old_socket.exists());
+    assert_eq!(WorkerDescriptor::read(&record).unwrap().pid, current.pid);
+    assert!(
+        TerminalClient::connect(current)
+            .await
+            .unwrap()
+            .list()
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    std::fs::remove_file(&record).unwrap();
+    waits_for_retirement(&mut replacement).await;
+}
