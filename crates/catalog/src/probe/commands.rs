@@ -1,4 +1,7 @@
-use super::{MAX_ENTRIES, Rpc, cleanup_deadline, init_acp, init_codex, spawn, text};
+use super::{
+    MAX_ENTRIES, Rpc, acp_cleanup_reserve, close_acp, init_acp, init_codex, reap, spawn,
+    supports_acp_close, text,
+};
 use crate::{Adapter, DiscoveryContext, Profile, SlashCommand, SlashCommandKind};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -7,7 +10,6 @@ use tokio::time::{Instant, timeout_at};
 
 const COMMAND_WAIT: Duration = Duration::from_secs(2);
 const ACP_QUIET: Duration = Duration::from_millis(600);
-const CLEANUP_RESERVE: Duration = Duration::from_millis(50);
 
 pub(crate) async fn commands(
     profile: &Profile,
@@ -28,9 +30,8 @@ pub(crate) async fn commands(
         _ => unreachable!(),
     };
     drop(rpc);
-    let _ = child.start_kill();
-    // Keep a successful inventory even if the child cannot be reaped before the budget.
-    let _ = timeout_at(cleanup_deadline(deadline), child.wait()).await;
+    // Cleanup is best effort and must not discard a successful inventory.
+    reap(&mut child, profile.adapter == Adapter::Acp, deadline).await;
     let mut commands = result?;
     let mut names = HashSet::new();
     commands.retain(|item| names.insert(item.name.clone()));
@@ -168,10 +169,23 @@ async fn acp(rpc: &mut Rpc, cwd: &Path, deadline: Instant) -> Result<Vec<SlashCo
         .await?;
     let session_id = text(&response["result"], "sessionId")
         .context("ACP command probe returned no session ID")?;
+    let result = acp_inventory(rpc, early, session_id, deadline).await;
+    if supports_acp_close(&init) {
+        close_acp(rpc, session_id, deadline).await;
+    }
+    result
+}
+
+async fn acp_inventory(
+    rpc: &mut Rpc,
+    early: Vec<Value>,
+    session_id: &str,
+    deadline: Instant,
+) -> Result<Vec<SlashCommand>> {
     let mut inventory = early
         .into_iter()
         .rfind(|frame| acp_update(frame).is_some_and(|(session, _)| session == session_id));
-    let hard_stop = (Instant::now() + COMMAND_WAIT).min(deadline - CLEANUP_RESERVE);
+    let hard_stop = (Instant::now() + COMMAND_WAIT).min(deadline - acp_cleanup_reserve(deadline));
     let mut quiet_stop = (Instant::now() + ACP_QUIET).min(hard_stop);
     loop {
         if let Some(frame) = &inventory
@@ -201,16 +215,6 @@ async fn acp(rpc: &mut Rpc, cwd: &Path, deadline: Instant) -> Result<Vec<SlashCo
             Ok(Ok(None)) | Err(_) => break,
             Ok(Err(error)) => return Err(error),
         }
-    }
-    if init
-        .pointer("/agentCapabilities/sessionCapabilities/close")
-        .is_some_and(|value| !value.is_null() && value != false)
-    {
-        let _ = timeout_at(
-            cleanup_deadline(deadline),
-            rpc.request(3, "session/close", json!({"sessionId":session_id})),
-        )
-        .await;
     }
     let Some(frame) = inventory else {
         return Ok(Vec::new());

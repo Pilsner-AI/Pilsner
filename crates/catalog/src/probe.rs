@@ -65,16 +65,7 @@ pub(crate) async fn run(
         _ => unreachable!(),
     };
     drop(rpc);
-    if profile.adapter == Adapter::Acp
-        && result.is_ok()
-        && timeout_at(cleanup_deadline(deadline), child.wait())
-            .await
-            .is_ok_and(|wait| wait.is_ok())
-    {
-        return finish(result?);
-    }
-    let _ = child.start_kill();
-    let _ = child.wait().await;
+    reap(&mut child, profile.adapter == Adapter::Acp, deadline).await;
     finish(result?)
 }
 
@@ -147,8 +138,47 @@ async fn spawn(
     }
 }
 
-fn cleanup_deadline(deadline: Instant) -> Instant {
-    (Instant::now() + Duration::from_millis(100)).min(deadline - Duration::from_millis(10))
+const ACP_CLOSE_GRACE: Duration = Duration::from_millis(500);
+const ACP_EXIT_GRACE: Duration = Duration::from_millis(250);
+const REAP_RESERVE: Duration = Duration::from_millis(25);
+
+fn acp_cleanup_reserve(deadline: Instant) -> Duration {
+    (ACP_CLOSE_GRACE + ACP_EXIT_GRACE + REAP_RESERVE)
+        .min(deadline.saturating_duration_since(Instant::now()) / 2)
+}
+
+async fn close_acp(rpc: &mut Rpc, session_id: &str, deadline: Instant) {
+    let now = Instant::now();
+    let exit_reserve =
+        (ACP_EXIT_GRACE + REAP_RESERVE).min(deadline.saturating_duration_since(now) / 3);
+    let stop = (now + ACP_CLOSE_GRACE).min(deadline - exit_reserve);
+    let _ = timeout_at(
+        stop,
+        rpc.request(3, "session/close", json!({"sessionId":session_id})),
+    )
+    .await;
+}
+
+async fn reap(child: &mut Child, graceful: bool, deadline: Instant) {
+    if graceful {
+        // The caller has dropped the RPC pipes; allow the ACP process to exit on EOF.
+        let now = Instant::now();
+        let reserve = REAP_RESERVE.min(deadline.saturating_duration_since(now) / 2);
+        let stop = (now + ACP_EXIT_GRACE).min(deadline - reserve);
+        if timeout_at(stop, child.wait())
+            .await
+            .is_ok_and(|result| result.is_ok())
+        {
+            return;
+        }
+    }
+    let _ = child.start_kill();
+    let _ = timeout_at(deadline, child.wait()).await;
+}
+
+fn supports_acp_close(init: &Value) -> bool {
+    init.pointer("/agentCapabilities/sessionCapabilities/close")
+        .is_some_and(|v| !v.is_null() && v != false)
 }
 
 fn finish(mut result: Discovered) -> Result<Discovered> {
@@ -443,21 +473,9 @@ async fn acp(id: &str, rpc: &mut Rpc, cwd: &Path, deadline: Instant) -> Result<D
     let result = rpc
         .request(2, "session/new", json!({"cwd":cwd,"mcpServers":[]}))
         .await?;
-    ensure!(
-        text(&result, "sessionId").is_some(),
-        "ACP catalog returned no session ID"
-    );
-    // A close notification is optional. We do not attach tools, prompts,
-    // or host permissions to this temporary discovery session.
-    if init
-        .pointer("/agentCapabilities/sessionCapabilities/close")
-        .is_some_and(|v| !v.is_null())
-    {
-        let _ = timeout_at(
-            cleanup_deadline(deadline),
-            rpc.request(3, "session/close", json!({"sessionId":result["sessionId"]})),
-        )
-        .await;
+    let session_id = text(&result, "sessionId").context("ACP catalog returned no session ID")?;
+    if supports_acp_close(&init) {
+        close_acp(rpc, session_id, deadline).await;
     }
     let model_state = &result["models"];
     let mode_state = &result["modes"];

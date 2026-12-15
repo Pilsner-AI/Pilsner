@@ -96,9 +96,13 @@ time.sleep(0.1)
 update("mine", [{"name":"early","description":"Early command"},{"name":"late","description":"Late command","input":{"hint":"<file>"}}])
 close = read()
 assert close["method"] == "session/close" and close["params"]["sessionId"] == "mine"
+# Simulate a provider whose cleanup work outlasts the old 100 ms allowance.
+time.sleep(0.2)
 pathlib.Path("closed").write_text("yes")
 send({"id":close["id"],"result":{}})
 assert not sys.stdin.readline()
+time.sleep(0.075)
+pathlib.Path("exited").write_text("yes")
 "#,
     );
     let catalog = Catalog::new(CatalogConfig {
@@ -134,6 +138,10 @@ assert not sys.stdin.readline()
         ])
     );
     assert!(root.path().join("closed").exists());
+    assert_eq!(
+        fs::read_to_string(root.path().join("exited")).unwrap(),
+        "yes"
+    );
 }
 
 #[tokio::test]
