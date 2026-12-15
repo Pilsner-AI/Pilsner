@@ -1,5 +1,5 @@
 //! Durable workspaces owned by individual scheduled agent runs.
-use super::*;
+use super::{worktree, *};
 use serde_json::json;
 
 const CREATE: &str = "scheduled_workspace";
@@ -20,6 +20,7 @@ impl Store {
             &tx,
             CREATE,
             key,
+            // Preserve the v17 receipt digest for shared checkouts.
             &json!({"source":source,"name":name,"archiveOnFinish":archive_on_finish}),
             "ws",
         )?;
@@ -47,22 +48,90 @@ impl Store {
                  VALUES(?1,?2,?3,?4,?5,1,json_object('parentWorkspaceId',?6,'title',?3))",
                 params![run, source.project_id, name, source.cwd, kind, source.id],
             )?;
-            tx.execute(
-                "INSERT INTO scheduled_workspaces(workspace_id,source_id,run_key,archive_on_finish)
-                 VALUES (?1,?2,?3,?4)",
-                params![run, source.id, key, archive_on_finish],
-            )?;
+            bind_run(&tx, &run, &source.id, key, archive_on_finish)?;
             tx.execute(
                 "UPDATE operations SET phase='created' WHERE kind=?1 AND key=?2",
                 params![CREATE, key],
             )?;
         }
-        let workspace = tx.query_row(
-            "SELECT w.* FROM workspaces w JOIN scheduled_workspaces s ON s.workspace_id=w.id
-             WHERE w.id=?1 AND s.run_key=?2",
-            params![run, key],
-            records::workspace,
+        let workspace = owned_workspace(&tx, &run, source, key, archive_on_finish)?;
+        tx.commit()?;
+        Ok((workspace, new))
+    }
+
+    /// Reserve the workspace ID before preparing the Git checkout. A local
+    /// run with the same key must conflict, even before the Git run is published.
+    pub fn reserve_scheduled_worktree(
+        &mut self,
+        run_key: &str,
+        source_id: &str,
+        name: &str,
+        archive_on_finish: bool,
+    ) -> Result<String> {
+        ensure!(!name.trim().is_empty(), "invalid workspace name");
+        let tx = self
+            .0
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let body = worktree_receipt(source_id, name, archive_on_finish);
+        let id = worktree::reserve_worktree(&tx, CREATE, run_key, &body, None)?;
+        match worktree::worktree_phase(&tx, CREATE, run_key, &id)?.as_str() {
+            "reserved" => {
+                active_git_source(&tx, source_id)?;
+            }
+            "created" => {
+                owned_workspace(&tx, &id, source_id, run_key, archive_on_finish)?;
+            }
+            _ => anyhow::bail!("invalid scheduled worktree receipt"),
+        }
+        tx.commit()?;
+        Ok(id)
+    }
+
+    /// Publish a prepared checkout and its run ownership in one transaction.
+    /// Replay checks the original receipt and returns the saved descriptor as-is.
+    pub fn publish_scheduled_worktree(
+        &mut self,
+        run_key: &str,
+        source_id: &str,
+        ws: Workspace,
+        metadata: &Value,
+        archive_on_finish: bool,
+    ) -> Result<(Workspace, bool)> {
+        let tx = self
+            .0
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let phase = worktree::worktree_phase(&tx, CREATE, run_key, &ws.id)?;
+        receipt(
+            &tx,
+            CREATE,
+            run_key,
+            &worktree_receipt(source_id, &ws.name, archive_on_finish),
+            "wks",
         )?;
+        let new = match phase.as_str() {
+            "reserved" => {
+                let source = active_git_source(&tx, source_id)?;
+                ensure!(
+                    ws.project_id == source.project_id
+                        && Path::new(&ws.cwd) != Path::new(&source.cwd),
+                    "scheduled worktree must be a separate checkout of the source project"
+                );
+                ensure!(ws.background && !ws.archived, "invalid scheduled worktree");
+                let mut fields = metadata
+                    .as_object()
+                    .context("invalid scheduled worktree metadata")?
+                    .clone();
+                fields.insert("parentWorkspaceId".into(), json!(source_id));
+                fields.insert("title".into(), json!(ws.name));
+                worktree::insert_worktree(&tx, CREATE, run_key, &ws, &Value::Object(fields))?;
+                bind_run(&tx, &ws.id, source_id, run_key, archive_on_finish)?;
+                true
+            }
+            "created" => false,
+            _ => anyhow::bail!("invalid scheduled worktree receipt"),
+        };
+        worktree::published_worktree(&tx, &ws)?;
+        let workspace = owned_workspace(&tx, &ws.id, source_id, run_key, archive_on_finish)?;
         tx.commit()?;
         Ok((workspace, new))
     }
@@ -134,6 +203,59 @@ impl Store {
         tx.commit()?;
         Ok(archived)
     }
+}
+
+fn worktree_receipt(source_id: &str, name: &str, archive_on_finish: bool) -> Value {
+    json!({"source":source_id,"name":name,"isolation":"worktree","archiveOnFinish":archive_on_finish})
+}
+
+fn active_git_source(tx: &Transaction<'_>, id: &str) -> Result<Workspace> {
+    let source = tx
+        .query_row(
+            "SELECT w.* FROM workspaces w JOIN projects p ON p.id=w.project_id
+             WHERE w.id=?1 AND w.archived=0 AND p.kind='git'
+               AND w.kind IN ('worktree','local_checkout','checkout')",
+            [id],
+            records::workspace,
+        )
+        .optional()?
+        .context("active Git source workspace not found")?;
+    ensure!(
+        Path::new(&source.cwd).is_absolute(),
+        "invalid source workspace path"
+    );
+    Ok(source)
+}
+
+fn bind_run(
+    tx: &Transaction<'_>,
+    workspace: &str,
+    source: &str,
+    key: &str,
+    archive_on_finish: bool,
+) -> Result<()> {
+    tx.execute(
+        "INSERT INTO scheduled_workspaces(workspace_id,source_id,run_key,archive_on_finish)
+         VALUES (?1,?2,?3,?4)",
+        params![workspace, source, key, archive_on_finish],
+    )?;
+    Ok(())
+}
+
+fn owned_workspace(
+    tx: &Transaction<'_>,
+    workspace: &str,
+    source: &str,
+    key: &str,
+    archive_on_finish: bool,
+) -> Result<Workspace> {
+    tx.query_row(
+        "SELECT w.* FROM workspaces w JOIN scheduled_workspaces s ON s.workspace_id=w.id
+         WHERE w.id=?1 AND s.source_id=?2 AND s.run_key=?3 AND s.archive_on_finish=?4",
+        params![workspace, source, key, archive_on_finish],
+        records::workspace,
+    )
+    .context("scheduled workspace ownership missing")
 }
 
 fn settle(db: &Connection, workspace: &str, agent: &str) -> Result<Option<bool>> {
@@ -234,6 +356,201 @@ mod tests {
             db.create_scheduled_workspace("another", &source.id, "Run", true)
                 .is_err()
         );
+        Ok(())
+    }
+
+    fn worktree_candidate(source: &Workspace, id: &str) -> Workspace {
+        Workspace {
+            id: id.into(),
+            project_id: source.project_id.clone(),
+            name: "Run".into(),
+            cwd: format!("{}/{id}", source.cwd),
+            kind: "worktree".into(),
+            archived: false,
+            background: true,
+        }
+    }
+
+    #[test]
+    fn scheduled_worktree_reservation_survives_restart_and_scopes_operations() -> Result<()> {
+        let (temp, mut db, source) = fixture()?;
+        let id = db.reserve_scheduled_worktree("run", &source.id, "Run", true)?;
+        assert_eq!(id.len(), 20);
+        assert!(id.starts_with("wks_"));
+        assert!(db.workspace(&id).is_err());
+        drop(db);
+
+        let mut db = Store::open(&temp.path().join("host.db"))?;
+        assert_eq!(
+            db.reserve_scheduled_worktree("run", &source.id, "Run", true)?,
+            id
+        );
+        for (parent, name, archive) in [
+            ("another-source", "Run", true),
+            (&source.id, "Different", true),
+            (&source.id, "Run", false),
+        ] {
+            assert!(
+                db.reserve_scheduled_worktree("run", parent, name, archive)
+                    .is_err()
+            );
+        }
+        assert!(
+            db.create_scheduled_workspace("run", &source.id, "Run", true)
+                .is_err()
+        );
+        db.create_scheduled_workspace("local-first", &source.id, "Run", true)?;
+        assert!(
+            db.reserve_scheduled_worktree("local-first", &source.id, "Run", true)
+                .is_err()
+        );
+
+        let candidate = worktree_candidate(&source, &id);
+        let fields = json!({"branch":"scheduled"});
+        let body = json!({"ordinary":true});
+        assert!(db.reserve_worktree("ordinary", &body, Some(&id)).is_err());
+        let ordinary_id = db.reserve_worktree("run", &body, None)?;
+        assert_ne!(ordinary_id, id);
+        assert!(
+            db.publish_worktree("run", candidate.clone(), &fields)
+                .is_err()
+        );
+        let ordinary =
+            db.publish_worktree("run", worktree_candidate(&source, &ordinary_id), &fields)?;
+        assert!(
+            db.publish_scheduled_worktree("run", &source.id, ordinary, &fields, true)
+                .is_err()
+        );
+        assert!(db.workspace(&id).is_err());
+        assert!(
+            db.publish_scheduled_worktree("run", &source.id, candidate, &fields, true)?
+                .1
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn scheduled_worktree_validates_source_and_rolls_back_failed_ownership() -> Result<()> {
+        let (_temp, mut db, source) = fixture()?;
+        let dir = db.register(&format!("{}/dir", source.cwd), "Directory", false)?;
+        let mut non_git = source.clone();
+        non_git.id.clear();
+        non_git.project_id = dir.id;
+        non_git.kind = "directory".into();
+        let non_git = db.create_workspace("non-git", non_git)?;
+        assert!(
+            db.reserve_scheduled_worktree("run", &non_git.id, "Run", false)
+                .is_err()
+        );
+        db.set_workspace_archived(&source.id, true)?;
+        assert!(
+            db.reserve_scheduled_worktree("run", &source.id, "Run", false)
+                .is_err()
+        );
+        db.set_workspace_archived(&source.id, false)?;
+        let id = db.reserve_scheduled_worktree("run", &source.id, "Run", false)?;
+        let candidate = worktree_candidate(&source, &id);
+        let fields = json!({});
+
+        for (parent, changed, archive) in [
+            (&non_git.id, candidate.clone(), false),
+            (
+                &source.id,
+                Workspace {
+                    project_id: non_git.project_id,
+                    ..candidate.clone()
+                },
+                false,
+            ),
+            (
+                &source.id,
+                Workspace {
+                    cwd: source.cwd.clone(),
+                    ..candidate.clone()
+                },
+                false,
+            ),
+            (
+                &source.id,
+                Workspace {
+                    name: "Different".into(),
+                    ..candidate.clone()
+                },
+                false,
+            ),
+            (&source.id, candidate.clone(), true),
+        ] {
+            assert!(
+                db.publish_scheduled_worktree("run", parent, changed, &fields, archive)
+                    .is_err()
+            );
+        }
+        db.set_workspace_archived(&source.id, true)?;
+        assert!(
+            db.publish_scheduled_worktree("run", &source.id, candidate.clone(), &fields, false)
+                .is_err()
+        );
+        db.set_workspace_archived(&source.id, false)?;
+
+        db.0.execute_batch(
+            "CREATE TEMP TRIGGER fail_scheduled_binding BEFORE INSERT ON scheduled_workspaces
+             BEGIN SELECT RAISE(ABORT,'registration interrupted'); END;",
+        )?;
+        let error = db
+            .publish_scheduled_worktree("run", &source.id, candidate.clone(), &fields, false)
+            .unwrap_err();
+        assert!(error.to_string().contains("registration interrupted"));
+        assert!(db.workspace(&id).is_err());
+        db.0.execute_batch("DROP TRIGGER fail_scheduled_binding")?;
+        assert_eq!(
+            db.reserve_scheduled_worktree("run", &source.id, "Run", false)?,
+            id
+        );
+        assert_eq!(
+            db.publish_scheduled_worktree("run", &source.id, candidate.clone(), &fields, false)?,
+            (candidate, true)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn scheduled_worktree_replay_preserves_renaming_archival_and_settlement() -> Result<()> {
+        let (_temp, mut db, source) = fixture()?;
+        let id = db.reserve_scheduled_worktree("run", &source.id, "Run", true)?;
+        let candidate = worktree_candidate(&source, &id);
+        let fields = json!({"branch":"scheduled","title":"Other","parentWorkspaceId":"other"});
+        let (workspace, new) =
+            db.publish_scheduled_worktree("run", &source.id, candidate.clone(), &fields, true)?;
+        assert_eq!(workspace, candidate);
+        assert!(new);
+        let published_fields = db.workspace_fields(&id)?;
+        assert_eq!(published_fields["parentWorkspaceId"], source.id);
+        assert_eq!(published_fields["title"], "Run");
+        assert_eq!(published_fields["branch"], "scheduled");
+
+        db.update_workspace_for_automation(&id, &json!({"title":"User Rename"}))?;
+        insert_agent(&db, &candidate, "bound-agent")?;
+        db.0.execute(
+            "UPDATE scheduled_workspaces SET agent_id='bound-agent', message_id='initial' WHERE run_key='run'",
+            [],
+        )?;
+        assert!(db.finish_scheduled_workspace(&id, "bound-agent")?);
+        assert!(!db.workspace(&source.id)?.archived);
+        db.set_workspace_archived(&source.id, true)?;
+        assert_eq!(
+            db.reserve_scheduled_worktree("run", &source.id, "Run", true)?,
+            id
+        );
+
+        let (saved, new) =
+            db.publish_scheduled_worktree("run", &source.id, candidate, &json!({}), true)?;
+        assert!(!new);
+        assert_eq!(saved.id, id);
+        assert_eq!(saved.name, "User Rename");
+        assert!(saved.archived && db.agent("bound-agent")?.archived);
+        assert!(!db.pending_scheduled_archive(&id)?);
+        assert!(!db.finish_scheduled_workspace(&id, "bound-agent")?);
+        assert_eq!(db.workspace_fields(&id)?["branch"], "scheduled");
         Ok(())
     }
 

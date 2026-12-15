@@ -1,4 +1,4 @@
-//! Reserve the client-visible identity before the first Git side effect.
+//! Reserve and publish managed checkout identities around Git side effects.
 use super::*;
 
 impl Store {
@@ -19,21 +19,7 @@ impl Store {
         let tx = self
             .0
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let (mut resource, new) = receipt(&tx, "workspace", key, body, "wks")?;
-        if new {
-            resource.truncate(20);
-            if let Some(id) = requested {
-                ensure!(
-                    id.strip_prefix("wks_").is_some_and(|s| s.len() == 16
-                        && s.bytes()
-                            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())),
-                    "invalid worktree workspace identity"
-                );
-                resource = id.to_owned();
-            }
-            ensure!(!tx.prepare("SELECT 1 FROM workspaces WHERE id=?1 UNION ALL SELECT 1 FROM operations WHERE resource_id=?1")?.exists([&resource])?,"workspace identity already reserved");
-            tx.execute("UPDATE operations SET resource_id=?1, phase='reserved' WHERE kind='workspace' AND key=?2",params![resource,key])?;
-        }
+        let resource = reserve_worktree(&tx, "workspace", key, body, requested)?;
         tx.commit()?;
         Ok(resource)
     }
@@ -46,32 +32,15 @@ impl Store {
         ws: Workspace,
         metadata: &Value,
     ) -> Result<Workspace> {
-        ensure!(
-            ws.kind == "worktree" && Path::new(&ws.cwd).is_absolute() && !ws.name.trim().is_empty(),
-            "invalid managed workspace"
-        );
         let tx = self.0.transaction()?;
-        let phase: String = tx
-            .query_row(
-                "SELECT phase FROM operations WHERE kind='workspace' AND key=?1 AND resource_id=?2",
-                params![key, ws.id],
-                |row| row.get(0),
-            )
-            .context("worktree reservation missing")?;
-        if phase == "reserved" {
-            tx.execute("INSERT INTO workspaces(id,project_id,name,cwd,kind,background,metadata) VALUES(?1,?2,?3,?4,'worktree',?5,?6)",
-               params![ws.id,ws.project_id,ws.name,ws.cwd,ws.background,metadata.to_string()])?;
-            tx.execute(
-                "UPDATE operations SET phase='created' WHERE kind='workspace' AND key=?1",
-                [key],
-            )?;
-        } else {
-            ensure!(phase == "created", "invalid worktree receipt");
-            let bound:bool=tx.prepare("SELECT 1 FROM workspaces WHERE id=?1 AND project_id=?2 AND cwd=?3 AND kind='worktree'")?.exists(params![ws.id,ws.project_id,ws.cwd])?;
-            ensure!(bound, "worktree identity no longer matches this checkout");
+        match worktree_phase(&tx, "workspace", key, &ws.id)?.as_str() {
+            "reserved" => insert_worktree(&tx, "workspace", key, &ws, metadata)?,
+            "created" => (),
+            _ => anyhow::bail!("invalid worktree receipt"),
         }
+        let workspace = published_worktree(&tx, &ws)?;
         tx.commit()?;
-        self.workspace(&ws.id)
+        Ok(workspace)
     }
 
     pub fn worktree_descriptors(&self) -> Result<std::collections::HashMap<String, Value>> {
@@ -86,4 +55,106 @@ impl Store {
             })
             .collect()
     }
+}
+
+pub(super) fn reserve_worktree(
+    tx: &Transaction<'_>,
+    kind: &str,
+    key: &str,
+    body: &Value,
+    requested: Option<&str>,
+) -> Result<String> {
+    let (mut resource, new) = receipt(tx, kind, key, body, "wks")?;
+    if new {
+        resource.truncate(20);
+        if let Some(id) = requested {
+            resource = id.to_owned();
+        }
+        ensure_worktree_id(&resource)?;
+        ensure!(
+            !tx.prepare(
+                "SELECT 1 FROM workspaces WHERE id=?1
+                 UNION ALL SELECT 1 FROM operations WHERE resource_id=?1"
+            )?
+            .exists([&resource])?,
+            "workspace identity already reserved"
+        );
+        tx.execute(
+            "UPDATE operations SET resource_id=?1, phase='reserved' WHERE kind=?2 AND key=?3",
+            params![resource, kind, key],
+        )?;
+    } else {
+        ensure_worktree_id(&resource)?;
+    }
+    Ok(resource)
+}
+
+fn ensure_worktree_id(id: &str) -> Result<()> {
+    ensure!(
+        id.strip_prefix("wks_").is_some_and(|s| s.len() == 16
+            && s.bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())),
+        "invalid worktree workspace identity"
+    );
+    Ok(())
+}
+
+pub(super) fn worktree_phase(
+    tx: &Transaction<'_>,
+    kind: &str,
+    key: &str,
+    id: &str,
+) -> Result<String> {
+    ensure_worktree_id(id)?;
+    tx.query_row(
+        "SELECT phase FROM operations WHERE kind=?1 AND key=?2 AND resource_id=?3",
+        params![kind, key, id],
+        |row| row.get(0),
+    )
+    .context("worktree reservation missing")
+}
+
+fn validate_worktree(ws: &Workspace) -> Result<()> {
+    ensure!(
+        ws.kind == "worktree" && Path::new(&ws.cwd).is_absolute() && !ws.name.trim().is_empty(),
+        "invalid managed workspace"
+    );
+    Ok(())
+}
+
+pub(super) fn insert_worktree(
+    tx: &Transaction<'_>,
+    kind: &str,
+    key: &str,
+    ws: &Workspace,
+    metadata: &Value,
+) -> Result<()> {
+    validate_worktree(ws)?;
+    tx.execute(
+        "INSERT INTO workspaces(id,project_id,name,cwd,kind,background,metadata)
+         VALUES(?1,?2,?3,?4,'worktree',?5,?6)",
+        params![
+            ws.id,
+            ws.project_id,
+            ws.name,
+            ws.cwd,
+            ws.background,
+            metadata.to_string()
+        ],
+    )?;
+    tx.execute(
+        "UPDATE operations SET phase='created' WHERE kind=?1 AND key=?2",
+        params![kind, key],
+    )?;
+    Ok(())
+}
+
+pub(super) fn published_worktree(tx: &Transaction<'_>, ws: &Workspace) -> Result<Workspace> {
+    validate_worktree(ws)?;
+    tx.query_row(
+        "SELECT * FROM workspaces WHERE id=?1 AND project_id=?2 AND cwd=?3 AND kind='worktree'",
+        params![ws.id, ws.project_id, ws.cwd],
+        records::workspace,
+    )
+    .context("worktree identity no longer matches this checkout")
 }
