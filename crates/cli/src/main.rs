@@ -28,6 +28,7 @@ use prompt_input::PromptInput;
 mod ssh;
 mod stream;
 mod terminal;
+mod workspace_setup;
 mod workspace_view;
 mod worktree;
 use anyhow::{Context, Result, ensure};
@@ -220,6 +221,11 @@ enum Workspace {
     List {
         #[arg(long)]
         archived: bool,
+    },
+    /// Allow this workspace's setup scripts and start setup if needed.
+    Setup {
+        #[arg(value_name = "WORKSPACE_ID")]
+        id: String,
     },
     /// Register a local directory or create an isolated Git checkout.
     Create(Box<workspace_view::Create>),
@@ -520,7 +526,10 @@ async fn execute(mut cli: Cli) -> Result<()> {
             Command::Project(_)
                 | Command::Worktree(_)
                 | Command::Workspace(
-                    Workspace::Ls { .. } | Workspace::Create(_) | Workspace::Archive(_)
+                    Workspace::Ls { .. }
+                        | Workspace::Create(_)
+                        | Workspace::Archive(_)
+                        | Workspace::Setup { .. }
                 )
                 | Command::Terminal(_)
                 | Command::Daemon(
@@ -558,6 +567,17 @@ async fn execute(mut cli: Cli) -> Result<()> {
         raw_json: cli.json && cli.output_format.is_none(),
     };
     match command {
+        Command::Workspace(Workspace::Setup { id }) => {
+            return workspace_setup::execute(
+                &home,
+                cli.host.as_deref(),
+                &id,
+                cli.key.is_some(),
+                cli.output(),
+                cli.quiet,
+            )
+            .await;
+        }
         Command::Daemon(Daemon::Config(op)) => {
             return daemon_config::execute(&home, remote, op, cli.output(), cli.quiet).await;
         }
@@ -863,6 +883,7 @@ async fn connected(
         Command::Daemon(Daemon::Status) => ("status", json!({})),
         Command::Daemon(Daemon::Diagnostics) => ("daemon.diagnostics", json!({})),
         Command::Workspace(w) => match w {
+            Workspace::Setup { .. } => unreachable!(),
             Workspace::Ls {
                 background,
                 archived: false,
