@@ -29,9 +29,12 @@ test "$6" = rpc
 test -z "${PILSNER_HOST-}"
 test -z "${PILSNER_PASSWORD-}"
 case "$5" in mcp-*) ;; *) exit 53;; esac
-printf '%s\t%s\n' "$7" "$8" >> "$2/calls"
+test "$#" = 8
+test "$8" = -
+payload=$(cat)
+printf '%s\t%s\n' "$7" "$payload" >> "$2/calls"
 if test "$7" = agent.stop; then printf 'private fixture data\n' >&2; exit 45; fi
-printf '{"called":"%s","arguments":%s}\n' "$7" "$8"
+printf '{"called":"%s","arguments":%s}\n' "$7" "$payload"
 "#,
     )
     .unwrap();

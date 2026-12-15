@@ -214,7 +214,7 @@ impl Server {
                 };
                 let reply = self
                     .cli
-                    .request(call.method, &call.args, &call.key)
+                    .request_private(call.method, &call.args, &call.key)
                     .await
                     .and_then(|result| call.render(result, self.structured));
                 match reply {
