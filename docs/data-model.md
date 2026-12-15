@@ -35,3 +35,11 @@ A byte-identical import is a read-only receipt lookup, including after subsequen
 target activity. Changed source snapshots cannot replace the destination.
 Automation, pairing and Hub use their own databases. Preserve these and the
 identities directory as part of a full backup.
+
+For graphical Git creation the operation row binds a workspace ID to the
+normalized request before touching Git. Its phase changes from reserved to
+created in the transaction publishing the workspace and its metadata. A
+host-only journal under worktrees records the checkout and setup outcome.
+Retry with the same key to reconcile; do not delete the checkout on error.
+Only the registered checkout is a file and index root. The parent journal
+and sibling directories are private.

@@ -103,10 +103,16 @@ impl State {
         if self.index.is_none() {
             self.index = Some(Indexer::new()?);
         }
+        let excluded = if crate::wire::managed::is_managed(home, workspace) {
+            ensure!(path.canonicalize()? == path, "worktree root changed");
+            vec![]
+        } else {
+            vec![home.to_owned()]
+        };
         self.index
             .as_ref()
             .expect("index initialized")
-            .register_workspace_with_exclusions(&workspace.id, path, &[home.to_owned()])?;
+            .register_workspace_with_exclusions(&workspace.id, path, &excluded)?;
         self.slots.insert(
             workspace.id.clone(),
             Slot {

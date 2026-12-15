@@ -163,6 +163,49 @@ try{
   assert.ok(capture.lines.some(l=>l.includes("2352")));
   const end=await rpc("kill_terminal_request",{terminalId});
   assert.equal(end.success,true);
+  const repo=join(cwd,"repository");
+  mkdirSync(repo);
+  const git=(dir,...args)=>execFileSync("git",["-C",dir,...args],{encoding:"utf8"}).trim();
+  git(repo,"init","-q","-b","main");
+  git(repo,"config","user.name","Pilsner fixture");
+  git(repo,"config","user.email","fixture@example.invalid");
+  writeFileSync(join(repo,"seed.txt"),"tracked");
+  git(repo,"add","seed.txt");
+  git(repo,"commit","-qm","fixture base");
+  const main=(await rpc("workspace.create.request",{source:{kind:"directory",path:repo}})).workspace;
+  const branch={workspaceId:"wks_9a1c27ae3890139e",idempotencyKey:randomUUID(),
+    source:{kind:"worktree",projectId:main.projectId,cwd:repo,action:"branch-off",refName:"main",branchName:"orchard/fruit",worktreeSlug:"fruit"}};
+  const created=await rpc("workspace.create.request",branch);
+  assert.equal(created.error,null);
+  const tree=created.workspace.workspaceDirectory;
+  assert.equal(created.workspace.id,branch.workspaceId);
+  assert.equal(created.workspace.setupStatus,"completed");
+  assert.equal(created.workspace.worktreeSlug,"fruit");
+  assert.equal((await rpc("workspace.create.request",branch)).workspace.workspaceDirectory,tree);
+  const conflict=await rpc("workspace.create.request",{...branch,title:"changed"});
+  assert.equal(conflict.workspace,null);
+  assert.match(conflict.error,/different input/);
+  assert.equal((await rpc("fetch_workspace_request",{workspaceId:branch.workspaceId})).workspace.branch,"orchard/fruit");
+  assert.equal(git(repo,"worktree","list","--porcelain").split("worktree ").length-1,2);
+  const checkout=await rpc("file_explorer_request",{cwd:tree,mode:"list"});
+  assert.ok(checkout.directory.entries.some(entry=>entry.name==="seed.txt"));
+  writeFileSync(join(tree,"seed.txt"),"edited in worktree");
+  const commit=await rpc("checkout_commit_request",{cwd:tree,addAll:true});
+  assert.equal(commit.success,true,JSON.stringify(commit.error));
+  assert.equal(git(repo,"show","HEAD:seed.txt"),"tracked");
+  assert.equal(git(tree,"show","HEAD:seed.txt"),"edited in worktree");
+  const clean=await rpc("checkout_status_request",{cwd:tree});
+  assert.equal(clean.isDirty,false);
+  assert.equal(clean.isPaseoOwnedWorktree,true);
+  assert.equal(clean.mainRepoRoot,repo);
+  assert.equal(clean.baseRef,"main");
+  for(const method of ["workspace_setup_status_request","workspace.setup.subscribe.request"]){
+    const {snapshot}=await rpc(method,{workspaceId:branch.workspaceId});
+    assert.equal(snapshot.status,"completed");
+    assert.equal(snapshot.detail.worktreePath,tree);
+  }
+  assert.equal((await rpc("checkout_commit_request",{cwd:home,addAll:true})).success,false);
+  console.log("PASS: isolated worktree, idempotent branch creation, safe commit, checkout status and private home refusal.");
   console.log("PASS: real PTY interactive input, binary output, disconnect, reattach and kill.");
   console.log("PASS: pinned v0.21.3 schema accepted host hello, config, directory, provider, chat and timeline frames.");
 }finally{

@@ -388,8 +388,14 @@ fn classify(method: &str) -> Option<Action> {
         | "terminal.close"
         | "kill_terminal_request"
         | "terminal.rename.request" => Action::TerminalInput,
-        "git.stage" | "git.unstage" | "git.switch" | "git.commit" | "forge.edit"
-        | "forge.close" | "forge.reopen" => Action::GitChange,
+        "git.stage"
+        | "git.unstage"
+        | "git.switch"
+        | "git.commit"
+        | "checkout_commit_request"
+        | "forge.edit"
+        | "forge.close"
+        | "forge.reopen" => Action::GitChange,
         "permission.list"
         | "forge.list"
         | "forge.current"
@@ -442,6 +448,8 @@ fn classify(method: &str) -> Option<Action> {
         | "agent.timeline.search.request"
         | "agent.timeline.list_prompts.request"
         | "checkout_status_request"
+        | "workspace_setup_status_request"
+        | "workspace.setup.subscribe.request"
         | "get_providers_snapshot_request"
         | "provider.usage"
         | "provider.usage.list.request"

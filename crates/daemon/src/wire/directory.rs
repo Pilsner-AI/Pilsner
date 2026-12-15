@@ -5,10 +5,27 @@ use std::path::Path;
 pub(super) async fn checkout(h: &Host, m: &Value) -> Result<Value> {
     let cwd = string(m, "cwd")?;
     let target = cwd.clone();
-    let allowed =
+    let (allowed, managed) =
         h.db.call(move |db| {
-            Ok(db.workspaces(false)?.iter().any(|w| w.cwd == target)
-                || db.projects()?.iter().any(|p| p.root == target))
+            let workspaces = db.workspaces(false)?;
+            let allowed = workspaces.iter().any(|w| w.cwd == target)
+                || db.projects()?.iter().any(|p| p.root == target);
+            let managed = if let Some(w) = workspaces
+                .iter()
+                .find(|w| w.cwd == target && w.kind == "worktree")
+            {
+                let fields = db.worktree_descriptors()?;
+                fields
+                    .get(&w.id)
+                    .and_then(|f| f["baseBranch"].as_str())
+                    .map(|base| {
+                        Ok::<_, anyhow::Error>((db.project(&w.project_id)?.root, base.to_owned()))
+                    })
+                    .transpose()?
+            } else {
+                None
+            };
+            Ok((allowed, managed))
         })
         .await?;
     ensure!(allowed, "directory not registered");
@@ -16,7 +33,13 @@ pub(super) async fn checkout(h: &Host, m: &Value) -> Result<Value> {
     let mut status = json!({"cwd":cwd,"error":null,"isGit":is_git,"isPaseoOwnedWorktree":false,
         "repoRoot":null,"currentBranch":null,"isDirty":null,"baseRef":null,"aheadBehind":null,
         "aheadOfOrigin":null,"behindOfOrigin":null,"hasRemote":false,"remoteUrl":null});
+    status["requestId"] = m["requestId"].clone();
     if is_git {
+        if let Some((main, base)) = managed {
+            status["isPaseoOwnedWorktree"] = json!(true);
+            status["baseRef"] = json!(base);
+            status["mainRepoRoot"] = json!(main);
+        }
         let info = pilsner_workspaces::execute(Path::new(&cwd), "git.status", json!({})).await?;
         status["repoRoot"] = json!(cwd);
         status["isDirty"] = json!(info["entries"].as_array().is_some_and(|e| !e.is_empty()));

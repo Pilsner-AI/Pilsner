@@ -10002,9 +10002,11 @@
     "capability": "checkout_commit_response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-host.mjs"
+    ]
   },
   {
     "id": "WIRE-0A7D50FBD42E",
@@ -10121,9 +10123,11 @@
     "capability": "checkout_commit_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-host.mjs"
+    ]
   },
   {
     "id": "WIRE-12903587A56A",
@@ -10496,9 +10500,11 @@
     "capability": "checkout_status_update",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-host.mjs"
+    ]
   },
   {
     "id": "WIRE-301551B4FF5A",
@@ -11459,9 +11465,11 @@
     "capability": "workspace_setup_status_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-host.mjs"
+    ]
   },
   {
     "id": "WIRE-63EB2035D8C9",
@@ -11587,9 +11595,11 @@
     "capability": "workspace_setup_status_response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-host.mjs"
+    ]
   },
   {
     "id": "WIRE-697C97925F80",
@@ -12547,9 +12557,11 @@
     "capability": "workspace.setup.subscribe.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-host.mjs"
+    ]
   },
   {
     "id": "WIRE-9B6D4466974A",
@@ -14233,9 +14245,11 @@
     "capability": "workspace.setup.subscribe.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-host.mjs"
+    ]
   },
   {
     "id": "WIRE-F22D095B8ED1",

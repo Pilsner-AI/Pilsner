@@ -19,6 +19,11 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 | d6b7b8f | SSH framing and cleanup via a stand-in executable; revoking turn authority while a prompt waits leaves it held | tests/ssh_journey.py and crates/daemon/tests/dispatch_policy.rs |
 | 47f6092 | Review and adopt disabled schedules, safe refusal, no automatic dispatch, and tombstones | crates/automation/tests/imports.rs |
 | c0998b0 | Sparse sidebar update and clean TypeScript fixture repair; 77 Rust workspace tests passed, one external PostgreSQL test ignored | cargo test --locked --workspace |
+| 039c4cf | Boot disk read-only for workstation builds, Meshify private engine and profile isolation | docs/workstation.md |
+| ac2bf68 | Mobile ABI and JNI, opt-in workspace tunnels, durable Hub completion replies | crates/client-mobile, tests/tunnel_journey.py and crates/hub |
+| dd8e3a2 | Two physical connections, queue deltas, stop/hold, restart, cursor loss, promotion, rejected and uncertain steer | apps/workspace/scripts/test-support/queue-contract.mjs, crates/storage/tests/host.rs and crates/runtime/tests/lifecycle.rs |
+| 713f0d3 | Rust live page and retirement planning, real WASM and fallback tests | docs/client-engine.md |
+| 50a3816 | Nested calendar rules, DST and exactly one stored catch-up receipt after concurrent admission/restart on SQLite and isolated PostgreSQL 16.16 | crates/hub/tests/scheduling.rs |
 
 The Rust tests and WebSocket contract run against synthetic providers, temporary
 worktrees and loopback services. The SSH fixture does not contact a real SSH server.

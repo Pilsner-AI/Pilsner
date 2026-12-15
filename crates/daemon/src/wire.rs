@@ -1,6 +1,7 @@
 use super::*;
 use crate::access::Origin;
 mod directory;
+pub(super) mod managed;
 mod queue;
 mod timeline;
 use axum::extract::ws::{Message, WebSocket};
@@ -271,7 +272,21 @@ async fn handle(
                 ),
             })
         }
+        "workspace_setup_status_request" | "workspace.setup.subscribe.request" => {
+            let kind = if kind == "workspace_setup_status_request" {
+                "workspace_setup_status_response"
+            } else {
+                "workspace.setup.subscribe.response"
+            };
+            Ok(frame(kind, managed::setup(h, m).await?))
+        }
         "workspace.create.request" => {
+            if m["source"]["kind"] == "worktree" {
+                let result = managed::create(h, principal, m, &key).await.unwrap_or_else(
+                    |e| json!({"workspace":null,"setupTerminalId":null,"error":format!("{e:#}")}),
+                );
+                return Ok(frame("workspace.create.response", result));
+            }
             ensure!(
                 m["source"]["kind"] == "directory",
                 "use worktree.create for an isolated checkout"
@@ -332,14 +347,24 @@ async fn handle(
         }
         "fetch_workspace_request" | "fetch_workspaces_request" => {
             let show = m["includeBackground"] == true;
-            let (projects, workspaces) =
-                h.db.call(|db| Ok((db.projects()?, db.workspaces(false)?)))
-                    .await?;
+            let (projects, workspaces, descriptors) =
+                h.db.call(|db| {
+                    Ok((
+                        db.projects()?,
+                        db.workspaces(false)?,
+                        db.worktree_descriptors()?,
+                    ))
+                })
+                .await?;
             let parents: HashMap<_, _> = projects.iter().map(|p| (&p.id, p)).collect();
             let entries = workspaces
                 .iter()
                 .filter(|w| show || !w.background)
-                .filter_map(|w| parents.get(&w.project_id).map(|p| workspace(w, p)))
+                .filter_map(|w| {
+                    parents
+                        .get(&w.project_id)
+                        .map(|p| managed::descriptor(w, p, descriptors.get(&w.id)))
+                })
                 .collect::<Vec<_>>();
             if kind == "fetch_workspace_request" {
                 let item = entries.iter().find(|v| v["id"] == m["workspaceId"]);
@@ -397,6 +422,7 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
     };
     let mut terminals: Option<TerminalBridge> = None;
     let mut files = pilsner_workspace_bridge::Session::default();
+    let mut managed_files = pilsner_workspace_bridge::Session::default();
     let mut queues = queue::Queues::default();
     let mut refresh = tokio::time::interval(Duration::from_secs(2));
     refresh.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -425,9 +451,10 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                 if authorized("get_providers_snapshot_request",&Value::Null).is_err() || send(&mut ws,frame).await.is_err(){break;}
             },
             _=revalidate.tick()=>if authorized("connect",&Value::Null).is_err(){break;},
-            _=refresh.tick(),if !files.is_idle()=>{
-                let Ok(roots)=workspace_roots(&h).await else {break;};
-                let reports=h.files.refresh(&mut files,&roots,std::slice::from_ref(&h.home)).await;
+            _=refresh.tick(),if !files.is_idle() || !managed_files.is_idle()=>{
+                let Ok((roots,managed))=file_roots(&h).await else {break;};
+                let mut reports=h.files.refresh(&mut files,&roots,std::slice::from_ref(&h.home)).await;
+                reports.extend(h.files.refresh(&mut managed_files,&managed,&[]).await);
                 if file_frames(&mut ws,reports).await.is_err(){break}
             },
             next=async {terminals.as_mut().expect("guarded").recv().await}, if terminals.is_some()=>{
@@ -517,11 +544,23 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                             if send(&mut ws,reply).await.is_err(){break;}
                             continue;
                         }
-                        if kind=="subscription.release.request" && let Some(id)=m["subscriptionId"].as_str(){files.release(id);queues.release(id);}
-                        if kind.starts_with("fs.")||kind.starts_with("diff.")||kind.contains("checkout_diff")||matches!(kind,"file_explorer_request"|"checkout.diff.get.request"){
-                            let Ok(roots)=workspace_roots(&h).await else {break;};
-                            if let Some(frames)=h.files.handle(&mut files,&roots,std::slice::from_ref(&h.home),m,capabilities["binary_chunking_v1"]==true).await{
+                        if let Some(id)=m["subscriptionId"].as_str(){
+                            if kind=="subscription.release.request"{queues.release(id);}
+                            if matches!(kind,"subscription.release.request"|"fs.file.unsubscribe.request"|"diff.unsubscribe.request"|"unsubscribe_checkout_diff_request"){
+                                files.release(id);managed_files.release(id);
+                            }
+                        }
+                        if kind.starts_with("fs.")||kind.starts_with("diff.")||kind.contains("checkout_diff")||matches!(kind,"file_explorer_request"|"checkout.diff.get.request"|"checkout_commit_request"){
+                            let Ok((roots,managed))=file_roots(&h).await else {break;};
+                            let (session,roots,blocked)=if m["cwd"].as_str().is_some_and(|s|managed.contains(&PathBuf::from(s))){
+                                (&mut managed_files,&managed,&[] as &[PathBuf])
+                            }else{(&mut files,&roots,std::slice::from_ref(&h.home))};
+                            if let Some(frames)=h.files.handle(session,roots,blocked,m,capabilities["binary_chunking_v1"]==true).await{
+                                let committed=kind=="checkout_commit_request" && matches!(frames.first(),Some(pilsner_workspace_bridge::Frame::Json(v)) if v["message"]["payload"]["success"]==true);
                                 if file_frames(&mut ws,frames).await.is_err(){break;}
+                                if committed && authorized("checkout_status_request",m).is_ok()
+                                    && let Ok(status)=directory::checkout(&h,m).await
+                                    && send(&mut ws,session_frame("checkout_status_update",status)).await.is_err(){break;}
                                 continue;
                             }
                         }
@@ -603,13 +642,24 @@ async fn terminal_request(
         .await
 }
 async fn workspace_roots(host: &Host) -> Result<Vec<PathBuf>> {
+    let (mut roots, managed) = file_roots(host).await?;
+    roots.extend(managed);
+    Ok(roots)
+}
+async fn file_roots(host: &Host) -> Result<(Vec<PathBuf>, Vec<PathBuf>)> {
+    let home = host.home.clone();
     host.db
-        .call(|db| {
-            Ok(db
-                .workspaces(false)?
-                .into_iter()
-                .map(|w| PathBuf::from(w.cwd))
-                .collect())
+        .call(move |db| {
+            let mut outside = Vec::new();
+            let mut managed = Vec::new();
+            for w in db.workspaces(false)? {
+                if managed::is_managed(&home, &w) {
+                    managed.push(PathBuf::from(w.cwd));
+                } else if !std::path::Path::new(&w.cwd).starts_with(&home) {
+                    outside.push(PathBuf::from(w.cwd));
+                }
+            }
+            Ok((outside, managed))
         })
         .await
 }

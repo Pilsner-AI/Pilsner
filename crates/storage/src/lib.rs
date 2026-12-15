@@ -3,6 +3,7 @@ mod records;
 mod search;
 pub use search::{IndexCursor, IndexReplay, IndexText};
 mod turns;
+mod worktree;
 use anyhow::{Context, Result, ensure};
 use pilsner_domain::id;
 pub use pilsner_domain::{Agent, Event, Pending, Project, Workspace};
