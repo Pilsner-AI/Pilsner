@@ -491,6 +491,7 @@ fn classify(method: &str) -> Option<Action> {
         | "workspace.discover"
         | "agent.discover"
         | "agent.status"
+        | "agent.activity"
         | "agent.list"
         | "agent.get"
         | "agent.logs"

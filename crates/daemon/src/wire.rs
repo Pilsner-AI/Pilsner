@@ -781,9 +781,9 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                             }
                             continue;
                         }
-                        // These two RPCs authorize the resolved ID in dispatch.
+                        // These RPCs authorize the resolved ID in dispatch.
                         let resolves_agent = m["type"] == "pilsner.request"
-                            && matches!(method, "agent.status" | "agent.update");
+                            && matches!(method, "agent.status" | "agent.update" | "agent.activity");
                         if !resolves_agent && let Err(e)=authorized(method,input){
                             if send(&mut ws,protocol_error(&m["requestId"],&e.to_string())).await.is_err(){break;}
                             continue;

@@ -1,4 +1,5 @@
 //! SQLite state for a single host. Commands hold no transaction across external work.
+mod activity;
 mod annotations;
 mod archive;
 mod archive_match;

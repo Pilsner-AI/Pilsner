@@ -293,18 +293,17 @@ impl Host {
                 let _ = self.events.send(json!({"workspaceChanged":id}));
                 Ok(result)
             }
+            "agent.activity" => self.agent_activity(&principal, &args).await,
             "agent.status" | "agent.update" => {
                 let identifier = string(&args, "agentId")?;
+                let workspace = if action == "agent.update" && args.get("settings").is_some() {
+                    crate::activity::workspace_scope(&args)?
+                } else {
+                    None
+                };
                 let id = self
                     .db
-                    .call(move |db| {
-                        let id = db.resolve_agent_id(&identifier)?;
-                        ensure!(
-                            id.starts_with(identifier.trim()),
-                            "agent ID or unique ID prefix required"
-                        );
-                        Ok(id)
-                    })
+                    .call(move |db| db.resolve_tool_agent(&identifier, workspace.as_deref()))
                     .await?;
                 let mut scope = args.clone();
                 scope["agentId"] = json!(id);
@@ -319,9 +318,18 @@ impl Host {
                         args.as_object()
                             .is_some_and(|object| object.keys().all(|field| matches!(
                                 field.as_str(),
-                                "agentId" | "name" | "labels" | "settings" | "callerAgentId"
+                                "agentId"
+                                    | "name"
+                                    | "labels"
+                                    | "settings"
+                                    | "callerAgentId"
+                                    | "workspaceId"
                             ))),
                         "unsupported agent update fields"
+                    );
+                    ensure!(
+                        args.get("workspaceId").is_none() || args.get("settings").is_some(),
+                        "workspace scope requires agent settings"
                     );
                     ensure!(
                         args["labels"].as_object().is_none_or(|labels| labels

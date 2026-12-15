@@ -183,6 +183,7 @@ pub fn definitions() -> Value {
     tools.extend(workspace_tools);
     tools.extend(super::scripts::definitions());
     tools.extend(super::providers::definitions());
+    tools.extend(super::activity::definitions());
     json!({"tools":tools})
 }
 

@@ -1,4 +1,5 @@
 //! A bounded newline-delimited JSON-RPC server on standard I/O.
+mod activity;
 mod providers;
 mod scripts;
 mod tools;
@@ -168,8 +169,10 @@ impl Server {
                     .unwrap_or_else(|| json!({}));
                 let script_tool = scripts::handles(name);
                 let provider_tool = providers::handles(name);
+                let activity_tool = activity::handles(name);
                 let modern = script_tool
                     || provider_tool
+                    || activity_tool
                     || (tools::workspace_tool(name)
                         && !(matches!(name, "list_workspaces" | "list_agents")
                             && args.get("archived").is_some()));
@@ -177,6 +180,8 @@ impl Server {
                     scripts::prepare(name, args)
                 } else if provider_tool {
                     providers::prepare(name, args)
+                } else if activity_tool {
+                    activity::prepare(name, args)
                 } else if modern {
                     workspaces::prepare(name, args)
                 } else {
@@ -206,7 +211,7 @@ impl Server {
                 {
                     args["callerAgentId"] = json!(caller);
                 }
-                if rpc == "provider.tools.inspect"
+                if (rpc == "provider.tools.inspect" || activity_tool)
                     && let Some(workspace) = self.workspace_id.as_deref()
                 {
                     if workspace.trim().is_empty()
@@ -217,6 +222,7 @@ impl Server {
                     }
                     args["workspaceId"] = json!(workspace);
                 }
+                let mode = (name == "set_agent_mode").then(|| args["settings"]["modeId"].clone());
                 let key = format!("mcp-{}", Uuid::new_v4().simple());
                 let reply = self.cli.request(rpc, &args, &key).await.and_then(|result| {
                     if script_tool {
@@ -227,6 +233,9 @@ impl Server {
                 });
                 match reply {
                     Ok(mut result) => {
+                        if let Some(mode) = mode {
+                            result = json!({"success":true,"newMode":mode});
+                        }
                         if name == "rename_workspace" {
                             result = json!({"success":true,"workspaceId":result["workspaceId"],"title":result["title"]});
                         }
