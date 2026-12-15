@@ -22,7 +22,8 @@ pub(crate) fn normalize(source: Source, raw: &Value) -> Value {
             if raw["success"] == false && matches!(raw["code"].as_u64(), Some(401 | 403)) {
                 return rejected(&raw["code"]);
             }
-            if raw["data"].is_null() || raw["data"].as_array().is_some_and(Vec::is_empty) {
+            // A missing field gives no evidence of the account's subscription status.
+            if raw["data"].as_array().is_some_and(Vec::is_empty) {
                 return json!({"status":"unavailable","problem":{"kind":"no_quota","detail":"No active coding plan"}});
             }
             zai(raw, &mut out);
