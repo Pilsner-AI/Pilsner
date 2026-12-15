@@ -226,3 +226,102 @@ impl Store {
         Ok(())
     }
 }
+
+pub struct Window {
+    pub events: Vec<Event>,
+    pub epoch: String,
+    pub last: i64,
+    pub stale: bool,
+}
+impl Store {
+    pub fn window(
+        &self,
+        agent: &str,
+        direction: &str,
+        seq: Option<i64>,
+        epoch: Option<&str>,
+        limit: usize,
+    ) -> Result<Window> {
+        let (version,last):(i64,i64)=self.0.query_row("SELECT epoch,coalesce((SELECT max(seq) FROM timeline WHERE agent_id=?1),0) FROM agents WHERE id=?1",[agent],|row|Ok((row.get(0)?,row.get(1)?)))?;
+        let current = format!("ep-{agent}-{version}");
+        let stale = epoch.is_some_and(|e| e != current);
+        let n = if limit == 0 { 1000 } else { limit.min(1000) };
+        let (after, until) = match (direction, seq, stale) {
+            ("after", Some(s), false) => (s.max(0), last),
+            ("before", Some(s), false) => {
+                let end = s.saturating_sub(1).min(last).max(0);
+                ((end - n as i64).max(0), end)
+            }
+            _ => ((last - n as i64).max(0), last),
+        };
+        let events = if until > after {
+            self.timeline(agent, after, n.min((until - after) as usize))?
+        } else {
+            vec![]
+        };
+        Ok(Window {
+            events,
+            epoch: current,
+            last,
+            stale,
+        })
+    }
+    pub fn now(&self) -> Result<String> {
+        Ok(self
+            .0
+            .query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')", [], |row| {
+                row.get(0)
+            })?)
+    }
+}
+
+impl Store {
+    /// A separate read transaction keeps long searches out of the host write queue.
+    pub fn find(
+        path: &std::path::Path,
+        id: &str,
+        query: Option<&str>,
+        cursor: i64,
+    ) -> Result<Value> {
+        use pilsner_client_engine::Finder;
+        let mut db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        db.busy_timeout(std::time::Duration::from_secs(3))?;
+        let tx = db.transaction()?;
+        let version: i64 =
+            tx.query_row("SELECT epoch FROM agents WHERE id=?1", [id], |r| r.get(0))?;
+        let epoch = format!("ep-{id}-{version}");
+        if let Some(query) = query {
+            let mut finder =
+                Finder::new(query).context("query must contain between 1 and 1024 characters")?;
+            let mut hits = Vec::new();
+            let mut stmt=tx.prepare("SELECT seq,kind,json_extract(data,'$.text') FROM timeline WHERE agent_id=?1 AND seq>=?2 AND kind IN ('user_message','assistant_message','text_delta') ORDER BY seq")?;
+            let mut rows = stmt.query(params![id, cursor])?;
+            let mut next = None;
+            while let Some(row) = rows.next()? {
+                let seq = row.get(0)?;
+                if let Some(location) = finder.accept(
+                    seq,
+                    &row.get::<_, String>(1)?,
+                    &row.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                ) {
+                    hits.push(location);
+                    if hits.len() == 100 {
+                        next = Some(seq);
+                        break;
+                    }
+                }
+            }
+            if next.is_none()
+                && let Some(hit) = finder.finish()
+            {
+                hits.push(hit)
+            }
+            return Ok(
+                json!({"agentId":id,"epoch":epoch,"locations":hits,"nextCursor":next,"error":null}),
+            );
+        }
+        let mut stmt=tx.prepare("SELECT seq,at,substr(json_extract(data,'$.text'),1,240) FROM timeline WHERE agent_id=?1 AND kind='user_message' ORDER BY seq")?;
+        let prompts=stmt.query_map([id],|r|Ok(json!({"seq":r.get::<_,i64>(0)?,"timestamp":r.get::<_,String>(1)?,"preview":r.get::<_,String>(2)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(json!({"agentId":id,"epoch":epoch,"prompts":prompts,"error":null}))
+    }
+}

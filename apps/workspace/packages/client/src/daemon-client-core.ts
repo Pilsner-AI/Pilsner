@@ -1,3 +1,5 @@
+// Pilsner: route supported history pages through the shared Rust engine.
+import { canProject, project as projectInWorker } from "./pilsner-projection.js";
 import {
   DiffStreamRouter,
   DiffSubscriptionError,
@@ -4569,6 +4571,9 @@ export class DaemonClientCore {
     // COMPAT(wholeTurnTimeline): added after v0.13.2 (#8010); remove after 2027-04-27 once the daemon floor supports whole-turn pages.
     // Reading history predates this capability and must keep working on older hosts.
     const supportsWholeTurns = this.lastServerInfoMessage?.features?.wholeTurnTimeline === true;
+    const localProjection =
+      this.lastServerInfoMessage?.features?.pilsnerProjection === true &&
+      options.projection !== "canonical" && canProject();
     const resolvedRequestId = this.createRequestId(options.requestId);
     const message = this.codec.parseInbound({
       type: "fetch_agent_timeline_request",
@@ -4580,7 +4585,7 @@ export class DaemonClientCore {
       ...(options.direction ? { direction: options.direction } : {}),
       ...(options.cursor ? { cursor: options.cursor } : {}),
       ...(typeof options.limit === "number" ? { limit: options.limit } : {}),
-      ...(options.projection ? { projection: options.projection } : {}),
+      ...(localProjection ? { projection: "canonical" } : options.projection ? { projection: options.projection } : {}),
       ...(options.mergeWindow === true ? { mergeWindow: true } : {}),
     });
 
@@ -4604,6 +4609,12 @@ export class DaemonClientCore {
       throw new Error(payload.error);
     }
 
+    if (localProjection && payload.projection === "canonical") {
+      const entries = await projectInWorker(payload.entries);
+      if (entries) return { ...payload, entries, projection: "projected" };
+      // Keep the original cursor and request semantics on a failed worker.
+      return this.fetchAgentTimeline(agentId, { ...options, requestId: undefined, projection: "projected" });
+    }
     return payload;
   }
 

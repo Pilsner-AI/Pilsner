@@ -213,3 +213,14 @@ fn sync_dir(path: &Path) -> Result<()> {
 fn fresh_host_id() -> String {
     format!("srv_{}", Uuid::new_v4().simple())
 }
+
+/// Read the report written in the same transaction as the imported records.
+pub fn report(path: &Path) -> Result<serde_json::Value> {
+    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let body: String = db.query_row(
+        "SELECT report FROM imports WHERE source=?1",
+        [IMPORT_KIND],
+        |r| r.get(0),
+    )?;
+    Ok(serde_json::from_str(&body)?)
+}

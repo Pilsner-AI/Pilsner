@@ -1,4 +1,6 @@
 use super::*;
+mod directory;
+mod timeline;
 use axum::extract::ws::{Message, WebSocket};
 use pilsner_storage::{Agent, Project, Workspace};
 use std::collections::HashSet;
@@ -92,7 +94,7 @@ async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<()> {
     );
     send(ws,session_frame("status",json!({"status":"server_info","protocolVersion":1,"serverId":host.server_id,
        "hostname":"Pilsner","version":env!("CARGO_PKG_VERSION"),"localCredentialAuth":true,"passwordConfigured":pass.is_some(),
-       "features":{"workspaceMultiplicity":true,"projectList":true}}))).await
+       "features":{"workspaceMultiplicity":true,"projectList":true,"pilsnerProjection":true,"providersSnapshot":true}}))).await
 }
 async fn handle(h: &Arc<Host>, m: &Value, watch: &mut HashSet<String>) -> Result<Value> {
     let req = &m["requestId"];
@@ -127,6 +129,112 @@ async fn handle(h: &Arc<Host>, m: &Value, watch: &mut HashSet<String>) -> Result
             "subscription.release.response",
             json!({"subscriptionId":m["subscriptionId"]}),
         )),
+        "get_daemon_config_request" => Ok(frame(
+            "get_daemon_config_response",
+            json!({"config":{"mcp":{"injectIntoAgents":false},"pluginsEnabled":false,"browserTools":{"enabled":false},"providers":{},"idleRuntimeCleanup":true}}),
+        )),
+        "project_icon_request" => Ok(frame(
+            "project_icon_response",
+            json!({"cwd":m["cwd"],"icon":null,"error":null}),
+        )),
+        "agent.timeline.search.request" | "agent.timeline.list_prompts.request" => {
+            let id = super::dispatch::string(m, "agentId")?;
+            let path = h.home.join("data/pilsner.db");
+            let cursor = m["cursor"].as_i64().unwrap_or(0).max(0);
+            let query = if kind == "agent.timeline.search.request" {
+                Some(super::dispatch::string(m, "query")?)
+            } else {
+                None
+            };
+            let result = tokio::task::spawn_blocking(move || {
+                Store::find(&path, &id, query.as_deref(), cursor)
+            })
+            .await??;
+            Ok(frame(&kind.replace(".request", ".response"), result))
+        }
+        "fetch_agent_timeline_request" => Ok(frame(
+            "fetch_agent_timeline_response",
+            timeline::history(h, m).await?,
+        )),
+        "checkout_status_request" => Ok(frame(
+            "checkout_status_response",
+            directory::checkout(h, m).await?,
+        )),
+        "get_providers_snapshot_request" | "list_available_providers_request" => {
+            let entries = directory::providers(h).await?;
+            let now = h.db.call(|db| db.now()).await?;
+            if kind == "list_available_providers_request" {
+                let providers=entries.iter().map(|p|json!({"provider":p["provider"],"available":p["enabled"]==true&&p["status"]=="ready"})).collect::<Vec<_>>();
+                return Ok(frame(
+                    "list_available_providers_response",
+                    json!({"providers":providers,"fetchedAt":now,"error":null}),
+                ));
+            }
+            Ok(frame(
+                "get_providers_snapshot_response",
+                json!({"entries":entries,"generatedAt":now}),
+            ))
+        }
+        "fetch_agent_request" | "cancel_agent_request" => {
+            let id = super::dispatch::string(m, "agentId")?;
+            if kind == "cancel_agent_request" {
+                h.dispatch("agent.stop", json!({"id":id}), key).await?;
+            }
+            let agent = timeline::snapshot_for(h, id.clone()).await?;
+            Ok(frame(
+                if kind == "fetch_agent_request" {
+                    "fetch_agent_response"
+                } else {
+                    "cancel_agent_response"
+                },
+                json!({"agentId":id,"agent":agent,"error":null}),
+            ))
+        }
+        "agent.create.request" | "create_agent_request" => {
+            let agent = directory::create(h, m, m["workspaceId"].as_str(), &key).await?;
+            Ok(frame(
+                "agent.create.response",
+                json!({"agent":agent,"error":null}),
+            ))
+        }
+        "workspace.create.request" => {
+            ensure!(
+                m["source"]["kind"] == "directory",
+                "use worktree.create for an isolated checkout"
+            );
+            let args =
+                json!({"cwd":m["source"]["path"],"name":m["title"],"background":m["background"]});
+            let w: Workspace =
+                serde_json::from_value(h.dispatch("workspace.create", args, key.clone()).await?)?;
+            let pid = w.project_id.clone();
+            let parent = h.db.call(move |db| db.project(&pid)).await?;
+            let mut response =
+                json!({"workspace":workspace(&w,&parent),"setupTerminalId":null,"error":null});
+            if m["agent"].is_object() {
+                response["agent"] = directory::create(h, &m["agent"], Some(&w.id), &key).await?;
+            }
+            Ok(frame("workspace.create.response", response))
+        }
+        "send_agent_message_request" => {
+            ensure!(
+                ["images", "attachments"]
+                    .iter()
+                    .all(|k| m[k].as_array().is_none_or(|a| a.is_empty())),
+                "this adapter does not support attachments"
+            );
+            let args = json!({"id":m["agentId"],"prompt":m["text"]});
+            let result = h
+                .dispatch(
+                    "agent.send",
+                    args,
+                    m["messageId"].as_str().map(str::to_owned).unwrap_or(key),
+                )
+                .await?;
+            Ok(frame(
+                "send_agent_message_response",
+                json!({"agentId":m["agentId"],"accepted":true,"messageId":result["messageId"],"error":null}),
+            ))
+        }
         "project.list.request" => {
             let projects = h.db.call(|db| db.projects()).await?;
             Ok(frame(
@@ -191,12 +299,20 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
     }
     let mut updates = h.events.subscribe();
     let mut watches = HashSet::new();
+    let mut viewed = HashMap::<String, String>::new();
     loop {
         tokio::select! {
             _=stop.changed()=>break,
-            next=updates.recv(),if !watches.is_empty()=>{
+            next=updates.recv()=>{
                 let Ok(ev)=next else{break};
-                if ev["agentId"].as_str().is_some_and(|id|watches.contains(id)) && send(&mut ws,session_frame("pilsner.event",ev)).await.is_err(){break}
+                if let Some(id)=ev["agentId"].as_str(){
+                    if let Some(provider)=viewed.get(id) {
+                        if let Ok(Some(frame))=timeline::as_frame(&ev,provider) && send(&mut ws,frame).await.is_err(){break;}
+                        if matches!(ev["kind"].as_str(),Some("completed"|"failed"|"cancelled"|"user_message")) && let Ok(a)=timeline::snapshot_for(&h,id.to_string()).await
+                          && send(&mut ws,session_frame("agent_update",json!({"kind":"upsert","agent":a}))).await.is_err(){break;}
+                    }
+                    if watches.contains(id) && send(&mut ws,session_frame("pilsner.event",ev)).await.is_err(){break}
+                }
             },
             next=ws.recv()=>{
                 let Some(Ok(message))=next else{break};
@@ -209,6 +325,16 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                         }
                         if v["type"]!="session"{continue;}
                         let m=&v["message"];
+                        if m["type"]=="client_heartbeat"{continue;}
+                        if m["type"]=="agent.timeline.set_subscription.request"{
+                            let ids:Vec<String>=serde_json::from_value(m["agentIds"].clone()).unwrap_or_default();
+                            if ids.len()>1024{break;}
+                            let selected=ids.clone();
+                            let Ok(providers)=h.db.call(move|db|Ok(selected.into_iter().filter_map(|id|db.agent(&id).ok().map(|a|(id,a.provider))).collect::<HashMap<_,_>>())).await else{break};
+                            viewed=providers;
+                            if send(&mut ws,session_frame("agent.timeline.set_subscription.response",json!({"requestId":m["requestId"],"agentIds":ids}))).await.is_err(){break;}
+                            continue;
+                        }
                         let reply=match handle(&h,m,&mut watches).await{
                             Ok(v)=>v,
                             Err(e)=>protocol_error(&m["requestId"],&e.to_string())

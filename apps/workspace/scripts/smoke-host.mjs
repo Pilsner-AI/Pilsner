@@ -47,6 +47,22 @@ try {
   await page.locator('input[type="password"]').first().fill(password);
   await page.getByText("Connect",{exact:true}).last().click();
   await page.getByText("Orchard",{exact:true}).first().waitFor();
+  const projection=await page.evaluate(async()=>{
+    const worker=new Worker("/pilsner-worker.js");
+    const reply=new Promise((resolve,reject)=>{
+      worker.onmessage=({data})=>resolve(data);
+      worker.onerror=reject;
+      setTimeout(()=>reject(new Error("Rust projection did not answer")),5000);
+    });
+    worker.postMessage({id:1,rows:["pea","ch"].map((text,i)=>({
+      seqStart:i+1,seqEnd:i+1,item:{type:"assistant_message",text},
+      sourceSeqRanges:[{startSeq:i+1,endSeq:i+1}],collapsed:[],provider:"codex"
+    }))});
+    try { return await reply; } finally { worker.terminate(); }
+  });
+  assert.equal(projection.rows.length,1);
+  assert.equal(projection.rows[0].item.text,"peach");
+  assert.deepEqual(projection.rows[0].sourceSeqRanges,[{startSeq:1,endSeq:2}]);
   assert.deepEqual(errors,[]);
   console.log("PASS: production app authenticated to Rust host and rendered a registered project.",[...messages]);
 } catch (e) {

@@ -1,4 +1,5 @@
 /target/
+/apps/workspace/packages/app/public/pilsner-engine.wasm
 **/target/
 node_modules/
 *.tsbuildinfo

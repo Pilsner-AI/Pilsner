@@ -26,5 +26,6 @@ pilsner-providers = {path="../providers"}
 pilsner-runtime = {path="../runtime"}
 pilsner-terminal = {path="../terminal"}
 pilsner-workspaces = {path="../workspaces"}
+pilsner-client-engine = {path="../client-engine"}
 [dev-dependencies]
 tempfile.workspace = true

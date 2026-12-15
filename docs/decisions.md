@@ -1,0 +1,18 @@
+# Decisions
+
+- Private integration on main, local worker branches. No milestone PR requirement.
+- Keep existing Paseo installations independent. Only import into a fresh home.
+- Fixed reference: Paseo 0.21.3 and Hub 0.12.0, with a 0.20.1 migration fixture.
+- Preserve the Expo presentation on desktop, web and mobile. Isolate Chromium
+  browser content. Use Rust for process, protocol, storage and service ownership.
+- Keep conventional local development free. Community builds require no account.
+  No arbitrary plugin installation. Port bundled features as application code.
+- Sell Enterprise per enrolled host per month or year. Retiring a machine immediately
+  releases capacity. Viewing clients do not count. Signed policy leases default to
+  24 hours, clipped to the license end. No renewal grace period.
+- Enforce managed operations inside Pilsner. A local owner recovers company data;
+  losing the management link does not grant unrestricted access.
+- Customer-hosted Hub and relay are Community features. Vendor-operated remote
+  control and managed compute remain post-launch.
+- Use separate private billing and signing systems. No live charges or publication
+  during development. Dollar pricing, legal seller and launch branding are not set.

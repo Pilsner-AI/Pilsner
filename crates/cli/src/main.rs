@@ -31,6 +31,19 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Command {
+    /// Inspect or import a Paseo snapshot without invoking a provider.
+    Import {
+        #[arg(value_parser=["paseo"])]
+        format: String,
+        #[arg(long)]
+        source: Option<PathBuf>,
+        #[arg(long, conflicts_with = "rollback")]
+        dry_run: bool,
+        #[arg(long,conflicts_with_all=["rollback","dry_run"])]
+        report: bool,
+        #[arg(long)]
+        rollback: bool,
+    },
     #[command(subcommand)]
     Daemon(Daemon),
     #[command(subcommand)]
@@ -429,6 +442,58 @@ async fn execute(cli: Cli) -> Result<()> {
             }
             ensure!(read_endpoint(&home).is_err(), "daemon did not shut down");
             print_result(&start_host(&home, start).await?, cli.json);
+            return Ok(());
+        }
+        Command::Import {
+            source,
+            dry_run,
+            report,
+            rollback,
+            ..
+        } => {
+            use fs2::FileExt;
+            ensure!(!remote, "import is a local operation");
+            let path = home.join("data/pilsner.db");
+            if report {
+                print_result(&pilsner_migration::report(&path)?, cli.json);
+                return Ok(());
+            }
+            if dry_run {
+                let temp = tempfile::tempdir()?;
+                let source_home = source
+                    .or_else(|| std::env::home_dir().map(|p| p.join(".paseo")))
+                    .context("specify --source")?;
+                let result = pilsner_migration::migrate(&pilsner_migration::MigrationOptions {
+                    source_home,
+                    destination: temp.path().join("preview.db"),
+                    dry_run: true,
+                })?;
+                print_result(&json!(result), cli.json);
+                return Ok(());
+            }
+            init_home(&home)?;
+            let lock = fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(home.join("runtime/host.lock"))?;
+            lock.try_lock_exclusive()
+                .context("stop the Pilsner daemon before importing or restoring")?;
+            let result = if rollback {
+                json!({"parked":pilsner_migration::rollback(&path)?})
+            } else {
+                let source_home = source
+                    .or_else(|| std::env::home_dir().map(|p| p.join(".paseo")))
+                    .context("specify --source")?;
+                json!(pilsner_migration::migrate(
+                    &pilsner_migration::MigrationOptions {
+                        source_home,
+                        destination: path,
+                        dry_run: false
+                    }
+                )?)
+            };
+            print_result(&result, cli.json);
             return Ok(());
         }
         Command::License { operation } => {

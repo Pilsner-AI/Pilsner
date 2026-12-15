@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
+import "./build-engine.mjs";
 const [mode, ...arguments_] = process.argv.slice(2);
 const commands = new Map([
   ["start", ["run", "web:expo", "--workspace=@getpaseo/app"]],
