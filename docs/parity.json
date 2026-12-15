@@ -838,9 +838,13 @@
     "capability": "agent/archive.ts",
     "source": "paseo/packages/cli/src/commands/agent/archive.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/agent_lifecycle.rs",
+      "tests/agent_lifecycle_cli_journey.py",
+      "crates/daemon/tests/dispatch_policy.rs"
+    ]
   },
   {
     "id": "CLI-524FD8211048",
@@ -1343,9 +1347,12 @@
     "capability": "workspace/ls.ts",
     "source": "paseo/packages/cli/src/commands/workspace/ls.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/workspace_view.rs",
+      "tests/workspace_cli_journey.py"
+    ]
   },
   {
     "id": "CLI-B03BAD441E23",
@@ -1504,9 +1511,13 @@
     "capability": "agent/stop.ts",
     "source": "paseo/packages/cli/src/commands/agent/stop.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/agent_lifecycle.rs",
+      "tests/agent_lifecycle_cli_journey.py",
+      "crates/daemon/tests/dispatch_policy.rs"
+    ]
   },
   {
     "id": "CLI-CAAE6D365344",
@@ -1558,9 +1569,12 @@
     "capability": "workspace/shared.ts",
     "source": "paseo/packages/cli/src/commands/workspace/shared.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/workspace_view.rs",
+      "tests/workspace_cli_journey.py"
+    ]
   },
   {
     "id": "CLI-D88D75973864",
@@ -3798,9 +3812,13 @@
     "capability": "agent/stop.ts: --cwd <path>",
     "source": "paseo/packages/cli/src/commands/agent/stop.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/agent_lifecycle.rs",
+      "tests/agent_lifecycle_cli_journey.py",
+      "crates/daemon/tests/dispatch_policy.rs"
+    ]
   },
   {
     "id": "FLAG-32598BB9D06C",
@@ -3876,9 +3894,12 @@
     "capability": "permit/index.ts: --input <json>",
     "source": "paseo/packages/cli/src/commands/permit/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/permit.rs",
+      "tests/permit_cli_journey.py"
+    ]
   },
   {
     "id": "FLAG-41751875B357",
@@ -4396,9 +4417,13 @@
     "capability": "agent/stop.ts: --all",
     "source": "paseo/packages/cli/src/commands/agent/stop.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/agent_lifecycle.rs",
+      "tests/agent_lifecycle_cli_journey.py",
+      "crates/daemon/tests/dispatch_policy.rs"
+    ]
   },
   {
     "id": "FLAG-9695534387F2",
@@ -4486,9 +4511,13 @@
     "capability": "agent/archive.ts: --force",
     "source": "paseo/packages/cli/src/commands/agent/archive.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/agent_lifecycle.rs",
+      "tests/agent_lifecycle_cli_journey.py",
+      "crates/daemon/tests/dispatch_policy.rs"
+    ]
   },
   {
     "id": "FLAG-9BC600E49B3E",
@@ -4576,9 +4605,12 @@
     "capability": "workspace/index.ts: --background",
     "source": "paseo/packages/cli/src/commands/workspace/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/workspace_view.rs",
+      "tests/workspace_cli_journey.py"
+    ]
   },
   {
     "id": "FLAG-B1D5F69BAF2A",
@@ -4666,9 +4698,12 @@
     "capability": "permit/index.ts: --message <msg>",
     "source": "paseo/packages/cli/src/commands/permit/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/permit.rs",
+      "tests/permit_cli_journey.py"
+    ]
   },
   {
     "id": "FLAG-C86F4FC0C8E4",

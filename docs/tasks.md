@@ -8,9 +8,9 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
 | M0.09 Dependency remediation | Active | Coordinator / nested_updates | At c8ad964: 62 open alerts (0 critical, 30 high, 27 medium, 5 low), down from 369 at intake. Review 15 open updates, check remaining graphical transitives and refresh after the Electron and EAS updates. |
-| M2.17 CLI integration | Active | Coordinator | Run the next export with all 43 journeys, including managed worktree commands. |
-| M2.17 Workspace commands | Active | Coordinator | Add scoped workspace ls with background and projected output. Verify bounded directory pagination and retain raw list for scripting. |
-| M2.17 Agent lifecycle | Active | model_usage | Resolve stop and archive targets on the host, check launch scope, approval, queue hold and legacy commands. |
+| M2.17 CLI integration | Active | Coordinator | Qualify all 45 journeys including workspace listing and agent lifecycle from an independent checkout. |
+| M2.17 Workspace commands | Active | Coordinator | Connect the explicit isolation, title, visibility and checkout options to workspace creation. Preserve positional-path scripts. |
+| M2.17 Agent lifecycle | Pending | Coordinator | Verify names and real provider interruption. Additional requests racing an archive must remain recoverable. |
 | M2.02, M2.17 Worktree commands | Pending | Coordinator | Live forge qualification and recovery after interrupted project setup. Archive keeps dirty files; forced removal is unavailable. |
 | M5.15 Hub activity | Pending | Coordinator | Multi-select and activity detail navigation. Status and date sorts, shared views and sanitized history have browser and database evidence. |
 | M4.13 Client import | Blocked | Coordinator | Neither pinned release exposes a supported draft or layout export. Keep both stores intact and define a verified export path before import. |
@@ -22,6 +22,9 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
+
+- M2.17 `00a72ad`: three host policy tests, agent lifecycle, listing, inspection, managed worktrees and two workspace journeys passed. See evidence/workspace-lifecycle-01.log and evidence/workspace-list-01.log.
+- M9.10 `af83c4f`: 363 Rust tests, 43 offline journeys and all 6,548 source checksums passed. See evidence/community-15-af83c4f.log.
 
 - M5.15 `921cd91` plus the rank fix: all five PostgreSQL cases, 21 Rust Hub tests and Chrome passed. See evidence/hub-activity-sort-02.log.
 - M0.09 `af83c4f`: clean app install, 1,445 graphical tests and the web export passed. See evidence/web-af83c4f-qualified-01.log.

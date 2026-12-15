@@ -5,6 +5,17 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+At 00a72ad plus workspace listing, the CLI and host enforced launch scopes
+on stop and archive. Forced archive sent one interrupt and held pending work
+through restore. Workspace listing paged 402 visible records without exposing
+metadata; hidden, archived and inherited scope were tested separately. Strict
+Clippy, three policy tests and six journeys passed. See
+evidence/workspace-lifecycle-01.log and evidence/workspace-list-01.log.
+
+Independent export af83c4f passed 363 Rust tests (five PostgreSQL cases
+separate), 43 offline journeys and all 6,548 source checksums. See
+evidence/community-15-af83c4f.log.
+
 The first PostgreSQL status-sort check after 921cd91 returned an internal
 error: the first comparison inferred a 32-bit rank for the 64-bit cursor.
 Casting the rank expression at its source fixed both initial and continuation

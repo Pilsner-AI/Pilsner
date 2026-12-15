@@ -3,6 +3,7 @@ mod agent_inspect;
 mod agent_lifecycle;
 mod agent_list;
 mod agent_mode;
+mod directory;
 mod launch_scope;
 mod links;
 mod output;
@@ -19,6 +20,7 @@ use prompt_input::PromptInput;
 mod ssh;
 mod stream;
 mod terminal;
+mod workspace_view;
 mod worktree;
 use anyhow::{Context, Result, ensure};
 use clap::{Args, Parser, Subcommand};
@@ -50,7 +52,7 @@ struct Cli {
     host: Option<String>,
     #[arg(long, global = true)]
     json: bool,
-    /// Output format for agent views, projects, worktrees, terminals and account usage.
+    /// Output format for supported views and actions.
     #[arg(short = 'o', long = "format", global = true, value_enum)]
     output_format: Option<output::Output>,
     /// Print only IDs for commands that support structured output.
@@ -192,7 +194,16 @@ enum Daemon {
 }
 #[derive(Subcommand)]
 enum Workspace {
-    #[command(alias = "ls")]
+    /// List active workspaces in bounded pages.
+    Ls {
+        /// Include workspaces hidden in the background.
+        #[arg(long, conflicts_with = "archived")]
+        background: bool,
+        /// Return the original raw archived-only list.
+        #[arg(long, conflicts_with_all = ["quiet", "output_format"])]
+        archived: bool,
+    },
+    /// Return raw workspace records for scripts.
     List {
         #[arg(long)]
         archived: bool,
@@ -598,6 +609,7 @@ async fn execute(mut cli: Cli) -> Result<()> {
             &command,
             Command::Project(_)
                 | Command::Worktree(_)
+                | Command::Workspace(Workspace::Ls { .. })
                 | Command::Terminal(_)
                 | Command::Usage(_)
                 | Command::Ls(_)
@@ -606,7 +618,7 @@ async fn execute(mut cli: Cli) -> Result<()> {
                     Agent::Ls(_) | Agent::Inspect(_) | Agent::Stop(_) | Agent::Archive(_)
                 )
         ) || (!cli.quiet && cli.output_format.is_none()),
-        "--format and --quiet apply to agent views, project, worktree, terminal and usage commands only"
+        "--format and --quiet require a supported view or action"
     );
     let lifecycle_format = agent_lifecycle::Format {
         output: cli.output(),
@@ -864,7 +876,16 @@ async fn connected(
         Command::Daemon(Daemon::Stop) => ("daemon.stop", json!({})),
         Command::Daemon(Daemon::Reload) => ("reload", json!({})),
         Command::Workspace(w) => match w {
-            Workspace::List { archived } => ("workspace.list", json!({"archived":archived})),
+            Workspace::Ls {
+                background,
+                archived: false,
+            } => {
+                return workspace_view::list(client, background, remote, cli.output(), cli.quiet)
+                    .await;
+            }
+            Workspace::List { archived } | Workspace::Ls { archived, .. } => {
+                ("workspace.list", json!({"archived":archived}))
+            }
             Workspace::Create {
                 path,
                 project,

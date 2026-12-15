@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""Qualify directory paging, visibility and scoped workspace views."""
+import json
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+import tempfile
+
+from mcp_fixture import FixtureHost
+
+
+def exercise(binary, root):
+    home, checkout = root / "home", root / "Shared root"
+    home.mkdir(mode=0o700)
+    checkout.mkdir()
+    (home / "config.json").write_text(json.dumps({
+        "listen": "127.0.0.1:0",
+        "providers": {name: {"disabled": True, "probe": False}
+                      for name in ("codex", "claude", "opencode", "omp", "pi", "copilot")},
+    }))
+    env = {key: os.environ[key] for key in ("PATH", "LANG", "TMPDIR") if key in os.environ}
+    env.update(HOME=str(root), GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+
+    def call(*args, fail=False, **launch):
+        result = subprocess.run([binary, "--home", home, *args], env={**env, **launch},
+                                cwd=checkout, text=True, capture_output=True, timeout=70)
+        assert (result.returncode != 0) == fail, (args, result.stderr)
+        return result.stderr if fail else result.stdout
+
+    def view(*args, **opts):
+        return json.loads(call("workspace", "ls", "--json", *args, **opts))
+
+    with FixtureHost(binary, home, env) as host:
+        host.start()
+        assert view() == []
+        visible = json.loads(call("workspace", "create", "--name", "Visible", "--json"))
+        hidden = json.loads(call("workspace", "create", "--name", "Hidden", "--background", "--json"))
+        project = visible["projectId"]
+        call("project", "rename", project, "Shared label")
+        assert view() == [{"workspaceId": visible["id"], "project": "Shared label", "name": "Visible",
+                           "isolation": "local", "cwd": str(checkout), "status": "done", "background": False}]
+        assert "BACKGROUND" not in call("workspace", "ls")
+        assert "BACKGROUND" in call("workspace", "ls", "--background")
+        hidden_env = {"PILSNER_WORKSPACE_ID": hidden["id"]}
+        assert view(**hidden_env) == []
+        selected = view("--background", **hidden_env)
+        assert len(selected) == 1 and selected[0]["workspaceId"] == hidden["id"] and selected[0]["background"]
+        assert view(fail=True, PILSNER_WORKSPACE_ID="missing")["error"]["code"] == "WORKSPACE_LIST_FAILED"
+        assert view(fail=True, PILSNER_AGENT_SERVER_ID="different", **hidden_env)["error"]
+        call("workspace", "archive", hidden["id"])
+        assert view("--archived") == json.loads(call("workspace", "list", "--archived", "--json"))
+        assert view("--archived")[0]["id"] == hidden["id"]
+        host.stop()
+        with sqlite3.connect(home / "data/pilsner.db") as db:
+            db.executemany("""INSERT INTO workspaces(id,project_id,name,cwd,kind,metadata)
+                              VALUES (?,?,?,?,'directory',?)""",
+                           [(f"wks_page_{i:04}", project, f"Page {i}", str(checkout),
+                             '{"metadata":{"notForDisplay":"private-fixture"}}') for i in range(401)])
+        db.close()
+        host.start()
+        paged = view()
+        assert len(paged) == len({row["workspaceId"] for row in paged}) == 402
+        assert "private-fixture" not in json.dumps(paged)
+        assert call("workspace", "ls", "-q").splitlines() == [row["workspaceId"] for row in paged]
+        assert json.loads(call("workspace", "ls", "-o", "yaml").removeprefix("---\n")) == paged
+        assert len(view("--background")) == 402
+    print("PASS: workspace projections, scope, hidden and archived visibility, and three directory pages")
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as directory:
+        exercise(Path(sys.argv[1]).resolve(), Path(directory).resolve())

@@ -43,6 +43,15 @@ Use `pilsner agent inspect ID_OR_PREFIX` for a readable summary, or
 `pilsner agent inspect ID_OR_PREFIX --format json` for the formatted fields.
 The original `--json` form still returns the raw agent record for scripts.
 
+Use `pilsner stop ID_OR_PREFIX` or select active agents with `stop --cwd PATH`
+or `stop --all`. An inherited workspace still limits a bulk stop. Use
+`pilsner agent archive ID_OR_PREFIX` to archive an idle agent. Add `--force`
+to interrupt an active turn first; queued prompts stay on hold after restore.
+
+Use `pilsner workspace ls` to list visible workspaces. Add `--background`
+to include hidden workspaces, or `-q` for IDs only. Use `workspace list`
+for the original raw records or `workspace list --archived` for archived ones.
+
 Use `pilsner project ls` to find project IDs. Group a directory under an
 existing project with `pilsner workspace create PATH --project PROJECT_ID`.
 Use `pilsner project rename PROJECT_ID "Release"` to change a project label
