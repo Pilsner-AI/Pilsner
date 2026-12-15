@@ -1,17 +1,10 @@
+use crate::output::{Output, RenderedError, structured};
 use anyhow::{Context, Result, bail, ensure};
-use clap::{Subcommand, ValueEnum};
+use clap::Subcommand;
 use pilsner_client::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::PathBuf;
-
-#[derive(Clone, Copy, ValueEnum, Default)]
-pub(crate) enum Output {
-    #[default]
-    Table,
-    Json,
-    Yaml,
-}
 
 #[derive(Subcommand)]
 pub(crate) enum Terminal {
@@ -105,17 +98,6 @@ struct Row {
 }
 
 #[derive(Debug)]
-pub(crate) struct RenderedError(pub(crate) String);
-
-impl std::fmt::Display for RenderedError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for RenderedError {}
-
-#[derive(Debug)]
 struct LookupError(&'static str, String);
 
 impl std::fmt::Display for LookupError {
@@ -138,15 +120,6 @@ pub(crate) fn render_error(error: anyhow::Error, output: Output, fallback: &str)
         &json!({"error":{"code":code,"message":error.to_string()}}),
     ))
     .into()
-}
-
-fn structured(output: Output, value: &Value) -> String {
-    // JSON is also valid YAML 1.2 and keeps strings lossless, including escapes.
-    match output {
-        Output::Json => value.to_string(),
-        Output::Yaml => format!("---\n{value:#}"),
-        Output::Table => unreachable!(),
-    }
 }
 
 fn print_legacy(result: &Value, output: Output) {

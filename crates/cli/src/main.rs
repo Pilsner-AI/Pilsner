@@ -1,12 +1,14 @@
 //! Pilsner host supervisor and command line client.
 mod agent_mode;
 mod links;
+mod output;
 mod permit;
 mod prompt_input;
 mod provider_views;
 mod rpc_input;
 mod schedule;
 mod script;
+mod usage;
 mod wait;
 use prompt_input::PromptInput;
 mod ssh;
@@ -42,10 +44,10 @@ struct Cli {
     host: Option<String>,
     #[arg(long, global = true)]
     json: bool,
-    /// Terminal output format.
+    /// Output format for terminal and usage commands.
     #[arg(short = 'o', long = "format", global = true, value_enum)]
-    terminal_format: Option<terminal::Output>,
-    /// Print terminal IDs only for tables.
+    output_format: Option<output::Output>,
+    /// Print only IDs for terminal or usage reports.
     #[arg(short = 'q', long, global = true)]
     quiet: bool,
     #[arg(long, global = true)]
@@ -89,6 +91,8 @@ enum Command {
     Queue(Queue),
     #[command(subcommand)]
     Provider(Provider),
+    /// Show account usage reports.
+    Usage(usage::Usage),
     /// List, start or stop scripts configured in a workspace.
     #[command(subcommand)]
     Script(script::Script),
@@ -575,11 +579,11 @@ fn path_arg(path: Option<PathBuf>, remote: bool) -> Result<String> {
         .map_err(|_| anyhow::anyhow!("invalid path encoding"))
 }
 impl Cli {
-    fn terminal_output(&self) -> terminal::Output {
+    fn output(&self) -> output::Output {
         if self.json {
-            terminal::Output::Json
+            output::Output::Json
         } else {
-            self.terminal_format.unwrap_or_default()
+            self.output_format.unwrap_or_default()
         }
     }
 }
@@ -597,10 +601,15 @@ async fn execute(mut cli: Cli) -> Result<()> {
         .take()
         .unwrap_or(Command::Daemon(Daemon::Start(Start::default())));
     ensure!(
-        matches!(&command, Command::Terminal(_)) || (!cli.quiet && cli.terminal_format.is_none()),
-        "--format and --quiet apply to terminal commands only"
+        matches!(&command, Command::Terminal(_) | Command::Usage(_))
+            || (!cli.quiet && cli.output_format.is_none()),
+        "--format and --quiet apply to terminal and usage commands only"
     );
     match command {
+        Command::Usage(options) => {
+            return usage::execute(&home, cli.host.as_deref(), options, cli.output(), cli.quiet)
+                .await;
+        }
         Command::Daemon(Daemon::Backup) => {
             ensure!(!remote, "database backup is local-only");
             print_result(&pilsner_daemon::backup_database(&home)?, cli.json);
@@ -739,7 +748,7 @@ async fn execute(mut cli: Cli) -> Result<()> {
     };
     let mut client = connect(&home, cli.host.as_deref()).await.map_err(|error| {
         if matches!(&command, Command::Terminal(_)) {
-            terminal::render_error(error, cli.terminal_output(), "DAEMON_NOT_RUNNING")
+            terminal::render_error(error, cli.output(), "DAEMON_NOT_RUNNING")
         } else {
             error
         }
@@ -969,7 +978,7 @@ async fn connected(
             ),
         },
         Command::Terminal(op) => {
-            let output = cli.terminal_output();
+            let output = cli.output();
             return terminal::execute(client, op, remote, cli.key, output, cli.quiet).await;
         }
         Command::Exec {
@@ -1020,7 +1029,7 @@ async fn connected(
 async fn main() -> Result<std::process::ExitCode> {
     match execute(Cli::parse()).await {
         Ok(()) => Ok(std::process::ExitCode::SUCCESS),
-        Err(error) => match error.downcast::<terminal::RenderedError>() {
+        Err(error) => match error.downcast::<output::RenderedError>() {
             Ok(error) => {
                 eprintln!("{}", error.0);
                 Ok(std::process::ExitCode::FAILURE)
