@@ -29,7 +29,7 @@ type ExistingLease = (
     bool,
 );
 pub const LEASE_MS: i64 = 30_000;
-const VERSION: i64 = 5;
+const VERSION: i64 = 6;
 const WEBHOOK_LIMIT: i64 = 60;
 const SCOPES: [&str; 4] = ["configure", "dispatch", "workers", "activity"];
 
@@ -83,6 +83,15 @@ pub struct TriggerRevision {
     pub authored: String,
 }
 
+#[derive(Debug, Serialize)]
+pub(crate) struct PublicTrigger {
+    pub id: String,
+    pub name: String,
+    pub enabled: bool,
+    pub format: &'static str,
+    pub yaml: String,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Job {
     pub run_id: String,
@@ -110,6 +119,33 @@ pub struct Report {
 pub struct Activity {
     pub runs: Vec<Value>,
     pub unmatched: Vec<Value>,
+}
+
+fn migrate_trigger_ids(tx: &Transaction<'_>) -> Result<()> {
+    tx.batch("ALTER TABLE triggers ADD COLUMN public_id TEXT")?;
+    let (mut org, mut name) = (String::new(), String::new());
+    loop {
+        let keys: Vec<(String, String)> = tx.query(
+            "SELECT org,name FROM triggers WHERE (org,name)>(?1,?2) ORDER BY org,name LIMIT 256",
+            params![org, name],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        if keys.is_empty() {
+            break;
+        }
+        for (next_org, next_name) in keys {
+            tx.execute(
+                "UPDATE triggers SET public_id=?3 WHERE org=?1 AND name=?2",
+                params![next_org, next_name, id()],
+            )?;
+            (org, name) = (next_org, next_name);
+        }
+    }
+    tx.batch("CREATE UNIQUE INDEX triggers_public_id ON triggers(public_id)")?;
+    if !tx.is_sqlite() {
+        tx.batch("ALTER TABLE triggers ALTER COLUMN public_id SET NOT NULL")?;
+    }
+    Ok(())
 }
 
 pub fn now_ms() -> i64 {
@@ -168,7 +204,10 @@ impl Store {
             }
             if version < 5 {
                 migration.batch(include_str!("event_replays.sql"))?;
-                migration.batch("PRAGMA user_version = 5")?;
+            }
+            if version < 6 {
+                migrate_trigger_ids(&migration)?;
+                migration.batch("PRAGMA user_version = 6")?;
             }
         } else {
             // Schema installation can flush many new relations. Keep the
@@ -199,6 +238,9 @@ impl Store {
             }
             if version < 5 {
                 migration.batch(include_str!("event_replays.sql"))?;
+            }
+            if version < 6 {
+                migrate_trigger_ids(&migration)?;
                 migration.execute(
                     "UPDATE pilsner_hub_schema_version SET version=?1 WHERE singleton=TRUE",
                     params![VERSION],
@@ -232,7 +274,7 @@ impl Store {
         self.require_scopes(&conn, org, auth, &[scope])
     }
 
-    pub(crate) fn public_validation_org(&self, auth: &str) -> Result<String> {
+    pub(crate) fn public_configuration_org(&self, auth: &str) -> Result<String> {
         if auth.len() != 64 {
             return Err(Fault::Unauthorized);
         }
@@ -431,10 +473,10 @@ impl Store {
                 schedule.next(now, None)
             };
         }
-        tx.execute("INSERT INTO triggers(org,name,active_revision,enabled,next_schedule_ms) VALUES(?1,?2,?3,?4,?5)
+        tx.execute("INSERT INTO triggers(org,name,active_revision,enabled,next_schedule_ms,public_id) VALUES(?1,?2,?3,?4,?5,?6)
             ON CONFLICT(org,name) DO UPDATE SET active_revision=excluded.active_revision,enabled=excluded.enabled,
             next_schedule_ms=excluded.next_schedule_ms",
-            params![org,name,version+1,trigger.enabled,next])?;
+            params![org,name,version+1,trigger.enabled,next,id()])?;
         tx.execute(
             "INSERT INTO trigger_revisions VALUES(?1,?2,?3,?4,?5,?6)",
             params![
@@ -462,6 +504,28 @@ impl Store {
         Ok(conn.query("SELECT t.name,t.active_revision,t.enabled,r.authored FROM triggers t JOIN trigger_revisions r
             ON r.org=t.org AND r.name=t.name AND r.version=t.active_revision WHERE t.org=?1 ORDER BY t.name",
             params![org], |r| Ok(TriggerRevision { name: r.get(0)?, version: r.get(1)?, enabled: r.get(2)?, authored: r.get(3)? }))?)
+    }
+
+    pub(crate) fn public_list_triggers(
+        &self,
+        org: &str,
+        after: &str,
+        limit: i64,
+    ) -> Result<Vec<PublicTrigger>> {
+        let conn = self.lock()?;
+        Ok(conn.query(
+            "SELECT t.public_id,t.name,t.enabled,r.authored FROM triggers t
+             JOIN trigger_revisions r ON r.org=t.org AND r.name=t.name AND r.version=t.active_revision
+             WHERE t.org=?1 AND t.name>?2 ORDER BY t.name LIMIT ?3",
+            params![org, after, limit],
+            |row| Ok(PublicTrigger {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                enabled: row.get(2)?,
+                format: "single_run",
+                yaml: row.get(3)?,
+            }),
+        )?)
     }
 
     pub fn rotate_webhook(&self, org: &str, name: &str) -> Result<String> {

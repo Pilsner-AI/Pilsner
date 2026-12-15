@@ -43,6 +43,10 @@ pub fn router_with_integrations(state: AppState, native: NativeIngress) -> Route
         .route("/hub.js", get(script))
         .route("/healthz", get(|| async { Json(json!({"status":"ok"})) }))
         .route(
+            "/api/v1/triggers",
+            get(public_validate::list).fallback(public_validate::list_method_not_allowed),
+        )
+        .route(
             "/api/v1/triggers/validate",
             post(public_validate::validate).fallback(public_validate::method_not_allowed),
         )

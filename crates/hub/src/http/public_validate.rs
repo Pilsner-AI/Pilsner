@@ -1,10 +1,13 @@
 use super::{AppState, background, bearer};
-use crate::{model::Trigger, store::Fault};
+use crate::{
+    model::{Trigger, valid_slug},
+    store::Fault,
+};
 use axum::{
     Json,
     body::{Body, to_bytes},
-    extract::State,
-    http::{HeaderMap, HeaderValue, Request, StatusCode, header},
+    extract::{Query, State},
+    http::{HeaderMap, HeaderValue, Method, Request, StatusCode, header},
     response::{IntoResponse, Response},
 };
 use serde::Deserialize;
@@ -113,8 +116,16 @@ fn invalid_request(id: HeaderValue, path: Value, message: &str) -> Response {
 }
 
 pub(super) async fn method_not_allowed(h: HeaderMap) -> Response {
+    wrong_method(&h, "POST")
+}
+
+pub(super) async fn list_method_not_allowed(h: HeaderMap) -> Response {
+    wrong_method(&h, "GET")
+}
+
+fn wrong_method(headers: &HeaderMap, allow: &'static str) -> Response {
     let mut response = problem(
-        correlation(&h),
+        correlation(headers),
         StatusCode::METHOD_NOT_ALLOWED,
         "method_not_allowed",
         "Method not allowed",
@@ -123,8 +134,91 @@ pub(super) async fn method_not_allowed(h: HeaderMap) -> Response {
     );
     response
         .headers_mut()
-        .insert(header::ALLOW, HeaderValue::from_static("POST"));
+        .insert(header::ALLOW, HeaderValue::from_static(allow));
     response
+}
+
+const DEFAULT_PAGE: i64 = 25;
+const MAX_PAGE: i64 = 50;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ListQuery {
+    limit: Option<i64>,
+    after: Option<String>,
+}
+
+pub(super) async fn list(State(s): State<AppState>, request: Request<Body>) -> Response {
+    if request.method() != Method::GET {
+        return wrong_method(request.headers(), "GET");
+    }
+    let id = correlation(request.headers());
+    let auth = match bearer(request.headers()) {
+        Ok(auth) => auth.to_owned(),
+        Err(fault) => return authorization_problem(id, fault),
+    };
+    let store = s.store.clone();
+    let org = match background(move || store.public_configuration_org(&auth)).await {
+        Ok(org) => org,
+        Err(fault) => return authorization_problem(id, fault),
+    };
+    if request.uri().query().is_some_and(|value| value.len() > 256) {
+        return list_query_problem(id);
+    }
+    let Query(query) = match Query::<ListQuery>::try_from_uri(request.uri()) {
+        Ok(query) => query,
+        _ => return list_query_problem(id),
+    };
+    let limit = query.limit.unwrap_or(DEFAULT_PAGE);
+    if !(1..=MAX_PAGE).contains(&limit)
+        || query
+            .after
+            .as_deref()
+            .is_some_and(|after| !valid_slug(after))
+    {
+        return list_query_problem(id);
+    }
+    let after = query.after.unwrap_or_default();
+    let mut triggers =
+        match background(move || s.store.public_list_triggers(&org, &after, limit + 1)).await {
+            Ok(triggers) => triggers,
+            Err(_) => {
+                return problem(
+                    id,
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "infrastructure_unavailable",
+                    "Service unavailable",
+                    "The operation could not reach durable storage. Retry the request later.",
+                    None,
+                );
+            }
+        };
+    let link = if triggers.len() > limit as usize {
+        triggers.pop();
+        let after = &triggers.last().expect("nonempty page").name;
+        HeaderValue::from_str(&format!(
+            "</api/v1/triggers?limit={limit}&after={after}>; rel=\"next\""
+        ))
+        .ok()
+    } else {
+        None
+    };
+    let mut response = correlated(id, Json(json!({"triggers":triggers})).into_response());
+    if let Some(link) = link {
+        response.headers_mut().insert(header::LINK, link);
+    }
+    response
+}
+
+fn list_query_problem(id: HeaderValue) -> Response {
+    problem(
+        id,
+        StatusCode::BAD_REQUEST,
+        "invalid_request",
+        "Invalid request",
+        "The query may contain only limit (1 to 50) and after (a trigger name).",
+        None,
+    )
 }
 
 pub(super) async fn validate(State(s): State<AppState>, request: Request<Body>) -> Response {
@@ -136,7 +230,7 @@ pub(super) async fn validate(State(s): State<AppState>, request: Request<Body>) 
     };
     // Unlike the original organization URL, this endpoint obtains scope only
     // from the organization key. Bootstrap and worker keys are not accepted.
-    if let Err(fault) = background(move || s.store.public_validation_org(&auth)).await {
+    if let Err(fault) = background(move || s.store.public_configuration_org(&auth)).await {
         return authorization_problem(id, fault);
     }
     let json_type = parts

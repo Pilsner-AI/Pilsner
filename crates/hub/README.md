@@ -73,6 +73,21 @@ targets, agent providers, and Pilsner's supported events and schedules. It
 does not resolve Paseo Hub projects, daemons, integrations, or prompt partials.
 Use the native organization API to save triggers.
 
+`GET /api/v1/triggers` exports the caller's active revisions with
+`id`, `name`, `enabled`, `format`, and authored `yaml`. It requires the
+same organization key and includes disabled triggers. Trigger IDs survive
+edits and database restarts; existing triggers receive IDs on the schema
+upgrade. Back up the database before upgrading; an older Hub cannot open
+the upgraded schema. The export does not include Hub credentials, webhook
+secrets, run payloads, or revision history. YAML is returned as authored,
+so it can include any text the author put there. Pilsner exports only
+`single_run` definitions in its native trigger format.
+
+Results are ordered by trigger name, with 25 per page by default. Set
+`limit` from 1 to 50 and follow the response's relative `Link` with
+`rel="next"` to continue after the last returned name. Pages reflect the
+active revisions at each request; they do not hold a database snapshot.
+
 Use `POST .../dispatch` with `{delivery_key,prompt,actor?,inputs?}` for a manual
 run. Use `POST .../webhook` to obtain the trigger's path and bearer secret.
 Webhook POSTs accept a 32 KiB UTF-8 body and an optional `Idempotency-Key`;
