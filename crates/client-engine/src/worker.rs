@@ -32,3 +32,76 @@ pub extern "C" fn process_page() -> usize {
 pub extern "C" fn result_bytes() -> *const u8 {
     DATA.with_borrow(|buf| buf.as_ptr())
 }
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum WorkspaceRequest {
+    Sidebar {
+        id: u32,
+        removed: Vec<String>,
+        changed: Vec<workspace::SidebarRow>,
+        query: workspace::SidebarQuery,
+    },
+    Search {
+        id: u32,
+        removed: Vec<usize>,
+        changed: Vec<workspace::SearchRow>,
+        tokens: Vec<String>,
+    },
+    Release {
+        id: u32,
+    },
+}
+
+#[derive(Default)]
+struct WorkspaceState {
+    sidebars: std::collections::HashMap<u32, workspace::SidebarIndex>,
+    searches: std::collections::HashMap<u32, workspace::SearchIndex>,
+}
+
+thread_local! { static WORKSPACES: RefCell<WorkspaceState> = RefCell::default(); }
+
+#[unsafe(no_mangle)]
+pub extern "C" fn process_workspace() -> usize {
+    const MAX_MODELS: usize = 32;
+    DATA.with_borrow_mut(|buf| {
+        let Ok(request) = serde_json::from_slice::<WorkspaceRequest>(buf) else {
+            return 0;
+        };
+        buf.clear();
+        let result = WORKSPACES.with_borrow_mut(|state| match request {
+            WorkspaceRequest::Sidebar {
+                id,
+                removed,
+                changed,
+                query,
+            } => {
+                if !state.sidebars.contains_key(&id) && state.sidebars.len() >= MAX_MODELS {
+                    return Ok(());
+                }
+                let sidebar = state.sidebars.entry(id).or_default();
+                sidebar.update(removed, changed);
+                serde_json::to_writer(&mut *buf, &sidebar.project(&query))
+            }
+            WorkspaceRequest::Search {
+                id,
+                removed,
+                changed,
+                tokens,
+            } => {
+                if !state.searches.contains_key(&id) && state.searches.len() >= MAX_MODELS {
+                    return Ok(());
+                }
+                let search = state.searches.entry(id).or_default();
+                search.update(removed, changed);
+                serde_json::to_writer(&mut *buf, &search.search(tokens))
+            }
+            WorkspaceRequest::Release { id } => {
+                state.sidebars.remove(&id);
+                state.searches.remove(&id);
+                serde_json::to_writer(&mut *buf, &true)
+            }
+        });
+        if result.is_err() { 0 } else { buf.len() }
+    })
+}

@@ -42,3 +42,14 @@ fits the system path limit. The fixture creates its own daemon home, uses
 loopback only, and pauses a synthetic response while the browser reconnects.
 It verifies the recovered history and a follow-up prompt without using a live
 provider. Set `PILSNER_WEB_DIST` to point at a different export if needed.
+
+The browser also uses the Rust WebAssembly engine for sidebar filtering,
+status groups, project activity, and text search for workspaces and agents.
+The browser supplies locale collation ranks so native and web order agree.
+The TypeScript fallback remains in use on native, when Wasm is unavailable,
+for sidebar lists over 2,048 rows, and for change-request number queries.
+The browser smoke test verifies that the actual sidebar and Command Center
+invoke the Rust engine. The parity suite in
+`packages/app/src/runtime/workspace-engine.test.ts` accepts
+`PILSNER_TEST_WORKSPACE_WASM` (path to the built Wasm) and optionally
+`PILSNER_PROFILE_WORKSPACE_WASM=1` to compare timings on synthetic workspaces.

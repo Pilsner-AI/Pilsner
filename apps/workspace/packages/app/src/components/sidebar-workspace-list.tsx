@@ -1665,10 +1665,21 @@ function ProjectBlock({
 
   // Collapsed rows hide their workspace rows, so the project row carries the most urgent
   // status among them; expanded rows leave the signal to the child rows themselves.
-  const aggregateStatusBucket = useSidebarProjectStatusBucket({
+  const readProjectedStatus = useCallback(
+    () =>
+      collapsed ? entriesStore.getProjectStatus?.(project.viewKey) : undefined,
+    [collapsed, entriesStore, project.viewKey]
+  );
+  const projectedStatus = useSyncExternalStore(
+    entriesStore.subscribeAll,
+    readProjectedStatus,
+    readProjectedStatus
+  );
+  const fallbackStatus = useSidebarProjectStatusBucket({
     workspaces: project.workspaces,
-    enabled: collapsed,
+    enabled: collapsed && projectedStatus === undefined,
   });
+  const aggregateStatusBucket = projectedStatus ?? fallbackStatus;
 
   const renderWorkspaceRow = useCallback(
     (

@@ -1,6 +1,7 @@
 //! Shared projection, synchronization and search for native and browser clients.
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+pub mod workspace;
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
 pub struct Cursor {

@@ -128,6 +128,41 @@ try {
     });
   });
 
+  await page.addInitScript(() => {
+    const instantiate = WebAssembly.instantiateStreaming.bind(WebAssembly);
+    globalThis.pilsnerFixtureProjections = new Set();
+    WebAssembly.instantiateStreaming = async (...arguments_) => {
+      const { module, instance } = await instantiate(...arguments_);
+      const api = instance.exports;
+      if (typeof api.process_workspace !== "function")
+        return { module, instance };
+      let input = 0;
+      let length = 0;
+      return {
+        module,
+        instance: {
+          exports: {
+            ...api,
+            reserve_input(size) {
+              input = api.reserve_input(size);
+              length = size;
+              return input;
+            },
+            process_workspace() {
+              const { kind } = JSON.parse(
+                new TextDecoder().decode(
+                  new Uint8Array(api.memory.buffer, input, length)
+                )
+              );
+              const size = api.process_workspace();
+              if (size) globalThis.pilsnerFixtureProjections.add(kind);
+              return size;
+            },
+          },
+        },
+      };
+    };
+  });
   await page.goto(base);
   await page.getByText("Direct connection", { exact: true }).first().click();
   await page.locator("input").first().waitFor();
@@ -253,6 +288,14 @@ try {
     1
   );
   const rows = cli("logs", agents[0].id);
+  await page.keyboard.press("Control+k");
+  await page.getByTestId("command-center-input").fill("Citrus");
+  await page.waitForFunction(() =>
+    ["sidebar", "search"].every((kind) =>
+      globalThis.pilsnerFixtureProjections.has(kind)
+    )
+  );
+  await page.keyboard.press("Escape");
   assert.deepEqual(
     rows
       .filter((row) => row.kind === "user_message")
