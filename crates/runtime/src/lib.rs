@@ -84,6 +84,10 @@ enum Command {
         choice: PermissionChoice,
         reply: oneshot::Sender<Result<(), RuntimeError>>,
     },
+    RebindIdle(
+        Box<LaunchRequest>,
+        oneshot::Sender<Result<(), RuntimeError>>,
+    ),
     Snapshot(oneshot::Sender<RuntimeSnapshot>),
     Shutdown(oneshot::Sender<()>),
 }
@@ -228,6 +232,19 @@ impl AgentRuntime {
         result.await.map_err(|_| RuntimeError::Closed)?
     }
 
+    /// Replace the launch template when no turn is active or waiting.
+    ///
+    /// Future sends supply their own prompt and images. Only the session specified
+    /// by the new request carries forward.
+    pub async fn rebind_idle(&self, request: LaunchRequest) -> Result<(), RuntimeError> {
+        let (reply, result) = oneshot::channel();
+        self.commands
+            .send(Command::RebindIdle(Box::new(request), reply))
+            .await
+            .map_err(|_| RuntimeError::Closed)?;
+        result.await.map_err(|_| RuntimeError::Closed)?
+    }
+
     pub async fn snapshot(&self) -> Result<RuntimeSnapshot, RuntimeError> {
         let (reply, result) = oneshot::channel();
         self.commands
@@ -277,6 +294,16 @@ impl Actor {
         self.queue.push_back(item);
         self.emit(RuntimeEvent::Queued { id }).await;
         Ok(id)
+    }
+
+    fn rebind_idle(&mut self, mut request: LaunchRequest) -> Result<(), RuntimeError> {
+        if self.active.is_some() || self.replacement.is_some() || !self.queue.is_empty() {
+            return Err(RuntimeError::Busy);
+        }
+        request.prompt = String::new();
+        request.images = Vec::new();
+        self.template = request;
+        Ok(())
     }
 
     fn snapshot(&self) -> RuntimeSnapshot {
@@ -379,6 +406,9 @@ impl Actor {
                             let _ = reply.send(Err(ProviderError::UnknownPermission.into()));
                         }
                     },
+                    Some(Command::RebindIdle(request, reply)) => {
+                        let _ = reply.send(self.rebind_idle(*request));
+                    }
                     Some(Command::Snapshot(reply)) => { let _ = reply.send(self.snapshot()); }
                     Some(Command::Shutdown(reply)) => {
                         self.close().await;
