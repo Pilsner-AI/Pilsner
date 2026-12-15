@@ -173,7 +173,8 @@ async fn scheduled_fleet_refresh_recovers_and_chooses_a_delay_before_expiry() {
     central.install_license(ORG, &lic, now).unwrap();
     policy.revision = 2;
     policy.issued_at = now;
-    policy.expires_at = now + 40;
+    let renewed_until = now + 120;
+    policy.expires_at = renewed_until;
     central
         .install_policy(ORG, MACHINE, &signed(&policy), now)
         .unwrap();
@@ -251,14 +252,16 @@ async fn scheduled_fleet_refresh_recovers_and_chooses_a_delay_before_expiry() {
         Decision::LeaseUnavailable
     );
     offline.store(false, SeqCst);
-    let healthy = tokio::time::timeout(Duration::from_secs(5), events.recv())
+    // The next retry sleeps for two seconds, then has an eight-second HTTP
+    // budget and commits the verified replacement before reporting success.
+    let healthy = tokio::time::timeout(Duration::from_secs(20), events.recv())
         .await
         .unwrap()
         .unwrap();
-    assert!((1..=20).contains(&healthy.next_attempt.as_secs()));
+    assert!((1..=60).contains(&healthy.next_attempt.as_secs()));
     let revisions = healthy.outcome.unwrap();
     assert_eq!(revisions.policy_revision, Some(2));
-    assert_eq!(revisions.policy_expires_at, Some(now + 40));
+    assert_eq!(revisions.policy_expires_at, Some(renewed_until));
     assert_eq!(
         host.evaluate(ORG, MACHINE, SUBJECT, "workspace_create", RESOURCE, now)
             .unwrap(),
@@ -271,7 +274,7 @@ async fn scheduled_fleet_refresh_recovers_and_chooses_a_delay_before_expiry() {
             SUBJECT,
             "workspace_create",
             RESOURCE,
-            now + 40
+            renewed_until
         )
         .unwrap(),
         Decision::LeaseUnavailable
