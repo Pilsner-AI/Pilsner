@@ -35,6 +35,16 @@ agent.timeline.set_subscription.request and page from the last confirmed cursor.
 Browser canonical history can be projected by the Rust worker. Requests to
 refresh provider snapshots acknowledge first and later return the catalog.
 
+For a turn boundary, `messageId` is `prompt:SEQUENCE`, distinct from the
+composer-supplied `clientMessageId`. Send `agent.rewind.request` with
+`agentId`, `messageId`, `mode: "conversation"` and a stable `requestId`.
+Clients negotiating `timeline_rewind_operations` receive a same-epoch
+`agent.timeline.rewind` marker with `seq` and `retireFromSeq`. History pages
+include the retirement markers in their window. A client without this
+capability receives `agent.timeline.replacement` and must reload history.
+Native recovery actions are `agent.rewind.status` and
+`agent.rewind.keep-original`; the latter requires the unresolved request ID.
+
 When server_info.features.agentMessageQueue is true, send agent.queue.sync.request
 with args.agentId, optionally subscribe and the last sync cursor. Each socket
 owns up to 32 queue subscriptions. An exact cursor returns empty changes;

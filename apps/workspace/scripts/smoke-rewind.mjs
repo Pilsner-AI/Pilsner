@@ -26,7 +26,7 @@ assert.ok(
   "Build the production workspace web app first"
 );
 const fixture = fileURLToPath(
-  new URL("./rewind-provider-fixture.py", import.meta.url)
+  new URL("../../../tests/rewind_provider.py", import.meta.url)
 );
 const home = mkdtempSync(join(tmpdir(), "pilsner-rewind-browser-"));
 const tools = join(home, "bin");

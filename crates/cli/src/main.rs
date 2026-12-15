@@ -206,6 +206,9 @@ enum Agent {
         archived: bool,
     },
     Run(Run),
+    /// Rewind a Codex conversation without changing workspace files.
+    #[command(subcommand)]
+    Rewind(Rewind),
     Inspect {
         id: String,
     },
@@ -235,6 +238,19 @@ enum Agent {
     Attach {
         id: String,
     },
+}
+#[derive(Subcommand)]
+enum Rewind {
+    /// Retire the user prompt at this log sequence and all subsequent turns.
+    From {
+        id: String,
+        #[arg(value_parser=clap::value_parser!(i64).range(1..))]
+        sequence: i64,
+    },
+    /// Inspect an unconfirmed native fork after an interruption.
+    Status { id: String },
+    /// Verify the original native thread and release its hold.
+    KeepOriginal { id: String, request_id: String },
 }
 #[derive(Subcommand)]
 enum Permission {
@@ -643,6 +659,17 @@ async fn execute(cli: Cli) -> Result<()> {
             Agent::Archive { id } => ("agent.archive", json!({"id":id})),
             Agent::Restore { id } => ("agent.restore", json!({"id":id})),
             Agent::Logs { id, after } => ("agent.logs", json!({"id":id,"after":after})),
+            Agent::Rewind(command) => match command {
+                Rewind::From { id, sequence } => (
+                    "agent.rewind",
+                    json!({"id":id,"messageId":format!("prompt:{sequence}"),"mode":"conversation"}),
+                ),
+                Rewind::Status { id } => ("agent.rewind.status", json!({"id":id})),
+                Rewind::KeepOriginal { id, request_id } => (
+                    "agent.rewind.keep-original",
+                    json!({"id":id,"requestId":request_id}),
+                ),
+            },
             Agent::Send {
                 id,
                 prompt,

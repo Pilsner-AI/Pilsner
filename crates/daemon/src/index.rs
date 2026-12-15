@@ -151,7 +151,7 @@ impl State {
         for cursor in &prior {
             if active
                 .get(&cursor.agent_id)
-                .is_none_or(|new| new.epoch != cursor.epoch)
+                .is_none_or(|new| new.epoch != cursor.epoch || new.seq < cursor.seq)
             {
                 index.remove_conversation(id, &cursor.agent_id)?;
             }

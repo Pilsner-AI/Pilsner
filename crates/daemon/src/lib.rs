@@ -6,6 +6,7 @@ mod execution;
 mod index;
 mod permissions;
 mod prompts;
+mod rewind;
 mod scripts;
 mod usage;
 mod wire;

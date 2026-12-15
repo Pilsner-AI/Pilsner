@@ -81,6 +81,8 @@ for line in sys.stdin:
         history[fork] = history[thread].copy()
         save(history)
         record(method, thread=thread, fork=fork)
+        if (home / "drop-fork-reply").exists():
+            raise SystemExit(0)
         answer(request, {"thread": {"id": fork, "forkedFromId": thread}})
     elif method == "thread/rollback":
         history = load()

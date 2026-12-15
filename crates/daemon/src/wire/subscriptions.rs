@@ -4,7 +4,8 @@ use super::*;
 #[derive(Default)]
 pub(super) struct Subscriptions {
     pub owned: bool,
-    pub timelines: HashMap<String, HashMap<String, String>>,
+    pub rewind: bool,
+    pub timelines: HashMap<String, HashMap<String, (String, String)>>,
     pub directories: HashMap<String, (String, bool)>,
     pub events: HashMap<String, HashSet<String>>,
 }
@@ -68,7 +69,7 @@ impl Subscriptions {
                 .filter_map(|(sub, agents)| agents.get(id).map(|p| (sub, p)))
         };
         if let Some(event) = ev.get("permission") {
-            let provider = selected().next().map(|(_, provider)| provider.clone());
+            let provider = selected().next().map(|(_, (provider, _))| provider.clone());
             if !self.owned && provider.is_none() {
                 return Ok(());
             }
@@ -100,9 +101,28 @@ impl Subscriptions {
             }
             return Ok(());
         }
-        for (sub, provider) in selected() {
+        if selected().next().is_some() {
+            principal.check(
+                h.policy.as_ref(),
+                "fetch_agent_timeline_request",
+                &json!({"agentId":id}),
+            )?;
+        }
+        for (sub, (provider, epoch)) in selected() {
+            if ev["kind"] == "rewind" {
+                let mut data = json!({"agentId":id,"epoch":epoch});
+                let kind = if self.rewind {
+                    data["seq"] = ev["seq"].clone();
+                    data["retireFromSeq"] = ev["data"]["retireFromSeq"].clone();
+                    "agent.timeline.rewind"
+                } else {
+                    "agent.timeline.replacement"
+                };
+                deliver(ws, session_frame(kind, data), sub).await?;
+                continue;
+            }
             if ev.get("seq").is_some()
-                && let Some(frame) = timeline::as_frame(ev, provider)?
+                && let Some(frame) = timeline::as_frame(ev, provider, epoch)?
             {
                 deliver(ws, frame, sub).await?;
             }
@@ -120,6 +140,7 @@ impl Subscriptions {
                         | "failed"
                         | "cancelled"
                         | "user_message"
+                        | "rewind"
                         | "agent_created"
                         | "agent_archived"
                 )

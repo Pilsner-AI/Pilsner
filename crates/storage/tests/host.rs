@@ -96,6 +96,101 @@ fn new_messages_do_not_release_held_prompts() -> anyhow::Result<()> {
 }
 
 #[test]
+fn interrupted_rewind_never_redispatches_and_cannot_race_new_work() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("host.db");
+    let mut db = Store::open(&path)?;
+    let a = prepare(&mut db)?;
+    let id = &a.id;
+    db.claim(id)?;
+    db.record(id, "session_started", json!({"session_id":"native-01"}))?;
+    db.record(id, "completed", json!({}))?;
+    let pending = db.reserve_rewind(id, "request", 1)?.unwrap();
+    assert!(db.enqueue(id, "later", "more").is_err());
+    assert!(db.archive_agent(id, true).is_err());
+    assert!(db.set_workspace_archived(&a.workspace_id, true).is_err());
+    assert!(
+        db.finish_rewind(
+            &pending,
+            RewindOutcome::Confirmed {
+                session: "native-01",
+                before: 1,
+                after: 0
+            }
+        )
+        .is_err()
+    );
+    drop(db);
+    let mut db = Store::open(&path)?;
+    db.recover()?;
+    assert!(db.reserve_rewind(id, "request", 1).is_err());
+    assert!(db.enqueue(id, "later", "more").is_err());
+    let unresolved = db.uncertain_rewind(id)?.unwrap();
+    assert_eq!(unresolved.source, "native-01");
+    db.finish_rewind(&unresolved, RewindOutcome::KeepSource)?;
+    assert_eq!(db.timeline(id, 0, 10)?.len(), 3);
+    assert!(db.enqueue(id, "later", "more")?.1);
+    Ok(())
+}
+
+#[test]
+fn rewind_retires_rows_but_keeps_monotonic_cursors_and_clean_indexes() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("host.db");
+    let mut db = Store::open(&path)?;
+    let a = prepare(&mut db)?;
+    let id = &a.id;
+    db.claim(id)?;
+    db.record(id, "session_started", json!({"session_id":"source"}))?;
+    db.record(id, "completed", json!({}))?;
+    db.enqueue(id, "later", "discarded prompt")?;
+    let (_, target) = db.claim(id)?.unwrap();
+    for _ in 0..40 {
+        db.record(id, "text_delta", json!({"text":"discarded answer"}))?;
+    }
+    let prior = db.record(id, "completed", json!({}))?;
+    let indexed = Store::index_replay(&path, &a.workspace_id, &[])?;
+    let old_cursor = indexed.messages.last().unwrap().cursor.clone();
+    assert!(old_cursor.seq >= target.seq);
+    let tail = db.window(id, "tail", None, None, 5)?;
+    let pending = db.reserve_rewind(id, "cut", target.seq)?.unwrap();
+    assert_eq!((pending.before, pending.remove), (2, 1));
+    let marker = db
+        .finish_rewind(
+            &pending,
+            RewindOutcome::Confirmed {
+                session: "fork",
+                before: 2,
+                after: 1,
+            },
+        )?
+        .unwrap();
+    assert_eq!(marker.seq, prior.seq + 1);
+    drop(db);
+    let mut db = Store::open(&path)?;
+    assert_eq!(db.agent(id)?.session_id.as_deref(), Some("fork"));
+    assert!(db.reserve_rewind(id, "cut", target.seq)?.is_none());
+    assert!(db.reserve_rewind(id, "repeat", target.seq).is_err());
+    let replay = db.window(id, "after", Some(prior.seq), Some(&tail.epoch), 5)?;
+    assert!(!replay.stale);
+    assert_eq!(replay.events, vec![marker.clone()]);
+    let before = db.window(id, "before", Some(marker.seq), Some(&tail.epoch), 3)?;
+    assert_eq!(before.events[0].kind, "user_message");
+    assert_eq!(before.events.len(), 3);
+    assert_eq!(
+        Store::find(&path, id, Some("discarded"), 0)?["locations"],
+        json!([])
+    );
+    let search = Store::index_replay(&path, &a.workspace_id, &[old_cursor])?;
+    assert_eq!(search.active[0].seq, 0);
+    assert_eq!(search.messages.len(), 1);
+    assert_eq!(search.messages[0].text, "review");
+    db.enqueue(id, "again", "next prompt")?;
+    assert_eq!(db.claim(id)?.unwrap().1.seq, marker.seq + 1);
+    Ok(())
+}
+
+#[test]
 fn queue_revision_survives_restart_and_every_visible_mutation() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     let file = dir.path().join("host.db");

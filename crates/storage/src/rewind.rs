@@ -1,0 +1,162 @@
+//! An external thread change is never repeated because its reply was lost.
+use super::*;
+use serde_json::json;
+
+#[derive(Clone, Debug)]
+pub struct Rewind {
+    pub agent: String,
+    pub key: String,
+    pub source: String,
+    pub before: u32,
+    pub remove: u32,
+    pub target: i64,
+}
+
+pub enum RewindOutcome<'a> {
+    Confirmed {
+        session: &'a str,
+        before: u32,
+        after: u32,
+    },
+    Rejected,
+    Unknown,
+    KeepSource,
+}
+
+impl Store {
+    /// A matching confirmed receipt needs no further provider work.
+    pub fn reserve_rewind(
+        &mut self,
+        agent: &str,
+        key: &str,
+        target: i64,
+    ) -> Result<Option<Rewind>> {
+        ensure!(
+            !key.is_empty() && key.len() <= 256 && target > 0,
+            "invalid rewind request"
+        );
+        let tx = self
+            .0
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if let Some((saved, status)) = tx
+            .query_row(
+                "SELECT target,status FROM rewinds WHERE agent_id=?1 AND request_key=?2",
+                params![agent, key],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+            )
+            .optional()?
+        {
+            ensure!(
+                saved == target,
+                "rewind request already used for another prompt"
+            );
+            ensure!(
+                status == "confirmed",
+                "previous rewind was {status}; no change repeated"
+            );
+            return Ok(None);
+        }
+        let source:String=tx.query_row("SELECT a.session_id FROM agents a JOIN workspaces w ON w.id=a.workspace_id
+            WHERE a.id=?1 AND a.status='idle' AND a.provider='codex' AND a.archived=0 AND w.archived=0
+            AND a.session_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM queue WHERE agent_id=a.id AND dispatch!='imported')
+            AND NOT EXISTS(SELECT 1 FROM rewinds WHERE agent_id=a.id AND status IN ('pending','unknown'))",
+            [agent],|r|r.get(0)).context("rewind needs an idle Codex agent, a native session and an empty queue without an unresolved rewind")?;
+        let (head,before,remove,completed,found):(i64,u32,u32,u32,bool)=tx.query_row(
+            "SELECT coalesce(max(seq),0),count(*) FILTER(WHERE kind='user_message' AND json_extract(data,'$.steered') IS NOT 1),
+             count(*) FILTER(WHERE kind='user_message' AND json_extract(data,'$.steered') IS NOT 1 AND seq>=?2),
+             count(*) FILTER(WHERE kind='completed'),
+             count(*) FILTER(WHERE kind='user_message' AND json_extract(data,'$.steered') IS NOT 1 AND seq=?2)>0
+             FROM timeline WHERE agent_id=?1 AND retired_by IS NULL",params![agent,target],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)))?;
+        ensure!(found, "prompt is not an active turn boundary");
+        ensure!(
+            before == completed,
+            "rewind requires unambiguous completed turn history"
+        );
+        tx.execute("INSERT INTO rewinds(agent_id,request_key,target,head,original_session,turns_before,turns_removed,status)
+            VALUES(?1,?2,?3,?4,?5,?6,?7,'pending')",params![agent,key,target,head,source,before,remove])?;
+        tx.commit()?;
+        Ok(Some(Rewind {
+            agent: agent.into(),
+            key: key.into(),
+            source,
+            before,
+            remove,
+            target,
+        }))
+    }
+    pub fn uncertain_rewind(&self, agent: &str) -> Result<Option<Rewind>> {
+        Ok(self.0.query_row("SELECT request_key,original_session,turns_before,turns_removed,target FROM rewinds WHERE agent_id=?1 AND status='unknown'",[agent],
+            |r|Ok(Rewind{agent:agent.into(),key:r.get(0)?,source:r.get(1)?,before:r.get(2)?,remove:r.get(3)?,target:r.get(4)?})).optional()?)
+    }
+    pub fn finish_rewind(
+        &mut self,
+        op: &Rewind,
+        outcome: RewindOutcome<'_>,
+    ) -> Result<Option<Event>> {
+        let tx = self
+            .0
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let source_state = if matches!(outcome, RewindOutcome::KeepSource) {
+            "unknown"
+        } else {
+            "pending"
+        };
+        let head: i64 = tx
+            .query_row(
+                "SELECT r.head FROM rewinds r JOIN agents a ON a.id=r.agent_id
+            WHERE a.id=?1 AND r.request_key=?2 AND r.status=?3 AND a.session_id=r.original_session
+              AND r.original_session=?4 AND r.turns_before=?5 AND r.turns_removed=?6 AND r.target=?7
+              AND r.head=(SELECT max(seq) FROM timeline WHERE agent_id=a.id)",
+                params![
+                    op.agent,
+                    op.key,
+                    source_state,
+                    op.source,
+                    op.before,
+                    op.remove,
+                    op.target
+                ],
+                |r| r.get(0),
+            )
+            .context("rewind receipt or timeline no longer current")?;
+        let mut marker = None;
+        let mut replacement = None;
+        let status = match outcome {
+            RewindOutcome::Confirmed {
+                session,
+                before,
+                after,
+            } => {
+                ensure!(
+                    !session.is_empty()
+                        && session != op.source
+                        && before == op.before
+                        && before.checked_sub(op.remove) == Some(after),
+                    "unexpected provider rewind evidence"
+                );
+                let event = turns::append(
+                    &tx,
+                    &op.agent,
+                    "rewind",
+                    &json!({"retireFromSeq":op.target}),
+                )?;
+                ensure!(event.seq == head + 1, "rewind lost its timeline boundary");
+                tx.execute("UPDATE timeline SET retired_by=?1 WHERE agent_id=?2 AND seq>=?3 AND seq<?1 AND retired_by IS NULL AND kind!='rewind'",params![event.seq,op.agent,op.target])?;
+                tx.execute(
+                    "UPDATE agents SET session_id=?1 WHERE id=?2",
+                    params![session, op.agent],
+                )?;
+                marker = Some(event);
+                replacement = Some(session);
+                "confirmed"
+            }
+            RewindOutcome::Rejected => "rejected",
+            RewindOutcome::Unknown => "unknown",
+            RewindOutcome::KeepSource => "abandoned",
+        };
+        tx.execute("UPDATE rewinds SET status=?1,replacement_session=?2,marker=?3 WHERE agent_id=?4 AND request_key=?5",
+            params![status,replacement,marker.as_ref().map(|e|e.seq),op.agent,op.key])?;
+        tx.commit()?;
+        Ok(marker)
+    }
+}

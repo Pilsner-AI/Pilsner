@@ -321,6 +321,9 @@ impl Host {
                 }
                 Ok(json!(a))
             }
+            "agent.rewind" | "agent.rewind.status" | "agent.rewind.keep-original" => {
+                self.rewind(&principal, action, &args, &key).await
+            }
             "agent.send" => self.prompt_action(principal, action, &args, key).await,
             "permission.list" => {
                 let id = string(&args, "id")?;

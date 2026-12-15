@@ -5,9 +5,18 @@ fn item(ev: &Event) -> Option<Value> {
     let data = &ev.data;
     Some(match ev.kind.as_str() {
         "user_message" => {
-            json!({"type":"user_message","text":data["text"],"clientMessageId":data["clientMessageId"]})
+            let mut item = json!({"type":"user_message","text":data["text"]});
+            if let Some(client) = data["clientMessageId"].as_str() {
+                item["clientMessageId"] = json!(client);
+            }
+            if data["steered"] != true {
+                item["messageId"] = json!(format!("prompt:{}", ev.seq));
+            }
+            item
         }
-        "text_delta" => json!({"type":"assistant_message","text":data["text"]}),
+        "text_delta" | "assistant_message" => {
+            json!({"type":"assistant_message","text":data["text"]})
+        }
         "reasoning_delta" => json!({"type":"reasoning","text":data["text"]}),
         "interrupted" | "failed" | "steer_uncertain" => {
             json!({"type":"error","message":data["message"]})
@@ -50,15 +59,21 @@ pub(super) async fn history(h: &Host, m: &Value) -> Result<Value> {
         pilsner_client_engine::project(entries)
     };
     let cursor = |e: &Event| json!({"epoch":window.epoch,"seq":e.seq});
+    let retirements = window
+        .events
+        .iter()
+        .filter(|ev| ev.kind == "rewind")
+        .map(|ev| json!({"seq":ev.seq,"retireFromSeq":ev.data["retireFromSeq"]}))
+        .collect::<Vec<_>>();
     let mut agent = snapshot(&a, &w);
     h.decorate(&mut agent).await;
     Ok(
         json!({"agentId":a.id,"agent":agent,"direction":direction,"projection":m["projection"].as_str().unwrap_or("projected"),
         "epoch":window.epoch,"reset":window.stale,"staleCursor":window.stale,"gap":false,
-        "window":{"minSeq":i64::from(window.last>0),"maxSeq":window.last,"nextSeq":window.last+1},
+        "window":{"minSeq":window.first,"maxSeq":window.last,"nextSeq":window.last+1},
         "startCursor":window.events.first().map(cursor),"endCursor":window.events.last().map(cursor),
-        "hasOlder":window.events.first().is_some_and(|e|e.seq>1),"hasNewer":window.events.last().is_some_and(|e|e.seq<window.last),
-        "entries":entries,"error":null}),
+        "hasOlder":window.events.first().is_some_and(|e|e.seq>window.first),"hasNewer":window.events.last().is_some_and(|e|e.seq<window.last),
+        "retirements":retirements,"entries":entries,"error":null}),
     )
 }
 pub(super) async fn snapshot_for(h: &Host, id: String) -> Result<Value> {
@@ -73,7 +88,7 @@ pub(super) async fn snapshot_for(h: &Host, id: String) -> Result<Value> {
     Ok(result)
 }
 
-pub(super) fn as_frame(raw: &Value, provider: &str) -> Result<Option<Value>> {
+pub(super) fn as_frame(raw: &Value, provider: &str, epoch: &str) -> Result<Option<Value>> {
     let e: Event = serde_json::from_value(raw.clone())?;
     let event = match e.kind.as_str() {
         "session_started" => {
@@ -92,7 +107,7 @@ pub(super) fn as_frame(raw: &Value, provider: &str) -> Result<Option<Value>> {
     let mut payload = json!({"agentId":e.agent_id,"timestamp":e.at,"event":event});
     if event["type"] == "timeline" {
         payload["seq"] = json!(e.seq);
-        payload["epoch"] = json!(format!("ep-{}-1", e.agent_id));
+        payload["epoch"] = json!(epoch);
     }
     Ok(Some(session_frame("agent_stream", payload)))
 }

@@ -12,6 +12,15 @@ history and the Pilsner timeline before resubmitting. Pending messages are held.
 The terminal worker may survive an ordinary daemon restart. Reattach through
 terminal list and capture instead of starting another copy of a shell command.
 
+If Codex disconnected during a conversation rewind, run
+`pilsner agent rewind status AGENT`. A lost reply or host crash can leave an
+unused fork. Pilsner keeps the original selected and blocks new prompts and
+archival while the outcome needs review. Inspect the original first. To keep
+it, use `pilsner agent rewind keep-original AGENT REQUEST_ID` with the ID
+from status. The host verifies the original native thread and its turn count
+before releasing the hold. If verification fails, preserve the database and
+both threads for inspection. See codex-rollback.md.
+
 The importer stages before publication. Use a dedicated, previously unused home.
 Run import paseo --report to inspect exclusions. With the destination host stopped,
 import paseo --rollback parks a marked imported database without deleting it.

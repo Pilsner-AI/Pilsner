@@ -66,9 +66,20 @@ impl Store {
             active.len() <= MAX_AGENTS,
             "workspace exceeds conversation index agent limit"
         );
+        // A rewind preserves the public epoch but retires a suffix. A cursor
+        // in that suffix invalidates this conversation, not the whole workspace.
+        let mut active = active;
+        let mut retired = tx.prepare_cached(
+            "SELECT 1 FROM timeline WHERE agent_id=?1 AND seq=?2 AND retired_by IS NOT NULL",
+        )?;
+        for cursor in &mut active {
+            if cursor.seq > 0 && retired.exists(params![cursor.agent_id, cursor.seq])? {
+                cursor.seq = 0;
+            }
+        }
         let mut saved = tx.prepare_cached(
             "SELECT seq,kind,CASE WHEN json_type(data,'$.text')='text' THEN substr(json_extract(data,'$.text'),1,8192) END FROM timeline
-             WHERE agent_id=?1 AND seq>?2 AND kind IN ('user_message','assistant_message','text_delta')
+             WHERE agent_id=?1 AND seq>?2 AND retired_by IS NULL AND kind IN ('user_message','assistant_message','text_delta')
              ORDER BY seq LIMIT ?3"
         )?;
         let mut messages = Vec::new();

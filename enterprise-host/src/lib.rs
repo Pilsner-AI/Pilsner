@@ -388,7 +388,12 @@ fn classify(method: &str) -> Option<Action> {
             Action::WorkspaceCreate
         }
         "workspace.archive" | "agent.archive" => Action::WorkspaceArchive,
-        "agent.restore" | "workspace.restore" => Action::AgentResume,
+        "agent.restore"
+        | "workspace.restore"
+        | "agent.rewind"
+        | "agent.rewind.request"
+        | "agent.rewind.keep-original" => Action::AgentResume,
+        "agent.rewind.status" => Action::WorkspaceOpen,
         "worktree.create" => Action::WorktreeCreate,
         "worktree.copy_include" => Action::WorktreeSetup,
         "worktree.remove" => Action::WorktreeArchive,

@@ -1,5 +1,13 @@
 # Codex conversation rewind
 
+Use the rewind action on a user prompt, or inspect `pilsner --json logs AGENT`
+and run `pilsner --key REQUEST_ID agent rewind from AGENT SEQUENCE`. Choose
+the sequence of the first user message to retire. The host accepts completed
+turn boundaries on idle Codex agents with no actionable queue. Steering within
+a turn does not create another boundary. Repeating a confirmed request key
+for the same boundary returns its receipt. For an uncertain result, see
+recovery.md before taking further action.
+
 `rewind_codex` uses the configured Codex app-server and expects a saved source
 thread and a positive count of native turns to remove. The optional expected
 source turn count must match before any fork is sent. A native turn can include

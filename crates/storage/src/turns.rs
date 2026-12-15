@@ -1,7 +1,7 @@
 use super::*;
 use serde_json::json;
 
-fn append(tx: &Transaction<'_>, agent: &str, kind: &str, data: &Value) -> Result<Event> {
+pub(super) fn append(tx: &Transaction<'_>, agent: &str, kind: &str, data: &Value) -> Result<Event> {
     let event=tx.query_row("INSERT INTO timeline(agent_id,seq,kind,data) VALUES (?1,1+coalesce((SELECT max(seq) FROM timeline WHERE agent_id=?1),0),?2,?3) RETURNING *",params![agent,kind,data.to_string()],records::event)?;
     tx.execute(
         "UPDATE agents SET updated=?1 WHERE id=?2",
@@ -11,6 +11,14 @@ fn append(tx: &Transaction<'_>, agent: &str, kind: &str, data: &Value) -> Result
 }
 
 impl Store {
+    pub fn timeline_binding(&self, id: &str) -> Result<(String, String)> {
+        Ok(self
+            .0
+            .query_row("SELECT provider,epoch FROM agents WHERE id=?1", [id], |r| {
+                Ok((r.get(0)?, format!("ep-{id}-{}", r.get::<_, i64>(1)?)))
+            })?)
+    }
+
     pub fn agents(&self, archive: bool) -> Result<Vec<Agent>> {
         let mut q = self
             .0
@@ -313,7 +321,7 @@ impl Store {
     }
     pub fn timeline(&self, agent: &str, after: i64, limit: usize) -> Result<Vec<Event>> {
         let mut q = self.0.prepare_cached(
-            "SELECT * FROM timeline WHERE agent_id=?1 AND seq>?2 ORDER BY seq LIMIT ?3",
+            "SELECT * FROM timeline WHERE agent_id=?1 AND seq>?2 AND retired_by IS NULL ORDER BY seq LIMIT ?3",
         )?;
         Ok(q.query_map(
             params![agent, after, limit.clamp(1, 1000) as i64],
@@ -322,6 +330,10 @@ impl Store {
         .collect::<rusqlite::Result<_>>()?)
     }
     pub fn recover(&mut self) -> Result<usize> {
+        self.0.execute(
+            "UPDATE rewinds SET status='unknown' WHERE status='pending'",
+            [],
+        )?;
         let affected = self
             .agents(false)?
             .into_iter()
@@ -348,6 +360,7 @@ pub enum SteerResult {
 pub struct Window {
     pub events: Vec<Event>,
     pub epoch: String,
+    pub first: i64,
     pub last: i64,
     pub stale: bool,
 }
@@ -364,22 +377,31 @@ impl Store {
         let current = format!("ep-{agent}-{version}");
         let stale = epoch.is_some_and(|e| e != current);
         let n = if limit == 0 { 1000 } else { limit.min(1000) };
-        let (after, until) = match (direction, seq, stale) {
-            ("after", Some(s), false) => (s.max(0), last),
-            ("before", Some(s), false) => {
-                let end = s.saturating_sub(1).min(last).max(0);
-                ((end - n as i64).max(0), end)
+        let first = self.0.query_row(
+            "SELECT coalesce(min(seq),0) FROM timeline WHERE agent_id=?1 AND retired_by IS NULL",
+            [agent],
+            |r| r.get(0),
+        )?;
+        let events = match (direction, seq, stale) {
+            ("after", Some(s), false) => self.timeline(agent, s.max(0), n)?,
+            _ => {
+                let upper = if direction == "before" && !stale {
+                    seq.map(|s| s.saturating_sub(1)).unwrap_or(last)
+                } else {
+                    last
+                };
+                let mut q=self.0.prepare_cached("SELECT * FROM timeline WHERE agent_id=?1 AND seq<=?2 AND retired_by IS NULL ORDER BY seq DESC LIMIT ?3")?;
+                let mut rows = q
+                    .query_map(params![agent, upper, n as i64], records::event)?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                rows.reverse();
+                rows
             }
-            _ => ((last - n as i64).max(0), last),
-        };
-        let events = if until > after {
-            self.timeline(agent, after, n.min((until - after) as usize))?
-        } else {
-            vec![]
         };
         Ok(Window {
             events,
             epoch: current,
+            first,
             last,
             stale,
         })
@@ -412,7 +434,7 @@ impl Store {
             let mut finder =
                 Finder::new(query).context("query must contain between 1 and 1024 characters")?;
             let mut hits = Vec::new();
-            let mut stmt=tx.prepare("SELECT seq,kind,json_extract(data,'$.text') FROM timeline WHERE agent_id=?1 AND seq>=?2 AND kind IN ('user_message','assistant_message','text_delta') ORDER BY seq")?;
+            let mut stmt=tx.prepare("SELECT seq,kind,json_extract(data,'$.text') FROM timeline WHERE agent_id=?1 AND seq>=?2 AND retired_by IS NULL AND kind IN ('user_message','assistant_message','text_delta') ORDER BY seq")?;
             let mut rows = stmt.query(params![id, cursor])?;
             let mut next = None;
             while let Some(row) = rows.next()? {
@@ -438,7 +460,7 @@ impl Store {
                 json!({"agentId":id,"epoch":epoch,"locations":hits,"nextCursor":next,"error":null}),
             );
         }
-        let mut stmt=tx.prepare("SELECT seq,at,substr(json_extract(data,'$.text'),1,240) FROM timeline WHERE agent_id=?1 AND kind='user_message' ORDER BY seq")?;
+        let mut stmt=tx.prepare("SELECT seq,at,substr(json_extract(data,'$.text'),1,240) FROM timeline WHERE agent_id=?1 AND retired_by IS NULL AND kind='user_message' ORDER BY seq")?;
         let prompts=stmt.query_map([id],|r|Ok(json!({"seq":r.get::<_,i64>(0)?,"timestamp":r.get::<_,String>(1)?,"preview":r.get::<_,String>(2)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(json!({"agentId":id,"epoch":epoch,"prompts":prompts,"error":null}))
     }

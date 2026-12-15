@@ -35,6 +35,8 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 | 014bba4 | Graphical branch search, validation, occupied-branch refusal, local switch and refreshed branch in the workspace descriptor | apps/workspace/scripts/contract-host.mjs |
 | 4ee25d9 | Lost reply between separate billing and issuer processes, redelivery and verified offline Enterprise install | commercial/billing/tests/fulfillment.rs |
 | 57289c4 | Partial draft checkpoint recovery and stale-write rejection, including WASM and fallback | docs/drafts.md |
+| b91ebf8 | Graphical schedule creation, retry, update, run limits and durable invocation logs with a single dispatched prompt | apps/workspace/scripts/contract-host.mjs |
+| Codex rewind | Production Chromium restored the selected prompt, replayed a fresh profile and continued on a verified synthetic fork. The CLI recovered an unacknowledged fork after restart without repeating it. | apps/workspace/scripts/smoke-rewind.mjs and tests/rewind_journey.py |
 
 The Rust tests and WebSocket contract run against synthetic providers, temporary
 worktrees and loopback services. The SSH fixture does not contact a real SSH server.

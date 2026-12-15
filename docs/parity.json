@@ -11361,9 +11361,11 @@
     "capability": "agent.rewind.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/smoke-rewind.mjs"
+    ]
   },
   {
     "id": "WIRE-5C96569AC0A3",
@@ -11598,9 +11600,11 @@
     "capability": "agent.rewind.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/smoke-rewind.mjs"
+    ]
   },
   {
     "id": "WIRE-6427321B160F",
@@ -13886,9 +13890,11 @@
     "capability": "agent.timeline.rewind",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/smoke-rewind.mjs"
+    ]
   },
   {
     "id": "WIRE-D00B19320F2E",

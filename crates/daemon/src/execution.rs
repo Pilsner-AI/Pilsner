@@ -10,12 +10,13 @@ pub(super) struct Worker {
     pub runtime: AgentRuntime,
     pub dispatch: Arc<Mutex<()>>,
     pub replacing: Arc<AtomicBool>,
+    pub retired: Arc<AtomicBool>,
     pub launch: Value,
     pub pending: permissions::Pending,
 }
 
 impl Host {
-    async fn launch_spec(&self, a: &Agent) -> Result<LaunchRequest> {
+    pub(super) async fn launch_spec(&self, a: &Agent) -> Result<LaunchRequest> {
         let wid = a.workspace_id.clone();
         let ws = self.db.call(move |db| db.workspace(&wid)).await?;
         ensure!(!ws.archived && !a.archived, "archived session");
@@ -72,6 +73,7 @@ impl Host {
         let worker = Worker {
             dispatch: Default::default(),
             replacing: Default::default(),
+            retired: Default::default(),
             launch: json!({"id":a.id,"workspaceId":a.workspace_id,"provider":a.provider,"model":template.model,"modeId":a.mode_id}),
             pending: Default::default(),
             wake: Arc::new(Notify::new()),
@@ -120,6 +122,9 @@ impl Host {
         while !*shutdown.borrow() {
             let agent = id.to_owned();
             let dispatch = worker.dispatch.lock().await;
+            if worker.retired.load(Ordering::Acquire) {
+                return Ok(());
+            }
             let policy = self.policy.clone();
             let grants = self.grants.clone();
             let launch = worker.launch.clone();

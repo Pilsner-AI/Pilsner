@@ -13,6 +13,14 @@ The host and migration crates share the following numbered schema transitions:
 | 2 | Nullable agent mode; absent values do not alter legacy creation hashes |
 | 3 | Optional external client message ID distinct from the internal dispatch ID |
 | 4 | Per-agent queue revision and enqueue time; existing rows use the last known agent update time |
+| 5 | Durable Codex rewind receipts, one unresolved request per agent, retirement markers and active timeline index |
+
+A rewind reserves the source session, timeline head and active turn counts
+before invoking Codex. A confirmed fork changes the session, appends a marker
+and retires the suffix in one transaction. The marker has a new sequence in
+the same epoch. Retired rows remain on disk; rewind is not erasure. Pages,
+search and incremental indexes omit those rows. An index cursor in a retired
+suffix causes a replay of that conversation alone.
 
 Operation receipts bind kind and caller key to a body digest and a resource ID.
 A matching retry recovers the ID; a different body conflicts. A dispatch claims
