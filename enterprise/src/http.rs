@@ -1,0 +1,303 @@
+use crate::{
+    store::{Store, StoreError},
+    valid_id,
+};
+use axum::{
+    Json, Router,
+    extract::{DefaultBodyLimit, Path, Query, State},
+    http::{HeaderMap, StatusCode, header::AUTHORIZATION},
+    response::{IntoResponse, Response},
+    routing::{get, post, put},
+};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    sync::Arc,
+    time::{SystemTime, UNIX_EPOCH},
+};
+use subtle::{Choice, ConstantTimeEq};
+use thiserror::Error;
+
+#[derive(Clone)]
+pub struct Management {
+    store: Arc<Store>,
+    credentials: Arc<[ScopedCredential]>,
+    clock: Arc<dyn Fn() -> i64 + Send + Sync>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    Reader,
+    Administrator,
+}
+
+#[derive(Clone)]
+pub struct ScopedCredential {
+    organization_id: String,
+    role: Role,
+    token_hash: [u8; 32],
+}
+
+#[derive(Debug, Error)]
+#[error("invalid management authentication configuration")]
+pub struct InvalidCredential;
+
+impl ScopedCredential {
+    /// The configuration holds only a SHA-256 digest of a high-entropy bearer token.
+    pub fn new(
+        organization_id: String,
+        role: Role,
+        token_sha256: &str,
+    ) -> Result<Self, InvalidCredential> {
+        if !valid_id(&organization_id) {
+            return Err(InvalidCredential);
+        }
+        Ok(Self {
+            organization_id,
+            role,
+            token_hash: hex32(token_sha256)?,
+        })
+    }
+}
+
+pub fn hex32(value: &str) -> Result<[u8; 32], InvalidCredential> {
+    if value.len() != 64 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(InvalidCredential);
+    }
+    let mut bytes = [0; 32];
+    for (i, slot) in bytes.iter_mut().enumerate() {
+        *slot = u8::from_str_radix(&value[i * 2..i * 2 + 2], 16).map_err(|_| InvalidCredential)?;
+    }
+    Ok(bytes)
+}
+
+pub fn utc_seconds() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("system clock predates unix epoch")
+        .as_secs()
+        .try_into()
+        .expect("system clock exceeds supported unix time")
+}
+
+impl Management {
+    pub fn new(
+        store: Arc<Store>,
+        credentials: Vec<ScopedCredential>,
+    ) -> Result<Self, InvalidCredential> {
+        Self::with_clock(store, credentials, utc_seconds)
+    }
+
+    pub fn with_clock(
+        store: Arc<Store>,
+        credentials: Vec<ScopedCredential>,
+        clock: impl Fn() -> i64 + Send + Sync + 'static,
+    ) -> Result<Self, InvalidCredential> {
+        if credentials.is_empty()
+            || credentials.iter().enumerate().any(|(index, credential)| {
+                credentials[index + 1..]
+                    .iter()
+                    .any(|other| bool::from(other.token_hash.ct_eq(&credential.token_hash)))
+            })
+        {
+            return Err(InvalidCredential);
+        }
+        Ok(Self {
+            store,
+            credentials: credentials.into(),
+            clock: Arc::new(clock),
+        })
+    }
+
+    pub fn router(self) -> Router {
+        Router::new()
+            .route("/v1/organizations/{org}/license", put(install_license))
+            .route(
+                "/v1/organizations/{org}/machines/{machine}/license",
+                get(status),
+            )
+            .route(
+                "/v1/organizations/{org}/machines/{machine}/policy",
+                put(install_policy),
+            )
+            .route(
+                "/v1/organizations/{org}/machines/{machine}/evaluate",
+                post(evaluate),
+            )
+            .route("/v1/organizations/{org}/audit", get(audit))
+            .layer(DefaultBodyLimit::max(384 * 1024))
+            .with_state(self)
+    }
+
+    fn authorize(&self, headers: &HeaderMap, org: &str, write: bool) -> Result<(), ApiError> {
+        let token = headers
+            .get(AUTHORIZATION)
+            .and_then(|h| h.to_str().ok())
+            .and_then(|h| h.split_once(' '))
+            .filter(|(scheme, token)| {
+                scheme.eq_ignore_ascii_case("bearer")
+                    && (32..=128).contains(&token.len())
+                    && token
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+            })
+            .map(|(_, token)| token)
+            .ok_or(ApiError::Unauthorized)?;
+        let digest: [u8; 32] = Sha256::digest(token.as_bytes()).into();
+        let (known, allowed) = self.credentials.iter().fold(
+            (Choice::from(0), Choice::from(0)),
+            |(known, allowed), credential| {
+                let matches = credential.token_hash.ct_eq(&digest);
+                let scope = credential.organization_id == org
+                    && (!write || credential.role == Role::Administrator);
+                (
+                    known | matches,
+                    allowed | (matches & Choice::from(scope as u8)),
+                )
+            },
+        );
+        if bool::from(allowed) {
+            Ok(())
+        } else if bool::from(known) {
+            Err(ApiError::Forbidden)
+        } else {
+            Err(ApiError::Unauthorized)
+        }
+    }
+
+    async fn db<F, R>(&self, func: F) -> Result<Json<R>, ApiError>
+    where
+        F: FnOnce(Arc<Store>, i64) -> Result<R, StoreError> + Send + 'static,
+        R: Send + 'static,
+    {
+        let store = self.store.clone();
+        let now = (self.clock)();
+        tokio::task::spawn_blocking(move || func(store, now))
+            .await
+            .map_err(|_| ApiError::Unavailable)?
+            .map(Json)
+            .map_err(ApiError::Store)
+    }
+}
+
+#[derive(Debug)]
+enum ApiError {
+    Unauthorized,
+    Forbidden,
+    Unavailable,
+    Store(StoreError),
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let (code, message) = match self {
+            Self::Unauthorized => (StatusCode::UNAUTHORIZED, "unauthorized"),
+            Self::Forbidden => (StatusCode::FORBIDDEN, "forbidden"),
+            Self::Store(StoreError::WrongScope) => (StatusCode::FORBIDDEN, "wrong_scope"),
+            Self::Store(
+                StoreError::RevisionConflict
+                | StoreError::LicenseIdentityChanged
+                | StoreError::Revoked,
+            ) => (StatusCode::CONFLICT, "license_or_policy_conflict"),
+            Self::Store(StoreError::EnterpriseInactive | StoreError::LeaseOutOfBounds) => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "enterprise_or_lease_inactive",
+            ),
+            Self::Store(StoreError::Signature(_) | StoreError::InvalidPaging) => {
+                (StatusCode::BAD_REQUEST, "invalid_request")
+            }
+            Self::Unavailable | Self::Store(_) => (StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+        };
+        (code, Json(serde_json::json!({ "error": message }))).into_response()
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Signed {
+    signed: String,
+}
+
+async fn install_license(
+    State(state): State<Management>,
+    Path(org): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<Signed>,
+) -> Result<impl IntoResponse, ApiError> {
+    state.authorize(&headers, &org, true)?;
+    state
+        .db(move |store, now| store.install_license(&org, &body.signed, now))
+        .await
+}
+
+async fn status(
+    State(state): State<Management>,
+    Path((org, machine)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, ApiError> {
+    state.authorize(&headers, &org, false)?;
+    state
+        .db(move |store, now| store.license_status(&org, &machine, now))
+        .await
+}
+
+async fn install_policy(
+    State(state): State<Management>,
+    Path((org, machine)): Path<(String, String)>,
+    headers: HeaderMap,
+    Json(body): Json<Signed>,
+) -> Result<impl IntoResponse, ApiError> {
+    state.authorize(&headers, &org, true)?;
+    state
+        .db(move |store, now| store.install_policy(&org, &machine, &body.signed, now))
+        .await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Evaluation {
+    subject: String,
+    action: String,
+    resource: String,
+}
+
+async fn evaluate(
+    State(state): State<Management>,
+    Path((org, machine)): Path<(String, String)>,
+    headers: HeaderMap,
+    Json(body): Json<Evaluation>,
+) -> Result<impl IntoResponse, ApiError> {
+    state.authorize(&headers, &org, false)?;
+    state
+        .db(move |store, now| {
+            store.evaluate(
+                &org,
+                &machine,
+                &body.subject,
+                &body.action,
+                &body.resource,
+                now,
+            )
+        })
+        .await
+}
+
+#[derive(Deserialize)]
+struct Paging {
+    #[serde(default)]
+    after: i64,
+    limit: Option<u32>,
+}
+
+async fn audit(
+    State(state): State<Management>,
+    Path(org): Path<String>,
+    headers: HeaderMap,
+    Query(page): Query<Paging>,
+) -> Result<impl IntoResponse, ApiError> {
+    state.authorize(&headers, &org, false)?;
+    state
+        .db(move |store, _| store.audit_events(&org, page.after, page.limit.unwrap_or(100)))
+        .await
+}
