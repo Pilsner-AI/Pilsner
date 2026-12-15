@@ -14,7 +14,11 @@ fn snapshot(
     let staging = tempfile::Builder::new()
         .prefix(".pilsner-backup-")
         .tempfile_in(parent)?;
-    source.backup("main", staging.path(), None)?;
+    source.backup(
+        "main",
+        staging.path(),
+        None::<fn(rusqlite::backup::Progress)>,
+    )?;
     {
         let copy = Connection::open_with_flags(
             staging.path(),

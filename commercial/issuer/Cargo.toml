@@ -14,7 +14,7 @@ clap = { version = "4", features = ["derive"] }
 ed25519-dalek = "2.2"
 hmac = "0.12"
 pilsner-enterprise = { path = "../../enterprise", default-features = false }
-rusqlite = { version = "0.38", features = ["bundled"] }
+rusqlite = { version = "0.44", default-features = false, features = ["bundled", "cache"] }
 serde = "1"
 serde_json = "1"
 sha2 = "0.10"
