@@ -33,6 +33,9 @@ td{font-size:.91rem}
 .reply-detail{min-width:9rem}
 .reply-detail summary{color:var(--accent);cursor:pointer}
 .reply-detail p{margin:.35rem 0 0;color:var(--muted);overflow-wrap:anywhere}
+.activity-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));column-gap:.8rem}
+.activity-pages{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;justify-content:flex-end;margin:.35rem 0}
+.activity-pages span{color:var(--muted);font:.8rem ui-monospace,monospace}
 .event-detail{margin-top:1rem;padding:1rem;border:1px solid var(--line);border-radius:5px;overflow-wrap:anywhere}
 .event-detail h3{margin:0}
 .event-detail dl{display:grid;grid-template-columns:max-content 1fr;gap:.25rem 1rem}

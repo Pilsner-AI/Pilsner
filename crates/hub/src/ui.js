@@ -8,6 +8,10 @@ let reviewVersion = 0;
 let selectedEvent = null;
 let scheduleVersion = 0;
 let scheduleDraft = null;
+let accessVersion = 0;
+const activityPages = Object.fromEntries(["runs", "unmatched"].map(view => [
+  view, { version: 0, index: 0, cursors: [null], next: null, busy: false, loaded: false },
+]));
 const org = () => encodeURIComponent(field("org").value.trim());
 const name = () => encodeURIComponent(field("name").value.trim());
 
@@ -34,7 +38,10 @@ const handle = (id, event, fn, status) => field(id).addEventListener(event, asyn
 });
 
 async function listTriggers() {
-  entries = await request(withinOrg("/triggers"));
+  const version = accessVersion;
+  const received = await request(withinOrg("/triggers"));
+  if (version !== accessVersion) return;
+  entries = received;
   const choose = field("trigger-list");
   choose.replaceChildren(new Option("New trigger", ""), ...entries.map((t) => new Option(t.name + " / revision " + t.version, t.name)));
   const current = entries.find((entry) => entry.name === field("name").value);
@@ -154,20 +161,70 @@ function showEvent(detail) {
   field("event-detail").hidden = false;
 }
 
+function showPageControls(view) {
+  const page = activityPages[view];
+  field(view + "-prev").disabled = page.busy || page.index === 0;
+  field(view + "-next").disabled = page.busy || !page.next;
+  text(view + "-page", page.loaded ? "Page " + (page.index + 1) : "");
+}
+
+function pageQuery(view, cursor) {
+  const query = new URLSearchParams({ summary: "true", view, limit: "25" });
+  const filters = { provider: field("activity-provider").value, range: field("activity-range").value, cursor };
+  if (view === "runs") {
+    filters.status = field("filter").value;
+    filters.trigger = field("activity-trigger").value.trim();
+  } else {
+    filters.reason = field("activity-reason").value;
+  }
+  for (const [key, value] of Object.entries(filters)) if (value) query.set(key, value);
+  return "/activity?" + query;
+}
+
+async function loadActivityPage(view, index = activityPages[view].index, cursor = activityPages[view].cursors[index]) {
+  const page = activityPages[view];
+  const version = ++page.version;
+  page.busy = true;
+  showPageControls(view);
+  text(view + "-status", "Loading activity...");
+  try {
+    const activity = await request(withinOrg(pageQuery(view, cursor)));
+    if (version !== page.version) return;
+    page.index = index;
+    page.cursors[index] = cursor;
+    page.cursors.length = index + 1;
+    page.next = activity.next_cursor;
+    page.loaded = true;
+    const rows = activity[view];
+    if (view === "runs") {
+      fillTable("runs", rows, ["trigger", "source", "workspace", "status", completionReply, "created_ms"]);
+    } else {
+      fillTable("unmatched", rows.map(row => ({ ...row, reason: explain(row.reason)[0] })),
+        ["source", "reason", "received_ms"], reviewButton);
+    }
+    text(view + "-status", rows.length ? "" : "No " + (view === "runs" ? "runs" : "unmatched events") + " on this page.");
+  } catch (error) {
+    if (version !== page.version) return;
+    text(view + "-status", error.message);
+    throw error;
+  } finally {
+    if (version === page.version) {
+      page.busy = false;
+      showPageControls(view);
+    }
+  }
+}
+
 async function refreshActivity() {
-  const requestedOrg = org();
-  const requestedKey = field("token").value;
-  const status = encodeURIComponent(field("filter").value);
-  const activity = await request(withinOrg("/activity?summary=true" + (status ? "&status=" + status : "")));
-  if (org() !== requestedOrg || field("token").value !== requestedKey) return;
-  fillTable("runs", activity.runs, ["trigger", "source", "workspace", "status", completionReply, "created_ms"]);
-  fillTable("unmatched", activity.unmatched.map((row) => ({
-    ...row, reason: explain(row.reason)[0],
-  })), ["source", "reason", "received_ms"], reviewButton);
-  text("activity-status", activity.runs.length ? "" : "No runs match the current filter.");
+  const version = accessVersion;
+  const results = await Promise.allSettled(Object.keys(activityPages).map(view => loadActivityPage(view)));
+  if (version !== accessVersion) return;
+  if (results.every(result => result.status === "rejected")) throw results[0].reason;
 }
 async function open() {
+  const version = accessVersion;
   const results = await Promise.allSettled([listTriggers(), refreshActivity()]);
+  if (version !== accessVersion) return;
   const successes = results.filter(({ status }) => status === "fulfilled").length;
   if (!successes) throw results[0].reason;
   text("access-status", successes === 2 ? "Organization open." : "Organization open; key has limited access.");
@@ -260,12 +317,51 @@ handle("rotate","click",async () => {
   text("editor-status",info.path + "\nNew webhook key (shown once): " + info.secret);
 },"editor-status");
 handle("refresh-activity","click",refreshActivity,"activity-status");
-handle("filter","change",refreshActivity,"activity-status");
-function clearActivity() {
+function resetActivityPage(view) {
+  const page = activityPages[view];
+  page.version++;
+  page.index = 0;
+  page.cursors = [null];
+  page.next = null;
+  page.loaded = page.busy = false;
+  field(view).replaceChildren();
+  text(view + "-status", "");
+  showPageControls(view);
+}
+function filterActivity(views) {
   closeEvent();
-  field("runs").replaceChildren();
-  field("unmatched").replaceChildren();
+  for (const view of views) {
+    resetActivityPage(view);
+    loadActivityPage(view).catch(() => {}); // Each page owns its error state.
+  }
+}
+for (const [id, views] of [
+  ["activity-provider", ["runs", "unmatched"]], ["activity-range", ["runs", "unmatched"]],
+  ["filter", ["runs"]], ["activity-trigger", ["runs"]], ["activity-reason", ["unmatched"]],
+]) {
+  field(id).addEventListener("change", () => filterActivity(views));
+}
+for (const view of ["runs", "unmatched"]) {
+  for (const direction of ["prev", "next"]) {
+    field(view + "-" + direction).addEventListener("click", () => {
+      const page = activityPages[view];
+      if (page.busy) return;
+      if (view === "unmatched") closeEvent();
+      if (direction === "prev" && page.index > 0) {
+        loadActivityPage(view, page.index - 1).catch(() => {});
+      }
+      if (direction === "next" && page.next) {
+        loadActivityPage(view, page.index + 1, page.next).catch(() => {});
+      }
+    });
+  }
+}
+function clearActivity() {
+  accessVersion++;
+  closeEvent();
+  for (const view of Object.keys(activityPages)) resetActivityPage(view);
   text("activity-status", "");
+  text("access-status", "");
 }
 field("org").addEventListener("input", clearActivity);
 field("token").addEventListener("input", clearActivity);

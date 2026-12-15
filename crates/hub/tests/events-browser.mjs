@@ -128,7 +128,8 @@ run:
     const [summaryResponse] = await Promise.all([
       page.waitForResponse(response => {
         const url = new URL(response.url());
-        return url.pathname === prefix + "/activity" && url.searchParams.get("summary") === "true";
+        return url.pathname === prefix + "/activity" && url.searchParams.get("summary") === "true"
+          && url.searchParams.get("view") === "runs";
       }),
       page.locator("#refresh-activity").click(),
     ]);
@@ -197,6 +198,88 @@ run:
     await page.getByText("Existing schedules are kept.", { exact: false }).waitFor();
     assert.equal(await insert.isVisible(), false);
     assert.equal(await editor.inputValue(), advanced);
+
+    for (let i = 0; i < 26; i++) {
+      await post(prefix + "/events", {
+        delivery_key: "paged-run-" + i,
+        event: { source: "github.issue_created", body: "PRIVATE-PAGE-RUN" },
+      }, operator);
+      await post(prefix + "/events", {
+        delivery_key: "paged-unmatched-" + i,
+        event: { source: "slack.mention", body: "PRIVATE-PAGE-EVENT" },
+      }, operator);
+    }
+    const runPages = page.getByRole("group", { name: "Run pages" });
+    const eventPages = page.getByRole("group", { name: "Unmatched event pages" });
+    const nextPage = group => group.getByRole("button", { name: "Next" });
+    const previousPage = group => group.getByRole("button", { name: "Previous" });
+    const source = page.locator("#activity-provider");
+    await access.fill(reviewer);
+    await open.click();
+    await runPages.getByText("Page 1", { exact: true }).waitFor();
+    assert.equal(await page.locator("#runs tr").count(), 25);
+    await nextPage(runPages).click();
+    await runPages.getByText("Page 2", { exact: true }).waitFor();
+    assert.equal(await nextPage(runPages).isDisabled(), true);
+    await eventPages.getByText("Page 1", { exact: true }).waitFor();
+    await previousPage(runPages).click();
+    await runPages.getByText("Page 1", { exact: true }).waitFor();
+    await nextPage(eventPages).click();
+    await eventPages.getByText("Page 2", { exact: true }).waitFor();
+    assert.equal(await nextPage(eventPages).isDisabled(), true);
+    await source.selectOption("slack");
+    await eventPages.getByText("Page 1", { exact: true }).waitFor();
+    await page.getByText("No runs on this page.", { exact: true }).waitFor();
+    await source.selectOption("github");
+    await runPages.getByText("Page 1", { exact: true }).waitFor();
+
+    // Hold a request until the newer controls have produced visible results.
+    async function holdRunRequest(label, predicate, setOld, change, confirm) {
+      let release, seen;
+      const arrived = new Promise(resolve => { seen = resolve; });
+      const gate = new Promise(resolve => { release = resolve; });
+      const isOld = url => {
+        const parsed = new URL(url);
+        return parsed.pathname === prefix + "/activity" && parsed.searchParams.get("view") === "runs"
+          && predicate(parsed.searchParams);
+      };
+      const handler = async route => {
+        if (!isOld(route.request().url())) return route.continue();
+        seen();
+        await gate;
+        await route.continue();
+      };
+      const pattern = "**/v1/organizations/browser/activity?**";
+      await page.route(pattern, handler);
+      try {
+        const old = page.waitForResponse(response => isOld(response.url()));
+        await setOld();
+        await arrived;
+        await change();
+        await confirm();
+        release();
+        await (await old).finished();
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        await confirm();
+        assert.equal(await page.locator("#runs tr").count(), 0, label);
+      } finally {
+        release();
+        await page.unroute(pattern, handler);
+      }
+    }
+    const status = page.locator("#filter");
+    await holdRunRequest("stale status", params => params.get("status") === "queued",
+      () => status.selectOption("queued"), () => status.selectOption("succeeded"),
+      () => page.getByText("No runs on this page.", { exact: true }).waitFor());
+    await post("/v1/organizations", { id: "other-browser", title: "Other fixture organization" });
+    const other = (await post("/v1/organizations/other-browser/keys", { scopes: ["activity"] })).token;
+    await holdRunRequest("stale organization", params => params.get("status") === "queued",
+      () => status.selectOption("queued"), async () => {
+        await page.getByLabel("Organization ID").fill("other-browser");
+        await access.fill(other);
+        await open.click();
+      }, () => page.getByText("No runs on this page.", { exact: true }).waitFor());
+    assert.equal(await page.getByText("PRIVATE-PAGE", { exact: false }).count(), 0);
   } finally {
     await browser.close();
   }
@@ -208,7 +291,7 @@ try {
   const address = message.match(/^Pilsner Hub listening on (127\.0\.0\.1:\d+)$/)?.[1];
   assert.ok(address, message);
   await exercise("http://" + address);
-  console.log("Hub unmatched event, completion reply and schedule preset browser journeys passed");
+  console.log("Hub event, reply, schedule and activity history browser journeys passed");
 } finally {
   lines.close();
   if (hub.exitCode === null && hub.signalCode === null) {

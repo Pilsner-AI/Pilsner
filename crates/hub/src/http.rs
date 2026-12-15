@@ -460,6 +460,12 @@ struct ActivityQuery {
     status: Option<String>,
     #[serde(default)]
     summary: bool,
+    view: Option<store::activity::View>,
+    cursor: Option<String>,
+    provider: Option<String>,
+    range: Option<String>,
+    trigger: Option<String>,
+    reason: Option<String>,
 }
 async fn activity(
     State(s): State<AppState>,
@@ -469,13 +475,39 @@ async fn activity(
 ) -> Result<impl IntoResponse, Fault> {
     background(move || {
         s.store.require(&org, bearer(&h)?, "activity")?;
-        Ok(Json(s.store.activity_view(
-            &org,
-            query.limit.unwrap_or(25).clamp(1, 100),
-            query.offset.unwrap_or(0).max(0),
-            query.status.as_deref(),
-            query.summary,
-        )?))
+        let limit = query.limit.unwrap_or(25).clamp(1, 100);
+        if let Some(view) = query.view {
+            if query.offset.is_some() {
+                return Err(Fault::Invalid(
+                    "Use a cursor rather than an offset for an activity view.".into(),
+                ));
+            }
+            let window = store::activity::Window::paged(
+                limit,
+                query.cursor.as_deref(),
+                query.provider.as_deref(),
+                query.range.as_deref(),
+            )?;
+            let filters = store::activity::Filters {
+                status: query.status.as_deref(),
+                trigger: query.trigger.as_deref(),
+                reason: query.reason.as_deref(),
+            };
+            return Ok(Json(serde_json::to_value(
+                s.store.activity_page(&org, view, window, filters)?,
+            )?));
+        }
+        Ok(Json(
+            s.store
+                .activity_view(
+                    &org,
+                    limit,
+                    query.offset.unwrap_or(0).max(0),
+                    query.status.as_deref(),
+                    query.summary,
+                )
+                .and_then(|activity| Ok(serde_json::to_value(activity)?))?,
+        ))
     })
     .await
 }

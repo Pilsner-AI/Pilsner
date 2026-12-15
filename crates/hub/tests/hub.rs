@@ -64,6 +64,106 @@ async fn send(
 }
 
 #[tokio::test]
+async fn activity_cursor_pages_are_scoped_filtered_and_stable_across_inserts() {
+    let (directory, store) = init();
+    store.create_org("other", "Other").unwrap();
+    let token = store
+        .issue_key("demo", vec!["activity".into()])
+        .unwrap()
+        .token;
+    let foreign = store
+        .issue_key("other", vec!["activity".into()])
+        .unwrap()
+        .token;
+    let trigger = "name: brief\non:\n  manual.run: {}\nrun:\n  target: { workspace: fixture }\n  agent: { provider: fixture }\n  prompt: PRIVATE-PAGING-PROMPT\n";
+    for org in ["demo", "other"] {
+        store.save_trigger(org, "brief", trigger, Some(0)).unwrap();
+    }
+    let time = now_ms() - 1000;
+    let db = rusqlite::Connection::open(directory.path().join("hub.sqlite")).unwrap();
+    let emit = |org: &str, key: &str, source: &str, created: i64| {
+        let mut event = Event::manual(None, "PRIVATE-PAGING-BODY".into(), Default::default());
+        event.source = source.into();
+        let receipt = store.ingest(org, None, key, event).unwrap();
+        db.execute(
+            "UPDATE receipts SET received_ms=?1 WHERE id=?2",
+            (created, &receipt.receipt_id),
+        )
+        .unwrap();
+        for id in &receipt.run_ids {
+            db.execute("UPDATE runs SET created_ms=?1 WHERE id=?2", (created, id))
+                .unwrap();
+        }
+        receipt
+    };
+    let mut ids =
+        ["one", "two", "three"].map(|key| emit("demo", key, "manual.run", time).run_ids[0].clone());
+    ids.sort();
+    let mut events = ["orphan-one", "orphan-two"]
+        .map(|key| emit("demo", key, "github.issue_created", time).receipt_id);
+    events.sort();
+    emit("demo", "old", "manual.run", time - 2 * 86_400_000);
+    emit("other", "hidden", "manual.run", time);
+    emit("other", "hidden-event", "github.issue_created", time);
+    let app = app(store.clone());
+    let page = "/v1/organizations/demo/activity?view=runs&limit=1&provider=manual&trigger=brief&status=queued&range=24h";
+    let app_ref = &app;
+    let key = &token;
+    let read = |url: String| async move {
+        send(app_ref, Method::GET, &url, Some(key), String::new(), &[]).await
+    };
+    let (status, first) = read(page.into()).await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    assert_eq!(first["runs"][0]["run_id"], ids[0]);
+    assert!(first["runs"][0].get("details").is_none());
+    assert_eq!(first["unmatched"], json!([]));
+    emit("demo", "new", "manual.run", time + 500);
+    let cursor = first["next_cursor"].as_str().unwrap();
+    let (_, second) = read(format!("{page}&cursor={cursor}")).await;
+    assert_eq!(second["runs"][0]["run_id"], ids[1]);
+    let cursor = second["next_cursor"].as_str().unwrap();
+    let (_, last) = read(format!("{page}&cursor={cursor}")).await;
+    assert_eq!(last["runs"][0]["run_id"], ids[2]);
+    assert!(last["next_cursor"].is_null());
+    let event_page = "/v1/organizations/demo/activity?view=unmatched&limit=1&provider=github&reason=no_trigger_for_source";
+    let (_, first_event) = read(event_page.into()).await;
+    assert_eq!(first_event["unmatched"][0]["receipt_id"], events[0]);
+    assert_eq!(first_event["runs"], json!([]));
+    let cursor = first_event["next_cursor"].as_str().unwrap();
+    let (_, last_event) = read(format!("{event_page}&cursor={cursor}")).await;
+    assert_eq!(last_event["unmatched"][0]["receipt_id"], events[1]);
+    assert!(last_event["next_cursor"].is_null());
+    assert!(
+        ![first, second, last, first_event, last_event]
+            .iter()
+            .any(|v| v.to_string().contains("PRIVATE-PAGING"))
+    );
+    assert_eq!(
+        send(&app, Method::GET, page, Some(&foreign), String::new(), &[])
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED,
+    );
+    for invalid in [
+        "cursor=malformed",
+        "range=99d",
+        "view=unmatched&status=queued",
+        "offset=10",
+    ] {
+        let uri = if invalid.starts_with("view=") {
+            format!("/v1/organizations/demo/activity?{invalid}")
+        } else {
+            format!("/v1/organizations/demo/activity?view=runs&{invalid}")
+        };
+        assert_eq!(read(uri).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    let (_, legacy) = read("/v1/organizations/demo/activity?limit=1&offset=1".into()).await;
+    assert_eq!(legacy["runs"].as_array().unwrap().len(), 1);
+    assert_eq!(legacy["unmatched"].as_array().unwrap().len(), 1);
+    assert!(legacy.get("next_cursor").is_none());
+}
+
+#[tokio::test]
 async fn schedule_preset_preview_requires_the_organization_configuration_scope() {
     let (_directory, store) = init();
     store.create_org("other", "Other").unwrap();

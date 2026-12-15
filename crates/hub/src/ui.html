@@ -62,10 +62,27 @@ run:
 </section>
 <section class="panel">
 <div class="bar"><div><p>02 / OPERATIONS</p><h2>Activity</h2></div><button type="button" class="quiet" id="refresh-activity">Refresh</button></div>
+<div class="activity-filters">
+<label>Source<select id="activity-provider"><option value="">All sources</option><option value="github">GitHub</option><option value="slack">Slack</option><option value="linear">Linear</option><option value="discord">Discord</option><option value="schedule">Schedule</option><option value="webhook">Webhook</option><option value="manual">Manual</option></select></label>
+<label>Time range<select id="activity-range"><option value="all">All time</option><option value="24h">Last 24 hours</option><option value="7d">Last 7 days</option><option value="30d">Last 30 days</option></select></label>
+</div>
+<h3>Runs</h3>
+<div class="activity-filters">
 <label>Status<select id="filter"><option value="">All runs</option><option>queued</option><option>leased</option><option>running</option><option>succeeded</option><option>failed</option><option>interrupted</option><option>timed_out</option><option>rejected</option></select></label>
+<label>Trigger name<input id="activity-trigger" maxlength="64" placeholder="All triggers" autocomplete="off"></label>
+</div>
 <div class="scroller" tabindex="0" role="region" aria-label="Run activity"><table><thead><tr><th>Trigger</th><th>Event</th><th>Workspace</th><th>Status</th><th>Completion reply</th><th>Created</th></tr></thead><tbody id="runs"></tbody></table></div>
+<div class="activity-pages" role="group" aria-label="Run pages">
+<button type="button" class="quiet" id="runs-prev" disabled>Previous</button><span id="runs-page" aria-live="polite"></span><button type="button" class="quiet" id="runs-next" disabled>Next</button>
+</div>
+<p id="runs-status" class="status" aria-live="polite"></p>
 <h3>Unmatched events</h3>
+<label>Reason<select id="activity-reason"><option value="">All reasons</option><option value="no_trigger_for_source">No matching source</option><option value="trigger_filters_rejected">Trigger filters rejected</option></select></label>
 <div class="scroller"><table><thead><tr><th>Event</th><th>Reason</th><th>Received</th><th>Review</th></tr></thead><tbody id="unmatched"></tbody></table></div>
+<div class="activity-pages" role="group" aria-label="Unmatched event pages">
+<button type="button" class="quiet" id="unmatched-prev" disabled>Previous</button><span id="unmatched-page" aria-live="polite"></span><button type="button" class="quiet" id="unmatched-next" disabled>Next</button>
+</div>
+<p id="unmatched-status" class="status" aria-live="polite"></p>
 <section id="event-detail" class="event-detail" hidden aria-labelledby="event-detail-title">
 <div class="bar"><h3 id="event-detail-title" tabindex="-1">Event details</h3><button type="button" class="quiet" id="close-event">Close</button></div>
 <dl><dt>Receipt</dt><dd id="event-receipt"></dd><dt>Source</dt><dd id="event-source"></dd><dt>Connection</dt><dd id="event-connection"></dd><dt>Received</dt><dd id="event-received"></dd></dl>
