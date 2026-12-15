@@ -703,6 +703,8 @@ dependencies = [
  "fs2",
  "futures-util",
  "pilsner-domain",
+ "pilsner-providers",
+ "pilsner-runtime",
  "pilsner-storage",
  "serde",
  "serde_json",
@@ -723,6 +725,28 @@ dependencies = [
  "serde",
  "serde_json",
  "uuid",
+]
+
+[[package]]
+name = "pilsner-providers"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
+name = "pilsner-runtime"
+version = "0.1.0"
+dependencies = [
+ "pilsner-providers",
+ "serde",
+ "tempfile",
+ "thiserror",
+ "tokio",
 ]
 
 [[package]]

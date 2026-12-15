@@ -22,5 +22,7 @@ fs2 = "0.4"
 subtle = "2"
 tower-http = { version = "0.6", features = ["fs", "trace"] }
 tracing-subscriber = { version="0.3", features=["env-filter"] }
+pilsner-providers = {path="../providers"}
+pilsner-runtime = {path="../runtime"}
 [dev-dependencies]
 tempfile.workspace = true

@@ -1,0 +1,50 @@
+use crate::{Agent, Event, Project, Workspace};
+use rusqlite::{Result, Row};
+pub(crate) fn project(r: &Row<'_>) -> Result<Project> {
+    Ok(Project {
+        id: r.get(0)?,
+        name: r.get(1)?,
+        root: r.get(2)?,
+        kind: r.get(3)?,
+    })
+}
+pub(crate) fn workspace(r: &Row<'_>) -> Result<Workspace> {
+    Ok(Workspace {
+        id: r.get(0)?,
+        project_id: r.get(1)?,
+        name: r.get(2)?,
+        cwd: r.get(3)?,
+        kind: r.get(4)?,
+        archived: r.get(5)?,
+        background: r.get(6)?,
+    })
+}
+pub(crate) fn agent(r: &Row<'_>) -> Result<Agent> {
+    Ok(Agent {
+        id: r.get(0)?,
+        workspace_id: r.get(1)?,
+        provider: r.get(2)?,
+        model: r.get(3)?,
+        title: r.get(4)?,
+        status: r.get(5)?,
+        session_id: r.get(6)?,
+        parent_id: r.get(7)?,
+        background: r.get(8)?,
+        archived: r.get(9)?,
+        created: r.get(10)?,
+        updated: r.get(11)?,
+    })
+}
+pub(crate) fn event(r: &Row<'_>) -> Result<Event> {
+    let json: String = r.get(3)?;
+    let data = serde_json::from_str(&json).map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Text, Box::new(e))
+    })?;
+    Ok(Event {
+        agent_id: r.get(0)?,
+        seq: r.get(1)?,
+        kind: r.get(2)?,
+        data,
+        at: r.get(4)?,
+    })
+}
