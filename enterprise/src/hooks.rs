@@ -170,18 +170,25 @@ impl HookRuntime {
     }
 }
 
+/// Execution limits and signature trust always travel together.
+#[derive(Clone, Copy)]
+pub struct HookContext<'a> {
+    pub runtime: &'a HookRuntime,
+    pub trust: &'a HookTrust,
+}
+
 impl Gate<'_> {
     /// Only call with identity and current groups previously verified by the daemon.
     pub fn install_hook(
         &self,
-        runtime: &HookRuntime,
-        trust: &HookTrust,
+        context: HookContext<'_>,
         actor: &ManagedRequest<'_>,
         signed: &str,
         wasm: &[u8],
         approval: &str,
         now: i64,
     ) -> Result<HookManifest, StoreError> {
+        let HookContext { runtime, trust } = context;
         let manifest = trust.verify(signed, wasm)?;
         if actor.action != Action::HookInstall
             || manifest.organization_id != self.organization
@@ -247,14 +254,14 @@ impl Gate<'_> {
     /// No module is run unless the signed scope, event, and current machine policy all match.
     pub fn run_hook(
         &self,
-        runtime: &HookRuntime,
-        trust: &HookTrust,
+        context: HookContext<'_>,
         actor: &ManagedRequest<'_>,
         hook_id: &str,
         event: HookEvent,
         approval: Option<&str>,
         now: i64,
     ) -> Result<HookOutcome, StoreError> {
+        let HookContext { runtime, trust } = context;
         if actor.action != Action::HookExecute || !valid_id(hook_id) {
             return Err(StoreError::WrongScope);
         }

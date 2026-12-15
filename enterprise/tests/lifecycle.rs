@@ -761,15 +761,27 @@ fn signed_hook_needs_current_policy_and_cannot_import_or_exceed_sandbox_limits()
     );
     let install = request(&groups, Action::HookInstall, &resource);
     assert!(matches!(
-        gate.install_hook(&runtime, &trust, &install, &signed, &wasm, "", 100),
+        gate.install_hook(
+            pilsner_enterprise::hooks::HookContext {
+                runtime: &runtime,
+                trust: &trust
+            },
+            &install,
+            &signed,
+            &wasm,
+            "",
+            100
+        ),
         Err(StoreError::PolicyDenied)
     ));
     let mut altered = wasm.clone();
     altered.push(0);
     assert!(matches!(
         gate.install_hook(
-            &runtime,
-            &trust,
+            pilsner_enterprise::hooks::HookContext {
+                runtime: &runtime,
+                trust: &trust
+            },
             &install,
             &signed,
             &altered,
@@ -779,8 +791,10 @@ fn signed_hook_needs_current_policy_and_cannot_import_or_exceed_sandbox_limits()
         Err(StoreError::InvalidHook)
     ));
     gate.install_hook(
-        &runtime,
-        &trust,
+        pilsner_enterprise::hooks::HookContext {
+            runtime: &runtime,
+            trust: &trust,
+        },
         &install,
         &signed,
         &wasm,
@@ -791,8 +805,10 @@ fn signed_hook_needs_current_policy_and_cannot_import_or_exceed_sandbox_limits()
     let run = request(&groups, Action::HookExecute, &resource);
     assert_eq!(
         gate.run_hook(
-            &runtime,
-            &trust,
+            pilsner_enterprise::hooks::HookContext {
+                runtime: &runtime,
+                trust: &trust
+            },
             &run,
             "ok",
             HookEvent::WorktreeSetup,
@@ -804,8 +820,10 @@ fn signed_hook_needs_current_policy_and_cannot_import_or_exceed_sandbox_limits()
     );
     assert!(matches!(
         gate.run_hook(
-            &runtime,
-            &trust,
+            pilsner_enterprise::hooks::HookContext {
+                runtime: &runtime,
+                trust: &trust
+            },
             &run,
             "ok",
             HookEvent::BeforeAgentTurn,
@@ -816,8 +834,10 @@ fn signed_hook_needs_current_policy_and_cannot_import_or_exceed_sandbox_limits()
     ));
     assert!(matches!(
         gate.run_hook(
-            &runtime,
-            &trust,
+            pilsner_enterprise::hooks::HookContext {
+                runtime: &runtime,
+                trust: &trust
+            },
             &run,
             "ok",
             HookEvent::WorktreeSetup,
@@ -838,8 +858,10 @@ fn signed_hook_needs_current_policy_and_cannot_import_or_exceed_sandbox_limits()
     ] {
         let (signed, wasm, resource) = package(id, wat);
         gate.install_hook(
-            &runtime,
-            &trust,
+            pilsner_enterprise::hooks::HookContext {
+                runtime: &runtime,
+                trust: &trust,
+            },
             &request(&groups, Action::HookInstall, &resource),
             &signed,
             &wasm,
@@ -849,8 +871,10 @@ fn signed_hook_needs_current_policy_and_cannot_import_or_exceed_sandbox_limits()
         .unwrap();
         assert!(matches!(
             gate.run_hook(
-                &runtime,
-                &trust,
+                pilsner_enterprise::hooks::HookContext {
+                    runtime: &runtime,
+                    trust: &trust
+                },
                 &request(&groups, Action::HookExecute, &resource),
                 id,
                 HookEvent::WorktreeSetup,
@@ -866,8 +890,10 @@ fn signed_hook_needs_current_policy_and_cannot_import_or_exceed_sandbox_limits()
     );
     assert!(matches!(
         gate.install_hook(
-            &runtime,
-            &trust,
+            pilsner_enterprise::hooks::HookContext {
+                runtime: &runtime,
+                trust: &trust
+            },
             &request(&groups, Action::HookInstall, &resource),
             &signed,
             &wasm,

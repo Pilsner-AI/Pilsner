@@ -351,8 +351,10 @@ async fn install_hook(
                 resource: &resource,
             };
             Gate::new(&store, &org, &machine).install_hook(
-                &hooks.1,
-                &hooks.0,
+                crate::hooks::HookContext {
+                    runtime: &hooks.1,
+                    trust: &hooks.0,
+                },
                 &actor,
                 &body.signed,
                 &wasm,
