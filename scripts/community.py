@@ -15,6 +15,7 @@ ALLOW = [
     "tests/host_journey.py", "tests/index_journey.py", "tests/ssh_journey.py",
     "tests/pairing.py", "docs/upstream.md", "docs/recovery.md",
     "docs/architecture.md", "docs/protocol.md", "docs/security.md",
+    "docs/data-model.md", "docs/licensing.md", "sdk/typescript",
     "deploy/community",
 ]
 FORBIDDEN = {"enterprise", "commercial", "enterprise-host", ".github", ".git", ".env", "node_modules"}

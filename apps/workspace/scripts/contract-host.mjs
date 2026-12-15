@@ -28,7 +28,8 @@ async function rpc(type,params={}){
     if(!inbox.length)continue;
     const frame=WSOutboundMessageSchema.parse(inbox.shift());
     if(frame.message?.payload?.requestId===requestId){
-      assert.notEqual(frame.message.type,"error",type);
+      const expected=type==="create_agent_request" ? "status" : type.replace(/request$/,"response");
+      assert.equal(frame.message.type,expected,type);
       return frame.message.payload;
     }
   }

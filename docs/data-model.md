@@ -1,0 +1,29 @@
+# Host storage
+
+A dedicated private home contains data/pilsner.db, a runtime directory, durable
+identities, worktrees, logs and replaceable caches. SQLite uses foreign keys, WAL,
+a bounded busy timeout and transactional schema changes. Unsupported versions,
+unrecognized existing tables and invalid databases fail startup. See recovery.md.
+
+The host and migration crates share the following numbered schema transitions:
+
+| Version | Change |
+| --- | --- |
+| 1 | Host reader version, lexical project roots, workspaces, agents, timeline, queue, operations, pairings, schedules and import receipts |
+| 2 | Nullable agent mode; absent values do not alter legacy creation hashes |
+| 3 | Optional external client message ID distinct from the internal dispatch ID |
+
+Operation receipts bind kind and caller key to a body digest and a resource ID.
+A matching retry recovers the ID; a different body conflicts. A dispatch claims
+the next unheld row and appends its canonical user event transactionally. A
+terminal result retires the started row. Cancellation, failure and recovery
+hold remaining work. A new prompt does not unhold existing messages. A
+previously started external action is ambiguous after a crash. Never infer
+exactly-once external execution from an internal receipt.
+
+Imported pending records have a distinct inactive dispatch state. Original
+queue JSON, recipient counters and imported settings remain in import metadata.
+A byte-identical import is a read-only receipt lookup, including after subsequent
+target activity. Changed source snapshots cannot replace the destination.
+Automation, pairing and Hub use their own databases. Preserve these and the
+identities directory as part of a full backup.

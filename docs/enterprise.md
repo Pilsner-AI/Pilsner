@@ -1,0 +1,31 @@
+# Managed deployment
+
+Use the separate management binary and the official managed host from
+deploy/enterprise. See deploy/README.md and enterprise/README.md for trust
+files, identity setup, enrollment, signed leases, the console and collectors.
+Build enterprise-host/Cargo.toml with its own lockfile. Put the terminal worker
+next to the managed executable. The development composition uses a local
+management SQLite store, not a fleet-wide PostgreSQL control plane.
+
+Supply --deployment with the binding in deploy/enterprise/deployment.example.json,
+--home with a separate private host directory and an optional --listen address.
+Organization, machine, local subject/groups and repository scope are controlled by
+the deployment. Keep the trust file and management database protected. A relay
+device, an organization session and an independently authenticated local owner
+are separate identities. This governs Pilsner-mediated operations only.
+
+A policy must authorize the managed action and every applicable narrower scope.
+The daemon checks the bound principal when admitting a request and again before
+claiming a queued provider turn, including its effective provider and model.
+Invalid or expired policy while paid never grants Community access. If payment
+coverage expires, a managed session cannot gain local recovery authority in place.
+The owner must reconnect using the local credential. Resuming managed operations
+after renewal requires fresh authorization. Active provider cancellation is
+asynchronous and cannot undo an external action. Test this behavior with
+crates/daemon/tests/dispatch_policy.rs and the enterprise-host tests.
+
+Each enrolled execution identity consumes a machine slot. Viewer-only clients,
+agent count and individual users do not consume slots. The default policy lease
+is 24 hours, clipped to the license end. The installation receives verification
+keys, never the commercial signing key. Test issuer, management and host packages
+independently before a deployment rehearsal.

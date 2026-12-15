@@ -84,6 +84,10 @@ def validate(rows):
             raise SystemExit(f"incomplete entry: {row}")
         if row["status"] not in STATES or (row["status"] == "verified" and not row["evidence"]):
             raise SystemExit(f"invalid evidence: {row['id']}")
+        for proof in row.get("evidence", []):
+            path = (ROOT / proof).resolve()
+            if not path.is_relative_to(ROOT) or not path.is_file():
+                raise SystemExit(f"missing evidence: {row['id']} -> {proof}")
     if sum(r["id"].startswith("BUNDLE-") for r in rows) != 20:
         raise SystemExit("all 20 bundled registrations must be represented")
 

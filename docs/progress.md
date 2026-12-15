@@ -1,0 +1,43 @@
+# Integration evidence
+
+Development snapshot: 2026-12-15 UTC. The repository is a working development
+build. Do not describe it as release-qualified. See backlog.md for remaining gates.
+
+## What has run
+
+| Revision | Observation | Reproduction |
+| --- | --- | --- |
+| 3e84b4b | Probe fallback, invalid reload, receipt replay, restart, resumed agent and PTY, MCP and schedule invocation in isolated Linux homes | tests/host_journey.py |
+| ec95e1b | Production Expo bundle in Chromium: direct login, creation, streaming, mid-turn disconnect, canonical replay, follow-up; exactly two persisted user prompts | apps/workspace/scripts/smoke-host.mjs |
+| c40307c | Client permission denial, one-use native approval, wrong agent and replay refused | apps/workspace/scripts/contract-host.mjs and tests/host_journey.py |
+| 3f90d63 | Shared-root watcher, per-workspace conversations, file edits, archive and restore | tests/index_journey.py |
+| de31269 | Held prompts remain held after restart and new work; path and text search through the CLI | crates/storage/tests/host.rs and tests/index_journey.py |
+| 77eb9d3 | Signed policy, identity, enrollment, approval, hooks and audit checks; 15 tests with managed-hooks | enterprise/tests and enterprise/src |
+| 993cc3b | Test Checkout, invoice reconciliation and offline fulfillment using loopback fixtures | commercial/billing/tests/payment.rs |
+| 645ed81 | Repeat import, supported native handles, disabled schedules, raw queue metadata, rollback | crates/migration/tests/import.rs |
+| 9572c4e | Rust sidebar and Command Center used in Chromium; WASM parity fixture | apps/workspace/packages/app/src/runtime/workspace-engine.test.ts |
+| d6b7b8f | SSH framing and cleanup via a stand-in executable; revoking turn authority while a prompt waits leaves it held | tests/ssh_journey.py and crates/daemon/tests/dispatch_policy.rs |
+| 47f6092 | Review and adopt disabled schedules, safe refusal, no automatic dispatch, and tombstones | crates/automation/tests/imports.rs |
+| c0998b0 | Sparse sidebar update and clean TypeScript fixture repair; 77 Rust workspace tests passed, one external PostgreSQL test ignored | cargo test --locked --workspace |
+
+The Rust tests and WebSocket contract run against synthetic providers, temporary
+worktrees and loopback services. The SSH fixture does not contact a real SSH server.
+The relay journey runs two isolated homes. A separate PostgreSQL 16.16 fixture
+exercised Hub using two connections. Identity and SIEM tests use local substitutes;
+the billing journey does not charge a card.
+
+The self-hosted runner jobs have been exercised as local Docker commands. The
+offline export built at 3f90d63. The fresh client pipeline at 77eb9d3 passed 1,210
+protocol tests plus Expo/WASM export and browser tests. Deployment validation
+included Compose, Helm renders, systemd verification and restricted containers for
+the host, Hub, relay, management and managed host. These are not GitHub run records.
+The repository deploy key allows push but not Actions or repository administration.
+
+## Reproduce
+
+Run the locked checks in README.md, then the host, index, pairing and SSH Python
+journeys with the built CLI as their only argument. For browser testing use Node
+22, building the client first as documented in parity.md. Build the whole Rust
+workspace for the terminal, relay, MCP and automation companion binaries.
+Use a short temporary path on Unix for terminal worker sockets. Integration logs
+and local benchmark data belong under the build volume, never in customer homes.

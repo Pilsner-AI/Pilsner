@@ -1,0 +1,34 @@
+# Host contracts
+
+Connect to /ws and begin with a version 1 hello and a nonempty clientId.
+Development clients use a localCredential or password auth payload. An official
+managed host can accept an organization session. The first successful response
+is a session frame whose message is status with payload.status = server_info.
+Send only features negotiated on that specific socket. The host caps serialized
+JSON output at 64 MiB and applies a ten-second send timeout.
+
+Native actions use message type pilsner.request, action, args, requestId and
+idempotencyKey. An accepted reply uses pilsner.response and payload.result.
+Use the same key with the same inputs after an ambiguous creation result. The
+Rust SDK correlates responses, and the CLI exposes --key. SSH carries this
+subset with a bounded length prefix; see crates/client/SSH.md.
+
+The compatibility codec is apps/workspace/packages/protocol/src/messages.ts.
+Legacy create_agent_request receives status agent_created or agent_create_failed;
+agent.create.request receives agent.create.response. Preserve clientMessageId
+separately from internal queue IDs. Reconciliation uses timeline epochs and
+sequence windows. A stale epoch requests a reset. On reconnect, reestablish
+agent.timeline.set_subscription.request and page from the last confirmed cursor.
+Browser canonical history can be projected by the Rust worker. Requests to
+refresh provider snapshots acknowledge first and later return the catalog.
+
+A live permission uses agent_permission_request and a matching
+agent_permission_response. Requests are scoped to a running provider and an
+agent. Supported decisions are allow once, deny and cancel. A resolved ID cannot
+be replayed. Updated provider policy or substituted tool inputs are unsupported.
+The response does not prove that a tool executed.
+
+See the terminal-bridge, workspace-bridge, indexer and host-links crate READMEs
+for binary, directory and relay contracts. The Hub HTTP API is documented in
+crates/hub/README.md. The compatibility ledger records individual frame tests;
+passing one codec case does not qualify every client or the entire workflow.

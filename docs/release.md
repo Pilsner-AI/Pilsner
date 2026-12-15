@@ -1,0 +1,25 @@
+# Distribution checks
+
+Work from a reviewed commit on main. The self-hosted jobs and their local Docker
+wrappers are under .github/workflows and scripts/ci. They install dependencies
+separately from the offline test stages. Use the pinned toolchains and the lockfile
+of every independent workspace. A green local fixture is not evidence of an
+authenticated vendor, native device or GitHub-hosted job.
+
+Generate a fresh directory with python3 scripts/community.py OUTPUT --ref COMMIT.
+Check SOURCE.sha256, inspect the allowlist, and build and run the exported checkout
+without any private tree on the source path. scripts/ci/export.sh checks the offline
+build. Run the native CLI/PTY, SSH, pairing, index and browser journeys against the
+exported binaries too. Use a clean public history, never the private branch history.
+
+Keep management and managed-host artifacts separate. Do not ship commercial
+billing, issuance, signing keys or operational records in any customer artifact.
+Verify license notices and third-party attribution for each installer and image.
+
+Before a candidate, run python3 scripts/parity.py --release and close every
+required gap. Require recovery and migration rehearsals, live integrations,
+performance and 24-hour stability evidence, managed downgrade and reactivation,
+payment lifecycle in test mode, supported native platforms, install/update
+and rollback, documented operations, branding, price and legal approval.
+Release manifests, production signatures and public publication are gated.
+No development job publishes or charges customers.

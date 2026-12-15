@@ -1,0 +1,22 @@
+# Remaining acceptance work
+
+Read progress.md first. Keep verification granular in parity.json. Run
+scripts/parity.py --release to see whether the evidence gate is open. One
+row can refer to a protocol frame, screen or entire integration; counts
+are not a percent-complete estimate.
+
+| Milestone | Remaining work, in dependency order |
+| --- | --- |
+| M0 | Verify private GitHub runner scheduling, dependency snapshot submission, Dependabot execution and repository security switches using repository administration access. Complete reference captures, attribution inventory and upstream baselines. |
+| M1 | Complete capability/version negotiation and migration interoperability with both reference releases, resource diagnostics, upgrade backup and crash injection. Validate physical-socket fairness under large transfers. |
+| M2 | Connect remaining provider-specific options, custom ACP probes and usage sources. Finish live queue steering/interrupt semantics, rewind, child sessions, runtime resumption and permission coverage. Close graphical worktree/service and forge gaps. Exercise real vendor setups on test accounts. |
+| M3 | Complete native bindings, draft/cache recovery, incremental paging, Markdown, tabs, browser surfaces, source control review and remaining desktop/mobile interaction paths. Profile representative projects. |
+| M4 | Finish bundled usage/tunnel equivalents, voice, notifications, mobile packaging, SDK compatibility, cross-host workflows and background helpers. Validate very large, interrupted, and mixed-provider imports, including client exports and unsupported native references. |
+| M5 | Finish Hub outbound messages, OAuth, gateway integrations, richer calendar scheduling, membership, legacy import and deployment restoration. Qualify real integrations and shared PostgreSQL. |
+| M6 | Complete managed fleet distribution, organization bootstrap, delegated role coverage, central PostgreSQL, identity-provider qualification and console workflows. Verify cross-host authority changes. |
+| M7 | Enforce the complete hook event list and controlled rollout, review policy simulator coverage, content auditing, preservation holds and collector outage/capacity/retention tests. Verify 1,000 enrolled hosts. |
+| M8 | Connect independent automatic fulfillment, customer onboarding/recovery and invoice workflows. Verify paid revisions and machine replacement across offline installations, Stripe test mode and end-to-end renewal/cancellation. No live purchases. |
+| M9 | Run all performance and durability gates, native OS/device qualification and signed update rehearsal. Close remaining parity and licensing evidence; confirm pricing, seller, branding and distribution before publishing. |
+
+Vendor-operated remote control and managed cloud agents (M10 and M11) are
+deferred. They are not prerequisites for any self-hosted build.

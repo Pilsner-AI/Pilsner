@@ -70,11 +70,19 @@ host account. See [host access](docs/security.md).
 ## Other components
 
 - [Workspace operations](crates/workspaces/README.md)
+- [File and conversation search](crates/indexer/README.md)
+- [SSH](crates/client/SSH.md) and [paired hosts](crates/host-links/README.md)
+- [Forge configuration](crates/forge/README.md)
 - [Hub](crates/hub/README.md)
 - [Relay](crates/relay/README.md)
 - [MCP](crates/mcp/README.md)
 - [Local schedules](crates/automation/README.md)
 - [Import](crates/migration/README.md) and [recovery](docs/recovery.md)
+
+Use `pilsner search WORKSPACE_ID QUERY` for file contents. Add `--scope paths`
+or `--scope conversations` to change indexes. Use `pilsner permission list AGENT_ID`
+to inspect a waiting request and `pilsner permission resolve AGENT_ID REQUEST_ID deny`
+to refuse it. The other choices are `allow-once` and `cancel`, when supported.
 
 Run `cargo test --locked --workspace` and
 `python3 tests/host_journey.py target/debug/pilsner` on Linux. The latter

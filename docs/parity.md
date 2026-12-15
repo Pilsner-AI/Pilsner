@@ -25,6 +25,14 @@ Install the client with `npm --prefix apps/workspace ci`, then
     node apps/workspace/scripts/smoke-host.mjs target/debug/pilsner
 
 The contract test checks inbound and outbound messages against pinned schemas.
-The browser test requires Chrome and uses an isolated loopback host, generated
-password and empty user profile. It tests authentication and project discovery.
-It does not imply all inherited controls are implemented on the Rust host.
+The browser test requires Chrome, Python and an isolated loopback host. It uses
+a generated password and an empty user profile. It verifies workspace selection,
+WASM projections, legacy agent creation, streamed output, a deliberate disconnect,
+recovery without duplicates and a second prompt. The contract test checks both
+creation protocols, the expected response discriminator for each correlated
+request, editor revision conflicts, a permission denial and terminal replay.
+
+For WIRE rows, verified means a codec roundtrip against the pinned v0.21.3
+client using the referenced test. It does not qualify the full feature on every
+platform. Evidence paths are validated against the tree. The release check
+must pass separately from ordinary development CI.
