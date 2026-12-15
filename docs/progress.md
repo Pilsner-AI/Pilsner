@@ -39,7 +39,10 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 | 46b9436 | Production Chromium restored the selected prompt, replayed a fresh profile and continued on a verified synthetic fork. The CLI recovered an unacknowledged fork after restart without repeating it. | apps/workspace/scripts/smoke-rewind.mjs and tests/rewind_journey.py |
 | 2ac0945 | Nine Rust tests, 29 app tests and a 20,000-prompt outline lookup comparison using WASM. | docs/client-engine.md |
 | cee5984 | 18 Enterprise tests with managed hooks, including retry on outage and cancellation during fleet refresh. | docs/fleet-refresh.md |
-| Native usage | The pinned WebSocket decoder accepted live Codex context snapshots, replacement with missing counters, turn completion and persistent agent views. Rewind recovered the prior sample. | apps/workspace/scripts/contract-host.mjs and crates/storage/tests/host.rs |
+| cb3216a | The pinned WebSocket decoder accepted live Codex context snapshots, replacement with missing counters, turn completion and persistent agent views. Rewind recovered the prior sample. | apps/workspace/scripts/contract-host.mjs and crates/storage/tests/host.rs |
+| 41bd18c | Pi, Oh My Pi and OpenCode native usage from synthetic RPC and CLI streams; 14 provider tests | crates/providers/tests/streams.rs and docs/provider-usage.md |
+| 70bf254 | Same-batch live reconciliation: 10 engine tests, 294 app tests with two skips, release WASM and type checking | docs/client-engine.md |
+| feb8c17 | 19 Enterprise tests with managed hooks including two audit sinks, backlog exhaustion, restart and recovery. The clean Community export matched 6,315 checksums after 126 tests and six CLI journeys. Production Chromium passed host, queue and rewind journeys against the exported binary. Four PostgreSQL cases need their separate fixture. | docs/audit-recovery.md, scripts/community.py and apps/workspace/scripts |
 
 The Rust tests and WebSocket contract run against synthetic providers, temporary
 worktrees and loopback services. The SSH fixture does not contact a real SSH server.

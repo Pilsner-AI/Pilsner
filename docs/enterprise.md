@@ -29,3 +29,8 @@ agent count and individual users do not consume slots. The default policy lease
 is 24 hours, clipped to the license end. The installation receives verification
 keys, never the commercial signing key. Test issuer, management and host packages
 independently before a deployment rehearsal.
+
+Run the machine refresh process under a supervisor as described in
+fleet-refresh.md. To prevent pruning while required collectors are offline,
+configure a bounded audit outbox before relying on delivery. See audit-recovery.md
+for the behavior at capacity and the recovery procedure.
