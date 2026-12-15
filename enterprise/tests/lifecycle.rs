@@ -81,6 +81,7 @@ fn lease() -> PolicyLease {
                 effect: Effect::Deny,
             },
         ],
+        restrictions: Vec::new(),
     }
 }
 
@@ -430,4 +431,126 @@ fn machine_enrollment_is_one_time_bound_to_key_and_removed_with_slot() {
         .unwrap();
     assert_eq!(db.machine_identity("alpha", "one", 116).unwrap(), None);
     assert!(db.mint_enrollment("alpha", "one", 10, 116).is_ok());
+}
+
+#[test]
+fn layered_policy_restricts_in_order_and_cannot_approve_sensitive_actions_offline() {
+    use pilsner_enterprise::gate::{Access, Action, Gate, ManagedRequest, Restriction, Scope};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let db = store(&tmp.path().join("gate.sqlite"));
+    let groups = BTreeSet::from(["developers".into(), "audited".into()]);
+    let request = |action, resource| ManagedRequest {
+        subject: "member",
+        groups: &groups,
+        repository: Some("repo"),
+        action,
+        resource,
+    };
+    let gate = Gate::new(&db, "alpha", "one");
+    assert_eq!(
+        gate.managed(100, &request(Action::AgentPrompt, "repo/agent")),
+        Access::UseCommunityAuthorization
+    );
+    db.install_license("alpha", &envelope(Domain::License, &terms()), 100)
+        .unwrap();
+    assert_eq!(
+        gate.managed(100, &request(Action::AgentPrompt, "repo/agent")),
+        Access::DenyManaged
+    );
+    let rule = |scope, action: &str, resource: &str, effect, live_approval| Restriction {
+        scope,
+        live_approval,
+        rule: Rule {
+            subject: "*".into(),
+            action: action.into(),
+            resource: resource.into(),
+            effect,
+        },
+    };
+    let mut signed = lease();
+    signed.rules.clear();
+    signed.restrictions = vec![
+        rule(Scope::Organization, "*", "repo/*", Effect::Allow, false),
+        rule(
+            Scope::Organization,
+            "agent_prompt",
+            "repo/secret",
+            Effect::Deny,
+            false,
+        ),
+        rule(
+            Scope::Group("developers".into()),
+            "agent_prompt",
+            "repo/*",
+            Effect::Allow,
+            false,
+        ),
+        rule(
+            Scope::Group("audited".into()),
+            "agent_prompt",
+            "repo/live",
+            Effect::Allow,
+            true,
+        ),
+        rule(
+            Scope::Group("audited".into()),
+            "agent_prompt",
+            "repo/agent",
+            Effect::Allow,
+            false,
+        ),
+        rule(
+            Scope::Repository("repo".into()),
+            "agent_prompt",
+            "repo/stopped",
+            Effect::Deny,
+            false,
+        ),
+        rule(
+            Scope::Machine("one".into()),
+            "agent_prompt",
+            "repo/*",
+            Effect::Allow,
+            false,
+        ),
+    ];
+    db.install_policy("alpha", "one", &envelope(Domain::PolicyLease, &signed), 100)
+        .unwrap();
+    assert_eq!(
+        gate.managed(100, &request(Action::AgentPrompt, "repo/agent")),
+        Access::AllowManaged
+    );
+    assert_eq!(
+        gate.managed(100, &request(Action::AgentPrompt, "repo/secret")),
+        Access::DenyManaged
+    );
+    assert_eq!(
+        gate.managed(100, &request(Action::AgentPrompt, "repo/stopped")),
+        Access::DenyManaged
+    );
+    assert_eq!(
+        gate.managed(100, &request(Action::AgentPrompt, "repo/elsewhere")),
+        Access::DenyManaged
+    );
+    assert_eq!(
+        gate.managed(100, &request(Action::AgentPrompt, "repo/live")),
+        Access::LiveApprovalRequired
+    );
+    assert_eq!(
+        gate.managed(100, &request(Action::PermissionGrant, "repo/agent")),
+        Access::LiveApprovalRequired
+    );
+    assert_eq!(
+        gate.managed(149, &request(Action::AgentPrompt, "repo/agent")),
+        Access::AllowManaged
+    );
+    assert_eq!(
+        gate.managed(150, &request(Action::AgentPrompt, "repo/agent")),
+        Access::DenyManaged
+    );
+    assert_eq!(
+        gate.managed(200, &request(Action::AgentPrompt, "repo/agent")),
+        Access::UseCommunityAuthorization
+    );
 }

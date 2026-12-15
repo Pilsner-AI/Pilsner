@@ -1,4 +1,8 @@
-use crate::{Domain, LicenseError, Trust, valid_id};
+use crate::{
+    Domain, LicenseError, Trust,
+    gate::{ManagedRequest, Restriction, combine},
+    valid_id,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -16,6 +20,8 @@ pub struct PolicyLease {
     pub issued_at: i64,
     pub expires_at: i64,
     pub rules: Vec<Rule>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub restrictions: Vec<Restriction>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -41,9 +47,10 @@ pub enum Decision {
     Deny,
     Community,
     LeaseUnavailable,
+    LiveApprovalRequired,
 }
 
-fn valid_resource(subject: &str) -> bool {
+pub(crate) fn valid_resource(subject: &str) -> bool {
     !subject.is_empty()
         && subject.len() <= 512
         && subject
@@ -51,8 +58,20 @@ fn valid_resource(subject: &str) -> bool {
             .all(|segment| valid_id(segment) && !matches!(segment, "." | ".."))
 }
 
-fn resource_scope(rule: &str) -> bool {
+pub(crate) fn resource_scope(rule: &str) -> bool {
     rule == "*" || rule.strip_suffix("/*").is_some_and(valid_resource) || valid_resource(rule)
+}
+
+pub(crate) fn rule_matches(rule: &Rule, subject: &str, action: &str, resource: &str) -> bool {
+    (rule.subject == "*" || rule.subject == subject)
+        && (rule.action == "*" || rule.action == action)
+        && (rule.resource == "*"
+            || rule.resource == resource
+            || rule.resource.strip_suffix("/*").is_some_and(|prefix| {
+                resource
+                    .strip_prefix(prefix)
+                    .is_some_and(|suffix| suffix.starts_with('/'))
+            }))
 }
 
 impl PolicyLease {
@@ -74,7 +93,11 @@ impl PolicyLease {
         {
             return Err(LicenseError::InvalidTerms("invalid lease time range"));
         }
-        if self.rules.len() > 512
+        if self.rules.len() + self.restrictions.len() > 512
+            || self
+                .restrictions
+                .iter()
+                .any(|restriction| !restriction.validate())
             || self.rules.iter().any(|rule| {
                 !(rule.subject == "*" || valid_id(&rule.subject))
                     || !(rule.action == "*" || valid_id(&rule.action))
@@ -88,22 +111,16 @@ impl PolicyLease {
 
     /// Explicit denies win; no match is deny. Resource prefix scopes match descendants only.
     pub fn decision(&self, subject: &str, action: &str, resource: &str) -> Decision {
-        if !valid_id(subject) || !valid_id(action) || !valid_resource(resource) {
+        if !self.restrictions.is_empty()
+            || !valid_id(subject)
+            || !valid_id(action)
+            || !valid_resource(resource)
+        {
             return Decision::Deny;
         }
         let mut decision = Decision::Deny;
         for rule in &self.rules {
-            let resource_matches = rule.resource == "*"
-                || rule.resource == resource
-                || rule.resource.strip_suffix("/*").is_some_and(|prefix| {
-                    resource
-                        .strip_prefix(prefix)
-                        .is_some_and(|suffix| suffix.starts_with('/'))
-                });
-            if (rule.subject == "*" || rule.subject == subject)
-                && (rule.action == "*" || rule.action == action)
-                && resource_matches
-            {
+            if rule_matches(rule, subject, action, resource) {
                 match rule.effect {
                     Effect::Deny => return Decision::Deny,
                     Effect::Allow => decision = Decision::Allow,
@@ -111,6 +128,10 @@ impl PolicyLease {
             }
         }
         decision
+    }
+
+    pub fn managed_decision(&self, request: &ManagedRequest<'_>) -> Decision {
+        combine(&self.rules, &self.restrictions, &self.machine_id, request)
     }
 }
 

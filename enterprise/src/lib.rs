@@ -1,9 +1,14 @@
 #![forbid(unsafe_code)]
 
+mod console;
 pub mod enrollment;
+pub mod gate;
 pub mod http;
+pub mod identity;
 pub mod license;
 pub mod policy;
+mod scim;
+pub mod sso;
 pub mod store;
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};

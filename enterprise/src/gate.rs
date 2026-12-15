@@ -1,0 +1,217 @@
+use crate::{
+    policy::{Decision, Effect, Rule, resource_scope, rule_matches, valid_resource},
+    store::Store,
+    valid_id,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Action {
+    WorkspaceCreate,
+    WorkspaceOpen,
+    WorkspaceArchive,
+    WorkspaceSetup,
+    WorktreeCreate,
+    WorktreeOpen,
+    WorktreeArchive,
+    WorktreeSetup,
+    AgentCreate,
+    AgentResume,
+    AgentPrompt,
+    AgentTurn,
+    AgentCancel,
+    ToolRequest,
+    ToolResult,
+    PermissionGrant,
+    TerminalCreate,
+    TerminalInput,
+    GitChange,
+    ScheduleDispatch,
+    HubDispatch,
+    ProviderChoice,
+    ModelChoice,
+    MembershipChange,
+    PolicyChange,
+}
+
+impl Action {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::WorkspaceCreate => "workspace_create",
+            Self::WorkspaceOpen => "workspace_open",
+            Self::WorkspaceArchive => "workspace_archive",
+            Self::WorkspaceSetup => "workspace_setup",
+            Self::WorktreeCreate => "worktree_create",
+            Self::WorktreeOpen => "worktree_open",
+            Self::WorktreeArchive => "worktree_archive",
+            Self::WorktreeSetup => "worktree_setup",
+            Self::AgentCreate => "agent_create",
+            Self::AgentResume => "agent_resume",
+            Self::AgentPrompt => "agent_prompt",
+            Self::AgentTurn => "agent_turn",
+            Self::AgentCancel => "agent_cancel",
+            Self::ToolRequest => "tool_request",
+            Self::ToolResult => "tool_result",
+            Self::PermissionGrant => "permission_grant",
+            Self::TerminalCreate => "terminal_create",
+            Self::TerminalInput => "terminal_input",
+            Self::GitChange => "git_change",
+            Self::ScheduleDispatch => "schedule_dispatch",
+            Self::HubDispatch => "hub_dispatch",
+            Self::ProviderChoice => "provider_choice",
+            Self::ModelChoice => "model_choice",
+            Self::MembershipChange => "membership_change",
+            Self::PolicyChange => "policy_change",
+        }
+    }
+
+    const fn intrinsically_live(self) -> bool {
+        matches!(
+            self,
+            Self::PermissionGrant | Self::MembershipChange | Self::PolicyChange
+        )
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(tag = "type", content = "id", rename_all = "snake_case")]
+pub enum Scope {
+    Organization,
+    Group(String),
+    Repository(String),
+    Machine(String),
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Restriction {
+    pub scope: Scope,
+    pub rule: Rule,
+    #[serde(default)]
+    pub live_approval: bool,
+}
+
+impl Restriction {
+    pub(crate) fn validate(&self) -> bool {
+        let scope_valid = match &self.scope {
+            Scope::Organization => true,
+            Scope::Group(id) | Scope::Repository(id) | Scope::Machine(id) => valid_id(id),
+        };
+        scope_valid
+            && (self.rule.subject == "*" || valid_id(&self.rule.subject))
+            && (self.rule.action == "*" || valid_id(&self.rule.action))
+            && resource_scope(&self.rule.resource)
+    }
+}
+
+pub struct ManagedRequest<'a> {
+    pub subject: &'a str,
+    pub groups: &'a BTreeSet<String>,
+    pub repository: Option<&'a str>,
+    pub action: Action,
+    pub resource: &'a str,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Access {
+    UseCommunityAuthorization,
+    AllowManaged,
+    DenyManaged,
+    LiveApprovalRequired,
+}
+
+pub struct Gate<'a> {
+    store: &'a Store,
+    organization: &'a str,
+    machine: &'a str,
+}
+
+impl<'a> Gate<'a> {
+    pub fn new(store: &'a Store, organization: &'a str, machine: &'a str) -> Self {
+        Self {
+            store,
+            organization,
+            machine,
+        }
+    }
+
+    /// Use only for provider-verified managed requests. Local owner recovery uses the
+    /// caller's independent local authentication and does not enter this path.
+    pub fn managed(&self, now: i64, request: &ManagedRequest<'_>) -> Access {
+        match self
+            .store
+            .evaluate_managed(self.organization, self.machine, request, now)
+        {
+            Ok(Decision::Community) => Access::UseCommunityAuthorization,
+            Ok(Decision::Allow) => Access::AllowManaged,
+            Ok(Decision::LiveApprovalRequired) => Access::LiveApprovalRequired,
+            Ok(Decision::Deny | Decision::LeaseUnavailable) | Err(_) => Access::DenyManaged,
+        }
+    }
+}
+
+/// Every participating layer can only restrict. Within a layer denies always
+/// win, and a matching layer allow-list restricts the result to its resources.
+pub(crate) fn combine(
+    legacy: &[Rule],
+    restrictions: &[Restriction],
+    machine: &str,
+    request: &ManagedRequest<'_>,
+) -> Decision {
+    let action = request.action.as_str();
+    if !valid_id(request.subject)
+        || !valid_resource(request.resource)
+        || request.repository.is_some_and(|repo| !valid_id(repo))
+    {
+        return Decision::Deny;
+    }
+    let mut layers: BTreeMap<Scope, Vec<(&Rule, bool)>> = BTreeMap::from([(
+        Scope::Organization,
+        legacy.iter().map(|rule| (rule, false)).collect(),
+    )]);
+    for restriction in restrictions {
+        let relevant = match &restriction.scope {
+            Scope::Organization => true,
+            Scope::Group(group) => request.groups.contains(group),
+            Scope::Repository(repo) => request.repository == Some(repo),
+            Scope::Machine(target) => machine == target,
+        };
+        if relevant {
+            layers
+                .entry(restriction.scope.clone())
+                .or_default()
+                .push((&restriction.rule, restriction.live_approval));
+        }
+    }
+    let mut require_live = request.action.intrinsically_live();
+    for (scope, rules) in layers {
+        let mut explicit_allow_list = false;
+        let mut accepted = false;
+        for (rule, live) in rules {
+            if !(rule.subject == "*" || rule.subject == request.subject)
+                || !(rule.action == "*" || rule.action == action)
+            {
+                continue;
+            }
+            explicit_allow_list |= rule.effect == Effect::Allow;
+            if rule_matches(rule, request.subject, action, request.resource) {
+                if rule.effect == Effect::Deny {
+                    return Decision::Deny;
+                }
+                accepted = true;
+                require_live |= live;
+            }
+        }
+        if !accepted && (scope == Scope::Organization || explicit_allow_list) {
+            return Decision::Deny;
+        }
+    }
+    if require_live {
+        Decision::LiveApprovalRequired
+    } else {
+        Decision::Allow
+    }
+}

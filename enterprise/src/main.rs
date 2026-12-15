@@ -7,6 +7,7 @@ use pilsner_enterprise::{
     http::{Management, Role, ScopedCredential, hex32, utc_seconds},
     license::LicenseVerifier,
     policy::PolicyVerifier,
+    sso::{Provider, Sso},
     store::Store,
 };
 use serde::Deserialize;
@@ -85,11 +86,23 @@ enum Command {
         organization: String,
         machine: String,
     },
+    LinkIdentity {
+        organization: String,
+        provider: String,
+        subject: String,
+        user: String,
+    },
+    RevokeSessions {
+        organization: String,
+        user: String,
+    },
     Serve {
         #[arg(long, default_value = "127.0.0.1:8890")]
         listen: SocketAddr,
         #[arg(long)]
         credentials_file: PathBuf,
+        #[arg(long)]
+        sso_file: Option<PathBuf>,
     },
 }
 
@@ -261,10 +274,23 @@ async fn main() -> Result<()> {
             organization,
             machine,
         } => print(store.reset_enrollment(&organization, &machine, now)?),
+        Command::LinkIdentity {
+            organization,
+            provider,
+            subject,
+            user,
+        } => {
+            store.link_identity(&organization, &provider, &subject, &user, now)?;
+            print(serde_json::json!({"linked":true}))
+        }
+        Command::RevokeSessions { organization, user } => {
+            print(store.revoke_sessions(&organization, &user, now)?)
+        }
         Command::MachineKey { .. } | Command::EnrollmentProof { .. } => unreachable!(),
         Command::Serve {
             listen,
             credentials_file,
+            sso_file,
         } => {
             ensure!(
                 listen.ip().is_loopback(),
@@ -278,7 +304,22 @@ async fn main() -> Result<()> {
                     ScopedCredential::new(entry.organization_id, entry.role, &entry.token_sha256)
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            let app = Management::new(Arc::new(store), credentials)?.router();
+            let store = Arc::new(store);
+            let mut app = Management::new(store.clone(), credentials)?.router();
+            if let Some(sso_file) = sso_file {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let metadata = fs::metadata(&sso_file)?;
+                    ensure!(
+                        metadata.is_file() && metadata.permissions().mode() & 0o077 == 0,
+                        "SSO configuration must be a private regular file"
+                    );
+                }
+                let providers: Vec<Provider> =
+                    serde_json::from_str(&read(&sso_file)?).context("invalid SSO configuration")?;
+                app = app.merge(Sso::new(store, providers, utc_seconds)?.router());
+            }
             let listener = tokio::net::TcpListener::bind(listen).await?;
             axum::serve(listener, app)
                 .with_graceful_shutdown(async {
