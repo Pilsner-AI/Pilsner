@@ -1,4 +1,5 @@
 use super::{Connection, Fault, Result, Store, model, now_ms, params, require_org};
+use crate::database::Param;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -53,7 +54,7 @@ impl Order {
         let sequence = format!("{stamp} {direction},r.id");
         if self.0 == Sort::Status {
             (
-                format!("{STATUS_RANK}{op}?15 OR ({STATUS_RANK}=?15 AND ({date}))"),
+                format!("{STATUS_RANK}{op}?13 OR ({STATUS_RANK}=?13 AND ({date}))"),
                 format!("{STATUS_RANK} {direction},{sequence}"),
             )
         } else {
@@ -68,7 +69,7 @@ pub(crate) struct Window {
     cursor: Option<(i64, String)>,
     rank: Option<i64>,
     order: Order,
-    source: Option<String>,
+    providers: Vec<&'static str>,
     since: Option<i64>,
     search: Option<String>,
     paged: bool,
@@ -76,7 +77,7 @@ pub(crate) struct Window {
 
 #[derive(Default)]
 pub(crate) struct Filters<'a> {
-    pub status: Option<&'a str>,
+    pub statuses: Vec<&'a str>,
     pub trigger: Option<&'a str>,
     pub reason: Option<&'a str>,
     pub daemon: Option<&'a str>,
@@ -98,7 +99,7 @@ impl Window {
             cursor: None,
             rank: None,
             order: Order::default(),
-            source: None,
+            providers: Vec::new(),
             since: None,
             search: None,
             paged: false,
@@ -142,14 +143,7 @@ impl Window {
                 Ok((stamp, id))
             })
             .transpose()?;
-        let source = match provider {
-            None => None,
-            Some(
-                kind @ ("github" | "discord" | "slack" | "linear" | "schedule" | "webhook"
-                | "manual"),
-            ) => Some(format!("{kind}.%")),
-            _ => return Err(Fault::Invalid("Unknown activity provider.".into())),
-        };
+        let providers = parse_choices(provider, PROVIDERS, "provider")?;
         let days = match range {
             None | Some("all") => None,
             Some("24h") => Some(1),
@@ -163,7 +157,7 @@ impl Window {
             cursor,
             rank,
             order,
-            source,
+            providers,
             since: days.map(|days| now_ms().saturating_sub(days * 86_400_000)),
             search: search_pattern(search)?,
             paged: true,
@@ -179,33 +173,55 @@ impl Window {
     ) -> Result<Vec<Value>> {
         let after = self.cursor.as_ref().map(|(stamp, _)| *stamp);
         let id = self.cursor.as_ref().map(|(_, id)| id.as_str());
-        let (seek, order) = self.order.sql("r.created_ms", 6, 7);
+        let (seek, order) = self.order.sql("r.created_ms", 5, 6);
+        let mut params = params![
+            org,
+            self.limit,
+            self.offset,
+            summary,
+            after,
+            id,
+            self.since,
+            filters.trigger,
+            filters.daemon,
+            filters.worker,
+            self.search.as_deref(),
+            self.paged,
+            self.rank,
+        ]
+        .to_vec();
+        let statuses = any_of(
+            "r.state",
+            "=",
+            filters.statuses.iter().copied(),
+            &mut params,
+        );
+        let providers = self.provider_predicate("e.source", &mut params);
         Ok(conn.query(
             &format!("SELECT r.id,r.trigger_name,r.trigger_revision,r.workspace,r.state,
             r.created_ms,r.deadline_ms,r.status_changed_ms,r.attempts,
-            CASE WHEN ?5 THEN NULL ELSE r.details END,e.source,o.state,o.attempts,w.name,
+            CASE WHEN ?4 THEN NULL ELSE r.details END,e.source,o.state,o.attempts,w.name,
             {STATUS_RANK} FROM runs r
             JOIN receipts e ON r.receipt=e.id LEFT JOIN reply_outbox o ON o.run_id=r.id AND o.org=r.org
-            LEFT JOIN workers w ON ?14 AND w.id=r.worker AND w.org=r.org
-            WHERE r.org=?1 AND (CAST(?4 AS TEXT) IS NULL OR r.state=?4)
-                AND (CAST(?6 AS BIGINT) IS NULL OR ({seek}))
-                AND (CAST(?15 AS BIGINT) IS NULL OR ?15 BETWEEN 0 AND 8)
-                AND (CAST(?8 AS TEXT) IS NULL OR e.source LIKE ?8)
-                AND (CAST(?9 AS BIGINT) IS NULL OR r.created_ms>=?9)
-                AND (CAST(?10 AS TEXT) IS NULL OR r.trigger_name=?10)
-                AND (CAST(?11 AS TEXT) IS NULL OR w.id=?11)
-                AND (CAST(?12 AS TEXT) IS NULL OR w.name=?12)
-                AND (CAST(?13 AS TEXT) IS NULL OR
-                    LOWER(r.id) LIKE LOWER(?13) ESCAPE '!' OR
-                    LOWER(e.id) LIKE LOWER(?13) ESCAPE '!' OR
-                    LOWER(r.trigger_name) LIKE LOWER(?13) ESCAPE '!' OR
-                    LOWER(r.workspace) LIKE LOWER(?13) ESCAPE '!' OR
-                    LOWER(r.state) LIKE LOWER(?13) ESCAPE '!' OR
-                    LOWER(e.source) LIKE LOWER(?13) ESCAPE '!' OR
-                    LOWER(w.name) LIKE LOWER(?13) ESCAPE '!')
+            LEFT JOIN workers w ON ?12 AND w.id=r.worker AND w.org=r.org
+            WHERE r.org=?1
+                AND (CAST(?5 AS BIGINT) IS NULL OR ({seek}))
+                AND (CAST(?13 AS BIGINT) IS NULL OR ?13 BETWEEN 0 AND 8)
+                AND (CAST(?7 AS BIGINT) IS NULL OR r.created_ms>=?7)
+                AND (CAST(?8 AS TEXT) IS NULL OR r.trigger_name=?8)
+                AND (CAST(?9 AS TEXT) IS NULL OR w.id=?9)
+                AND (CAST(?10 AS TEXT) IS NULL OR w.name=?10)
+                AND (CAST(?11 AS TEXT) IS NULL OR
+                    LOWER(r.id) LIKE LOWER(?11) ESCAPE '!' OR
+                    LOWER(e.id) LIKE LOWER(?11) ESCAPE '!' OR
+                    LOWER(r.trigger_name) LIKE LOWER(?11) ESCAPE '!' OR
+                    LOWER(r.workspace) LIKE LOWER(?11) ESCAPE '!' OR
+                    LOWER(r.state) LIKE LOWER(?11) ESCAPE '!' OR
+                    LOWER(e.source) LIKE LOWER(?11) ESCAPE '!' OR
+                    LOWER(w.name) LIKE LOWER(?11) ESCAPE '!')
+                {statuses} {providers}
             ORDER BY {order} LIMIT ?2 OFFSET ?3"),
-            params![org,self.limit,self.offset,filters.status,summary,after,id,self.source.as_deref(),self.since,filters.trigger,
-                filters.daemon,filters.worker,self.search.as_deref(),self.paged,self.rank], |row| {
+            params, |row| {
                 let mut run = json!({
                     "run_id":row.get::<String>(0)?, "trigger":row.get::<String>(1)?,"revision":row.get::<i64>(2)?,
                     "workspace":row.get::<String>(3)?,"status":row.get::<String>(4)?,"created_ms":row.get::<i64>(5)?,
@@ -236,32 +252,34 @@ impl Window {
         let after = self.cursor.as_ref().map(|(stamp, _)| *stamp);
         let id = self.cursor.as_ref().map(|(_, id)| id.as_str());
         let (seek, order) = self.order.sql("r.received_ms", 4, 5);
+        let mut params = params![
+            org,
+            self.limit,
+            self.offset,
+            after,
+            id,
+            self.since,
+            reason,
+            self.search.as_deref(),
+        ]
+        .to_vec();
+        let providers = self.provider_predicate("r.source", &mut params);
         Ok(conn.query(
             &format!(
                 "SELECT r.id,r.source,r.received_ms,r.disposition,p.replay FROM receipts r
             LEFT JOIN event_replays p ON p.original=r.id
             WHERE r.org=?1 AND r.disposition IS NOT NULL
                 AND (CAST(?4 AS BIGINT) IS NULL OR ({seek}))
-                AND (CAST(?6 AS TEXT) IS NULL OR r.source LIKE ?6)
-                AND (CAST(?7 AS BIGINT) IS NULL OR r.received_ms>=?7)
-                AND (CAST(?8 AS TEXT) IS NULL OR r.disposition=?8)
-                AND (CAST(?9 AS TEXT) IS NULL OR
-                    LOWER(r.id) LIKE LOWER(?9) ESCAPE '!' OR
-                    LOWER(r.source) LIKE LOWER(?9) ESCAPE '!' OR
-                    LOWER(r.disposition) LIKE LOWER(?9) ESCAPE '!')
+                AND (CAST(?6 AS BIGINT) IS NULL OR r.received_ms>=?6)
+                AND (CAST(?7 AS TEXT) IS NULL OR r.disposition=?7)
+                AND (CAST(?8 AS TEXT) IS NULL OR
+                    LOWER(r.id) LIKE LOWER(?8) ESCAPE '!' OR
+                    LOWER(r.source) LIKE LOWER(?8) ESCAPE '!' OR
+                    LOWER(r.disposition) LIKE LOWER(?8) ESCAPE '!')
+                {providers}
             ORDER BY {order} LIMIT ?2 OFFSET ?3"
             ),
-            params![
-                org,
-                self.limit,
-                self.offset,
-                after,
-                id,
-                self.source.as_deref(),
-                self.since,
-                reason,
-                self.search.as_deref()
-            ],
+            params,
             |row| {
                 Ok(json!({
                     "receipt_id":row.get::<String>(0)?,"source":row.get::<String>(1)?,
@@ -270,6 +288,16 @@ impl Window {
                 }))
             },
         )?)
+    }
+    fn provider_predicate(&self, column: &str, params: &mut Vec<Param>) -> String {
+        any_of(
+            column,
+            "LIKE",
+            self.providers
+                .iter()
+                .map(|provider| format!("{provider}.%")),
+            params,
+        )
     }
 }
 
@@ -290,24 +318,11 @@ impl Store {
                         .is_none_or(|id| id.len() == 36 && Uuid::parse_str(id).is_ok())
                     && filters.worker.is_none_or(model::valid_slug)
                     && filters.trigger.is_none_or(model::valid_slug)
-                    && filters.status.is_none_or(|s| {
-                        matches!(
-                            s,
-                            "queued"
-                                | "leased"
-                                | "running"
-                                | "succeeded"
-                                | "failed"
-                                | "interrupted"
-                                | "timed_out"
-                                | "rejected"
-                        )
-                    })
             }
             View::Unmatched => {
                 window.order.0 == Sort::ReceivedAt
                     && filters.trigger.is_none()
-                    && filters.status.is_none()
+                    && filters.statuses.is_empty()
                     && filters.worker.is_none()
                     && filters.daemon.is_none()
                     && filters.reason.is_none_or(|r| {
@@ -367,6 +382,71 @@ impl Store {
             unmatched,
             next_cursor,
         })
+    }
+}
+
+const PROVIDERS: &[&str] = &[
+    "github", "discord", "slack", "linear", "schedule", "webhook", "manual",
+];
+const STATUSES: &[&str] = &[
+    "queued",
+    "leased",
+    "running",
+    "succeeded",
+    "failed",
+    "interrupted",
+    "timed_out",
+    "rejected",
+];
+
+pub(crate) fn statuses(raw: Option<&str>) -> Result<Vec<&'static str>> {
+    parse_choices(raw, STATUSES, "status")
+}
+
+fn parse_choices(
+    raw: Option<&str>,
+    allowed: &[&'static str],
+    label: &str,
+) -> Result<Vec<&'static str>> {
+    let Some(raw) = raw else {
+        return Ok(Vec::new());
+    };
+    let invalid = || Fault::Invalid(format!("Invalid activity {label} selection."));
+    if raw.len() > 256 || raw.chars().any(char::is_control) {
+        return Err(invalid());
+    }
+    let mut choices = Vec::new();
+    for part in raw.split(',').map(str::trim) {
+        let choice = allowed
+            .iter()
+            .copied()
+            .find(|value| *value == part)
+            .ok_or_else(invalid)?;
+        if !choices.contains(&choice) {
+            choices.push(choice);
+        }
+    }
+    Ok(choices)
+}
+
+// Column and operator come from the query; every filter value is a bound parameter.
+fn any_of(
+    column: &str,
+    op: &str,
+    choices: impl IntoIterator<Item = impl AsRef<str>>,
+    params: &mut Vec<Param>,
+) -> String {
+    let clauses: Vec<_> = choices
+        .into_iter()
+        .map(|value| {
+            params.push(Param::new(&value.as_ref()));
+            format!("{column} {op} ?{}", params.len())
+        })
+        .collect();
+    if clauses.is_empty() {
+        String::new()
+    } else {
+        format!("AND ({})", clauses.join(" OR "))
     }
 }
 

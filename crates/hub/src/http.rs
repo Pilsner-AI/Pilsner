@@ -499,7 +499,7 @@ async fn activity(
                 ),
             )?;
             let filters = store::activity::Filters {
-                status: query.status.as_deref(),
+                statuses: store::activity::statuses(query.status.as_deref())?,
                 trigger: query.trigger.as_deref(),
                 reason: query.reason.as_deref(),
                 daemon: query.daemon.as_deref(),

@@ -803,7 +803,7 @@ impl Store {
             &conn,
             org,
             &activity::Filters {
-                status,
+                statuses: status.into_iter().collect(),
                 ..Default::default()
             },
             summary,

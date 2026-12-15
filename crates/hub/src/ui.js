@@ -15,11 +15,11 @@ const activityPages = Object.fromEntries(["runs", "unmatched"].map(view => [
 ]));
 const linkFields = [
   ["view", "activity-view", "both", ["both", "runs", "unmatched"]],
-  ["provider", "activity-provider", "", ["", "github", "slack", "linear", "discord", "schedule", "webhook", "manual"]],
+  ["provider", "activity-provider", "", null],
   ["range", "activity-range", "all", ["all", "24h", "7d", "30d"]],
   ["dir", "activity-direction", "desc", ["desc", "asc"]],
   ["sort", "activity-sort", "received_at", ["received_at", "status"]],
-  ["status", "filter", "", ["", "queued", "leased", "running", "succeeded", "failed", "interrupted", "timed_out", "rejected"]],
+  ["status", "filter", "", null],
   ["reason", "activity-reason", "", ["", "no_trigger_for_source", "trigger_filters_rejected"]],
 ];
 const org = () => encodeURIComponent(field("org").value.trim());
@@ -180,11 +180,11 @@ function showPageControls(view) {
 
 function pageQuery(view, cursor) {
   const query = new URLSearchParams({ summary: "true", view, limit: "25" });
-  const filters = { provider: field("activity-provider").value, range: field("activity-range").value,
+  const filters = { provider: checkedValues("activity-provider").join(","), range: field("activity-range").value,
     dir: field("activity-direction").value, cursor, q: activitySearch };
   if (view === "runs") {
     filters.sort = field("activity-sort").value;
-    filters.status = field("filter").value;
+    filters.status = checkedValues("filter").join(",");
     filters.trigger = field("activity-trigger").value.trim();
     filters.worker = field("activity-worker").value.trim();
   } else {
@@ -359,14 +359,32 @@ function paintViews() {
     field(view + "-section").hidden = !visibleViews().includes(view);
   }
 }
+function activityChoices(id) {
+  return [...field(id).querySelectorAll('input[type="checkbox"]')];
+}
+function checkedValues(id) {
+  return activityChoices(id).filter(input => input.checked).map(input => input.value);
+}
+function paintActivityCount(id) {
+  const count = checkedValues(id).length;
+  text(id + "-count", count ? "(" + count + " selected)" : "(all)");
+}
+function setActivityChoices(id, values) {
+  for (const input of activityChoices(id)) input.checked = values.has(input.value);
+  paintActivityCount(id);
+}
+function appliesToActivityLink(name) {
+  const views = visibleViews();
+  if (["sort", "status"].includes(name)) return views.includes("runs");
+  if (name === "reason") return views.includes("unmatched");
+  return true;
+}
 function writeActivityLink(replace = false) {
   const query = new URLSearchParams();
-  const views = visibleViews();
   for (const [name, id, fallback, allowed] of linkFields) {
-    if ((["sort", "status"].includes(name) && !views.includes("runs"))
-      || (name === "reason" && !views.includes("unmatched"))) continue;
-    const value = field(id).value;
-    if (allowed.includes(value) && value !== fallback) query.set(name, value);
+    if (!appliesToActivityLink(name)) continue;
+    const value = allowed ? field(id).value : checkedValues(id).join(",");
+    if ((!allowed || allowed.includes(value)) && value !== fallback) query.set(name, value);
   }
   const next = location.pathname + (query.size ? "#activity?" + query : "");
   if (next !== location.pathname + location.search + location.hash) {
@@ -377,8 +395,12 @@ function writeActivityLink(replace = false) {
 function restoreActivityLink(navigated = false) {
   const query = new URLSearchParams(location.hash.startsWith("#activity?") ? location.hash.slice(10) : "");
   for (const [name, id, fallback, allowed] of linkFields) {
-    const value = query.get(name);
-    field(id).value = allowed.includes(value) ? value : fallback;
+    const value = appliesToActivityLink(name) ? query.get(name) : null;
+    if (allowed) {
+      field(id).value = allowed.includes(value) ? value : fallback;
+    } else {
+      setActivityChoices(id, new Set((value ?? "").split(",").map(part => part.trim())));
+    }
   }
   writeActivityLink(true);
   paintViews();
@@ -399,19 +421,34 @@ handle("activity-search-form", "submit", async () => {
   activitySearch = field("activity-search").value.trim();
   filterActivity(["runs", "unmatched"]);
 }, "activity-status");
+function changeActivityFilter(id, views) {
+  if (linkFields.some(([, fieldId]) => fieldId === id)) writeActivityLink();
+  paintViews();
+  filterActivity(views);
+}
 for (const [id, views] of [
   ["activity-view", ["runs", "unmatched"]], ["activity-direction", ["runs", "unmatched"]],
   ["activity-sort", ["runs"]],
-  ["activity-provider", ["runs", "unmatched"]], ["activity-range", ["runs", "unmatched"]],
-  ["filter", ["runs"]], ["activity-trigger", ["runs"]], ["activity-worker", ["runs"]],
+  ["activity-range", ["runs", "unmatched"]],
+  ["activity-trigger", ["runs"]], ["activity-worker", ["runs"]],
   ["activity-reason", ["unmatched"]],
 ]) {
+  field(id).addEventListener("change", () => changeActivityFilter(id, views));
+}
+for (const [id, views] of [["activity-provider", ["runs", "unmatched"]], ["filter", ["runs"]]]) {
   field(id).addEventListener("change", () => {
-    if (linkFields.some(([, fieldId]) => fieldId === id)) writeActivityLink();
-    paintViews();
-    filterActivity(views);
+    paintActivityCount(id);
+    changeActivityFilter(id, views);
+  });
+  field(id + "-clear").addEventListener("click", () => {
+    setActivityChoices(id, new Set());
+    changeActivityFilter(id, views);
   });
 }
+field("filter-failures").addEventListener("click", () => {
+  setActivityChoices("filter", new Set(["failed", "timed_out", "rejected"]));
+  changeActivityFilter("filter", ["runs"]);
+});
 for (const view of ["runs", "unmatched"]) {
   for (const direction of ["prev", "next"]) {
     field(view + "-" + direction).addEventListener("click", () => {

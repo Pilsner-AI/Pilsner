@@ -188,9 +188,10 @@ output and uses the same `activity` scope.
 
 Activity keeps separate pages for runs and unmatched events. Filter both by
 source or time range, runs by exact trigger name, assigned worker and status,
-and unmatched events by reason. Search matches literal text in the visible
-summary fields and run or receipt references. Filter changes return the
-affected list to page one.
+and unmatched events by reason. Select any number of sources or run statuses.
+For run statuses, Any failure selects Failed, Timed out and Rejected.
+Search matches literal text in the visible summary fields and run or receipt
+references. Filter changes return the affected list to page one.
 
 The URL fragment shares the activity view, source, time range, status,
 reason and sort. It does not include the organization, access key,
@@ -204,6 +205,9 @@ The console uses `GET /v1/organizations/{org}/activity?view=runs` or
 page (default 25, maximum 100) plus a nullable `next_cursor`. Pass that
 cursor unmodified with the same filters to continue. The original two-list
 response, offset and `summary` option still apply when `view` is omitted.
+The paged API accepts comma-separated `provider` values and, for runs,
+comma-separated `status` values. A row must match one value from each supplied
+list and satisfy the other filters. Omit a list to allow all its values.
 The paged API accepts `q` up to 120 bytes. Runs accept `worker` (an exact
 enrolled name) or `daemon` (the corresponding worker UUID). Search never
 looks at worker output, prompts, credentials, delivery destinations, or raw events.

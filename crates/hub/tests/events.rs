@@ -6,7 +6,8 @@ use axum::{
 use hmac::{Hmac, Mac};
 use pilsner_hub::{
     http::{AppState, GitHubIngress, router},
-    store::{Store, now_ms},
+    model::Event,
+    store::{Report, Store, now_ms},
 };
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -247,6 +248,163 @@ async fn replay_journey(open: impl Fn() -> Store, upgrade: impl FnOnce()) {
     assert_eq!(again["duplicate"], true);
 }
 
+async fn activity_filter_sets(store: Store) {
+    let org = "filter-org";
+    let other = "other-filter-org";
+    let trigger = "name: filters\non:\n  manual.run: {}\n  github.issue_created: { filters: { from_users: [\"*\"] } }\n  slack.mention: { filters: { from_users: [\"*\"] } }\nrun:\n  target: { workspace: fixture }\n  agent: { provider: fixture }\n  prompt: PRIVATE-FILTER-PROMPT\n";
+    for org in [org, other] {
+        store.create_org(org, "Filter fixture").unwrap();
+        store
+            .save_trigger(org, "filters", trigger, Some(0))
+            .unwrap();
+    }
+    let token = store.issue_key(org, vec!["activity".into()]).unwrap().token;
+    let worker = store
+        .enroll(org, "fixture-worker", ["fixture".into()].into())
+        .unwrap();
+    let emit = |org, source: &str, key| {
+        let mut event = Event::manual(None, "PRIVATE-FILTER-BODY".into(), Default::default());
+        event.source = source.into();
+        store.ingest(org, None, key, event).unwrap()
+    };
+    for (source, status) in [
+        ("github.issue_created", "failed"),
+        ("slack.mention", "succeeded"),
+    ] {
+        let run = emit(org, source, status);
+        assert_eq!(run.run_ids.len(), 1, "{source}: {:?}", run.disposition);
+        let job = store
+            .claim(&worker.id, &worker.token, now_ms())
+            .unwrap()
+            .unwrap();
+        assert_eq!(job.run_id, run.run_ids[0]);
+        store
+            .report(
+                &worker.id,
+                &job.run_id,
+                &worker.token,
+                Report {
+                    lease_token: job.lease_token,
+                    status: status.into(),
+                    output: Some(json!({"output":"PRIVATE-FILTER-OUTPUT"})),
+                    agent_id: None,
+                    session_available: false,
+                },
+                now_ms(),
+            )
+            .unwrap();
+    }
+    emit(org, "github.issue_created", "github-queued");
+    emit(org, "slack.mention", "slack-queued");
+    emit(org, "manual.run", "manual-queued");
+    emit(other, "github.issue_created", "foreign-queued");
+    for (org, source, key) in [
+        (org, "discord.mention", "discord-unmatched"),
+        (org, "linear.comment_created", "linear-unmatched"),
+        (org, "webhook.received", "webhook-unmatched"),
+        (other, "discord.mention", "foreign-unmatched"),
+    ] {
+        assert_eq!(
+            emit(org, source, key).disposition.as_deref(),
+            Some("no_trigger_for_source")
+        );
+    }
+    let app = server(store, org);
+    let read = |query: String| {
+        let app = &app;
+        let token = &token;
+        async move {
+            request(
+                app,
+                Method::GET,
+                &format!("/v1/organizations/{org}/activity?{query}"),
+                token,
+            )
+            .await
+        }
+    };
+    let runs = "view=runs&provider=slack,%20github,slack&status=queued,failed,queued&range=24h&trigger=filters&sort=status&dir=asc&q=FIXTURE&limit=1";
+    let mut selected = Vec::new();
+    let mut cursor = String::new();
+    for page in 1..=3 {
+        let (status, list) = read(format!("{runs}{cursor}")).await;
+        assert_eq!(status, StatusCode::OK, "{list}");
+        assert!(!list.to_string().contains("PRIVATE-FILTER"));
+        assert_eq!(list["runs"].as_array().unwrap().len(), 1);
+        let row = &list["runs"][0];
+        assert!(row.get("details").is_none());
+        assert!(row.get("cursor_rank").is_none());
+        selected.push((
+            row["source"].as_str().unwrap().to_owned(),
+            row["status"].as_str().unwrap().to_owned(),
+        ));
+        if page < 3 {
+            cursor = format!("&cursor={}", list["next_cursor"].as_str().unwrap());
+        } else {
+            assert!(list["next_cursor"].is_null());
+        }
+    }
+    assert_eq!(
+        selected[0],
+        ("github.issue_created".into(), "failed".into())
+    );
+    selected[1..].sort();
+    assert_eq!(
+        selected[1..],
+        [
+            ("github.issue_created".into(), "queued".into()),
+            ("slack.mention".into(), "queued".into())
+        ]
+    );
+
+    let unmatched = "view=unmatched&provider=linear,discord&reason=no_trigger_for_source&limit=1";
+    let (status, page) = read(unmatched.into()).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(page["unmatched"].as_array().unwrap().len(), 1);
+    let cursor = page["next_cursor"].as_str().unwrap();
+    let (status, tail) = read(format!("{unmatched}&cursor={cursor}")).await;
+    assert_eq!(status, StatusCode::OK, "{tail}");
+    assert_eq!(tail["unmatched"].as_array().unwrap().len(), 1);
+    assert!(tail["next_cursor"].is_null());
+    let mut sources = [
+        &page["unmatched"][0]["source"],
+        &tail["unmatched"][0]["source"],
+    ];
+    sources.sort_by_key(|source| source.as_str());
+    assert_eq!(
+        sources,
+        [&json!("discord.mention"), &json!("linear.comment_created")]
+    );
+
+    for query in [
+        "view=runs&provider=github,%25",
+        "view=runs&provider=github,",
+        "view=runs&status=queued,unknown",
+        "view=unmatched&status=queued,failed",
+    ] {
+        assert_eq!(
+            read(query.into()).await.0,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{query}"
+        );
+    }
+    for query in [
+        "view=runs&provider=github,slack&status=queued,failed&q=%25",
+        "view=runs&provider=github,slack&status=queued,failed&q=PRIVATE-FILTER-OUTPUT",
+    ] {
+        let (status, list) = read(query.into()).await;
+        assert_eq!(status, StatusCode::OK, "{list}");
+        assert_eq!(list["runs"], json!([]));
+    }
+}
+
+#[tokio::test]
+async fn sqlite_activity_filter_sets_compose_and_page() {
+    let directory = tempfile::tempdir().unwrap();
+    activity_filter_sets(Store::open(&directory.path().join("filters.sqlite"), BOOTSTRAP).unwrap())
+        .await;
+}
+
 #[tokio::test]
 async fn sqlite_review_and_replay_is_scoped_private_and_durable() {
     let directory = tempfile::tempdir().unwrap();
@@ -270,4 +428,5 @@ async fn postgres_review_and_replay_is_scoped_private_and_durable() {
     let dsn =
         std::env::var("PILSNER_TEST_POSTGRES_URL").expect("set an isolated test database URL");
     replay_journey(|| Store::open_postgres(&dsn, BOOTSTRAP).unwrap(), || {}).await;
+    activity_filter_sets(Store::open_postgres(&dsn, BOOTSTRAP).unwrap()).await;
 }

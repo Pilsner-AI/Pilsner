@@ -234,6 +234,8 @@ run:
     const nextPage = group => group.getByRole("button", { name: "Next" });
     const previousPage = group => group.getByRole("button", { name: "Previous" });
     const source = page.locator("#activity-provider");
+    const github = source.getByRole("checkbox", { name: "GitHub" });
+    const slack = source.getByRole("checkbox", { name: "Slack" });
     await access.fill(reviewer);
     await open.click();
     await runPages.getByText("Page 1", { exact: true }).waitFor();
@@ -247,11 +249,24 @@ run:
     await nextPage(eventPages).click();
     await eventPages.getByText("Page 2", { exact: true }).waitFor();
     assert.equal(await nextPage(eventPages).isDisabled(), true);
-    await source.selectOption("slack");
+    await source.locator("summary").press("Enter");
+    await slack.check();
     await eventPages.getByText("Page 1", { exact: true }).waitFor();
     await page.getByText("No runs on this page.", { exact: true }).waitFor();
-    await source.selectOption("github");
+    await github.check();
     await runPages.getByText("Page 1", { exact: true }).waitFor();
+    await eventPages.getByText("Page 1", { exact: true }).waitFor();
+    assert.equal(await page.locator("#runs tr").count(), 25);
+    assert.equal(await page.locator("#unmatched tr").count(), 25);
+    assert.equal(new URLSearchParams(new URL(page.url()).hash.slice(10)).get("provider"), "github,slack");
+    await page.goBack();
+    assert.equal(await github.isChecked(), false);
+    assert.equal(await slack.isChecked(), true);
+    await page.getByText("No runs on this page.", { exact: true }).waitFor();
+    await page.goForward();
+    assert.equal(await github.isChecked(), true);
+    assert.equal(await slack.isChecked(), true);
+    await slack.uncheck();
 
     // Hold a request until the newer controls have produced visible results.
     async function holdRunRequest(label, predicate, setOld, change, confirm) {
@@ -288,13 +303,29 @@ run:
       }
     }
     const status = page.locator("#filter");
+    const queued = status.getByRole("checkbox", { name: "Queued" });
+    const succeeded = status.getByRole("checkbox", { name: "Succeeded" });
+    const failed = status.getByRole("checkbox", { name: "Failed" });
+    await status.locator("summary").click();
+    await failed.check();
+    await replyRow.waitFor();
+    assert.equal(await page.locator("#runs tr").count(), 1);
+    await queued.check();
+    await runPages.getByText("Page 1", { exact: true }).waitFor();
+    assert.equal(await page.locator("#runs tr").count(), 25);
+    assert.equal(new URLSearchParams(new URL(page.url()).hash.slice(10)).get("status"), "queued,failed");
+    await status.getByRole("button", { name: "Any failure" }).click();
+    await replyRow.waitFor();
+    assert.equal(await page.locator("#runs tr").count(), 1);
+    await status.getByRole("button", { name: "Clear selection" }).click();
     await holdRunRequest("stale status", params => params.get("status") === "queued",
-      () => status.selectOption("queued"), () => status.selectOption("succeeded"),
+      () => queued.check(), async () => { await succeeded.check(); await queued.uncheck(); },
       () => page.getByText("No runs on this page.", { exact: true }).waitFor());
     await post("/v1/organizations", { id: "other-browser", title: "Other fixture organization" });
     const other = (await post("/v1/organizations/other-browser/keys", { scopes: ["activity"] })).token;
+    await succeeded.uncheck();
     await holdRunRequest("stale organization", params => params.get("status") === "queued",
-      () => status.selectOption("queued"), async () => {
+      () => queued.check(), async () => {
         await page.getByLabel("Organization ID").fill("other-browser");
         await access.fill(other);
         await open.click();
@@ -339,10 +370,17 @@ run:
       const untrusted = new URL(unmatchedLink);
       untrusted.searchParams.set("token", "PRIVATE-URL-TOKEN");
       untrusted.hash += "&q=PRIVATE-URL-SEARCH&worker=private-url-worker";
+      const sanitized = new URLSearchParams(untrusted.hash.slice(10));
+      sanitized.set("provider", " non-existent , github , github ");
+      sanitized.set("status", "failed,queued");
+      untrusted.hash = "activity?" + sanitized;
       await shared.goto(untrusted.href);
       assert.equal(shared.url(), unmatchedLink);
       assert.equal(await shared.locator("#activity-view").inputValue(), "unmatched");
       assert.equal(await shared.locator("#activity-direction").inputValue(), "asc");
+      await shared.locator("#activity-provider summary").click();
+      assert.equal(await shared.getByRole("checkbox", { name: "GitHub" }).isChecked(), true);
+      assert.equal(await shared.getByRole("checkbox", { name: "Slack" }).isChecked(), false);
       assert.equal(await shared.getByLabel("Access key").inputValue(), "");
       assert.equal(await shared.locator("#unmatched tr").count(), 0);
       await shared.getByLabel("Organization ID").fill("browser");
