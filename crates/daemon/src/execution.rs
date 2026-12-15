@@ -18,6 +18,11 @@ pub(super) struct Worker {
 }
 
 impl Worker {
+    pub(super) async fn stop_after_hold(&self) -> Result<bool, pilsner_runtime::RuntimeError> {
+        self.replacing.store(false, Ordering::SeqCst);
+        self.runtime.stop().await
+    }
+
     pub(super) fn scope(&self) -> Value {
         self.launch.read().unwrap().clone()
     }

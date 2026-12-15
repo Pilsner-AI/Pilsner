@@ -225,14 +225,20 @@ def exercise(binary, root):
         rejected(attempt())
         assert outcome(answer(grandchild, ids[grandchild], {"behavior": "deny", "message": "fixture"},
                               **scope)) == {"success": True}
+        # This provider immediately *completes* when the native cancel reply
+        # arrives, before a second control operation can reach its pipe.
+        rpc("agent.send", id=cross, prompt="left on hold", activeTurnBehavior="queue")
         assert outcome(answer(cross, ids[cross], {"behavior": "deny", "interrupt": True},
                               workspace=second)) == {"success": True}
         assert until(lambda: decision(child)) == ["accept"]
         assert until(lambda: decision(grandchild)) == ["decline"]
         assert until(lambda: decision(cross)) == ["cancel"]
+        rows = rpc("queue.list", id=cross)
+        assert len(rows) == 1 and rows[0]["held"], rows
         assert not any(decision(agent) for agent in (ancestor, caller, sibling, crossed_back))
         until(lambda: listed(**scope) == {})
         daemon.restart()
+        assert rpc("queue.list", id=cross) == rows
         assert listed() == {}
         rejected(answer(ancestor, ids[ancestor], allow))
 

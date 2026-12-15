@@ -417,17 +417,19 @@ impl Host {
         check: Option<(&Principal, &'static str)>,
     ) -> Result<bool> {
         let worker = self.lock_worker(id).await;
-        self.stop_locked(id, worker.as_ref().map(|(w, _)| w), check)
-            .await
+        self.hold_locked(id, check).await?;
+        if let Some((w, _dispatch)) = &worker {
+            return Ok(w.stop_after_hold().await?);
+        }
+        Ok(false)
     }
 
     // The caller owns the worker dispatch guard through the hold and stop.
-    pub(super) async fn stop_locked(
+    pub(super) async fn hold_locked(
         &self,
         id: &str,
-        worker: Option<&execution::Worker>,
         check: Option<(&Principal, &'static str)>,
-    ) -> Result<bool> {
+    ) -> Result<()> {
         let target = id.to_owned();
         let check = check.map(|(actor, method)| (actor.clone(), method));
         let policy = self.policy.clone();
@@ -456,11 +458,7 @@ impl Host {
             })
             .await?;
         self.queue_changed(id);
-        if let Some(w) = worker {
-            w.replacing.store(false, Ordering::SeqCst);
-            return Ok(w.runtime.stop().await?);
-        }
-        Ok(false)
+        Ok(())
     }
 
     pub(super) fn publish_agent_archive(&self, id: &str, workspace: &str, archived: bool) {

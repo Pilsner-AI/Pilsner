@@ -171,7 +171,13 @@ impl Host {
             .await?;
         // Some providers finish on the native cancellation reply itself.
         // The queue must be held in either case.
-        self.stop_locked(agent, Some(&worker), None).await?;
-        Ok(())
+        self.hold_locked(agent, None).await?;
+        match worker.stop_after_hold().await {
+            Ok(_)
+            | Err(pilsner_runtime::RuntimeError::Provider(
+                pilsner_providers::ProviderError::Closed,
+            )) => Ok(()),
+            Err(error) => Err(error.into()),
+        }
     }
 }
