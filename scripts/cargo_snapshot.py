@@ -21,7 +21,7 @@ def snapshot(metadata, env):
         "version": 0, "sha": env["GITHUB_SHA"], "ref": env["GITHUB_REF"],
         "scanned": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "job": {"id": env["GITHUB_RUN_ID"], "correlator": "pilsner-cargo-all-targets"},
-        "detector": {"name": "pilsner-cargo-metadata", "version": "1", "url": "https://github.com/SolidityFinance/Pilsner-Private"},
+        "detector": {"name": "pilsner-cargo-metadata", "version": "1", "url": "https://github.com/Pilsner-AI/Pilsner-Private"},
         "manifests": {"Cargo.lock": {"name": "Cargo.lock", "file": {"source_location": "Cargo.lock"}, "resolved": graph}}
     }
 

@@ -5,6 +5,24 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+The new organization owns Pilsner-AI/Pilsner-Private. On 2026-12-15 the
+private development App read the expected b962bd0 on main, pushed 9846279
+and verified that Git returned the same head. API checks showed the existing
+runner online with local-docker, dependabot and dependency-submission labels,
+Actions enabled, alerts enabled and automated fixes enabled and unpaused.
+The installation covers the organization; local grants explicitly select
+only Pilsner-Private. The earlier dependency run 49540861113 completed both
+jobs; the updated detector produced 439 resolved packages locally.
+
+On the old runner job 152628801712 Docker saw an empty source bind and
+job 152628801667 lost its stopped Hub container. The revised export streams
+source into a volume and the package smoke test stages its own files.
+ShellCheck and three package regression tests passed. All nine provider
+snapshot tests passed after moving the generated validator import out of
+the five-second assertion budget (5.01 s import, 10 ms tests). See
+evidence/github-move-graph-01.log and evidence/protocol-provider-collection-01.log.
+Live runner qualification for these changes is tracked separately.
+
 At 255b7a3 schema 17 and the scheduler passed three storage checks,
 three upgrade and rollback tests, two daemon schedule checks and a
 disposable-daemon test proving a denied archive cannot fire on a later

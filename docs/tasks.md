@@ -8,11 +8,15 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
 | M4.01 Scheduled worktrees | Active | Coordinator | Dispatch to a separate Git checkout, prove replay and retention, reject unauthorized targets and preserve the caller's checkout. |
-| M0.08 GitHub administration | External | Owner | Current development uses direct main pushes. Organization migration, GitHub App and PR workflow follow the core build. |
+| M0.08, M0.10 GitHub Actions | Active | Coordinator | Verify the Docker volume fixes, browser check and refreshed dependency snapshot on the transferred repository. |
+| M4.01 Schedule specification | Active | scheduled_git_spec | Preserve old dispatches and receipts, add CLI options and reviewed Git-backed imports. |
+| M4.01 Scheduled Git storage | Active | scheduled_git_store | Reserve a durable workspace and atomically publish run ownership. Check collision, replay and interruption. |
+| M4.01 Schedule cadence | Active | schedule_intervals | Compare MCP intervals and cron edits with pinned server behavior and test timezone preservation. |
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
 
+- M0.02, M0.08, M0.09: the private Pilsner-AI app pushed `9846279` and read back the same SHA. The original labeled runner is online, Actions and Dependabot alerts are enabled and automatic security fixes are enabled and unpaused. The workstation requests tokens for Pilsner-Private only. See [workstation](workstation.md).
 - M4.01 `255b7a3`: three storage and three upgrade tests, two daemon schedule checks, the denied-archive regression and both MCP journeys passed. Workspace formatting, strict Clippy and parity validation passed. See evidence/schedule-archive-verify-03.log, evidence/schedule-authority-01.log and evidence/schedule-archive-journey-03.log.
 - M9.10 `deda5a7`: standalone export passed 317 Rust tests, all 29 offline journeys and exact post-run checksums for 6,502 files. All 27 manifests were internal. Private engine stopped after container and volume cleanup. See evidence/export-ci-deda5a7.log.
 - M2.02, M2.12, M2.18, M5.07 `fd4c312`: 321 Rust tests, six managed-host tests and both strict Clippy checks passed, including the Hub timeout fix. Five database-backed tests run separately. Pushed through b962bd0. See evidence/wire-mode-integrated-01.log and evidence/managed-worktree-mode-01.log.

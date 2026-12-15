@@ -7,7 +7,7 @@ are not a percent-complete estimate.
 
 | Milestone | Remaining work, in dependency order |
 | --- | --- |
-| M0 | Verify private GitHub runner scheduling, dependency snapshot submission, Dependabot execution and repository security switches using repository administration access. Complete reference captures, attribution inventory and upstream baselines. |
+| M0 | Confirm green integrated Actions and a new dependency snapshot under Pilsner-AI. Verify Dependabot runner selection and remaining repository security settings. Complete reference captures, attribution inventory and upstream baselines. |
 | M1 | Complete capability negotiation, migration and execution beyond the two releases' verified discovery and inspection paths. Validate physical-socket fairness under concurrent large transfers, relocated worktrees on restore and crash during initial resource reservation. |
 | M2 | Connect remaining provider-specific options, OpenCode variants, ACP extensions and account usage sources. Verify non-image uploads, Windows private previews, upload retention controls, cross-host senders, handoff tool summaries, additional switch adapters, non-Codex rewind, file restoration, child sessions, runtime resumption and permission coverage. Close graphical worktree/service and forge gaps. Qualify Codex rewind and other providers on separate test accounts. |
 | M3 | Complete native bindings, draft/cache recovery, Markdown, tabs, browser surfaces, source control review and remaining desktop/mobile interaction paths. Profile representative projects. |
