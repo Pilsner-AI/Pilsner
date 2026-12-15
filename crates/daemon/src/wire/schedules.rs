@@ -64,23 +64,13 @@ async fn target(h: &Host, input: &Value) -> Result<Target> {
         }
         Some("new-agent") => {
             let c = &input["config"];
-            ensure!(c["archiveOnFinish"]!=true && c["isolation"].as_str().is_none_or(|v|v=="local")
+            ensure!(c.get("archiveOnFinish").is_none_or(Value::is_boolean) && c["isolation"].as_str().is_none_or(|v|v=="local")
                 && ["thinkingOptionId","systemPrompt","mcpServers","featureValues","providerOptions"].iter().all(|key|c[key].is_null() || c[key].as_object().is_some_and(|o|o.is_empty())),
                 "unsupported scheduled-agent settings");
             let cwd = string(c, "cwd")?;
             let id =
-                h.db.call(move |db| {
-                    let mut matches = db.workspaces(false)?.into_iter().filter(|w| w.cwd == cwd);
-                    let w = matches
-                        .next()
-                        .context("target workspace is not registered")?;
-                    ensure!(
-                        matches.next().is_none(),
-                        "multiple workspaces share this directory"
-                    );
-                    Ok(w.id)
-                })
-                .await?;
+                h.db.call(move |db| Ok(db.schedule_source(&cwd)?.id))
+                    .await?;
             let opt = |k: &str| c[k].as_str().map(str::to_owned);
             Ok(Target::WorkspaceAgent {
                 id,
@@ -88,6 +78,7 @@ async fn target(h: &Host, input: &Value) -> Result<Target> {
                 model: opt("model"),
                 mode_id: opt("modeId"),
                 title: opt("title"),
+                archive_on_finish: Some(c["archiveOnFinish"].as_bool().unwrap_or(true)),
             })
         }
         _ => anyhow::bail!("unsupported schedule target"),
@@ -370,7 +361,16 @@ fn project(
             if let Some(model) = model {
                 config["model"] = json!(model);
             }
-            if let Target::WorkspaceAgent { mode_id, title, .. } = &s.spec.target {
+            if let Target::WorkspaceAgent {
+                mode_id,
+                title,
+                archive_on_finish,
+                ..
+            } = &s.spec.target
+            {
+                if let Some(archive) = archive_on_finish {
+                    config["archiveOnFinish"] = json!(archive);
+                }
                 if let Some(mode) = mode_id {
                     config["modeId"] = json!(mode);
                 }
@@ -525,7 +525,7 @@ pub(super) async fn mcp(
                 continue;
             }
             "archiveOnFinish" => {
-                ensure!(*value == false, "automatic archival is unsupported");
+                ensure!(value.is_boolean(), "invalid archiveOnFinish");
                 continue;
             }
             "isolation" => {
@@ -595,21 +595,30 @@ async fn change_new_agent(
         .await??
     };
 
-    let (source_id, provider, model, mode_id, title) = match &schedule.spec.target {
-        Target::Workspace {
-            id,
-            provider,
-            model,
-        } => (id, provider, model, None, None),
-        Target::WorkspaceAgent {
-            id,
-            provider,
-            model,
-            mode_id,
-            title,
-        } => (id, provider, model, mode_id.clone(), title.clone()),
-        Target::Agent { .. } => unreachable!("checked schedule target"),
-    };
+    let (source_id, provider, model, mode_id, title, archive_on_finish) =
+        match &schedule.spec.target {
+            Target::Workspace {
+                id,
+                provider,
+                model,
+            } => (id, provider, model, None, None, None),
+            Target::WorkspaceAgent {
+                id,
+                provider,
+                model,
+                mode_id,
+                title,
+                archive_on_finish,
+            } => (
+                id,
+                provider,
+                model,
+                mode_id.clone(),
+                title.clone(),
+                *archive_on_finish,
+            ),
+            Target::Agent { .. } => unreachable!("checked schedule target"),
+        };
     let source_id = source_id.clone();
     let caller_id = args["callerAgentId"].as_str().map(str::to_owned);
     let launch_id = args["workspaceId"].as_str().map(str::to_owned);
@@ -635,15 +644,7 @@ async fn change_new_agent(
                         launch_id.is_none() && caller.is_none(),
                         "target is outside the launch workspace"
                     );
-                    let mut workspaces = db.workspaces(false)?.into_iter().filter(|w| w.cwd == cwd);
-                    let workspace = workspaces
-                        .next()
-                        .context("target workspace is not registered")?;
-                    ensure!(
-                        workspaces.next().is_none(),
-                        "multiple workspaces share this directory"
-                    );
-                    workspace
+                    db.schedule_source(&cwd)?
                 }
             };
             Ok((source, destination, caller))
@@ -729,7 +730,7 @@ async fn change_new_agent(
         .map(|value| value.as_str().map(str::to_owned))
         .unwrap_or(mode_id);
     if destination.id != source.id
-        || ["provider", "model", "mode"]
+        || ["provider", "model", "mode", "archiveOnFinish"]
             .iter()
             .any(|key| args.get(*key).is_some())
     {
@@ -739,6 +740,7 @@ async fn change_new_agent(
             model: model.clone(),
             mode_id: mode_id.clone(),
             title,
+            archive_on_finish: args["archiveOnFinish"].as_bool().or(archive_on_finish),
         };
     }
 
@@ -953,10 +955,9 @@ fn mcp_cron(input: &Value) -> Result<Trigger> {
 }
 
 async fn create_mcp_spec(h: &Host, input: &Value) -> Result<Spec> {
-    ensure!(
-        input["archiveOnFinish"] == false,
-        "set archiveOnFinish to false; automatic archival is unsupported"
-    );
+    let archive_on_finish = input["archiveOnFinish"]
+        .as_bool()
+        .context("archiveOnFinish must be a boolean")?;
     let prompt = string(input, "prompt")?;
     let trigger = mcp_cron(input)?;
     let opt = |key: &str| input[key].as_str().map(str::to_owned);
@@ -989,17 +990,7 @@ async fn create_mcp_spec(h: &Host, input: &Value) -> Result<Spec> {
                 (None, Some(w)) => w,
                 (None, None) => anyhow::bail!("cwd is required without a launch workspace"),
                 (Some(cwd), Some(w)) if cwd == w.cwd => w,
-                (Some(cwd), _) => {
-                    let mut candidates = db.workspaces(false)?.into_iter().filter(|w| w.cwd == cwd);
-                    let workspace = candidates
-                        .next()
-                        .context("target workspace is not registered")?;
-                    ensure!(
-                        candidates.next().is_none(),
-                        "multiple workspaces share this directory"
-                    );
-                    workspace
-                }
+                (Some(cwd), _) => db.schedule_source(&cwd)?,
             };
             Ok((workspace.id, caller))
         })
@@ -1040,6 +1031,7 @@ async fn create_mcp_spec(h: &Host, input: &Value) -> Result<Spec> {
             model,
             mode_id,
             title: None,
+            archive_on_finish: Some(archive_on_finish),
         },
         prompt,
     })

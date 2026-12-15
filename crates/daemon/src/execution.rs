@@ -404,18 +404,37 @@ impl Host {
                     data["usage"] = sample;
                 }
                 let delivery = terminal.then(|| self.completion_delivery());
-                let row = self
+                let initial = terminal.then(|| {
+                    (
+                        scope["workspaceId"].as_str().unwrap_or_default().to_owned(),
+                        claim.id.clone(),
+                    )
+                });
+                let (row, schedule) = self
                     .db
                     .call(move |db| {
                         let row = db.record_turn(&agent, kind, data, replacing)?;
                         if let Some(delivery) = delivery {
                             delivery.settle(db, &agent, kind, replacing);
                         }
-                        Ok(row)
+                        let schedule = if let Some((workspace, message)) = initial
+                            && db.is_scheduled_turn(&workspace, &agent, &message)?
+                        {
+                            Some(workspace)
+                        } else {
+                            None
+                        };
+                        Ok((row, schedule))
                     })
                     .await?;
                 let _ = self.events.send(serde_json::to_value(row)?);
                 if terminal {
+                    // An archive issue must not replace the committed provider outcome.
+                    if let Some(workspace) = schedule
+                        && self.settle_schedule(&actor, &workspace, id).await.is_err()
+                    {
+                        tracing::warn!(agent_id = id, "scheduled workspace settlement failed");
+                    }
                     let _ = self
                         .events
                         .send(json!({"workspaceChanged":scope["workspaceId"]}));

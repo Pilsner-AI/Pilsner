@@ -27,6 +27,7 @@ mod provider_tools;
 mod recovery;
 pub use recovery::{backup_database, restore_database};
 mod rewind;
+mod scheduled_runs;
 mod scripts;
 mod terminals;
 #[cfg(test)]
