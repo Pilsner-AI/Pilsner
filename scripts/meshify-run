@@ -2,7 +2,11 @@
 # Local development launcher for the Meshify workstation, not a customer dependency.
 set -euo pipefail
 umask 077
-root=/srv/meshify/pilsner
+work=/srv/meshify/.meshify-work
+checkout=$work/projects/pilsner
+build=$work/build/pilsner
+local_data=$work/cache/pilsner
+private=$work/private/pilsner
 volume=/srv/meshify
 slot=${1:?supply a workspace name}
 shift
@@ -15,18 +19,25 @@ fi
 verify() {
     local path
     path=$(realpath -e "$1")
-    [[ "$path" == "$root" || "$path" == "$root/"* ]] && [[ "$(stat -Lc %d "$path")" == "$disk" ]] || {
-        echo "Refusing a writable path outside $root: $1" >&2
-        exit 1
-    }
+    case "$path" in
+        "$checkout"|"$checkout/"*|"$build"|"$build/"*|"$local_data"|"$local_data/"*|"$private") ;;
+        *) echo "Refusing non-Pilsner storage: $1" >&2; exit 1 ;;
+    esac
+    [[ "$(stat -Lc %d "$path")" == "$disk" ]] || exit 1
 }
-for area in "$root" "$root/checkout" "$root/build" "$root/state" "$root/scratch" "$root/docker" "$PWD"; do
+# The short workstation alias is a bind mount, not a symlink.
+cwd=$(pwd -P)
+if [[ "$cwd" == /srv/meshify-work/* ]]; then
+    [[ "$cwd" -ef "$work/${cwd#/srv/meshify-work/}" ]] || exit 1
+    cd "$work/${cwd#/srv/meshify-work/}"
+fi
+for area in "$checkout" "$build" "$local_data" "$private" "$local_data/state" "$local_data/scratch" "$local_data/docker" "$PWD"; do
     verify "$area"
 done
-state="$root/state/$slot"
-scratch="$root/scratch/$slot"
-container_tmp="$root/docker/fixtures/$slot"
-cargo="$root/build/cargo"
+state="$local_data/state/$slot"
+scratch="$local_data/scratch/$slot"
+container_tmp="$local_data/docker/fixtures/$slot"
+cargo="$build/cargo"
 extra=()
 if [[ "${PILSNER_OFFLINE:-0}" == 1 ]]; then
     extra+=(--unshare-net --setenv CARGO_NET_OFFLINE true --setenv npm_config_offline true)
@@ -34,7 +45,7 @@ fi
 if rg_bin=$(command -v rg); then
     extra+=(--ro-bind "$rg_bin" "$rg_bin")
 fi
-for area in "$state" "$scratch" "$root/docker/fixtures" "$container_tmp" "$cargo" "$cargo/home" "$cargo/$slot"; do
+for area in "$state" "$scratch" "$local_data/docker/fixtures" "$container_tmp" "$cargo" "$cargo/home" "$cargo/$slot"; do
     if [[ -e "$area" || -L "$area" ]]; then verify "$area"; fi
 done
 mkdir -p "$state"/{profile,cache,config,data,local,run,npm,docker,python,pilsner} "$scratch" "$container_tmp" "$cargo/home" "$cargo/$slot"
@@ -46,7 +57,7 @@ done
 # sibling because this host disallows nested user namespaces.
 if [[ "$1" == --package-benchmark ]]; then
     shift
-    [[ $# == 5 && "$PWD" == "$root/checkout" ]] || exit 64
+    [[ $# == 5 && "$PWD" == "$checkout" ]] || exit 64
     for input in "$1" "$(dirname "$1")/pilsner-terminal-worker" "$2" "$3"; do
         verify "$input"
     done
@@ -54,21 +65,21 @@ if [[ "$1" == --package-benchmark ]]; then
         verify "$fixture/node_modules"
         verify "$fixture/package-lock.json"
     done
-    verify "$root/build/evidence"
-    [[ "$5" == "$root/build/evidence/"* && "$(dirname "$5")" == "$root/build/evidence" &&
+    verify "$build/evidence"
+    [[ "$5" == "$build/evidence/"* && "$(dirname "$5")" == "$build/evidence" &&
        "$5" == "$(realpath -m "$5")" && ! -e "$5" && ! -L "$5" ]] || exit 64
     export TMPDIR="$scratch" TEMP="$scratch" TMP="$scratch" PILSNER_OFFLINE=1
     export PILSNER_BENCH_SLOT="$slot"
     [[ ! -e "$5.log" && ! -L "$5.log" ]] || exit 64
     set -o noclobber
-    exec /bin/bash "$root/checkout/benchmarks/run.sh" "$@" 2>"$5.log"
+    exec /bin/bash "$checkout/benchmarks/run.sh" "$@" 2>"$5.log"
 fi
 # The boot filesystem stays read-only. Even tools that ignore XDG settings
 # see only this slot's Meshify-backed profile and temporary directory.
 exec bwrap --die-with-parent --ro-bind / / --proc /proc --dev /dev \
-    --bind "$root/checkout" "$root/checkout" --bind "$root/build" "$root/build" \
+    --bind "$checkout" "$checkout" --bind "$build" "$build" \
     --bind "$state" "$state" --bind "$scratch" "$scratch" --bind "$container_tmp" "$container_tmp" \
-    --tmpfs "$root/private" --tmpfs /run --ro-bind /run/systemd/resolve /run/systemd/resolve \
+    --tmpfs "$private" --tmpfs /srv/meshify-work/private/pilsner --tmpfs /run --ro-bind /run/systemd/resolve /run/systemd/resolve \
     --bind "$scratch" /tmp --bind "$scratch" /var/tmp --bind "$state/profile" /home/m "${extra[@]}" \
     --chdir "$(pwd -P)" --unsetenv SSH_AUTH_SOCK \
     --setenv PILSNER_BUILD_SLOT "$slot" \
@@ -80,5 +91,5 @@ exec bwrap --die-with-parent --ro-bind / / --proc /proc --dev /dev \
     --setenv NPM_CONFIG_CACHE "$state/npm" --setenv ELECTRON_CACHE "$state/cache/electron" \
     --setenv TMPDIR /tmp --setenv TEMP /tmp --setenv TMP /tmp --setenv PILSNER_CONTAINER_TMP "$container_tmp" \
     --setenv PILSNER_HOME "$state/pilsner" --setenv PYTHONPYCACHEPREFIX "$state/python" \
-    --unsetenv DOCKER_CONTEXT --setenv DOCKER_CONFIG "$state/docker" --setenv DOCKER_HOST "unix://$root/docker/run/docker.sock" \
+    --unsetenv DOCKER_CONTEXT --setenv DOCKER_CONFIG "$state/docker" --setenv DOCKER_HOST "unix://$local_data/docker/run/docker.sock" \
     -- "$@"

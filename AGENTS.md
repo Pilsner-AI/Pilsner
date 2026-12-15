@@ -1,8 +1,10 @@
 # Pilsner development
 
-On the Meshify workstation the checkout is /srv/meshify/pilsner/checkout.
+On the Meshify workstation the checkout is /srv/meshify/.meshify-work/projects/pilsner.
 All output, profiles, temporary files, dependencies, logs, development identities
-and container layers must be on /srv/meshify/pilsner, never the boot drive.
+and container layers must stay on /srv/meshify, in the Pilsner-specific
+projects, build, cache and private directories in .meshify-work. Never write to
+the boot drive or put project folders directly at the SSD root.
 Check the mount before any write. Use the absolute checkout scripts/meshify-run
 launcher for every build, script and test, including in agent worktrees.
 Example: scripts/meshify-run core cargo test --locked --workspace.
@@ -10,7 +12,8 @@ Set PILSNER_OFFLINE=1 before the launcher for loopback-only qualification.
 Use a distinct slot for each worker. Never fall back to the system Docker socket.
 See docs/workstation.md. Use login:false and /bin/bash for tool shells.
 
-Read docs/progress.md, docs/backlog.md and docs/decisions.md first when present.
+Read docs/tasks.md, docs/progress.md, docs/backlog.md and docs/decisions.md.
+Update tasks.md on handoff and record verification in progress.md.
 The private integration branch is main. Assign independent GPT-6.2-Sol tasks in
 isolated worktrees. The coordinator owns integration, root manifests and lockfiles,
 and verifies changes before pushing. No release publishing from development jobs.

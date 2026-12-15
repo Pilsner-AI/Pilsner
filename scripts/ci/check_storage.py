@@ -7,7 +7,10 @@ import socket
 import subprocess
 
 VOLUME = Path("/srv/meshify")
-ROOT = VOLUME / "pilsner"
+WORK = VOLUME / ".meshify-work"
+PROJECT = WORK / "projects/pilsner"
+BUILD = WORK / "build/pilsner"
+ROOT = WORK / "cache/pilsner"
 
 
 def check_development():
@@ -21,7 +24,7 @@ def check_development():
         raise SystemExit("Run scripts/meshify-run with a dedicated build slot")
     state = ROOT / "state" / slot
     scratch = ROOT / "scratch" / slot
-    cargo = ROOT / "build/cargo"
+    cargo = BUILD / "cargo"
     expected = {
         "CARGO_HOME": cargo / "home", "CARGO_TARGET_DIR": cargo / slot,
         "PILSNER_HOME": state / "pilsner", "XDG_CONFIG_HOME": state / "config",
@@ -36,11 +39,15 @@ def check_development():
     pairs.extend((Path(os.environ.get(key, "/")), target) for key, target in expected.items())
     for path, target in pairs:
         if (not path.is_dir() or not target.is_dir() or not path.samefile(target)
-                or not target.resolve().is_relative_to(ROOT) or path.stat().st_dev != device
+                or not any(target.resolve().is_relative_to(base) for base in (PROJECT, BUILD, ROOT))
+                or path.stat().st_dev != device
                 or os.statvfs(path).f_flag & os.ST_RDONLY):
             raise SystemExit(f"Run scripts/meshify-run first: {path} must use {target} on Meshify")
     if os.environ.get("DOCKER_CONTEXT") or os.environ.get("DOCKER_HOST") != f"unix://{ROOT}/docker/run/docker.sock":
         raise SystemExit("The isolated Pilsner Docker endpoint is required")
+    for private in (WORK / "private/pilsner", Path("/srv/meshify-work/private/pilsner")):
+        if not private.is_dir() or any(private.iterdir()):
+            raise SystemExit("Private deployment identities must be hidden from development commands")
     return len(pairs)
 
 
@@ -65,6 +72,6 @@ if __name__ == "__main__":
     parser.add_argument("--development", action="store_true",
                         help="verify a Meshify build slot without requiring a running Docker engine")
     if parser.parse_args().development:
-        print(f"Verified {check_development()} paths on {ROOT}; boot volume read-only, system Docker masked")
+        print(f"Verified {check_development()} paths on {VOLUME}; boot volume read-only, system Docker masked")
     else:
         check()

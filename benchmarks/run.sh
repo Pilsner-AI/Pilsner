@@ -13,7 +13,7 @@ output=$(realpath -m "$5")
 [[ "$trials" =~ ^([1-9]|[1-4][0-9]|50)$ && ! -e "$output" && ! -L "$output" ]] || exit 64
 guard=()
 if [[ -n "${PILSNER_BENCH_SLOT:-}" ]]; then
-    guard=(/srv/meshify/pilsner/checkout/scripts/meshify-run "$PILSNER_BENCH_SLOT")
+    guard=(/srv/meshify/.meshify-work/projects/pilsner/scripts/meshify-run "$PILSNER_BENCH_SLOT")
 fi
 [[ -x "$pilsner" && -x "$(dirname "$pilsner")/pilsner-terminal-worker" ]]
 scratch=$(mktemp -d)

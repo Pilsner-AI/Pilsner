@@ -22,9 +22,9 @@ dependencies and TS loader. Adjust the dependency cache locations if they move.
 No benchmark homes or other data are used.
 
 ```bash
-PILSNER_OFFLINE=1 /srv/meshify/pilsner/checkout/scripts/meshify-run frozen bash -c '
+PILSNER_OFFLINE=1 /srv/meshify/.meshify-work/projects/pilsner/scripts/meshify-run frozen bash -c '
 set -euo pipefail
-base=/srv/meshify/pilsner/build
+base=/srv/meshify/.meshify-work/build/pilsner
 stage=$(mktemp -d "$base/frozen-source.XXXXXXXX")
 for spec in 0.20.1:paseo-0.20.1:ccec0727196aa4790a681349656ac01bdd51100e 0.21.3:paseo:78ce8ef31e010c3aaa8045b946b644d2a57e6db1; do
   IFS=: read -r version source commit <<< "$spec"

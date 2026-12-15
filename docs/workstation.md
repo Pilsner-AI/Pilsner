@@ -1,17 +1,19 @@
 # Meshify development storage
 
-All Pilsner data on this workstation belongs under /srv/meshify/pilsner,
-on the separate Meshify logical volume. The boot drive is not build storage.
-The earlier /srv/meshify-work paths are compatibility links to this tree.
+Use the existing projects/build layout on the Meshify SSD. The physical
+work area is /srv/meshify/.meshify-work. Its /srv/meshify-work bind mount
+names the same inodes. The launcher accepts either path and normalizes it to
+the SSD path before opening the build sandbox. Never create a project at
+the volume root, use the boot disk for output or follow a missing mount.
 
-| Path relative to /srv/meshify/pilsner | Contents |
+| Relative to /srv/meshify/.meshify-work | Contents |
 | --- | --- |
-| checkout | Private main checkout and worktree registry |
-| build | Cargo targets and registry, worktrees, upstream sources, packages, exports, evidence |
-| state/SLOT | Isolated profile, npm cache, XDG directories, client and daemon state |
-| scratch/SLOT | Backing for /tmp and /var/tmp inside the launcher |
-| docker | Local packaging engine, managed containerd, image layers, volumes, sockets and logs |
-| private | Restricted Git deployment identity, masked from test processes |
+| projects/pilsner | Private checkout and Git worktree registry |
+| build/pilsner | Cargo targets, registry, tools, worktrees, frozen sources, packages, exports and evidence |
+| cache/pilsner/state/SLOT | Isolated profiles, npm, XDG, host and client state |
+| cache/pilsner/scratch/SLOT | Backing for /tmp and /var/tmp in the sandbox |
+| cache/pilsner/docker | Private packaging engine, volumes, sockets, image layers and logs |
+| private/pilsner | Deployment identity, masked on both mount paths during tests |
 
 From the checkout or a registered worktree, run commands through the absolute
 launcher. It checks the mount and device before creating state and makes the
@@ -24,11 +26,11 @@ In particular, do not build isolated Community packages in the managed-host
 slot. Its native client-engine library has a shared filename and a different
 dependency graph. For example:
 
-    cd /srv/meshify/pilsner/checkout
+    cd /srv/meshify/.meshify-work/projects/pilsner
     scripts/meshify-run core python3 -B scripts/ci/check_storage.py --development
     scripts/meshify-run core cargo build --locked --workspace
     PILSNER_OFFLINE=1 scripts/meshify-run core cargo test --locked --workspace
-    PILSNER_OFFLINE=1 scripts/meshify-run core python3 tests/host_journey.py /srv/meshify/pilsner/build/cargo/core/debug/pilsner
+    PILSNER_OFFLINE=1 scripts/meshify-run core python3 tests/host_journey.py /srv/meshify/.meshify-work/build/pilsner/cargo/core/debug/pilsner
 
 The development check needs no Docker service. It verifies the mount, the
 read-only boot volume, system socket isolation and the underlying directories
@@ -42,7 +44,7 @@ The frozen npm package benchmark needs its own PID and network namespaces.
 Use `scripts/meshify-run pkgbench --package-benchmark BINARY DIR_0213 DIR_0201 TRIALS OUTPUT`
 from the checkout. The launcher checks that both frozen package trees, the
 release binary and its matching terminal worker are on this volume. Point
-OUTPUT at a new file directly in `/srv/meshify/pilsner/build/evidence`.
+OUTPUT at a new file directly in `/srv/meshify/.meshify-work/build/pilsner/evidence`.
 The launcher saves per-trial reports and failures alongside it as OUTPUT.log.
 The probe is built in the normal guarded slot. Only read-only tools and
 fixtures and a private scratch directory are mounted for the comparison.

@@ -22,9 +22,9 @@ directory. Substitute your actual release executable, frozen source stage and
 source commit. Choose a new output path:
 
 ```sh
-PILSNER_OFFLINE=1 /srv/meshify/pilsner/checkout/scripts/meshify-run startup \
+PILSNER_OFFLINE=1 /srv/meshify/.meshify-work/projects/pilsner/scripts/meshify-run startup \
   node benchmarks/host_startup/run.mjs "$release_binary" "$frozen_source_stage" \
-  "$release_commit" 30 /srv/meshify/pilsner/build/evidence/host-startup.json
+  "$release_commit" 30 /srv/meshify/.meshify-work/build/pilsner/evidence/host-startup.json
 ```
 
 The launcher must provide a loopback-only namespace and volume-backed temporary

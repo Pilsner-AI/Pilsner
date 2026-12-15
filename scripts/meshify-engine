@@ -2,7 +2,7 @@
 # Temporary, local packaging services. No system daemon configuration is changed.
 set -euo pipefail
 umask 077
-dir=/srv/meshify/pilsner/docker
+dir=/srv/meshify/.meshify-work/cache/pilsner/docker
 if [[ ${1:-} == stop ]]; then
     if systemctl is-active --quiet pilsner-build-docker; then sudo -n systemctl stop pilsner-build-docker; fi
     exit 0

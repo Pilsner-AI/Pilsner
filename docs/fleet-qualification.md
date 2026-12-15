@@ -3,7 +3,7 @@
 Run this opt-in fixture on the Meshify build volume:
 
 ```sh
-PILSNER_OFFLINE=1 /srv/meshify/pilsner/checkout/scripts/meshify-run business \
+PILSNER_OFFLINE=1 /srv/meshify/.meshify-work/projects/pilsner/scripts/meshify-run business \
   cargo test --locked --manifest-path enterprise/Cargo.toml \
   --test fleet_qualification -- --ignored --exact fleet_1000_distinct_enrolled_machines --nocapture
 ```
