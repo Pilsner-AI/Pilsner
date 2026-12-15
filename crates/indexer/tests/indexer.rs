@@ -279,6 +279,63 @@ fn ranked_conversations_and_timeline_wire_track_replacements_and_epochs() {
     assert_eq!(index.stats("ws").unwrap().messages, 2);
 }
 
+#[tokio::test]
+async fn native_watcher_reconciles_a_file_burst_and_rescans_for_ignore_changes() {
+    let (_dir, root) = fixture();
+    fs::create_dir(root.join("notes")).unwrap();
+    fs::write(root.join("notes/old.txt"), "renamedtoken").unwrap();
+    fs::write(root.join("notes/deleted.txt"), "deletedtoken").unwrap();
+    fs::write(root.join("notes/stable.txt"), "stabletoken").unwrap();
+    let index = Indexer::new().unwrap();
+    index.register_workspace("ws", &root).unwrap();
+    let mut events = index.subscribe();
+
+    fs::rename(root.join("notes/old.txt"), root.join("notes/renamed.txt")).unwrap();
+    fs::remove_file(root.join("notes/deleted.txt")).unwrap();
+    fs::write(root.join("notes/created.txt"), "createdtoken").unwrap();
+    wait_for_files(&mut events, || {
+        let renamed = index.search("ws", "renamedtoken", 4).unwrap();
+        renamed.len() == 1
+            && renamed[0].path == "notes/renamed.txt"
+            && index.search("ws", "deletedtoken", 4).unwrap().is_empty()
+            && index.search("ws", "createdtoken", 4).unwrap().len() == 1
+    })
+    .await;
+
+    // No change to the matching file itself: the ignore update needs a full scan.
+    fs::write(root.join(".ignore"), "notes/stable.txt\n").unwrap();
+    wait_for_files(&mut events, || {
+        index.search("ws", "stabletoken", 4).unwrap().is_empty()
+    })
+    .await;
+    fs::remove_file(root.join(".ignore")).unwrap();
+    wait_for_files(&mut events, || {
+        index.search("ws", "stabletoken", 4).unwrap().len() == 1
+    })
+    .await;
+
+    assert!(index.remove_workspace("ws"));
+    assert!(index.search("ws", "renamedtoken", 4).is_err());
+    assert!(!index.remove_workspace("ws"));
+}
+
+async fn wait_for_files(
+    events: &mut tokio::sync::broadcast::Receiver<IndexEvent>,
+    settled: impl Fn() -> bool,
+) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if matches!(events.recv().await.unwrap(), IndexEvent::Files { workspace_id, .. } if workspace_id == "ws")
+                && settled()
+            {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("watcher did not publish the expected file state");
+}
+
 #[cfg(unix)]
 #[test]
 fn identical_roots_share_live_files_and_keep_lexical_grants_and_conversations() {

@@ -478,6 +478,7 @@ impl TerminalBridge {
             .context("no terminal slots available")?;
         let (replay, mut live) = self.client.observe(id).await?;
         let revision = replay.revision;
+        let replay_frames = protocol::replay_frames(slot, replay, restore, self.chunked)?;
         let subscription = subscription_id();
         let send = self.send.clone();
         let stream_subscription = subscription.clone();
@@ -525,7 +526,7 @@ impl TerminalBridge {
                 "terminalId":id,"requestId":request,"error":null,"slot":slot,"subscriptionId":subscription
             }),
         )];
-        frames.extend(protocol::replay_frames(slot, replay, restore, self.chunked));
+        frames.extend(replay_frames);
         Ok(frames)
     }
 

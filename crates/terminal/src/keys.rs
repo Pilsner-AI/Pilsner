@@ -169,7 +169,12 @@ mod tests {
 
     #[test]
     fn modified_enter_uses_the_modes_seen_by_the_screen_parser() {
-        let mut terminal = vt100::Parser::new_with_callbacks(24, 80, 0, InputModes::default());
+        let mut terminal = vt100::Parser::new_with_callbacks(
+            vt100::Parser::DEFAULT_ROWS,
+            vt100::Parser::DEFAULT_COLS,
+            0,
+            InputModes::default(),
+        );
         let enter = |terminal: &vt100::Parser<InputModes>| {
             encode("S-Enter".into(), false, false, terminal.callbacks())
         };

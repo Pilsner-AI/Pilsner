@@ -2,6 +2,7 @@ use anyhow::{Context, Result, ensure};
 use pilsner_terminal::TerminalReplay;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::num::NonZeroU16;
 
 pub(crate) const OUTPUT: u8 = 1;
 pub(crate) const INPUT: u8 = 2;
@@ -92,23 +93,34 @@ impl Size {
     }
 }
 
+fn replay_size(replay: &TerminalReplay) -> Result<(NonZeroU16, NonZeroU16)> {
+    ensure!(
+        replay.rows <= 500 && replay.cols <= 500,
+        "terminal replay dimensions exceed the supported size"
+    );
+    let rows = NonZeroU16::new(replay.rows).context("missing replay rows")?;
+    let cols = NonZeroU16::new(replay.cols).context("missing replay columns")?;
+    Ok((rows, cols))
+}
+
 pub(crate) fn replay_frames(
     slot: u8,
     replay: TerminalReplay,
     restore: Restore,
     chunked: bool,
-) -> Vec<Frame> {
+) -> Result<Vec<Frame>> {
+    let size = replay_size(&replay)?;
     let limit = match restore.mode {
-        Mode::Live => return Vec::new(),
+        Mode::Live => return Ok(Vec::new()),
         Mode::VisibleSnapshot => Some(restore.scrollback_lines.unwrap_or(200).min(500)),
         Mode::FullSnapshot => restore.scrollback_lines,
     };
     let (history, ansi) = match limit {
-        Some(limit) if limit < replay.retained_history => limited_replay(&replay, limit),
+        Some(limit) if limit < replay.retained_history => limited_replay(&replay, limit, size),
         _ => (replay.retained_history, replay.ansi),
     };
     if !chunked {
-        return vec![binary(RESTORE, slot, &ansi)];
+        return Ok(vec![binary(RESTORE, slot, &ansi)]);
     }
     let metadata =
         json!({"rows":replay.rows,"cols":replay.cols,"retainedHistoryLines":history}).to_string();
@@ -119,11 +131,15 @@ pub(crate) fn replay_frames(
             .map(|data| binary(REPLAY_DATA, slot, data)),
     );
     frames.push(binary(REPLAY_END, slot, &[]));
-    frames
+    Ok(frames)
 }
 
-fn limited_replay(replay: &TerminalReplay, limit: usize) -> (usize, Vec<u8>) {
-    let mut parser = vt100::Parser::new(replay.rows, replay.cols, limit + usize::from(replay.rows));
+fn limited_replay(
+    replay: &TerminalReplay,
+    limit: usize,
+    (rows, cols): (NonZeroU16, NonZeroU16),
+) -> (usize, Vec<u8>) {
+    let mut parser = vt100::Parser::new(rows, cols, limit + usize::from(replay.rows));
     parser.process(&replay.ansi);
     let screen = parser.screen_mut();
     screen.set_scrollback(usize::MAX);
@@ -141,7 +157,7 @@ fn limited_replay(replay: &TerminalReplay, limit: usize) -> (usize, Vec<u8>) {
         let rows = to_copy.min(usize::from(replay.rows));
         for row in screen.rows_formatted(0, replay.cols).take(rows) {
             data.extend_from_slice(b"\x1b[0m");
-            data.extend_from_slice(&row);
+            data.extend_from_slice(row.as_bytes());
             data.extend_from_slice(b"\r\n");
         }
         remaining -= rows;
@@ -153,7 +169,7 @@ fn limited_replay(replay: &TerminalReplay, limit: usize) -> (usize, Vec<u8>) {
             data.extend_from_slice(b"\r\n");
         }
     }
-    data.extend(screen.state_formatted());
+    data.extend(screen.state_formatted().into_bytes());
     (history, data)
 }
 
@@ -163,9 +179,12 @@ pub(crate) fn capture(
     end: Option<i64>,
     strip: bool,
 ) -> (Vec<String>, usize) {
+    let Ok((rows, cols)) = replay_size(&replay) else {
+        return (Vec::new(), 0);
+    };
     let mut parser = vt100::Parser::new(
-        replay.rows,
-        replay.cols,
+        rows,
+        cols,
         replay.retained_history + usize::from(replay.rows),
     );
     parser.process(&replay.ansi);
@@ -228,7 +247,25 @@ fn screen_lines(
             .rows_formatted(0, cols)
             .skip(skip)
             .take(count)
-            .map(|row| String::from_utf8_lossy(&row).trim_end().to_owned())
+            .map(|row| row.trim_end().to_owned())
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zero_sized_replay_is_rejected_before_reconstruction() {
+        let replay = TerminalReplay {
+            revision: 0,
+            rows: 0,
+            cols: 80,
+            retained_history: 20,
+            ansi: b"fixture".to_vec(),
+        };
+        assert!(replay_frames(0, replay.clone(), Restore::default(), true).is_err());
+        assert_eq!(capture(replay, None, None, false), (Vec::new(), 0));
     }
 }

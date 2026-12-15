@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap},
     io::{Read, Write},
+    num::NonZeroU16,
     path::PathBuf,
     sync::{Arc, Mutex, Weak, mpsc},
     time::Duration,
@@ -199,7 +200,7 @@ impl Screen {
                     break 'history;
                 }
                 ansi.extend_from_slice(b"\x1b[0m");
-                ansi.extend(row);
+                ansi.extend_from_slice(row.as_bytes());
                 ansi.extend_from_slice(b"\r\n");
             }
             remaining -= count;
@@ -212,7 +213,7 @@ impl Screen {
                 ansi.extend_from_slice(b"\r\n");
             }
         }
-        ansi.extend(screen.state_formatted());
+        ansi.extend(screen.state_formatted().into_bytes());
         TerminalReplay {
             revision: self.revision,
             retained_history,
@@ -257,16 +258,22 @@ fn pty(err: impl std::fmt::Display) -> TerminalError {
     TerminalError::Pty(err.to_string())
 }
 
-fn dimensions(rows: u16, cols: u16) -> Result<PtySize, TerminalError> {
-    if rows == 0 || cols == 0 || rows > 500 || cols > 500 {
-        return Err(TerminalError::Dimensions);
-    }
-    Ok(PtySize {
-        rows,
-        cols,
-        pixel_width: 0,
-        pixel_height: 0,
-    })
+fn dimensions(rows: u16, cols: u16) -> Result<(PtySize, NonZeroU16, NonZeroU16), TerminalError> {
+    let valid = |value| {
+        NonZeroU16::new(value)
+            .filter(|value| value.get() <= 500)
+            .ok_or(TerminalError::Dimensions)
+    };
+    Ok((
+        PtySize {
+            rows,
+            cols,
+            pixel_width: 0,
+            pixel_height: 0,
+        },
+        valid(rows)?,
+        valid(cols)?,
+    ))
 }
 
 fn blocking_result(error: tokio::task::JoinError) -> TerminalError {
@@ -362,7 +369,7 @@ impl TerminalManager {
         workspace: Option<String>,
         name: Option<String>,
     ) -> Result<(TerminalInfo, Arc<Terminal>), TerminalError> {
-        let size = dimensions(options.rows, options.cols)?;
+        let (size, rows, cols) = dimensions(options.rows, options.cols)?;
         let pair = native_pty_system().openpty(size).map_err(pty)?;
         let mut reader = pair.master.try_clone_reader().map_err(pty)?;
         let writer = pair.master.take_writer().map_err(pty)?;
@@ -398,8 +405,8 @@ impl TerminalManager {
             state: Mutex::new(Screen {
                 info: info.clone(),
                 parser: vt100::Parser::new_with_callbacks(
-                    size.rows,
-                    size.cols,
+                    rows,
+                    cols,
                     HISTORY_ROWS,
                     crate::keys::InputModes::default(),
                 ),
@@ -538,7 +545,7 @@ impl TerminalManager {
     }
 
     pub async fn resize(&self, id: &str, rows: u16, cols: u16) -> Result<(), TerminalError> {
-        let size = dimensions(rows, cols)?;
+        let (size, parser_rows, parser_cols) = dimensions(rows, cols)?;
         let terminal = self.get(id)?;
         tokio::task::spawn_blocking(move || {
             let mut state = terminal.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -550,7 +557,7 @@ impl TerminalManager {
                 .map_err(pty)?;
             state.info.rows = rows;
             state.info.cols = cols;
-            state.parser.screen_mut().set_size(rows, cols);
+            state.parser.set_size(parser_rows, parser_cols);
             Ok(())
         })
         .await
@@ -805,5 +812,62 @@ fn wait_script(
                 return;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod resize_tests {
+    use super::*;
+
+    #[test]
+    fn height_changes_keep_the_cursor_rows_and_round_trip_the_replay() {
+        let (_, rows, cols) = dimensions(4, 20).unwrap();
+        let mut state = Screen {
+            info: TerminalInfo {
+                id: "resize-fixture".into(),
+                cwd: PathBuf::new(),
+                program: PathBuf::new(),
+                rows: rows.get(),
+                cols: cols.get(),
+                pid: None,
+                exit_code: None,
+                workspace: None,
+                name: None,
+            },
+            parser: vt100::Parser::new_with_callbacks(
+                rows,
+                cols,
+                10,
+                crate::keys::InputModes::default(),
+            ),
+            revision: 1,
+        };
+        state
+            .parser
+            .process(b"one\r\ntwo\r\nthree\r\n\x1b[31mfour\x1b[0m\x1b[?1h");
+        let (_, short, _) = dimensions(2, cols.get()).unwrap();
+        state.parser.set_size(short, cols);
+        state.info.rows = short.get();
+        assert_eq!(state.parser.screen().contents(), "three\nfour");
+        let captured = state
+            .capture_lines(TerminalCaptureOptions::default())
+            .unwrap();
+        assert_eq!(captured.lines, ["one", "two", "three", "four"]);
+
+        let replay = state.capture();
+        assert_eq!(replay.retained_history, 2);
+        let mut restored = vt100::Parser::new(short, cols, 10);
+        restored.process(&replay.ansi);
+        assert_eq!(restored.screen().contents(), "three\nfour");
+        assert_eq!(
+            restored.screen().cell(1, 0).unwrap().fgcolor(),
+            vt100::Color::Idx(1)
+        );
+        assert!(restored.screen().application_cursor());
+
+        state.parser.set_size(rows, cols);
+        state.info.rows = rows.get();
+        assert_eq!(state.parser.screen().contents(), "one\ntwo\nthree\nfour");
+        assert_eq!(state.capture().retained_history, 0);
     }
 }
