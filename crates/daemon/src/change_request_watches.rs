@@ -612,12 +612,7 @@ impl Host {
         notice: &Notice,
         bridge: &ForgeBridge,
     ) -> Result<Option<pilsner_storage::Agent>> {
-        let worker = self.workers.lock().await.get(&scope.agent).cloned();
-        let guard = if let Some(worker) = &worker {
-            Some(worker.dispatch.lock().await)
-        } else {
-            None
-        };
+        let worker = self.lock_worker(&scope.agent).await;
         let settings = self.config.read().await;
         ensure!(
             settings.forge.same_configuration(bridge),
@@ -655,17 +650,12 @@ impl Host {
             })
             .await?;
         drop(settings);
-        drop(guard);
+        drop(worker);
         Ok(agent)
     }
 
     async fn withdraw_watch(&self, watch: &Watch) -> Result<()> {
-        let worker = self.workers.lock().await.get(&watch.scope.agent).cloned();
-        let _guard = if let Some(worker) = &worker {
-            Some(worker.dispatch.lock().await)
-        } else {
-            None
-        };
+        let _worker = self.lock_worker(&watch.scope.agent).await;
         let watch = watch.clone();
         let agent = watch.scope.agent.clone();
         let grants = self.grants.clone();
@@ -710,18 +700,13 @@ fn observe(watch: &mut Watch, snapshot: WatchSnapshot) -> bool {
         .filter(|c| c.state == WatchCheckState::Failed)
         .map(|c| c.id.as_str())
         .collect::<std::collections::HashSet<_>>();
-    for check in next
-        .checks
-        .iter()
-        .filter(|c| c.state == WatchCheckState::Failed)
-    {
-        if head_changed || !previously_failed.contains(check.id.as_str()) {
-            changes.push(format!(
-                "Check failed on {}: {}",
-                next.head_sha,
-                json!(check.name)
-            ));
-        }
+    // Check names are repository-controlled. Leave them in the structured
+    // status response, never in the automatic prompt.
+    if next.checks.iter().any(|check| {
+        check.state == WatchCheckState::Failed
+            && (head_changed || !previously_failed.contains(check.id.as_str()))
+    }) {
+        changes.push(format!("Check failed on {}.", next.head_sha));
     }
     if next.checks_state == WatchCheckState::Passed
         && (head_changed || old.checks_state != WatchCheckState::Passed)
