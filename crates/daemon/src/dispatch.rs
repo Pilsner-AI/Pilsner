@@ -254,6 +254,80 @@ impl Host {
                 let id = string(&args, "id")?;
                 self.db.call(move |db| db.workspace_record(&id)).await
             }
+            "workspace.discover" | "workspace.inspect" => {
+                let attention = self
+                    .workers
+                    .lock()
+                    .await
+                    .iter()
+                    .filter(|(_, worker)| worker.pending.count() > 0)
+                    .map(|(id, _)| id.clone())
+                    .collect::<Vec<_>>();
+                if action == "workspace.discover" {
+                    self.db
+                        .call(move |db| db.automation_workspaces(&args, &attention))
+                        .await
+                } else {
+                    let id = string(&args, "workspaceId")?;
+                    self.db
+                        .call(move |db| db.automation_workspace(&id, &attention))
+                        .await
+                }
+            }
+            "workspace.update" => {
+                let id = string(&args, "workspaceId")?;
+                let workspace = id.clone();
+                let result = self
+                    .db
+                    .call(move |db| db.update_workspace_for_automation(&workspace, &args))
+                    .await?;
+                let _ = self.events.send(json!({"workspaceChanged":id}));
+                Ok(result)
+            }
+            "agent.status" | "agent.update" => {
+                let identifier = string(&args, "agentId")?;
+                let id = self
+                    .db
+                    .call(move |db| {
+                        let id = db.resolve_agent_id(&identifier)?;
+                        ensure!(
+                            id.starts_with(identifier.trim()),
+                            "agent ID or unique ID prefix required"
+                        );
+                        Ok(id)
+                    })
+                    .await?;
+                let mut scope = args.clone();
+                scope["agentId"] = json!(id);
+                scope["id"] = json!(id);
+                principal.check(self.policy.as_ref(), action, &scope)?;
+                if action == "agent.status" {
+                    let snapshot = crate::wire::automation_agent_snapshot(self, id).await?;
+                    let status = &snapshot["status"];
+                    Ok(json!({"status":status,"snapshot":snapshot}))
+                } else {
+                    ensure!(
+                        args.as_object().is_some_and(|object| object
+                            .keys()
+                            .all(|field| matches!(field.as_str(), "agentId" | "name" | "labels"))),
+                        "unsupported agent update fields"
+                    );
+                    ensure!(
+                        args["labels"].as_object().is_none_or(|labels| labels
+                            .keys()
+                            .all(|key| !key.trim().to_ascii_lowercase().starts_with("paseo."))),
+                        "reserved agent labels cannot be changed"
+                    );
+                    let agent = id.clone();
+                    self.db
+                        .call(move |db| db.update_agent_for_automation(&agent, &args))
+                        .await?;
+                    let _ = self
+                        .events
+                        .send(json!({"agentId":id,"kind":"agent_configured"}));
+                    Ok(json!({"success":true}))
+                }
+            }
             "workspace.rename" | "workspace.pin" => {
                 let id = string(&args, "workspaceId")?;
                 let (method, field) = if action == "workspace.rename" {

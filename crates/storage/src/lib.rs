@@ -2,6 +2,7 @@
 mod annotations;
 mod archive;
 mod archive_match;
+mod automation_directory;
 pub use annotations::{agent_labels, entity_metadata, normalized_title};
 pub use archive::ArchiveHead;
 mod backup;

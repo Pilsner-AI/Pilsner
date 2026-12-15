@@ -393,6 +393,8 @@ fn classify(method: &str) -> Option<Action> {
         | "project.rename.request"
         | "workspace.create"
         | "workspace.create.request"
+        | "workspace.update"
+        | "agent.update"
         | "workspace.rename"
         | "workspace.pin"
         | "workspace.title.set.request"
@@ -482,6 +484,9 @@ fn classify(method: &str) -> Option<Action> {
         | "project.list"
         | "workspace.list"
         | "workspace.get"
+        | "workspace.inspect"
+        | "workspace.discover"
+        | "agent.status"
         | "agent.list"
         | "agent.get"
         | "agent.logs"
@@ -585,6 +590,16 @@ mod tests {
             classify("fs.entry.delete.request"),
             Some(Action::ToolRequest)
         );
+    }
+
+    #[test]
+    fn automation_workspace_tools_inherit_the_existing_read_and_write_policy() {
+        for method in ["workspace.discover", "workspace.inspect", "agent.status"] {
+            assert_eq!(classify(method), Some(Action::WorkspaceOpen), "{method}");
+        }
+        for method in ["workspace.update", "agent.update"] {
+            assert_eq!(classify(method), Some(Action::WorkspaceCreate), "{method}");
+        }
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! A bounded newline-delimited JSON-RPC server on standard I/O.
 mod tools;
+mod workspaces;
 
 use anyhow::Result;
 use clap::Parser;
@@ -25,11 +26,14 @@ struct Options {
     home: Option<PathBuf>,
     #[arg(long, env = "PILSNER_CLI", default_value = "pilsner")]
     cli: PathBuf,
+    #[arg(long, env = "PILSNER_WORKSPACE_ID")]
+    workspace_id: Option<String>,
 }
 
 struct Server {
     initialized: bool,
     structured: bool,
+    workspace_id: Option<String>,
     cli: LocalCli,
 }
 
@@ -40,6 +44,7 @@ async fn main() -> Result<()> {
     let mut server = Server {
         initialized: false,
         structured: false,
+        workspace_id: options.workspace_id,
         cli: LocalCli::new(options.cli, home, Duration::from_secs(10))?,
     };
     let mut input = BufReader::new(io::stdin().lock());
@@ -151,23 +156,49 @@ impl Server {
                 let Some(name) = params["name"].as_str() else {
                     return Some(error(id.clone(), -32602, "tool name is required"));
                 };
-                let (rpc, args) = match tools::prepare(
-                    name,
-                    params
-                        .get("arguments")
-                        .cloned()
-                        .unwrap_or_else(|| json!({})),
-                ) {
+                let args = params
+                    .get("arguments")
+                    .cloned()
+                    .unwrap_or_else(|| json!({}));
+                let modern = tools::workspace_tool(name)
+                    && !(name == "list_workspaces" && args.get("archived").is_some());
+                let prepared = if modern {
+                    workspaces::prepare(name, args)
+                } else {
+                    tools::prepare(name, args)
+                };
+                let (rpc, mut args) = match prepared {
                     Ok(request) => request,
                     Err(msg) => return Some(error(id.clone(), -32602, msg)),
                 };
+                if matches!(rpc, "workspace.inspect" | "workspace.update")
+                    && args.get("workspaceId").is_none()
+                {
+                    let Some(workspace) = self.workspace_id.as_deref().filter(|id| {
+                        !id.trim().is_empty() && id.len() <= 256 && !id.contains('\0')
+                    }) else {
+                        return Some(error(
+                            id.clone(),
+                            -32602,
+                            "workspaceId is required without a launch workspace",
+                        ));
+                    };
+                    args["workspaceId"] = json!(workspace);
+                }
                 let key = format!("mcp-{}", Uuid::new_v4().simple());
                 match self.cli.request(rpc, &args, &key).await {
-                    Ok(result) => {
+                    Ok(mut result) => {
+                        if name == "rename_workspace" {
+                            result = json!({"success":true,"workspaceId":result["workspaceId"],"title":result["title"]});
+                        }
                         let mut value = json!({"content":[{"type":"text","text":result.to_string()}],"isError":false});
                         // Structured content was added in MCP 2025-06-18.
                         if self.structured {
-                            value["structuredContent"] = json!({"result":result});
+                            value["structuredContent"] = if modern {
+                                result
+                            } else {
+                                json!({"result":result})
+                            };
                         }
                         value
                     }

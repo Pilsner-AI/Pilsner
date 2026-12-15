@@ -141,8 +141,20 @@ const TOOLS: &[Tool] = &[
     },
 ];
 
+pub(super) fn workspace_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "list_workspaces"
+            | "inspect_workspace"
+            | "rename_workspace"
+            | "update_workspace"
+            | "get_agent_status"
+            | "update_agent"
+    )
+}
+
 pub fn definitions() -> Value {
-    let tools: Vec<Value> = TOOLS.iter().map(|tool| {
+    let mut tools: Vec<Value> = TOOLS.iter().filter(|tool| tool.name != "list_workspaces").map(|tool| {
         let properties: serde_json::Map<String, Value> = tool.fields.iter().map(|field| {
             let value = match field.kind {
                 Kind::Text(max) => json!({"type":"string","minLength":1,"maxLength":max}),
@@ -157,6 +169,10 @@ pub fn definitions() -> Value {
             "annotations":{"readOnlyHint":!tool.mutating,"destructiveHint":tool.name=="stop_agent","openWorldHint":tool.mutating},
         })
     }).collect();
+    let mut workspace_tools = super::workspaces::definitions();
+    // Keep the legacy archived-only call discoverable on the shared name.
+    workspace_tools[0]["inputSchema"]["properties"]["archived"] = json!({"type":"boolean","description":"Legacy archive listing; cannot be combined with directory filters."});
+    tools.extend(workspace_tools);
     json!({"tools":tools})
 }
 

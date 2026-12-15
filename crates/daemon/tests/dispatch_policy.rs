@@ -124,3 +124,73 @@ async fn accepted_prompt_is_held_when_turn_authority_changes() -> Result<()> {
     timeout(Duration::from_secs(5), server).await???;
     Ok(())
 }
+
+struct ResolvedPolicy(std::sync::Mutex<Option<String>>);
+
+impl AccessPolicy for ResolvedPolicy {
+    fn authorize(&self, _: Origin, _: Option<&str>, method: &str, input: &Value) -> Result<()> {
+        if matches!(method, "agent.status" | "agent.update") {
+            let expected = self.0.lock().unwrap();
+            ensure!(
+                input["agentId"].as_str() == expected.as_deref(),
+                "requires resolved agent ID"
+            );
+            ensure!(input["id"] == input["agentId"], "inconsistent agent IDs");
+            ensure!(method != "agent.update", "automation edits denied");
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn automation_policy_uses_the_resolved_agent_id_before_editing() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let home = dir.path().join("home");
+    pilsner_daemon::init_home(&home)?;
+    fs::write(home.join("config.json"), r#"{"listen":"127.0.0.1:0"}"#)?;
+    let policy = Arc::new(ResolvedPolicy(std::sync::Mutex::new(None)));
+    let server = tokio::spawn(serve_with_policy(home.clone(), None, None, policy.clone()));
+    let endpoint = timeout(Duration::from_secs(5), async {
+        loop {
+            if let Ok(endpoint) = read_endpoint(&home) {
+                break endpoint;
+            }
+            sleep(Duration::from_millis(15)).await;
+        }
+    })
+    .await?;
+    let token = fs::read_to_string(home.join("runtime/local-credential"))?;
+    let mut client =
+        Client::connect(&format!("ws://{}/ws", endpoint.listen), Auth::Local(token)).await?;
+    let agent = client
+        .request(
+            "agent.create",
+            json!({
+                "cwd":dir.path(), "provider":"codex", "title":"Original agent",
+            }),
+        )
+        .await?;
+    let id = agent["id"].as_str().expect("agent ID");
+    *policy.0.lock().unwrap() = Some(id.into());
+    let prefix = &id[..16];
+    let status = client
+        .request("agent.status", json!({"agentId":prefix}))
+        .await?;
+    assert_eq!(status["snapshot"]["id"], id);
+    let rejected = client
+        .request(
+            "agent.update",
+            json!({"agentId":prefix,"name":"Never saved"}),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        rejected.to_string().contains("automation edits denied"),
+        "{rejected:#}"
+    );
+    let record = client.request("agent.get", json!({"id":id})).await?;
+    assert_eq!(record["title"], "Original agent");
+    client.request("daemon.stop", json!({})).await?;
+    timeout(Duration::from_secs(5), server).await???;
+    Ok(())
+}

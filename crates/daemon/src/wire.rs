@@ -71,6 +71,10 @@ fn snapshot(a: &Agent, w: &Workspace) -> Value {
     result["metadata"] = json!(a.metadata);
     result
 }
+pub(super) async fn automation_agent_snapshot(h: &Host, id: String) -> Result<Value> {
+    timeline::snapshot_for(h, id).await
+}
+
 fn protocol_error(id: &Value, message: &str) -> Value {
     session_frame(
         "error",
@@ -777,7 +781,10 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                             }
                             continue;
                         }
-                        if let Err(e)=authorized(method,input){
+                        // These two RPCs authorize the resolved ID in dispatch.
+                        let resolves_agent = m["type"] == "pilsner.request"
+                            && matches!(method, "agent.status" | "agent.update");
+                        if !resolves_agent && let Err(e)=authorized(method,input){
                             if send(&mut ws,protocol_error(&m["requestId"],&e.to_string())).await.is_err(){break;}
                             continue;
                         }

@@ -89,6 +89,14 @@ impl Store {
     }
 
     pub fn update_agent(&mut self, id: &str, request: &Value) -> Result<()> {
+        self.update_agent_fields(id, request, false)
+    }
+
+    pub fn update_agent_for_automation(&mut self, id: &str, request: &Value) -> Result<()> {
+        self.update_agent_fields(id, request, true)
+    }
+
+    fn update_agent_fields(&mut self, id: &str, request: &Value, active_only: bool) -> Result<()> {
         let name = normalized_title(&request["name"])?;
         let labels = agent_labels(&request["labels"])?;
         ensure!(
@@ -100,8 +108,9 @@ impl Store {
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let raw: String = tx
             .query_row(
-                "SELECT labels FROM agents WHERE id=?1 AND internal=0",
-                [id],
+                "SELECT labels FROM agents WHERE id=?1 AND internal=0 AND
+                 (NOT ?2 OR (archived=0 AND EXISTS(SELECT 1 FROM workspaces w WHERE w.id=agents.workspace_id AND w.archived=0)))",
+                params![id, active_only],
                 |row| row.get(0),
             )
             .optional()?
@@ -155,6 +164,50 @@ impl Store {
         Ok(next)
     }
 
+    pub fn update_workspace_for_automation(&mut self, id: &str, request: &Value) -> Result<Value> {
+        ensure!(
+            request.get("title").is_some() || request.get("metadata").is_some(),
+            "missing title or metadata"
+        );
+        let tx = self
+            .0
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let (ws, raw) = tx
+            .query_row(
+                "SELECT * FROM workspaces WHERE id=?1 AND archived=0",
+                [id],
+                |row| Ok((records::workspace(row)?, row.get::<_, String>("metadata")?)),
+            )
+            .optional()?
+            .context("Workspace not found")?;
+        let mut fields: Value = serde_json::from_str(&raw)?;
+        ensure!(fields.is_object(), "invalid workspace state");
+        let name = match request.get("title") {
+            Some(title) => apply_workspace_title(&ws, &mut fields, title)?,
+            None => ws.name,
+        };
+        if let Some(change) = request.get("metadata") {
+            fields["metadata"] = patch(&fields["metadata"], change)?;
+        }
+        tx.execute("UPDATE workspaces SET metadata=json_set(?2,'$.updatedAt',strftime('%Y-%m-%dT%H:%M:%fZ','now')),name=?3 WHERE id=?1",
+            params![id, fields.to_string(), name])?;
+        let mut result = json!({
+            "workspaceId":id,"projectId":ws.project_id,"cwd":ws.cwd,
+            "isolation":if ws.kind=="worktree" {"worktree"} else {"local"},
+            "kind":if ws.kind=="checkout" {"local_checkout"} else {&ws.kind},
+            "title":fields["title"],"background":ws.background,
+            "metadata":entity_metadata(&fields["metadata"])?,
+        });
+        if let Some(parent) = fields["parentWorkspaceId"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+        {
+            result["parentWorkspaceId"] = json!(parent);
+        }
+        tx.commit()?;
+        Ok(result)
+    }
+
     pub fn annotate_workspace(&mut self, id: &str, method: &str, request: &Value) -> Result<Value> {
         let tx = self
             .0
@@ -170,25 +223,15 @@ impl Store {
         let now: String = tx.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')", [], |r| {
             r.get(0)
         })?;
-        let mut name = ws.name;
+        let mut name = ws.name.clone();
         let (field, next) = match method {
             "workspace.title.set.request" => {
-                let title = normalized_title(request.get("title").context("missing title")?)?;
-                if fields["title"].is_null() && fields["derivedName"].is_null() {
-                    fields["derivedName"] = json!(name);
-                }
-                name = title
-                    .clone()
-                    .or_else(|| {
-                        fields["branch"]
-                            .as_str()
-                            .filter(|s| !s.is_empty() && ws.kind != "directory")
-                            .or_else(|| fields["derivedName"].as_str())
-                            .or_else(|| Path::new(&ws.cwd).file_name().and_then(|p| p.to_str()))
-                            .map(str::to_owned)
-                    })
-                    .unwrap_or(name);
-                ("title", json!(title))
+                name = apply_workspace_title(
+                    &ws,
+                    &mut fields,
+                    request.get("title").context("missing title")?,
+                )?;
+                ("title", fields["title"].clone())
             }
             "workspace.pin.set.request" => {
                 let pinned = request["pinned"].as_bool().context("missing pinned flag")?;
@@ -208,4 +251,24 @@ impl Store {
         tx.commit()?;
         Ok(next)
     }
+}
+
+fn apply_workspace_title(ws: &Workspace, fields: &mut Value, value: &Value) -> Result<String> {
+    let title = normalized_title(value)?;
+    if fields["title"].is_null() && fields["derivedName"].is_null() {
+        fields["derivedName"] = json!(ws.name);
+    }
+    let name = title
+        .clone()
+        .or_else(|| {
+            fields["branch"]
+                .as_str()
+                .filter(|s| !s.is_empty() && ws.kind != "directory")
+                .or_else(|| fields["derivedName"].as_str())
+                .or_else(|| Path::new(&ws.cwd).file_name().and_then(|p| p.to_str()))
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| ws.name.clone());
+    fields["title"] = json!(title);
+    Ok(name)
 }
