@@ -18,7 +18,7 @@ python3 -B scripts/community.py "$work/community" --ref HEAD
     test ! -e enterprise && test ! -e enterprise-host && test ! -e commercial && test ! -e .git
 )
 if ! docker buildx version >/dev/null 2>&1; then export DOCKER_BUILDKIT=0; fi
-docker build --target community-checks -f scripts/ci/Dockerfile -t "$image" scripts/ci
+docker build --force-rm --network none -f scripts/ci/Dockerfile.community -t "$image" scripts/ci
 cache=$(docker volume create)
 mounts=(-v "$work/community:/source:ro" -v "$cache:/usr/local/cargo/registry" -w /work)
 docker run --rm --network host "${mounts[@]}" "$image" bash -euc '
