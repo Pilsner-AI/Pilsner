@@ -7,14 +7,15 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
-| M2.18 Launch instructions | Integrating | Coordinator | Integrated synthetic Codex start, resume, metadata privacy, receipts and scope checks passed. Finish workspace and export builds. |
-| M9.10 Community export | Running | Coordinator | Independent snapshot deda5a7: 6,502 source files and 27 manifests checked. Require 29 offline journeys and exact post-run checksums. |
-| M2.02, M2.12, M5.07 Integration | Running | Coordinator | Check fd4c312 across the full Rust workspace and managed host, including the repaired Hub report timeout. |
-| M4.01 Schedule retention | Active | Coordinator / automation, storage and MCP workers | Allocate a distinct local workspace for every new scheduled run. Bind archival to the initial dispatch, preserve manual work and existing jobs, and verify true/false, edits and restart. |
+| M4.01 Scheduled worktrees | Active | Coordinator | Dispatch to a separate Git checkout, prove replay and retention, reject unauthorized targets and preserve the caller's checkout. |
 | M0.08 GitHub administration | External | Owner | Current development uses direct main pushes. Organization migration, GitHub App and PR workflow follow the core build. |
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
+
+- M4.01 `255b7a3`: three storage and three upgrade tests, two daemon schedule checks, the denied-archive regression and both MCP journeys passed. Workspace formatting, strict Clippy and parity validation passed. See evidence/schedule-archive-verify-03.log, evidence/schedule-authority-01.log and evidence/schedule-archive-journey-03.log.
+- M9.10 `deda5a7`: standalone export passed 317 Rust tests, all 29 offline journeys and exact post-run checksums for 6,502 files. All 27 manifests were internal. Private engine stopped after container and volume cleanup. See evidence/export-ci-deda5a7.log.
+- M2.02, M2.12, M2.18, M5.07 `fd4c312`: 321 Rust tests, six managed-host tests and both strict Clippy checks passed, including the Hub timeout fix. Five database-backed tests run separately. Pushed through b962bd0. See evidence/wire-mode-integrated-01.log and evidence/managed-worktree-mode-01.log.
 
 - M2.12 `fd4c312`: the pinned send-message client rejected an unknown mode, applied a valid mode and replayed the request without another prompt. See evidence/wire-mode-integrated-01.log.
 - M5.07 `218fdc1`: an identical retry after a lost status acknowledgment kept one execution attempt. Stale leases remained invalid. See evidence/hub-retry-01.log.

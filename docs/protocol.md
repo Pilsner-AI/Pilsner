@@ -280,6 +280,25 @@ for binary, directory and relay contracts. The Hub HTTP API is documented in
 crates/hub/README.md. The compatibility ledger records individual frame tests;
 passing one codec case does not qualify every client or the entire workflow.
 
+## Scheduled run workspaces
+
+MCP `create_schedule` requires a boolean `archiveOnFinish`.
+`update_schedule` can change that choice for later runs. A new local
+run has its own workspace and agent IDs but uses the same directory as
+the source. This is not filesystem isolation. The schedule history
+records the IDs returned by the daemon. A successful dispatch means the
+host accepted the work; inspect the agent to determine its outcome.
+
+With `false`, the run workspace stays available. With `true`, the first
+terminal result for the scheduled message can archive the run workspace
+and agent together. The daemon checks both archive permissions again
+and keeps the workspace if scripts, other user agents, queued work or an
+unresolved rewind require attention. It never deletes the directory.
+Restoring an archived workspace does not arm automatic archival again.
+Schedules saved without this option before the migration keep their
+previous target behavior. Existing-agent heartbeats do not create or
+archive workspaces.
+
 ## Change-request worktrees
 
 For MCP `create_workspace`, set `isolation: "worktree"`, `mode: "checkout-pr"`

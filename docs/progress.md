@@ -5,6 +5,28 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+At 255b7a3 schema 17 and the scheduler passed three storage checks,
+three upgrade and rollback tests, two daemon schedule checks and a
+disposable-daemon test proving a denied archive cannot fire on a later
+manual turn. All 14 automation tests passed in the isolated worker.
+The MCP schedule and heartbeat journeys passed with unchanged deadlines
+on rerun after an earlier schedule edit timed out. These cover separate
+workspace IDs sharing a checkout, actual history IDs, retention, archive,
+edits and restart. Formatting, strict workspace Clippy and the parity
+ledger passed. See evidence/scheduled-storage-01.log,
+evidence/schedule-authority-01.log, evidence/schedule-archive-journey-03.log
+and evidence/schedule-archive-verify-03.log.
+
+At fd4c312 the full offline workspace rerun passed 321 tests, with five
+PostgreSQL cases separate. All six managed-host tests, both formatting
+checks and strict Clippy passed. The isolated Community export at deda5a7
+passed 317 Rust tests and all 29 offline journeys including live voice,
+dictation, private Codex instructions, host presence and recovery. It
+verified all 27 workspace manifests and all 6,502 checksums before and
+after the run. The private engine had no containers or volumes remaining
+and was stopped. See evidence/wire-mode-integrated-01.log,
+evidence/managed-worktree-mode-01.log and evidence/export-ci-deda5a7.log.
+
 The workspace run for the instruction changes recorded 316 passes, five
 separate PostgreSQL cases and one Hub report timeout. At 218fdc1 the
 connector retried a lost report under the same lease without resubmitting

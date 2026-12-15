@@ -37,7 +37,8 @@ M4.08: verify real microphone capture, noisy rooms, vendor transcription
 and native playback. Hands-free detection, interim and final dictation
 and output playback have synthetic wire evidence.
 
-MCP scheduling: finish automatic archival and worktree targets. Verify
+MCP scheduling: implement isolated Git worktree targets and verify replay
+and checkout retention after automatic archival. Verify
 non-cron intervals and scheduled launches with vendor accounts. MCP terminal coverage is Linux only. Recheck native key modes
 and capture on Windows and macOS. Qualify provider settings with real
 vendors and qualify owner-declared mode transitions with native providers.
