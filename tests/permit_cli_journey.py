@@ -3,6 +3,7 @@
 
 import json
 import os
+import sqlite3
 from pathlib import Path
 import subprocess
 import sys
@@ -247,7 +248,15 @@ def exercise(binary, root):
         assert listed(scope=scope) == remaining
         assert_decisions(permit("deny", bulk_ref, "--all", scope=scope), remaining, "denied")
         assert listed() == external
-        assert_decisions(permit("allow", outside_ref, scope=outside_only), external, "allowed")
+        # Delay the timeline writer. A delivered decision must disappear from
+        # the live list before its caller receives the acknowledgement.
+        writer = sqlite3.connect(home / "data/pilsner.db", timeout=15)
+        try:
+            writer.execute("BEGIN IMMEDIATE")
+            assert_decisions(permit("allow", outside_ref, scope=outside_only), external, "allowed")
+            assert cli("rpc", "permission.list", json.dumps({"id": outside})) == []
+        finally:
+            writer.close()
         assert listed() == {}
         for agent, count, choice in ((child, 1, "accept"), (bulk, 3, "decline"),
                                      (outside, 1, "accept")):

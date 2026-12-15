@@ -26,6 +26,17 @@ impl Pending {
         }
     }
 }
+
+impl execution::Worker {
+    async fn deliver_decision(&self, id: PermissionId, decision: PermissionDecision) -> Result<()> {
+        self.runtime.resolve_permission(id, decision).await?;
+        // The resolution event still records and broadcasts the outcome. Its database
+        // write can lag behind the provider acknowledgement, even on a local host.
+        self.pending.0.lock().unwrap().remove(&id);
+        Ok(())
+    }
+}
+
 /// Persist only activity metadata. The live request and response may carry private data.
 pub(super) fn log_activity(event: &PermissionEvent) -> (&'static str, Value) {
     match event {
@@ -186,8 +197,7 @@ impl Host {
                 .any(|p| p.id == id && p.choices.contains(&choice)),
             "permission expired or choice unavailable"
         );
-        worker.runtime.resolve_permission(id, decision).await?;
-        Ok(())
+        worker.deliver_decision(id, decision).await
     }
 
     pub(super) async fn interrupt_permission(
@@ -216,7 +226,7 @@ impl Host {
             })
             .await?;
         actor.check(self.policy.as_ref(), "agent.stop", &scope)?;
-        worker.runtime.resolve_permission(request, decision).await?;
+        worker.deliver_decision(request, decision).await?;
         // Some providers finish on the native cancellation reply itself.
         // The queue must be held in either case.
         self.hold_locked(agent, None).await?;
