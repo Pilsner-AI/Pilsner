@@ -92,7 +92,11 @@ fn schema(name: &str) -> (Value, Vec<&'static str>) {
             json!({"type":"string","maxLength":128})
         };
         fields["prompt"] = text(32 * 1024);
-        fields["cron"] = text(128);
+        fields["cron"] = if name == "update_schedule" {
+            json!({"type":"string","maxLength":128})
+        } else {
+            text(128)
+        };
         fields["timezone"] = text(128);
     }
     if name == "create_schedule" {
@@ -147,7 +151,7 @@ pub(super) fn prepare(name: &str, mut args: Value) -> Result<(&'static str, Valu
     if required.iter().any(|key| !obj.contains_key(*key)) {
         return Err("missing required schedule argument");
     }
-    for (key, value) in obj {
+    for (key, value) in obj.iter_mut() {
         // The pinned server accepts the older interval input without advertising it.
         let legacy_interval = text(64);
         let field = if name == "update_schedule" && key == "every" {
@@ -162,12 +166,14 @@ pub(super) fn prepare(name: &str, mut args: Value) -> Result<(&'static str, Valu
             continue;
         }
         if let Some(max) = field["maxLength"].as_u64() {
+            let allow_blank = key == "name"
+                || (name == "update_schedule" && matches!(key.as_str(), "cron" | "every"));
             let input = value
                 .as_str()
                 .filter(|s| {
                     s.len() as u64 <= max
                         && !s.contains('\0')
-                        && (key == "name" || !s.trim().is_empty())
+                        && (allow_blank || !s.trim().is_empty())
                 })
                 .ok_or("invalid schedule text argument")?;
             *value = json!(input.trim());
@@ -183,11 +189,18 @@ pub(super) fn prepare(name: &str, mut args: Value) -> Result<(&'static str, Valu
             }
         }
     }
-    if args.get("timezone").is_some() && args.get("cron").is_none() {
-        return Err("timezone requires cron");
+    if name == "update_schedule" {
+        for key in ["cron", "every"] {
+            if obj.get(key).and_then(Value::as_str) == Some("") {
+                obj.remove(key);
+            }
+        }
     }
     if args.get("every").is_some() && args.get("cron").is_some() {
-        return Err("specify at most one of every or cron");
+        return Err("Specify at most one of every or cron");
+    }
+    if args.get("timezone").is_some() && args.get("cron").is_none() {
+        return Err("timezone can only be used with cron");
     }
     if args.get("expiresIn").is_some() && args["clearExpires"] == true {
         return Err("specify at most one of expiresIn or clearExpires");
@@ -197,3 +210,7 @@ pub(super) fn prepare(name: &str, mut args: Value) -> Result<(&'static str, Valu
     }
     Ok((rpc, args))
 }
+
+#[cfg(test)]
+#[path = "schedule_intervals_tests.rs"]
+mod schedule_intervals_tests;

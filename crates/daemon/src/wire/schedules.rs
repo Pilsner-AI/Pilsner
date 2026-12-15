@@ -543,18 +543,22 @@ pub(super) async fn mcp(
         };
         // The caller has already authorized these exact arguments. Do not
         // rewrite a resource ID or destination after the policy check.
+        let optional_cadence =
+            kind == "schedule/update" && matches!(key.as_str(), "cron" | "every");
         ensure!(
             value.as_str().is_some_and(|s| s.len() <= max
                 && !s.contains('\0')
-                && s == s.trim()
-                && (key == "name" || !s.is_empty())),
+                && (s == s.trim() || (optional_cadence && s.trim().is_empty()))
+                && (key == "name" || optional_cadence || !s.is_empty())),
             "invalid schedule text argument"
         );
     }
-    ensure!(
-        args.get("timezone").is_none() || args.get("cron").is_some(),
-        "timezone requires cron"
-    );
+    if kind != "schedule/update" {
+        ensure!(
+            args.get("timezone").is_none() || args.get("cron").is_some(),
+            "timezone can only be used with cron"
+        );
+    }
     if matches!(kind, "heartbeat/create" | "heartbeat/delete") {
         return heartbeat(h, principal, kind, args, key).await;
     }
@@ -677,23 +681,10 @@ async fn change_new_agent(
     if let Some(prompt) = args["prompt"].as_str() {
         spec.prompt = prompt.to_owned();
     }
-    let expression = match (args["every"].as_str(), args["cron"].as_str()) {
-        (Some(_), Some(_)) => anyhow::bail!("specify at most one of every or cron"),
-        (Some(interval), None) => Some(interval_cron(interval)?),
-        (None, cron) => cron.map(str::to_owned),
-    };
-    if let Some(expression) = expression {
-        let timezone = args["timezone"].as_str().or(match &spec.trigger {
-            Trigger::ZonedCron { timezone, .. } => Some(timezone.as_str()),
-            _ => None,
-        });
-        spec.trigger = match timezone {
-            Some(timezone) => Trigger::ZonedCron {
-                expression,
-                timezone: timezone.into(),
-            },
-            None => Trigger::Cron { expression },
-        };
+    let trigger = mcp_cadence_update(args, &spec.trigger)?;
+    let cadence_changed = trigger.is_some();
+    if let Some(trigger) = trigger {
+        spec.trigger = trigger;
     }
     let expires_after = match (args["expiresIn"].as_str(), args["clearExpires"] == true) {
         (Some(_), true) => anyhow::bail!("specify at most one of expiresIn or clearExpires"),
@@ -708,11 +699,10 @@ async fn change_new_agent(
     ensure!(
         expires_after.is_some()
             || max_runs.is_some()
+            || cadence_changed
             || [
                 "name",
                 "prompt",
-                "cron",
-                "every",
                 "provider",
                 "model",
                 "mode",
@@ -825,8 +815,63 @@ async fn change_new_agent(
     .await?
 }
 
+fn mcp_cadence_update(args: &Value, current: &Trigger) -> Result<Option<Trigger>> {
+    let optional_text = |key: &str| args[key].as_str().map(str::trim).filter(|s| !s.is_empty());
+    let cron = optional_text("cron");
+    let every = optional_text("every");
+    ensure!(
+        cron.is_none() || every.is_none(),
+        "Specify at most one of every or cron"
+    );
+    ensure!(
+        args.get("timezone").is_none() || cron.is_some(),
+        "timezone can only be used with cron"
+    );
+    let expression = match (every, cron) {
+        (Some(interval), _) => interval_cron(interval)?,
+        (None, Some(cron)) => cron.to_owned(),
+        (None, None) => return Ok(None),
+    };
+    let timezone = args["timezone"].as_str().or(match current {
+        Trigger::ZonedCron { timezone, .. } => Some(timezone.as_str()),
+        _ => None,
+    });
+    Ok(Some(match timezone {
+        Some(timezone) => Trigger::ZonedCron {
+            expression,
+            timezone: timezone.into(),
+        },
+        None => Trigger::Cron { expression },
+    }))
+}
+
+#[cfg(test)]
+#[path = "schedule_intervals_tests.rs"]
+mod schedule_intervals_tests;
+
 fn interval_cron(interval: &str) -> Result<String> {
-    let seconds = expiry_seconds(interval)?;
+    let number = |digits: &str| digits.parse::<u64>().unwrap_or(u64::MAX);
+    // Paseo v0.21.3's legacy parser scans for digit/unit pairs and skips separators.
+    let seconds = if interval.bytes().all(|b| b.is_ascii_digit()) {
+        number(interval)
+    } else {
+        interval
+            .split_inclusive(|c: char| !c.is_ascii_digit())
+            .filter_map(|part| {
+                let multiplier = match part.as_bytes().last()? {
+                    b's' => 1,
+                    b'm' => 60,
+                    b'h' => 3600,
+                    _ => return None,
+                };
+                let digits = &part[..part.len() - 1];
+                (!digits.is_empty()).then(|| number(digits).saturating_mul(multiplier))
+            })
+            .reduce(u64::saturating_add)
+            .with_context(|| {
+                format!("Invalid duration format: {interval}. Use formats like: 5m, 30s, 1h, 2h30m")
+            })?
+    };
     let minutes = seconds / 60;
     let hours = minutes / 60;
     Ok(match (seconds % 60, minutes) {
@@ -834,7 +879,7 @@ fn interval_cron(interval: &str) -> Result<String> {
         (0, 60) => "0 * * * *".into(),
         (0, 61..=1439) if minutes % 60 == 0 && 24 % hours == 0 => format!("0 */{hours} * * *"),
         (0, 1440) => "0 0 * * *".into(),
-        _ => anyhow::bail!("interval cannot be represented faithfully by five-field cron"),
+        _ => anyhow::bail!("{interval} cannot be represented faithfully by five-field cron"),
     })
 }
 
