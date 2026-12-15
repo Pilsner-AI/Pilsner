@@ -1,4 +1,5 @@
 //! Pilsner host supervisor and command line client.
+mod agent_attach;
 mod agent_inspect;
 mod agent_lifecycle;
 mod agent_list;
@@ -145,7 +146,12 @@ enum Command {
         #[arg(long)]
         archived: bool,
     },
+    /// Observe an agent's output until it settles or the view is interrupted.
     Attach {
+        id: String,
+    },
+    /// Remove an agent's parent link on a compatible host.
+    Detach {
         id: String,
     },
     Send(agent_send::SendPrompt),
@@ -338,7 +344,12 @@ enum Agent {
     Send(agent_send::SendPrompt),
     Logs(agent_logs::Logs),
     Wait(wait::Wait),
+    /// Observe an agent's output until it settles or the view is interrupted.
     Attach {
+        id: String,
+    },
+    /// Remove an agent's parent link on a compatible host.
+    Detach {
         id: String,
     },
 }
@@ -578,6 +589,7 @@ async fn execute(mut cli: Cli) -> Result<()> {
                 | Command::Logs(_)
                 | Command::Send(_)
                 | Command::Wait(_)
+                | Command::Detach { .. }
                 | Command::Agent(
                     Agent::Ls(_)
                         | Agent::Inspect(_)
@@ -587,6 +599,7 @@ async fn execute(mut cli: Cli) -> Result<()> {
                         | Agent::Logs(_)
                         | Agent::Send(_)
                         | Agent::Wait(_)
+                        | Agent::Detach { .. }
                 )
         ) || (!cli.quiet && cli.output_format.is_none()),
         "--format and --quiet require a supported view or action"
@@ -597,6 +610,13 @@ async fn execute(mut cli: Cli) -> Result<()> {
         raw_json: cli.json && cli.output_format.is_none(),
     };
     match command {
+        Command::Attach { id } | Command::Agent(Agent::Attach { id }) => {
+            return agent_attach::attach(&home, cli.host.as_deref(), &id, cli.json).await;
+        }
+        Command::Detach { id } | Command::Agent(Agent::Detach { id }) => {
+            return agent_attach::detach(&home, cli.host.as_deref(), &id, cli.output(), cli.quiet)
+                .await;
+        }
         Command::Wait(op) | Command::Agent(Agent::Wait(op)) => {
             return wait::execute(
                 &home,
@@ -808,7 +828,6 @@ async fn execute(mut cli: Cli) -> Result<()> {
         Command::Ls(_) | Command::Agent(Agent::Ls(_)) => {
             Command::Agent(Agent::List { archived: true })
         }
-        Command::Attach { id } => Command::Agent(Agent::Attach { id }),
         Command::Send(send) => Command::Agent(Agent::Send(send)),
         cmd => cmd,
     };
@@ -949,9 +968,7 @@ async fn connected(
                 ),
             },
             Agent::Send(send) => return send.execute(client, &cli).await,
-            Agent::Attach { id } => {
-                return stream::follow(client, home, cli.host.as_deref(), &id, cli.json).await;
-            }
+            Agent::Attach { .. } | Agent::Detach { .. } => unreachable!(),
             Agent::Wait(_) => unreachable!(),
             Agent::Run(r) => {
                 follow = !r.no_wait;

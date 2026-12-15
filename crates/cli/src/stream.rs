@@ -29,7 +29,7 @@ pub(super) async fn follow(
         }
     };
     if !compact {
-        println!();
+        writeln!(std::io::stdout().lock())?;
     }
     ensure!(
         state["status"] != "error",
