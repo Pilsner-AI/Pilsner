@@ -41,6 +41,8 @@ enum WorkspaceRequest {
         removed: Vec<String>,
         changed: Vec<workspace::SidebarRow>,
         query: workspace::SidebarQuery,
+        #[serde(default)]
+        incremental: bool,
     },
     Search {
         id: u32,
@@ -55,7 +57,8 @@ enum WorkspaceRequest {
 
 #[derive(Default)]
 struct WorkspaceState {
-    sidebars: std::collections::HashMap<u32, workspace::SidebarIndex>,
+    sidebars:
+        std::collections::HashMap<u32, (workspace::SidebarIndex, Option<workspace::SidebarQuery>)>,
     searches: std::collections::HashMap<u32, workspace::SearchIndex>,
 }
 
@@ -75,13 +78,30 @@ pub extern "C" fn process_workspace() -> usize {
                 removed,
                 changed,
                 query,
+                incremental,
             } => {
                 if !state.sidebars.contains_key(&id) && state.sidebars.len() >= MAX_MODELS {
                     return Ok(());
                 }
-                let sidebar = state.sidebars.entry(id).or_default();
+                let (sidebar, previous) = state.sidebars.entry(id).or_default();
+                let changed = if incremental
+                    && removed.is_empty()
+                    && changed.len() <= 32
+                    && previous.as_ref() == Some(&query)
+                {
+                    match sidebar.incremental(&query, changed) {
+                        Ok(moves) => {
+                            return serde_json::to_writer(&mut *buf, &json!({"moves":moves}));
+                        }
+                        Err(changed) => changed,
+                    }
+                } else {
+                    changed
+                };
                 sidebar.update(removed, changed);
-                serde_json::to_writer(&mut *buf, &sidebar.project(&query))
+                let result = serde_json::to_writer(&mut *buf, &sidebar.project(&query));
+                *previous = Some(query);
+                result
             }
             WorkspaceRequest::Search {
                 id,

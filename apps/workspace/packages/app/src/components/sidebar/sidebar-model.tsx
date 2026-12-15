@@ -46,9 +46,9 @@ import {
 const EMPTY_PROJECT_STATUS: ReadonlyMap<string, SidebarStateBucket> = new Map();
 const EMPTY_GROUPS: SidebarWorkspaceGroup[] = [];
 const EMPTY_WORKSPACE_ENTRIES: ReadonlyMap<string, SidebarWorkspaceEntry> = new Map();
-// The synchronous Rust bridge returns the complete visible order. With very large
-// lists the inherited fast path is cheaper than materializing that order across Wasm.
-const MAX_RUST_SIDEBAR_ROWS = 2048;
+// Status and flat modes can transfer only moves; project activity still uses a full snapshot.
+const MAX_RUST_PROJECT_ROWS = 2048;
+const MAX_RUST_ORDERED_ROWS = 5000;
 const useIsomorphicLayoutEffect = typeof document !== "undefined" ? useLayoutEffect : useEffect;
 
 export interface SidebarEntriesStore {
@@ -249,7 +249,8 @@ export function SidebarModelProvider({
   useEffect(() => () => rust?.dispose(), [rust]);
   const rustProjection = useMemo(
     () =>
-      workspaceEntriesByKey.size <= MAX_RUST_SIDEBAR_ROWS
+      workspaceEntriesByKey.size <=
+      (groupMode === "project" ? MAX_RUST_PROJECT_ROWS : MAX_RUST_ORDERED_ROWS)
         ? rust?.project({
           entries: workspaceEntriesByKey,
           projectNames: list.projectNamesByViewKey,
@@ -279,6 +280,7 @@ export function SidebarModelProvider({
   );
   const filteredWorkspaceEntriesByKey = useMemo(() => {
     if (rustProjection) {
+      if (rustProjection.visible.length === workspaceEntriesByKey.size) return workspaceEntriesByKey;
       return new Map(
         rustProjection.visible.map((key) => [
           key,

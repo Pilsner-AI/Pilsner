@@ -1,0 +1,3 @@
+These test-only fixtures come from Paseo v0.21.3 (`78ce8ef31e010c3aaa8045b946b644d2a57e6db1`), copyright Mohamed Boudra and contributors, under the Apache 2.0 license in `apps/workspace/LICENSE`.
+
+`sync` and `session` mirror the in-memory sync host used by Paseo's client contract tests. `sidebar-plugin` mirrors the Sidebar Views example used by the plugin state tests. Neither fixture is imported by the shipped client or daemon. The npm registry helper in `apps/workspace/scripts/test-support` comes from the same upstream tag and uses Node's local process runner to avoid a server package dependency.

@@ -1,4 +1,4 @@
-import { Nested } from "../../../../../plugin-examples/sidebar-views/client/nested";
+import { Nested } from "../../test/fixtures/paseo/sidebar-plugin/nested";
 import { lightTheme } from "@/styles/theme";
 import { toPluginTheme } from "../theme";
 import { createConnectedPluginHosts } from "./connected-hosts";

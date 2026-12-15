@@ -5,14 +5,18 @@ import { RustSidebarProjection } from "@/components/sidebar/rust-sidebar-project
 import { filterWorkspacesByLabels } from "@/components/sidebar/sidebar-labels";
 import { createWorkspaceRanker } from "@/command-center/workspace-search";
 import type { CommandCenterWorkspaceResult } from "@/command-center/results";
-import type { SidebarWorkspaceEntry } from "@/hooks/sidebar-workspaces-view-model";
-import { bindWorkspaceEngine } from "./workspace-engine";
+import {
+  rememberSidebarEntryChanges,
+  type SidebarWorkspaceEntry,
+} from "@/hooks/sidebar-workspaces-view-model";
+import { bindWorkspaceEngine, type WorkspaceTiming } from "./workspace-engine";
 
 const wasm = process.env.PILSNER_TEST_WORKSPACE_WASM;
-async function rust() {
+async function rust(profile?: Parameters<typeof bindWorkspaceEngine>[1]) {
   const { instance } = await WebAssembly.instantiate(readFileSync(wasm!), {});
   return bindWorkspaceEngine(
-    instance.exports as unknown as Parameters<typeof bindWorkspaceEngine>[0]
+    instance.exports as unknown as Parameters<typeof bindWorkspaceEngine>[0],
+    profile
   );
 }
 
@@ -279,7 +283,12 @@ it.runIf(Boolean(wasm && process.env.PILSNER_PROFILE_WORKSPACE_WASM))(
     );
     expect(nativeOutput).toEqual(tsOutput);
 
-    const projection = new RustSidebarProjection(call);
+    const phase: WorkspaceTiming[] = [];
+    const timed = await rust((_, timing) => phase.push(timing));
+    const projection = new RustSidebarProjection(timed);
+    const full = new RustSidebarProjection((request) =>
+      timed({ ...request, incremental: false })
+    );
     const entries = new Map(
       rows.map((row, i) => [
         row.id,
@@ -302,15 +311,38 @@ it.runIf(Boolean(wasm && process.env.PILSNER_PROFILE_WORKSPACE_WASM))(
       pinned: [],
     };
     const [sidebarIndex] = measure(() => projection.project(input));
+    let prior = entries;
     const deltas = Array.from({ length: 40 }, (_, i) => {
-      const next = new Map(entries);
+      const next = new Map(prior);
       const key = String(i * 71);
-      next.set(key, { ...entries.get(key)!, statusBucket: "needs_input" });
+      next.set(key, { ...prior.get(key)!, statusBucket: "needs_input" });
+      rememberSidebarEntryChanges(prior, next, [key]);
+      prior = next;
       return next;
     });
+    phase.length = 0;
     const [sidebarNative, finalNative] = measure(() =>
       deltas.map((entries) => projection.project({ ...input, entries }))
     );
+    const sumPhases = () =>
+      phase.reduce(
+        (acc, row) => ({
+          encodeMs: acc.encodeMs + row.encodeMs,
+          wasmMs: acc.wasmMs + row.wasmMs,
+          decodeMs: acc.decodeMs + row.decodeMs,
+          inputBytes: acc.inputBytes + row.inputBytes,
+          outputBytes: acc.outputBytes + row.outputBytes,
+        }),
+        { encodeMs: 0, wasmMs: 0, decodeMs: 0, inputBytes: 0, outputBytes: 0 }
+      );
+    const patchPhases = sumPhases();
+    full.project(input);
+    phase.length = 0;
+    const [sidebarFull, finalFull] = measure(() =>
+      deltas.map((entries) => full.project({ ...input, entries }))
+    );
+    const fullPhases = sumPhases();
+    expect(finalFull).toEqual(finalNative);
     const [sidebarTs, finalTs] = measure(() =>
       deltas.map((entries) =>
         buildSidebarWorkspaceGroups({
@@ -339,12 +371,16 @@ it.runIf(Boolean(wasm && process.env.PILSNER_PROFILE_WORKSPACE_WASM))(
         wasmSearchMs: nativeTime,
         typescriptSearchMs: tsTime,
         wasmSidebarIndexMs: sidebarIndex,
-        wasmSidebarMs: sidebarNative,
+        wasmSidebarPatchMs: sidebarNative,
+        wasmSidebarFullMs: sidebarFull,
         typescriptSidebarMs: sidebarTs,
+        patchPhases,
+        fullPhases,
       })
     );
     native.dispose?.();
     projection.dispose();
+    full.dispose();
   },
-  20_000,
+  20_000
 );

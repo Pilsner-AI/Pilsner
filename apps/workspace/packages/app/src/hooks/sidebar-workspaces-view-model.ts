@@ -342,6 +342,29 @@ function resolveStructuralWorkspaceIdentity(input: {
   };
 }
 
+type Entries = ReadonlyMap<string, SidebarWorkspaceEntry>;
+const sidebarEntryIdentity = new WeakMap<Entries, symbol>();
+const sidebarEntryChanges = new WeakMap<Entries, { previous: symbol; keys: readonly string[] }>();
+
+export function rememberSidebarEntryChanges(
+  previous: Entries,
+  entries: Entries,
+  keys: readonly string[],
+): void {
+  let identity = sidebarEntryIdentity.get(previous);
+  if (!identity) {
+    identity = Symbol();
+    sidebarEntryIdentity.set(previous, identity);
+  }
+  // The delta must not keep the previous map, and thus all previous snapshots, alive.
+  sidebarEntryChanges.set(entries, { previous: identity, keys });
+}
+
+export function getSidebarEntryChanges(previous: Entries, entries: Entries) {
+  const delta = sidebarEntryChanges.get(entries);
+  return delta?.previous === sidebarEntryIdentity.get(previous) ? delta?.keys : undefined;
+}
+
 export function buildSidebarWorkspaceEntries(input: {
   placements: readonly SidebarWorkspacePlacement[];
   sessions: SidebarWorkspaceSession[];
@@ -355,7 +378,8 @@ export function buildSidebarWorkspaceEntries(input: {
   const sessionByServerId = new Map(input.sessions.map((session) => [session.serverId, session]));
   const entries = new Map<string, SidebarWorkspaceEntry>();
   const previousKeys = input.previousEntries?.keys();
-  let unchanged = input.previousEntries !== undefined;
+  let stableOrder = input.previousEntries !== undefined;
+  const changes: string[] = [];
 
   for (const placement of input.placements) {
     const session = sessionByServerId.get(placement.serverId);
@@ -380,17 +404,17 @@ export function buildSidebarWorkspaceEntries(input: {
         ? previousEntry
         : entry;
     entries.set(placement.workspaceKey, nextEntry);
-    unchanged =
-      previousKeys?.next().value === placement.workspaceKey &&
-      previousEntry === nextEntry &&
-      unchanged;
+    stableOrder = previousKeys?.next().value === placement.workspaceKey && stableOrder;
+    if (previousEntry !== nextEntry) changes.push(placement.workspaceKey);
   }
 
   // Resuming a retained sidebar must not invalidate its project/filter projections
   // when the directory has not changed while it was hidden.
-  return unchanged && input.previousEntries?.size === entries.size
-    ? input.previousEntries
-    : entries;
+  if (stableOrder && input.previousEntries?.size === entries.size) {
+    if (changes.length === 0) return input.previousEntries;
+    rememberSidebarEntryChanges(input.previousEntries, entries, changes);
+  }
+  return entries;
 }
 
 function areSidebarWorkspaceEntriesEqual(

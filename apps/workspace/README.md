@@ -47,9 +47,17 @@ The browser also uses the Rust WebAssembly engine for sidebar filtering,
 status groups, project activity, and text search for workspaces and agents.
 The browser supplies locale collation ranks so native and web order agree.
 The TypeScript fallback remains in use on native, when Wasm is unavailable,
-for sidebar lists over 2,048 rows, and for change-request number queries.
+for project-grouped sidebars over 2,048 rows, for status or flat sidebars over
+5,000 rows, and for change-request number queries. Status and flat views
+transfer only changed positions between full projections.
 The browser smoke test verifies that the actual sidebar and Command Center
 invoke the Rust engine. The parity suite in
 `packages/app/src/runtime/workspace-engine.test.ts` accepts
 `PILSNER_TEST_WORKSPACE_WASM` (path to the built Wasm) and optionally
 `PILSNER_PROFILE_WORKSPACE_WASM=1` to compare timings on synthetic workspaces.
+
+After installing with `npm ci`, build the workspace libraries with
+`npm run build:app-deps` and run
+`npm run typecheck --workspace=@getpaseo/app` from this directory. The inherited
+sync, plugin state, and MCP tests use local fixtures and a pinned development
+SDK, so type checking does not require a Paseo daemon or an upstream source tree.
