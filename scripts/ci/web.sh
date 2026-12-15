@@ -44,7 +44,7 @@ case "$mode" in
             PILSNER_TEST_WORKSPACE_WASM="$PWD/dist/pilsner-engine.wasm" \
                 node ../../node_modules/vitest/vitest.mjs run --project unit --maxWorkers=2 src/stores/draft-store
         )
-        node apps/desktop/scripts/build-engine.cjs
+        npm --prefix apps/workspace run build:desktop-main
         node apps/desktop/scripts/test-engine.cjs apps/desktop/resources/pilsner-client-engine.node \
             apps/workspace/packages/app/dist/pilsner-engine.wasm
         node apps/workspace/scripts/smoke-web.mjs

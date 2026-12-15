@@ -3,6 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "scripts": {
+    "build:main": "node --check launch.cjs && node --check preload.cjs && node --check projection.cjs && npm run build:engine",
     "build:engine": "node scripts/build-engine.cjs",
     "build:package": "../workspace/node_modules/.bin/electron-builder --config electron-builder.yml --publish never",
     "start": "../workspace/node_modules/.bin/electron launch.cjs"

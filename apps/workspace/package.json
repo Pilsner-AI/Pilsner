@@ -33,7 +33,7 @@
     "watch:client": "tsc -p packages/client/tsconfig.json --watch --preserveWatchOutput",
     "web": "node scripts/web.mjs start",
     "build:web": "node scripts/web.mjs export",
-    "build:desktop-main": "npm run build:main --workspace=@getpaseo/desktop",
+    "build:desktop-main": "npm --prefix ../desktop run build:main",
     "serve:web": "node scripts/serve-web.mjs"
   },
   "devDependencies": {
