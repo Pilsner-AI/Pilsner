@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
 """Recover committed host state from a live SQLite snapshot, without a provider."""
+from contextlib import closing
+import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -58,3 +62,35 @@ with tempfile.TemporaryDirectory(prefix="pilsner-backup-") as base:
         print("PASS: live backup, invalid source, sidecar and overwrite refusal, restored host and receipt.")
     finally:
         run(restored, "daemon", "stop")
+
+    # A large archive must neither prevent a normal restore nor hide a later conflict.
+    many = root / "large-home"
+    snapshot = root / "large.db"
+    shutil.copyfile(path, snapshot)
+    project_id = workspace["projectId"]
+    bucket = hashlib.sha256(project_id.encode()).hexdigest()
+    parent = many.resolve() / "worktrees" / bucket
+    ids = [f"wks_{index:016x}" for index in range(1100)]
+    with closing(sqlite3.connect(snapshot)) as db, db:
+        db.executemany("""INSERT INTO workspaces(id,project_id,name,cwd,kind,archived)
+                          VALUES (?,?,'archived',?,'worktree',1)""",
+                       [(item, project_id, str(parent / item)) for item in ids])
+        db.executemany("""INSERT INTO operations(kind,key,digest,resource_id,phase)
+                          VALUES (?,?,zeroblob(32),?,'created')""",
+                       [("workspace" if i % 2 else "scheduled_workspace", item, item)
+                        for i, item in enumerate(ids)])
+        db.execute("UPDATE workspaces SET cwd=? WHERE id=?", (str(root / "old"), ids[-1]))
+    refused = run(many, "daemon", "restore", snapshot, fail=True)
+    assert ids[-1] in refused and not list((many / "data").iterdir()), refused
+    with closing(sqlite3.connect(snapshot)) as db, db:
+        db.execute("UPDATE workspaces SET cwd=? WHERE id=?", (str(parent / ids[-1]), ids[-1]))
+    report = run(many, "daemon", "restore", snapshot)
+    assert report["missingManagedWorktreeCount"] == len(ids), report
+    assert len(set(report["missingManagedWorktrees"])) == 128
+    assert set(report["missingManagedWorktrees"]) <= set(ids)
+    run(many, "daemon", "start", "--listen", "127.0.0.1:0")
+    try:
+        assert run(many, "workspace", "inspect", workspace["id"])["cwd"] == str(project)
+    finally:
+        run(many, "daemon", "stop")
+    print("PASS: all 1,100 managed registrations checked; bounded diagnostics and recovery.")

@@ -169,11 +169,11 @@ pub async fn serve_with_policy(
     );
     let mut store = Store::open_with_backups(&home.join("data/pilsner.db"), &home.join("backups"))?;
     let missing = recovery::check_worktrees(&home, &store)?;
-    if !missing.is_empty() {
+    if missing.count != 0 {
         eprintln!(
             "Warning: managed worktree or repository is missing for {} registration(s): {:?}; restore affected paths before use",
-            missing.len(),
-            &missing[..missing.len().min(16)]
+            missing.count,
+            &missing.ids[..missing.ids.len().min(16)]
         );
     }
     let listener = tokio::net::TcpListener::bind(addr).await?;

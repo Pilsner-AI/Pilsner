@@ -8,7 +8,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
 | M0.09 Dependency remediation | Active | Coordinator / nested_updates | At c8ad964: 62 open alerts (0 critical, 30 high, 27 medium, 5 low), down from 369 at intake. Review 15 open updates, check remaining graphical transitives and refresh after the Electron and EAS updates. |
-| M1.13, M4.14 Worktree recovery | Active | Coordinator | Check stale managed paths and conflicting Git links before restore, including large homes and missing checkouts. |
+| M1.13, M4.14 Worktree recovery | Pending | Coordinator | Automatic relocation remains unsupported. Qualify explicit rebinding and moved repositories on native platforms before allowing it. |
 | M3.08 Draft recovery | Active | opencode_variants | Recover from an unreadable primary checkpoint; retain tombstones across interruption and stale writes. |
 | M1.09, M4.10 Rust transport | Active | Coordinator | Preserve binary frame order alongside JSON session events, verify PTY delivery and report load measurements. |
 | M2.17 Agent update and logs | Pending | Coordinator | Add permission and tool activity to projected logs, qualify native thinking changes and confirm follow behavior across reconnection. |
@@ -24,6 +24,8 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
+
+- M1.13, M4.14 `4789c0a` plus streaming verification: 69 storage tests and three recovery/worktree journeys passed, including 1,100 registrations. See evidence/managed-recovery-scale-01.log.
 
 - M9.10 `b333d88`: clean export passed 363 Rust tests, 47 offline journeys and 6,558 checksums. See evidence/community-17-b333d88.log.
 - M4.06 `017f2d1`: relay build, types and 102 local tests passed; hosted test disabled. See evidence/relay-ci-017f2d1-01.log.

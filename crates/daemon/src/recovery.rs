@@ -28,26 +28,33 @@ pub fn restore_database(home: &Path, source: &Path) -> Result<Value> {
         "restore requires an empty data directory"
     );
     let path = data.join("pilsner.db");
-    let mut missing = Vec::new();
+    let mut missing = Missing::default();
     let server = Store::copy_host_checked(source, &path, |store| {
         missing = check_worktrees(home, store)?;
         Ok(())
     })?;
     let mut restored = json!({"serverId":server, "path":path});
-    if !missing.is_empty() {
-        restored["missingManagedWorktrees"] = json!(missing);
+    if missing.count != 0 {
+        restored["missingManagedWorktrees"] = json!(missing.ids);
+        restored["missingManagedWorktreeCount"] = json!(missing.count);
     }
     Ok(restored)
 }
 
 const MAX_LINK: u64 = 4096;
 
+#[derive(Default)]
+pub(super) struct Missing {
+    pub count: usize,
+    pub ids: Vec<String>,
+}
+
 /// A relocated registration is actionable even if the old checkout still exists.
 /// Never follow its path outside the destination home.
-pub(super) fn check_worktrees(home: &Path, store: &Store) -> Result<Vec<String>> {
+pub(super) fn check_worktrees(home: &Path, store: &Store) -> Result<Missing> {
     let home = home.canonicalize()?;
-    let mut missing = Vec::new();
-    for (worktree, project) in store.managed_worktree_registrations()? {
+    let mut missing = Missing::default();
+    store.visit_managed_worktrees(|worktree, project| {
         ensure!(
             wire::managed::is_managed(&home, &worktree),
             "managed worktree {} is registered outside this home at {}; restore at the original paths (see docs/recovery.md)",
@@ -56,7 +63,12 @@ pub(super) fn check_worktrees(home: &Path, store: &Store) -> Result<Vec<String>>
         );
         match check_checkout(&home, Path::new(&worktree.cwd), Path::new(&project)) {
             Ok(Checkout::Present) => {}
-            Ok(Checkout::Missing) => missing.push(worktree.id),
+            Ok(Checkout::Missing) => {
+                missing.count += 1;
+                if missing.ids.len() < 128 {
+                    missing.ids.push(worktree.id);
+                }
+            }
             Err(error) => {
                 return Err(error.context(format!(
                     "managed worktree {} has conflicting Git identity at {}; check the restored paths (see docs/recovery.md)",
@@ -64,7 +76,8 @@ pub(super) fn check_worktrees(home: &Path, store: &Store) -> Result<Vec<String>>
                 )));
             }
         }
-    }
+        Ok(())
+    })?;
     Ok(missing)
 }
 

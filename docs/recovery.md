@@ -109,8 +109,9 @@ before installing the snapshot. Neither operation rewrites a path, a checkout,
 or Git metadata.
 
 A missing checkout or repository at the expected location is reported without
-blocking unrelated workspaces. Database restore reports affected workspace IDs
-in `missingManagedWorktrees` when present. Restore the missing files at the
+blocking unrelated workspaces. Database restore reports the total in
+`missingManagedWorktreeCount` and up to 128 IDs in `missingManagedWorktrees`.
+All registrations are checked even when the report is capped. Restore the missing files at the
 recorded paths before using those workspaces. A refusal names the conflicting
 managed workspace; leave the original parked, restore the checkout and Git
 administration at the paths recorded in the backup, and retry. Never run two

@@ -5,6 +5,15 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Managed checkout preflight now streams published worktrees on startup and
+staged restore. With 1,100 registrations, a conflicting final path prevented
+publication. Correcting it permitted recovery and produced a bounded missing
+path report. A separate full-home fixture verified stale location refusal,
+two-way Git identity, missing checkouts, paired access, the original host
+identity and queue holds. No source links were rewritten. Strict Clippy,
+69 storage tests and three journeys passed. See
+evidence/managed-recovery-scale-01.log.
+
 Independent export b333d88 passed 363 Rust tests (five PostgreSQL checks
 separate), 47 journeys, 27 internal manifests and 6,558 exact checksums.
 See evidence/community-17-b333d88.log. At 017f2d1 the real local Wrangler
