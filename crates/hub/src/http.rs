@@ -305,19 +305,7 @@ async fn manual_dispatch(
 ) -> Result<impl IntoResponse, Fault> {
     background(move || {
         s.store.require(&org, bearer(&h)?, "dispatch")?;
-        let source = Event {
-            source: "manual.run".into(),
-            connection: None,
-            actor: input.actor,
-            github_association: None,
-            resource: None,
-            channel: None,
-            label: None,
-            labels: BTreeSet::new(),
-            body: input.prompt,
-            inputs: input.inputs,
-            context: None,
-        };
+        let source = Event::manual(input.actor, input.prompt, input.inputs);
         Ok((
             StatusCode::ACCEPTED,
             Json(

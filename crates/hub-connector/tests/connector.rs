@@ -55,18 +55,7 @@ fn install_fixture(root: &Path) {
 }
 
 fn enqueue(store: &Store, key: &str) -> String {
-    let event = Event {
-        source: "manual.run".into(),
-        connection: None,
-        actor: None,
-        resource: None,
-        channel: None,
-        label: None,
-        labels: Default::default(),
-        body: "fixture".into(),
-        inputs: Default::default(),
-        context: None,
-    };
+    let event = Event::manual(None, "fixture".into(), Default::default());
     store
         .ingest("demo", Some("check"), key, event)
         .unwrap()

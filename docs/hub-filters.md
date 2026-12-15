@@ -36,3 +36,7 @@ their existing provider user filtering.
 This follows the pinned Hub v0.12.0 actor-association behavior for the native
 GitHub event sources supported by Pilsner. It does not add other GitHub
 event types or fetch association information from GitHub.
+
+The signed event and receipt replay fixture runs on SQLite in the normal
+Rust suite and PostgreSQL in `scripts/ci/hub_postgres.py`. Both use local
+synthetic webhook deliveries.

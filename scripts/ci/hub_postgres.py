@@ -15,6 +15,7 @@ CASES = {
     "reply": "postgres_reply_claim_is_durable_and_exclusive",
     "leases": "postgres_keeps_receipts_runs_and_worker_leases_across_connections",
     "events": "postgres_review_and_replay_is_scoped_private_and_durable",
+    "association": "postgres_signed_association_filters_survive_restart",
 }
 
 

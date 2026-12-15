@@ -193,6 +193,24 @@ pub struct Event {
     pub context: Option<Value>,
 }
 
+impl Event {
+    pub fn manual(actor: Option<String>, body: String, inputs: BTreeMap<String, Value>) -> Self {
+        Self {
+            source: "manual.run".into(),
+            connection: None,
+            actor,
+            github_association: None,
+            resource: None,
+            channel: None,
+            label: None,
+            labels: BTreeSet::new(),
+            body,
+            inputs,
+            context: None,
+        }
+    }
+}
+
 impl Trigger {
     pub fn parse(name: &str, yaml: &str) -> Result<Self, String> {
         if yaml.len() > 128 * 1024 {

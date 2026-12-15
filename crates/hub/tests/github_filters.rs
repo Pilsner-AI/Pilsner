@@ -70,7 +70,18 @@ fn association_filters_validate_the_event_and_git_hub_enum() {
 async fn signed_actor_association_filters_and_receipts_survive_restart() {
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("hub.sqlite");
-    let open = || Store::open(&database, BOOTSTRAP).unwrap();
+    association_journey(|| Store::open(&database, BOOTSTRAP).unwrap()).await;
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL database and PILSNER_TEST_POSTGRES_URL"]
+async fn postgres_signed_association_filters_survive_restart() {
+    let dsn =
+        std::env::var("PILSNER_TEST_POSTGRES_URL").expect("set an isolated test database URL");
+    association_journey(|| Store::open_postgres(&dsn, BOOTSTRAP).unwrap()).await;
+}
+
+async fn association_journey(open: impl Fn() -> Store) {
     let app = |store| {
         router(AppState {
             store,

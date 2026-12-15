@@ -24,7 +24,7 @@ ALLOW = [
     "docs/architecture.md", "docs/protocol.md", "docs/security.md",
     "docs/data-model.md", "docs/licensing.md", "sdk/typescript",
     "docs/client-engine.md", "docs/git-bridge.md", "docs/workspace-config.md", "docs/drafts.md",
-    "docs/terminal-scripts.md", "docs/hub-events.md", "docs/hub-scheduling.md",
+    "docs/terminal-scripts.md", "docs/hub-events.md", "docs/hub-scheduling.md", "docs/hub-filters.md",
     "deploy/community",
 ]
 FORBIDDEN = {"enterprise", "commercial", "enterprise-host", ".github", ".git", ".env", "node_modules"}
