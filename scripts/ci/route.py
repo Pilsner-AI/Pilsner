@@ -50,7 +50,7 @@ def select(paths):
             if path.endswith((".toml", ".lock")) or path.endswith("/main.rs"):
                 enable("packages")
         elif path.startswith("commercial/issuer/"):
-            private.add("issuer")
+            private.update(("issuer", "billing"))
         elif path.startswith(("commercial/billing/", "commercial/site/")):
             enable("billing_web")
             private.add("billing")

@@ -30,6 +30,10 @@ case "$mode" in
         # The test worker and package self-imports resolve the compiled protocol exports.
         npm --prefix apps/workspace run build:protocol
         npm --prefix apps/workspace test --workspace=@getpaseo/protocol
+        npm --prefix apps/workspace run build:relay
+        npm --prefix apps/workspace run typecheck --workspace=@getpaseo/relay
+        RUN_LIVE_RELAY_E2E=0 FORCE_RELAY_E2E=1 \
+            npm --prefix apps/workspace test --workspace=@getpaseo/relay -- --maxWorkers=2
         npm --prefix apps/workspace run build:web
         test -s apps/workspace/packages/app/dist/index.html
         test -s apps/workspace/packages/app/dist/pilsner-engine.wasm

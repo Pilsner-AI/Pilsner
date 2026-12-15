@@ -8,7 +8,9 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
 | M0.09 Dependency remediation | Active | Coordinator / nested_updates | At c8ad964: 62 open alerts (0 critical, 30 high, 27 medium, 5 low), down from 369 at intake. Review 15 open updates, check remaining graphical transitives and refresh after the Electron and EAS updates. |
-| M2.17 CLI integration | Active | Coordinator | Check the export with 47 journeys including agent update and logs. |
+| M1.13, M4.14 Worktree recovery | Active | Coordinator | Check stale managed paths and conflicting Git links before restore, including large homes and missing checkouts. |
+| M3.08 Draft recovery | Active | opencode_variants | Recover from an unreadable primary checkpoint; retain tombstones across interruption and stale writes. |
+| M1.09, M4.10 Rust transport | Active | Coordinator | Preserve binary frame order alongside JSON session events, verify PTY delivery and report load measurements. |
 | M2.17 Agent update and logs | Pending | Coordinator | Add permission and tool activity to projected logs, qualify native thinking changes and confirm follow behavior across reconnection. |
 | M2.17 Agent lifecycle | Pending | Coordinator | Verify names and real provider interruption. Additional requests racing an archive must remain recoverable. |
 | M2.02, M2.17 Worktree commands | Pending | Coordinator | Live forge qualification and recovery after interrupted project setup. Archive keeps dirty files; forced removal is unavailable. |
@@ -18,10 +20,14 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M8.09 Website | Ready for preview | Coordinator | Public export and embedded site checked. Use the private repo and a separate deployable static artifact. Production launch remains a release task. |
 | M2.13, M2.17 Permission options | Pending | Coordinator | Qualify live vendors and additional providers. Protect secret entries; Claude interactive permission support is separate. |
 | M0.09 Cargo updates | Blocked | Coordinator | Job 152695052728 lost the updater image after pulling it. GitHub declined a rerun of this dynamic workflow. Confirm the next Cargo job resolves all configured roots. |
-| M0.08 GitHub Actions | Active | Coordinator | Retry checkout I/O failure on managed-host job 152843927410 after 49625077062 finishes. Six local managed-host tests passed; confirm subsequent jobs. |
+| M0.08 GitHub Actions | Blocked | Owner / coordinator | Runner storage repair in progress. Both attempts of 49625077062 failed before tests in managed-host, billing and issuer jobs. Check runner health and new main after repair. |
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
+
+- M9.10 `b333d88`: clean export passed 363 Rust tests, 47 offline journeys and 6,558 checksums. See evidence/community-17-b333d88.log.
+- M4.06 `017f2d1`: relay build, types and 102 local tests passed; hosted test disabled. See evidence/relay-ci-017f2d1-01.log.
+- M8.14: offline billing workflow, two issuer checks and recovery from a lost issuance reply passed. See evidence/billing-ci-standalone-01.log and evidence/issuer-b333d88-01.log.
 
 - M9.10 `345be09`: 363 Rust tests, 45 offline journeys, 27 manifests and 6,554 before/after checksums passed. See evidence/community-16-345be09.log.
 - M2.17 `6f23f5f` plus scope checks: five synthetic agent, prompt and rewind journeys passed. See evidence/agent-logs-update-02.log.

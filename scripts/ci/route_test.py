@@ -15,6 +15,11 @@ class Routing(unittest.TestCase):
         self.assertFalse(result["web"])
         self.assertEqual(result["private"], ["billing"])
 
+    def test_issuer_changes_exercise_offline_fulfillment(self):
+        result = select(["commercial/issuer/src/main.rs"])
+        self.assertEqual(result["private"], ["issuer", "billing"])
+        self.assertFalse(result["billing_web"])
+
     def test_index_journey_requires_the_node_enabled_job(self):
         self.assertTrue(select(["tests/index_journey.py"])["web"])
 

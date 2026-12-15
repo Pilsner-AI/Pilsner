@@ -5,6 +5,20 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Independent export b333d88 passed 363 Rust tests (five PostgreSQL checks
+separate), 47 journeys, 27 internal manifests and 6,558 exact checksums.
+See evidence/community-17-b333d88.log. At 017f2d1 the real local Wrangler
+adapter passed 102 tests with the hosted test disabled. See
+evidence/relay-ci-017f2d1-01.log.
+
+Both attempts of run 49625077062 failed during private-job setup and
+checkout on the Windows-backed runner volumes. Core, browser, Enterprise,
+Community and package jobs passed. Local managed host, billing and issuer
+checks passed, including the separately invoked offline fulfillment case
+with a real fixture issuer binary. The billing CI job now exercises that
+case for either side of the handoff. See evidence/billing-ci-standalone-01.log,
+evidence/issuer-b333d88-01.log and evidence/billing-issuer-b333d88-01.log.
+
 The independent 345be09 export passed 363 Rust tests (five PostgreSQL
 checks run separately), 45 offline journeys, 27 internal manifests and
 6,554 before/after source checksums. See evidence/community-16-345be09.log.
