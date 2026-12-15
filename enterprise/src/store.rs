@@ -1,0 +1,338 @@
+use crate::{
+    LicenseError,
+    license::{LicenseReason, LicenseStatus, LicenseTerms, LicenseVerifier},
+    policy::{Decision, PolicyLease, PolicyVerifier},
+    valid_id,
+};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use serde::{Deserialize, Serialize};
+use std::{
+    path::Path,
+    sync::{Mutex, MutexGuard},
+    time::Duration,
+};
+use thiserror::Error;
+
+pub struct Store {
+    db: Mutex<Connection>,
+    license: LicenseVerifier,
+    policy: PolicyVerifier,
+}
+
+#[derive(Debug, Error)]
+pub enum StoreError {
+    #[error(transparent)]
+    Signature(#[from] LicenseError),
+    #[error("database error")]
+    Database(#[from] rusqlite::Error),
+    #[error("store lock unavailable")]
+    StoreUnavailable,
+    #[error("wrong organization or machine")]
+    WrongScope,
+    #[error("stale or conflicting revision")]
+    RevisionConflict,
+    #[error("license identity changed")]
+    LicenseIdentityChanged,
+    #[error("license revision cannot reinstate a terminally revoked license")]
+    Revoked,
+    #[error("enterprise license is not active for this machine")]
+    EnterpriseInactive,
+    #[error("policy lease exceeds license bounds or is not in effect")]
+    LeaseOutOfBounds,
+    #[error("invalid audit paging request")]
+    InvalidPaging,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct AuditEvent {
+    pub sequence: i64,
+    pub at: i64,
+    pub organization_id: String,
+    pub machine_id: Option<String>,
+    pub kind: String,
+    pub revision: u64,
+}
+
+impl Store {
+    pub fn open(
+        path: impl AsRef<Path>,
+        license: LicenseVerifier,
+        policy: PolicyVerifier,
+    ) -> Result<Self, StoreError> {
+        let db = Connection::open(path)?;
+        db.busy_timeout(Duration::from_secs(5))?;
+        db.execute_batch(
+            "PRAGMA journal_mode = WAL;
+             PRAGMA synchronous = FULL;
+             CREATE TABLE IF NOT EXISTS licenses (
+                organization_id TEXT PRIMARY KEY NOT NULL,
+                signed TEXT NOT NULL
+             ) STRICT;
+             CREATE TABLE IF NOT EXISTS policies (
+                organization_id TEXT NOT NULL,
+                machine_id TEXT NOT NULL,
+                signed TEXT NOT NULL,
+                PRIMARY KEY (organization_id, machine_id)
+             ) STRICT;
+             CREATE TABLE IF NOT EXISTS audit (
+                sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+                at INTEGER NOT NULL,
+                organization_id TEXT NOT NULL,
+                machine_id TEXT,
+                kind TEXT NOT NULL,
+                revision INTEGER NOT NULL CHECK (revision >= 0)
+             ) STRICT;
+             CREATE INDEX IF NOT EXISTS audit_by_org ON audit (organization_id, sequence);",
+        )?;
+        Ok(Self {
+            db: Mutex::new(db),
+            license,
+            policy,
+        })
+    }
+
+    fn conn(&self) -> Result<MutexGuard<'_, Connection>, StoreError> {
+        self.db.lock().map_err(|_| StoreError::StoreUnavailable)
+    }
+
+    fn read_license(
+        &self,
+        conn: &Connection,
+        org_id: &str,
+    ) -> Result<Option<LicenseTerms>, StoreError> {
+        let signed: Option<String> = conn
+            .query_row(
+                "SELECT signed FROM licenses WHERE organization_id = ?1",
+                [org_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        signed
+            .map(|value| {
+                let terms = self.license.verify(&value)?;
+                if terms.organization_id != org_id {
+                    return Err(StoreError::WrongScope);
+                }
+                Ok(terms)
+            })
+            .transpose()
+    }
+
+    fn read_policy(
+        &self,
+        conn: &Connection,
+        org_id: &str,
+        machine_id: &str,
+    ) -> Result<Option<PolicyLease>, StoreError> {
+        let signed: Option<String> = conn
+            .query_row(
+                "SELECT signed FROM policies WHERE organization_id = ?1 AND machine_id = ?2",
+                [org_id, machine_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        signed
+            .map(|value| {
+                let terms = self.policy.verify(&value)?;
+                if terms.organization_id != org_id || terms.machine_id != machine_id {
+                    return Err(StoreError::WrongScope);
+                }
+                Ok(terms)
+            })
+            .transpose()
+    }
+
+    /// Install terms without exposing state for any other organization.
+    pub fn install_license(
+        &self,
+        org_id: &str,
+        signed: &str,
+        now: i64,
+    ) -> Result<LicenseTerms, StoreError> {
+        let incoming = self.license.verify(signed)?;
+        if incoming.organization_id != org_id {
+            return Err(StoreError::WrongScope);
+        }
+        let mut conn = self.conn()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if let Some(current) = self.read_license(&tx, org_id)? {
+            if current.license_id != incoming.license_id {
+                return Err(StoreError::LicenseIdentityChanged);
+            }
+            if incoming.revision == current.revision && incoming == current {
+                return Ok(incoming);
+            }
+            if incoming.revision <= current.revision {
+                return Err(StoreError::RevisionConflict);
+            }
+            if current.revoked && !incoming.revoked {
+                return Err(StoreError::Revoked);
+            }
+        }
+        tx.execute(
+            "INSERT INTO licenses (organization_id, signed) VALUES (?1, ?2)
+             ON CONFLICT (organization_id) DO UPDATE SET signed = excluded.signed",
+            params![org_id, signed],
+        )?;
+        let kind = if incoming.revoked {
+            "license_revoked"
+        } else {
+            "license_installed"
+        };
+        Self::audit(&tx, now, org_id, None, kind, incoming.revision)?;
+        tx.commit()?;
+        Ok(incoming)
+    }
+
+    /// Check the installed revision, using the caller's current UTC Unix seconds.
+    /// Database errors are unavailable to the caller and must not confer Enterprise access.
+    pub fn license_status(
+        &self,
+        org_id: &str,
+        machine_id: &str,
+        now: i64,
+    ) -> Result<LicenseStatus, StoreError> {
+        let conn = self.conn()?;
+        Ok(match self.read_license(&conn, org_id) {
+            Ok(Some(terms)) => terms.status(org_id, machine_id, now),
+            Ok(None) => LicenseStatus::community(LicenseReason::Missing),
+            Err(StoreError::Signature(_) | StoreError::WrongScope) => {
+                LicenseStatus::community(LicenseReason::Invalid)
+            }
+            Err(error) => return Err(error),
+        })
+    }
+
+    pub fn install_policy(
+        &self,
+        org_id: &str,
+        machine_id: &str,
+        signed: &str,
+        now: i64,
+    ) -> Result<PolicyLease, StoreError> {
+        let incoming = self.policy.verify(signed)?;
+        if incoming.organization_id != org_id || incoming.machine_id != machine_id {
+            return Err(StoreError::WrongScope);
+        }
+        let mut conn = self.conn()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let Some(license) = self.read_license(&tx, org_id)? else {
+            return Err(StoreError::EnterpriseInactive);
+        };
+        if !license.status(org_id, machine_id, now).is_enterprise() {
+            return Err(StoreError::EnterpriseInactive);
+        }
+        if incoming.license_id != license.license_id
+            || incoming.license_revision != license.revision
+            || incoming.issued_at < license.not_before
+            || incoming.issued_at > now
+            || incoming.expires_at <= now
+            || incoming.expires_at > license.expires_at
+        {
+            return Err(StoreError::LeaseOutOfBounds);
+        }
+        if let Some(current) = self.read_policy(&tx, org_id, machine_id)? {
+            if current == incoming {
+                return Ok(incoming);
+            }
+            if incoming.revision <= current.revision {
+                return Err(StoreError::RevisionConflict);
+            }
+        }
+        tx.execute(
+            "INSERT INTO policies (organization_id, machine_id, signed) VALUES (?1, ?2, ?3)
+             ON CONFLICT (organization_id, machine_id) DO UPDATE SET signed = excluded.signed",
+            params![org_id, machine_id, signed],
+        )?;
+        Self::audit(
+            &tx,
+            now,
+            org_id,
+            Some(machine_id),
+            "policy_installed",
+            incoming.revision,
+        )?;
+        tx.commit()?;
+        Ok(incoming)
+    }
+
+    /// Enterprise policy only. The caller must authenticate local owner recovery independently.
+    pub fn evaluate(
+        &self,
+        org_id: &str,
+        machine_id: &str,
+        subject: &str,
+        action: &str,
+        resource: &str,
+        now: i64,
+    ) -> Result<Decision, StoreError> {
+        let mut conn = self.conn()?;
+        let tx = conn.transaction()?;
+        let Some(license) = self.read_license(&tx, org_id)? else {
+            return Ok(Decision::Community);
+        };
+        if !license.status(org_id, machine_id, now).is_enterprise() {
+            return Ok(Decision::Community);
+        }
+        let lease = match self.read_policy(&tx, org_id, machine_id) {
+            Ok(Some(lease)) => lease,
+            Ok(None) | Err(StoreError::Signature(_) | StoreError::WrongScope) => {
+                return Ok(Decision::LeaseUnavailable);
+            }
+            Err(error) => return Err(error),
+        };
+        if lease.license_id != license.license_id
+            || lease.license_revision != license.revision
+            || now < lease.issued_at
+            || now >= lease.expires_at
+            || lease.expires_at > license.expires_at
+        {
+            return Ok(Decision::LeaseUnavailable);
+        }
+        Ok(lease.decision(subject, action, resource))
+    }
+
+    fn audit(
+        tx: &Transaction<'_>,
+        now: i64,
+        org_id: &str,
+        machine: Option<&str>,
+        kind: &str,
+        revision: u64,
+    ) -> Result<(), StoreError> {
+        tx.execute(
+            "INSERT INTO audit (at, organization_id, machine_id, kind, revision)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![now, org_id, machine, kind, revision as i64],
+        )?;
+        Ok(())
+    }
+
+    pub fn audit_events(
+        &self,
+        org_id: &str,
+        after: i64,
+        limit: u32,
+    ) -> Result<Vec<AuditEvent>, StoreError> {
+        if !valid_id(org_id) || after < 0 || !(1..=1000).contains(&limit) {
+            return Err(StoreError::InvalidPaging);
+        }
+        let conn = self.conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT sequence, at, organization_id, machine_id, kind, revision
+             FROM audit WHERE organization_id = ?1 AND sequence > ?2
+             ORDER BY sequence LIMIT ?3",
+        )?;
+        let items = stmt.query_map(params![org_id, after, limit], |row| {
+            Ok(AuditEvent {
+                sequence: row.get(0)?,
+                at: row.get(1)?,
+                organization_id: row.get(2)?,
+                machine_id: row.get(3)?,
+                kind: row.get(4)?,
+                revision: row.get::<_, i64>(5)? as u64,
+            })
+        })?;
+        Ok(items.collect::<Result<_, _>>()?)
+    }
+}
