@@ -18,6 +18,7 @@ ALLOW = [
     "tests/workspace_annotations.py",
     "tests/mcp_workspace_journey.py", "tests/mcp_provider_journey.py", "tests/mcp_scripts_journey.py",
     "tests/mcp_activity_journey.py", "tests/mcp_schedules_journey.py", "tests/mcp_terminal_journey.py",
+    "tests/mcp_create_journey.py", "tests/mcp_actions_journey.py", "tests/mcp_workspace_actions_journey.py",
     "tests/home_recovery_journey.py", "tests/home_recovery_wire.mjs",
     "tests/crash_journey.py", "tests/crash_provider.py", "docs/client-connection.md",
     "tests/service_journey.py", "tests/service_fixture.py",

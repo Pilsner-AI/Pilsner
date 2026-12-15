@@ -13,6 +13,7 @@ JOURNEYS = (
     "host_journey", "workspace_annotations", "mcp_workspace_journey",
     "mcp_scripts_journey", "mcp_provider_journey", "mcp_activity_journey",
     "mcp_schedules_journey", "mcp_terminal_journey", "prompt_journey",
+    "mcp_create_journey", "mcp_actions_journey", "mcp_workspace_actions_journey",
     "crash_journey", "home_recovery_journey", "index_journey", "rewind_journey",
     "backup_journey", "service_journey", "ssh_journey", "pairing", "tunnel_journey",
 )
