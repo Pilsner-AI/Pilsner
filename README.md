@@ -1,0 +1,67 @@
+# Pilsner
+
+Run coding agents in local Git workspaces, stream their output, reconnect to a
+terminal, and dispatch work from a self-hosted Hub. This is a development build;
+some inherited interface controls and cross-platform packages are unfinished.
+
+The host, CLI, SQLite storage, provider processes, PTY worker, Hub, scheduler,
+relay, migration tools and shared WebAssembly engine are Rust. The graphical
+client adapts the React Native, Expo and Electron interface from Paseo v0.21.3.
+
+## Start locally
+
+Install the pinned Rust toolchain, Git, a C compiler and OpenSSL development files.
+Build from the repository root:
+
+    cargo build --locked --workspace
+    export PATH="$PWD/target/debug:$PATH"
+    pilsner daemon start
+    pilsner workspace create /absolute/path/to/a/project
+    pilsner provider list
+    pilsner run --provider codex --workspace WORKSPACE_ID "Summarize this repository"
+    pilsner ls
+    pilsner logs AGENT_ID
+    pilsner daemon stop
+
+Use installed, authenticated providers. Set PILSNER_HOME or pass --home for
+separate installations. The default is ~/.pilsner; the default bind address is
+127.0.0.1:7878. Create dedicated homes with permissions 0700. A host can use
+127.0.0.1:0 to choose an available port. The local CLI reads its actual endpoint.
+Use --json for script output and --key to preserve operation identity on retry.
+
+## Browser
+
+Use Node 22.16+ and npm. Add the browser compilation target before building:
+
+    rustup target add wasm32-unknown-unknown
+    npm --prefix apps/workspace ci
+    npm --prefix apps/workspace run build:web
+
+Before first browser access, create a private file containing a unique host
+password (12 to 256 bytes). In your Pilsner home, set config.json to:
+
+    {"listen":"127.0.0.1:7878","passwordFile":"/absolute/path/to/private/password"}
+
+Start a fresh daemon with the built-in web server:
+
+    pilsner daemon start --web "$PWD/apps/workspace/packages/app/dist"
+
+Open http://127.0.0.1:7878 and choose Direct connection. Use host 127.0.0.1,
+port 7878, and the password from that file. This password permits actions as the
+host account. See [host access](docs/security.md).
+
+## Other components
+
+- [Workspace operations](crates/workspaces/README.md)
+- [Hub](crates/hub/README.md)
+- [Relay](crates/relay/README.md)
+- [MCP](crates/mcp/README.md)
+- [Local schedules](crates/automation/README.md)
+- [Import](crates/migration/README.md) and [recovery](docs/recovery.md)
+
+Run `cargo test --locked --workspace` and
+`python3 tests/host_journey.py target/debug/pilsner` on Linux. The latter
+uses an isolated home, a real PTY and a synthetic local coding agent.
+
+Original Community code is [FSL-1.1-ALv2](LICENSE). Inherited material retains
+its [upstream terms](NOTICE). See [provenance](docs/upstream.md).

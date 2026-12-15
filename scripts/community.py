@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""Export an immutable, independently buildable Community snapshot, without history."""
+from argparse import ArgumentParser
+import hashlib
+from pathlib import Path
+import subprocess
+import tarfile
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+ALLOW = [
+    "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".gitignore",
+    "README.md", "LICENSE", "LICENSE-APACHE", "NOTICE",
+    "crates", "apps/workspace", "apps/mobile", "apps/desktop",
+    "tests/host_journey.py", "docs/upstream.md", "docs/recovery.md",
+    "docs/architecture.md", "docs/protocol.md", "docs/security.md",
+    "deploy/community",
+]
+FORBIDDEN = {"enterprise", "commercial", "enterprise-host", ".github", ".git", ".env", "node_modules"}
+
+def git(*args):
+    return subprocess.check_output(["git", *args], cwd=ROOT)
+
+def main():
+    parser = ArgumentParser()
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--ref", default="HEAD")
+    args=parser.parse_args()
+    revision = git("rev-parse","--verify",args.ref+"^{commit}").decode().strip()
+    out = args.output.absolute()
+    if out.exists() or out.is_symlink(): raise SystemExit("choose a fresh export directory")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    files=git("ls-tree","-rz","--name-only",revision,"--",*ALLOW).decode().split("\0")
+    selected=[p for p in files if p]
+    required={"Cargo.lock","Cargo.toml","LICENSE","LICENSE-APACHE","NOTICE","README.md","apps/workspace/package-lock.json"}
+    if missing:=required-set(selected): raise SystemExit(f"incomplete source selection: {missing}")
+    if any(set(Path(p).parts)&FORBIDDEN or Path(p).suffix in {".pem",".p12",".key",".sqlite",".db"} for p in selected):
+        raise SystemExit("unexpected private path in export")
+    with tempfile.TemporaryDirectory(dir=out.parent) as scratch:
+        stage=Path(scratch)/"community"
+        stage.mkdir()
+        archive=Path(scratch)/"source.tar"
+        with archive.open("wb") as stream:
+            subprocess.run(["git","archive",revision,"--",*[p for p in ALLOW if any(f == p or f.startswith(p+"/") for f in selected)]], cwd=ROOT,check=True,stdout=stream)
+        with tarfile.open(archive) as stream:
+            for item in stream:
+                if not (item.isfile() or item.isdir()) or Path(item.name).is_absolute() or ".." in Path(item.name).parts:
+                    raise SystemExit(f"unexpected archive entry: {item.name}")
+            stream.extractall(stage,filter="data")
+        actual={str(p.relative_to(stage)) for p in stage.rglob("*") if p.is_file()}
+        if actual!=set(selected): raise SystemExit("archive and reviewed paths differ")
+        checksums=[hashlib.sha256((stage/f).read_bytes()).hexdigest()+"  "+f for f in sorted(selected)]
+        (stage/"SOURCE.sha256").write_text("\n".join(checksums)+"\n")
+        stage.rename(out)
+        print(f"Community {revision}: {len(selected)} files at {out}")
+
+if __name__=="__main__":
+    main()
