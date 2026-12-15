@@ -32,17 +32,20 @@ function referenceVersion({ id, commit }) {
     const spawnVersion = JSON.parse(readFileSync(sdk.resolve("cross-spawn/package.json"), "utf8")).version;
     assert(spawnVersion === "7.1.2", "staged SDK dependency does not match the patched fixture");
     const server = createRequire(`${root}/node_modules/@getpaseo/server/package.json`);
+    const protocol = createRequire(`${root}/node_modules/@getpaseo/protocol/package.json`);
     const mcp = createRequire(server.resolve("@modelcontextprotocol/sdk/client/index.js"));
     const resolved = (from, name) => JSON.parse(readFileSync(from.resolve(`${name}/package.json`), "utf8")).version;
     const transport = {
         serverExpress: resolved(server, "express"), mcpExpress: resolved(mcp, "express"),
         undici: resolved(server, "undici"), ws: resolved(server, "ws"),
+        serverSemver: resolved(server, "semver"), protocolSemver: resolved(protocol, "semver"),
     };
     assert(transport.serverExpress === "4.22.3" && transport.mcpExpress === "5.3.0"
-        && transport.undici === "7.30.5" && transport.ws === "8.23.2",
+        && transport.undici === "7.30.5" && transport.ws === "8.23.2"
+        && transport.serverSemver === "7.8.6" && transport.protocolSemver === "7.8.6",
         "staged server or MCP transport does not match the patched fixture");
     return { id, commit, cacheLockSha256:sha(`${root}/package-lock.json`),
-        dependencyTrack:"patched-transport-2", openCodeSdk:installed("@opencode-ai/sdk"), crossSpawn:spawnVersion, transport };
+        dependencyTrack:"patched-transport-3", openCodeSdk:installed("@opencode-ai/sdk"), crossSpawn:spawnVersion, transport };
 }
 
 const references = flavors.slice(1).map(referenceVersion);
