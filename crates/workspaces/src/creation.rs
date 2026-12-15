@@ -1,0 +1,614 @@
+//! Local Git worktree creation. The host owns repository authorization and workspace records.
+
+use crate::git;
+use anyhow::{Context, Result, bail, ensure};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, HashSet},
+    io::ErrorKind,
+    path::{Path, PathBuf},
+    sync::{LazyLock, Mutex as SyncMutex},
+};
+use tokio::{fs, io::AsyncWriteExt, sync::Mutex};
+
+static PREPARE: Mutex<()> = Mutex::const_new(());
+static ACTIVE_SETUP: LazyLock<SyncMutex<HashSet<PathBuf>>> = LazyLock::new(Default::default);
+const MAX_RECORD: u64 = 32 * 1024;
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorktreeSource {
+    kind: WorktreeKind,
+    pub cwd: Option<PathBuf>,
+    pub project_id: Option<String>,
+    pub action: Option<WorktreeAction>,
+    pub ref_name: Option<String>,
+    pub base_branch: Option<String>,
+    pub branch_name: Option<String>,
+    pub worktree_slug: Option<String>,
+    checkout_source: Option<Value>,
+    github_pr_number: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum WorktreeKind {
+    Worktree,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WorktreeAction {
+    BranchOff,
+    Checkout,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum SetupState {
+    Running,
+    Completed,
+    Failed { error: String },
+    Blocked { reason: String },
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+pub struct PreparedWorktree {
+    pub path: PathBuf,
+    pub branch: String,
+    pub base_ref: String,
+    pub setup: SetupState,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Record {
+    repo: PathBuf,
+    source: WorktreeSource,
+    worktree: PreparedWorktree,
+    checkout_ready: bool,
+    creation_error: Option<String>,
+}
+
+/// Prepare a worktree under a host-owned directory. The same stable workspace ID
+/// returns its original result and does not run setup twice. Use a distinct ID
+/// for a new creation request. The host must keep this directory out of client
+/// workspace grants and grant the individual resulting checkouts.
+pub async fn prepare_worktree(
+    repo_root: &Path,
+    worktrees_dir: &Path,
+    workspace_id: &str,
+    source: &WorktreeSource,
+    trusted: bool,
+) -> Result<PreparedWorktree> {
+    validate_source(source)?;
+    let repo = verified_dir(repo_root).await?;
+    let parent = verified_dir(worktrees_dir).await?;
+    ensure!(
+        parent != repo && !repo.starts_with(&parent) && !parent.starts_with(repo.join(".git")),
+        "Invalid managed worktree directory"
+    );
+    git::check_checkout(&repo, &[]).await?;
+    if let Some(cwd) = &source.cwd {
+        let cwd = verified_dir(cwd).await?;
+        if cwd != repo {
+            git::check_checkout(&cwd, &[]).await?;
+            ensure!(
+                common_dir(&cwd).await? == common_dir(&repo).await?,
+                "Worktree source is outside the registered repository"
+            );
+        }
+    }
+    let lock = PREPARE.lock().await;
+    let file = record_path(&parent, workspace_id, true).await?;
+    if let Some(record) = load(&file).await? {
+        ensure!(
+            record.repo == repo && &record.source == source,
+            "Workspace creation ID is already bound to a different request"
+        );
+        return existing(&parent, &file, record).await;
+    }
+    git::reject_external_filters(&repo).await?;
+    let (worktree, target, create_branch) = plan(&repo, &parent, source).await?;
+    let mut record = Record {
+        repo: repo.clone(),
+        source: source.clone(),
+        worktree,
+        checkout_ready: false,
+        creation_error: None,
+    };
+    save(&file, &record).await?;
+    let created = async {
+        // Reserve exactly the empty directory passed to Git; never use --force.
+        fs::create_dir(&record.worktree.path)
+            .await
+            .context("Reserve worktree destination")?;
+        git::add_worktree(
+            &repo,
+            &record.worktree.path,
+            create_branch.then_some(record.worktree.branch.as_str()),
+            Some(&target),
+            false,
+            true,
+        )
+        .await?;
+        git::check_checkout(&record.worktree.path, &[]).await?;
+        Ok::<_, anyhow::Error>(())
+    }
+    .await;
+    if let Err(error) = created {
+        record.creation_error = Some(error.to_string());
+        save(&file, &record).await?;
+        return Err(error.context("Create Git worktree"));
+    }
+    record.checkout_ready = true;
+    let _active = ActiveSetup::new(&file);
+    save(&file, &record).await?;
+    drop(lock);
+
+    record.worktree.setup = match run_setup(&repo, &record.worktree.path, trusted).await {
+        Ok(setup) => setup,
+        Err(error) => SetupState::Failed {
+            error: format!("{error:#}"),
+        },
+    };
+    save(&file, &record).await?;
+    Ok(record.worktree)
+}
+
+/// Read setup status without creating a checkout or re-running a command.
+pub async fn worktree_setup(
+    worktrees_dir: &Path,
+    workspace_id: &str,
+) -> Result<Option<PreparedWorktree>> {
+    let parent = verified_dir(worktrees_dir).await?;
+    let file = record_path(&parent, workspace_id, false).await?;
+    match load(&file).await? {
+        Some(record) if record.checkout_ready => Ok(Some(existing(&parent, &file, record).await?)),
+        _ => Ok(None),
+    }
+}
+
+struct ActiveSetup(PathBuf);
+
+impl ActiveSetup {
+    fn new(path: &Path) -> Self {
+        ACTIVE_SETUP
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(path.to_owned());
+        Self(path.to_owned())
+    }
+}
+
+impl Drop for ActiveSetup {
+    fn drop(&mut self) {
+        ACTIVE_SETUP
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.0);
+    }
+}
+
+async fn existing(parent: &Path, file: &Path, mut record: Record) -> Result<PreparedWorktree> {
+    if let Some(error) = record.creation_error {
+        bail!("Worktree creation previously failed: {error}");
+    }
+    ensure!(
+        record.checkout_ready,
+        "Worktree creation is in progress or was interrupted; inspect the destination before retrying"
+    );
+    ensure!(
+        record.worktree.path.parent() == Some(parent),
+        "Invalid recorded worktree path"
+    );
+    verified_dir(&record.worktree.path).await?;
+    git::check_checkout(&record.worktree.path, &[]).await?;
+    ensure!(
+        common_dir(&record.worktree.path).await? == common_dir(&record.repo).await?,
+        "The recorded worktree no longer belongs to the original repository"
+    );
+    if record.worktree.setup == SetupState::Running
+        && !ACTIVE_SETUP
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(file)
+    {
+        // The completing operation could have updated the record while we verified the checkout.
+        if let Some(latest) = load(file).await? {
+            record = latest;
+        }
+        if record.worktree.setup == SetupState::Running {
+            record.worktree.setup = SetupState::Failed { error: "Worktree setup was interrupted; inspect the checkout before running setup again".into() };
+        }
+    }
+    Ok(record.worktree)
+}
+
+async fn common_dir(root: &Path) -> Result<String> {
+    Ok(git::git_text(
+        root,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )
+    .await?
+    .trim_end()
+    .to_owned())
+}
+
+fn validate_source(source: &WorktreeSource) -> Result<()> {
+    ensure!(
+        source.checkout_source.is_none() && source.github_pr_number.is_none(),
+        "Remote change request checkout is not available"
+    );
+    for value in [&source.ref_name, &source.branch_name, &source.base_branch]
+        .into_iter()
+        .flatten()
+    {
+        ensure!(
+            !value.trim().is_empty()
+                && value.len() <= 512
+                && !value.starts_with('-')
+                && !value.chars().any(char::is_control),
+            "Invalid Git reference or branch name"
+        );
+    }
+    if let Some(slug) = &source.worktree_slug {
+        ensure!(
+            valid_slug(slug),
+            "Invalid worktree slug; use a single name with letters, numbers, hyphens, or underscores"
+        );
+    }
+    Ok(())
+}
+
+fn valid_slug(slug: &str) -> bool {
+    let lower = slug.to_ascii_lowercase();
+    !slug.is_empty()
+        && slug.len() <= 100
+        && slug
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+        && slug.bytes().any(|c| c.is_ascii_alphanumeric())
+        && !matches!(lower.as_str(), "con" | "prn" | "aux" | "nul")
+        && !((lower.starts_with("com") || lower.starts_with("lpt"))
+            && lower.len() == 4
+            && lower.as_bytes()[3].is_ascii_digit())
+}
+
+fn derived_slug(name: &str) -> String {
+    let result: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .take(90)
+        .collect();
+    let result = result.trim_matches('-');
+    if valid_slug(result) {
+        result.into()
+    } else {
+        "worktree".into()
+    }
+}
+
+async fn plan(
+    repo: &Path,
+    parent: &Path,
+    source: &WorktreeSource,
+) -> Result<(PreparedWorktree, String, bool)> {
+    let rows = git::list(repo).await?;
+    let rows = rows["worktrees"]
+        .as_array()
+        .context("Invalid Git worktree list")?;
+    let names = git::git_text(
+        repo,
+        &[
+            "for-each-ref",
+            "--format=%(refname)",
+            "refs/heads",
+            "refs/remotes",
+        ],
+    )
+    .await?;
+    let exists = |name: &str| {
+        names
+            .lines()
+            .any(|line| line.strip_prefix("refs/heads/") == Some(name))
+    };
+    let occupied = |name: &str| {
+        rows.iter().any(|row| {
+            row["branch"]
+                .as_str()
+                .and_then(|branch| branch.strip_prefix("refs/heads/"))
+                == Some(name)
+        })
+    };
+    let checkout = source.action == Some(WorktreeAction::Checkout);
+    let (branch, base_ref, target, create_branch) = if checkout {
+        let reference = source
+            .ref_name
+            .as_deref()
+            .context("Checkout requires a local branch or a cached remote branch")?
+            .trim();
+        let local = reference.strip_prefix("refs/heads/").unwrap_or(reference);
+        git::check_branch(repo, local).await?;
+        if exists(local) {
+            if occupied(local) {
+                (
+                    local.to_owned(),
+                    local.to_owned(),
+                    resolve(repo, &format!("refs/heads/{local}")).await?,
+                    true,
+                )
+            } else {
+                (local.to_owned(), local.to_owned(), local.to_owned(), false)
+            }
+        } else {
+            let remote = reference.strip_prefix("refs/remotes/").unwrap_or(reference);
+            ensure!(
+                names
+                    .lines()
+                    .any(|line| line.strip_prefix("refs/remotes/") == Some(remote)),
+                "Checkout branch is not available locally"
+            );
+            let (_, local) = remote.split_once('/').context("Invalid remote branch")?;
+            ensure!(local != "HEAD", "Select an explicit remote branch");
+            (
+                local.to_owned(),
+                remote.to_owned(),
+                resolve(repo, &format!("refs/remotes/{remote}")).await?,
+                true,
+            )
+        }
+    } else {
+        let branch = source
+            .branch_name
+            .as_deref()
+            .or(source.worktree_slug.as_deref())
+            .unwrap_or("worktree");
+        let base_ref = match source.ref_name.as_deref().or(source.base_branch.as_deref()) {
+            Some(explicit) => explicit.to_owned(),
+            None => default_base(repo).await?,
+        };
+        (
+            branch.to_owned(),
+            base_ref.clone(),
+            resolve(repo, &base_ref).await?,
+            true,
+        )
+    };
+    let slug = source
+        .worktree_slug
+        .clone()
+        .unwrap_or_else(|| derived_slug(&branch));
+    let path = free_path(parent, &slug, rows).await?;
+    let branch = if create_branch {
+        (0..1000)
+            .map(|i| suffix(&branch, i))
+            .find(|candidate| !exists(candidate) && !occupied(candidate))
+            .context("No available branch name")?
+    } else {
+        branch
+    };
+    git::check_branch(repo, &branch).await?;
+    Ok((
+        PreparedWorktree {
+            path,
+            branch,
+            base_ref,
+            setup: SetupState::Running,
+        },
+        target,
+        create_branch,
+    ))
+}
+
+async fn default_base(repo: &Path) -> Result<String> {
+    for reference in [
+        "refs/remotes/origin/HEAD",
+        "refs/heads/main",
+        "refs/heads/master",
+        "HEAD",
+    ] {
+        if resolve(repo, reference).await.is_ok() {
+            return Ok(reference.into());
+        }
+    }
+    bail!("Cannot create a worktree before the repository has a commit")
+}
+
+async fn resolve(repo: &Path, reference: &str) -> Result<String> {
+    let spec = format!("{reference}^{{commit}}");
+    let output = git::git_text(repo, &["rev-parse", "--verify", "--end-of-options", &spec])
+        .await
+        .with_context(|| format!("Git start reference {reference:?} was not found locally"))?;
+    let sha = output.trim();
+    ensure!(
+        matches!(sha.len(), 40 | 64) && sha.bytes().all(|b| b.is_ascii_hexdigit()),
+        "Invalid Git start commit"
+    );
+    Ok(sha.into())
+}
+
+fn suffix(name: &str, i: usize) -> String {
+    if i == 0 {
+        name.to_owned()
+    } else {
+        format!("{name}-{i}")
+    }
+}
+
+async fn free_path(parent: &Path, slug: &str, rows: &[Value]) -> Result<PathBuf> {
+    for i in 0..1000 {
+        let path = parent.join(suffix(slug, i));
+        if rows.iter().any(|row| {
+            row["worktree"]
+                .as_str()
+                .is_some_and(|cwd| Path::new(cwd) == path)
+        }) {
+            continue;
+        }
+        match fs::symlink_metadata(&path).await {
+            Ok(_) => continue,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(path),
+            Err(error) => return Err(error.into()),
+        }
+    }
+    bail!("No available worktree destination")
+}
+
+async fn verified_dir(path: &Path) -> Result<PathBuf> {
+    let canonical = fs::canonicalize(path)
+        .await
+        .context("Resolve worktree directory")?;
+    ensure!(
+        path == canonical && fs::symlink_metadata(path).await?.is_dir(),
+        "Worktree directories must be real, canonical directories"
+    );
+    Ok(canonical)
+}
+
+async fn record_path(parent: &Path, id: &str, create: bool) -> Result<PathBuf> {
+    ensure!(
+        id.strip_prefix("wks_")
+            .is_some_and(|suffix| suffix.len() == 16
+                && suffix
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())),
+        "Invalid workspace creation ID"
+    );
+    let dir = parent.join(".pilsner-creation");
+    if create {
+        match fs::create_dir(&dir).await {
+            Ok(()) => (),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => (),
+            Err(error) => return Err(error.into()),
+        }
+    }
+    match fs::symlink_metadata(&dir).await {
+        Ok(metadata) => ensure!(metadata.is_dir(), "Invalid workspace operation directory"),
+        Err(error) if !create && error.kind() == ErrorKind::NotFound => (),
+        Err(error) => return Err(error.into()),
+    }
+    Ok(dir.join(format!("{id}.json")))
+}
+
+async fn load(path: &Path) -> Result<Option<Record>> {
+    match fs::symlink_metadata(path).await {
+        Ok(metadata) => ensure!(
+            metadata.is_file() && metadata.len() <= MAX_RECORD,
+            "Invalid workspace creation record"
+        ),
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    }
+    Ok(Some(serde_json::from_slice(&fs::read(path).await?)?))
+}
+
+async fn save(path: &Path, record: &Record) -> Result<()> {
+    let bytes = serde_json::to_vec(record)?;
+    ensure!(
+        bytes.len() as u64 <= MAX_RECORD,
+        "Workspace creation record exceeds the size limit"
+    );
+    let temp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp)
+        .await?;
+    let result = async {
+        file.write_all(&bytes).await?;
+        file.sync_all().await?;
+        drop(file);
+        fs::rename(&temp, path).await?;
+        Ok(())
+    }
+    .await;
+    if result.is_err() {
+        let _ = fs::remove_file(temp).await;
+    }
+    result
+}
+
+async fn run_setup(repo: &Path, path: &Path, trusted: bool) -> Result<SetupState> {
+    let commands = setup_commands(path).await?;
+    if !trusted {
+        return Ok(if commands.is_empty() {
+            SetupState::Completed
+        } else {
+            SetupState::Blocked {
+                reason: "Worktree setup requires a trusted repository".into(),
+            }
+        });
+    }
+    git::copy_included(repo, path)
+        .await
+        .context("Copy .worktreeinclude files")?;
+    let env = BTreeMap::from([("PASEO_ROOT_PATH", repo), ("PASEO_WORKTREE_PATH", path)]);
+    let setup = async {
+        for (index, command) in commands.iter().enumerate() {
+            let (program, args) = if cfg!(windows) {
+                ("cmd.exe", vec!["/D", "/S", "/C", command.as_str()])
+            } else {
+                ("/bin/sh", vec!["-c", command.as_str()])
+            };
+            let result = crate::scripts::execute(
+                path,
+                "script.run",
+                json!({"program":program,"args":args,"env":env,"trusted":true}),
+            )
+            .await
+            .with_context(|| format!("Worktree setup command {} could not finish", index + 1))?;
+            ensure!(
+                result["success"] == true,
+                "Worktree setup command {} failed (exit {})",
+                index + 1,
+                result["exit_code"]
+            );
+        }
+        Ok::<_, anyhow::Error>(SetupState::Completed)
+    };
+    setup.await
+}
+
+async fn setup_commands(path: &Path) -> Result<Vec<String>> {
+    match fs::symlink_metadata(path.join("paseo.json")).await {
+        Ok(metadata) => ensure!(
+            metadata.is_file() && metadata.len() <= 256 * 1024,
+            "Invalid worktree paseo.json"
+        ),
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(vec![]),
+        Err(error) => return Err(error.into()),
+    }
+    let config = crate::execute(path, "file.read", json!({"path":"paseo.json"})).await?;
+    let config: Value = serde_json::from_str(
+        config["text"]
+            .as_str()
+            .context("Invalid worktree paseo.json text")?
+            .trim_start_matches('\u{feff}'),
+    )
+    .context("Invalid worktree paseo.json")?;
+    let commands: Vec<_> = match &config["worktree"]["setup"] {
+        Value::Array(commands) => commands.iter().filter_map(Value::as_str).collect(),
+        Value::String(command) => vec![command],
+        _ => vec![],
+    };
+    let commands: Vec<_> = commands
+        .into_iter()
+        .filter(|command| !command.trim().is_empty())
+        .map(str::to_owned)
+        .collect();
+    ensure!(
+        commands.len() <= 16
+            && commands
+                .iter()
+                .all(|command| command.len() <= 8192 && !command.contains('\0')),
+        "Worktree setup exceeds command limits"
+    );
+    Ok(commands)
+}

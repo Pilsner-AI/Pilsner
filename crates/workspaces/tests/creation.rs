@@ -1,0 +1,264 @@
+use pilsner_workspaces::creation::{SetupState, WorktreeSource, prepare_worktree, worktree_setup};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+    time::Duration,
+};
+
+const FIRST: &str = "wks_1111111111111111";
+const SECOND: &str = "wks_2222222222222222";
+const THIRD: &str = "wks_3333333333333333";
+
+fn git(path: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .current_dir(path)
+        .args([
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap().trim().to_owned()
+}
+
+fn fixture(config: Option<Value>) -> (tempfile::TempDir, PathBuf, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let repo = root.join("repo");
+    let trees = root.join("trees");
+    fs::create_dir(&repo).unwrap();
+    fs::create_dir(&trees).unwrap();
+    git(&repo, &["init", "-b", "main"]);
+    fs::write(repo.join("tracked.txt"), "original\n").unwrap();
+    if let Some(config) = config {
+        fs::write(repo.join("paseo.json"), config.to_string()).unwrap();
+    }
+    git(&repo, &["add", "--", "."]);
+    git(&repo, &["commit", "-m", "base"]);
+    (dir, repo, trees)
+}
+
+fn source(value: Value) -> WorktreeSource {
+    let mut value = value;
+    value["kind"] = json!("worktree");
+    serde_json::from_value(value).unwrap()
+}
+
+#[tokio::test]
+async fn real_branch_off_and_checkout_resolve_collisions_and_retry_exactly() {
+    let (_dir, repo, trees) = fixture(None);
+    git(&repo, &["branch", "feature/existing"]);
+    fs::create_dir(trees.join("feature-path")).unwrap();
+    fs::write(trees.join("feature-path/keep"), "do not erase").unwrap();
+    fs::write(repo.join("tracked.txt"), "uncommitted main edit\n").unwrap();
+    let branch_off = source(
+        json!({"action":"branch-off","refName":"main","branchName":"Feature/Fix_123","worktreeSlug":"feature-path"}),
+    );
+    let first = prepare_worktree(&repo, &trees, FIRST, &branch_off, false)
+        .await
+        .unwrap();
+    assert_eq!(first.path, trees.join("feature-path-1"));
+    assert_eq!(first.branch, "Feature/Fix_123");
+    assert_eq!(first.base_ref, "main");
+    assert_eq!(first.setup, SetupState::Completed);
+    assert_eq!(
+        git(&first.path, &["branch", "--show-current"]),
+        "Feature/Fix_123"
+    );
+    assert_eq!(git(&first.path, &["status", "--porcelain"]), "");
+    assert_eq!(
+        fs::read_to_string(first.path.join("tracked.txt")).unwrap(),
+        "original\n"
+    );
+    assert_eq!(
+        fs::read_to_string(repo.join("tracked.txt")).unwrap(),
+        "uncommitted main edit\n"
+    );
+    assert_eq!(
+        fs::read_to_string(trees.join("feature-path/keep")).unwrap(),
+        "do not erase"
+    );
+    let retry = prepare_worktree(&repo, &trees, FIRST, &branch_off, false)
+        .await
+        .unwrap();
+    assert_eq!(retry, first);
+
+    let checkout =
+        source(json!({"action":"checkout","refName":"feature/existing","worktreeSlug":"existing"}));
+    assert!(
+        prepare_worktree(&repo, &trees, FIRST, &checkout, false)
+            .await
+            .is_err()
+    );
+    let second = prepare_worktree(&repo, &trees, SECOND, &checkout, false)
+        .await
+        .unwrap();
+    assert_eq!(
+        git(&second.path, &["branch", "--show-current"]),
+        "feature/existing"
+    );
+    let third = prepare_worktree(&repo, &trees, THIRD, &checkout, false)
+        .await
+        .unwrap();
+    assert_eq!(third.path, trees.join("existing-1"));
+    assert_eq!(
+        git(&third.path, &["branch", "--show-current"]),
+        "feature/existing-1"
+    );
+}
+
+#[tokio::test]
+async fn invalid_and_outside_sources_create_no_checkout() {
+    let (_dir, repo, trees) = fixture(None);
+    let (_outside_dir, outside, _other_trees) = fixture(None);
+    for request in [
+        json!({"worktreeSlug":"../outside"}),
+        json!({"branchName":"-f"}),
+        json!({"refName":"refs/heads/missing"}),
+        json!({"action":"checkout"}),
+        json!({"cwd":outside,"action":"branch-off"}),
+        json!({"checkoutSource":{"kind":"change_request","forge":"github","number":5}}),
+    ] {
+        assert!(
+            prepare_worktree(&repo, &trees, FIRST, &source(request), false)
+                .await
+                .is_err()
+        );
+    }
+    assert_eq!(
+        git(&repo, &["worktree", "list", "--porcelain"])
+            .matches("worktree ")
+            .count(),
+        1
+    );
+    assert!(!trees.join("worktree").exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn checkout_will_not_invoke_a_filter_configured_only_for_its_new_gitdir() {
+    let (_dir, repo, trees) = fixture(None);
+    fs::write(repo.join(".gitattributes"), "*.txt filter=fixture\n").unwrap();
+    git(&repo, &["add", "--", ".gitattributes"]);
+    git(&repo, &["commit", "-m", "Define filter attribute"]);
+    let config = trees.join("filter.conf");
+    let marker = trees.join("filter-ran");
+    fs::write(
+        &config,
+        format!(
+            "[filter \"fixture\"]\nsmudge = touch {}; cat\n",
+            marker.display()
+        ),
+    )
+    .unwrap();
+    git(
+        &repo,
+        &[
+            "config",
+            "includeIf.gitdir:**/worktrees/unsafe.path",
+            config.to_str().unwrap(),
+        ],
+    );
+    let request = source(json!({"worktreeSlug":"unsafe"}));
+    let err = prepare_worktree(&repo, &trees, FIRST, &request, false)
+        .await
+        .unwrap_err();
+    assert!(format!("{err:#}").contains("external content filters"));
+    assert!(!marker.exists());
+    assert!(!trees.join("unsafe/tracked.txt").exists());
+    assert!(
+        prepare_worktree(&repo, &trees, FIRST, &request, true)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("previously failed")
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn setup_status_does_not_duplicate_or_remove_an_interrupted_or_failed_checkout() {
+    let (_dir, repo, trees) = fixture(Some(
+        json!({"worktree":{"setup":["printf started > setup-started; while [ ! -e continue ]; do sleep 0.05; done", "exit 7"]}}),
+    ));
+    let request = source(json!({"worktreeSlug":"setup"}));
+    let blocked = prepare_worktree(&repo, &trees, FIRST, &request, false)
+        .await
+        .unwrap();
+    assert!(matches!(blocked.setup, SetupState::Blocked { .. }));
+    assert!(!blocked.path.join("setup-started").exists());
+
+    let worker = {
+        let (repo, trees, request) = (repo.clone(), trees.clone(), request.clone());
+        tokio::spawn(async move {
+            prepare_worktree(&repo, &trees, SECOND, &request, true)
+                .await
+                .unwrap()
+        })
+    };
+    let path = trees.join("setup-1");
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !path.join("setup-started").exists() {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let running = worktree_setup(&trees, SECOND).await.unwrap().unwrap();
+    assert_eq!(running.setup, SetupState::Running);
+    assert_eq!(
+        prepare_worktree(&repo, &trees, SECOND, &request, true)
+            .await
+            .unwrap(),
+        running
+    );
+    fs::write(path.join("continue"), "keep this local file").unwrap();
+    let failed = worker.await.unwrap();
+    assert!(matches!(&failed.setup, SetupState::Failed { error } if error.contains("exit 7")));
+    assert_eq!(
+        prepare_worktree(&repo, &trees, SECOND, &request, true)
+            .await
+            .unwrap(),
+        failed
+    );
+    assert_eq!(
+        fs::read_to_string(path.join("continue")).unwrap(),
+        "keep this local file"
+    );
+    assert_eq!(git(&path, &["branch", "--show-current"]), "setup-1");
+
+    let worker = {
+        let (repo, trees, request) = (repo.clone(), trees.clone(), request.clone());
+        tokio::spawn(async move {
+            prepare_worktree(&repo, &trees, THIRD, &request, true)
+                .await
+                .unwrap()
+        })
+    };
+    let interrupted = trees.join("setup-2");
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !interrupted.join("setup-started").exists() {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap();
+    worker.abort();
+    assert!(worker.await.unwrap_err().is_cancelled());
+    assert!(
+        matches!(worktree_setup(&trees, THIRD).await.unwrap().unwrap().setup, SetupState::Failed { error } if error.contains("interrupted"))
+    );
+    assert!(interrupted.join("setup-started").exists());
+}

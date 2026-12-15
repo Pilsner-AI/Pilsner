@@ -187,32 +187,30 @@ pub async fn execute(root: &Path, action: &str, args: Value) -> Result<Value> {
             }
             let path = super::relative(&arg.path, false)?;
             super::files::validate_existing_ancestors(root, &path, false)?;
-            let mut argv = strings(["worktree", "add"]);
             if arg.detach && arg.branch.is_some() {
                 bail!("a detached worktree cannot create a branch");
             }
             if let Some(branch) = &arg.branch {
                 check_branch(root, branch).await?;
-                argv.extend(strings(["-b", branch]));
-            }
-            if arg.detach {
-                argv.push("--detach".into());
             }
             let destination = root.join(&path);
             if tokio::fs::symlink_metadata(&destination).await.is_ok() {
                 bail!("worktree destination already exists");
             }
-            argv.extend(["--".into(), destination.clone().into_os_string()]);
-            let reference = arg.reference.as_deref().unwrap_or("HEAD");
-            if reference.starts_with('-') {
-                bail!("invalid worktree reference");
-            }
-            if arg.branch.is_none() && !arg.detach && arg.reference.is_none() {
-                // Match Git's default to create a branch named from the path.
-            } else {
-                argv.push(reference.into());
-            }
-            checked(root, argv).await?;
+            let reference = arg
+                .reference
+                .as_deref()
+                .or(arg.branch.as_ref().map(|_| "HEAD"))
+                .or(arg.detach.then_some("HEAD"));
+            add_worktree(
+                root,
+                &destination,
+                arg.branch.as_deref(),
+                reference,
+                arg.detach,
+                false,
+            )
+            .await?;
             let includes = if arg.copy_include {
                 Some(copy_included(root, &destination).await?)
             } else {
@@ -332,7 +330,7 @@ pub async fn commit_checkout(
     Ok(std::str::from_utf8(&output.stdout)?.trim().to_owned())
 }
 
-async fn check_checkout(root: &Path, blocked: &[PathBuf]) -> Result<()> {
+pub(crate) async fn check_checkout(root: &Path, blocked: &[PathBuf]) -> Result<()> {
     // The index and commit operate on a whole checkout, including staged files
     // outside any one selected path. Do not use a partially visible checkout.
     let protected = |path: &Path| {
@@ -392,14 +390,14 @@ async fn check_checkout(root: &Path, blocked: &[PathBuf]) -> Result<()> {
     Ok(())
 }
 
-async fn reject_external_filters(root: &Path) -> Result<()> {
+pub(crate) async fn reject_external_filters(root: &Path) -> Result<()> {
     let filters = mutation(
         root,
         [
             "config",
             "--name-only",
             "--get-regexp",
-            "^filter\\..*\\.(clean|process)$",
+            "^filter\\..*\\.(clean|process|smudge)$",
         ],
     )
     .await?;
@@ -410,16 +408,56 @@ async fn reject_external_filters(root: &Path) -> Result<()> {
     Ok(())
 }
 
-async fn check_branch(root: &Path, name: &str) -> Result<()> {
+pub(crate) async fn check_branch(root: &Path, name: &str) -> Result<()> {
     if name.starts_with('-') || name.starts_with('@') {
         bail!("invalid local branch name");
     }
-    checked(root, ["check-ref-format", "--branch", name]).await?;
+    mutate(root, ["check-ref-format", "--branch", name]).await?;
     Ok(())
 }
 
-async fn list(root: &Path) -> Result<Value> {
-    let output = checked(root, ["worktree", "list", "--porcelain", "-z"]).await?;
+pub(crate) async fn add_worktree(
+    root: &Path,
+    destination: &Path,
+    branch: Option<&str>,
+    reference: Option<&str>,
+    detach: bool,
+    guarded: bool,
+) -> Result<()> {
+    let mut argv = strings(["worktree", "add"]);
+    if guarded {
+        // Config scopes can match the new Git directory but not the source.
+        argv.push("--no-checkout".into());
+    }
+    if let Some(branch) = branch {
+        argv.extend(strings(["-b", branch]));
+    }
+    if detach {
+        argv.push("--detach".into());
+    }
+    argv.extend(["--".into(), destination.as_os_str().to_owned()]);
+    if let Some(reference) = reference {
+        ensure!(!reference.starts_with('-'), "Invalid worktree reference");
+        argv.push(reference.into());
+    }
+    if guarded {
+        mutate(root, argv).await?;
+        check_checkout(destination, &[]).await?;
+        reject_external_filters(destination).await?;
+        mutate(destination, ["read-tree", "HEAD"]).await?;
+        mutate(destination, ["checkout-index", "--all"]).await?;
+    } else {
+        checked(root, argv).await?;
+    }
+    Ok(())
+}
+
+pub(crate) async fn git_text(root: &Path, args: &[&str]) -> Result<String> {
+    Ok(String::from_utf8(mutate(root, args).await?.stdout)?)
+}
+
+pub(crate) async fn list(root: &Path) -> Result<Value> {
+    let output = mutate(root, ["worktree", "list", "--porcelain", "-z"]).await?;
     let mut worktrees = Vec::new();
     let mut item = serde_json::Map::new();
     for field in output.stdout.split(|b| *b == 0) {
@@ -442,7 +480,7 @@ async fn list(root: &Path) -> Result<Value> {
     Ok(json!({"worktrees":worktrees}))
 }
 
-async fn copy_included(root: &Path, destination: &Path) -> Result<Value> {
+pub(crate) async fn copy_included(root: &Path, destination: &Path) -> Result<Value> {
     let worktrees = list(root).await?;
     if !worktrees["worktrees"].as_array().is_some_and(|rows| {
         rows.iter().any(|row| {
