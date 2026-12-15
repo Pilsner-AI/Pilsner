@@ -1,5 +1,12 @@
 # Pilsner usage sources
 
+Use `pilsner usage` or `pilsner usage ls` to list account reports.
+`--agent AGENT_ID` selects the accounts for one agent, not token
+consumption. `pilsner usage inspect REPORT_ID --refresh` refreshes that
+exact report. The report ID is opaque and cannot be combined with
+`--agent`. Use `--quiet` to list IDs or `--json` for structured output.
+The older `pilsner provider usage` command retains its original response.
+
 The host reads `data/usage-sources.json` in its selected Pilsner home. With no
 file there are no configured reports. No provider login files, keychains, CLI
 commands, plugin packages, or session environment variables are discovered.

@@ -1,4 +1,24 @@
-# Workspace scripts in the terminal worker
+# Workspace terminals and scripts
+
+Use `pilsner terminal ls` in a registered directory, or give it
+`--workspace ID` or `--cwd PATH`. Use `--all` for all visible terminals.
+If two workspaces share a checkout, specify the workspace on creation.
+
+```sh
+pilsner terminal create --workspace WORKSPACE_ID --name build
+pilsner terminal send-keys build 'cargo check' Enter
+pilsner terminal capture build --scrollback
+pilsner terminal kill build
+```
+
+Commands accept an exact terminal ID, unique prefix or unambiguous name.
+`send-keys --literal` writes tokens without interpreting special keys.
+Capture accepts `--start`, `--end` and `--ansi`. The legacy `list`, `input`,
+`resize` and `close` paths remain available to unscoped scripts using raw
+worker IDs. Legacy creation accepts `--program` and `--command`. Bound
+terminal lookups never infer ownership just because directories match.
+
+## Workspace scripts
 
 From a registered directory, use `pilsner script ls`, `pilsner script start web`
 and `pilsner script stop web`. Use `--json` for the script rows or `--cwd PATH`

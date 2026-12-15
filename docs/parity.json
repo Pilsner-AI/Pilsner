@@ -463,9 +463,12 @@
     "capability": "usage/presentation.ts",
     "source": "paseo/packages/cli/src/commands/usage/presentation.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/usage_cli_journey.py",
+      "crates/cli/src/usage.rs"
+    ]
   },
   {
     "id": "CLI-01F1B0A085E1",
@@ -588,9 +591,13 @@
     "capability": "terminal/shared.ts",
     "source": "paseo/packages/cli/src/commands/terminal/shared.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/terminal_cli_journey.py",
+      "crates/cli/src/terminal.rs",
+      "crates/daemon/tests/terminal_tools_policy.rs"
+    ]
   },
   {
     "id": "CLI-19B2136900E8",
@@ -615,9 +622,12 @@
     "capability": "agent/mode.ts",
     "source": "paseo/packages/cli/src/commands/agent/mode.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/agent_mode_cli_journey.py",
+      "crates/cli/src/agent_mode.rs"
+    ]
   },
   {
     "id": "CLI-1FC819E009D6",
@@ -690,9 +700,13 @@
     "capability": "terminal/create.ts",
     "source": "paseo/packages/cli/src/commands/terminal/create.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/terminal_cli_journey.py",
+      "crates/cli/src/terminal.rs",
+      "crates/daemon/tests/terminal_tools_policy.rs"
+    ]
   },
   {
     "id": "CLI-2D9A04B0B0FD",
@@ -874,18 +888,26 @@
     "capability": "terminal/schema.ts",
     "source": "paseo/packages/cli/src/commands/terminal/schema.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/terminal_cli_journey.py",
+      "crates/cli/src/terminal.rs",
+      "crates/daemon/tests/terminal_tools_policy.rs"
+    ]
   },
   {
     "id": "CLI-5AC75911B75C",
     "capability": "terminal/capture.ts",
     "source": "paseo/packages/cli/src/commands/terminal/capture.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/terminal_cli_journey.py",
+      "crates/cli/src/terminal.rs",
+      "crates/daemon/tests/terminal_tools_policy.rs"
+    ]
   },
   {
     "id": "CLI-5B051353F5B6",
@@ -919,18 +941,26 @@
     "capability": "terminal/send-keys.ts",
     "source": "paseo/packages/cli/src/commands/terminal/send-keys.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/terminal_cli_journey.py",
+      "crates/cli/src/terminal.rs",
+      "crates/daemon/tests/terminal_tools_policy.rs"
+    ]
   },
   {
     "id": "CLI-6ACAC77A6B5C",
     "capability": "terminal/ls.ts",
     "source": "paseo/packages/cli/src/commands/terminal/ls.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/terminal_cli_journey.py",
+      "crates/cli/src/terminal.rs",
+      "crates/daemon/tests/terminal_tools_policy.rs"
+    ]
   },
   {
     "id": "CLI-6C18224A2272",
@@ -1171,9 +1201,12 @@
     "capability": "usage/index.ts",
     "source": "paseo/packages/cli/src/commands/usage/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/usage_cli_journey.py",
+      "crates/cli/src/usage.rs"
+    ]
   },
   {
     "id": "CLI-99B6F5961102",
@@ -1246,9 +1279,13 @@
     "capability": "terminal/kill.ts",
     "source": "paseo/packages/cli/src/commands/terminal/kill.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/terminal_cli_journey.py",
+      "crates/cli/src/terminal.rs",
+      "crates/daemon/tests/terminal_tools_policy.rs"
+    ]
   },
   {
     "id": "CLI-AC65F8EDDF35",
@@ -1403,9 +1440,13 @@
     "capability": "terminal/index.ts",
     "source": "paseo/packages/cli/src/commands/terminal/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/terminal_cli_journey.py",
+      "crates/cli/src/terminal.rs",
+      "crates/daemon/tests/terminal_tools_policy.rs"
+    ]
   },
   {
     "id": "CLI-C20DBB82113B",
@@ -3455,9 +3496,13 @@
     "capability": "terminal/index.ts: --start <n>",
     "source": "paseo/packages/cli/src/commands/terminal/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/terminal_cli_journey.py",
+      "crates/cli/src/terminal.rs",
+      "crates/daemon/tests/terminal_tools_policy.rs"
+    ]
   },
   {
     "id": "FLAG-06803FCAFE54",
@@ -3473,9 +3518,13 @@
     "capability": "terminal/index.ts: --ansi",
     "source": "paseo/packages/cli/src/commands/terminal/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/terminal_cli_journey.py",
+      "crates/cli/src/terminal.rs",
+      "crates/daemon/tests/terminal_tools_policy.rs"
+    ]
   },
   {
     "id": "FLAG-07795F43434A",
@@ -3617,9 +3666,13 @@
     "capability": "terminal/index.ts: --workspace <id>",
     "source": "paseo/packages/cli/src/commands/terminal/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/terminal_cli_journey.py",
+      "crates/cli/src/terminal.rs",
+      "crates/daemon/tests/terminal_tools_policy.rs"
+    ]
   },
   {
     "id": "FLAG-25079A5B8435",
@@ -3944,9 +3997,13 @@
     "capability": "terminal/index.ts: --json",
     "source": "paseo/packages/cli/src/commands/terminal/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/terminal_cli_journey.py",
+      "crates/cli/src/terminal.rs",
+      "crates/daemon/tests/terminal_tools_policy.rs"
+    ]
   },
   {
     "id": "FLAG-5D07E0326241",
@@ -4007,9 +4064,13 @@
     "capability": "terminal/index.ts: -S, --scrollback",
     "source": "paseo/packages/cli/src/commands/terminal/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/terminal_cli_journey.py",
+      "crates/cli/src/terminal.rs",
+      "crates/daemon/tests/terminal_tools_policy.rs"
+    ]
   },
   {
     "id": "FLAG-6C3181D6DAF4",
@@ -4160,9 +4221,13 @@
     "capability": "terminal/index.ts: --end <n>",
     "source": "paseo/packages/cli/src/commands/terminal/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/terminal_cli_journey.py",
+      "crates/cli/src/terminal.rs",
+      "crates/daemon/tests/terminal_tools_policy.rs"
+    ]
   },
   {
     "id": "FLAG-7F568257B444",
@@ -4187,9 +4252,13 @@
     "capability": "terminal/index.ts: --all",
     "source": "paseo/packages/cli/src/commands/terminal/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/terminal_cli_journey.py",
+      "crates/cli/src/terminal.rs",
+      "crates/daemon/tests/terminal_tools_policy.rs"
+    ]
   },
   {
     "id": "FLAG-838D437AD308",
@@ -4205,9 +4274,12 @@
     "capability": "usage/index.ts: --agent <id>",
     "source": "paseo/packages/cli/src/commands/usage/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/usage_cli_journey.py",
+      "crates/cli/src/usage.rs"
+    ]
   },
   {
     "id": "FLAG-89D5CF166DC3",
@@ -4387,9 +4459,12 @@
     "capability": "agent/index.ts: --list",
     "source": "paseo/packages/cli/src/commands/agent/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/agent_mode_cli_journey.py",
+      "crates/cli/src/agent_mode.rs"
+    ]
   },
   {
     "id": "FLAG-A38060B1A5A6",
@@ -4588,9 +4663,13 @@
     "capability": "terminal/index.ts: --name <name>",
     "source": "paseo/packages/cli/src/commands/terminal/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/terminal_cli_journey.py",
+      "crates/cli/src/terminal.rs",
+      "crates/daemon/tests/terminal_tools_policy.rs"
+    ]
   },
   {
     "id": "FLAG-CCB73FFC1E7E",
@@ -4699,9 +4778,13 @@
     "capability": "terminal/index.ts: -l, --literal",
     "source": "paseo/packages/cli/src/commands/terminal/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/terminal_cli_journey.py",
+      "crates/cli/src/terminal.rs",
+      "crates/daemon/tests/terminal_tools_policy.rs"
+    ]
   },
   {
     "id": "FLAG-DBE9E4BD5C97",
@@ -5005,9 +5088,12 @@
     "capability": "usage/index.ts: --refresh",
     "source": "paseo/packages/cli/src/commands/usage/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/usage_cli_journey.py",
+      "crates/cli/src/usage.rs"
+    ]
   },
   {
     "id": "FLAG-FD8CF99A817F",
@@ -5023,9 +5109,13 @@
     "capability": "terminal/index.ts: --cwd <path>",
     "source": "paseo/packages/cli/src/commands/terminal/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/terminal_cli_journey.py",
+      "crates/cli/src/terminal.rs",
+      "crates/daemon/tests/terminal_tools_policy.rs"
+    ]
   },
   {
     "id": "FLAG-FF30A39FC04B",

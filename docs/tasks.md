@@ -8,17 +8,26 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
 | M0.09 Dependency remediation | Active | Coordinator | At 1d91456: 183 open alerts, 2 critical in package fixtures, down from 369 and 5 at intake. Refresh after pushing the patched fixtures, XML and relay updates. Review remaining nested dependencies and PRs. |
-| M0.09 Nested client updates | Active | nested-review | Qualify compatible Ajv, ws and Babel fixes for #9, #11, #16 and #25 without downgrading newer dependencies. |
-| M2.09 OpenCode host journey | Active | opencode-variants | Exercise selected and cleared variants through the daemon and verify invalid selections never send the prompt. |
-| M4.13 Client import | Active | migration-recovery | Check supported draft/layout exports against the pinned source. |
+| M2.17 CLI integration | Active | Coordinator | Run workspace policy, terminal, mode, usage and permission checks, then verify the standalone Community job with all 39 journeys. |
+| M2.17 Agent listing | Active | agent-list-cli | Check scope, archived/background visibility, label filters and output against the pinned command. |
+| M2.17 Project commands | Active | project-cli | Check registered project selection, creation, listing and existing script compatibility. |
+| M5.14 Hub calendar presets | Active | hub-presets | Verify the Rust schedule preview with timezone fixtures and the console without losing edited trigger YAML. |
+| M4.13 Client import | Blocked | Coordinator | Neither pinned release exposes a supported draft or layout export. Keep both stores intact and define a verified export path before import. |
 | Operations: Hermes | Deferred | Owner | Provision bot access on a separate machine when requested. No agent or Send As grant is currently required. |
 | M8.09 Website | Ready for preview | Coordinator | Public export and embedded site checked. Use the private repo and a separate deployable static artifact. Production launch remains a release task. |
-| M2.17 Permission options | Active | Coordinator | Exercise scoped same-turn interruption and durable holds. Verify provider-specific input changes and denial messages before offering those options. |
+| M2.17 Permission options | Pending | Coordinator | Verify provider-specific input changes and denial messages before offering them through permit. |
 | M0.09 Cargo updates | Blocked | Coordinator | Job 152695052728 lost the updater image after pulling it. GitHub declined a rerun of this dynamic workflow. Confirm the next Cargo job resolves all configured roots. |
 | M0.08 GitHub Actions | Active | Coordinator | Qualify the next integrated Rust commands, export, browser, package and dependency changes against the transferred repository. |
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
+
+- M2.17 `133ebf4`: all eight scoped CLI/MCP/host journeys passed after moving prefix resolution to the host and binding terminal commands to the launch workspace. See evidence/integrated-scopes-01.log.
+- M2.03 `c628841`, `df63bf0`: a remote password session respects workspace terminal policy. The Linux PTY fixture exercised real keys, line ranges, names, ambiguous matches and legacy scripts. See evidence/mode-terminal-policy-01.log and evidence/cli-usage-mode-terminal-01.log.
+- M2.13 `8593dc6`: three Rust tests and three journeys passed, including immediate provider completion on cancel, an explicit interrupt and queue holds across restart. See evidence/permit-interrupt-02.log.
+- M2.09 `4731052`: OpenCode variant selection, resume, default, clearing, blank input and rejection before send passed. See evidence/opencode-variant-validation-02.log.
+- M4.13 `52c612e`: 12 migration tests passed with prepared label recovery, committed state and malformed journals. See evidence/opencode-variant-host-01.log.
+- M0.09 `1a11fd2`: both graphical and GPUI lock checks passed. Verified Babel transforms and source maps, Ajv schema resolution and an EAS CLI loopback WebSocket exchange.
 
 - M2.09 `7cf922e`: 41 provider and catalog tests plus strict Clippy passed. Explicit OpenCode variants require a selected model; launch checks membership before submission.
 - M2.16 `8a89de6`: six usage tests and the local MCP profile journey passed with model selectors, aliases and defaults.

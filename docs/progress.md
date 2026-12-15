@@ -5,6 +5,36 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+At 133ebf4, all eight integrated CLI and MCP journeys passed. Workspace
+selection now limits terminal IDs, name lookup, listings and agent mode
+prefix resolution. The Linux PTY check covers ambiguous names across
+shared roots, line ranges and legacy raw commands. A separate password
+session check exercised access control on workspace-bound terminals. See
+evidence/integrated-scopes-01.log and evidence/mode-terminal-policy-01.log.
+The CLI account usage, agent mode, terminal and OpenCode journeys are
+included in both the Rust job and the standalone Community allowlist.
+The latter now selects 39 journeys.
+
+An immediate provider exit following a permission cancellation initially
+caused an unconfirmed MCP result. At 8593dc6 a closed provider counts as
+finished only after the original callback was accepted and the queue
+hold succeeded. The policy test, two CLI tests and all three relevant
+journeys passed, including stale IDs, stop denial, both exit paths and
+restart with pending work. See evidence/permit-interrupt-02.log.
+
+At 7cf922e, formatting, strict Clippy, the workspace build, 356 Rust
+tests and the MCP provider journey passed (five PostgreSQL tests separate).
+See evidence/provider-usage-import-01.log. At 52c612e all 12 migration
+tests passed, including recovery of the prepared label journal. The two
+pinned clients use internal draft/layout stores without a supported export.
+See evidence/opencode-variant-host-01.log.
+
+At 1a11fd2 the graphical and GPUI npm locks passed offline dry runs.
+Babel 7.29.19 passed the Expo and React Native TSX source map checks.
+Ajv 8.20.0 handled schema references and URI tests. EAS 28.4.0 performed
+host discovery and exchanged a catalog request with a loopback WebSocket
+fixture on ws 8.23.2. These are targeted dependency checks.
+
 Rust changes integrated at 7cf922e passed 41 catalog/provider, six usage
 and 11 migration tests in their individual worktrees. The synthetic MCP
 journey matched model-specific reports without probing for vendor defaults.

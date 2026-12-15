@@ -16,6 +16,7 @@ JOURNEYS = (
     "mcp_create_journey", "mcp_actions_journey", "mcp_workspace_actions_journey",
     "mcp_heartbeats_journey", "mcp_permissions_journey", "mcp_hosts_journey",
     "permit_cli_journey", "provider_cli_journey", "opencode_variant_journey",
+    "agent_mode_cli_journey", "usage_cli_journey", "terminal_cli_journey",
     "mcp_watches_journey", "mcp_voice_journey", "mcp_notify_journey", "dictation_journey",
     "live_voice_journey", "schedule_wire_journey", "schedule_cli_journey", "heartbeat_cli_journey",
     "crash_journey", "home_recovery_journey", "index_journey", "rewind_journey",

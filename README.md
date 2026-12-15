@@ -54,7 +54,9 @@ Use `pilsner provider list --workspace WORKSPACE_ID` to inspect cached provider
 models, modes and availability. Run `pilsner provider refresh --workspace WORKSPACE_ID codex`
 to probe just Codex with that working directory. A failed probe keeps the previous
 models and reports its error. Use `pilsner run --model MODEL --mode MODE ...`
-to choose a configured mode. The mode survives a daemon restart.
+to choose a configured mode. Run `pilsner agent mode --list AGENT_ID` to
+inspect available modes or `pilsner agent mode AGENT_ID MODE` to change
+an idle agent. The mode survives a daemon restart.
 
 With an enabled Codex catalog probe, use `--plan-mode true` to request
 planning mode and `--service-tier TIER` to select an advertised speed.
@@ -133,7 +135,7 @@ host account. See [host access](docs/security.md).
 - [SSH](crates/client/SSH.md) and [paired hosts](crates/host-links/README.md)
 - [Forge configuration](crates/forge/README.md)
 - [Trusted preview tunnels](crates/tunnels/README.md)
-- [Usage reports](crates/usage/README.md) via `pilsner provider usage [--agent AGENT_ID] [--refresh]`
+- [Usage reports](crates/usage/README.md) via `pilsner usage [--agent AGENT_ID] [--refresh]` and `pilsner usage inspect REPORT_ID`
 - [Desktop packaging and native engine](apps/desktop/README.md)
 - [Mobile app and Rust bindings](apps/mobile/README.md)
 - [Hub](crates/hub/README.md)
