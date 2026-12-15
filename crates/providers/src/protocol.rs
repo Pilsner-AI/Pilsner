@@ -1,0 +1,617 @@
+use super::{LaunchRequest, Provider, ProviderError, ProviderEvent};
+use crate::process::text_input;
+use serde_json::{Value, json};
+use std::{collections::BTreeMap, time::Duration};
+use tokio::{sync::oneshot, time::Instant};
+
+type Reply = oneshot::Sender<Result<(), ProviderError>>;
+
+#[derive(Default)]
+pub struct Step {
+    pub writes: Vec<Value>,
+    pub events: Vec<ProviderEvent>,
+    pub terminal: Option<ProviderEvent>,
+}
+
+pub struct Session {
+    request: LaunchRequest,
+    session_id: Option<String>,
+    turn_id: Option<String>,
+    pending: BTreeMap<u64, (Instant, Reply)>,
+    next_id: u64,
+    has_delta: bool,
+    saw_done: bool,
+}
+
+fn rpc(id: u64, method: &str, params: Value) -> Value {
+    json!({"jsonrpc":"2.0","id":id,"method":method,"params":params})
+}
+
+fn notification(method: &str, params: Value) -> Value {
+    json!({"jsonrpc":"2.0","method":method,"params":params})
+}
+
+fn failure(message: impl Into<String>) -> ProviderEvent {
+    ProviderEvent::Failed {
+        message: message.into(),
+    }
+}
+
+fn str_at<'a>(value: &'a Value, paths: &[&str]) -> Option<&'a str> {
+    paths
+        .iter()
+        .find_map(|path| value.pointer(path).and_then(Value::as_str))
+}
+
+fn message(value: &Value, fallback: &str) -> String {
+    let mut text = str_at(
+        value,
+        &[
+            "/error/message",
+            "/error/data/message",
+            "/error",
+            "/message",
+            "/result",
+        ],
+    )
+    .unwrap_or(fallback)
+    .to_owned();
+    if text.len() > 2048 {
+        text.truncate(text.floor_char_boundary(2048));
+    }
+    text
+}
+
+fn expect_string<'a>(
+    value: &'a Value,
+    paths: &[&str],
+    description: &str,
+) -> Result<&'a str, ProviderError> {
+    str_at(value, paths)
+        .filter(|it| !it.is_empty())
+        .ok_or_else(|| ProviderError::Protocol(format!("provider response has no {description}")))
+}
+
+impl Session {
+    pub fn new(request: LaunchRequest) -> Self {
+        Self {
+            request,
+            session_id: None,
+            turn_id: None,
+            pending: BTreeMap::new(),
+            next_id: 10,
+            has_delta: false,
+            saw_done: false,
+        }
+    }
+
+    pub fn initial(&self) -> Vec<Value> {
+        match self.request.provider {
+            Provider::Codex => vec![rpc(
+                1,
+                "initialize",
+                json!({
+                    "clientInfo":{"name":"pilsner","title":"Pilsner","version":env!("CARGO_PKG_VERSION")}
+                }),
+            )],
+            Provider::Acp => vec![rpc(
+                1,
+                "initialize",
+                json!({
+                    "protocolVersion":1,
+                    "clientCapabilities":{},
+                    "clientInfo":{"name":"pilsner","title":"Pilsner","version":env!("CARGO_PKG_VERSION")}
+                }),
+            )],
+            Provider::Claude => vec![json!({
+                "type":"user","message":{"role":"user","content":text_input(&self.request.prompt)},
+                "parent_tool_use_id":null,"session_id":""
+            })],
+            Provider::Pi | Provider::Omp => vec![json!({"type":"get_state","id":"state"})],
+            Provider::OpenCode => vec![],
+        }
+    }
+
+    pub fn one_shot_input(&self) -> bool {
+        matches!(self.request.provider, Provider::Claude | Provider::OpenCode)
+    }
+
+    pub fn exit_is_complete(&self) -> bool {
+        self.request.provider == Provider::OpenCode && self.saw_done
+    }
+
+    pub fn control_deadline(&self) -> Option<Instant> {
+        self.pending.values().map(|(until, _)| *until).min()
+    }
+
+    pub fn expire_controls(&mut self) {
+        let now = Instant::now();
+        let expired: Vec<u64> = self
+            .pending
+            .iter()
+            .filter_map(|(id, (until, _))| (*until <= now).then_some(*id))
+            .collect();
+        for id in expired {
+            if let Some((_, reply)) = self.pending.remove(&id) {
+                let _ = reply.send(Err(ProviderError::Timeout));
+            }
+        }
+    }
+
+    pub fn cancel(&self) -> Option<Value> {
+        match self.request.provider {
+            Provider::Codex => Some(rpc(
+                6,
+                "turn/interrupt",
+                json!({"threadId":self.session_id.as_ref()?, "turnId":self.turn_id.as_ref()?}),
+            )),
+            Provider::Acp => Some(notification(
+                "session/cancel",
+                json!({"sessionId":self.session_id.as_ref()?}),
+            )),
+            Provider::Pi | Provider::Omp if self.session_id.is_some() => {
+                Some(json!({"id":"cancel","type":"abort"}))
+            }
+            _ => None,
+        }
+    }
+
+    pub fn steer(&mut self, prompt: String, reply: Reply, wait: Duration) -> Option<Value> {
+        let id = self.next_id;
+        let frame = match self.request.provider {
+            Provider::Codex if self.turn_id.is_some() => Some(rpc(
+                id,
+                "turn/steer",
+                json!({
+                    "threadId":self.session_id, "expectedTurnId":self.turn_id, "input":text_input(&prompt)
+                }),
+            )),
+            Provider::Pi | Provider::Omp if self.session_id.is_some() => {
+                Some(json!({"id":format!("ctl{id}"),"type":"steer","message":prompt}))
+            }
+            _ => None,
+        };
+        if frame.is_some() {
+            self.next_id += 1;
+            self.pending.insert(id, (Instant::now() + wait, reply));
+        } else {
+            let _ = reply.send(Err(ProviderError::Unsupported("steering")));
+        }
+        frame
+    }
+
+    fn update_session(&mut self, id: &str, next: &mut Step) {
+        if self.session_id.as_deref() != Some(id) {
+            self.session_id = Some(id.to_owned());
+            next.events.push(ProviderEvent::SessionStarted {
+                session_id: id.into(),
+            });
+        }
+    }
+
+    fn text(&mut self, text: &str, next: &mut Step) {
+        if !text.is_empty() {
+            self.has_delta = true;
+            next.events
+                .push(ProviderEvent::TextDelta { text: text.into() });
+        }
+    }
+
+    fn reasoning(text: &str, next: &mut Step) {
+        if !text.is_empty() {
+            next.events
+                .push(ProviderEvent::ReasoningDelta { text: text.into() });
+        }
+    }
+
+    fn finish_control(&mut self, id: u64, error: Option<String>) {
+        if let Some((_, reply)) = self.pending.remove(&id) {
+            let _ = reply.send(error.map_or(Ok(()), |err| Err(ProviderError::Protocol(err))));
+        }
+    }
+
+    pub fn process(&mut self, frame: Value) -> Result<Step, ProviderError> {
+        let mut next = Step::default();
+        let valid = frame.is_object();
+        if !valid {
+            return Err(ProviderError::Protocol(
+                "provider sent a non-object JSON line".into(),
+            ));
+        }
+        let native = match self.request.provider {
+            Provider::Codex | Provider::Acp => self.jsonrpc(&frame, &mut next)?,
+            Provider::Claude => self.claude(&frame, &mut next)?,
+            Provider::Pi | Provider::Omp => self.pi(&frame, &mut next)?,
+            Provider::OpenCode => self.opencode(&frame, &mut next),
+        };
+        if let Some(kind) = native {
+            next.events.push(ProviderEvent::Native {
+                kind,
+                payload: frame,
+            });
+        }
+        Ok(next)
+    }
+
+    fn jsonrpc(&mut self, frame: &Value, next: &mut Step) -> Result<Option<String>, ProviderError> {
+        let codex = self.request.provider == Provider::Codex;
+        if let Some(method) = frame.get("method").and_then(Value::as_str) {
+            let p = frame.get("params").unwrap_or(&Value::Null);
+            if let Some(id) = frame.get("id") {
+                // Never approve a native request just because the caller hasn't implemented UI.
+                let result = match method {
+                    "session/request_permission" => {
+                        Some(json!({"outcome":{"outcome":"cancelled"}}))
+                    }
+                    "item/commandExecution/requestApproval"
+                    | "item/fileChange/requestApproval"
+                    | "item/permissions/requestApproval" => Some(json!({"decision":"decline"})),
+                    _ => None,
+                };
+                next.writes.push(match result {
+                    Some(result) => json!({"jsonrpc":"2.0","id":id,"result":result}),
+                    None => json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Pilsner does not implement this provider callback"}}),
+                });
+            }
+            if codex {
+                if str_at(p, &["/threadId"])
+                    .is_some_and(|id| self.session_id.as_deref().is_some_and(|s| s != id))
+                {
+                    return Ok(None);
+                }
+                match method {
+                    "turn/started" => {
+                        if let Some(id) = str_at(p, &["/turn/id"]) {
+                            self.turn_id = Some(id.to_owned());
+                        }
+                    }
+                    "item/agentMessage/delta" => {
+                        if let Some(delta) = str_at(p, &["/delta"]) {
+                            self.text(delta, next);
+                        }
+                        return Ok(None);
+                    }
+                    "item/reasoning/textDelta" | "item/reasoning/summaryTextDelta" => {
+                        if let Some(delta) = str_at(p, &["/delta"]) {
+                            Self::reasoning(delta, next);
+                        }
+                        return Ok(None);
+                    }
+                    "item/completed"
+                        if str_at(p, &["/item/type"]) == Some("agentMessage")
+                            && !self.has_delta =>
+                    {
+                        if let Some(text) = str_at(p, &["/item/text"]) {
+                            self.text(text, next);
+                        }
+                    }
+                    "turn/completed" => {
+                        if str_at(p, &["/turn/id"]).is_some_and(|id| {
+                            self.turn_id.as_deref().is_some_and(|turn| turn != id)
+                        }) {
+                            return Ok(None);
+                        }
+                        next.terminal = Some(match str_at(p, &["/turn/status"]) {
+                            Some("completed") => ProviderEvent::Completed,
+                            Some("interrupted") | Some("cancelled") | Some("canceled") => {
+                                ProviderEvent::Cancelled
+                            }
+                            _ => failure(message(&p["turn"], "Codex turn did not complete")),
+                        });
+                    }
+                    _ => {}
+                }
+            } else if method == "session/update" {
+                if str_at(p, &["/sessionId"])
+                    .is_some_and(|id| self.session_id.as_deref().is_some_and(|s| s != id))
+                {
+                    return Ok(None);
+                }
+                let update = &p["update"];
+                if let Some(text) = str_at(update, &["/content/text"]) {
+                    match str_at(update, &["/sessionUpdate"]) {
+                        Some("agent_message_chunk") => {
+                            self.text(text, next);
+                            return Ok(None);
+                        }
+                        Some("agent_thought_chunk") => {
+                            Self::reasoning(text, next);
+                            return Ok(None);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            return Ok(Some(method.into()));
+        }
+        let Some(id) = frame.get("id").and_then(Value::as_u64) else {
+            return Ok(None);
+        };
+        if id >= 10 {
+            self.finish_control(
+                id,
+                frame
+                    .get("error")
+                    .map(|_| message(frame, "steering rejected")),
+            );
+            return Ok(None);
+        }
+        if frame.get("error").is_some_and(|v| !v.is_null()) {
+            if id == 6 {
+                return Ok(Some("interrupt_rejected".into()));
+            }
+            return Err(ProviderError::Protocol(message(frame, "request rejected")));
+        }
+        let r = &frame["result"];
+        match id {
+            1 if codex => {
+                next.writes.push(notification("initialized", json!({})));
+                let mut params = json!({"cwd":self.request.cwd, "approvalPolicy":"never"});
+                if let Some(model) = &self.request.model {
+                    params["model"] = json!(model);
+                }
+                let method = if let Some(id) = &self.request.session_id {
+                    params["threadId"] = json!(id);
+                    "thread/resume"
+                } else {
+                    "thread/start"
+                };
+                next.writes.push(rpc(2, method, params));
+            }
+            1 => {
+                let mut params = json!({"cwd":self.request.cwd, "mcpServers":[]});
+                let method = if let Some(id) = &self.request.session_id {
+                    if r.pointer("/agentCapabilities/loadSession")
+                        .and_then(Value::as_bool)
+                        != Some(true)
+                    {
+                        return Err(ProviderError::Unsupported("ACP session resume"));
+                    }
+                    params["sessionId"] = json!(id);
+                    "session/load"
+                } else {
+                    "session/new"
+                };
+                next.writes.push(rpc(2, method, params));
+            }
+            2 if codex => {
+                let thread = expect_string(r, &["/thread/id"], "thread id")?;
+                self.update_session(thread, next);
+                let mut params =
+                    json!({"threadId":thread,"input":text_input(&self.request.prompt)});
+                if let Some(model) = &self.request.model {
+                    params["model"] = json!(model);
+                }
+                next.writes.push(rpc(3, "turn/start", params));
+            }
+            2 => {
+                let id = r
+                    .get("sessionId")
+                    .and_then(Value::as_str)
+                    .or(self.request.session_id.as_deref())
+                    .ok_or_else(|| {
+                        ProviderError::Protocol("ACP response has no session id".into())
+                    })?
+                    .to_owned();
+                self.update_session(&id, next);
+                if let Some(model) = &self.request.model {
+                    let option =
+                        r.get("configOptions")
+                            .and_then(Value::as_array)
+                            .and_then(|opts| {
+                                opts.iter()
+                                    .find(|item| str_at(item, &["/category"]) == Some("model"))
+                            });
+                    if let Some(config_id) = option.and_then(|item| str_at(item, &["/id"])) {
+                        next.writes.push(rpc(
+                            3,
+                            "session/set_config_option",
+                            json!({"sessionId":id,"configId":config_id,"value":model}),
+                        ));
+                    } else {
+                        next.writes.push(rpc(
+                            3,
+                            "session/set_model",
+                            json!({"sessionId":id,"modelId":model}),
+                        ));
+                    }
+                } else {
+                    self.acp_prompt(next);
+                }
+            }
+            3 if codex => {
+                if let Some(id) = str_at(r, &["/turn/id"]) {
+                    self.turn_id = Some(id.to_owned());
+                }
+            }
+            3 => self.acp_prompt(next),
+            4 if !codex => {
+                next.terminal = Some(match str_at(r, &["/stopReason"]) {
+                    Some("cancelled") | Some("canceled") => ProviderEvent::Cancelled,
+                    Some("end_turn")
+                    | Some("max_tokens")
+                    | Some("max_turn_requests")
+                    | Some("stop_sequence") => ProviderEvent::Completed,
+                    Some("refusal") => failure("ACP provider refused the prompt"),
+                    _ => failure("ACP prompt returned no recognized stop reason"),
+                });
+            }
+            _ => {}
+        }
+        Ok(None)
+    }
+
+    fn acp_prompt(&self, next: &mut Step) {
+        next.writes.push(rpc(
+            4,
+            "session/prompt",
+            json!({
+                "sessionId":self.session_id,"prompt":text_input(&self.request.prompt)
+            }),
+        ));
+    }
+
+    fn claude(&mut self, frame: &Value, next: &mut Step) -> Result<Option<String>, ProviderError> {
+        let kind = str_at(frame, &["/type"]).unwrap_or("unknown");
+        if let Some(id) = str_at(frame, &["/session_id"]) {
+            self.update_session(id, next);
+        }
+        match kind {
+            "stream_event" => match str_at(frame, &["/event/delta/type"]) {
+                Some("text_delta") => {
+                    if let Some(delta) = str_at(frame, &["/event/delta/text"]) {
+                        self.text(delta, next);
+                    }
+                    return Ok(None);
+                }
+                Some("thinking_delta") => {
+                    if let Some(delta) = str_at(frame, &["/event/delta/thinking"]) {
+                        Self::reasoning(delta, next);
+                    }
+                    return Ok(None);
+                }
+                _ => {}
+            },
+            "assistant" if !self.has_delta => {
+                if let Some(content) = frame.pointer("/message/content").and_then(Value::as_array) {
+                    for item in content {
+                        if str_at(item, &["/type"]) == Some("text") {
+                            if let Some(text) = str_at(item, &["/text"]) {
+                                self.text(text, next);
+                            }
+                        }
+                    }
+                }
+            }
+            "result" => {
+                let success = frame.get("is_error").and_then(Value::as_bool) != Some(true)
+                    && str_at(frame, &["/subtype"]) == Some("success");
+                if success && !self.has_delta {
+                    if let Some(text) = str_at(frame, &["/result"]) {
+                        self.text(text, next);
+                    }
+                }
+                next.terminal = Some(if success {
+                    ProviderEvent::Completed
+                } else {
+                    let detail = str_at(frame, &["/errors/0"])
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| message(frame, "Claude Code failed"));
+                    failure(detail)
+                });
+            }
+            _ => {}
+        }
+        Ok(Some(kind.into()))
+    }
+
+    fn pi(&mut self, frame: &Value, next: &mut Step) -> Result<Option<String>, ProviderError> {
+        let kind = str_at(frame, &["/type"]).unwrap_or("unknown");
+        match kind {
+            "response" => {
+                let id = str_at(frame, &["/id"]).unwrap_or("");
+                let command = str_at(frame, &["/command"]).unwrap_or("");
+                let ok = frame.get("success").and_then(Value::as_bool) == Some(true);
+                if let Some(control) = id.strip_prefix("ctl").and_then(|id| id.parse().ok()) {
+                    self.finish_control(
+                        control,
+                        (!ok).then(|| message(frame, "steering rejected")),
+                    );
+                } else if matches!(id, "state" | "prompt")
+                    || matches!(command, "get_state" | "prompt")
+                {
+                    if !ok {
+                        return Err(ProviderError::Protocol(message(
+                            frame,
+                            "Pi/OMP request rejected",
+                        )));
+                    }
+                    if id == "state" || command == "get_state" {
+                        if let Some(id) = str_at(frame, &["/data/sessionFile", "/data/sessionId"]) {
+                            self.update_session(id, next);
+                        }
+                        next.writes.push(
+                            json!({"type":"prompt","id":"prompt","message":self.request.prompt}),
+                        );
+                    }
+                }
+                return Ok(None);
+            }
+            "message_update" => {
+                let update = &frame["assistantMessageEvent"];
+                match str_at(update, &["/type"]) {
+                    Some("text_delta") => {
+                        if let Some(delta) = str_at(update, &["/delta"]) {
+                            self.text(delta, next);
+                        }
+                        return Ok(None);
+                    }
+                    Some("thinking_delta") => {
+                        if let Some(delta) = str_at(update, &["/delta"]) {
+                            Self::reasoning(delta, next);
+                        }
+                        return Ok(None);
+                    }
+                    _ => {}
+                }
+            }
+            "extension_ui_request" => {
+                if let Some(id) = frame.get("id") {
+                    next.writes
+                        .push(json!({"type":"extension_ui_response","id":id,"cancelled":true}));
+                }
+            }
+            "agent_end" => {
+                let last_model_message =
+                    frame
+                        .get("messages")
+                        .and_then(Value::as_array)
+                        .and_then(|messages| {
+                            messages
+                                .iter()
+                                .rev()
+                                .find(|item| str_at(item, &["/role"]) == Some("assistant"))
+                        });
+                next.terminal = Some(
+                    match last_model_message.and_then(|item| str_at(item, &["/stopReason"])) {
+                        Some("aborted") => ProviderEvent::Cancelled,
+                        Some("error") => failure(
+                            last_model_message
+                                .and_then(|item| str_at(item, &["/errorMessage"]))
+                                .unwrap_or("Pi/OMP turn failed"),
+                        ),
+                        _ => ProviderEvent::Completed,
+                    },
+                );
+            }
+            _ => {}
+        }
+        Ok(Some(kind.into()))
+    }
+
+    fn opencode(&mut self, frame: &Value, next: &mut Step) -> Option<String> {
+        let kind = str_at(frame, &["/type"]).unwrap_or("unknown");
+        if let Some(id) = str_at(frame, &["/sessionID", "/sessionId", "/part/sessionID"]) {
+            self.update_session(id, next);
+        }
+        match kind {
+            "text" => {
+                if let Some(text) = str_at(frame, &["/part/text", "/text"]) {
+                    self.text(text, next);
+                }
+                return None;
+            }
+            "reasoning" => {
+                if let Some(text) = str_at(frame, &["/part/text", "/text"]) {
+                    Self::reasoning(text, next);
+                }
+                return None;
+            }
+            "error" => next.terminal = Some(failure(message(frame, "OpenCode failed"))),
+            // A multi-step turn can finish multiple tool steps; successful EOF is the turn boundary.
+            "step_finish" => self.saw_done = true,
+            _ => {}
+        }
+        Some(kind.into())
+    }
+}

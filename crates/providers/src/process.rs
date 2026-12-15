@@ -1,0 +1,329 @@
+use super::{LaunchRequest, Provider, ProviderControl, ProviderError, ProviderEvent, ProviderRun};
+use crate::protocol::Session;
+use serde_json::{Value, json};
+use std::{collections::VecDeque, path::PathBuf, process::Stdio, time::Duration};
+use tokio::{
+    io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader},
+    process::{Child, ChildStdin, Command},
+    sync::{mpsc, oneshot},
+    time::{Instant, sleep_until, timeout},
+};
+
+const MAX_LINE: usize = 16 * 1024 * 1024;
+const MAX_DIAGNOSTIC: usize = 8 * 1024;
+const STOP_GRACE: Duration = Duration::from_secs(3);
+const CONTROL_GRACE: Duration = Duration::from_secs(10);
+const WRITE_GRACE: Duration = Duration::from_secs(10);
+const EVENT_GRACE: Duration = Duration::from_secs(5);
+
+pub enum Operation {
+    Cancel,
+    Steer(String),
+}
+pub struct Control {
+    pub op: Operation,
+    pub reply: oneshot::Sender<Result<(), ProviderError>>,
+}
+
+pub async fn launch(request: LaunchRequest) -> Result<ProviderRun, ProviderError> {
+    let program = request
+        .command
+        .clone()
+        .or_else(|| request.provider.default_command().map(PathBuf::from))
+        .ok_or(ProviderError::MissingCommand(request.provider.id()))?;
+    let cwd = if request.cwd.is_absolute() {
+        request.cwd.clone()
+    } else {
+        std::env::current_dir()?.join(&request.cwd)
+    };
+    let search_path = request
+        .env
+        .iter()
+        .find(|(name, _)| {
+            #[cfg(windows)]
+            {
+                name.eq_ignore_ascii_case("path")
+            }
+            #[cfg(not(windows))]
+            {
+                name.as_str() == "PATH"
+            }
+        })
+        .map(|(_, v)| v.into())
+        .or_else(|| std::env::var_os("PATH"))
+        .unwrap_or_default();
+    let resolved = super::resolve_command(&program, &cwd, &search_path).unwrap_or_else(|| {
+        if program.is_relative() && (program.components().count() > 1 || program.starts_with(".")) {
+            cwd.join(&program)
+        } else {
+            program.clone()
+        }
+    });
+    let mut cmd = Command::new(resolved);
+    cmd.current_dir(&cwd)
+        .args(&request.args)
+        .envs(&request.env)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    match request.provider {
+        Provider::Codex => {
+            cmd.arg("app-server");
+        }
+        Provider::Claude => {
+            cmd.args([
+                "-p",
+                "--input-format",
+                "stream-json",
+                "--output-format",
+                "stream-json",
+                "--verbose",
+                "--include-partial-messages",
+            ]);
+            if let Some(id) = &request.session_id {
+                cmd.arg("--resume").arg(id);
+            }
+            if let Some(model) = &request.model {
+                cmd.arg("--model").arg(model);
+            }
+        }
+        Provider::Pi | Provider::Omp => {
+            cmd.args([
+                "--mode",
+                if request.provider == Provider::Omp {
+                    "rpc-ui"
+                } else {
+                    "rpc"
+                },
+            ]);
+            if let Some(id) = &request.session_id {
+                cmd.arg("--session").arg(id);
+            }
+            if let Some(model) = &request.model {
+                cmd.arg("--model").arg(model);
+            }
+        }
+        Provider::OpenCode => {
+            cmd.args(["run", "--format", "json"]);
+            if let Some(id) = &request.session_id {
+                cmd.arg("--session").arg(id);
+            }
+            if let Some(model) = &request.model {
+                cmd.arg("--model").arg(model);
+            }
+            cmd.arg("--").arg(&request.prompt);
+        }
+        Provider::Acp => {}
+    }
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|source| ProviderError::Spawn { program, source })?;
+    let input = child.stdin.take().expect("piped stdin");
+    let output = child.stdout.take().expect("piped stdout");
+    let mut diagnostics = BufReader::new(child.stderr.take().expect("piped stderr"));
+    let stderr = tokio::spawn(async move {
+        let mut tail = VecDeque::with_capacity(MAX_DIAGNOSTIC);
+        while let Ok(buffer) = diagnostics.fill_buf().await {
+            if buffer.is_empty() {
+                break;
+            }
+            for byte in buffer {
+                if tail.len() == MAX_DIAGNOSTIC {
+                    tail.pop_front();
+                }
+                tail.push_back(*byte);
+            }
+            let len = buffer.len();
+            diagnostics.consume(len);
+        }
+        String::from_utf8_lossy(tail.make_contiguous())
+            .trim()
+            .to_owned()
+    });
+    let (event_tx, events) = mpsc::channel(128);
+    let (control, control_rx) = mpsc::channel(16);
+    tokio::spawn(async move {
+        let outcome = drive(
+            request,
+            &mut child,
+            input,
+            BufReader::new(output),
+            control_rx,
+            &event_tx,
+        )
+        .await;
+        // No provider may remain owned by a finished run, including an RPC harness that stays idle.
+        let _ = child.start_kill();
+        let _ = child.wait().await;
+        let detail = match timeout(Duration::from_millis(100), stderr).await {
+            Ok(Ok(value)) => value,
+            _ => String::new(),
+        };
+        let terminal = match outcome {
+            Ok(event) => event,
+            Err(ProviderError::Closed) => return,
+            Err(error) => ProviderEvent::Failed {
+                message: if detail.is_empty() {
+                    error.to_string()
+                } else {
+                    format!("{error}: {detail}")
+                },
+            },
+        };
+        let _ = timeout(EVENT_GRACE, event_tx.send(terminal)).await;
+    });
+    Ok(ProviderRun {
+        events,
+        control: ProviderControl(control),
+    })
+}
+
+async fn write_json(input: &mut ChildStdin, value: &Value) -> Result<(), ProviderError> {
+    let mut data =
+        serde_json::to_vec(value).map_err(|err| ProviderError::Protocol(err.to_string()))?;
+    if data.len() > MAX_LINE {
+        return Err(ProviderError::Protocol(
+            "provider request exceeded the JSON line limit".into(),
+        ));
+    }
+    data.push(b'\n');
+    timeout(WRITE_GRACE, input.write_all(&data))
+        .await
+        .map_err(|_| ProviderError::Timeout)??;
+    Ok(())
+}
+
+async fn read_line(
+    reader: &mut (impl AsyncBufRead + Unpin),
+    line: &mut Vec<u8>,
+) -> Result<usize, ProviderError> {
+    loop {
+        let buffer = reader.fill_buf().await?;
+        if buffer.is_empty() {
+            return Ok(line.len());
+        }
+        let end = buffer.iter().position(|b| *b == b'\n');
+        let count = end.map_or(buffer.len(), |i| i + 1);
+        if line.len().saturating_add(count) > MAX_LINE {
+            return Err(ProviderError::Protocol(
+                "provider output exceeded the JSON line limit".into(),
+            ));
+        }
+        line.extend_from_slice(&buffer[..count]);
+        reader.consume(count);
+        if end.is_some() {
+            return Ok(line.len());
+        }
+    }
+}
+
+async fn drive(
+    request: LaunchRequest,
+    child: &mut Child,
+    mut input: ChildStdin,
+    mut output: impl AsyncBufRead + Unpin,
+    mut control: mpsc::Receiver<Control>,
+    events: &mpsc::Sender<ProviderEvent>,
+) -> Result<ProviderEvent, ProviderError> {
+    let deadline = request.timeout.map(|duration| Instant::now() + duration);
+    let mut session = Session::new(request);
+    let mut line = Vec::new();
+    let mut stop: Option<(Instant, oneshot::Sender<Result<(), ProviderError>>)> = None;
+    let mut control_open = true;
+    let mut stdin_closed = false;
+    for frame in session.initial() {
+        write_json(&mut input, &frame).await?;
+    }
+    if session.one_shot_input() {
+        input.shutdown().await?;
+        stdin_closed = true;
+    }
+    loop {
+        let control_deadline = stop
+            .as_ref()
+            .map(|(until, _)| *until)
+            .into_iter()
+            .chain(session.control_deadline())
+            .min();
+        tokio::select! {
+            biased;
+            _ = events.closed() => return Err(ProviderError::Closed),
+            _ = async { if let Some(until) = deadline { sleep_until(until).await } }, if deadline.is_some() => {
+                return Err(ProviderError::Timeout);
+            }
+            _ = async { if let Some(until) = control_deadline { sleep_until(until).await } }, if control_deadline.is_some() => {
+                if stop.as_ref().is_some_and(|(until, _)| *until <= Instant::now()) {
+                    child.start_kill()?;
+                    child.wait().await?;
+                    if let Some((_, reply)) = stop.take() { let _ = reply.send(Ok(())); }
+                    return Ok(ProviderEvent::Cancelled);
+                }
+                session.expire_controls();
+            }
+            message = control.recv(), if control_open => {
+                let Some(Control { op, reply }) = message else { control_open = false; continue };
+                match op {
+                    Operation::Cancel => {
+                        if stop.is_some() {
+                            let _ = reply.send(Err(ProviderError::Protocol("cancellation is already pending".into())));
+                            continue;
+                        }
+                        if let Some(frame) = session.cancel() {
+                            stop = Some((Instant::now() + STOP_GRACE, reply));
+                            write_json(&mut input, &frame).await?;
+                        } else {
+                            child.start_kill()?;
+                            child.wait().await?;
+                            let _ = reply.send(Ok(()));
+                            return Ok(ProviderEvent::Cancelled);
+                        }
+                    }
+                    Operation::Steer(prompt) => {
+                        if stop.is_some() || stdin_closed {
+                            let _ = reply.send(Err(ProviderError::Unsupported("steering")));
+                        } else if let Some(frame) = session.steer(prompt, reply, CONTROL_GRACE) {
+                            write_json(&mut input, &frame).await?;
+                        }
+                    }
+                }
+            }
+            read = read_line(&mut output, &mut line) => {
+                if read? == 0 {
+                    let status = timeout(STOP_GRACE, child.wait()).await.map_err(|_| ProviderError::Timeout)??;
+                    if let Some((_, reply)) = stop.take() {
+                        let _ = reply.send(Ok(()));
+                        return Ok(ProviderEvent::Cancelled);
+                    }
+                    return if session.exit_is_complete() && status.success() {
+                        Ok(ProviderEvent::Completed)
+                    } else {
+                        Err(ProviderError::Protocol(format!("provider exited before completing the turn ({status})")))
+                    };
+                }
+                if line.iter().all(|b| b.is_ascii_whitespace()) { line.clear(); continue; }
+                let frame: Value = serde_json::from_slice(&line)
+                    .map_err(|err| ProviderError::Protocol(format!("invalid JSON line: {err}")))?;
+                line.clear();
+                let next = session.process(frame)?;
+                for frame in next.writes { write_json(&mut input, &frame).await?; }
+                for event in next.events {
+                    timeout(EVENT_GRACE, events.send(event)).await.map_err(|_| ProviderError::Timeout)?
+                        .map_err(|_| ProviderError::Closed)?;
+                }
+                if let Some(terminal) = next.terminal {
+                    if let Some((_, reply)) = stop.take() {
+                        let _ = reply.send(Ok(()));
+                        return Ok(ProviderEvent::Cancelled);
+                    }
+                    return Ok(terminal);
+                }
+            }
+        }
+    }
+}
+
+pub fn text_input(prompt: &str) -> Value {
+    json!([{"type":"text","text":prompt}])
+}
