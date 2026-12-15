@@ -1,30 +1,30 @@
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { DaemonClientCore } from "@getpaseo/client/internal/daemon-client-core";
-import type { SyncTestHost } from "../../../server/src/server/sync/test-utils/host";
+import type { SyncTestHost } from "./fixtures/paseo/sync/test-utils/host";
 
 // The daemon side of app sync tests is the server's own sync code: `handleSyncRequest` and its
 // backends, served over the in-memory transport a real `DaemonClient` connects to.
-export { createMemoryCollectionBackend } from "../../../server/src/server/sync";
+export { createMemoryCollectionBackend } from "./fixtures/paseo/sync";
 export {
   createDirectoryBackend,
   createDirectorySource,
   type DirectoryAgent,
   TestDirectory,
-} from "../../../server/src/server/sync/test-utils/directory";
+} from "./fixtures/paseo/sync/test-utils/directory";
 export {
   createSyncTestHost,
   type SyncTestConnection,
   type SyncTestHost,
   type SyncTestRoute,
   syncRoute,
-} from "../../../server/src/server/sync/test-utils/host";
+} from "./fixtures/paseo/sync/test-utils/host";
 export {
   createMemoryTimelineStore,
   createTimelineBackend,
   TestTimeline,
   type TimelineBackend,
   timelineReducer,
-} from "../../../server/src/server/sync/test-utils/timeline";
+} from "./fixtures/paseo/sync/test-utils/timeline";
 
 const silent = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} };
 
