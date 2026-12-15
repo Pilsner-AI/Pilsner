@@ -569,6 +569,7 @@ impl Host {
             principal.check(self.policy.as_ref(), "agent.archive", &binding)?;
         }
         if !replay {
+            self.setup_runs.ensure_idle(&id).await?;
             ensure!(
                 !self.script_runs(&id).await?.iter().any(|r| r.running),
                 "stop active workspace scripts before archiving"

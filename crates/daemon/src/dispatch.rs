@@ -428,6 +428,7 @@ impl Host {
                 let id = string(&args, "id")?;
                 let archive = action.ends_with("archive");
                 let mut ports = self.script_ports.lock().await;
+                self.setup_runs.ensure_idle(&id).await?;
                 if !archive {
                     let key = id.clone();
                     let workspace = self.db.call(move |db| db.workspace(&key)).await?;

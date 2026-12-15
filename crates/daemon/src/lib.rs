@@ -50,6 +50,7 @@ mod usage;
 mod voice;
 mod wire;
 mod workspace_actions;
+mod workspace_setup;
 use anyhow::{Context, Result, ensure};
 use axum::{
     Router,
@@ -120,6 +121,7 @@ struct Host {
     workers: Mutex<HashMap<String, execution::Worker>>,
     terminals: pilsner_terminal_bridge::TerminalCatalog,
     script_ports: Mutex<scripts::Ports>,
+    setup_runs: workspace_setup::Runs,
     watches: change_request_watches::Watches,
     voice: voice::Outputs,
     health: health::Monitor,
@@ -188,6 +190,7 @@ pub async fn serve_with_policy(
             &missing.ids[..missing.ids.len().min(16)]
         );
     }
+    workspace_setup::recover(&home, &mut store).await?;
     let listener = tokio::net::TcpListener::bind(addr).await?;
     let bound = listener.local_addr()?;
     let server_id = store.server_id()?;
@@ -224,6 +227,7 @@ pub async fn serve_with_policy(
         workers: Mutex::new(HashMap::new()),
         terminals: Default::default(),
         script_ports: Default::default(),
+        setup_runs: Default::default(),
         health: Default::default(),
         files: Default::default(),
         index: Default::default(),
@@ -317,6 +321,7 @@ pub async fn serve_with_policy(
         })
         .await;
     host.request_stop();
+    host.setup_runs.shutdown().await;
     completion_monitor.await?;
     service_monitor.await?;
     forge_monitor.await?;

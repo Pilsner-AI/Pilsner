@@ -27,7 +27,7 @@ pub(in crate::wire) fn descriptor(w: &Workspace, p: &Project, fields: Option<&Va
     entry
 }
 
-fn bucket(project: &str) -> String {
+pub(crate) fn bucket(project: &str) -> String {
     base16ct::lower::encode_string(&Sha256::digest(project.as_bytes()))
 }
 pub(crate) fn is_managed(home: &Path, w: &Workspace) -> bool {
@@ -54,12 +54,7 @@ pub(super) async fn setup(h: &Host, m: &Value) -> Result<Value> {
             checked.path == Path::new(&w.cwd),
             "worktree identity changed"
         );
-        let error = match &checked.setup {
-            SetupState::Failed { error } => Some(error),
-            SetupState::Blocked { reason } => Some(reason),
-            _ => None,
-        };
-        snapshot = json!({"status":json!(checked.setup)["status"],"detail":{"type":"worktree_setup","worktreePath":w.cwd,"branchName":checked.branch,"log":"","commands":[]},"error":error});
+        snapshot = workspace_setup::snapshot(&w, &checked.branch, &checked.setup);
     }
     Ok(json!({"workspaceId":w.id,"snapshot":snapshot}))
 }

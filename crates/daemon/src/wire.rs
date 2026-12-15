@@ -227,6 +227,7 @@ async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<(Value, Origin,
         "rewind",
         "ownedSubscriptions",
         "workspaceSetupObservation",
+        "workspaceSetupRun",
         "explicitEventSubscriptions",
         "agentMessageQueue",
         "nonAgentMessageQueue",
@@ -619,6 +620,24 @@ async fn handle(
                     json!({"agent":null,"error":e.to_string()}),
                 ),
             })
+        }
+        "workspace.setup.run.request" => {
+            let id = super::dispatch::string(m, "workspaceId")?;
+            ensure!(
+                req.as_str()
+                    .is_some_and(|s| !s.is_empty() && s.len() <= 512)
+                    && !id.is_empty()
+                    && id.len() <= 256,
+                "invalid workspace setup request"
+            );
+            let result = h.start_workspace_setup(principal, &id).await;
+            Ok(frame(
+                "workspace.setup.run.response",
+                json!({
+                    "workspaceId":id, "started":matches!(result, Ok(true)),
+                    "error":result.err().map(|_| "Setup requires a blocked managed worktree, trusted source and checkout, and permission to run scripts.")
+                }),
+            ))
         }
         "workspace_setup_status_request" | "workspace.setup.subscribe.request" => {
             let kind = if kind == "workspace_setup_status_request" {
@@ -1064,7 +1083,8 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                             || workspace_actions::handles(method) || schedules::mcp_resolves_resource(method));
                         // MCP schedule aliases use the same checks as graphical requests.
                         let policy_method = if rpc { schedules::mcp_kind(method).unwrap_or(method) } else { method };
-                        if !resolves_resource && method != "agent.detach.request" && let Err(e)=authorized(policy_method,input){
+                        let resolved_on_wire = !rpc && matches!(method, "agent.detach.request" | "workspace.setup.run.request");
+                        if !resolves_resource && !resolved_on_wire && let Err(e)=authorized(policy_method,input){
                             if send(&mut ws,protocol_error(&m["requestId"],&e.to_string())).await.is_err(){break;}
                             continue;
                         }

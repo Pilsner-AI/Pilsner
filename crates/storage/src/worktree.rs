@@ -2,6 +2,44 @@
 use super::*;
 
 impl Store {
+    /// Only the journal owner updates this projection; unrelated workspace edits survive.
+    pub fn project_setup_state(&mut self, workspace: &Workspace, state: &str) -> Result<()> {
+        ensure!(
+            matches!(state, "running" | "completed" | "failed"),
+            "invalid setup state"
+        );
+        let changed = self.0.execute(
+            "UPDATE workspaces SET metadata=json_set(metadata,'$.setupStatus',?4,
+                '$.updatedAt',strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+             WHERE id=?1 AND project_id=?2 AND cwd=?3 AND kind='worktree' AND archived=0",
+            params![workspace.id, workspace.project_id, workspace.cwd, state],
+        )?;
+        ensure!(changed == 1, "managed worktree unavailable");
+        Ok(())
+    }
+
+    pub fn setup_source_workspace(&self, project: &Project) -> Result<String> {
+        self.0
+            .query_row(
+                "SELECT id FROM workspaces WHERE project_id=?1 AND cwd=?2 AND archived=0
+             AND kind!='worktree' ORDER BY id LIMIT 1",
+                params![project.id, project.root],
+                |r| r.get(0),
+            )
+            .context("active source checkout not found")
+    }
+
+    /// Only worktrees interrupted between journal reservation and projection need recovery.
+    pub fn pending_worktree_setups(&self) -> Result<Vec<Workspace>> {
+        let mut query = self.0.prepare(
+            "SELECT * FROM workspaces WHERE kind='worktree' AND archived=0
+             AND json_extract(metadata,'$.setupStatus')='running'",
+        )?;
+        Ok(query
+            .query_map([], records::workspace)?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Stream published registrations, including archived worktrees which can be restored.
     pub fn visit_managed_worktrees(
         &self,

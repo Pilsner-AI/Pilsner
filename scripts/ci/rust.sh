@@ -61,6 +61,7 @@ case "$mode" in
         python3 -B tests/daemon_config_cli_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/daemon_reload_cli_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/daemon_lifecycle_cli_journey.py "$PWD/target/debug/pilsner"
+        python3 -B tests/workspace_setup_cli_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/prompt_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/wait_cli_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/send_cli_journey.py "$PWD/target/debug/pilsner"

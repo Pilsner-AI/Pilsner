@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify pinned workspace setup negotiation without executing setup scripts."""
+"""Verify pinned setup negotiation and interrupted setup on a disposable checkout."""
 import base64
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
@@ -7,10 +7,14 @@ import json
 import os
 from pathlib import Path
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 from uuid import UUID
+
+from mcp_fixture import FixtureHost
 
 
 ID = "workspace-fixture"
@@ -156,8 +160,59 @@ def exercise(binary, root):
     print("PASS: scoped, malformed, and SSH invocations fail before connecting")
 
 
+def recovery(binary, root):
+    home, repo = root / "isolated", root / "project"
+    home.mkdir(mode=0o700)
+    repo.mkdir()
+    env = {"HOME": str(root), "PATH": os.defpath, "TMPDIR": str(root),
+           "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    config = home / "config.json"
+    config.write_text(json.dumps({"listen": "127.0.0.1:0"}))
+
+    def cli(*args, fail=False):
+        result = subprocess.run([binary, "--home", home, *args], text=True, env=env, cwd=repo,
+                                capture_output=True, timeout=90)
+        assert result.returncode == int(fail), (args, result.stderr)
+        return json.loads(result.stderr if fail else result.stdout)
+
+    def git(*args):
+        subprocess.run(["git", *args], cwd=repo, env=env, check=True, timeout=30)
+
+    git("init", "-q", "-b", "main")
+    script = "echo started >> runs; while [ ! -f release ]; do sleep 0.05; done; touch finished"
+    (repo / "pilsner.json").write_text(json.dumps({"worktree": {"setup": script}}))
+    git("add", "pilsner.json")
+    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "seed")
+    with FixtureHost(binary, home, env) as host:
+        host.start()
+        source = cli("--json", "workspace", "create", str(repo))["id"]
+        row = cli("workspace", "create", "--path", str(repo), "--isolation", "worktree",
+                  "--new-branch", "setup-interruption", "--base", "main", "--format", "json")
+        wid, tree = row["workspaceId"], Path(row["cwd"])
+        config.write_text(json.dumps({"listen": "127.0.0.1:0", "trustedWorkspaces": [source, wid]}))
+        cli("--json", "daemon", "reload")
+        setup = ("workspace", "setup", wid, "--json")
+        assert cli(*setup)["status"] == "started"
+        end = time.monotonic() + 20
+        while not (tree / "runs").exists():
+            assert time.monotonic() < end, "setup did not begin"
+            time.sleep(0.02)
+        assert cli(*setup)["status"] == "already_allowed"
+        host.restart()
+        (tree / "release").touch()
+        assert cli(*setup, fail=True)["error"]["code"] == "WORKSPACE_SETUP_FAILED"
+        with sqlite3.connect((home / "data/pilsner.db").as_uri() + "?mode=ro", uri=True) as db:
+            result = db.execute("SELECT json_extract(metadata,'$.setupStatus') FROM workspaces WHERE id=?",
+                                (wid,)).fetchone()
+            assert result == ("failed",), result
+        assert (tree / "runs").read_text() == "started\n"
+        assert not (tree / "finished").exists()
+    print("PASS: interrupted setup recovered without rerunning an accepted command")
+
+
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         sys.exit(f"usage: {Path(sys.argv[0]).name} /absolute/path/to/pilsner")
     with tempfile.TemporaryDirectory(prefix="pilsner-workspace-setup-") as directory:
         exercise(Path(sys.argv[1]).resolve(strict=True), Path(directory))
+        recovery(Path(sys.argv[1]).resolve(strict=True), Path(directory))

@@ -10,6 +10,7 @@ import {WebSocket} from "ws";
 import {once} from "node:events";
 import {connection,queueContract,snapshotContract} from "./test-support/queue-contract.mjs";
 import {scriptsContract} from "./test-support/scripts-contract.mjs";
+import {setupContract} from "./test-support/setup-contract.mjs";
 import {helloContract} from "./test-support/hello-contract.mjs";
 import {archiveContract} from "./test-support/archive-contract.mjs";
 import {directoryContract} from "./test-support/directory-contract.mjs";
@@ -88,6 +89,8 @@ try{
   assert.equal(serverInfo.features.workspaceScriptManagement,true);
   assert.equal(serverInfo.features.providerInstallation,true);
   assert.equal(serverInfo.features.daemonConfigReload,true);
+  assert.equal(serverInfo.features.workspaceSetupRun,true);
+  assert.equal(serverInfo.features.workspaceSetupObservation,true);
   const reload=await rpc("daemon.config.reload.request");
   for (const key of ["appliedPaths","restartRequiredPaths","overrideControlledPaths"]) {
     assert.deepEqual(reload[key],[]);
@@ -463,11 +466,10 @@ try{
   assert.equal((await rpc("schedule/delete",{scheduleId})).error,null);
   assert.deepEqual((await rpc("schedule/list")).schedules,[]);
   console.log("PASS: schedule create/retry, edit, run limits, durable logs and one user prompt.");
-  for(const method of ["workspace_setup_status_request","workspace.setup.subscribe.request"]){
-    const {snapshot}=await rpc(method,{workspaceId:branch.workspaceId});
-    assert.equal(snapshot.status,"completed");
-    assert.equal(snapshot.detail.worktreePath,tree);
-  }
+  const {snapshot}=await rpc("workspace_setup_status_request",{workspaceId:branch.workspaceId});
+  assert.equal(snapshot.status,"completed");
+  assert.equal(snapshot.detail.worktreePath,tree);
+  await setupContract({listen,hello,cli,git,repo,main,configFile});
   assert.equal((await rpc("checkout_commit_request",{cwd:home,addAll:true})).success,false);
   await archiveContract({listen,hello,cli,cwd,workspaceId:workspace.id});
   await directoryContract({listen,hello,cli,cwd,workspaceId:workspace.id});

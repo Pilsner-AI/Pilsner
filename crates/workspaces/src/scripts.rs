@@ -57,14 +57,28 @@ struct Service {
 type ServiceMap = HashMap<(PathBuf, String), Arc<Mutex<Service>>>;
 static SERVICES: LazyLock<Mutex<ServiceMap>> = LazyLock::new(Default::default);
 
+// A cancelled setup future must also stop a command's process group.
+struct RunningScript(Child);
+
+impl Drop for RunningScript {
+    fn drop(&mut self) {
+        if self.0.id().is_some() {
+            terminate(&mut self.0);
+        }
+    }
+}
+
 pub async fn execute(root: &Path, action: &str, args: Value) -> Result<Value> {
     match action {
         "script.run" => {
             let script: Script = super::decode(args)?;
             let lifetime = Duration::from_secs(script.timeout_secs.unwrap_or(60).clamp(1, 900));
-            let mut child = command(root, script)?
-                .spawn()
-                .context("start workspace script")?;
+            let mut job = RunningScript(
+                command(root, script)?
+                    .spawn()
+                    .context("start workspace script")?,
+            );
+            let child = &mut job.0;
             let stdout = Arc::new(Mutex::new(Vec::new()));
             let stderr = Arc::new(Mutex::new(Vec::new()));
             let a = child.stdout.take().context("capture script stdout")?;
@@ -83,7 +97,7 @@ pub async fn execute(root: &Path, action: &str, args: Value) -> Result<Value> {
             let status = match run {
                 Ok(status) => status?,
                 Err(_) => {
-                    terminate(&mut child);
+                    terminate(child);
                     let _ = child.wait().await;
                     bail!("workspace script exceeded its deadline")
                 }

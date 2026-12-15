@@ -114,6 +114,9 @@ impl Host {
         let inventory = if method != "workspace.script.list.request" {
             let name = string(m, "scriptName")?;
             let mut ports = self.script_ports.lock().await;
+            if method != "workspace.script.stop.request" {
+                self.setup_runs.ensure_idle(&id).await?;
+            }
             let key = id.clone();
             let w = self.db.call(move |db| db.workspace(&key)).await?;
             ensure!(!w.archived, "workspace is archived");
