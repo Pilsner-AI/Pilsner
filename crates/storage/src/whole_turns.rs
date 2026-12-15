@@ -208,10 +208,9 @@ fn right_edge(
     mut previous: Option<Shape>,
     inspected: &mut usize,
 ) -> Result<i64> {
-    let mut end = previous
-        .as_ref()
-        .map_or(upper, |p| upper.max(p.end))
-        .min(latest);
+    // The cursor and returned rows use stored sequences. An imported Paseo span
+    // can end at a number now used by a different, native Pilsner row.
+    let mut end = upper.min(latest);
     if previous.is_none() || end >= latest {
         return Ok(end);
     }
@@ -222,7 +221,6 @@ fn right_edge(
     while let Some(row) = rows.next()? {
         let shape = Shape::read(row)?;
         if shape.kind != Kind::Hidden
-            && shape.seq > end
             && previous
                 .as_ref()
                 .is_some_and(|previous| !continues(previous, &shape))
@@ -231,7 +229,7 @@ fn right_edge(
         }
         *inspected += 1;
         ensure!(*inspected <= MAX_ROWS, ROW_LIMIT);
-        end = end.max(shape.end).min(latest);
+        end = shape.seq;
         if shape.kind != Kind::Hidden {
             previous = Some(shape);
         }
@@ -408,6 +406,38 @@ mod tests {
             seqs(&db.turn_window(AGENT, "before", Some(3), None, 1)?),
             [1, 2, 3]
         );
+        Ok(())
+    }
+
+    #[test]
+    fn imported_source_span_does_not_pull_in_the_following_native_turn() -> Result<()> {
+        let (temp, mut db) = fixture()?;
+        db.0.execute(
+            "INSERT INTO timeline(agent_id,seq,kind,data) VALUES
+            (?1,1,'user_message',json(?2)),(?1,2,'assistant_message',json(?3))",
+            params![
+                AGENT,
+                json!({"text":"Old prompt","paseo":{"seqEnd":1,"turnId":"old"}}).to_string(),
+                json!({"text":"Old streamed reply","paseo":{"seqEnd":3,"turnId":"old"}})
+                    .to_string(),
+            ],
+        )?;
+        let old_head = db.timeline_head(AGENT)?.unwrap();
+        assert_eq!(old_head.seq, 2);
+        let next = db.record(AGENT, "user_message", json!({"text":"Next prompt"}))?;
+        let reply = db.record(AGENT, "text_delta", json!({"text":"Next reply"}))?;
+        assert_eq!((next.seq, reply.seq), (3, 4));
+        drop(db);
+
+        let db = Store::open(&temp.path().join("host.db"))?;
+        let before = db.turn_window(AGENT, "before", Some(next.seq), Some(&old_head.epoch), 1)?;
+        assert_eq!(seqs(&before), [1, 2]);
+        assert_eq!(before.events[1].data["paseo"]["seqEnd"], 3);
+        let after = db.turn_window(AGENT, "after", Some(old_head.seq), Some(&old_head.epoch), 1)?;
+        assert!(!after.stale && !after.gap);
+        assert_eq!(seqs(&after), [3]);
+        let tail = db.turn_window(AGENT, "tail", None, None, 1)?;
+        assert_eq!(seqs(&tail), [3, 4]);
         Ok(())
     }
 
