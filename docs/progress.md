@@ -5,6 +5,17 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Private manifests: only Enterprise management builds the OIDC and SAML providers.
+Locked resolution removed 59 packages from the managed host and 117 each from
+issuer and billing, with no new package versions. None of those three lockfiles
+contains RSA. Management still resolves RSA 0.9 through openidconnect 4.1.
+Strict Clippy and tests passed with the library defaults off (20) and with
+SSO plus managed hooks (26), as did six managed-host tests, two issuer tests,
+the loopback billing case and recovery from a lost issuer reply. Fleet load
+is separate. See evidence/private-sso-library-02.log, private-sso-managed-01.log,
+private-sso-private-issuer-01.log, private-sso-private-billing-01.log and
+private-sso-fulfillment-01.log.
+
 Rust SSH now forwards bounded agent and workspace pages, projected history,
 usage and schedule messages. The disposable endpoint rejected an ambiguous
 checkout, replayed create and dispatch across distinct processes, recorded

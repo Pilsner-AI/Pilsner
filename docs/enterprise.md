@@ -7,6 +7,12 @@ Build enterprise-host/Cargo.toml with its own lockfile. Put the terminal worker
 next to the managed executable. The development composition uses a local
 management SQLite store, not a fleet-wide PostgreSQL control plane.
 
+The management binary requires the default `sso` feature, which provides
+the OIDC and SAML endpoints. The managed host, billing and issuer use the
+library with default features disabled. Those workspaces do not resolve
+the sign-in providers. The managed host still enables `managed-hooks`.
+Keep the management identity suite in the default-feature test run.
+
 Supply --deployment with the binding in deploy/enterprise/deployment.example.json,
 --home with a separate private host directory and an optional --listen address.
 Organization, machine, local subject/groups and repository scope are controlled by

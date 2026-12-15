@@ -17,6 +17,7 @@ pub mod policy;
 mod scim;
 pub mod siem;
 pub mod simulation;
+#[cfg(feature = "sso")]
 pub mod sso;
 pub mod store;
 

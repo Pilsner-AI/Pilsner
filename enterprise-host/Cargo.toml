@@ -12,7 +12,7 @@ publish=false
 anyhow="1"
 clap={version="4",features=["derive"]}
 pilsner-daemon={path="../crates/daemon"}
-pilsner-enterprise={path="../enterprise",features=["managed-hooks"]}
+pilsner-enterprise={path="../enterprise",default-features=false,features=["managed-hooks"]}
 serde={version="1",features=["derive"]}
 serde_json="1"
 sha2="0.10"

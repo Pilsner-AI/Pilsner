@@ -9,7 +9,18 @@ rust-version = "1.97"
 publish = false
 
 [features]
+default = ["sso"]
+sso = ["dep:openidconnect", "dep:nornir-auth-saml"]
 managed-hooks = ["dep:wasmtime"]
+
+[[bin]]
+name = "pilsner-enterprise"
+path = "src/main.rs"
+required-features = ["sso"]
+
+[[test]]
+name = "identity"
+required-features = ["sso"]
 
 [dependencies]
 anyhow = "1"
@@ -43,10 +54,12 @@ features = ["std"]
 
 [dependencies.nornir-auth-saml]
 version = "0.1.4"
+optional = true
 features = ["sp"]
 
 [dependencies.openidconnect]
 version = "4.1"
+optional = true
 default-features = false
 
 [dependencies.reqwest]

@@ -9,7 +9,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | --- | --- | --- | --- |
 | M0.09 Dependency remediation | Active | Coordinator / graphical_deps | At 896f59f: 44 open alerts (0 critical, 22 high, 20 medium, 2 low), down from 369 at intake. Review 14 open updates, test Minimatch 11.0.10 and qualify compatible parent updates. |
 | M4.05 SSH command parity | Active | Coordinator | Qualify the binary extension and live log follow path. Test on a real remote account before claiming OpenSSH interoperability. |
-| M0.09 Private dependency scope | Active | Coordinator | Isolate the SSO dependencies to the management service and verify identity, managed-host, billing and offline issuance independently. |
+| M0.09 Private dependency scope | Pending | Coordinator | Monitor the remaining OpenID Connect parent for RSA 0.10 support and qualify on the management identity suite. |
 | M1.13, M4.14 Worktree recovery | Pending | Coordinator | Automatic relocation remains unsupported. Qualify explicit rebinding and moved repositories on native platforms before allowing it. |
 | M3.08 Draft recovery | Pending | Coordinator | Qualify platform storage faults and cross-window recovery in packaged native and mobile clients. |
 | M1.09, M4.10 Rust transport | Active | Coordinator | Qualify binary delivery together with desktop rendering and concurrent agent streams. SSH v1 remains JSON-only. |
@@ -26,6 +26,8 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
+
+- M0.09: SSO remains enabled for management only. Both Enterprise configurations, managed host, issuer, billing and the separate lost-reply check passed. See [progress](progress.md) for the private-sso evidence.
 
 - M4.05: all 12 Rust client tests, strict workspace Clippy, pinned host and project codecs, direct and remote schedules, usage and SSH journeys passed. See evidence/ssh-directory-02.log (Rust checks), evidence/ssh-directory-03.log and evidence/ssh-wire-evidence-01.log.
 

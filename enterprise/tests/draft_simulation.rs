@@ -8,7 +8,7 @@ use pilsner_enterprise::{
     Domain,
     enrollment::{EnrollmentProof, enrollment_message},
     gate::{Restriction, Scope},
-    http::{Management, Role, ScopedCredential, utc_seconds},
+    http::{Management, Role, ScopedCredential},
     license::{LicenseTerms, LicenseVerifier},
     policy::{Effect, PolicyLease, PolicyVerifier, Rule},
     signed_envelope, signing_message,
@@ -259,13 +259,14 @@ async fn draft_http_is_admin_only_and_cannot_weaken_installed_layers() {
     );
 }
 
+#[cfg(feature = "sso")]
 #[test]
 fn draft_cli_allows_a_signed_base_and_refuses_an_unenrolled_machine() {
     let tmp = tempfile::tempdir().unwrap();
     let trust = tmp.path().join("trust.json");
     let draft = tmp.path().join("draft.json");
     let db = tmp.path().join("db.sqlite");
-    let now = utc_seconds();
+    let now = pilsner_enterprise::http::utc_seconds();
     let public = key()
         .verifying_key()
         .to_bytes()

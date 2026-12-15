@@ -927,6 +927,7 @@ async fn simulation_http_is_scoped_and_has_no_audit_side_effect() {
     assert_eq!(store.audit_events("alpha", 0, 100).unwrap(), initial);
 }
 
+#[cfg(feature = "sso")]
 #[test]
 fn simulation_cli_opens_the_existing_database_read_only() {
     use serde_json::{Value, json};

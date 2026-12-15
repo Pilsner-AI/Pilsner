@@ -8,7 +8,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
+#[cfg(feature = "sso")]
 pub const SESSION_SECONDS: i64 = 8 * 60 * 60;
+#[cfg(feature = "sso")]
 pub const CHALLENGE_SECONDS: i64 = 5 * 60;
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -36,6 +38,7 @@ pub struct SessionIdentity {
     pub expires_at: i64,
 }
 
+#[cfg(feature = "sso")]
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct SsoPending {
     pub state: String,
@@ -368,6 +371,7 @@ impl Store {
         Ok(())
     }
 
+    #[cfg(feature = "sso")]
     pub(crate) fn sign_out(&self, org: &str, session: &str, now: i64) -> Result<(), StoreError> {
         if session.len() != 43 {
             return Ok(());
@@ -393,6 +397,7 @@ impl Store {
         Ok(())
     }
 
+    #[cfg(feature = "sso")]
     pub fn begin_sso(&self, org: &str, provider: &str, now: i64) -> Result<SsoPending, StoreError> {
         if !valid_id(provider) {
             return Err(StoreError::InvalidIdentity);
@@ -418,6 +423,7 @@ impl Store {
     }
 
     /// Returns a server-side challenge. Never return the PKCE verifier to a browser.
+    #[cfg(feature = "sso")]
     pub fn sso_pending(
         &self,
         org: &str,
@@ -435,6 +441,7 @@ impl Store {
     }
 
     /// Call only after verifying the SAML/OIDC response with the matching challenge.
+    #[cfg(feature = "sso")]
     pub(crate) fn finish_sso(
         &self,
         org: &str,

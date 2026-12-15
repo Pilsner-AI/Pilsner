@@ -23,9 +23,11 @@ reference hardware. Verify native clients and very large paginated fallbacks.
 
 Dependency remediation: preserve the historical measurements and use the
 separate patched-transport-2 track for new runs. The benchmark alerts cleared
-at c8ad964. Recheck the graphical lock after the Electron and EAS changes.
-Rust OIDC 4.1.0
-depends on RSA ^0.9.2, while the fixed version requires 0.10. The Linux
+at c8ad964. After the Electron and EAS updates, 44 alerts remained at
+896f59f (no critical findings). Recheck the graphical changes and three
+reduced private graphs after the next push. Only the Enterprise management
+service now resolves OpenID Connect 4.1.0, which depends on RSA ^0.9.2.
+The fixed version requires 0.10. The Linux
 GPUI renderer uses the GTK 3 family and GLib 0.18. Verify the parent
 upgrades, including platform tests, before changing these major versions.
 Rerun packaging and browser checks on the client lock changes.

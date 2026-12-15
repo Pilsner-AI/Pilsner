@@ -15,7 +15,7 @@ base64 = "0.22"
 clap = { version = "4", features = ["derive"] }
 getrandom = "0.4"
 hmac = "0.12"
-pilsner-enterprise = { path = "../../enterprise" }
+pilsner-enterprise = { path = "../../enterprise", default-features = false }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
 rusqlite = { version = "0.38", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
