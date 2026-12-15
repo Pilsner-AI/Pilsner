@@ -50,6 +50,18 @@ pub enum Decision {
     LiveApprovalRequired,
 }
 
+impl Decision {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Allow => "allow",
+            Self::Deny => "deny",
+            Self::Community => "community",
+            Self::LeaseUnavailable => "lease_unavailable",
+            Self::LiveApprovalRequired => "live_approval_required",
+        }
+    }
+}
+
 pub(crate) fn valid_resource(subject: &str) -> bool {
     !subject.is_empty()
         && subject.len() <= 512

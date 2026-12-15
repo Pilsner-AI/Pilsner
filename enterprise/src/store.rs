@@ -64,6 +64,10 @@ pub struct AuditEvent {
     pub kind: String,
     pub revision: u64,
     pub object_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decision: Option<String>,
 }
 
 impl Store {
@@ -114,6 +118,15 @@ impl Store {
              CREATE TABLE IF NOT EXISTS audit_targets (
                 sequence INTEGER PRIMARY KEY REFERENCES audit(sequence),
                 object_id TEXT NOT NULL
+             ) STRICT;
+             CREATE TABLE IF NOT EXISTS audit_decisions (
+                sequence INTEGER PRIMARY KEY REFERENCES audit(sequence),
+                action TEXT NOT NULL, decision TEXT NOT NULL
+             ) STRICT;
+             CREATE TABLE IF NOT EXISTS audit_checkpoints (
+                organization_id TEXT NOT NULL, sink TEXT NOT NULL,
+                sequence INTEGER NOT NULL REFERENCES audit(sequence),
+                PRIMARY KEY (organization_id, sink)
              ) STRICT;
              CREATE TABLE IF NOT EXISTS directory_users (
                 org TEXT NOT NULL, id TEXT NOT NULL, user_name TEXT NOT NULL COLLATE NOCASE,
@@ -364,9 +377,12 @@ impl Store {
         resource: &str,
         now: i64,
     ) -> Result<Decision, StoreError> {
-        self.with_policy(org_id, machine_id, now, |lease| {
+        let mut conn = self.conn()?;
+        let tx = conn.transaction()?;
+        let (decision, _) = self.with_policy(&tx, org_id, machine_id, now, |lease| {
             lease.decision(subject, action, resource)
-        })
+        })?;
+        Ok(decision)
     }
 
     pub fn evaluate_managed(
@@ -376,30 +392,51 @@ impl Store {
         request: &ManagedRequest<'_>,
         now: i64,
     ) -> Result<Decision, StoreError> {
-        self.with_policy(org_id, machine_id, now, |lease| {
+        let mut conn = self.conn()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (decision, revision) = self.with_policy(&tx, org_id, machine_id, now, |lease| {
             lease.managed_decision(request)
-        })
+        })?;
+        if decision != Decision::Community {
+            Self::audit(
+                &tx,
+                now,
+                org_id,
+                Some(machine_id),
+                "managed_decision",
+                revision,
+            )?;
+            tx.execute(
+                "INSERT INTO audit_decisions (sequence, action, decision) VALUES (?1, ?2, ?3)",
+                params![
+                    tx.last_insert_rowid(),
+                    request.action.as_str(),
+                    decision.as_str()
+                ],
+            )?;
+        }
+        tx.commit()?;
+        Ok(decision)
     }
 
     fn with_policy(
         &self,
+        tx: &Transaction<'_>,
         org_id: &str,
         machine_id: &str,
         now: i64,
         evaluate: impl FnOnce(&PolicyLease) -> Decision,
-    ) -> Result<Decision, StoreError> {
-        let mut conn = self.conn()?;
-        let tx = conn.transaction()?;
-        let Some(license) = self.read_license(&tx, org_id)? else {
-            return Ok(Decision::Community);
+    ) -> Result<(Decision, u64), StoreError> {
+        let Some(license) = self.read_license(tx, org_id)? else {
+            return Ok((Decision::Community, 0));
         };
         if !license.status(org_id, machine_id, now).is_enterprise() {
-            return Ok(Decision::Community);
+            return Ok((Decision::Community, 0));
         }
-        let lease = match self.read_policy(&tx, org_id, machine_id) {
+        let lease = match self.read_policy(tx, org_id, machine_id) {
             Ok(Some(lease)) => lease,
             Ok(None) | Err(StoreError::Signature(_) | StoreError::WrongScope) => {
-                return Ok(Decision::LeaseUnavailable);
+                return Ok((Decision::LeaseUnavailable, 0));
             }
             Err(error) => return Err(error),
         };
@@ -409,9 +446,9 @@ impl Store {
             || now >= lease.expires_at
             || lease.expires_at > license.expires_at
         {
-            return Ok(Decision::LeaseUnavailable);
+            return Ok((Decision::LeaseUnavailable, 0));
         }
-        Ok(evaluate(&lease))
+        Ok((evaluate(&lease), lease.revision))
     }
 
     pub(crate) fn audit(
@@ -459,8 +496,10 @@ impl Store {
         }
         let conn = self.conn()?;
         let mut stmt = conn.prepare(
-            "SELECT a.sequence, a.at, a.organization_id, a.machine_id, a.kind, a.revision, t.object_id
+            "SELECT a.sequence, a.at, a.organization_id, a.machine_id, a.kind, a.revision,
+                    t.object_id, d.action, d.decision
              FROM audit a LEFT JOIN audit_targets t ON t.sequence = a.sequence
+             LEFT JOIN audit_decisions d ON d.sequence = a.sequence
              WHERE a.organization_id = ?1 AND a.sequence > ?2
              ORDER BY a.sequence LIMIT ?3",
         )?;
@@ -473,8 +512,45 @@ impl Store {
                 kind: row.get(4)?,
                 revision: row.get::<_, i64>(5)? as u64,
                 object_id: row.get(6)?,
+                action: row.get(7)?,
+                decision: row.get(8)?,
             })
         })?;
         Ok(items.collect::<Result<_, _>>()?)
+    }
+
+    pub(crate) fn audit_checkpoint(&self, org: &str, sink: &str) -> Result<i64, StoreError> {
+        if !valid_id(org) || !valid_id(sink) {
+            return Err(StoreError::InvalidPaging);
+        }
+        Ok(self
+            .conn()?
+            .query_row(
+                "SELECT sequence FROM audit_checkpoints WHERE organization_id=?1 AND sink=?2",
+                params![org, sink],
+                |row| row.get(0),
+            )
+            .optional()?
+            .unwrap_or_default())
+    }
+
+    pub(crate) fn acknowledge_audit(
+        &self,
+        org: &str,
+        sink: &str,
+        sequence: i64,
+    ) -> Result<(), StoreError> {
+        let rows = self.conn()?.execute(
+            "INSERT INTO audit_checkpoints (organization_id, sink, sequence)
+             SELECT organization_id, ?2, sequence FROM audit WHERE organization_id=?1 AND sequence=?3
+             ON CONFLICT (organization_id, sink) DO UPDATE
+             SET sequence=max(excluded.sequence, audit_checkpoints.sequence)",
+            params![org, sink, sequence],
+        )?;
+        if rows == 1 {
+            Ok(())
+        } else {
+            Err(StoreError::InvalidPaging)
+        }
     }
 }

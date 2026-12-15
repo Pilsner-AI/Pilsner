@@ -17,6 +17,8 @@ pub enum Action {
     WorktreeOpen,
     WorktreeArchive,
     WorktreeSetup,
+    HookInstall,
+    HookExecute,
     AgentCreate,
     AgentResume,
     AgentPrompt,
@@ -47,6 +49,8 @@ impl Action {
             Self::WorktreeOpen => "worktree_open",
             Self::WorktreeArchive => "worktree_archive",
             Self::WorktreeSetup => "worktree_setup",
+            Self::HookInstall => "hook_install",
+            Self::HookExecute => "hook_execute",
             Self::AgentCreate => "agent_create",
             Self::AgentResume => "agent_resume",
             Self::AgentPrompt => "agent_prompt",
@@ -70,7 +74,7 @@ impl Action {
     const fn intrinsically_live(self) -> bool {
         matches!(
             self,
-            Self::PermissionGrant | Self::MembershipChange | Self::PolicyChange
+            Self::HookInstall | Self::PermissionGrant | Self::MembershipChange | Self::PolicyChange
         )
     }
 }

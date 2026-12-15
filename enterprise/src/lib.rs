@@ -8,6 +8,7 @@ pub mod identity;
 pub mod license;
 pub mod policy;
 mod scim;
+pub mod siem;
 pub mod sso;
 pub mod store;
 
