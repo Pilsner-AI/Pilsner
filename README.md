@@ -154,9 +154,11 @@ For a redacted local overview, use `pilsner permit ls`. Agent-launched
 commands can only decide requests from their descendants in that workspace.
 Use `permit allow AGENT_ID REQUEST_ID` or `permit deny AGENT_ID REQUEST_ID`
 for one request. Omitting the request ID on allow approves all requests in
-the current snapshot. Denying all requires `--all`. If confirmation is lost,
-inspect the list before retrying. Rewriting provider input, adding a denial
-message and interrupting the turn via permit are not supported.
+the current snapshot. Denying all requires `--all`. Add `--interrupt` to a
+denial to stop the requesting turn and hold queued prompts. This also
+requires permission to stop the agent. If confirmation is lost, inspect
+the list before retrying. Rewriting provider input and adding a denial
+message are not supported by this command.
 
 Run `cargo test --locked --workspace` and
 `python3 tests/host_journey.py target/debug/pilsner` on Linux. The latter

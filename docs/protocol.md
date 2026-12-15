@@ -284,6 +284,15 @@ agent. Supported decisions are allow once, deny and cancel. A resolved ID cannot
 be replayed. Updated provider policy or substituted tool inputs are unsupported.
 The response does not prove that a tool executed.
 
+The `pilsnerPermissionInterrupt` feature negotiates a denial with
+`interrupt: true`. In addition to the permission decision, the host
+authorizes `agent.stop` on the resolved workspace and agent. The live
+provider must accept the exact request ID before the host holds queued
+prompts and stops that turn. Dispatch stays locked until both steps
+finish. If the provider exits on its cancellation reply, the hold still
+applies. A stale request cannot interrupt a later turn. For a bulk
+denial the CLI requests interruption on the last decision only.
+
 See the terminal-bridge, workspace-bridge, indexer and host-links crate READMEs
 for binary, directory and relay contracts. The Hub HTTP API is documented in
 crates/hub/README.md. The compatibility ledger records individual frame tests;

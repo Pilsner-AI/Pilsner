@@ -3415,9 +3415,13 @@
     "capability": "permit/index.ts: --interrupt",
     "source": "paseo/packages/cli/src/commands/permit/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/permit_cli_journey.py",
+      "tests/mcp_permissions_journey.py",
+      "crates/daemon/tests/mcp_permissions.rs"
+    ]
   },
   {
     "id": "FLAG-05057FFC19F7",
