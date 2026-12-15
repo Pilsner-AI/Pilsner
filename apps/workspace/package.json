@@ -62,6 +62,7 @@
     "@expo/code-signing-certificates": {
       "node-forge": "1.4.4"
     },
+    "@expo/config-plugins@^57": "57.0.13",
     "@expo/config-plugins@^9": {
       ".": "9.1.7",
       "@expo/plist": "0.3.3"
