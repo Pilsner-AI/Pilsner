@@ -11,7 +11,7 @@ use pilsner_enterprise::{
     signed_envelope, signing_message,
 };
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, fs, path::PathBuf, time::Duration};
 use zeroize::Zeroizing;
 
@@ -61,6 +61,9 @@ enum Command {
     Export {
         organization: String,
     },
+    ApplyReceipt {
+        receipt: PathBuf,
+    },
     Policy {
         organization: String,
         machine: String,
@@ -101,9 +104,125 @@ fn open(path: PathBuf) -> Result<Connection> {
             machine TEXT NOT NULL,
             revision INTEGER NOT NULL,
             PRIMARY KEY (organization, machine)
+         ) STRICT;
+         CREATE TABLE IF NOT EXISTS billing_receipts (
+            invoice TEXT PRIMARY KEY, organization TEXT NOT NULL, paid_at INTEGER NOT NULL,
+            expires_at INTEGER NOT NULL, payload TEXT NOT NULL, signed TEXT NOT NULL
          ) STRICT;",
     )?;
     Ok(db)
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Receipt {
+    invoice_id: String,
+    organization: String,
+    license_id: String,
+    paid_at: i64,
+    expires_at: i64,
+    quantity: u32,
+}
+
+fn apply_receipt(
+    db: &Connection,
+    receipt: Receipt,
+    now: i64,
+    key_id: &str,
+    key: &SigningKey,
+) -> Result<String> {
+    ensure!(
+        receipt.invoice_id.starts_with("in_")
+            && receipt.invoice_id.len() <= 120
+            && receipt
+                .invoice_id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_'),
+        "invalid invoice ID"
+    );
+    let payload = serde_json::to_string(&receipt)?;
+    let prior: Option<(String, String)> = db
+        .query_row(
+            "SELECT payload,signed FROM billing_receipts WHERE invoice=?1",
+            [&receipt.invoice_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    if let Some((recorded, signed)) = prior {
+        ensure!(
+            recorded == payload,
+            "invoice already fulfilled with different terms"
+        );
+        return Ok(signed);
+    }
+    ensure!(
+        receipt.paid_at > 0 && receipt.paid_at <= now && receipt.expires_at > now,
+        "receipt is not in effect"
+    );
+    let latest: Option<(i64,i64)> = db.query_row(
+        "SELECT expires_at,paid_at FROM billing_receipts WHERE organization=?1 ORDER BY expires_at DESC,paid_at DESC LIMIT 1",
+        [&receipt.organization], |row| Ok((row.get(0)?,row.get(1)?))
+    ).optional()?;
+    ensure!(
+        latest.is_none_or(|order| order <= (receipt.expires_at, receipt.paid_at)),
+        "receipt is older than the last fulfillment"
+    );
+    let terms = match read_terms(db, &receipt.organization)? {
+        Some(mut terms) => {
+            ensure!(
+                !terms.revoked && terms.license_id == receipt.license_id,
+                "receipt license identity mismatch"
+            );
+            ensure!(
+                receipt.expires_at >= terms.expires_at,
+                "receipt would shorten the term"
+            );
+            ensure!(
+                receipt.quantity as usize >= terms.machine_ids.len(),
+                "reclaim assigned machines before lowering the seat limit"
+            );
+            if receipt.expires_at == terms.expires_at {
+                ensure!(
+                    receipt.quantity >= terms.max_machines,
+                    "receipt would reduce seats in the current term"
+                );
+            }
+            terms.expires_at = receipt.expires_at;
+            terms.max_machines = receipt.quantity;
+            terms.revision = terms
+                .revision
+                .checked_add(1)
+                .context("license revision exhausted")?;
+            terms
+        }
+        None => LicenseTerms {
+            schema: 1,
+            license_id: receipt.license_id.clone(),
+            organization_id: receipt.organization.clone(),
+            revision: 1,
+            not_before: receipt.paid_at,
+            expires_at: receipt.expires_at,
+            max_machines: receipt.quantity,
+            machine_ids: BTreeSet::new(),
+            revoked: false,
+        },
+    };
+    terms.validate()?;
+    let signed = sign(key_id, key, Domain::License, &terms)?;
+    write_terms(db, &terms, &signed)?;
+    db.execute(
+        "INSERT INTO billing_receipts (invoice,organization,paid_at,expires_at,payload,signed)
+        VALUES (?1,?2,?3,?4,?5,?6)",
+        params![
+            receipt.invoice_id,
+            receipt.organization,
+            receipt.paid_at,
+            receipt.expires_at,
+            payload,
+            signed
+        ],
+    )?;
+    Ok(signed)
 }
 
 fn read_terms(db: &Connection, organization: &str) -> Result<Option<LicenseTerms>> {
@@ -160,6 +279,15 @@ fn main() -> Result<()> {
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
     let terms = match cli.command {
+        Command::ApplyReceipt { receipt } => {
+            let raw = fs::read(receipt).context("could not read fulfillment receipt")?;
+            ensure!(raw.len() <= 4096, "receipt is too large");
+            let receipt = serde_json::from_slice(&raw).context("invalid fulfillment receipt")?;
+            let signed = apply_receipt(&tx, receipt, now, &cli.key_id, &key)?;
+            tx.commit()?;
+            print(&signed);
+            return Ok(());
+        }
         Command::Issue {
             organization,
             license_id,
