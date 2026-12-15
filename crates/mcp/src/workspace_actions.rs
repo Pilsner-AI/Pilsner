@@ -3,6 +3,8 @@ use serde_json::{Value, json};
 
 const CREATE: &str = "create_workspace";
 const ARCHIVE: &str = "archive_workspace";
+const MAX_PR_NUMBER: u64 = (1 << 53) - 1;
+const FORGES: &[&str] = &["github", "gitlab", "gitea", "forgejo", "codeberg"];
 const CREATE_STRINGS: &[&str] = &[
     "path",
     "projectId",
@@ -11,7 +13,6 @@ const CREATE_STRINGS: &[&str] = &[
     "branchName",
     "baseBranch",
     "branch",
-    "forge",
 ];
 
 pub(super) fn handles(name: &str) -> bool {
@@ -32,13 +33,13 @@ pub(super) fn definitions() -> Vec<Value> {
             "projectId":{"type":"string","description":"Existing project for this workspace."},
             "title":{"type":"string","minLength":1},
             "background":{"type":"boolean","description":"Hide the workspace. Defaults to the launch workspace visibility."},
-            "mode":{"enum":["branch-off","checkout-branch","checkout-pr"],"description":"Defaults to branch-off. Checkout of remote change requests is unavailable."},
+            "mode":{"enum":["branch-off","checkout-branch","checkout-pr"],"description":"Defaults to branch-off. Checkout-pr fetches the head of a remote change request and requires prNumber."},
             "worktreeSlug":{"type":"string","minLength":1},
             "branchName":{"type":"string","minLength":1},
             "baseBranch":{"type":"string","minLength":1,"description":"Base ref for a new branch; a bare name resolves to a cached origin branch first."},
             "branch":{"type":"string","minLength":1,"description":"Existing local or cached remote branch for checkout-branch."},
-            "prNumber":{"type":"integer","minimum":1},
-            "forge":{"type":"string","minLength":1},
+            "prNumber":{"type":"integer","minimum":1,"maximum":MAX_PR_NUMBER},
+            "forge":{"enum":FORGES,"description":"Forge hosting the change request in checkout-pr mode."},
             "metadata":{"type":"object","description":"Structured workspace metadata. Null top-level values are omitted."},
             "idempotencyKey":key
         }),
@@ -78,7 +79,7 @@ pub(super) fn definitions() -> Vec<Value> {
     vec![
         json!({"name":CREATE,"title":"Create workspace","description":"Adopt an existing local directory or create an isolated worktree without running project setup.",
             "inputSchema":create,"outputSchema":summary,
-            "annotations":{"readOnlyHint":false,"destructiveHint":false,"openWorldHint":false}}),
+            "annotations":{"readOnlyHint":false,"destructiveHint":false,"openWorldHint":true}}),
         json!({"name":ARCHIVE,"title":"Archive workspace","description":"Archive an idle workspace and its agents. Keep the directory and all worktree changes for recovery.",
             "inputSchema":archive,"outputSchema":archived,
             "annotations":{"readOnlyHint":false,"destructiveHint":true,"openWorldHint":false}}),
@@ -114,7 +115,10 @@ pub(super) fn prepare(
                 Some("branch-off" | "checkout-branch" | "checkout-pr")
             ),
             (CREATE, "metadata") => value.is_object(),
-            (CREATE, "prNumber") => value.as_u64().is_some_and(|n| n > 0),
+            (CREATE, "prNumber") => value
+                .as_u64()
+                .is_some_and(|n| (1..=MAX_PR_NUMBER).contains(&n)),
+            (CREATE, "forge") => value.as_str().is_some_and(|forge| FORGES.contains(&forge)),
             (CREATE, field) if CREATE_STRINGS.contains(&field) => text(value, 4096),
             _ => return Err("unknown workspace tool argument"),
         };
@@ -155,7 +159,12 @@ pub(super) fn prepare(
                 {
                     return Err("checkout-branch requires only an existing branch");
                 }
-                "checkout-pr" => return Err("checkout of remote change requests is unavailable"),
+                "checkout-pr"
+                    if !fields.contains_key("prNumber")
+                        || has_options(&["branchName", "baseBranch", "branch"]) =>
+                {
+                    return Err("checkout-pr requires prNumber and does not accept branch options");
+                }
                 _ => {}
             }
         }
