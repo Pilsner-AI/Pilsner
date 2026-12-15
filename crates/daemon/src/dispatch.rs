@@ -307,6 +307,10 @@ impl Host {
             }
             "agent.create" => {
                 let provider = string(&args, "provider")?;
+                let parts = prompts::prepare(&args).await?;
+                if !parts.images.is_empty() {
+                    prompts::check_adapter(&self.config.read().await.catalog, &provider)?;
+                }
                 let model = opt("model");
                 let mode_id = opt("modeId");
                 let thinking_option_id = crate::agent_config::choice(&args["thinkingOptionId"])?;
@@ -331,13 +335,18 @@ impl Host {
                     }
                 }
                 let title = opt("title")
-                    .or_else(|| opt("prompt").map(|s| s.chars().take(60).collect()))
+                    .or_else(|| {
+                        opt("prompt")
+                            .filter(|s| !s.trim().is_empty())
+                            .map(|s| s.chars().take(60).collect())
+                    })
+                    .or_else(|| (!parts.is_empty()).then(|| "Attached context".into()))
                     .unwrap_or_else(|| "New conversation".into());
                 let workspace = opt("workspaceId");
                 let cwd = opt("cwd");
                 let background = bool_opt("background");
                 let parent_id = opt("parentId");
-                let prompt = opt("prompt");
+                let prompt = opt("prompt").or_else(|| (!parts.is_empty()).then(String::new));
                 let client_id = opt("clientMessageId");
                 let start = prompt.is_some();
                 let (a, new) = self
@@ -363,7 +372,7 @@ impl Host {
                                 db.create_workspace(&format!("auto-{key}"), ws)?.id
                             }
                         };
-                        let (agent, created) = db.create_agent_with_message(
+                        let (agent, created) = db.create_agent_with_parts(
                             &key,
                             Agent {
                                 id: String::new(),
@@ -387,6 +396,7 @@ impl Host {
                             },
                             prompt.as_deref(),
                             client_id.as_deref(),
+                            &parts,
                         )?;
                         if start && created {
                             let msg = db

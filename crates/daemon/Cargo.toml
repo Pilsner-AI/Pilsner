@@ -7,6 +7,8 @@ license-file.workspace = true
 publish.workspace = true
 
 [dependencies]
+base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 pilsner-automation = {path="../automation"}
 chrono = "0.4"
 pilsner-tunnels = {path="../tunnels"}

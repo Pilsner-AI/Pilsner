@@ -154,12 +154,10 @@ impl Host {
                         .take(&agent, &next)
                         .context("queued prompt requires fresh authorization")?;
                     actor.check(policy.as_ref(), "agent.turn", &launch)?;
-                    Ok(db
-                        .claim(&agent)?
-                        .map(|(prompt, event)| (prompt, event, actor)))
+                    Ok(db.claim_with_parts(&agent)?.map(|claim| (claim, actor)))
                 })
                 .await?;
-            let Some((prompt, event, actor)) = ready else {
+            let Some((claim, actor)) = ready else {
                 drop(dispatch);
                 tokio::select! {
                     _=worker.wake.notified()=>continue,
@@ -175,11 +173,21 @@ impl Host {
                 }
             };
             self.queue_changed(id);
-            let _ = self.events.send(serde_json::to_value(event)?);
+            let _ = self.events.send(serde_json::to_value(claim.event)?);
             let _ = self
                 .events
                 .send(json!({"workspaceChanged":worker.launch["workspaceId"]}));
-            worker.runtime.send(prompt, SendBehavior::Queue).await?;
+            let prompt = attachments::render(&claim.text, &claim.parts.attachments)?;
+            let images = claim
+                .parts
+                .images
+                .into_iter()
+                .map(serde_json::from_value)
+                .collect::<serde_json::Result<_>>()?;
+            worker
+                .runtime
+                .send_with_images(prompt, images, SendBehavior::Queue)
+                .await?;
             drop(dispatch);
             let mut verify = tokio::time::interval(Duration::from_secs(1));
             verify.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);

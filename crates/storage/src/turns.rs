@@ -98,6 +98,20 @@ impl Store {
         initial: Option<&str>,
         client_id: Option<&str>,
     ) -> Result<(Agent, bool)> {
+        self.create_agent_with_parts(key, agent, initial, client_id, &PromptParts::default())
+    }
+    pub fn create_agent_with_parts(
+        &mut self,
+        key: &str,
+        agent: Agent,
+        initial: Option<&str>,
+        client_id: Option<&str>,
+        parts: &PromptParts,
+    ) -> Result<(Agent, bool)> {
+        ensure!(
+            initial.is_some() || parts.is_empty(),
+            "missing initial prompt"
+        );
         let mut body = json!([agent, initial]);
         if let Some(id) = client_id {
             ensure!(
@@ -106,6 +120,7 @@ impl Store {
             );
             body.as_array_mut().unwrap().push(json!(id));
         }
+        parts.bind(&mut body)?;
         let tx = self.0.transaction()?;
         let (id, new) = receipt(&tx, "agent", key, &body, "agt")?;
         if new {
@@ -118,11 +133,7 @@ impl Store {
                 VALUES(?1,?2,?3,?4,?5,'idle',?6,?7,?8,?9,?10)",
                 params![id,agent.workspace_id,agent.provider,agent.model,agent.title,agent.parent_id,agent.background,agent.mode_id,agent.thinking_option_id,serde_json::to_string(&agent.provider_options)?])?;
             if let Some(text) = initial {
-                ensure!(!text.trim().is_empty(), "prompt is empty");
-                tx.execute(
-                    "INSERT INTO queue(id,agent_id,prompt,client_id) VALUES(?1,?2,?3,?4)",
-                    params![pilsner_domain::id("msg"), id, text, client_id],
-                )?;
+                parts.insert(&tx, &pilsner_domain::id("msg"), &id, text, client_id)?;
                 tx.execute("UPDATE agents SET status='initializing' WHERE id=?1", [&id])?;
             }
             tx.execute(
@@ -144,13 +155,24 @@ impl Store {
         prompt: &str,
         client_id: Option<&str>,
     ) -> Result<(String, bool)> {
+        self.enqueue_with_parts(agent, key, prompt, client_id, &PromptParts::default())
+    }
+    pub fn enqueue_with_parts(
+        &mut self,
+        agent: &str,
+        key: &str,
+        prompt: &str,
+        client_id: Option<&str>,
+        parts: &PromptParts,
+    ) -> Result<(String, bool)> {
         ensure!(
             client_id.is_none_or(|id| !id.is_empty() && id.len() <= 512),
             "invalid client message id"
         );
-        ensure!(!prompt.trim().is_empty(), "prompt is empty");
+        let mut body = json!([agent, prompt]);
+        parts.bind(&mut body)?;
         let tx = self.0.transaction()?;
-        let (id, new) = receipt(&tx, "message", key, &json!([agent, prompt]), "msg")?;
+        let (id, new) = receipt(&tx, "message", key, &body, "msg")?;
         if new {
             if let Some(client) = client_id {
                 ensure!(!tx.prepare("SELECT 1 FROM queue WHERE agent_id=?1 AND coalesce(client_id,id)=?2 AND dispatch!='imported'")?.exists(params![agent,client])?,"client message already queued");
@@ -164,10 +186,7 @@ impl Store {
                 )? < 128,
                 "queue full"
             );
-            tx.execute(
-                "INSERT INTO queue(id,agent_id,prompt,client_id) VALUES(?1,?2,?3,?4)",
-                params![id, agent, prompt, client_id],
-            )?;
+            parts.insert(&tx, &id, agent, prompt, client_id)?;
             // A new submission is not permission to replay imported or cancelled work.
             tx.execute(
                 "UPDATE agents SET status='initializing' WHERE id=?1 AND status!='running'",
@@ -187,7 +206,10 @@ impl Store {
         Ok(self.0.query_row("SELECT id FROM queue WHERE agent_id=?1 AND coalesce(client_id,id)=?2 AND dispatch!='imported'",params![agent,client],|row|row.get(0)).optional()?)
     }
     fn queue_rows(&self, agent: &str, external: bool) -> Result<Vec<Pending>> {
-        let mut q=self.0.prepare("SELECT CASE WHEN ?2 THEN coalesce(client_id,id) ELSE id END,agent_id,prompt,held,enqueued_at,dispatch='steering' FROM queue WHERE agent_id=?1 AND dispatch IN ('pending','steering') ORDER BY ordinal")?;
+        let mut q=self.0.prepare("SELECT CASE WHEN ?2 THEN coalesce(client_id,id) ELSE id END,
+            agent_id,prompt,held,enqueued_at,dispatch='steering',attachments,coalesce(i.image_count,0)
+            FROM queue q LEFT JOIN queue_images i ON i.message_id=q.id
+            WHERE agent_id=?1 AND dispatch IN ('pending','steering') ORDER BY ordinal")?;
         Ok(q.query_map(params![agent, external], |r| {
             Ok(Pending {
                 id: r.get(0)?,
@@ -196,6 +218,14 @@ impl Store {
                 held: r.get(3)?,
                 enqueued_at: r.get(4)?,
                 dispatching: r.get(5)?,
+                attachments: serde_json::from_str(&r.get::<_, String>(6)?).map_err(|e| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        6,
+                        rusqlite::types::Type::Text,
+                        Box::new(e),
+                    )
+                })?,
+                image_count: usize::from(r.get::<_, u8>(7)?),
             })
         })?
         .collect::<rusqlite::Result<_>>()?)
@@ -226,6 +256,7 @@ impl Store {
                     .filter(|v| !v.trim().is_empty())
                     .context("empty prompt")?;
                 tx.execute("UPDATE queue SET prompt=?1 WHERE id=?2", params![text, msg])?;
+                prompt_parts::check_budget(&tx, agent)?;
             }
             "remove" => {
                 tx.execute("DELETE FROM queue WHERE id=?1", [msg])?;
@@ -257,7 +288,21 @@ impl Store {
     pub fn next_pending(&self, agent: &str) -> Result<Option<String>> {
         Ok(self.0.query_row("SELECT id FROM queue WHERE agent_id=?1 AND held=0 AND dispatch='pending' ORDER BY ordinal LIMIT 1",[agent], |r|r.get(0)).optional()?)
     }
+    pub fn pending_has_parts(&self, agent: &str, msg: &str) -> Result<bool> {
+        Ok(self.0.query_row(
+            "SELECT attachments!='[]' OR EXISTS(SELECT 1 FROM queue_images WHERE message_id=q.id)
+            FROM queue q WHERE agent_id=?1 AND id=?2 AND dispatch='pending'",
+            params![agent, msg],
+            |r| r.get(0),
+        )?)
+    }
     pub fn claim(&mut self, agent: &str) -> Result<Option<(String, Event)>> {
+        Ok(self.claim_inner(agent, false)?.map(|p| (p.text, p.event)))
+    }
+    pub fn claim_with_parts(&mut self, agent: &str) -> Result<Option<ClaimedPrompt>> {
+        self.claim_inner(agent, true)
+    }
+    fn claim_inner(&mut self, agent: &str, accept_parts: bool) -> Result<Option<ClaimedPrompt>> {
         let tx = self.0.transaction()?;
         if tx
             .prepare("SELECT 1 FROM queue WHERE agent_id=?1 AND dispatch='started'")?
@@ -265,23 +310,52 @@ impl Store {
         {
             return Ok(None);
         }
-        let Some((msg,prompt,client_id))=tx.query_row("SELECT id,prompt,COALESCE(client_id,id) FROM queue WHERE agent_id=?1 AND held=0 AND dispatch='pending' ORDER BY ordinal LIMIT 1",[agent],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?))).optional()? else{return Ok(None)};
+        let Some((msg, text, client_id, attachments, images)) = tx
+            .query_row(
+                "SELECT id,prompt,COALESCE(client_id,id),attachments,coalesce(i.images,'[]')
+             FROM queue q LEFT JOIN queue_images i ON i.message_id=q.id
+             WHERE agent_id=?1 AND held=0 AND dispatch='pending' ORDER BY ordinal LIMIT 1",
+                [agent],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, String>(4)?,
+                    ))
+                },
+            )
+            .optional()?
+        else {
+            return Ok(None);
+        };
+        let parts = PromptParts {
+            attachments: serde_json::from_str(&attachments)?,
+            images: serde_json::from_str(&images)?,
+        };
+        ensure!(
+            accept_parts || parts.is_empty(),
+            "rich prompt requires attachment-aware dispatch"
+        );
         tx.execute("UPDATE queue SET dispatch='started' WHERE id=?1", [&msg])?;
         tx.execute("UPDATE agents SET status='running' WHERE id=?1", [agent])?;
-        let event = append(
-            &tx,
-            agent,
-            "user_message",
-            &json!({"text":prompt,"clientMessageId":client_id}),
-        )?;
+        let mut data = json!({"text":text,"clientMessageId":client_id});
+        if !parts.is_empty() {
+            data["attachmentCount"] = json!(parts.attachments.len());
+            data["imageCount"] = json!(parts.images.len());
+        }
+        let event = append(&tx, agent, "user_message", &data)?;
         tx.commit()?;
-        Ok(Some((prompt, event)))
+        Ok(Some(ClaimedPrompt { text, event, parts }))
     }
 
     /// Reserve the item before crossing the process boundary. Recovery must
     /// never infer a rejection from the absence of an acknowledgement.
     pub fn begin_steer(&mut self, agent: &str, msg: &str) -> Result<String> {
-        Ok(self.0.query_row("UPDATE queue SET dispatch='steering' WHERE agent_id=?1 AND id=?2 AND dispatch='pending' AND held=0 AND EXISTS(SELECT 1 FROM queue WHERE agent_id=?1 AND dispatch='started') RETURNING prompt",
+        Ok(self.0.query_row("UPDATE queue SET dispatch='steering' WHERE agent_id=?1 AND id=?2 AND dispatch='pending' AND held=0
+            AND attachments='[]' AND NOT EXISTS(SELECT 1 FROM queue_images WHERE message_id=?2)
+            AND EXISTS(SELECT 1 FROM queue WHERE agent_id=?1 AND dispatch='started') RETURNING prompt",
             params![agent,msg], |row|row.get(0))?)
     }
     pub fn finish_steer(

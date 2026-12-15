@@ -14,9 +14,13 @@ struct View {
 pub(super) struct Queues(HashMap<String, View>);
 
 fn item(row: &Pending, position: usize) -> Value {
-    json!({"id":row.id,"seq":position,"enqueuedAt":row.enqueued_at,"text":row.prompt,
+    let mut result = json!({"id":row.id,"seq":position,"enqueuedAt":row.enqueued_at,"text":row.prompt,
         "sender":{"kind":"user"},"held":row.held,
-        "state":if row.dispatching{"dispatching"}else{"queued"}})
+        "state":if row.dispatching{"dispatching"}else{"queued"}});
+    if !row.attachments.is_empty() {
+        result["attachments"] = json!(row.attachments);
+    }
+    result
 }
 
 async fn read(h: &Host, agent: &str) -> Result<(i64, Vec<Pending>)> {
@@ -36,6 +40,11 @@ impl View {
             let mut digest = Sha256::new();
             digest.update([index as u8, row.held as u8, row.dispatching as u8]);
             digest.update(row.prompt.as_bytes());
+            if !row.attachments.is_empty() {
+                digest.update([0]);
+                serde_json::to_writer(&mut digest, &row.attachments)
+                    .expect("JSON values serialize to digest");
+            }
             let digest: [u8; 32] = digest.finalize().into();
             if self.signatures.get(&row.id) != Some(&digest) {
                 upserts.push(json!({"seq":revision,"value":item(row,index+1)}));

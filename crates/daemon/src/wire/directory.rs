@@ -158,6 +158,7 @@ pub(super) async fn create(
     );
     let args = json!({"provider":c["provider"],"model":c["model"],"modeId":c["modeId"],"thinkingOptionId":c["thinkingOptionId"],"title":c["title"],"cwd":c["cwd"],
         "featureValues":c["featureValues"],"providerOptions":c["providerOptions"],
+        "attachments":req["attachments"],"images":req["images"],
         "workspaceId":workspace,"prompt":req["initialPrompt"],"clientMessageId":req["clientMessageId"],"background":req["background"]});
     let result = h
         .dispatch(principal, "agent.create", args, key.to_owned())

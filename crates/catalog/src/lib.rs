@@ -217,16 +217,19 @@ pub struct ServiceTier {
 }
 
 impl Catalog {
-    pub fn enabled(&self, provider: &str) -> bool {
+    pub fn enabled_adapter(&self, provider: &str) -> Option<Adapter> {
         self.profiles
             .get(provider)
-            .is_some_and(|entry| entry.profile.enabled)
+            .filter(|entry| entry.profile.enabled)
+            .map(|entry| entry.profile.adapter)
+    }
+
+    pub fn enabled(&self, provider: &str) -> bool {
+        self.enabled_adapter(provider).is_some()
     }
 
     pub fn is_codex(&self, provider: &str) -> bool {
-        self.profiles
-            .get(provider)
-            .is_some_and(|entry| entry.profile.enabled && entry.profile.adapter == Adapter::Codex)
+        self.enabled_adapter(provider) == Some(Adapter::Codex)
     }
 
     pub fn cached_controls(

@@ -21,6 +21,7 @@ The host and migration crates share the following numbered schema transitions:
 | 8 | Durable archive time, labels and internal visibility, with workspace and host archive indexes |
 | 9 | Workspace archive dates, independent host and per-workspace archive revisions, and a partial index on non-retired user turns |
 | 10 | Per-agent provider options. Existing agents and imports start with an empty object; the empty object is omitted from historical creation digests. |
+| 11 | Normalized queue attachments and private queue_images rows, deleted with their message. Pre-upgrade prompts retain their identity. Minimum reader 11. |
 
 Workspace archive and restore update the date and visibility in one
 transaction. A repeated archive keeps its original date. Earlier imports
@@ -61,6 +62,14 @@ canonical user event in a single transaction. A definite rejection returns it
 to the queue. An uncertain outcome or interrupted process leaves it held.
 Explicit replacement preserves subsequent work on confirmed cancellation;
 Stop instead revokes the grants and holds every pending prompt.
+
+Edits change only the user text. Attachments and images participate in the
+original operation digest. The queue admits at most 128 rows and 32 MiB of
+serialized prompts, context and private image data per agent, excluding
+inactive imports. A rejected insert or edit rolls back its revision and
+receipt. The public queue includes context and an image count, never raw
+image bytes. Canonical user events preserve original text, client identity
+and counts. Provider-only context is assembled at dispatch.
 
 Imported pending records have a distinct inactive dispatch state. Original
 queue JSON, recipient counters and imported settings remain in import metadata.

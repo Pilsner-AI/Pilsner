@@ -1,0 +1,85 @@
+use super::*;
+use serde_json::json;
+
+// Never derive Debug or Serialize for a private dispatch payload. Public queue
+// projections contain the attachment metadata and image count, not image data.
+#[derive(Default)]
+pub struct PromptParts {
+    pub attachments: Vec<Value>,
+    pub images: Vec<Value>,
+}
+
+pub struct ClaimedPrompt {
+    pub text: String,
+    pub event: Event,
+    pub parts: PromptParts,
+}
+
+impl PromptParts {
+    pub fn is_empty(&self) -> bool {
+        self.attachments.is_empty() && self.images.is_empty()
+    }
+
+    pub(super) fn bind(&self, body: &mut Value) -> Result<()> {
+        if !self.is_empty() {
+            // Preserve pre-migration digests byte for byte for ordinary prompts.
+            // Hash the private payload separately to keep the outer receipt small.
+            let mut hash = Sha256::new();
+            serde_json::to_writer(&mut hash, &(&self.attachments, &self.images))?;
+            body.as_array_mut()
+                .context("invalid receipt payload")?
+                .push(json!({"promptPartsSha256": format!("{:x}",hash.finalize())}));
+        }
+        Ok(())
+    }
+
+    pub(super) fn insert(
+        &self,
+        tx: &Transaction<'_>,
+        id: &str,
+        agent: &str,
+        text: &str,
+        client_id: Option<&str>,
+    ) -> Result<()> {
+        ensure!(
+            !text.trim().is_empty() || !self.is_empty(),
+            "prompt is empty"
+        );
+        tx.execute(
+            "INSERT INTO queue(id,agent_id,prompt,client_id,attachments) VALUES(?1,?2,?3,?4,?5)",
+            params![
+                id,
+                agent,
+                text,
+                client_id,
+                serde_json::to_string(&self.attachments)?
+            ],
+        )?;
+        if !self.images.is_empty() {
+            tx.execute(
+                "INSERT INTO queue_images(message_id,image_count,images) VALUES(?1,?2,?3)",
+                params![
+                    id,
+                    i64::try_from(self.images.len())?,
+                    serde_json::to_string(&self.images)?
+                ],
+            )?;
+        }
+        check_budget(tx, agent)
+    }
+}
+
+// Charge escaped wire text as well as private payloads. An over-budget edit or
+// insert rolls back with its receipt and any queue revision changes.
+pub(super) fn check_budget(tx: &Transaction<'_>, agent: &str) -> Result<()> {
+    let bytes: i64 = tx.query_row(
+        "SELECT coalesce(sum(octet_length(json_quote(q.prompt)) + octet_length(q.attachments)
+            + coalesce(octet_length(i.images),0)),0)
+         FROM queue q LEFT JOIN queue_images i ON i.message_id=q.id
+         WHERE q.agent_id=?1 AND q.dispatch!='imported'",
+        [agent],
+        |r| r.get(0),
+    )?;
+    ensure!(bytes <= 32 * 1024 * 1024, "queue payload limit exceeded");
+    Ok(())
+}

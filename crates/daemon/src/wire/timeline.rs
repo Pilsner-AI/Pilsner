@@ -6,6 +6,17 @@ fn item(ev: &Event) -> Option<Value> {
     Some(match ev.kind.as_str() {
         "user_message" => {
             let mut item = json!({"type":"user_message","text":data["text"]});
+            if data["text"].as_str().is_some_and(|s| s.trim().is_empty()) {
+                let count = data["attachmentCount"].as_u64().unwrap_or(0)
+                    + data["imageCount"].as_u64().unwrap_or(0);
+                if count != 0 {
+                    item["text"] = json!(if count == 1 {
+                        "[1 attachment]".into()
+                    } else {
+                        format!("[{count} attachments]")
+                    });
+                }
+            }
             if let Some(client) = data["clientMessageId"].as_str() {
                 item["clientMessageId"] = json!(client);
             }

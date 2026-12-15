@@ -10688,7 +10688,8 @@
     "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
-      "apps/workspace/scripts/test-support/queue-contract.mjs"
+      "apps/workspace/scripts/test-support/queue-contract.mjs",
+      "apps/workspace/scripts/contract-attachments.mjs"
     ]
   },
   {
@@ -10816,7 +10817,8 @@
     "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
-      "apps/workspace/scripts/contract-host.mjs"
+      "apps/workspace/scripts/contract-host.mjs",
+      "apps/workspace/scripts/contract-attachments.mjs"
     ]
   },
   {
@@ -11079,7 +11081,8 @@
     "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
-      "apps/workspace/scripts/test-support/queue-contract.mjs"
+      "apps/workspace/scripts/test-support/queue-contract.mjs",
+      "apps/workspace/scripts/contract-attachments.mjs"
     ]
   },
   {
@@ -13070,7 +13073,8 @@
     "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
-      "apps/workspace/scripts/test-support/queue-contract.mjs"
+      "apps/workspace/scripts/test-support/queue-contract.mjs",
+      "apps/workspace/scripts/contract-attachments.mjs"
     ]
   },
   {
@@ -13372,7 +13376,8 @@
     "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
-      "apps/workspace/scripts/contract-host.mjs"
+      "apps/workspace/scripts/contract-host.mjs",
+      "apps/workspace/scripts/contract-attachments.mjs"
     ]
   },
   {
@@ -14247,7 +14252,8 @@
     "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
-      "apps/workspace/scripts/test-support/queue-contract.mjs"
+      "apps/workspace/scripts/test-support/queue-contract.mjs",
+      "apps/workspace/scripts/contract-attachments.mjs"
     ]
   },
   {
@@ -14296,7 +14302,8 @@
     "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
-      "apps/workspace/scripts/contract-host.mjs"
+      "apps/workspace/scripts/contract-host.mjs",
+      "apps/workspace/scripts/contract-attachments.mjs"
     ]
   },
   {
@@ -14399,7 +14406,8 @@
     "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
-      "apps/workspace/scripts/contract-host.mjs"
+      "apps/workspace/scripts/contract-host.mjs",
+      "apps/workspace/scripts/contract-attachments.mjs"
     ]
   },
   {

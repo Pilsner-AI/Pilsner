@@ -42,6 +42,106 @@ fn prepare(db: &mut Store) -> anyhow::Result<Agent> {
 }
 
 #[test]
+fn rich_queue_edit_recovery_receipt_and_cleanup() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("host.db");
+    let mut db = Store::open(&path)?;
+    let agent = prepare(&mut db)?.id;
+    db.claim(&agent)?;
+    let mut parts = PromptParts {
+        attachments: vec![json!({"type":"text","text":"private context","mimeType":"text/plain"})],
+        images: vec![json!({"mimeType":"image/png","data":"opaque-fixture"})],
+    };
+    let (msg, new) = db.enqueue_with_parts(&agent, "key", "draft", Some("client"), &parts)?;
+    assert!(new);
+    assert!(db.pending_has_parts(&agent, &msg)?);
+    assert!(db.begin_steer(&agent, &msg).is_err());
+    assert!(
+        !db.enqueue_with_parts(&agent, "key", "draft", Some("client"), &parts)?
+            .1
+    );
+    assert!(db.enqueue(&agent, "key", "draft").is_err());
+    parts.images[0]["data"] = json!("other");
+    assert!(
+        db.enqueue_with_parts(&agent, "key", "draft", Some("client"), &parts)
+            .is_err()
+    );
+    db.update_pending(&agent, &msg, "edit", Some("revised"))?;
+    drop(db);
+    let mut db = Store::open(&path)?;
+    assert_eq!(db.recover()?, 1);
+    let queue = db.client_queue(&agent)?;
+    assert_eq!(queue.len(), 1);
+    assert!(queue[0].held);
+    assert_eq!(queue[0].id, "client");
+    assert_eq!(queue[0].prompt, "revised");
+    assert_eq!(queue[0].image_count, 1);
+    assert_eq!(queue[0].attachments, parts.attachments);
+    assert!(!serde_json::to_string(&queue)?.contains("opaque-fixture"));
+    assert!(db.claim_with_parts(&agent)?.is_none());
+    db.update_pending(&agent, &msg, "promote", None)?;
+    assert!(db.claim(&agent).is_err());
+    let claim = db.claim_with_parts(&agent)?.unwrap();
+    assert_eq!(claim.text, "revised");
+    assert_eq!(claim.parts.attachments, parts.attachments);
+    assert_eq!(claim.parts.images[0]["data"], "opaque-fixture");
+    assert_eq!(
+        claim.event.data,
+        json!({"text":"revised","clientMessageId":"client","attachmentCount":1,"imageCount":1})
+    );
+    drop(db);
+    let mut db = Store::open(&path)?;
+    assert_eq!(db.recover()?, 1);
+    assert!(db.pending(&agent)?.is_empty());
+    assert!(db.claim_with_parts(&agent)?.is_none());
+    let conn = rusqlite::Connection::open(&path)?;
+    assert_eq!(
+        conn.query_row("SELECT count(*) FROM queue_images", [], |r| r
+            .get::<_, i64>(0))?,
+        0
+    );
+    Ok(())
+}
+
+#[test]
+fn rich_creation_is_atomic_even_when_private_storage_rejects_it() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("host.db");
+    let mut db = Store::open(&path)?;
+    let seed = prepare(&mut db)?;
+    let mut parts = PromptParts {
+        images: vec![json!({"data":"test"}); 9],
+        ..Default::default()
+    };
+    assert!(
+        db.create_agent_with_parts("key", seed.clone(), Some(""), None, &parts)
+            .is_err()
+    );
+    assert!(!db.has_agent_receipt("key")?);
+    assert_eq!(db.agents(false)?.len(), 1);
+    parts.images.truncate(1);
+    let (created, new) = db.create_agent_with_parts("key", seed.clone(), Some(""), None, &parts)?;
+    assert!(new);
+    assert!(
+        !db.create_agent_with_parts("key", seed.clone(), Some(""), None, &parts)?
+            .1
+    );
+    assert!(
+        db.create_agent_with_message("key", seed, Some(""), None)
+            .is_err()
+    );
+    let msg = db.pending(&created.id)?.remove(0);
+    db.update_pending(&created.id, &msg.id, "remove", None)?;
+    let conn = rusqlite::Connection::open(&path)?;
+    assert_eq!(
+        conn.query_row("SELECT count(*) FROM queue_images", [], |r| r
+            .get::<_, i64>(0))?,
+        0
+    );
+    Ok(())
+}
+
+#[test]
 fn archived_history_paging_survives_restoring_the_previous_boundary() -> anyhow::Result<()> {
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("host.db");

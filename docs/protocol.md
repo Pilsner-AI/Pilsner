@@ -137,6 +137,20 @@ message can be withdrawn or promoted; active deliveries cannot be withdrawn.
 The native CLI accepts --active-turn-behavior queue, steer or interrupt on
 send. A rejected steer stays queued; an uncertain one requires review.
 
+Creation and follow-up requests accept inline images and structured context.
+Text, chat history, reviews, forge issues and change requests are normalized
+before admission. The provider receives history, then the prompt, then other
+context. Rich steers wait for a new turn. An empty prompt is valid with a
+nonempty attachment or image. The pinned queue can carry attachment objects
+but has no field for inline image bytes.
+
+Limits: 32 context objects, 512 KiB of context, and eight PNG, JPEG, GIF or
+WebP images (5 MiB each and 10 MiB total after decoding). The Rust host
+checks the MIME type, full decode, dimensions and animation work. Codex gets
+private temporary files; Claude, Pi, Oh My Pi and image-capable ACP peers
+receive native blocks. OpenCode image turns are unavailable. Invalid sends
+return send_agent_message_response with accepted=false and a bounded reason.
+
 A live permission uses agent_permission_request and a matching
 agent_permission_response. Requests are scoped to a running provider and an
 agent. Supported decisions are allow once, deny and cancel. A resolved ID cannot

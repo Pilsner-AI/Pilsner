@@ -2,8 +2,59 @@
 use super::*;
 use crate::{access::Principal, dispatch::string, execution::Worker};
 use pilsner_runtime::SendBehavior;
-use pilsner_storage::SteerResult;
+use pilsner_storage::{PromptParts, SteerResult};
 use std::sync::atomic::Ordering;
+
+// Bound the expensive work independently of the database actor and network tasks.
+static DECODERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+
+pub(super) async fn prepare(args: &Value) -> Result<PromptParts> {
+    let text = match &args["prompt"] {
+        Value::Null => None,
+        Value::String(s) => Some(s),
+        _ => anyhow::bail!("prompt must be a string"),
+    };
+    let attachments = attachments::normalize(&args["attachments"])?;
+    let images = if args["images"].is_null() || args["images"].as_array().is_some_and(Vec::is_empty)
+    {
+        vec![]
+    } else {
+        let slot = DECODERS
+            .try_acquire()
+            .context("image decoders busy; retry later")?;
+        let raw = args["images"].clone();
+        tokio::task::spawn_blocking(move || {
+            let _slot = slot;
+            inline_images::normalize(&raw)
+        })
+        .await
+        .context("image validation unavailable")??
+    };
+    if images.is_empty()
+        && text.is_none_or(|s| s.trim().is_empty())
+        && (text.is_some() || !attachments.is_empty())
+    {
+        ensure!(
+            !attachments::render("", &attachments)?.trim().is_empty(),
+            "prompt is empty"
+        );
+    }
+    Ok(PromptParts {
+        attachments,
+        images,
+    })
+}
+
+pub(super) fn check_adapter(catalog: &pilsner_catalog::Catalog, provider: &str) -> Result<()> {
+    use pilsner_catalog::Adapter;
+    match catalog.enabled_adapter(provider) {
+        Some(Adapter::Codex | Adapter::Claude | Adapter::Acp | Adapter::Pi | Adapter::Omp) => {
+            Ok(())
+        }
+        Some(Adapter::Opencode) => anyhow::bail!("provider does not support image prompts"),
+        None => anyhow::bail!("unknown or disabled image provider"),
+    }
+}
 
 impl Host {
     pub(super) fn queue_changed(&self, agent: &str) {
@@ -18,6 +69,17 @@ impl Host {
         key: String,
     ) -> Result<Value> {
         let id = string(args, "id")?;
+        let parts = if action == "agent.send" {
+            ensure!(args["prompt"].is_string(), "missing prompt");
+            prepare(args).await?
+        } else {
+            PromptParts::default()
+        };
+        let catalog = if parts.images.is_empty() {
+            None
+        } else {
+            Some(self.config.read().await.catalog.clone())
+        };
         let behavior = if args["activeTurnBehavior"].is_null() {
             SendBehavior::Queue
         } else {
@@ -32,7 +94,8 @@ impl Host {
         let grants = self.grants.clone();
         let agent = id.clone();
         let actor = principal.clone();
-        let payload = args.clone();
+        let payload = json!({"prompt":args["prompt"],"messageId":args["messageId"],
+            "clientMessageId":args["clientMessageId"],"clientQueueId":args["clientQueueId"]});
         let method = action.to_owned();
         let policy = self.policy.clone();
         let launch = worker.as_ref().map(|w| w.launch.clone());
@@ -42,6 +105,9 @@ impl Host {
                 let id = agent;
                 db.queue_revision(&id)?;
                 let record = db.agent(&id)?;
+                if let Some(catalog) = &catalog {
+                    check_adapter(catalog, &record.provider)?;
+                }
                 let running = record.status == "running";
                 if running
                     && behavior != SendBehavior::Queue
@@ -54,12 +120,13 @@ impl Host {
                 }
                 let mut result = json!({"ok":true});
                 let message = if method == "agent.send" {
-                    let prompt = string(&payload, "prompt")?;
-                    let (message, new) = db.enqueue_with_message(
+                    let prompt = payload["prompt"].as_str().context("missing prompt")?;
+                    let (message, new) = db.enqueue_with_parts(
                         &id,
                         &key,
-                        &prompt,
+                        prompt,
                         payload["clientMessageId"].as_str(),
+                        &parts,
                     )?;
                     result["accepted"] = json!(true);
                     result["messageId"] = json!(message);
@@ -154,7 +221,18 @@ impl Host {
             return Ok(false);
         }
         let (a, m) = (id.to_owned(), msg.to_owned());
-        let prompt = self.db.call(move |db| db.begin_steer(&a, &m)).await?;
+        let prompt = self
+            .db
+            .call(move |db| {
+                if db.pending_has_parts(&a, &m)? {
+                    return Ok(None);
+                }
+                db.begin_steer(&a, &m).map(Some)
+            })
+            .await?;
+        let Some(prompt) = prompt else {
+            return Ok(false);
+        };
         self.queue_changed(id);
         let outcome = match w.runtime.steer_active(prompt).await {
             Ok(true) => SteerResult::Delivered,

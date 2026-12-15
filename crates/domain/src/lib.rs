@@ -73,8 +73,16 @@ pub struct Pending {
     pub id: String,
     pub agent_id: String,
     pub prompt: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub image_count: usize,
     pub held: bool,
     pub enqueued_at: String,
     #[serde(default)]
     pub dispatching: bool,
+}
+
+fn is_zero(count: &usize) -> bool {
+    *count == 0
 }

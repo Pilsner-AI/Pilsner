@@ -1,12 +1,14 @@
 //! Authenticated, loopback-first development host.
 pub mod access;
 mod agent_config;
+mod attachments;
 mod config;
 mod diagnostics;
 mod dispatch;
 mod execution;
 mod health;
 mod index;
+mod inline_images;
 mod permissions;
 mod prompts;
 mod provider_options;

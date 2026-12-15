@@ -457,12 +457,6 @@ async fn handle(
             Ok(frame("workspace.create.response", response))
         }
         "send_agent_message_request" => {
-            ensure!(
-                ["images", "attachments"]
-                    .iter()
-                    .all(|k| m[k].as_array().is_none_or(|a| a.is_empty())),
-                "this adapter does not support attachments"
-            );
             let behavior = m.get("activeTurnBehavior").cloned().unwrap_or_else(|| {
                 if m.get("sourceAgentId").is_some() {
                     json!("queue")
@@ -470,7 +464,8 @@ async fn handle(
                     json!("interrupt")
                 }
             });
-            let args = json!({"id":m["agentId"],"prompt":m["text"],"clientMessageId":m["messageId"],"activeTurnBehavior":behavior});
+            let args = json!({"id":m["agentId"],"prompt":m["text"],"clientMessageId":m["messageId"],
+                "activeTurnBehavior":behavior,"images":m["images"],"attachments":m["attachments"]});
             let result = h
                 .dispatch(
                     principal,
@@ -478,7 +473,16 @@ async fn handle(
                     args,
                     m["messageId"].as_str().map(str::to_owned).unwrap_or(key),
                 )
-                .await?;
+                .await;
+            let result = match result {
+                Ok(value) => value,
+                Err(e) => {
+                    return Ok(frame(
+                        "send_agent_message_response",
+                        json!({"agentId":m["agentId"],"accepted":false,"error":e.to_string()}),
+                    ));
+                }
+            };
             let mut reply = json!({"agentId":m["agentId"],"accepted":true,"messageId":m.get("messageId").unwrap_or(&result["messageId"]),"error":null});
             for field in ["deliveryStatus", "activeTurnBehavior"] {
                 if let Some(value) = result.get(field) {
