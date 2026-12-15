@@ -230,6 +230,7 @@ impl Store {
                 params![archived, id],
                 |row| row.get(0),
             )
+            .optional()?
             .context("workspace not found")?;
         tx.commit()?;
         Ok(at)

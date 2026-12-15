@@ -180,7 +180,9 @@ fn interrupted_rewind_never_redispatches_and_cannot_race_new_work() -> anyhow::R
     let pending = db.reserve_rewind(id, "request", 1)?.unwrap();
     assert!(db.enqueue(id, "later", "more").is_err());
     assert!(db.archive_agent(id, true).is_err());
-    assert!(db.set_workspace_archived(&a.workspace_id, true).is_err());
+    let blocked = db.set_workspace_archived(&a.workspace_id, true).unwrap_err();
+    assert!(blocked.to_string().contains("conversation rewind unresolved"));
+    assert!(!db.workspace(&a.workspace_id)?.archived);
     assert!(
         db.finish_rewind(
             &pending,
