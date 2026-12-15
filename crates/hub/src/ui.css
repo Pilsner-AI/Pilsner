@@ -35,4 +35,11 @@ td{font-size:.91rem}
 .event-detail dl{display:grid;grid-template-columns:max-content 1fr;gap:.25rem 1rem}
 .event-detail dt{font-weight:bold}
 .event-detail dd{margin:0}
+.schedule-presets{border:1px solid var(--line);border-radius:5px;padding:.6rem .8rem;margin:1rem 0}
+.schedule-presets summary{cursor:pointer;color:var(--accent);font-weight:bold}
+.schedule-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr));column-gap:.8rem}
+.schedule-presets label[hidden]{display:none}
+.schedule-presets ol{padding-left:1.65rem}
+.schedule-presets li,.schedule-presets pre{overflow-wrap:anywhere;font:13px/1.55 ui-monospace,monospace}
+.schedule-presets pre{white-space:pre-wrap;background:var(--paper);border:1px solid var(--line);border-radius:5px;padding:.6rem}
 @media(min-width:44rem){#access{display:grid;grid-template-columns:1fr 1.5fr auto;gap:1rem;align-items:end}#access label{margin:0}}

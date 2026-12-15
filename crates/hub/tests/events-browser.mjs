@@ -55,6 +55,11 @@ async function exercise(base) {
     assert.equal(await details.evaluate(el => el === document.activeElement), true);
     assert.equal(await dispatch.isVisible(), false);
     assert.equal(await page.getByText("PRIVATE-EVENT-BODY").count(), 0);
+    await page.getByText("Schedule presets", { exact: true }).click();
+    const preview = page.getByRole("button", { name: "Preview schedule" });
+    await preview.click();
+    await page.getByText("credential does not grant this operation", { exact: true }).waitFor();
+    assert.equal(await page.locator("#schedule-result").isVisible(), false);
     await access.fill(operator);
     await details.waitFor({ state: "hidden" });
     await open.click();
@@ -79,6 +84,58 @@ run:
     await reviewed.waitFor();
     await page.getByRole("button", { name: "Close", exact: true }).click();
     assert.equal(await reviewed.evaluate(el => el === document.activeElement), true);
+
+    await access.fill(admin);
+    await open.click();
+    await page.getByText("Organization open.", { exact: true }).waitFor();
+    const editor = page.getByLabel("YAML", { exact: true });
+    const choosePreset = page.getByLabel("Repeat");
+    const zone = page.getByLabel("Time zone");
+    const insert = page.getByRole("button", { name: "Add schedule to draft" });
+    const draft = (await editor.inputValue()).replace("on:\n", "on: # Preserve this comment\n");
+    await editor.fill(draft);
+    await choosePreset.selectOption("weekly");
+    await page.getByLabel("Day of the week").selectOption("friday");
+    await zone.fill("Invalid/Zone");
+    await preview.click();
+    await page.getByText("Enter a valid IANA time zone", { exact: false }).waitFor();
+    assert.equal(await editor.inputValue(), draft);
+    await zone.fill("America/New_York");
+    await preview.click();
+    await page.getByRole("heading", { name: "Next occurrences in America/New_York" }).waitFor();
+    const next = await page.locator("#schedule-occurrences time").evaluateAll(items =>
+      items.map(item => ({ local: item.textContent, utc: item.dateTime })));
+    assert.equal(next.length, 3);
+    for (let i = 0; i < next.length; i++) {
+      assert.match(next[i].local, / 09:00:00-0[45]:00 /);
+      assert.equal(new Date(next[i].utc).getUTCDay(), 5);
+      if (i) assert.ok(next[i].utc > next[i - 1].utc);
+    }
+    const fragment = await page.locator("#schedule-fragment").textContent();
+    assert.match(fragment, /FREQ=WEEKLY;BYDAY=FR/);
+    assert.equal(await editor.inputValue(), draft);
+    await insert.click();
+    const inserted = await editor.inputValue();
+    assert.equal(inserted.replace(fragment, ""), draft);
+    await page.getByRole("button", { name: "Validate", exact: true }).click();
+    await page.getByText("The trigger is valid.", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "Save trigger" }).click();
+    await page.getByText("Saved revision 1.", { exact: true }).waitFor();
+    await page.reload();
+    await page.getByLabel("Organization ID").fill("browser");
+    await access.fill(admin);
+    await open.click();
+    await page.getByText("Organization open.", { exact: true }).waitFor();
+    await page.getByLabel("Existing triggers").selectOption("review");
+    assert.equal(await editor.inputValue(), inserted);
+    const advanced = inserted.replace("FREQ=WEEKLY;BYDAY=FR", "FREQ=MONTHLY;BYDAY=-1FR");
+    await editor.fill(advanced);
+    await page.getByText("Schedule presets", { exact: true }).click();
+    await choosePreset.selectOption("weekdays");
+    await preview.click();
+    await page.getByText("Existing schedules are kept.", { exact: false }).waitFor();
+    assert.equal(await insert.isVisible(), false);
+    assert.equal(await editor.inputValue(), advanced);
   } finally {
     await browser.close();
   }
@@ -90,7 +147,7 @@ try {
   const address = message.match(/^Pilsner Hub listening on (127\.0\.0\.1:\d+)$/)?.[1];
   assert.ok(address, message);
   await exercise("http://" + address);
-  console.log("Hub unmatched event browser journey passed");
+  console.log("Hub unmatched event and schedule preset browser journeys passed");
 } finally {
   lines.close();
   if (hub.exitCode === null && hub.signalCode === null) {

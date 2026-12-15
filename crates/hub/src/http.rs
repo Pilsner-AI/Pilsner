@@ -1,6 +1,7 @@
 use crate::{
     ingress::{NativeIngress, parse_hex},
     model::{Event, Trigger},
+    schedule_presets::{PresetInput, preview},
     store::{self, Fault, Report, Store},
 };
 use axum::{
@@ -48,6 +49,10 @@ pub fn router_with_integrations(state: AppState, native: NativeIngress) -> Route
             delete(revoke_worker),
         )
         .route("/v1/organizations/{org}/triggers", get(triggers))
+        .route(
+            "/v1/organizations/{org}/schedule-presets/preview",
+            post(preview_schedule_preset),
+        )
         .route(
             "/v1/organizations/{org}/triggers/{name}",
             axum::routing::put(save_trigger),
@@ -282,6 +287,21 @@ async fn validate_trigger(
         s.store.require(&org, bearer(&h)?, "configure")?;
         Trigger::parse(&name, &body).map_err(Fault::Invalid)?;
         Ok(StatusCode::NO_CONTENT)
+    })
+    .await
+}
+
+async fn preview_schedule_preset(
+    State(s): State<AppState>,
+    Path(org): Path<String>,
+    h: HeaderMap,
+    Json(input): Json<PresetInput>,
+) -> Result<impl IntoResponse, Fault> {
+    background(move || {
+        s.store.require(&org, bearer(&h)?, "configure")?;
+        preview(input, store::now_ms())
+            .map(Json)
+            .map_err(Fault::Invalid)
     })
     .await
 }

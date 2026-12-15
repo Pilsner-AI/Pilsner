@@ -23,9 +23,29 @@
 <section class="panel">
 <div class="bar"><div><p>01 / CONFIGURATION</p><h2>Triggers</h2></div><button type="button" class="quiet" id="refresh-triggers">Refresh</button></div>
 <label>Existing triggers<select id="trigger-list"><option value="">New trigger</option></select></label>
+<details class="schedule-presets">
+<summary>Schedule presets</summary>
+<div class="schedule-fields">
+<label>Repeat<select id="schedule-preset"><option value="daily">Every day</option><option value="weekdays">Weekdays</option><option value="weekly">Every week</option></select></label>
+<label id="schedule-weekday-label" hidden>Day of the week<select id="schedule-weekday">
+<option value="monday">Monday</option><option value="tuesday">Tuesday</option><option value="wednesday">Wednesday</option><option value="thursday">Thursday</option><option value="friday">Friday</option><option value="saturday">Saturday</option><option value="sunday">Sunday</option>
+</select></label>
+<label>Local time<input id="schedule-time" type="time" value="09:00"></label>
+<label>Time zone<input id="schedule-zone" value="UTC" placeholder="America/New_York" autocomplete="off" maxlength="64"></label>
+</div>
+<button type="button" id="schedule-preview" class="quiet">Preview schedule</button>
+<p id="schedule-status" class="status" aria-live="polite"></p>
+<div id="schedule-result" hidden>
+<h3 id="schedule-heading">Next occurrences</h3>
+<ol id="schedule-occurrences" aria-labelledby="schedule-heading"></ol>
+<p>Place this YAML under <code>on:</code>.</p>
+<pre id="schedule-fragment" aria-label="Schedule YAML"></pre>
+<button type="button" id="schedule-insert" hidden>Add schedule to draft</button>
+</div>
+</details>
 <form id="trigger-editor">
 <label>Trigger name<input id="name" value="review" autocomplete="off" required pattern="[a-z][a-z0-9_-]*"></label>
-<label>YAML<textarea id="yaml" required spellcheck="false">
+<label>YAML<textarea id="yaml" aria-label="YAML" required spellcheck="false">
 name: review
 on:
   manual.run: {}

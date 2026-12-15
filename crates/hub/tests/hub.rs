@@ -6,7 +6,7 @@ use axum::{
 use hmac::{Hmac, Mac};
 use pilsner_hub::{
     http::{AppState, GitHubIngress, router},
-    model::Event,
+    model::{Event, Trigger},
     store::{Fault, LEASE_MS, Report, Store, now_ms},
 };
 use serde_json::{Value, json};
@@ -61,6 +61,44 @@ async fn send(
     let status = response.status();
     let raw = to_bytes(response.into_body(), 1_048_576).await.unwrap();
     (status, serde_json::from_slice(&raw).unwrap_or(Value::Null))
+}
+
+#[tokio::test]
+async fn schedule_preset_preview_requires_the_organization_configuration_scope() {
+    let (_directory, store) = init();
+    store.create_org("other", "Other").unwrap();
+    let configure = store.issue_key("demo", vec!["configure".into()]).unwrap();
+    let activity = store.issue_key("demo", vec!["activity".into()]).unwrap();
+    let foreign = store.issue_key("other", vec!["configure".into()]).unwrap();
+    let app = app(store.clone());
+    let path = "/v1/organizations/demo/schedule-presets/preview";
+    let body = json!({"preset":"weekdays","time":"09:00","timezone":"UTC","draft":TRIGGER});
+    for (auth, expected) in [
+        (None, StatusCode::UNAUTHORIZED),
+        (Some(activity.token.as_str()), StatusCode::FORBIDDEN),
+        (Some(foreign.token.as_str()), StatusCode::UNAUTHORIZED),
+        (Some(configure.token.as_str()), StatusCode::OK),
+    ] {
+        let (status, result) = send(
+            &app,
+            Method::POST,
+            path,
+            auth,
+            body.to_string(),
+            &[("content-type", "application/json")],
+        )
+        .await;
+        assert_eq!(status, expected, "{result}");
+        if status == StatusCode::OK {
+            let updated = result["updated_draft"].as_str().unwrap();
+            Trigger::parse("check", updated).unwrap();
+            let original = updated.replacen(result["yaml"].as_str().unwrap(), "", 1);
+            assert_eq!(original, TRIGGER);
+            assert_eq!(result["occurrences"].as_array().unwrap().len(), 3);
+            assert_eq!(result["recurrence"]["timezone"], "UTC");
+        }
+    }
+    assert!(store.list_triggers("demo").unwrap().is_empty());
 }
 
 #[tokio::test]

@@ -6,6 +6,8 @@ let editingRevision = 0;
 let entries = [];
 let reviewVersion = 0;
 let selectedEvent = null;
+let scheduleVersion = 0;
+let scheduleDraft = null;
 const org = () => encodeURIComponent(field("org").value.trim());
 const name = () => encodeURIComponent(field("name").value.trim());
 
@@ -40,6 +42,7 @@ async function listTriggers() {
     choose.value = current.name;
     field("yaml").value = current.authored;
     editingRevision = current.version;
+    clearSchedule();
   }
 }
 
@@ -140,8 +143,68 @@ handle("trigger-list","change",async () => {
   editingRevision = selected?.version ?? 0;
   field("name").value = selected?.name ?? "review";
   field("yaml").value = selected?.authored ?? initialYaml;
+  clearSchedule();
   text("editor-status","");
 },"editor-status");
+function clearSchedule() {
+  scheduleVersion++;
+  scheduleDraft = null;
+  field("schedule-result").hidden = true;
+  field("schedule-insert").hidden = true;
+  text("schedule-status", "");
+}
+for (const id of ["schedule-preset", "schedule-weekday", "schedule-time", "schedule-zone", "yaml", "org", "token"]) {
+  field(id).addEventListener("input", clearSchedule);
+}
+field("schedule-preset").addEventListener("change", () => {
+  field("schedule-weekday-label").hidden = field("schedule-preset").value !== "weekly";
+});
+handle("schedule-preview","click",async () => {
+  clearSchedule();
+  const version = scheduleVersion;
+  const preset = field("schedule-preset").value;
+  const draft = field("yaml").value;
+  const input = { preset, draft, time: field("schedule-time").value, timezone: field("schedule-zone").value.trim() };
+  if (preset === "weekly") input.weekday = field("schedule-weekday").value;
+  text("schedule-status", "Calculating the next occurrences...");
+  try {
+    const preview = await request(withinOrg("/schedule-presets/preview"), {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input),
+    });
+    if (version !== scheduleVersion) return;
+    text("schedule-heading", "Next occurrences in " + preview.recurrence.timezone);
+    field("schedule-occurrences").replaceChildren(...preview.occurrences.map(({ local, utc }) => {
+      const item = document.createElement("li");
+      const time = document.createElement("time");
+      time.dateTime = utc;
+      time.textContent = local.replace("T", " ") + " (" + utc.replace("T", " ") + ")";
+      item.append(time);
+      return item;
+    }));
+    text("schedule-fragment", preview.yaml);
+    field("schedule-result").hidden = false;
+    if (preview.updated_draft && field("yaml").value === draft) {
+      scheduleDraft = { draft, updated: preview.updated_draft };
+      field("schedule-insert").hidden = false;
+      text("schedule-status", "");
+    } else {
+      text("schedule-status", "Add the YAML by hand if you want to change this draft. Existing schedules are kept.");
+    }
+  } catch (error) {
+    if (version === scheduleVersion) text("schedule-status", error.message);
+  }
+},"schedule-status");
+handle("schedule-insert","click",async () => {
+  const editor = field("yaml");
+  if (!scheduleDraft || editor.value !== scheduleDraft.draft) {
+    clearSchedule();
+    throw new Error("The draft changed. Preview the schedule again.");
+  }
+  editor.value = scheduleDraft.updated;
+  clearSchedule();
+  text("schedule-status", "Schedule added to the draft. Save the trigger when ready.");
+  editor.focus();
+},"schedule-status");
 handle("refresh-triggers","click",listTriggers,"editor-status");
 handle("trigger-editor","submit",async () => {
   const saved = await request(draftPath(), { method:"PUT", headers:{"if-match":String(editingRevision)},body:field("yaml").value });

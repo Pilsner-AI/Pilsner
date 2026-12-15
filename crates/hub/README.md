@@ -194,3 +194,22 @@ The SQLite fixtures exercise authenticated routing and send only to local
 mock receivers. They do not qualify live vendor compatibility or credentials.
 The PostgreSQL outbox test requires an isolated local test database:
 `cargo test --locked -p pilsner-hub postgres_reply_claim -- --ignored`.
+## Schedule presets
+
+Open **Schedule presets** above the trigger YAML editor and choose every day,
+weekdays, or one day each week. Enter a local time and an IANA time zone.
+Preview shows the next three occurrences with local UTC offsets and UTC
+times. The same calendar rules used to dispatch a run apply to the preview:
+skipped local times do not run, and repeated local times run once.
+
+**Add schedule to draft** is available for a block-style `on:` mapping
+without an existing schedule. It inserts `schedule.tick` without rewriting
+the rest of the draft. Review the resulting YAML and save normally. When
+insertion is unavailable, the panel still shows YAML for manual use. Custom
+and existing rules stay in the editor.
+
+The preview endpoint is `POST /v1/organizations/{org}/schedule-presets/preview`
+with `configure` access. It takes `preset` (`daily`, `weekdays`, or `weekly`),
+`time` (`HH:MM`), an IANA `timezone`, and `weekday` (for example `monday`)
+for a weekly preset. Optional `draft` YAML enables a safe insertion preview.
+The endpoint never saves a trigger.
