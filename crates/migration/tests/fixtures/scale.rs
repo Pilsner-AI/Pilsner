@@ -1,5 +1,4 @@
-use super::{SOURCE_SQL, write};
-use pilsner_migration::{MigrationOptions, migrate};
+use crate::{MigrationOptions, migrate};
 use rusqlite::{Connection, OpenFlags, params};
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -11,6 +10,8 @@ use std::{
     time::Instant,
 };
 use tempfile::TempDir;
+
+const SOURCE_SQL: &str = include_str!("source.sql");
 
 const FIRST_YEAR: u32 = 2022;
 const YEARS: u32 = 4;
@@ -58,29 +59,32 @@ fn queue_id(index: u32) -> String {
     format!("synthetic-message-{index:04}")
 }
 
-fn fixture(root: &Path) -> MigrationOptions {
+pub(super) fn fixture(root: &Path) -> MigrationOptions {
     let source = root.join("paseo");
     fs::create_dir(&source).unwrap();
     fs::write(source.join("server-id"), "srv_synthetic_scale\n").unwrap();
+    let agents = source.join("agents/scale");
+    fs::create_dir_all(&agents).unwrap();
     for (provider, native, _) in PROVIDERS {
-        write(
-            &source,
-            &format!("agents/scale/agent_{provider}.json"),
-            json!({
-                "id": format!("agent_{provider}"),
-                "cwd": "/synthetic/scale",
+        let agent = json!({
+            "id": format!("agent_{provider}"),
+            "cwd": "/synthetic/scale",
+            "provider": provider,
+            "lastStatus": "running",
+            "resumeOnStartup": true,
+            "createdAt": timestamp(0),
+            "updatedAt": timestamp(EVENTS - 1),
+            "persistence": {
                 "provider": provider,
-                "lastStatus": "running",
-                "resumeOnStartup": true,
-                "createdAt": timestamp(0),
-                "updatedAt": timestamp(EVENTS - 1),
-                "persistence": {
-                    "provider": provider,
-                    "sessionId": native,
-                    "nativeHandle": native,
-                },
-            }),
-        );
+                "sessionId": native,
+                "nativeHandle": native,
+            },
+        });
+        fs::write(
+            agents.join(format!("agent_{provider}.json")),
+            agent.to_string(),
+        )
+        .unwrap();
     }
 
     let mut db = Connection::open(source.join("paseo.db")).unwrap();
@@ -186,7 +190,7 @@ fn fixture(root: &Path) -> MigrationOptions {
     }
 }
 
-fn fingerprint(path: &Path) -> io::Result<[u8; 32]> {
+pub(super) fn fingerprint(path: &Path) -> io::Result<[u8; 32]> {
     let mut file = File::open(path)?;
     let mut hasher = Sha256::new();
     let mut buffer = [0u8; 64 * 1024];
@@ -200,7 +204,7 @@ fn fingerprint(path: &Path) -> io::Result<[u8; 32]> {
     Ok(hasher.finalize().into())
 }
 
-fn source_files(root: &Path) -> BTreeMap<PathBuf, [u8; 32]> {
+pub(super) fn source_files(root: &Path) -> BTreeMap<PathBuf, [u8; 32]> {
     fn visit(root: &Path, dir: &Path, files: &mut BTreeMap<PathBuf, [u8; 32]>) {
         for child in fs::read_dir(dir).unwrap() {
             let child = child.unwrap();
@@ -220,7 +224,7 @@ fn source_files(root: &Path) -> BTreeMap<PathBuf, [u8; 32]> {
     files
 }
 
-fn check_destination(path: &Path) {
+pub(super) fn check_destination(path: &Path) {
     let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
     let count = |query| db.query_row(query, [], |r| r.get::<_, u32>(0)).unwrap();
     assert_eq!(

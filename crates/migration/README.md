@@ -85,6 +85,19 @@ receipt reuse. From the repository root, run:
 
 ```sh
 cargo test --locked \
-  -p pilsner-migration --test import -- \
-  scale::qualifies_multi_year_mixed_provider_import_at_scale --ignored --exact --nocapture
+  -p pilsner-migration --lib -- \
+  recovery_tests::scale::qualifies_multi_year_mixed_provider_import_at_scale --ignored --exact --nocapture
+```
+
+Use the same synthetic history to verify recovery from a process kill before
+the database commit, after staging but before publishing, and immediately
+after publication. Each child announces the exact checkpoint and waits for
+termination. The test verifies the surviving files and retries with the
+abandoned staging and snapshot directories still present, then checks receipt
+reuse after removing those artifacts.
+
+```sh
+cargo test --locked \
+  -p pilsner-migration --lib -- \
+  recovery_tests::recovers_multi_year_import_after_forced_interruption --ignored --exact --nocapture
 ```
