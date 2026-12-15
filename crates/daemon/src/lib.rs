@@ -1,4 +1,5 @@
 //! Authenticated, loopback-first development host.
+pub mod access;
 mod config;
 mod dispatch;
 mod execution;
@@ -49,6 +50,7 @@ impl Database {
 }
 
 struct Host {
+    policy: Arc<dyn access::AccessPolicy>,
     db: Database,
     server_id: String,
     home: PathBuf,
@@ -86,6 +88,15 @@ async fn upgrade(State(host): State<Arc<Host>>, ws: WebSocketUpgrade) -> impl In
 }
 
 pub async fn serve(home: PathBuf, listen: Option<String>, web: Option<PathBuf>) -> Result<()> {
+    serve_with_policy(home, listen, web, Arc::new(access::Community)).await
+}
+
+pub async fn serve_with_policy(
+    home: PathBuf,
+    listen: Option<String>,
+    web: Option<PathBuf>,
+    policy: Arc<dyn access::AccessPolicy>,
+) -> Result<()> {
     init_home(&home)?;
     let runtime = home.join("runtime");
     let lock = fs::OpenOptions::new()
@@ -111,6 +122,7 @@ pub async fn serve(home: PathBuf, listen: Option<String>, web: Option<PathBuf>) 
     let token = config::local_token(&runtime)?;
     let (stop, mut stopping) = watch::channel(false);
     let host = Arc::new(Host {
+        policy,
         db: Database::new(store),
         home,
         server_id: server_id.clone(),
@@ -138,6 +150,12 @@ pub async fn serve(home: PathBuf, listen: Option<String>, web: Option<PathBuf>) 
                         let linked = linked.clone();
                         async move {
                             let (action, args) = op.rpc();
+                            linked.policy.authorize(
+                                access::Origin::Device,
+                                Some(&ctx.device_id),
+                                action,
+                                &args,
+                            )?;
                             linked
                                 .dispatch(action, args, format!("{}:{}", ctx.device_id, ctx.key))
                                 .await

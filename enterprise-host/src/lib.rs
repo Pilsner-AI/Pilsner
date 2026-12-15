@@ -1,0 +1,378 @@
+//! Official managed-host composition. No dependency runs from Community into this package.
+use anyhow::{Context, Result, bail, ensure};
+use pilsner_daemon::access::{AccessPolicy, Origin};
+use pilsner_enterprise::{
+    gate::{Access, Action, Gate, ManagedRequest},
+    http::{hex32, utc_seconds},
+    license::{LicenseReason, LicenseVerifier},
+    policy::PolicyVerifier,
+    store::Store,
+};
+use serde::Deserialize;
+use serde_json::Value;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::{Path, PathBuf},
+};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Binding {
+    organization: String,
+    machine: String,
+    database: PathBuf,
+    local_subject: String,
+    #[serde(default)]
+    repository: Option<String>,
+    #[serde(default)]
+    local_groups: BTreeSet<String>,
+    license_keys: BTreeMap<String, String>,
+    policy_keys: BTreeMap<String, String>,
+    max_lease_seconds: Option<i64>,
+}
+pub struct Deployment {
+    store: Store,
+    binding: Binding,
+}
+fn decode(keys: &BTreeMap<String, String>) -> Result<BTreeMap<String, [u8; 32]>> {
+    keys.iter()
+        .map(|(k, v)| Ok((k.clone(), hex32(v).context("invalid public verifier")?)))
+        .collect()
+}
+impl Deployment {
+    pub fn open(path: &Path) -> Result<Self> {
+        let binding: Binding = serde_json::from_slice(&fs::read(path)?)?;
+        ensure!(
+            binding.database.is_absolute() && binding.database.is_file(),
+            "preconfigure an absolute management database path"
+        );
+        let store = Store::open(
+            &binding.database,
+            LicenseVerifier::new(decode(&binding.license_keys)?)?,
+            PolicyVerifier::new(decode(&binding.policy_keys)?, binding.max_lease_seconds)?,
+        )?;
+        Ok(Self { store, binding })
+    }
+
+    fn check(
+        &self,
+        now: i64,
+        origin: Origin,
+        session: Option<&str>,
+        method: &str,
+        args: &Value,
+    ) -> Result<()> {
+        let b = &self.binding;
+        let status = self
+            .store
+            .license_status(&b.organization, &b.machine, now)?;
+        if !status.is_enterprise() {
+            ensure!(
+                origin == Origin::Local,
+                "organization access is inactive; local owner recovery required"
+            );
+            ensure!(
+                matches!(
+                    status.reason,
+                    LicenseReason::Expired
+                        | LicenseReason::Revoked
+                        | LicenseReason::Missing
+                        | LicenseReason::NotYetValid
+                ),
+                "machine is not authorized for this installation"
+            );
+            return Ok(());
+        }
+        let (subject, groups) = match origin {
+            Origin::Local => (b.local_subject.clone(), b.local_groups.clone()),
+            Origin::Device => (
+                format!("device:{}", session.context("device identity missing")?),
+                BTreeSet::new(),
+            ),
+            Origin::Organization => {
+                let identity = self
+                    .store
+                    .session_identity(&b.organization, session.context("sign-in required")?, now)?
+                    .context("sign-in expired or revoked")?;
+                (identity.user.id, identity.groups)
+            }
+            Origin::Password => bail!("organization sign-in required"),
+        };
+        if method == "connect"
+            || method == "status"
+            || method == "session.events.set_subscription.request"
+            || method == "subscription.release.request"
+        {
+            return Ok(());
+        }
+        if method == "daemon.stop" {
+            ensure!(origin == Origin::Local, "local owner required");
+            return Ok(());
+        }
+        let action = classify(method).context("operation not classified for enterprise policy")?;
+        let gate = Gate::new(&self.store, &b.organization, &b.machine);
+        let resource = if let Some(repo) = &b.repository {
+            format!("repo/{repo}/{}", action.as_str())
+        } else {
+            format!("machine/{}/{}", b.machine, action.as_str())
+        };
+        let check = |action: Action, target: &str, approval: Option<&str>| -> Result<()> {
+            let request = ManagedRequest {
+                subject: &subject,
+                groups: &groups,
+                repository: b.repository.as_deref(),
+                action,
+                resource: target,
+            };
+            match gate.managed_with_approval(now, &request, approval) {
+                Access::AllowManaged => Ok(()),
+                Access::LiveApprovalRequired => {
+                    bail!("live approval required by policy for {}", action.as_str())
+                }
+                _ => bail!("organization policy does not allow {}", action.as_str()),
+            }
+        };
+        let config = match method {
+            "agent.create" => Some(args),
+            "agent.create.request" | "create_agent_request" => Some(&args["config"]),
+            "workspace.create.request" if args["agent"].is_object() => {
+                Some(&args["agent"]["config"])
+            }
+            _ => None,
+        };
+        if let Some(config) = config {
+            if method == "workspace.create.request" {
+                check(
+                    Action::AgentCreate,
+                    &format!("machine/{}/agent_create", b.machine),
+                    None,
+                )?;
+            }
+            let provider = config["provider"].as_str().context("provider required")?;
+            check(
+                Action::ProviderChoice,
+                &format!("provider/{provider}"),
+                None,
+            )?;
+            if let Some(model) = config["model"].as_str() {
+                check(
+                    Action::ModelChoice,
+                    &format!("provider/{provider}/model/{model}"),
+                    None,
+                )?;
+            }
+        }
+        check(action, &resource, args["approval"].as_str())
+    }
+}
+impl AccessPolicy for Deployment {
+    fn authorize(
+        &self,
+        origin: Origin,
+        session: Option<&str>,
+        method: &str,
+        input: &Value,
+    ) -> Result<()> {
+        self.check(utc_seconds(), origin, session, method, input)
+    }
+}
+fn classify(method: &str) -> Option<Action> {
+    Some(match method {
+        "agent.create" | "agent.create.request" | "create_agent_request" => Action::AgentCreate,
+        "agent.send" | "send_agent_message_request" | "queue.promote" | "queue.edit" => {
+            Action::AgentPrompt
+        }
+        "agent.stop" | "cancel_agent_request" | "queue.remove" => Action::AgentCancel,
+        "project.create" | "workspace.create" | "workspace.create.request" => {
+            Action::WorkspaceCreate
+        }
+        "workspace.archive" | "agent.archive" => Action::WorkspaceArchive,
+        "agent.restore" | "workspace.restore" => Action::AgentResume,
+        "worktree.create" => Action::WorktreeCreate,
+        "worktree.copy_include" => Action::WorktreeSetup,
+        "worktree.remove" => Action::WorktreeArchive,
+        "terminal.create" | "create_terminal_request" => Action::TerminalCreate,
+        "terminal.input"
+        | "terminal_input"
+        | "terminal.resize"
+        | "terminal.close"
+        | "kill_terminal_request"
+        | "terminal.rename.request" => Action::TerminalInput,
+        "git.stage" | "git.unstage" | "git.switch" | "git.commit" => Action::GitChange,
+        "script.run" | "service.start" | "service.stop" => Action::WorkspaceSetup,
+        "reload" => Action::PolicyChange,
+        "fs.file.write.request" | "file.write" | "file.mkdir" | "file.remove" | "file.rename" => {
+            Action::ToolRequest
+        }
+        "fs.entry.create.request"
+        | "fs.entry.rename.request"
+        | "fs.entry.duplicate.request"
+        | "fs.entry.delete.request" => Action::ToolRequest,
+        "provider.refresh" | "refresh_providers_snapshot_request" => Action::ProviderChoice,
+        "agent.turn" => Action::AgentTurn,
+        "provider.list"
+        | "project.list"
+        | "workspace.list"
+        | "workspace.get"
+        | "agent.list"
+        | "agent.get"
+        | "agent.logs"
+        | "watch"
+        | "queue.list"
+        | "terminal.list"
+        | "terminal.capture"
+        | "git.status"
+        | "git.branches"
+        | "git.diff"
+        | "file.stat"
+        | "file.list"
+        | "file.read"
+        | "service.list"
+        | "get_daemon_config_request"
+        | "project_icon_request"
+        | "project.list.request"
+        | "fetch_agents_request"
+        | "fetch_agent_request"
+        | "fetch_agent_timeline_request"
+        | "agent.timeline.set_subscription.request"
+        | "agent.timeline.search.request"
+        | "agent.timeline.list_prompts.request"
+        | "checkout_status_request"
+        | "get_providers_snapshot_request"
+        | "list_available_providers_request"
+        | "fetch_workspaces_request"
+        | "fetch_workspace_request"
+        | "file_explorer_request"
+        | "fs.file.subscribe.request"
+        | "fs.file.unsubscribe.request"
+        | "checkout.diff.get.request"
+        | "subscribe_checkout_diff_request"
+        | "unsubscribe_checkout_diff_request"
+        | "diff.subscribe.request"
+        | "diff.unsubscribe.request"
+        | "list_terminals_request"
+        | "subscribe_terminals_request"
+        | "unsubscribe_terminals_request"
+        | "subscribe_terminal_request"
+        | "unsubscribe_terminal_request"
+        | "capture_terminal_request"
+        | "directory_suggestions_request"
+        | "index.search"
+        | "index.quick_open"
+        | "index.git"
+        | "index.conversations"
+        | "pilsner.index.search.request"
+        | "pilsner.index.git.request"
+        | "pilsner.index.quick_open.request"
+        | "pilsner.index.conversations.request" => Action::WorkspaceOpen,
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ed25519_dalek::{Signer, SigningKey};
+    use pilsner_enterprise::{Domain, signed_envelope, signing_message};
+    use serde_json::json;
+
+    #[test]
+    fn unknown_operations_never_inherit_read_authority() {
+        for method in [
+            "delete_agent_request",
+            "access.grant.request",
+            "unknown.get",
+            "unknown.list",
+            "fs.entry.future.request",
+        ] {
+            assert!(classify(method).is_none(), "{method}");
+        }
+        assert_eq!(classify("fetch_agent_request"), Some(Action::WorkspaceOpen));
+        assert_eq!(
+            classify("fs.entry.delete.request"),
+            Some(Action::ToolRequest)
+        );
+    }
+
+    #[test]
+    fn paid_policy_failure_is_not_community_expiry() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let key = SigningKey::from_bytes(&[23; 32]);
+        let signed = |domain: Domain, value: Value| -> Result<String> {
+            let body = serde_json::to_vec(&value)?;
+            let signature = key.sign(&signing_message(domain, "test", &body)?);
+            Ok(signed_envelope("test", &body, &signature.to_bytes())?)
+        };
+        let trust = BTreeMap::from([("test".to_owned(), key.verifying_key().to_bytes())]);
+        let store = Store::open(
+            dir.path().join("policies.sqlite"),
+            LicenseVerifier::new(trust.clone())?,
+            PolicyVerifier::new(trust, None)?,
+        )?;
+        let terms = signed(
+            Domain::License,
+            json!({"schema":1,"license_id":"l","organization_id":"org","revision":1,
+            "not_before":10,"expires_at":200,"max_machines":1,"machine_ids":["host"],"revoked":false}),
+        )?;
+        store.install_license("org", &terms, 11)?;
+        let policy = signed(
+            Domain::PolicyLease,
+            json!({"schema":1,"organization_id":"org","machine_id":"host",
+            "license_id":"l","license_revision":1,"revision":1,"issued_at":11,"expires_at":100,
+            "rules":[{"subject":"member","action":"agent_prompt","effect":"allow","resource":"repo/alpha/*"}],
+            "restrictions":[]}),
+        )?;
+        store.install_policy("org", "host", &policy, 12)?;
+        let app = Deployment {
+            store,
+            binding: Binding {
+                organization: "org".into(),
+                machine: "host".into(),
+                local_subject: "member".into(),
+                local_groups: BTreeSet::new(),
+                repository: Some("alpha".into()),
+                database: dir.path().join("policies.sqlite"),
+                license_keys: BTreeMap::new(),
+                policy_keys: BTreeMap::new(),
+                max_lease_seconds: None,
+            },
+        };
+        for method in ["agent.send", "send_agent_message_request"] {
+            app.check(99, Origin::Local, None, method, &Value::Null)?;
+            assert!(
+                app.check(100, Origin::Local, None, method, &Value::Null)
+                    .is_err()
+            );
+            assert!(
+                app.check(199, Origin::Local, None, method, &Value::Null)
+                    .is_err()
+            );
+            app.check(200, Origin::Local, None, method, &Value::Null)?;
+            for origin in [Origin::Password, Origin::Organization, Origin::Device] {
+                assert!(app.check(200, origin, None, method, &Value::Null).is_err());
+            }
+        }
+        assert!(
+            app.check(
+                99,
+                Origin::Local,
+                None,
+                "terminal.input",
+                &json!({"subject":"member","action":"agent_prompt"})
+            )
+            .is_err()
+        );
+        assert!(
+            app.check(
+                99,
+                Origin::Organization,
+                Some("invalid"),
+                "connect",
+                &Value::Null
+            )
+            .is_err()
+        );
+        Ok(())
+    }
+}

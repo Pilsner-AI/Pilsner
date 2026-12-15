@@ -1,4 +1,5 @@
 use super::*;
+use crate::access::Origin;
 mod directory;
 mod timeline;
 use axum::extract::ws::{Message, WebSocket};
@@ -45,7 +46,7 @@ async fn send(ws: &mut WebSocket, frame: Value) -> Result<()> {
     .await??;
     Ok(())
 }
-async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<Value> {
+async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<(Value, Origin, Option<String>)> {
     let first = tokio::time::timeout(Duration::from_secs(10), ws.recv())
         .await?
         .context("socket closed")??;
@@ -68,9 +69,26 @@ async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<Value> {
             .as_ref()
             .zip(auth["password"].as_str())
             .is_some_and(|(a, b)| bool::from(a.as_bytes().ct_eq(b.as_bytes())));
+    let session = if auth["kind"] == "organization" {
+        auth["token"].as_str().map(str::to_owned)
+    } else {
+        None
+    };
+    let origin = if session.is_some() {
+        Origin::Organization
+    } else if local {
+        Origin::Local
+    } else {
+        Origin::Password
+    };
+    let admitted = (local || password || session.is_some())
+        && host
+            .policy
+            .authorize(origin, session.as_deref(), "connect", &Value::Null)
+            .is_ok();
     let reason = if hello["protocolVersion"].as_u64().unwrap_or_default() < 1 {
         Some("incompatible_protocol")
-    } else if !local && !password {
+    } else if !admitted {
         Some(if auth.is_null() {
             "password_required"
         } else {
@@ -96,7 +114,7 @@ async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<Value> {
     send(ws,session_frame("status",json!({"status":"server_info","protocolVersion":1,"serverId":host.server_id,
        "hostname":"Pilsner","version":env!("CARGO_PKG_VERSION"),"localCredentialAuth":true,"passwordConfigured":pass.is_some(),
        "features":{"workspaceMultiplicity":true,"projectList":true,"pilsnerProjection":true,"providersSnapshot":true,"terminalCollection":true,"terminal-restore-modes":true}}))).await?;
-    Ok(hello["capabilities"].clone())
+    Ok((hello["capabilities"].clone(), origin, session))
 }
 async fn handle(h: &Arc<Host>, m: &Value, watch: &mut HashSet<String>) -> Result<Value> {
     let req = &m["requestId"];
@@ -299,19 +317,25 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
     if *stop.borrow() {
         return;
     }
-    let Ok(capabilities) = authenticate(&mut ws, &h).await else {
+    let Ok((capabilities, origin, identity)) = authenticate(&mut ws, &h).await else {
         return;
     };
     let mut terminals: Option<TerminalBridge> = None;
     let mut files = pilsner_workspace_bridge::Session::default();
     let mut refresh = tokio::time::interval(Duration::from_secs(2));
     refresh.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut revalidate = tokio::time::interval(Duration::from_secs(5));
+    let authorized = |method: &str, input: &Value| {
+        h.policy
+            .authorize(origin, identity.as_deref(), method, input)
+    };
     let mut updates = h.events.subscribe();
     let mut watches = HashSet::new();
     let mut viewed = HashMap::<String, String>::new();
     loop {
         tokio::select! {
             _=stop.changed()=>break,
+            _=revalidate.tick()=>if authorized("connect",&Value::Null).is_err(){break;},
             _=refresh.tick(),if !files.is_idle()=>{
                 let Ok(roots)=workspace_roots(&h).await else {break;};
                 let reports=h.files.refresh(&mut files,&roots,std::slice::from_ref(&h.home)).await;
@@ -344,6 +368,11 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                         if v["type"]!="session"{continue;}
                         let m=&v["message"];
                         if m["type"]=="client_heartbeat"{continue;}
+                        let (method,input)=if m["type"]=="pilsner.request"{(m["action"].as_str().unwrap_or(""),&m["args"])}else{(m["type"].as_str().unwrap_or(""),m)};
+                        if let Err(e)=authorized(method,input){
+                            if send(&mut ws,protocol_error(&m["requestId"],&e.to_string())).await.is_err(){break;}
+                            continue;
+                        }
                         let kind=m["type"].as_str().unwrap_or("");
                         if kind=="subscription.release.request" && let Some(id)=m["subscriptionId"].as_str(){files.release(id);}
                         if kind.starts_with("fs.")||kind.starts_with("diff.")||kind.contains("checkout_diff")||matches!(kind,"file_explorer_request"|"checkout.diff.get.request"){
@@ -379,6 +408,7 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                         if !ok{break}
                     },
                     Message::Binary(bytes)=>{
+                        if authorized("terminal.input",&Value::Null).is_err(){break;}
                         if TerminalBridge::binary_access(&bytes).is_some() && let Some(bridge)=&mut terminals
                             && bridge.handle_binary(&bytes).await.is_err(){break}
                     },
