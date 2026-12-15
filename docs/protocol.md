@@ -26,6 +26,21 @@ Graphical queue item IDs use the original client ID when supplied, so the
 composer can resolve optimistic rows. CLI queue operations use the private
 dispatch ID. Both refer to the same row.
 
+The active agent and workspace directories accept a page of 1 to 200 rows.
+Use the returned nextCursor with unchanged filters and ordering. Cursors
+encode the sort boundary, so removing the last result does not skip the
+following page. Paging does not freeze concurrent edits. Subscribe on the
+first page; the socket remembers the IDs returned in matching continuation
+pages. Filtered live updates insert matching rows and remove rows previously
+visible to that subscription. The host tracks up to 65,536 IDs per view.
+Workspace and agent IDs, not directory paths, distinguish shared checkouts.
+
+An outstanding permission moves an agent into requiresAttention and an
+active workspace into needs_input. Internal helpers remain hidden.
+Workspace status uses stored activity and live permissions, without probing
+providers. Reconnect by fetching fresh pages. The older directory generation
+and incremental change log are not advertised.
+
 Script list and lifecycle messages are workspace-scoped. Only the host's
 trustedWorkspaces setting can authorize a configured command. Stopping a
 script preserves replay and exit status in the terminal worker. See

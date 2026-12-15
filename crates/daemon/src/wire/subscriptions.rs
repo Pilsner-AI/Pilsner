@@ -6,115 +6,38 @@ pub(super) struct Subscriptions {
     pub owned: bool,
     pub rewind: bool,
     pub timelines: HashMap<String, HashMap<String, (String, String)>>,
-    pub directories: HashMap<String, (String, bool)>,
+    pub directories: directory_live::Directories,
     pub events: HashMap<String, HashSet<String>>,
 }
 impl Subscriptions {
-    // A directory opened while this workspace was hidden has never seen its agents.
-    // Page them directly to the owning socket instead of flooding the host event bus.
-    pub async fn workspace_members(
-        &self,
-        h: &Host,
-        principal: &access::Principal,
-        ws: &mut WebSocket,
-        id: &str,
-    ) -> Result<()> {
-        if !self
-            .directories
-            .values()
-            .any(|(kind, _)| kind == "fetch_agents_request")
-        {
-            return Ok(());
-        }
-        let mut cursor = String::new();
-        loop {
-            let key = id.to_owned();
-            let (workspace, agents) = h
-                .db
-                .call(move |db| Ok((db.workspace(&key)?, db.workspace_agent_page(&key, &cursor)?)))
-                .await?;
-            let Some(last) = agents.last() else { break };
-            cursor = last.id.clone();
-            for agent in &agents {
-                principal.check(
-                    h.policy.as_ref(),
-                    "fetch_agent_request",
-                    &json!({"agentId":agent.id}),
-                )?;
-                let data = if workspace.archived {
-                    json!({"kind":"remove","agentId":agent.id})
-                } else {
-                    let mut item = snapshot(agent, &workspace);
-                    h.decorate(&mut item).await;
-                    json!({"kind":"upsert","agent":item})
-                };
-                let frame = session_frame("agent_update", data);
-                for (sub, (kind, background)) in &self.directories {
-                    if kind == "fetch_agents_request" && (*background || !agent.background) {
-                        deliver(ws, frame.clone(), if self.owned { sub } else { "" }).await?;
-                        if !self.owned {
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-        Ok(())
-    }
-
-    pub async fn workspace(
-        &self,
-        h: &Host,
-        principal: &access::Principal,
-        ws: &mut WebSocket,
-        id: &str,
-    ) -> Result<()> {
-        if !self
-            .directories
-            .values()
-            .any(|(k, _)| k == "fetch_workspaces_request")
-        {
-            return Ok(());
-        }
-        principal.check(
-            h.policy.as_ref(),
-            "fetch_workspace_request",
-            &json!({"workspaceId":id}),
-        )?;
-        let key = id.to_owned();
-        let (w, p, fields) =
-            h.db.call(move |db| {
-                let w = db.workspace(&key)?;
-                let p = db.project(&w.project_id)?;
-                let fields =
-                    if matches!(w.kind.as_str(), "worktree" | "local_checkout" | "checkout") {
-                        db.worktree_descriptors()?.remove(&key)
-                    } else {
-                        None
-                    };
-                Ok((w, p, fields))
-            })
-            .await?;
-        let payload = if w.archived {
-            json!({"kind":"remove","id":id})
-        } else {
-            json!({"kind":"upsert","workspace":managed::descriptor(&w,&p,fields.as_ref())})
-        };
-        for (sub, (kind, background)) in &self.directories {
-            if kind == "fetch_workspaces_request" && (*background || !w.background) {
-                deliver(ws, session_frame("workspace_update", payload.clone()), sub).await?;
-            }
-        }
-        Ok(())
-    }
     pub async fn agent(
-        &self,
+        &mut self,
         h: &Host,
         principal: &access::Principal,
         ws: &mut WebSocket,
         id: &str,
         ev: &Value,
     ) -> Result<()> {
+        let changed = ev.get("permission").is_some()
+            || matches!(
+                ev["kind"].as_str(),
+                Some(
+                    "completed"
+                        | "failed"
+                        | "cancelled"
+                        | "user_message"
+                        | "usage_updated"
+                        | "rewind"
+                        | "agent_created"
+                        | "agent_configured"
+                        | "agent_archived"
+                )
+            );
+        if changed {
+            self.directories
+                .agent(h, principal, ws, id, self.owned)
+                .await?;
+        }
         let selected = || {
             self.timelines
                 .iter()
@@ -180,26 +103,7 @@ impl Subscriptions {
             }
         }
         let viewed = selected().next().is_some();
-        let directory = self
-            .directories
-            .values()
-            .any(|(kind, _)| kind == "fetch_agents_request");
-        if (directory || (!self.owned && viewed))
-            && matches!(
-                ev["kind"].as_str(),
-                Some(
-                    "completed"
-                        | "failed"
-                        | "cancelled"
-                        | "user_message"
-                        | "usage_updated"
-                        | "rewind"
-                        | "agent_created"
-                        | "agent_configured"
-                        | "agent_archived"
-                )
-            )
-        {
+        if !self.owned && viewed && changed && !self.directories.watches(true) {
             principal.check(
                 h.policy.as_ref(),
                 "fetch_agent_request",
@@ -214,24 +118,14 @@ impl Subscriptions {
                     json!({"kind":"upsert","agent":agent})
                 },
             );
-            if !self.owned {
-                send(ws, frame).await?;
-            } else {
-                for (sub, (kind, background)) in &self.directories {
-                    if kind == "fetch_agents_request"
-                        && (*background || agent["background"] != true)
-                    {
-                        deliver(ws, frame.clone(), sub).await?;
-                    }
-                }
-            }
+            send(ws, frame).await?;
         }
         Ok(())
     }
 
     pub fn release(&mut self, id: &str) {
         self.timelines.remove(id);
-        self.directories.remove(id);
+        self.directories.release(id);
         self.events.remove(id);
     }
 
@@ -239,7 +133,7 @@ impl Subscriptions {
         self.timelines.len() + self.directories.len() + self.events.len() >= 64
     }
 
-    pub fn register(&mut self, m: &Value, reply: &mut Value) {
+    pub fn register(&mut self, m: &Value, reply: &mut Value) -> Result<()> {
         let kind = m["type"].as_str().unwrap_or("");
         let payload = &mut reply["message"]["payload"];
         match kind {
@@ -258,18 +152,15 @@ impl Subscriptions {
                     self.events.insert(id.to_owned(), events);
                 }
             }
-            "fetch_agents_request" | "fetch_workspaces_request" if m["subscribe"].is_object() => {
-                let sub = pilsner_domain::id("sub");
-                let background =
-                    m["includeBackground"] == true || m["filter"]["includeBackground"] == true;
-                payload["subscriptionId"] = json!(sub);
-                self.directories.insert(sub, (kind.to_owned(), background));
+            "fetch_agents_request" | "fetch_workspaces_request" => {
+                self.directories.register(m, reply, self.owned)?;
             }
             "workspace.setup.subscribe.request" => {
                 payload["subscriptionId"] = json!(pilsner_domain::id("sub"))
             }
             _ => (),
         }
+        Ok(())
     }
 
     pub fn listeners<'a>(&'a self, kind: &'a str) -> impl Iterator<Item = &'a str> {

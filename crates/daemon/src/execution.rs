@@ -86,10 +86,12 @@ impl Host {
         let permission_events = self.events.clone();
         let pending = worker.pending.clone();
         let aid = a.id.clone();
+        let workspace = a.workspace_id.clone();
         tokio::spawn(async move {
             while let Some(event) = permissions.recv().await {
                 pending.update(&event);
                 let _ = permission_events.send(json!({"agentId":aid,"permission":event}));
+                let _ = permission_events.send(json!({"workspaceChanged":workspace}));
             }
         });
         tokio::spawn(async move {
@@ -162,6 +164,9 @@ impl Host {
             };
             self.queue_changed(id);
             let _ = self.events.send(serde_json::to_value(event)?);
+            let _ = self
+                .events
+                .send(json!({"workspaceChanged":worker.launch["workspaceId"]}));
             worker.runtime.send(prompt, SendBehavior::Queue).await?;
             drop(dispatch);
             let mut verify = tokio::time::interval(Duration::from_secs(1));
@@ -219,6 +224,9 @@ impl Host {
                     .await?;
                 let _ = self.events.send(serde_json::to_value(row)?);
                 if terminal {
+                    let _ = self
+                        .events
+                        .send(json!({"workspaceChanged":worker.launch["workspaceId"]}));
                     self.queue_changed(id);
                     break;
                 }

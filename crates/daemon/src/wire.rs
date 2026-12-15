@@ -3,6 +3,7 @@ use crate::access::Origin;
 use crate::dispatch::Discovery;
 mod archive;
 mod directory;
+mod directory_live;
 mod hello;
 pub(super) mod managed;
 mod queue;
@@ -63,9 +64,6 @@ fn snapshot(a: &Agent, w: &Workspace) -> Value {
         result["lastUsage"] = usage.clone();
     }
     result
-}
-fn page(total: usize) -> Value {
-    json!({"nextCursor":null,"prevCursor":null,"hasMore":false,"totalCount":total})
 }
 fn protocol_error(id: &Value, message: &str) -> Value {
     session_frame(
@@ -377,14 +375,7 @@ async fn handle(
             };
             let mut entries = Vec::with_capacity(history.entries.len());
             for row in history.entries {
-                let mut agent = snapshot(&row.agent, &row.workspace);
-                h.decorate(&mut agent).await;
-                let git = row.project.kind == "git";
-                entries.push(json!({"agent":agent,"project":{
-                    "projectKey":row.project.id,"projectName":row.project.name,"workspaceName":row.workspace.name,
-                    "checkout":{"cwd":row.workspace.cwd,"isGit":git,"currentBranch":row.branch.filter(|_|git),
-                    "remoteUrl":null,"isPaseoOwnedWorktree":false,"mainRepoRoot":null}
-                }}));
+                entries.push(directory::agent_item(h, row).await);
             }
             principal.check(h.policy.as_ref(), kind, m)?;
             Ok(frame(
@@ -502,64 +493,16 @@ async fn handle(
                 json!({"projects":projects.iter().map(project).collect::<Vec<_>>()}),
             ))
         }
-        "fetch_workspace_request" | "fetch_workspaces_request" => {
-            let show = m["includeBackground"] == true;
-            let (projects, workspaces, descriptors) =
-                h.db.call(|db| {
-                    Ok((
-                        db.projects()?,
-                        db.workspaces(false)?,
-                        db.worktree_descriptors()?,
-                    ))
-                })
-                .await?;
-            let parents: HashMap<_, _> = projects.iter().map(|p| (&p.id, p)).collect();
-            let entries = workspaces
-                .iter()
-                .filter(|w| show || !w.background)
-                .filter_map(|w| {
-                    parents
-                        .get(&w.project_id)
-                        .map(|p| managed::descriptor(w, p, descriptors.get(&w.id)))
-                })
-                .collect::<Vec<_>>();
-            if kind == "fetch_workspace_request" {
-                let item = entries.iter().find(|v| v["id"] == m["workspaceId"]);
-                return Ok(frame(
-                    "fetch_workspace_response",
-                    json!({"workspace":item,"error":null}),
-                ));
-            }
-            let occupied: HashSet<_> = workspaces.iter().map(|w| &w.project_id).collect();
-            let empty = projects
-                .iter()
-                .filter(|p| !occupied.contains(&p.id))
-                .map(project)
-                .collect::<Vec<_>>();
-            Ok(frame(
-                "fetch_workspaces_response",
-                json!({"entries":entries,"emptyProjects":empty,"pageInfo":page(entries.len())}),
-            ))
-        }
-        "fetch_agents_request" => {
-            let show = m["includeBackground"] == true;
-            let (agents, workspaces, projects) =
-                h.db.call(|db| Ok((db.agents(false)?, db.workspaces(false)?, db.projects()?)))
-                    .await?;
-            let work: HashMap<_, _> = workspaces.iter().map(|w| (&w.id, w)).collect();
-            let parents: HashMap<_, _> = projects.iter().map(|p| (&p.id, p)).collect();
-            let mut entries=agents.iter().filter(|a|show||!a.background).filter_map(|a|{
-             let w=work.get(&a.workspace_id)?;
-             let p=parents.get(&w.project_id)?;
-             Some(json!({"agent":snapshot(a,w),"project":{"projectKey":p.id,"projectName":p.name,"workspaceName":w.name,"checkout":{"cwd":w.cwd,"isGit":p.kind=="git","currentBranch":null,"remoteUrl":null,"isPaseoOwnedWorktree":false,"mainRepoRoot":null}}}))
-          }).collect::<Vec<_>>();
-            for entry in &mut entries {
-                h.decorate(&mut entry["agent"]).await;
-            }
-            Ok(frame(
-                "fetch_agents_response",
-                json!({"entries":entries,"pageInfo":page(entries.len())}),
-            ))
+        "fetch_workspace_request" | "fetch_workspaces_request" | "fetch_agents_request" => {
+            let payload = directory::fetch(h, m).await;
+            principal.check(h.policy.as_ref(), kind, m)?;
+            Ok(match payload {
+                Ok(data) => frame(&kind.replace("request", "response"), data),
+                Err(e) => frame(
+                    "rpc_error",
+                    json!({"requestType":kind,"error":e.to_string()}),
+                ),
+            })
         }
         _ => anyhow::bail!("unsupported request {kind}"),
     }
@@ -640,8 +583,8 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                     continue;
                 }
                 if let Some(id)=ev["workspaceChanged"].as_str(){
-                    if subs.workspace(&h,&principal,&mut ws,id).await.is_err(){break;}
-                    if ev["archiveChanged"]=="workspaces" && subs.workspace_members(&h,&principal,&mut ws,id).await.is_err(){break;}
+                    if subs.directories.workspace(&h,&principal,&mut ws,id).await.is_err(){break;}
+                    if ev["archiveChanged"]=="workspaces" && subs.directories.workspace_members(&h,&principal,&mut ws,id,subs.owned).await.is_err(){break;}
                     if let Some(scope)=ev["archiveChanged"].as_str()
                         && archives.update(&h,&principal,&mut ws,(scope=="agents").then_some(id)).await.is_err(){break;}
                     continue;
@@ -809,7 +752,8 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                             Err(e)=>protocol_error(&m["requestId"],&e.to_string())
                         };
                         if !subs.rewind && kind=="fetch_agent_timeline_request" && let Some(payload)=reply["message"]["payload"].as_object_mut(){payload.remove("retirements");}
-                        if reply["message"]["type"]!="error" {subs.register(m,&mut reply);}
+                        if !matches!(reply["message"]["type"].as_str(),Some("error"|"rpc_error"))
+                            && subs.register(m,&mut reply).is_err(){break;}
                         let terminate=m["type"]=="pilsner.request"&&m["action"]=="daemon.stop";
                         let ok=send(&mut ws,reply).await.is_ok();
                         if terminate{h.request_stop();break}

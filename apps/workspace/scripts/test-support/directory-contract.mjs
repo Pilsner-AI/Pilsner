@@ -214,13 +214,13 @@ export async function directoryContract({
 
     const watch = { subscribe: {} };
     const leftWs = (
-      await fetchWorkspaces(left, { query: `${prefix} A`, cwd }, watch)
+      await fetchWorkspaces(left, { query: `${prefix} quartz`, cwd }, watch)
     ).subscriptionId;
     const rightWs = (
       await fetchWorkspaces(
         right,
         {
-          query: `${prefix} B`,
+          query: `${prefix} zephyr`,
           projectId: beta.projectId,
           includeBackground: true,
         },
@@ -241,14 +241,15 @@ export async function directoryContract({
     assert.equal(new Set([leftWs, rightWs, leftAg, rightAg]).size, 4);
     await release(right, leftAg);
 
-    const leftNewWorkspace = await createWorkspace(`${prefix} A live`);
+    // Single letters can legitimately match random project IDs and paths.
+    const leftNewWorkspace = await createWorkspace(`${prefix} Quartz live`);
     const hiddenLeft = await createWorkspace(
-      `${prefix} A hidden live`,
+      `${prefix} Quartz hidden live`,
       cwd,
       true,
     );
     const rightNewWorkspace = await createWorkspace(
-      `${prefix} B live`,
+      `${prefix} Zephyr live`,
       cwd,
       true,
     );

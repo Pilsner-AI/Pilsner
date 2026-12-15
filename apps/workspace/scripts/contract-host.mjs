@@ -12,6 +12,7 @@ import {connection,queueContract,snapshotContract} from "./test-support/queue-co
 import {scriptsContract} from "./test-support/scripts-contract.mjs";
 import {helloContract} from "./test-support/hello-contract.mjs";
 import {archiveContract} from "./test-support/archive-contract.mjs";
+import {directoryContract} from "./test-support/directory-contract.mjs";
 
 const home=mkdtempSync(join(tmpdir(),"pilsner-contract-"));
 const cli=(...args)=>JSON.parse(execFileSync(resolve(process.argv[2]),["--json","--home",home,...args],{timeout:15000,env:{PATH:process.env.PATH,HOME:home}}));
@@ -175,6 +176,17 @@ try{
   assert.deepEqual(cli("agent","inspect",agent.id).lastUsage,latest);
   console.log("PASS: live provider context, sparse replacement, turn completion and persisted agent usage.");
   const {agent:review}=await rpc("agent.create.request",{config:{cwd,provider:"review"},workspaceId:workspace.id});
+  const attention=await connection(listen,hello);
+  const workspaceWatch=await attention.rpc("fetch_workspaces_request",{filter:{cwd},subscribe:{}});
+  const needsInput=()=>attention.take(({message})=>message?.type==="workspace_update" &&
+    message.payload.subscriptionId===workspaceWatch.subscriptionId &&
+    message.payload.workspace?.id===workspace.id && message.payload.workspace.status==="needs_input");
+  const waitingForReview=await attention.rpc("fetch_agents_request",{
+    filter:{workspaceId:workspace.id,requiresAttention:true},subscribe:{},
+  });
+  assert.deepEqual(waitingForReview.entries,[]);
+  const attentionChange=kind=>attention.take(({message})=>message?.type==="agent_update" &&
+    message.payload.subscriptionId===waitingForReview.subscriptionId && message.payload.kind===kind);
   await rpc("agent.timeline.set_subscription.request",{agentIds:[review.id]});
   await rpc("send_agent_message_request",{agentId:review.id,text:"review",messageId:randomUUID()});
   async function permissionMessage(type) {
@@ -186,6 +198,9 @@ try{
     }
   }
   const {request}=await permissionMessage("agent_permission_request");
+  assert.equal((await attentionChange("upsert")).payload.agent.id,review.id);
+  assert.equal((await needsInput()).payload.workspace.id,workspace.id);
+  assert.equal((await rpc("fetch_workspace_request",{workspaceId:workspace.id})).workspace.status,"needs_input");
   assert.equal(request.provider,"review");
   const pending=(await rpc("fetch_agent_request",{agentId:review.id})).agent.pendingPermissions;
   assert.deepEqual(pending.map(p=>p.id),[request.id]);
@@ -194,9 +209,12 @@ try{
   WSInboundMessageSchema.parse(deny);
   ws.send(JSON.stringify(deny));
   const resolved=await permissionMessage("agent_permission_resolved");
+  assert.equal((await attentionChange("remove")).payload.agentId,review.id);
+  attention.close();
   assert.equal(resolved.requestId,request.id);
   assert.equal(resolved.resolution.behavior,"deny");
   cli("wait",review.id);
+  assert.notEqual((await rpc("fetch_workspace_request",{workspaceId:workspace.id})).workspace.status,"needs_input");
   assert.deepEqual((await rpc("fetch_agent_request",{agentId:review.id})).agent.pendingPermissions,[]);
   const {terminal}=await rpc("create_terminal_request",{cwd,workspaceId:workspace.id,command:"/bin/sh"});
   const terminalId=terminal.id;
@@ -310,6 +328,7 @@ try{
   }
   assert.equal((await rpc("checkout_commit_request",{cwd:home,addAll:true})).success,false);
   await archiveContract({listen,hello,cli,cwd,workspaceId:workspace.id});
+  await directoryContract({listen,hello,cli,cwd,workspaceId:workspace.id});
   console.log("PASS: isolated worktree, idempotent branch creation, safe commit, checkout status and private home refusal.");
   console.log("PASS: real PTY interactive input, binary output, disconnect, reattach and kill.");
   console.log("PASS: pinned v0.21.3 schema accepted host hello, config, directory, provider, chat and timeline frames.");

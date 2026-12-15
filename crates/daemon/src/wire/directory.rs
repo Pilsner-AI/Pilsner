@@ -1,6 +1,95 @@
 use super::*;
 use crate::dispatch::string;
+use pilsner_storage::{HistoryRow, WorkspaceRow};
 use std::path::Path;
+
+pub(super) fn workspace_item(row: WorkspaceRow) -> Value {
+    let mut item = managed::descriptor(&row.workspace, &row.project, row.fields.as_ref());
+    item["activityAt"] = json!(row.activity_at);
+    item["status"] = json!(row.status);
+    item
+}
+
+pub(super) async fn agent_item(h: &Host, row: HistoryRow) -> Value {
+    let mut agent = snapshot(&row.agent, &row.workspace);
+    h.decorate(&mut agent).await;
+    let git = row.project.kind == "git";
+    json!({"agent":agent,"project":{
+        "projectKey":row.project.id,"projectName":row.project.name,"workspaceName":row.workspace.name,
+        "checkout":{"cwd":row.workspace.cwd,"isGit":git,"currentBranch":row.branch.filter(|_|git),
+        "remoteUrl":null,"isPaseoOwnedWorktree":managed::is_managed(&h.home,&row.workspace),"mainRepoRoot":null}
+    }})
+}
+
+pub(super) async fn attention(h: &Host) -> Vec<String> {
+    h.workers
+        .lock()
+        .await
+        .iter()
+        .filter(|(_, worker)| worker.pending.count() > 0)
+        .map(|(id, _)| id.clone())
+        .collect()
+}
+
+fn page(next: Option<String>) -> Value {
+    json!({"hasMore":next.is_some(),"nextCursor":next,"prevCursor":null})
+}
+
+pub(super) async fn fetch(h: &Host, m: &Value) -> Result<Value> {
+    ensure!(
+        serde_json::to_vec(m)?.len() <= 128 * 1024,
+        "directory request exceeds size limit"
+    );
+    if let Some(sub) = m.get("subscribe") {
+        ensure!(sub.is_object(), "invalid directory subscription");
+    }
+    let request = m.clone();
+    match m["type"].as_str() {
+        Some("fetch_workspace_request") => {
+            let id = string(m, "workspaceId")?;
+            let waiting = attention(h).await;
+            let row =
+                h.db.call(move |db| {
+                    db.workspace_directory_member_with_attention(
+                        &id,
+                        &json!({"includeBackground":true}),
+                        &waiting,
+                    )
+                })
+                .await?;
+            Ok(json!({"workspace":row.map(workspace_item),"error":null}))
+        }
+        Some("fetch_workspaces_request") => {
+            let waiting = attention(h).await;
+            let result =
+                h.db.call(move |db| db.workspace_directory_with_attention(&request, &waiting))
+                    .await?;
+            let items = result
+                .entries
+                .into_iter()
+                .map(workspace_item)
+                .collect::<Vec<_>>();
+            let empty = result
+                .empty_projects
+                .iter()
+                .map(project)
+                .collect::<Vec<_>>();
+            Ok(json!({"entries":items,"emptyProjects":empty,"pageInfo":page(result.next)}))
+        }
+        Some("fetch_agents_request") => {
+            let waiting = attention(h).await;
+            let result =
+                h.db.call(move |db| db.agent_directory(&request, &waiting))
+                    .await?;
+            let mut entries = Vec::with_capacity(result.entries.len());
+            for row in result.entries {
+                entries.push(agent_item(h, row).await);
+            }
+            Ok(json!({"entries":entries,"pageInfo":page(result.next)}))
+        }
+        _ => anyhow::bail!("unknown directory"),
+    }
+}
 
 pub(super) async fn checkout(h: &Host, m: &Value) -> Result<Value> {
     let cwd = string(m, "cwd")?;

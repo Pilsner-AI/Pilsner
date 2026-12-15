@@ -9922,9 +9922,11 @@
     "capability": "workspace_update",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/test-support/directory-contract.mjs"
+    ]
   },
   {
     "id": "WIRE-0531C41F9430",
@@ -10715,7 +10717,8 @@
     "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
-      "apps/workspace/scripts/contract-host.mjs"
+      "apps/workspace/scripts/contract-host.mjs",
+      "apps/workspace/scripts/test-support/directory-contract.mjs"
     ]
   },
   {
@@ -11714,7 +11717,8 @@
     "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
-      "apps/workspace/scripts/contract-host.mjs"
+      "apps/workspace/scripts/contract-host.mjs",
+      "apps/workspace/scripts/test-support/directory-contract.mjs"
     ]
   },
   {
@@ -12614,9 +12618,11 @@
     "capability": "agent_update",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/test-support/directory-contract.mjs"
+    ]
   },
   {
     "id": "WIRE-933ABE5408B1",
@@ -13461,7 +13467,8 @@
     "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
-      "apps/workspace/scripts/contract-host.mjs"
+      "apps/workspace/scripts/contract-host.mjs",
+      "apps/workspace/scripts/test-support/directory-contract.mjs"
     ]
   },
   {
@@ -14156,7 +14163,8 @@
     "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
-      "apps/workspace/scripts/contract-host.mjs"
+      "apps/workspace/scripts/contract-host.mjs",
+      "apps/workspace/scripts/test-support/directory-contract.mjs"
     ]
   },
   {

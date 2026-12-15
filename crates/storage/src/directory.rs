@@ -185,13 +185,17 @@ const BASE: &str = "
            p.name,p.root,p.kind,w.metadata,
            nullif(max(coalesce(json_extract(w.metadata,'$.createdAt'),''),
                       coalesce(json_extract(w.metadata,'$.updatedAt'),''),
-                      coalesce((SELECT max(a.updated) FROM agents a WHERE a.workspace_id=w.id AND a.archived=0),''),
-                      coalesce((SELECT max(t.at) FROM agents a JOIN timeline t ON t.agent_id=a.id
-                                WHERE a.workspace_id=w.id AND t.kind='user_message' AND t.retired_by IS NULL),'')), '') AS activity,
-           coalesce((SELECT min(CASE a.status WHEN 'needs_input' THEN 0 WHEN 'error' THEN 1
+                      coalesce((SELECT max(a.updated) FROM agents a WHERE a.workspace_id=w.id AND a.archived=0
+                                AND a.internal=0 AND (w.background OR NOT a.background)),''),
+                      coalesce((SELECT max((SELECT t.at FROM timeline t WHERE t.agent_id=a.id
+                                AND t.kind='user_message' AND t.retired_by IS NULL ORDER BY t.seq DESC LIMIT 1))
+                                FROM agents a WHERE a.workspace_id=w.id AND a.internal=0
+                                AND (w.background OR NOT a.background)),'')), '') AS activity,
+           coalesce((SELECT min(CASE WHEN a.id IN (SELECT value FROM json_each(?7)) THEN 0 ELSE CASE a.status WHEN 'needs_input' THEN 0 WHEN 'error' THEN 1
                        WHEN 'failed' THEN 1 WHEN 'running' THEN 2 WHEN 'initializing' THEN 3
-                       WHEN 'waiting' THEN 3 WHEN 'attention' THEN 4 ELSE 5 END)
-                     FROM agents a WHERE a.workspace_id=w.id AND a.archived=0),5) AS status_priority,
+                       WHEN 'waiting' THEN 3 WHEN 'attention' THEN 4 ELSE 5 END END)
+                     FROM agents a WHERE a.workspace_id=w.id AND a.archived=0 AND a.internal=0
+                       AND (w.background OR NOT a.background)),5) AS status_priority,
            lower(w.name) AS name_sort, lower(w.project_id) AS project_sort
     FROM workspaces w JOIN projects p ON p.id=w.project_id
     WHERE w.archived=0 AND (?1 OR w.background=0 OR w.id=?2)
@@ -205,7 +209,7 @@ fn select() -> String {
     )
 }
 
-fn parameters(filter: &Filter, id: Option<&str>) -> Vec<Sql> {
+fn parameters(filter: &Filter, id: Option<&str>, attention: &str) -> Vec<Sql> {
     fn text(value: Option<&str>) -> Sql {
         value.map_or(Sql::Null, |value| Sql::Text(value.to_owned()))
     }
@@ -224,6 +228,7 @@ fn parameters(filter: &Filter, id: Option<&str>) -> Vec<Sql> {
         text(cwd),
         text(prefix.as_deref()),
         text(id),
+        text(Some(attention)),
     ]
 }
 
@@ -414,6 +419,14 @@ fn seek(sorts: &[Sort], cursor: &Cursor, values: &mut Vec<Sql>) -> String {
 
 impl Store {
     pub fn workspace_directory(&self, request: &Value) -> Result<WorkspacePage> {
+        self.workspace_directory_with_attention(request, &[])
+    }
+    pub fn workspace_directory_with_attention(
+        &self,
+        request: &Value,
+        attention: &[String],
+    ) -> Result<WorkspacePage> {
+        let attention = serde_json::to_string(attention)?;
         let request = Request::parse(request, true)?;
         let filter = &request.filter;
         let ranked = request.sort.is_empty() && filter.query.is_some();
@@ -460,7 +473,7 @@ impl Store {
         let mut entries = Vec::with_capacity(limit + 1);
         let mut next = None;
         'ranks: for current_rank in cursor.as_ref().map_or(0, |cursor| cursor.rank)..=max_rank {
-            let mut values = parameters(filter, None);
+            let mut values = parameters(filter, None, &attention);
             let after = cursor
                 .as_ref()
                 .filter(|cursor| cursor.rank == current_rank)
@@ -527,9 +540,23 @@ impl Store {
         id: &str,
         request: &Value,
     ) -> Result<Option<WorkspaceRow>> {
+        self.workspace_directory_member_with_attention(id, request, &[])
+    }
+    pub fn workspace_directory_member_with_attention(
+        &self,
+        id: &str,
+        request: &Value,
+        attention: &[String],
+    ) -> Result<Option<WorkspaceRow>> {
         let request = Request::parse(request, false)?;
-        let mut stmt = self.0.prepare(&select())?;
-        let mut rows = stmt.query(params_from_iter(parameters(&request.filter, Some(id))))?;
+        let mut stmt = self
+            .0
+            .prepare_cached(&format!("{} WHERE id=?6", select()))?;
+        let mut rows = stmt.query(params_from_iter(parameters(
+            &request.filter,
+            Some(id),
+            &serde_json::to_string(attention)?,
+        )))?;
         let entry = rows.next()?.map(row).transpose()?;
         Ok(entry.filter(|entry| rank(request.filter.query.as_deref(), entry).is_some()))
     }
