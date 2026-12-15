@@ -67,7 +67,11 @@ fn diagnostic(entry: &Entry, generated_at: &str, max_age: Duration) -> Value {
                 );
                 (
                     "Last catalog refresh failed",
-                    freshness.unwrap_or("No cached catalog"),
+                    if freshness.is_some() {
+                        "Stale (retained last good catalog)"
+                    } else {
+                        "No cached catalog"
+                    },
                 )
             }
             (Status::Loading, _, _) => {
@@ -177,7 +181,7 @@ mod tests {
         );
 
         entry.error = Some(format!("/home/private/bin {PRIVATE}"));
-        entry.fetched_at = Some("2026-12-15T16:58:00Z".into());
+        // A failed refresh invalidates even a recent successful catalog.
         let value = diagnostic(&entry, NOW, MAX_AGE);
         let text = value["diagnostic"].as_str().unwrap();
         assert!(text.contains("Status: Last catalog refresh failed"));

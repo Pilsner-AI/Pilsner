@@ -1,6 +1,8 @@
 //! Pilsner host supervisor and command line client.
 mod links;
+mod permit;
 mod prompt_input;
+mod provider_views;
 mod rpc_input;
 mod schedule;
 mod script;
@@ -97,6 +99,9 @@ enum Command {
         #[arg(long, default_value_t=25, value_parser=clap::value_parser!(u16).range(1..=100))]
         limit: u16,
     },
+    /// Review and decide pending requests visible to this local session.
+    #[command(subcommand)]
+    Permit(permit::Permit),
     /// Inspect and decide one-time requests from a running provider.
     #[command(subcommand)]
     Permission(Permission),
@@ -388,11 +393,24 @@ enum Provider {
         #[arg(long)]
         report: Vec<String>,
     },
-    #[command(alias = "ls")]
+    /// Show the raw provider snapshot including cached models.
     List {
         #[arg(long)]
         workspace: Option<String>,
     },
+    /// List provider availability and modes.
+    Ls {
+        #[arg(long)]
+        workspace: Option<String>,
+    },
+    /// List the models offered by a provider.
+    Models {
+        provider: String,
+        #[arg(long)]
+        thinking: bool,
+    },
+    /// Explain a provider's availability without starting it.
+    Diagnostic { provider: String },
     /// Re-query selected provider model catalogs; omit names to refresh all enabled probes.
     Refresh {
         #[arg(long)]
@@ -878,6 +896,16 @@ async fn connected(
                 args["reportIds"] = json!(report);
             }
             ("provider.usage", args)
+        }
+        Command::Permit(op) => return permit::execute(client, op, cli.json).await,
+        Command::Provider(Provider::Ls { workspace }) => {
+            return provider_views::ls(client, workspace, cli.json).await;
+        }
+        Command::Provider(Provider::Models { provider, thinking }) => {
+            return provider_views::models(client, provider, thinking, cli.json).await;
+        }
+        Command::Provider(Provider::Diagnostic { provider }) => {
+            return provider_views::diagnostic(client, provider, cli.json).await;
         }
         Command::Provider(Provider::List { workspace }) => {
             ("provider.list", json!({"workspaceId":workspace}))

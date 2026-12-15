@@ -111,6 +111,10 @@ try{
   assert.equal(catalog.entries.find(e=>e.provider==="codex").status,"ready");
   await rpc("list_provider_models_request",{cwd,provider:"codex"});
   await rpc("list_provider_modes_request",{cwd,provider:"codex"});
+  const report=await rpc("provider_diagnostic_request",{provider:"codex"});
+  assert.equal(report.provider,"codex");
+  assert.match(report.diagnostic,/Status:/);
+  assert.ok(!report.diagnostic.includes(home) && !report.diagnostic.includes(fixture));
   const firstId=randomUUID();
   const create={config:{cwd,provider:"codex"},workspaceId:workspace.id,initialPrompt:"first",clientMessageId:firstId,idempotencyKey:randomUUID()};
   const legacy=await rpc("create_agent_request",create);

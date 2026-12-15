@@ -22,6 +22,7 @@ mod mcp_permissions;
 mod permissions;
 mod profiles;
 mod prompts;
+mod provider_diagnostic;
 mod provider_options;
 mod provider_tools;
 mod recovery;

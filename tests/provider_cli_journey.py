@@ -147,7 +147,9 @@ def exercise(binary, root):
         assert count_probes(sample) == before + 1
         stale = {row["provider"]: row for row in cli("list", native=True)["providers"]}[sample]
         assert stale["models"] and stale.get("error"), stale
-        diagnostic(sample, "available", "ready", "error", "stale")
+        report = diagnostic(sample, "failed")
+        assert "Cache: Stale" in report and "Models: 2" in report, report
+        assert count_probes(sample) == before + 1
         print("PASS: provider CLI rows, normalized IDs, diagnostics and cached model fallback")
 
 

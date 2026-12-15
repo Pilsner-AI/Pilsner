@@ -488,6 +488,8 @@ fn classify(method: &str) -> Option<Action> {
         | "mcp.change_request.subscribe"
         | "mcp.change_request.unsubscribe" => Action::ToolRequest,
         "provider.list"
+        | "provider.diagnostic"
+        | "provider_diagnostic_request"
         | "provider.tools.list"
         | "provider.tools.profiles"
         | "host.directory"
@@ -613,6 +615,8 @@ mod tests {
     fn automation_workspace_tools_inherit_the_existing_read_and_write_policy() {
         for method in [
             "workspace.discover",
+            "provider.diagnostic",
+            "provider_diagnostic_request",
             "provider.tools.profiles",
             "host.directory",
             "workspace.inspect",

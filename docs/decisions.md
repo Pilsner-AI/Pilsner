@@ -2,6 +2,9 @@
 
 - Private integration on main, local worker branches. No milestone PR requirement.
 - Keep existing Paseo installations independent. Only import into a fresh home.
+- Keep the storefront in commercial/site while the Rust billing server
+  embeds it. The public preview exports only static assets and is independent
+  of checkout. Separate the repository if publishing ownership or access diverges.
 - Fixed reference: Paseo 0.21.3 and Hub 0.12.0, with a 0.20.1 migration fixture.
 - Preserve the Expo presentation on desktop, web and mobile. Isolate Chromium
   browser content. Use Rust for process, protocol, storage and service ownership.

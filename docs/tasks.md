@@ -8,16 +8,21 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
 | M0.09 Dependency remediation | Active | Dependency worker / coordinator | Review 29 Dependabot PRs and 369 open alerts (5 critical, 155 high, 159 medium, 50 low on Dec 15); verify lockfile and packaged client fixes against the actual GitHub results. |
-| Operations: Microsoft 365 | Active | Coordinator / owner sign-in | Identify the admin tenant, verify pilsner.app in Cloudflare, provision one shared inbox with the six requested addresses, verify routing, DKIM, SPF and DMARC, and test catch-all delivery without affecting other domains. |
-| Operations: business access | Pending | Coordinator / owner | Assign access to the shared inbox only to identified principals. Confirm business-agent access requirements before granting independent sending authority. |
+| Operations: Microsoft 365 | Active | Coordinator | Domain verified; shared mailbox, aliases, scoped redirect, MX, SPF, Autodiscover, DKIM selectors and DMARC published. Await Exchange DKIM validation and test actual delivery to a known and an unrecognized recipient. |
+| Operations: Hermes | Deferred | Owner | Provision bot access on a separate machine when requested. No agent or Send As grant is currently required. |
 | M8.09 Website | Active | Coordinator | Keep commercial/site in the private repo, verify its standalone export and deployment boundary. Public launch remains separate. |
-| M2.17 Permission commands | Active | Runtime and fixture workers / coordinator | Wire scoped permission decisions, redaction and bulk snapshot handling. Verify the provider's native replies and rejected unsupported options. |
-| M2.17 Provider commands | Active | CLI, host and fixture workers / coordinator | Exercise provider listing, model thinking choices and private diagnostics through Rust and the pinned client codec. |
+| M2.17 Permission options | Pending | Coordinator | Verify provider-specific input changes, denial messages and same-turn interrupt before offering those options. |
 | M0.09 Cargo updates | Blocked | Coordinator | Job 152695052728 lost the updater image after pulling it. GitHub declined a rerun of this dynamic workflow. Confirm the next Cargo job resolves all configured roots. |
-| M0.08 GitHub Actions | Active | Coordinator | Verify the revised browser archive contract and full integration on the transferred repository. |
+| M0.08 GitHub Actions | Active | Coordinator | Qualify the next integrated Rust commands, export, browser, package and dependency changes against the transferred repository. |
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
+
+- Mail: Microsoft Graph verified the domain and Exchange confirmed one shared mailbox with six addresses and an explicit FullAccess grant for the requested user. Both authoritative and public DNS resolvers returned the new mail records.
+- Dependencies: merged #7 locally (checksums compared to RubyGems), updated GPUI cross-spawn in 894e815 and applied five narrow root npm lock updates in 9cca190. Clean install, unchanged regeneration and targeted npm smoke tests passed. EAS CLI's old archive dependency still needs a compatible parent upgrade.
+
+- M0.08 `771c1c2`: GitHub Actions run 49588496736 passed the selected core, managed host, browser and independent Community jobs. Packaging was not selected.
+- M2.17 Provider and permit CLI: 13 Rust tests, four local CLI/MCP journeys, pinned contract, build, formatting and strict Clippy passed. See evidence/provider-permit-cli-02.log.
 
 - M2.19 Script ls, start and stop: shared roots, exact script names, permissions, real service response and shutdown, human and JSON output, negotiation and pinned wire contract passed. See evidence/script-cli-01.log and evidence/script-cli-exact-02.log.
 

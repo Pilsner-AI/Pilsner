@@ -5,6 +5,18 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Run 49588496736 on 771c1c2 was green including the browser archive check,
+core, managed host and Community checks. Packages were skipped by routing.
+
+Provider and permission integration passed 13 Rust tests, four offline journeys,
+the pinned client contract, formatting, locked build and strict Clippy. Model
+selection survived a failed refresh. The original check caught an ambiguous
+freshness label when a recent successful result survived a later error.
+The corrected host reports a stale retained catalog and does not probe from
+diagnostics. Decisions used real callbacks from a synthetic provider,
+including a batch, scoped callers, ambiguous prefixes and replay refusal.
+See evidence/provider-permit-cli-02.log. No vendor account was used.
+
 GitHub's Community export job 152706094619 on 771c1c2 verified the
 exact file set and checksums for 6,515 files before and after the build.
 It resolved 27 internal manifests and passed 31 offline journeys.

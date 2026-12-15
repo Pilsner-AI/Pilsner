@@ -45,6 +45,11 @@ Use `workspace pin`, `workspace unpin` and `workspace inspect` with that ID.
 Titles, pins and labels belong to the workspace even when two workspaces
 share a directory.
 
+Run `pilsner provider ls` to see provider availability and modes. Use
+`pilsner provider models codex --thinking` for model IDs and reasoning options.
+`pilsner provider diagnostic codex` checks the executable and cached catalog
+without launching the provider. It excludes paths, raw errors and environment values.
+
 Use `pilsner provider list --workspace WORKSPACE_ID` to inspect cached provider
 models, modes and availability. Run `pilsner provider refresh --workspace WORKSPACE_ID codex`
 to probe just Codex with that working directory. A failed probe keeps the previous
@@ -144,6 +149,14 @@ Use `pilsner search WORKSPACE_ID QUERY` for file contents. Add `--scope paths`
 or `--scope conversations` to change indexes. Use `pilsner permission list AGENT_ID`
 to inspect a waiting request and `pilsner permission resolve AGENT_ID REQUEST_ID deny`
 to refuse it. The other choices are `allow-once` and `cancel`, when supported.
+
+For a redacted local overview, use `pilsner permit ls`. Agent-launched
+commands can only decide requests from their descendants in that workspace.
+Use `permit allow AGENT_ID REQUEST_ID` or `permit deny AGENT_ID REQUEST_ID`
+for one request. Omitting the request ID on allow approves all requests in
+the current snapshot. Denying all requires `--all`. If confirmation is lost,
+inspect the list before retrying. Rewriting provider input, adding a denial
+message and interrupting the turn via permit are not supported.
 
 Run `cargo test --locked --workspace` and
 `python3 tests/host_journey.py target/debug/pilsner` on Linux. The latter

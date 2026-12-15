@@ -261,6 +261,13 @@ impl Host {
                     _ => Ok(json!(manager.status(&wid, &profile).await)),
                 }
             }
+            "provider.diagnostic" => {
+                let report = self
+                    .provider_diagnostic(&string(&args, "provider")?)
+                    .await?;
+                principal.check(self.policy.as_ref(), action, &args)?;
+                Ok(report)
+            }
             "provider.list" | "provider.refresh" => {
                 let snapshot = self
                     .provider_snapshot(

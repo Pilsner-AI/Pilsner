@@ -21,6 +21,14 @@ are not a percent-complete estimate.
 Directory follow-up: measure large snapshots and concurrent reconnects on
 reference hardware. Verify native clients and very large paginated fallbacks.
 
+Dependency remediation: keep the original benchmark locks reproducible.
+The nested SDK pins cross-spawn 7.0.6 in both frozen references; introduce a
+separate patched track before replacing any baseline. Rust OIDC 4.1.0
+depends on RSA ^0.9.2, while the fixed version requires 0.10. The Linux
+GPUI renderer uses the GTK 3 family and GLib 0.18. Verify the parent
+upgrades, including platform tests, before changing these major versions.
+Rerun packaging and browser checks on the client lock changes.
+
 CLI schedules: compare human-readable output and errors across versions;
 exercise SSH and remote installations with legacy hosts. The JSON command
 journey and flag checks are in tests/schedule_cli_journey.py.

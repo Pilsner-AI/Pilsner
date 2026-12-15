@@ -538,9 +538,11 @@
     "capability": "permit/index.ts",
     "source": "paseo/packages/cli/src/commands/permit/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/permit_cli_journey.py"
+    ]
   },
   {
     "id": "CLI-120E292D2292",
@@ -790,9 +792,11 @@
     "capability": "provider/index.ts",
     "source": "paseo/packages/cli/src/commands/provider/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/provider_cli_journey.py"
+    ]
   },
   {
     "id": "CLI-4BB71320785C",
@@ -1026,9 +1030,11 @@
     "capability": "provider/diagnostic.ts",
     "source": "paseo/packages/cli/src/commands/provider/diagnostic.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/provider_cli_journey.py"
+    ]
   },
   {
     "id": "CLI-77473BC7343C",
@@ -1071,18 +1077,22 @@
     "capability": "provider/ls.ts",
     "source": "paseo/packages/cli/src/commands/provider/ls.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/provider_cli_journey.py"
+    ]
   },
   {
     "id": "CLI-844F32C45F28",
     "capability": "permit/deny.ts",
     "source": "paseo/packages/cli/src/commands/permit/deny.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/permit_cli_journey.py"
+    ]
   },
   {
     "id": "CLI-873C88DA9E6D",
@@ -1311,9 +1321,11 @@
     "capability": "permit/allow.ts",
     "source": "paseo/packages/cli/src/commands/permit/allow.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/permit_cli_journey.py"
+    ]
   },
   {
     "id": "CLI-B9774167DA53",
@@ -1502,9 +1514,11 @@
     "capability": "script/schema.ts",
     "source": "paseo/packages/cli/src/commands/script/schema.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/script_cli_journey.py"
+    ]
   },
   {
     "id": "CLI-DBB7E56E6C84",
@@ -1598,9 +1612,11 @@
     "capability": "permit/ls.ts",
     "source": "paseo/packages/cli/src/commands/permit/ls.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/permit_cli_journey.py"
+    ]
   },
   {
     "id": "CLI-F04D7A3BE0E9",
@@ -1625,9 +1641,11 @@
     "capability": "provider/models.ts",
     "source": "paseo/packages/cli/src/commands/provider/models.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/provider_cli_journey.py"
+    ]
   },
   {
     "id": "CLI-F47CE32DC56E",
@@ -1646,9 +1664,11 @@
     "capability": "script/shared.ts",
     "source": "paseo/packages/cli/src/commands/script/shared.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/script_cli_journey.py"
+    ]
   },
   {
     "id": "CLI-FA1DFC48EEF2",
@@ -3832,9 +3852,11 @@
     "capability": "permit/index.ts: --all",
     "source": "paseo/packages/cli/src/commands/permit/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/permit_cli_journey.py"
+    ]
   },
   {
     "id": "FLAG-51B6C243F33D",
@@ -4188,9 +4210,11 @@
     "capability": "provider/index.ts: --thinking",
     "source": "paseo/packages/cli/src/commands/provider/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/provider_cli_journey.py"
+    ]
   },
   {
     "id": "FLAG-8A8D5C307515",
@@ -10977,9 +11001,11 @@
     "capability": "provider_diagnostic_response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-host.mjs"
+    ]
   },
   {
     "id": "WIRE-30F11F21AE3D",
@@ -11642,9 +11668,11 @@
     "capability": "provider_diagnostic_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-host.mjs"
+    ]
   },
   {
     "id": "WIRE-55C7EE7CEF7A",

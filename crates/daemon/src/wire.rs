@@ -383,6 +383,12 @@ async fn handle(
             "checkout_status_response",
             directory::checkout(h, m).await?,
         )),
+        "provider_diagnostic_request" => {
+            let provider = super::dispatch::string(m, "provider")?;
+            let report = h.provider_diagnostic(&provider).await?;
+            principal.check(h.policy.as_ref(), kind, m)?;
+            Ok(frame("provider_diagnostic_response", report))
+        }
         "list_available_providers_request"
         | "list_provider_models_request"
         | "list_provider_modes_request" => {
