@@ -4,6 +4,7 @@ pub mod approval;
 pub mod audit_policy;
 mod console;
 pub mod enrollment;
+pub mod fleet;
 pub mod gate;
 #[cfg(feature = "managed-hooks")]
 pub mod hooks;

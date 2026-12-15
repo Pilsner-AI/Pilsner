@@ -4,6 +4,7 @@ use clap::{Parser, Subcommand};
 use ed25519_dalek::{Signer, SigningKey};
 use pilsner_enterprise::{
     enrollment::{EnrollmentProof, MAX_ENROLLMENT_SECONDS, enrollment_message},
+    fleet,
     http::{Management, Role, ScopedCredential, hex32, utc_seconds},
     license::LicenseVerifier,
     policy::PolicyVerifier,
@@ -40,6 +41,14 @@ enum Command {
         organization: String,
         machine: String,
         signed: PathBuf,
+    },
+    ReconcilePolicy {
+        organization: String,
+        machine: String,
+        #[arg(long)]
+        management_origin: String,
+        #[arg(long)]
+        key_file: PathBuf,
     },
     Evaluate {
         organization: String,
@@ -261,6 +270,19 @@ async fn main() -> Result<()> {
             machine,
             signed,
         } => print(store.install_policy(&organization, &machine, &read(&signed)?, now)?),
+        Command::ReconcilePolicy {
+            organization,
+            machine,
+            management_origin,
+            key_file,
+        } => {
+            let seed = read_private(&key_file)?;
+            let bytes = Zeroizing::new(hex32(seed.trim())?);
+            let key = SigningKey::from_bytes(&bytes);
+            print(
+                fleet::reconcile(&store, &management_origin, &organization, &machine, &key).await?,
+            )
+        }
         Command::Evaluate {
             organization,
             machine,

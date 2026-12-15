@@ -2,6 +2,7 @@ use crate::{
     approval::{ApprovalRequest, MAX_APPROVAL_SECONDS},
     audit_policy::AuditPolicy,
     enrollment::EnrollmentProof,
+    fleet::MachineProof,
     store::{Store, StoreError},
     valid_id,
 };
@@ -147,6 +148,10 @@ impl Management {
                 put(install_policy),
             )
             .route(
+                "/v1/organizations/{org}/machines/{machine}/policy/fetch",
+                post(fetch_machine_policy).layer(DefaultBodyLimit::max(4_096)),
+            )
+            .route(
                 "/v1/organizations/{org}/machines/{machine}/evaluate",
                 post(evaluate),
             )
@@ -271,7 +276,9 @@ pub(crate) enum ApiError {
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let (code, message) = match self {
-            Self::Unauthorized => (StatusCode::UNAUTHORIZED, "unauthorized"),
+            Self::Unauthorized | Self::Store(StoreError::InvalidMachineProof) => {
+                (StatusCode::UNAUTHORIZED, "unauthorized")
+            }
             Self::Forbidden => (StatusCode::FORBIDDEN, "forbidden"),
             Self::Store(StoreError::WrongScope) => (StatusCode::FORBIDDEN, "wrong_scope"),
             Self::Store(StoreError::PolicyDenied) => (StatusCode::FORBIDDEN, "policy_denied"),
@@ -438,6 +445,17 @@ async fn install_policy(
     state
         .db(move |store, now| store.install_policy(&org, &machine, &body.signed, now))
         .await
+}
+
+async fn fetch_machine_policy(
+    State(state): State<Management>,
+    Path((org, machine)): Path<(String, String)>,
+    Json(proof): Json<MachineProof>,
+) -> Result<impl IntoResponse, ApiError> {
+    let policy = state
+        .db(move |store, now| store.fetch_machine_policy(&org, &machine, &proof, now))
+        .await?;
+    Ok(([(axum::http::header::CACHE_CONTROL, "no-store")], policy))
 }
 
 #[derive(Deserialize)]

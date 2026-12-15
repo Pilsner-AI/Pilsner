@@ -4,10 +4,11 @@ use ed25519_dalek::{Signer, SigningKey};
 use pilsner_enterprise::{
     Domain,
     enrollment::{EnrollmentProof, enrollment_message},
+    fleet::{self, MachineProof, PolicyBundle},
     gate::{Access, Action, Gate, ManagedRequest},
     http::{Management, Role, ScopedCredential},
     license::{LicenseTerms, LicenseVerifier},
-    policy::{Effect, PolicyLease, PolicyVerifier, Rule},
+    policy::{Decision, Effect, PolicyLease, PolicyVerifier, Rule},
     signed_envelope, signing_message,
     store::{AuditEvent, Store},
 };
@@ -120,6 +121,217 @@ fn management(store: Store, time: Arc<AtomicI64>) -> Router {
 struct Collector {
     fail_once: AtomicBool,
     records: Mutex<Vec<AuditEvent>>,
+}
+
+#[tokio::test]
+async fn fleet_requires_an_enrolled_key_and_cached_policy_expires_during_outage() {
+    let temporary = tempfile::tempdir().unwrap();
+    let central = temporary.path().join("fleet.sqlite");
+    let local = temporary.path().join("machine.sqlite");
+    let license_key = SigningKey::from_bytes(&[41; 32]);
+    let policy_key = SigningKey::from_bytes(&[42; 32]);
+    let machine = SigningKey::from_bytes(&[43; 32]);
+    let server = || open(&central, &license_key, &policy_key);
+    let host = || open(&local, &license_key, &policy_key);
+    let clock = Arc::new(AtomicI64::new(START));
+    let management_router = || management(server(), clock.clone());
+    let http = Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap();
+    let path = format!("{MACHINE_PATH}/policy/fetch");
+
+    let mut license = LicenseTerms {
+        schema: 1,
+        license_id: "fixture-fleet".into(),
+        organization_id: ORG.into(),
+        revision: 1,
+        not_before: START,
+        expires_at: LICENSE_END,
+        max_machines: 1,
+        machine_ids: BTreeSet::from([MACHINE.into()]),
+        revoked: false,
+    };
+    let sign_license = |license: &LicenseTerms| {
+        envelope(Domain::License, "license-fixture", &license_key, license)
+    };
+    let mut policy = PolicyLease {
+        schema: 1,
+        organization_id: ORG.into(),
+        machine_id: MACHINE.into(),
+        license_id: license.license_id.clone(),
+        license_revision: 1,
+        revision: 1,
+        issued_at: START,
+        expires_at: LEASE_END,
+        rules: vec![Rule {
+            subject: SUBJECT.into(),
+            action: "workspace_create".into(),
+            resource: RESOURCE.into(),
+            effect: Effect::Allow,
+        }],
+        restrictions: vec![],
+    };
+    let sign_policy =
+        |policy: &PolicyLease| envelope(Domain::PolicyLease, "policy-fixture", &policy_key, policy);
+    let issuer = server();
+    issuer
+        .install_license(ORG, &sign_license(&license), START)
+        .unwrap();
+    issuer
+        .install_policy(ORG, MACHINE, &sign_policy(&policy), START)
+        .unwrap();
+    let token = issuer.mint_enrollment(ORG, MACHINE, 60, START).unwrap();
+    let public = machine.verifying_key().to_bytes();
+    issuer
+        .complete_enrollment(
+            ORG,
+            MACHINE,
+            &EnrollmentProof {
+                public_key: public.iter().map(|byte| format!("{byte:02x}")).collect(),
+                signature: URL_SAFE_NO_PAD.encode(
+                    machine
+                        .sign(&enrollment_message(ORG, MACHINE, &token, &public).unwrap())
+                        .to_bytes(),
+                ),
+                token,
+            },
+            START,
+        )
+        .unwrap();
+    drop(issuer);
+
+    let api = Service::start(management_router()).await;
+    let body = |key, time| {
+        serde_json::to_value(MachineProof::sign(ORG, MACHINE, key, time).unwrap()).unwrap()
+    };
+    let proof = body(&machine, START);
+    let foreign = path.replace(ORG, "another-organization");
+    for (route, value) in [
+        (path.as_str(), body(&policy_key, START)),
+        (path.as_str(), body(&machine, START - 61)),
+        (path.as_str(), body(&machine, START + 61)),
+        (foreign.as_str(), proof.clone()),
+    ] {
+        api.json(
+            &http,
+            Method::POST,
+            route,
+            Some(ADMIN),
+            Some(value),
+            StatusCode::UNAUTHORIZED,
+        )
+        .await;
+    }
+    let received = http
+        .post(format!("{}{}", api.url, path))
+        .json(&proof)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(received.status(), StatusCode::OK);
+    assert_eq!(received.headers()["cache-control"], "no-store");
+    let original: PolicyBundle = received.json().await.unwrap();
+    assert!(original.signed_policy.is_some());
+    let status = host()
+        .reconcile_machine_policy(ORG, MACHINE, &original, START)
+        .unwrap();
+    assert_eq!(status.policy_revision, Some(1));
+    let decision = |time| {
+        host()
+            .evaluate(ORG, MACHINE, SUBJECT, "workspace_create", RESOURCE, time)
+            .unwrap()
+    };
+    assert_eq!(decision(START), Decision::Allow);
+
+    let offline_origin = api.url.clone();
+    let Service { task, .. } = &api;
+    task.abort();
+    while !task.is_finished() {
+        tokio::task::yield_now().await;
+    }
+    assert!(
+        fleet::fetch(&offline_origin, ORG, MACHINE, &machine, START + 30)
+            .await
+            .is_err()
+    );
+    assert_eq!(decision(LEASE_END - 1), Decision::Allow);
+    assert_eq!(decision(LEASE_END), Decision::LeaseUnavailable);
+    assert_eq!(decision(LICENSE_END), Decision::Community);
+
+    let api = Service::start(management_router()).await;
+    api.json(
+        &http,
+        Method::POST,
+        &path,
+        None,
+        Some(proof),
+        StatusCode::UNAUTHORIZED,
+    )
+    .await;
+    license.revision = 2;
+    license.expires_at += 60;
+    server()
+        .install_license(ORG, &sign_license(&license), START + 10)
+        .unwrap();
+    clock.store(START + 10, SeqCst);
+    let renewed = fleet::fetch(&api.url, ORG, MACHINE, &machine, START + 10)
+        .await
+        .unwrap();
+    assert!(renewed.signed_policy.is_none());
+    let wrong = PolicyBundle {
+        signed_license: renewed.signed_license.clone(),
+        signed_policy: original.signed_policy.clone(),
+    };
+    assert!(
+        host()
+            .reconcile_machine_policy(ORG, MACHINE, &wrong, START + 10)
+            .is_err()
+    );
+    assert_eq!(
+        host()
+            .license_status(ORG, MACHINE, START + 10)
+            .unwrap()
+            .revision,
+        Some(1)
+    );
+    assert_eq!(decision(START + 10), Decision::Allow);
+    let status = host()
+        .reconcile_machine_policy(ORG, MACHINE, &renewed, START + 10)
+        .unwrap();
+    assert_eq!(status.license.revision, Some(2));
+    assert!(status.policy_revision.is_none());
+    assert_eq!(decision(START + 10), Decision::LeaseUnavailable);
+    assert!(
+        host()
+            .reconcile_machine_policy(ORG, MACHINE, &original, START + 10)
+            .is_err()
+    );
+
+    policy.revision = 2;
+    policy.license_revision = 2;
+    policy.rules[0].effect = Effect::Deny;
+    server()
+        .install_policy(ORG, MACHINE, &sign_policy(&policy), START + 10)
+        .unwrap();
+    let revised = fleet::fetch(&api.url, ORG, MACHINE, &machine, START + 10)
+        .await
+        .unwrap();
+    assert_eq!(
+        host()
+            .reconcile_machine_policy(ORG, MACHINE, &revised, START + 10)
+            .unwrap()
+            .policy_revision,
+        Some(2)
+    );
+    assert_eq!(decision(START + 10), Decision::Deny);
+    server().reset_enrollment(ORG, MACHINE, START + 10).unwrap();
+    assert!(
+        fleet::fetch(&api.url, ORG, MACHINE, &machine, START + 10)
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]

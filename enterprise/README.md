@@ -24,6 +24,9 @@ A machine can run `machine-key KEY_PATH` locally to create a private key in a ne
 
 Community capabilities and local owner recovery are handled by the caller's existing local authentication. Trust the machine and organization values only from deployment-local configuration, not request input. License status falls back to Community at the exact expiration second, or when the installed revision removes the machine. A managed action with an active Enterprise license and absent, invalid or expired policy lease should fail closed; treat an explicit policy denial as binding. License and policy verification use the local system clock. An offline installation cannot learn of a newly signed revocation until that revision is delivered, and software alone cannot prevent an administrator from rewinding both the clock and durable storage. Audit records are not immutable against the machine owner; export them to a separate collector. The enrollment key proves possession at enrollment; it is not hardware attestation or a general API sign-in credential.
 
+To distribute signed leases to enrolled machines and reconcile the policy
+store used by the managed host, see [Fleet policy reconciliation](../docs/fleet.md).
+
 ## Directory and sign-in
 
 Use a separate management credential with the `provisioner` role to grant an IdP access only to SCIM. The organization's SCIM base URL is `/v1/organizations/{org}/scim/v2`. Users and Groups support create, enumerate, find by equality filter, read, replace, patch, and delete. Disable a user with `active: false` to revoke sessions immediately without removing the directory record. Group changes apply to the next authenticated request. Management administrators can revoke all active sessions for an individual user with `revoke-sessions ORG USER_ID` or `DELETE /v1/organizations/{org}/users/{user}/sessions`. Non-core SCIM attributes are not persisted; advanced filters, bulk, sort, password writes, and ETags are unavailable.

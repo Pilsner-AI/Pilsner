@@ -18,8 +18,8 @@ use thiserror::Error;
 pub struct Store {
     db: Mutex<Connection>,
     directory_writes: Mutex<()>,
-    license: LicenseVerifier,
-    policy: PolicyVerifier,
+    pub(crate) license: LicenseVerifier,
+    pub(crate) policy: PolicyVerifier,
 }
 
 #[derive(Debug, Error)]
@@ -48,6 +48,8 @@ pub enum StoreError {
     InvalidEnrollment,
     #[error("machine already enrolled")]
     MachineAlreadyEnrolled,
+    #[error("invalid, expired or already used machine policy proof")]
+    InvalidMachineProof,
     #[error("invalid identity data or challenge")]
     InvalidIdentity,
     #[error("identity resource not found")]
@@ -129,6 +131,12 @@ impl Store {
                 enrolled_at INTEGER NOT NULL,
                 PRIMARY KEY (organization_id, machine_id)
              ) STRICT;
+             CREATE TABLE IF NOT EXISTS policy_proofs (
+                org TEXT NOT NULL, machine TEXT NOT NULL, nonce TEXT NOT NULL,
+                expires_at INTEGER NOT NULL,
+                PRIMARY KEY (org,machine,nonce)
+             ) STRICT;
+             CREATE INDEX IF NOT EXISTS policy_proofs_expiry ON policy_proofs (expires_at);
              CREATE TABLE IF NOT EXISTS audit (
                 sequence INTEGER PRIMARY KEY AUTOINCREMENT,
                 at INTEGER NOT NULL,
@@ -245,7 +253,7 @@ impl Store {
             .transpose()
     }
 
-    fn read_policy(
+    pub(crate) fn read_policy(
         &self,
         conn: &Connection,
         org_id: &str,
@@ -282,12 +290,28 @@ impl Store {
         }
         let mut conn = self.conn()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if let Some(current) = self.read_license(&tx, org_id)? {
+        self.install_license_in(&tx, org_id, signed, &incoming, now)?;
+        tx.commit()?;
+        Ok(incoming)
+    }
+
+    pub(crate) fn install_license_in(
+        &self,
+        tx: &Transaction<'_>,
+        org_id: &str,
+        signed: &str,
+        incoming: &LicenseTerms,
+        now: i64,
+    ) -> Result<(), StoreError> {
+        if incoming.organization_id != org_id {
+            return Err(StoreError::WrongScope);
+        }
+        if let Some(current) = self.read_license(tx, org_id)? {
             if current.license_id != incoming.license_id {
                 return Err(StoreError::LicenseIdentityChanged);
             }
-            if incoming.revision == current.revision && incoming == current {
-                return Ok(incoming);
+            if incoming == &current {
+                return Ok(());
             }
             if incoming.revision <= current.revision {
                 return Err(StoreError::RevisionConflict);
@@ -309,7 +333,7 @@ impl Store {
                     params![org_id, removed],
                 )?;
                 Self::audit(
-                    &tx,
+                    tx,
                     now,
                     org_id,
                     Some(removed),
@@ -328,9 +352,8 @@ impl Store {
         } else {
             "license_installed"
         };
-        Self::audit(&tx, now, org_id, None, kind, incoming.revision)?;
-        tx.commit()?;
-        Ok(incoming)
+        Self::audit(tx, now, org_id, None, kind, incoming.revision)?;
+        Ok(())
     }
 
     /// Check the installed revision, using the caller's current UTC Unix seconds.
@@ -368,21 +391,30 @@ impl Store {
         let Some(license) = self.read_license(&tx, org_id)? else {
             return Err(StoreError::EnterpriseInactive);
         };
+        self.install_policy_in(&tx, signed, &incoming, &license, now)?;
+        tx.commit()?;
+        Ok(incoming)
+    }
+
+    pub(crate) fn install_policy_in(
+        &self,
+        tx: &Transaction<'_>,
+        signed: &str,
+        incoming: &PolicyLease,
+        license: &LicenseTerms,
+        now: i64,
+    ) -> Result<(), StoreError> {
+        let org_id = incoming.organization_id.as_str();
+        let machine_id = incoming.machine_id.as_str();
         if !license.status(org_id, machine_id, now).is_enterprise() {
             return Err(StoreError::EnterpriseInactive);
         }
-        if incoming.license_id != license.license_id
-            || incoming.license_revision != license.revision
-            || incoming.issued_at < license.not_before
-            || incoming.issued_at > now
-            || incoming.expires_at <= now
-            || incoming.expires_at > license.expires_at
-        {
+        if !lease_matches_license(incoming, license, now) {
             return Err(StoreError::LeaseOutOfBounds);
         }
-        if let Some(current) = self.read_policy(&tx, org_id, machine_id)? {
-            if current == incoming {
-                return Ok(incoming);
+        if let Some(current) = self.read_policy(tx, org_id, machine_id)? {
+            if &current == incoming {
+                return Ok(());
             }
             if incoming.revision <= current.revision {
                 return Err(StoreError::RevisionConflict);
@@ -394,15 +426,14 @@ impl Store {
             params![org_id, machine_id, signed],
         )?;
         Self::audit(
-            &tx,
+            tx,
             now,
             org_id,
             Some(machine_id),
             "policy_installed",
             incoming.revision,
         )?;
-        tx.commit()?;
-        Ok(incoming)
+        Ok(())
     }
 
     /// Enterprise policy only. The caller must authenticate local owner recovery independently.
@@ -528,12 +559,7 @@ impl Store {
             }
             Err(error) => return Err(error),
         };
-        if lease.license_id != license.license_id
-            || lease.license_revision != license.revision
-            || now < lease.issued_at
-            || now >= lease.expires_at
-            || lease.expires_at > license.expires_at
-        {
+        if !lease_matches_license(&lease, &license, now) {
             return Ok((Decision::LeaseUnavailable, 0));
         }
         Ok((evaluate(&lease), lease.revision))
@@ -645,4 +671,13 @@ impl Store {
             Err(StoreError::InvalidPaging)
         }
     }
+}
+
+pub(crate) fn lease_matches_license(lease: &PolicyLease, license: &LicenseTerms, now: i64) -> bool {
+    lease.license_id == license.license_id
+        && lease.license_revision == license.revision
+        && lease.issued_at >= license.not_before
+        && lease.issued_at <= now
+        && lease.expires_at > now
+        && lease.expires_at <= license.expires_at
 }
