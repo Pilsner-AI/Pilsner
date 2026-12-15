@@ -3,6 +3,7 @@ mod links;
 mod prompt_input;
 mod rpc_input;
 mod schedule;
+mod script;
 mod wait;
 use prompt_input::PromptInput;
 mod ssh;
@@ -78,6 +79,9 @@ enum Command {
     Queue(Queue),
     #[command(subcommand)]
     Provider(Provider),
+    /// List, start or stop scripts configured in a workspace.
+    #[command(subcommand)]
+    Script(script::Script),
     /// Manage recurring agent schedules on the selected host.
     #[command(subcommand)]
     Schedule(schedule::Schedule),
@@ -741,6 +745,9 @@ async fn connected(
     let private_rpc = stdin_rpc.is_some();
     let mut follow = false;
     let (action, args) = match command {
+        Command::Script(op) => {
+            return script::execute(client, op, remote, cli.key, cli.json).await;
+        }
         Command::Schedule(op) => {
             return schedule::execute(client, op, remote, cli.key, cli.json).await;
         }

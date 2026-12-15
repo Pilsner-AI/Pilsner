@@ -95,8 +95,7 @@ pub(crate) async fn execute(
     let workspace = workspace.resolve(client, remote).await?;
     let mut args = json!({"workspaceId": workspace});
     if let Some(name) = &name {
-        let name = name.trim();
-        ensure!(!name.is_empty(), "Script name cannot be empty");
+        ensure!(!name.trim().is_empty(), "Script name cannot be empty");
         args["scriptName"] = json!(name);
     }
     let reply = match (name.is_some(), key.as_deref()) {
@@ -116,7 +115,7 @@ pub(crate) async fn execute(
     let rows = if let Some(name) = name {
         let row = &reply["script"];
         ensure!(
-            row["scriptName"].is_string(),
+            row["scriptName"] == name,
             "Script '{name}' did not return status metadata"
         );
         std::slice::from_ref(row)

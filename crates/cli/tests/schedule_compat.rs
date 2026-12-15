@@ -1,4 +1,4 @@
-//! A host that ignores unknown options must never create an unbounded job.
+//! Refuse unsupported actions before sending requests to older hosts.
 use anyhow::{Context, Result};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::json;
@@ -6,8 +6,7 @@ use std::time::Duration;
 use tokio::{net::TcpListener, process::Command, time::timeout};
 use tokio_tungstenite::{accept_async, tungstenite::Message};
 
-#[tokio::test]
-async fn missing_relative_expiry_feature_stops_the_cli_before_dispatch() -> Result<()> {
+async fn rejects_without_dispatch(args: &[&str], expected: &str) -> Result<()> {
     let home = tempfile::tempdir()?;
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let address = listener.local_addr()?.to_string();
@@ -33,26 +32,13 @@ async fn missing_relative_expiry_feature_stops_the_cli_before_dispatch() -> Resu
             .env("PILSNER_PASSWORD", "test-only-fixture")
             .arg("--home")
             .arg(home.path())
-            .args([
-                "--host",
-                &address,
-                "schedule",
-                "create",
-                "test expiry",
-                "--provider",
-                "codex",
-                "--cwd",
-                "/project",
-                "--every",
-                "1d",
-                "--expires-in",
-                "2d",
-            ])
+            .args(["--host", &address])
+            .args(args)
             .kill_on_drop(true)
             .output()
             .await?;
         assert!(!result.status.success());
-        assert!(String::from_utf8(result.stderr)?.contains("does not support --expires-in"));
+        assert!(String::from_utf8(result.stderr)?.contains(expected));
         Ok::<_, anyhow::Error>(())
     };
     timeout(Duration::from_secs(15), async {
@@ -60,4 +46,34 @@ async fn missing_relative_expiry_feature_stops_the_cli_before_dispatch() -> Resu
     })
     .await??;
     Ok(())
+}
+
+#[tokio::test]
+async fn missing_relative_expiry_feature_stops_the_cli_before_dispatch() -> Result<()> {
+    rejects_without_dispatch(
+        &[
+            "schedule",
+            "create",
+            "test expiry",
+            "--provider",
+            "codex",
+            "--cwd",
+            "/project",
+            "--every",
+            "1d",
+            "--expires-in",
+            "2d",
+        ],
+        "does not support --expires-in",
+    )
+    .await
+}
+
+#[tokio::test]
+async fn missing_script_feature_stops_the_cli_before_lookup_or_launch() -> Result<()> {
+    rejects_without_dispatch(
+        &["script", "start", "web", "--cwd", "/project"],
+        "Update the host to use workspace script management",
+    )
+    .await
 }

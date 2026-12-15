@@ -55,7 +55,9 @@ try{
   WSInboundMessageSchema.parse(hello);
   ws.send(JSON.stringify(hello));
   await once(ws,"message");
-  assert.equal(WSOutboundMessageSchema.parse(inbox.shift()).message.payload.status,"server_info");
+  const serverInfo=WSOutboundMessageSchema.parse(inbox.shift()).message.payload;
+  assert.equal(serverInfo.status,"server_info");
+  assert.equal(serverInfo.features.workspaceScriptManagement,true);
   await rpc("get_daemon_config_request");
   const { diagnostic } = await rpc("diagnostics.request");
   const summary = JSON.parse(diagnostic);

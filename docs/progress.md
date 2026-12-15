@@ -5,6 +5,22 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+GitHub's Community export job 152706094619 on 771c1c2 verified the
+exact file set and checksums for 6,515 files before and after the build.
+It resolved 27 internal manifests and passed 31 offline journeys.
+Managed-host job 152706094694 passed. These checks precede the heartbeat
+and workspace script CLI additions.
+
+The script CLI and MCP journeys verified a supervised loopback service,
+shared-directory selection, an untrusted workspace refusal, isolated stop
+and the selected workspace's identity in the service response. The pinned
+v0.21.3 decoder accepted the host feature bit and script lifecycle frames.
+The older-host fixture received no lookup or launch. Both compatibility
+tests, formatting, locked build and strict workspace Clippy passed. See
+evidence/script-cli-01.log. An exact-name follow-up confirmed that an extra
+space cannot launch a different script, and verified the human-readable
+URL and terminal ID. See evidence/script-cli-exact-02.log.
+
 The CLI and MCP heartbeat journeys passed alongside the schedule CLI,
 four daemon schedule tests, workspace formatting, locked build and strict
 Clippy. The fixture checked caller and workspace mismatches, rejection of

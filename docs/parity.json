@@ -481,9 +481,12 @@
     "capability": "script/index.ts",
     "source": "paseo/packages/cli/src/commands/script/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/script_cli_journey.py",
+      "crates/cli/tests/schedule_compat.rs"
+    ]
   },
   {
     "id": "CLI-0A6A393A33F3",
@@ -1221,9 +1224,12 @@
     "capability": "script/start.ts",
     "source": "paseo/packages/cli/src/commands/script/start.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/script_cli_journey.py",
+      "crates/cli/tests/schedule_compat.rs"
+    ]
   },
   {
     "id": "CLI-AB741FDA773F",
@@ -1505,9 +1511,12 @@
     "capability": "script/ls.ts",
     "source": "paseo/packages/cli/src/commands/script/ls.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/script_cli_journey.py",
+      "crates/cli/tests/schedule_compat.rs"
+    ]
   },
   {
     "id": "CLI-DC1EE7022476",
@@ -1550,9 +1559,12 @@
     "capability": "script/stop.ts",
     "source": "paseo/packages/cli/src/commands/script/stop.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/script_cli_journey.py",
+      "crates/cli/tests/schedule_compat.rs"
+    ]
   },
   {
     "id": "CLI-E0BC91EF6B86",
@@ -4215,9 +4227,12 @@
     "capability": "script/index.ts: --workspace <workspace-id>",
     "source": "paseo/packages/cli/src/commands/script/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/script_cli_journey.py",
+      "crates/cli/tests/schedule_compat.rs"
+    ]
   },
   {
     "id": "FLAG-9478EE6B3CC5",
@@ -4861,9 +4876,12 @@
     "capability": "script/index.ts: --cwd <path>",
     "source": "paseo/packages/cli/src/commands/script/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/script_cli_journey.py",
+      "crates/cli/tests/schedule_compat.rs"
+    ]
   },
   {
     "id": "FLAG-F4A92A2FE860",

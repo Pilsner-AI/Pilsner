@@ -37,6 +37,7 @@ Install the client with `npm --prefix apps/workspace ci`, then
     python3 -B tests/workspace_annotations.py target/debug/pilsner
     python3 -B tests/mcp_workspace_journey.py "$PWD/target/debug/pilsner"
     python3 -B tests/mcp_scripts_journey.py "$PWD/target/debug/pilsner"
+    python3 -B tests/script_cli_journey.py "$PWD/target/debug/pilsner"
     python3 -B tests/mcp_provider_journey.py "$PWD/target/debug/pilsner"
     python3 -B tests/mcp_activity_journey.py "$PWD/target/debug/pilsner"
     python3 -B tests/mcp_schedules_journey.py "$PWD/target/debug/pilsner"

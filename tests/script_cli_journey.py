@@ -107,7 +107,10 @@ def exercise(binary, root):
                 denied = scripts("start", "web", "--workspace", second, fail=True)
                 assert "trusted" in denied.lower(), denied
                 assert not observed.exists() and not worker.exists()
+                # The configured name is exact. Whitespace must not select another script.
                 start_attempted = True
+                scripts("start", " web ", "--workspace", first, fail=True)
+                assert not observed.exists() and not worker.exists()
                 started = scripts("start", "web", "--workspace", first)
                 assert started["scriptName"] == "web" and started["lifecycle"] == "running", started
                 assert started["terminalId"] and 0 < started["port"] <= 65535, started
@@ -119,6 +122,8 @@ def exercise(binary, root):
                                      lambda row: row["health"] == "healthy", timeout=30)
                 assert healthy["port"] == port and healthy["terminalId"] == started["terminalId"]
                 assert local_body(port) == first
+                table = scripts("list", *selected, human=True)
+                assert f"http://localhost:{port}" in table and started["terminalId"] in table, table
                 assert inventory("--workspace", second) == initial
                 scripts("stop", "web", "--workspace", second, fail=True)
                 assert inventory(*selected) == healthy and local_body(port) == first

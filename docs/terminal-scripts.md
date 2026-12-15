@@ -1,5 +1,13 @@
 # Workspace scripts in the terminal worker
 
+From a registered directory, use `pilsner script ls`, `pilsner script start web`
+and `pilsner script stop web`. Use `--json` for the script rows or `--cwd PATH`
+to select another directory. If multiple workspaces share a directory,
+pass `--workspace ID`. An explicit workspace takes priority over the path.
+Remote commands require either the workspace ID or the host path. The host
+must trust the selected workspace before a script can start. Listing does
+not grant trust or start anything.
+
 The terminal worker owns script processes, their PTYs, and the latest run for
 each workspace ID and script name. The daemon authorizes these requests and
 chooses the command, directory, and optional port before calling the worker.

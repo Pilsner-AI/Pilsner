@@ -7,13 +7,21 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
-| M2.19 Workspace scripts | Active | CLI and fixture workers / coordinator | Expose script ls, start and stop in Rust. Verify shared-root selection, trust, service isolation and host compatibility. |
-| M2.17 Permission commands | Active | Runtime worker / coordinator | Compare the pending permission API with the pinned permit commands and identify unsupported provider actions. |
+| M0.09 Dependency remediation | Active | Dependency worker / coordinator | Review 29 Dependabot PRs and 369 open alerts (5 critical, 155 high, 159 medium, 50 low on Dec 15); verify lockfile and packaged client fixes against the actual GitHub results. |
+| Operations: Microsoft 365 | Active | Coordinator / owner sign-in | Identify the admin tenant, verify pilsner.app in Cloudflare, provision one shared inbox with the six requested addresses, verify routing, DKIM, SPF and DMARC, and test catch-all delivery without affecting other domains. |
+| Operations: business access | Pending | Coordinator / owner | Assign access to the shared inbox only to identified principals. Confirm business-agent access requirements before granting independent sending authority. |
+| M8.09 Website | Active | Coordinator | Keep commercial/site in the private repo, verify its standalone export and deployment boundary. Public launch remains separate. |
+| M2.17 Permission commands | Active | Runtime and fixture workers / coordinator | Wire scoped permission decisions, redaction and bulk snapshot handling. Verify the provider's native replies and rejected unsupported options. |
+| M2.17 Provider commands | Active | CLI, host and fixture workers / coordinator | Exercise provider listing, model thinking choices and private diagnostics through Rust and the pinned client codec. |
 | M0.09 Cargo updates | Blocked | Coordinator | Job 152695052728 lost the updater image after pulling it. GitHub declined a rerun of this dynamic workflow. Confirm the next Cargo job resolves all configured roots. |
 | M0.08 GitHub Actions | Active | Coordinator | Verify the revised browser archive contract and full integration on the transferred repository. |
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
+
+- M2.19 Script ls, start and stop: shared roots, exact script names, permissions, real service response and shutdown, human and JSON output, negotiation and pinned wire contract passed. See evidence/script-cli-01.log and evidence/script-cli-exact-02.log.
+
+- M9.10 `771c1c2`: GitHub job 152706094619 verified 6,515 files, 27 internal manifests and 31 offline journeys in a standalone Community build. Managed-host job 152706094694 also passed.
 
 - M4.02 Heartbeat creation, owner-scoped cadence edits and deletion passed the CLI and MCP journeys. Restart, held schedules, policy denial and replay were exercised. Four daemon tests, formatting, locked build and strict Clippy passed. See evidence/heartbeat-cli-integration-01.log.
 
