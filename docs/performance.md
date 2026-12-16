@@ -116,6 +116,27 @@ matrix: evidence/terminal-load-f3b730d-01.json, SHA-256
 This is an SDK transport measurement without model traffic or rendering.
 It does not establish the end-to-end keystroke or soak targets.
 
+## Browser terminal under agent load
+
+At a116c13 on Linux (i5-14600K, 96 GB), the release Rust host and worker
+served the locked production web build to headless Chrome 155.0.8059.84
+at 1440 x 900. Each condition measured 150 keypresses after eight warmups
+with the xterm DOM renderer. Values are median / p95 / p99 in ms.
+
+| Synthetic agents | Keydown to matching DOM | Keydown to next frame callback |
+| ---: | ---: | ---: |
+| 0 | 26.6 / 33.6 / 34.6 | 42.7 / 49.8 / 50.6 |
+| 20 | 26.3 / 33.9 / 34.9 | 42.1 / 50.0 / 53.0 |
+
+All 2,020 numbered agent deltas were preserved. During the 8.42 s loaded
+window the browser received 83 agent stream frames. This exercises twenty
+active host streams, not twenty simultaneously rendered conversations.
+The DOM p95 was below 35 ms but the following animation callback was not.
+Neither observation measures physical display latency. The installed desktop
+and visible-output gate remains open. [Procedure](../benchmarks/README.md).
+Evidence: terminal-browser-full-01.json, SHA-256
+`7219d7d2f4995e5e32a6d2ee8fc5c46616072aaf5a5196293690d01b6084856d`.
+
 ## Embedded diagram payload
 
 In the isolated production web export for Mermaid 12.4.1 (2177718),
