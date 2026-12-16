@@ -1,10 +1,11 @@
 use super::{AppState, background, bearer};
 use crate::{
+    ingress::NativeIngress,
     model::{Trigger, valid_slug},
     store::Fault,
 };
 use axum::{
-    Json,
+    Extension, Json,
     body::{Body, to_bytes},
     extract::{Query, State},
     http::{HeaderMap, HeaderValue, Method, Request, StatusCode, header},
@@ -221,7 +222,11 @@ fn list_query_problem(id: HeaderValue) -> Response {
     )
 }
 
-pub(super) async fn validate(State(s): State<AppState>, request: Request<Body>) -> Response {
+pub(super) async fn validate(
+    State(s): State<AppState>,
+    Extension(native): Extension<NativeIngress>,
+    request: Request<Body>,
+) -> Response {
     let (parts, body) = request.into_parts();
     let id = correlation(&parts.headers);
     let auth = match bearer(&parts.headers) {
@@ -230,9 +235,10 @@ pub(super) async fn validate(State(s): State<AppState>, request: Request<Body>) 
     };
     // Unlike the original organization URL, this endpoint obtains scope only
     // from the organization key. Bootstrap and worker keys are not accepted.
-    if let Err(fault) = background(move || s.store.public_configuration_org(&auth)).await {
-        return authorization_problem(id, fault);
-    }
+    let org = match background(move || s.store.public_configuration_org(&auth)).await {
+        Ok(org) => org,
+        Err(fault) => return authorization_problem(id, fault),
+    };
     let json_type = parts
         .headers
         .get(header::CONTENT_TYPE)
@@ -279,20 +285,20 @@ pub(super) async fn validate(State(s): State<AppState>, request: Request<Body>) 
         background(move || Trigger::parse_document(&input.yaml, None).map_err(Fault::Invalid))
             .await;
     match result {
-        Ok(trigger) => correlated(
-            id,
-            Json(json!({"name":trigger.name,"valid":true})).into_response(),
-        ),
+        Ok(trigger) => {
+            let issues = connection_issues(&trigger, &org, &native, s.integration.as_ref());
+            if issues.is_empty() {
+                correlated(
+                    id,
+                    Json(json!({"name":trigger.name,"valid":true})).into_response(),
+                )
+            } else {
+                invalid_trigger(id, json!(issues))
+            }
+        }
         Err(Fault::Invalid(reason)) => {
             let message = reason.chars().take(512).collect::<String>();
-            problem(
-                id,
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "invalid_trigger",
-                "Invalid trigger",
-                "Correct the self-contained trigger YAML.",
-                Some(json!([{"path":[],"message":message}])),
-            )
+            invalid_trigger(id, json!([{"path":[],"message":message}]))
         }
         Err(_) => problem(
             id,
@@ -303,4 +309,36 @@ pub(super) async fn validate(State(s): State<AppState>, request: Request<Body>) 
             None,
         ),
     }
+}
+
+fn invalid_trigger(id: HeaderValue, issues: Value) -> Response {
+    problem(
+        id,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "invalid_trigger",
+        "Invalid trigger",
+        "Correct the self-contained trigger YAML.",
+        Some(issues),
+    )
+}
+
+fn connection_issues(
+    trigger: &Trigger,
+    org: &str,
+    native: &NativeIngress,
+    github: Option<&super::GitHubIngress>,
+) -> Vec<Value> {
+    trigger.on.iter().filter_map(|(event, rule)| {
+        let connection = rule.connection.as_deref()?;
+        let provider = event.split_once('.')?.0;
+        let matches = match provider {
+            "github" => github.is_some_and(|ep| ep.org == org && ep.connection == connection),
+            "slack" | "linear" | "discord" => native.has_connection(org, provider, connection),
+            _ => return None,
+        };
+        (!matches).then(|| json!({
+            "path":["on", event, "connection"],
+            "message":"No native connection with that name is configured for this event and organization.",
+        }))
+    }).collect()
 }

@@ -64,6 +64,74 @@ async fn send(
 }
 
 #[tokio::test]
+async fn public_trigger_validation_resolves_native_connection_in_the_callers_org() {
+    let (_directory, store) = init();
+    store.create_org("other", "Other").unwrap();
+    let demo = store
+        .issue_key("demo", vec!["configure".into()])
+        .unwrap()
+        .token;
+    let other = store
+        .issue_key("other", vec!["configure".into()])
+        .unwrap()
+        .token;
+    let app = app(store.clone());
+    let path = "/api/v1/triggers/validate";
+    let check = |key: String, yaml: String| {
+        let app = app.clone();
+        async move {
+            send(
+                &app,
+                Method::POST,
+                path,
+                Some(&key),
+                json!({"yaml":yaml}).to_string(),
+                &[
+                    ("content-type", "application/json"),
+                    ("x-request-id", "connection-fixture"),
+                ],
+            )
+            .await
+        }
+    };
+    let (status, _) = check(demo.clone(), TRIGGER.into()).await;
+    assert_eq!(status, StatusCode::OK);
+    let wrong = TRIGGER.replace("connection: github", "connection: not-configured");
+    let (status, unknown) = check(demo.clone(), wrong).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, denied) = check(other.clone(), TRIGGER.into()).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(denied, unknown);
+    assert_eq!(denied["code"], "invalid_trigger");
+    assert_eq!(denied["requestId"], "connection-fixture");
+    assert_eq!(
+        denied["issues"][0]["path"],
+        json!(["on", "github.issue_created", "connection"])
+    );
+    assert!(
+        !denied
+            .to_string()
+            .contains(std::str::from_utf8(GITHUB_SIGNING).unwrap())
+    );
+    assert!(!denied.to_string().contains(&other));
+
+    let wrong_provider = TRIGGER
+        .replace("github.issue_created", "slack.mention")
+        .replace("      repo: example/repo", "      workspace: fixture");
+    let (status, body) = check(demo.clone(), wrong_provider).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        body["issues"][0]["path"],
+        json!(["on", "slack.mention", "connection"])
+    );
+    let implicit = TRIGGER.replace("    connection: github\n", "");
+    let (status, _) = check(other, implicit).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(store.list_triggers("demo").unwrap().is_empty());
+    assert!(store.list_triggers("other").unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn public_trigger_validation_uses_the_pinned_route_and_does_not_write() {
     let (directory, store) = init();
     store.create_org("other", "Other").unwrap();
@@ -120,16 +188,18 @@ async fn public_trigger_validation_uses_the_pinned_route_and_does_not_write() {
             .oneshot(request.body(Body::from(input)).unwrap())
     };
     let document = json!({"yaml": TRIGGER}).to_string();
-    for (key, id) in [
-        (&configure.token, Some("fixture-correlation")),
-        (&foreign.token, None),
+    let foreign_document =
+        json!({"yaml": TRIGGER.replace("    connection: github\n", "")}).to_string();
+    for (key, id, input) in [
+        (&configure.token, Some("fixture-correlation"), &document),
+        (&foreign.token, None, &foreign_document),
     ] {
         let response = call(
             Method::POST,
             Some(key),
             "application/json; charset=utf-8",
             id,
-            document.clone(),
+            input.clone(),
         )
         .await
         .unwrap();

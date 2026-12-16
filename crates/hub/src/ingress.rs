@@ -31,6 +31,12 @@ struct Endpoint<T> {
     key: T,
 }
 
+impl<T> Endpoint<T> {
+    fn matches(&self, org: &str, connection: &str) -> bool {
+        self.org == org && self.connection == connection
+    }
+}
+
 impl NativeIngress {
     pub fn from_env() -> anyhow::Result<Self> {
         Ok(Self {
@@ -42,6 +48,24 @@ impl NativeIngress {
                 )?)?)
             })?,
         })
+    }
+
+    pub(crate) fn has_connection(&self, org: &str, provider: &str, connection: &str) -> bool {
+        match provider {
+            "slack" => self
+                .slack
+                .as_ref()
+                .is_some_and(|ep| ep.matches(org, connection)),
+            "linear" => self
+                .linear
+                .as_ref()
+                .is_some_and(|ep| ep.matches(org, connection)),
+            "discord" => self
+                .discord
+                .as_ref()
+                .is_some_and(|ep| ep.matches(org, connection)),
+            _ => false,
+        }
     }
 
     pub(crate) fn route(self, router: Router<AppState>) -> Router<AppState> {
@@ -475,6 +499,34 @@ mod tests {
                     key: signing.verifying_key(),
                 }),
             },
+        );
+        let key = store
+            .issue_key("demo", vec!["configure".into()])
+            .unwrap()
+            .token;
+        let auth = format!("Bearer {key}");
+        let explicit = trigger
+            .replace("slack.mention: {", "slack.mention: { connection: slack,")
+            .replace(
+                "linear.issue_assigned: {",
+                "linear.issue_assigned: { connection: linear,",
+            )
+            .replace(
+                "discord.mention: {",
+                "discord.mention: { connection: discord,",
+            );
+        assert_eq!(
+            send(
+                &app,
+                "/api/v1/triggers/validate",
+                json!({"yaml":explicit}).to_string(),
+                &[
+                    ("authorization", &auth),
+                    ("content-type", "application/json")
+                ],
+            )
+            .await,
+            StatusCode::OK
         );
         let secs = (now_ms() / 1000).to_string();
         let raw = json!({"type":"event_callback","team_id":"synthetic-team","event_id":"fixture-slack",
