@@ -73,7 +73,7 @@ impl Index {
             let key = slot + 1;
             index.tree[key].live += 1;
             index.tree[key].count += count;
-            let parent = key + (key & key.wrapping_neg());
+            let parent = key + key.isolate_lowest_one();
             if parent < index.tree.len() {
                 index.tree[parent].live += index.tree[key].live;
                 index.tree[parent].count += index.tree[key].count;
@@ -115,7 +115,7 @@ impl Index {
         while key < self.tree.len() {
             self.tree[key].live -= usize::from(remove);
             self.tree[key].count = self.tree[key].count - old + count;
-            key += key & key.wrapping_neg();
+            key += key.isolate_lowest_one();
         }
     }
 

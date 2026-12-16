@@ -110,8 +110,8 @@ impl Speech {
 fn is_voiced(window: &[u8]) -> bool {
     let mut energy = 0;
     let mut active = 0;
-    for sample in window.chunks_exact(SAMPLE_BYTES) {
-        let sample = i64::from(i16::from_le_bytes([sample[0], sample[1]]));
+    for &sample in window.as_chunks::<SAMPLE_BYTES>().0 {
+        let sample = i64::from(i16::from_le_bytes(sample));
         energy += sample * sample;
         active += usize::from(sample.abs() >= SAMPLE_FLOOR);
     }

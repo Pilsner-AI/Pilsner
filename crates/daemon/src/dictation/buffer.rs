@@ -137,8 +137,10 @@ impl Buffer {
 }
 
 fn has_audible_sample(pcm: &[u8]) -> bool {
-    pcm.chunks_exact(PCM_SAMPLE_BYTES)
-        .any(|sample| i16::from_le_bytes([sample[0], sample[1]]).unsigned_abs() >= SILENCE_PEAK)
+    pcm.as_chunks::<PCM_SAMPLE_BYTES>()
+        .0
+        .iter()
+        .any(|&sample| i16::from_le_bytes(sample).unsigned_abs() >= SILENCE_PEAK)
 }
 
 fn pcm_rate(format: &str) -> Result<u32> {
