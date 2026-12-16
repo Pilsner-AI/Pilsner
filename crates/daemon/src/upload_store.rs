@@ -1057,7 +1057,7 @@ mod tests {
                         .replace("\"descriptor\":{", "\"descriptor\":{\"size\":1,");
                     fs::write(file, text).unwrap();
                 }
-                "incomplete" => fs::remove_file(&receipt_path(&bad)).unwrap(),
+                "incomplete" => fs::remove_file(receipt_path(&bad)).unwrap(),
                 "symlink" | "hardlink" => {
                     fs::remove_file(path(&bad)).unwrap();
                     if issue == "symlink" {
