@@ -135,6 +135,13 @@ a legacy poll clears that evidence. This table does not confer authority.
 Back up the Hub database before upgrading and retain the operator grants
 file separately. Restore both together when rolling back to an older Hub.
 
+Hub schema 8 adds temporary `cli_authorizations` rows and permanent
+`cli_delegations` links between issuing and delegated organization keys.
+Expiry, poll backoff and the approval decision persist across server restarts.
+Exactly one poll can issue a credential; a lost reply cannot be replayed.
+Expired requests are pruned at the next login start. Delegation links remain
+available for revocation after the login request has expired.
+
 For graphical Git creation the operation row binds a workspace ID to the
 normalized request before touching Git. Its phase changes from reserved to
 created in the transaction publishing the workspace and its metadata. A

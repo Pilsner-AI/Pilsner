@@ -7,17 +7,17 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
-| M5.16 Hub CLI | Active | Coordinator | Project listing, deploy and noninteractive manual runs passed. Qualify trigger export, input discovery, origin-bound login and logout, and connection management. |
+| M5.16 Hub CLI | Pending | Coordinator | Linux login, logout, trigger export and typed inputs passed. Complete guided setup, daemon connection management, interactive selection, upstream interop and protected non-Unix storage. |
 | M5.03, M5.05 Public API | Pending | Coordinator | Add single-use enrollment, provider-backed resource discovery and wider configuration support. Keep grants independent from catalog labels. |
 | M9.12 App branding | Pending | Coordinator | Approved glass assets passed 27 client checks and deterministic regeneration. Check native Windows/macOS packaging and Xcode compilation. |
 | M3.11 Terminal attention | Pending | Coordinator | Linux controlled PTYs and surviving worker passed. Verify installed provider hooks, other native platforms and OS notifications. |
 | M0.09 Dependency remediation | Active | Coordinator | At 4f35f15, 40 alerts remain, 22 high from tar. Keep #67 and #40/#41 unmerged pending compatible parent and client upgrades. |
 | M3.18 Project icons | Pending | Coordinator | Automatic revision, cached absence, paired bytes, custom priority and restart passed. Verify larger trees, mobile UI and remaining formats. |
-| M9.10 Community export | Active | Coordinator | Qualify the Rust Hub CLI, public catalog and manual inputs in export 34. |
+| M9.10 Community export | Active | Coordinator | Qualify schema 8, CLI logins and safe trigger export in export 35. |
 | M2.01 Graphical project registration | Pending | Coordinator | Exact roots, concurrent registration, Git initialization and policy replay passed. Desktop folder dialog, other platforms and clone remain. |
 | M2.19, M3.18 Project settings | Pending | Coordinator | Linux Chromium and Rust checks passed. Verify mobile and other native platforms. |
 | M2.01 Project suggestions | Pending | Coordinator | Opt-in Unix Codex snapshot passed. Other providers, native catalogs and non-Unix hosts remain open. |
-| M0.09 Expo 58 | Active | Client worker | Isolated typecheck, production web export, navigation, 29 unit and 8 browser tests passed. Resolve the layout test fixture, review the migration diff and qualify native builds and devices before adoption. |
+| M0.09 Expo 58 | Pending | Coordinator | Isolated source commit ce7ed3b, dependency patch and 378 passing tests; web export and Chrome passed. Qualify Gradle, Xcode, picker recovery and device gestures before adoption. |
 | M4.13 Large host import | Pending | Coordinator | Forced-interruption fixture passed. Qualify supported native handles and additional source formats. |
 | M4.05 SSH command parity | Pending | Coordinator | Test the negotiated terminal extension and live log follow on a real remote account before claiming OpenSSH interoperability. |
 | M0.09 Private dependency scope | Pending | Coordinator | Monitor the remaining OpenID Connect parent for RSA 0.10 support and qualify on the management identity suite. |
@@ -44,6 +44,11 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
+
+- M5.02, M5.16 `70e7752`, `03336eb`: 80 local CLI and Hub tests, 15 PostgreSQL cases, Chrome approval, two-server login and logout passed. See evidence/hub-authorization-integrated-01.log and evidence/hub-login-postgres-01.log.
+- M5.16 `b1a7196`: all 23 CLI tests and two Hub journeys passed. Export checked 51 triggers, conflict preflight and origin isolation in evidence/hub-export-cli-03.log.
+- M0.08, M0.10 `0788d45`: [CI 49721168396](https://github.com/Pilsner-AI/Pilsner-Private/actions/runs/49721168396) passed 10/10 and [dependency submission 49721168413](https://github.com/Pilsner-AI/Pilsner-Private/actions/runs/49721168413) passed 2/2.
+- M9.10 `0788d45`: export 34 passed 473 Rust tests, 59 journeys and 6,674 source checksums. See evidence/community-34-0788d45.log.
 
 - M5.16 `6cc973d`: 72 CLI and Hub tests passed, plus the offline project and typed manual journey. See evidence/hub-typed-integrated-01.log and evidence/hub-typed-delivery-01.log.
 - M5.05, M5.13 `ad1853d`: 49 local Hub tests and all 14 separate PostgreSQL cases passed. See evidence/hub-resources-01.log and evidence/hub-resources-pg-01.log.

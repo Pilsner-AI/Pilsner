@@ -500,6 +500,17 @@ for binary, directory and relay contracts. The Hub HTTP API is documented in
 crates/hub/README.md. The compatibility ledger records individual frame tests;
 passing one codec case does not qualify every client or the entire workflow.
 
+## Hub CLI authorization
+
+`POST /api/v1/cli-authorizations` starts a ten-minute request. The CLI
+checks that the returned approval URL belongs to the selected Hub and
+prints that URL with the user code. The browser posts an explicit decision
+and grant list to `/api/v1/cli-authorizations/decision` using the approving
+organization's key. `POST /api/v1/cli-authorizations/poll` uses the separate
+device code. Pending clients honor the advertised interval and slow-down
+responses. One poll can collect a credential. A later poll reports
+`disclosed`; denial and expiration do not return a key.
+
 ## Project runs in Hub
 
 `POST /api/v1/configurations/validate` is read-only. The corresponding

@@ -5,6 +5,31 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Hub schema 8 and browser-approved CLI login at 70e7752 and 03336eb passed
+80 local CLI and Hub tests, all 15 opt-in PostgreSQL cases and strict
+Clippy. Two concurrent transactions produced exactly one credential.
+Approval expiration, denial, scope limits, revocation before and after
+collection, restart and private origin selection passed. Chrome verified
+the branded approval page, code removal, explicit button choice, form
+clearing and a 390px viewport against the real Hub. The separate CLI
+fixture logged in to two servers and logged out of just the active one.
+Evidence: hub-authorization-integrated-01.log, hub-login-postgres-01.log,
+hub-real-browser-login-01.log, hub-login-brand-01.log and hub-login-cli-02.log.
+The private database engine was stopped after qualification.
+
+At b1a7196 the Rust CLI exported 51 authored triggers across three pages,
+preserved disabled definitions, rejected mixed-origin pagination and
+checked all conflicts before publication. All 23 CLI tests, the export
+journey and the extended typed run journey passed in hub-export-cli-03.log.
+
+At 0788d45 CI 49721168396 passed 10/10 and dependency submission 49721168413
+passed 2/2. Export 34 passed 473 Rust tests with 16 opt-in cases skipped,
+59 offline journeys and 6,674 source checksums. See community-34-0788d45.log.
+The isolated Expo 58 migration passed a clean offline npm install, all
+14 patches, typecheck and 378 tests across nine suites, including 139
+workspace layout cases. See evidence/expo58-migration-handoff-03.md for
+the isolated source commit ce7ed3b and separate dependency graph.
+
 At 6cc973d the Rust CLI, Hub, connector, daemon and a synthetic Codex
 process exercised project listing, dry run, standalone and project
 installation, a denied install, revision selection, restart and replay.

@@ -38,5 +38,16 @@ trustedWorkspaces list. Third-party application plugin installation is unsupport
 Hub claims require an explicit local workspace allowlist. Provider permissions and
 capability support vary by adapter; never assume an unobserved event is approved.
 
+The Hub login page accepts an organization approval key. The terminal never
+receives that key. It receives a separate key for an explicit subset of the
+approver's public scopes. A request expires after ten minutes, including
+while awaiting collection. The server stores hashes of both codes and the
+resulting credential. Approval and issuance each recheck the parent key.
+Revocation of the parent also revokes its children in the same transaction.
+Login code pages suppress referrers; omit query strings and request bodies
+from proxy logs. Only the CLI's explicit Unix home stores the local bearer
+credential in `hub-credentials.json` (0600 under a private directory).
+`hub logout` removes a local login, not the corresponding server grant.
+
 Use a new empty home for import and inspect the dry-run exclusions first. Do not
 put source homes, runtime data, logs, pairing links or installation credentials in Git.

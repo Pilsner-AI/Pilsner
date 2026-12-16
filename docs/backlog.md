@@ -41,8 +41,10 @@ support one manual step with an operator-granted environment and provider.
 Finish multi-step workflows, multiple files, idle deadlines, external
 catalog synchronization, live daemon validation and the remaining project
 lifecycle. Integration metadata currently comes from the operator, not
-provider OAuth discovery. Qualify Hub login, logout, trigger export,
-interactive trigger selection, named input discovery and enrollment.
+provider OAuth discovery. Qualify Hub login, logout and trigger export on
+other platforms. Complete protected non-Unix credential storage, interactive
+trigger selection, remote enrollment and guided setup. The current approval
+page uses a scoped organization key; browser membership sessions remain open.
 CLI deployment is sequential after validation and is not a batch transaction.
 
 Dependency remediation: preserve the historical measurements and use the

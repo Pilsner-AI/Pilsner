@@ -40,6 +40,7 @@ For public compatibility routes, grant only what each client needs:
 | Scope | Public operations |
 | --- | --- |
 | `projects:read` | List projects in this organization |
+| `cli:authorize` | Approve or deny a CLI login for this organization |
 | `configuration:validate` | Inspect resources, export triggers and validate configuration |
 | `configuration:install` | Install configuration and rotate a webhook secret |
 | `runs:dispatch` | Submit and replay manual runs |
@@ -52,13 +53,35 @@ are verifiers, not bearer credentials.
 
 ## Rust CLI
 
-Set `PILSNER_HUB_URL` to your Hub origin and supply an organization key
-through `PILSNER_HUB_API_KEY`. These commands run without a local daemon.
-Only loopback addresses may use plain HTTP. An explicit `--hub` pointing to
-a different origin requires its own `--api-key`. Redirects are rejected.
+For a local Hub, run `pilsner hub login http://127.0.0.1:7880` on Unix.
+Open the printed link, compare the code, and enter the organization ID and
+an organization approval key. An operator issues that key with
+`cli:authorize` and the specific permissions it may delegate. Select only
+the permissions this terminal needs. Approvals expire in ten minutes and
+can be collected once. A CLI login cannot authorize another login.
+The bootstrap token is not an approval key.
+
+For access through a reverse proxy, set `PILSNER_HUB_PUBLIC_ORIGIN` or
+`--public-origin` on Hub to the exact external HTTPS origin. Otherwise
+the approval link uses the bound loopback address, and starting a login
+is unavailable on non-loopback listeners. Clients reject redirects and
+approval links to other origins. The pending limit is five per connecting
+IP; requests through a reverse proxy share that peer's allowance.
+
+Saved logins are specific to the selected Pilsner home and Hub origin.
+`pilsner hub logout` clears the active local login without activating an
+older one, disconnecting a worker or revoking a remote key. Revoking the
+approval key on Hub also revokes its delegated logins. When a login is
+interrupted after approval, start a new one; the first key is not reissued.
+
+For unattended use and platforms without private login storage, set
+`PILSNER_HUB_URL` and `PILSNER_HUB_API_KEY`. Explicit keys take priority
+over saved logins. A different `--hub` cannot reuse an environment key
+bound to another URL. These commands run without a local daemon.
 
 ~~~sh
 pilsner hub projects
+pilsner hub export ./review-triggers
 pilsner hub deploy --dry-run
 pilsner hub deploy
 pilsner hub deploy --project payments --dry-run
@@ -80,7 +103,17 @@ caller. A retry must use the original delivery key, actor and input.
 The CLI prints an automatically generated delivery key when submission
 is uncertain. Named inputs precede the prompt and cannot contain spaces.
 The Hub parses leading declared names and keeps the full text in the prompt.
-The first unrecognized name ends parsing. Use the declared names exactly.
+The first unrecognized name ends parsing. When the CLI can inspect the
+trigger, it rejects undeclared input flags before sending. A dispatch-only
+credential may prevent this check; the CLI then reports that after acceptance.
+
+`pilsner hub export [directory]` writes YAML exactly as authored, including
+disabled standalone triggers. The default directory is `.paseo/triggers`.
+It checks all file conflicts before writing and preserves identical files.
+Use `--force` only for intentional replacement. Files are staged privately
+and published individually. There is no batch rollback after an I/O failure.
+Do not edit an export concurrently. Current limits: 512 triggers, 256 KiB
+per file and 8 MiB total. An interrupted export can be resumed by rerunning it.
 
 ## Triggers
 
