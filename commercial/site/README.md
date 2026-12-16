@@ -20,12 +20,20 @@ sales routes, API code and every form. Its configuration has no custom
 domain or service binding. No deployment or DNS change is part of a build.
 
 Use PILSNER_PLAYWRIGHT_MODULE and PILSNER_BROWSER_PATH to select Playwright
-and the browser executable. The browser-test.cjs test covers all six service
-routes, while preview-test.cjs exercises all four public pages at five widths,
-including scrolling long commands within the mobile Docs page. Both run in
+and the browser executable. The browser-test.cjs test covers all eleven service
+routes, while preview-test.cjs exercises all nine public pages at five widths,
+including section links, the Atlas review, machine counts and scrolling
+long commands on phones. Both run in
 the billing website CI job with Chromium. For a second engine, set
 PILSNER_PREVIEW_ENGINE to firefox or webkit for preview-test.cjs. Leave
 PILSNER_BROWSER_PATH unset to use Playwright's installed browser.
+
+The public field guides live in separate HTML fragments registered in
+guides.rs. The static exporter emits each as an independent page. The
+self-hosted router uses the same list and embeds only the requested guide.
+Keep links relative to the site root in source; the exporter translates
+them for offline reading. The machine counter is an example, independent
+of license activation and purchase quantity.
 
 Self-hosted Latin font subsets: DM Sans variable (Fontsource 5.3.1),
 Manrope variable (5.3.2) and IBM Plex Mono Regular (5.3.2). Original OFL

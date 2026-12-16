@@ -1,0 +1,46 @@
+<section data-page="/providers" hidden class="subpage shell guide" aria-labelledby="provider-title">
+  <header class="page-head">
+    <p class="eyebrow"><span></span> FIELD GUIDE / PROVIDERS</p>
+    <h1 id="provider-title">Use the agents you already run<span class="period">.</span></h1>
+    <p class="intro">Pilsner starts coding agents on the machine that runs your workspace. Model access, subscriptions, and usage limits still come from the provider you choose.</p>
+  </header>
+  <div class="docs">
+    <nav aria-label="On this page">
+      <a href="#provider-host">01 / Set up the host</a>
+      <a href="#provider-choices">02 / Compare providers</a>
+      <a href="#provider-models">03 / Choose a model</a>
+      <a href="#provider-troubleshooting">04 / Troubleshoot</a>
+    </nav>
+    <div class="prose">
+      <article id="provider-host">
+        <h2>Install and sign in on the execution host.</h2>
+        <p>Install the provider's CLI and authenticate it under the account that runs the Pilsner daemon. If you open a workspace on another machine, install the CLI there. A browser connection to Pilsner doesn't sign you in to Codex, Claude Code, or another provider.</p>
+        <p>Your checkout and agent processes are on the execution host. The provider can send prompts and repository context to its configured model service. Check that provider's settings before working with sensitive code; running Pilsner locally doesn't make a cloud model local.</p>
+        <a href="/self-hosting">Read the host setup guide &#8594;</a>
+      </article>
+      <article id="provider-choices">
+        <h2>Compare the controls each agent offers.</h2>
+        <ul>
+          <li><strong>Codex (<code>codex</code>).</strong> Discovers models and their reasoning options through the Codex app server. Plan and speed choices depend on what the app server advertises.</li>
+          <li><strong>Claude Code (<code>claude</code>).</strong> Uses configured model entries. Pilsner passes supported effort levels and permission modes to the CLI; it doesn't expose every Claude control.</li>
+          <li><strong>OpenCode (<code>opencode</code>).</strong> Uses model IDs such as <code>vendor/model</code>. Thinking variants belong to a particular model. Plain discovery can list models even when it can't list variants.</li>
+          <li><strong>Pi (<code>pi</code>) and Oh My Pi (<code>omp</code>).</strong> Both query their CLI for models and confirm an explicit thinking level before sending a prompt. Oh My Pi is disabled by default.</li>
+          <li><strong>ACP agents.</strong> The built-in Copilot profile uses the Agent Client Protocol. Custom profiles specify a trusted command and <code>adapter: acp</code> under <code>providers</code> in the host's <code>config.json</code>. Custom discovery requires <code>probe: true</code>; available controls depend on the agent.</li>
+        </ul>
+      </article>
+      <article id="provider-models">
+        <h2>Choose an advertised model ID.</h2>
+        <p>List providers, refresh Codex for your workspace, and look up its model and thinking IDs. Replace <code>WORKSPACE_ID</code> and <code>MODEL_ID</code> with the values from your installation. Omit <code>--model</code> to use the configured or provider default.</p>
+        <pre><code>pilsner provider ls --workspace WORKSPACE_ID
+pilsner provider refresh --workspace WORKSPACE_ID codex
+pilsner provider models codex --thinking
+pilsner run --workspace WORKSPACE_ID --provider codex --model MODEL_ID "Review the search tests"</code></pre>
+      </article>
+      <article id="provider-troubleshooting">
+        <h2>Check availability before retrying.</h2>
+        <p>Run <code>pilsner provider diagnostic codex</code> to check the executable and cached catalog without starting Codex. If the executable is missing, check the daemon's <code>PATH</code> or configure its command. If refresh fails, Pilsner can retain older results; check your provider sign-in before retrying. If a model or thinking choice is rejected, refresh and choose an option for that model, or leave the override unset.</p>
+        <a href="/workflows">Follow the Atlas workflow examples &#8594;</a>
+      </article>
+    </div>
+  </div>
+</section>

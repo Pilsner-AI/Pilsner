@@ -1,0 +1,39 @@
+<section data-page="/self-hosting" hidden class="subpage shell guide" aria-labelledby="hosting-title">
+  <header class="page-head">
+    <p class="eyebrow"><span></span> FIELD GUIDE / SELF-HOSTING</p>
+    <h1 id="hosting-title">Put the work on a machine you control<span class="period">.</span></h1>
+    <p class="intro">Start on your laptop. When a checkout needs a shared build machine, connect to the daemon there and leave the working files and agent processes on that host.</p>
+  </header>
+  <div class="docs">
+    <nav aria-label="On this page">
+      <a href="#hosting-host">01 / Set up the host</a>
+      <a href="#hosting-connect">02 / Choose a connection</a>
+      <a href="#hosting-recover">03 / Plan for recovery</a>
+      <a href="#hosting-services">04 / Add shared services</a>
+    </nav>
+    <div class="prose">
+      <article id="hosting-host">
+        <h2>Run Pilsner where the repository lives.</h2>
+        <p>Install Pilsner and sign in to the coding tools on the execution host, using the account that runs the daemon. Start it with <code>pilsner daemon start</code>, then register the checkout with <code>pilsner workspace create /absolute/path/to/repo</code>. Worktrees and saved agent history are on that host. The coding tool can still send prompts and repository context to its configured model service.</p>
+        <a href="/providers">Set up providers on the host &#8594;</a>
+      </article>
+      <article id="hosting-connect">
+        <h2>Choose how your laptop reaches the host.</h2>
+        <ul>
+          <li><strong>Direct connection.</strong> Use loopback on the host or reach it on a private network, such as a VPN. Remote listening requires <code>allowRemote</code> and a private <code>passwordFile</code>. The host password grants actions as the host account. Use a private network or a TLS reverse proxy for production access.</li>
+          <li><strong>SSH.</strong> Keep the daemon on loopback and use <code>pilsner --host 'ssh://dev@build-box' ls</code> from your laptop. OpenSSH verifies the host; the remote account needs Pilsner on its <code>PATH</code> and an already running daemon.</li>
+          <li><strong>Customer-run relay.</strong> Pair devices through a relay you operate when direct access is impractical. Protected paired links use a pinned host key; the relay forwards encrypted records and sees routing IDs and timing. Use TLS for a non-loopback relay. Paired access has its own scopes and doesn't provide a remote shell.</li>
+        </ul>
+      </article>
+      <article id="hosting-recover">
+        <h2>Keep a recovery path on the host.</h2>
+        <p>After a disconnect, check the same home with <code>pilsner daemon status --format json</code> and find the original agent before resending a prompt. Use <code>pilsner --json daemon backup</code> for a database snapshot. Back up the private home, external checkouts and provider session stores separately. For database recovery, stop the original daemon and restore with <code>pilsner --home NEW_HOME daemon restore SNAPSHOT.db</code>. Use an empty private home and verify the restored host before retiring the original.</p>
+      </article>
+      <article id="hosting-services">
+        <h2>Add automation or fleet policy when you need it.</h2>
+        <p><a href="/hub">Hub</a> handles triggers and dispatches runs to workers with explicit workspace grants. <a href="/enterprise">Enterprise</a> adds enrollment, shared access policies and audit history for managed machines. Neither is required to run a Community daemon or connect over SSH.</p>
+        <a href="/docs">Read the operating reference &#8594;</a>
+      </article>
+    </div>
+  </div>
+</section>

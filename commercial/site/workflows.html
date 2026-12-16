@@ -1,0 +1,36 @@
+<section data-page="/workflows" hidden class="subpage shell guide" aria-labelledby="workflow-title">
+  <header class="page-head">
+    <p class="eyebrow"><span></span> FIELD GUIDE / WORKFLOWS</p>
+    <h1 id="workflow-title">Three ways to work in Atlas<span class="period">.</span></h1>
+    <p class="intro">Run independent changes in parallel, review what the tests actually prove, and pick up a task after a disconnect. Follow along in the <a href="/#workspace">Atlas demo</a>, which uses sample data.</p>
+  </header>
+  <div class="docs">
+    <nav aria-label="On this page">
+      <a href="#workflow-parallel">01 / Parallel worktrees</a>
+      <a href="#workflow-review">02 / Regression review</a>
+      <a href="#workflow-reconnect">03 / Reconnect and resume</a>
+    </nav>
+    <div class="prose">
+      <article id="workflow-parallel">
+        <h2>Give independent changes their own worktrees.</h2>
+        <p>Start Codex in <code>fix/search-ranking</code> with: &ldquo;Rank exact titles first, even when the query has extra spaces. Keep partial results and add a test for mixed case.&rdquo; In <code>feat/offline</code>, ask Claude Code: &ldquo;Open saved maps when the connection drops. Keep server errors visible and test a map that was never saved.&rdquo;</p>
+        <p>Separate checkouts let both agents edit and test without switching branches under each other. Each worktree still needs its own setup, and isolation doesn't resolve conflicts when both changes touch the same code. If the GeoJSON guide depends on an export response still under review, wait for that response to settle before starting the docs task. When the changes are independent, you can review and merge each on its own.</p>
+        <a href="/providers">See supported providers &#8594;</a>
+      </article>
+      <article id="workflow-review">
+        <h2>Check what the tests prove.</h2>
+        <p>Open the search task's Changes pane and look at the ranking code and its test together. Check that <code>Atlas</code> with extra spaces ranks first and that partial matches still appear. In the Terminal pane, check that <code>cargo test search</code> exercised queries with leading spaces and mixed case.</p>
+        <p>For the offline task, follow up: &ldquo;Show me the test that proves a reconnect fetches the newest map. Add it if the suite only checks the cached map.&rdquo; Focused tests make useful review evidence, but they don't cover every path through the loader. Checking the fallback diff also tells you whether unrelated errors still reach the caller.</p>
+      </article>
+      <article id="workflow-reconnect">
+        <h2>Find the original run before sending again.</h2>
+        <p>If you lose your browser connection during the offline task and the host is still running, reconnect to that host and reopen the same workspace and agent. Check its history and latest status before you send again. Once the first request is accounted for, ask a follow-up such as: &ldquo;Show me the reconnect test and tell me what happens on a cache miss.&rdquo;</p>
+        <p>If the reply to a <a href="/hub">Hub workflow</a> is lost, retry the same command with the same inputs and delivery key. For the review in the Hub guide, that looks like this:</p>
+        <pre><code>pilsner hub run check --project atlas \
+  --input area=search --delivery-key atlas-search-42</code></pre>
+        <p>If Hub accepted the request, the retry returns its original receipt. Choose a new key to start another review.</p>
+        <a href="/self-hosting">Learn about host setup &#8594;</a>
+      </article>
+    </div>
+  </div>
+</section>

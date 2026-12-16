@@ -1,0 +1,58 @@
+<section data-page="/hub" hidden class="subpage shell guide" aria-labelledby="hub-title">
+  <header class="page-head">
+    <p class="eyebrow">FIELD GUIDE / HUB</p>
+    <h1 id="hub-title">Turn a checklist into a workflow<span class="period">.</span></h1>
+    <p class="intro">Every time Atlas changes its search ranking, someone checks exact titles, extra spaces, and mixed case. Keep that checklist in Git and let your own Hub send it to the right workspace.</p>
+  </header>
+  <div class="docs">
+    <nav aria-label="On this page">
+      <a href="#hub-connect">01 / Connect a worker</a>
+      <a href="#hub-author">02 / Write the review</a>
+      <a href="#hub-run">03 / Run and retry</a>
+      <a href="#hub-events">04 / Respond to events</a>
+    </nav>
+    <div class="prose">
+      <article id="hub-connect">
+        <h2>Choose the checkout first.</h2>
+        <p>Hub is an optional service you run. It records requests and assigns work to a connector on an execution host. The host runs the agent. You can keep Hub on a single machine with SQLite or give it a dedicated PostgreSQL database.</p>
+        <p>Start the local daemon and run <code>pilsner hub init</code> from the checkout. Sign in to your Hub and register a worker. Registration alone grants no workspace access. Check the directory before allowing execution, then configure and start the connector with the providers you want it to use.</p>
+        <p>For the example below, the Hub operator has registered project <code>atlas</code>. Its <code>.paseo/hub.yml</code> maps the environment <code>local</code> to that checkout and names an allowed agent <code>reviewer</code>.</p>
+      </article>
+      <article id="hub-author">
+        <h2>Keep the checklist beside the code.</h2>
+        <p>Save this workflow in <code>.paseo/workflows/check.yml</code>. Choose search or maps when you run it. Both use the same reviewer and checkout.</p>
+        <pre><code>name: check
+on: manual.run
+inputs:
+  area:
+    type: string
+    required: true
+    choices: [search, maps]
+steps:
+  - id: review
+    environment: local
+    agent: reviewer
+    prompt:
+      - text: "Review ${{ paseo.inputs.area }}."
+      - include: partials/review.md</code></pre>
+        <p>In <code>.paseo/workflows/partials/review.md</code>, write the instructions you want to reuse:</p>
+        <blockquote>Read the changed tests. For search, check spaces, case, and exact titles. For maps, check a cache miss and a reconnect. Name any case the tests leave out.</blockquote>
+        <p>Hub saves the included text with the deployed version. Editing your local checklist won't change a review already in the queue.</p>
+      </article>
+      <article id="hub-run">
+        <h2>Give each review a receipt.</h2>
+        <p>Validate the files, install the version you reviewed, then run the check. A dry run validates the bundle without starting an agent or activating a revision.</p>
+        <pre><code>pilsner hub deploy --project atlas --dry-run
+pilsner hub deploy --project atlas
+pilsner hub run check --project atlas \
+  --input area=search --delivery-key atlas-search-42</code></pre>
+        <p>If the reply goes missing, repeat the last command unchanged. Hub returns the original receipt for an accepted request. For a new review, choose a new delivery key. Use the run ID to find the outcome in Hub activity.</p>
+      </article>
+      <article id="hub-events">
+        <h2>Put recurring requests on a schedule.</h2>
+        <p>For a nightly check, use a separate scheduled trigger. For a review on demand, connect a repository and use a matching GitHub comment from an authorized user. The setup wizard can also prepare a trigger for a Slack or Discord mention. Review the generated file and its allowed sender before deploying it.</p>
+        <a href="/self-hosting">Plan your execution host &#8594;</a>
+      </article>
+    </div>
+  </div>
+</section>

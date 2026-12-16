@@ -181,7 +181,37 @@ if (byId("workspace") && !byId("workspace").closest("[hidden]")) {
   });
 }
 
+const counts = ["server-count", "local-count", "viewer-count"].map(byId);
+if (counts.every(Boolean)) {
+  const updateCount = () => {
+    const [servers, local] = counts.map((input) => input.valueAsNumber);
+    const total = servers + local;
+    byId("machine-count").textContent = counts.every((input) =>
+      input.validity.valid && Number.isInteger(input.valueAsNumber))
+      ? total.toLocaleString("en-US") + (total === 1 ? " enrolled machine" : " enrolled machines")
+      : "Use whole numbers from 0 to 10,000.";
+  };
+  counts.forEach((input) => input.addEventListener("input", updateCount));
+  updateCount();
+}
+
 const menu = byId("nav-toggle");
+const steps = Array.from(document.querySelectorAll(".tour-steps button"));
+const nextStep = document.querySelector(".tour-next");
+if (nextStep && !nextStep.closest("[hidden]")) {
+  let current = 0;
+  function review(index) {
+    current = index;
+    for (const [i, button] of steps.entries()) {
+      button.setAttribute("aria-pressed", String(i === index));
+      byId(button.getAttribute("aria-controls")).hidden = i !== index;
+    }
+    nextStep.querySelector("span").textContent =
+      ["Check the evidence", "Verify the fix", "Start again"][index];
+  }
+  steps.forEach((button, i) => button.addEventListener("click", () => review(i)));
+  nextStep.addEventListener("click", () => review((current + 1) % steps.length));
+}
 const links = byId("navigation");
 function toggleMenu(show) {
   menu.setAttribute("aria-expanded", String(show));

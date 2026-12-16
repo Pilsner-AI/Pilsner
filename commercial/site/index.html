@@ -32,7 +32,7 @@
   <a class="wordmark" href="/" aria-label="Pilsner home"><img src="/pilsner-logo.svg" width="143" height="40" alt="Pilsner"></a>
   <button id="nav-toggle" aria-label="Navigation" aria-controls="navigation" aria-expanded="false"><svg class="icon"><use href="#menu"/></svg></button>
   <nav aria-label="Main navigation" id="navigation">
-    <a href="/#workspace">Product</a><a href="/docs">Docs</a><a href="/pricing">Pricing</a><a href="/download">Downloads</a>
+    <a href="/#workspace">Product</a><a href="/workflows">Workflows</a><a href="/providers">Providers</a><a href="/docs">Docs</a><a href="/pricing">Pricing</a><a href="/download">Downloads</a>
   </nav>
   <!-- service --><a href="/account" class="nav-account">Account <svg class="icon"><use href="#arrow"/></svg></a><!-- /service -->
 </header>
@@ -100,6 +100,54 @@
         <article><svg class="icon"><use href="#console"/></svg><h3>Pick up where you left off</h3><p>Keep the Rust daemon on your machine. Reconnect from a browser and catch up on the work that happened while you were away.</p></article>
       </div>
     </section>
+    <section class="tour-band" aria-labelledby="tour-title">
+      <div class="shell tour">
+        <div class="tour-copy">
+          <p class="eyebrow">A review in Atlas</p>
+          <h2 id="tour-title">What did the tests miss?</h2>
+          <p>Atlas can open a saved map offline. But will it show a newer version after the connection comes back? Follow a review from the first question to the regression test.</p>
+          <div class="tour-steps" role="group" aria-label="Sample review steps">
+            <button type="button" aria-pressed="true" aria-controls="tour-request"><span>01</span> Set the scope</button>
+            <button type="button" aria-pressed="false" aria-controls="tour-gap"><span>02</span> Check the evidence</button>
+            <button type="button" aria-pressed="false" aria-controls="tour-result"><span>03</span> Verify the fix</button>
+          </div>
+          <a href="/workflows">Explore all three workflows &#8594;</a>
+        </div>
+        <div class="review-sheet">
+          <div class="sample-bar"><span><svg class="icon"><use href="#tree"/></svg> feat/offline</span><span>Sample review</span></div>
+          <div aria-live="polite" aria-atomic="true">
+            <article id="tour-request">
+              <p class="review-type">01 / Review request</p><h3>Keep the map available.</h3>
+              <blockquote>Open a saved map without a connection. When the network returns, fetch the latest revision. Leave permission errors visible.</blockquote>
+              <p class="review-meta">Atlas &nbsp; / &nbsp; src/maps.rs</p>
+            </article>
+            <article id="tour-gap" hidden>
+              <p class="review-type">02 / First test run</p><h3>Two checks pass. One is missing.</h3>
+              <ul class="checks"><li>Reads a saved map</li><li>Explains a cache miss</li><li class="missing">Refreshes after reconnect</li></ul>
+              <p class="review-meta">Follow-up: save revision 7, reconnect, and check for revision 8.</p>
+            </article>
+            <article id="tour-result" hidden>
+              <p class="review-type">03 / After the follow-up</p><h3>The fresh map wins.</h3>
+              <pre><code>$ cargo test offline
+reads_cached_map       ok
+cache_miss_explained   ok
+refresh_on_reconnect   ok</code></pre>
+              <p class="review-meta">3 passed. The change is ready for your review.</p>
+            </article>
+          </div>
+          <button type="button" class="tour-next"><span>Check the evidence</span><svg class="icon"><use href="#arrow"/></svg></button>
+        </div>
+      </div>
+    </section>
+    <section class="field-notes shell" aria-labelledby="notes-title">
+      <header><p class="eyebrow">Choose your setup</p><h2 id="notes-title">Where will you work?</h2></header>
+      <div class="guide-links">
+        <a href="/providers"><span>On my laptop</span><span>Use a provider I already pay for. Check which models and controls it offers in this project.</span><svg class="icon"><use href="#arrow"/></svg></a>
+        <a href="/self-hosting"><span>On a remote machine</span><span>Keep the checkout on a build server. Compare direct access, SSH, and a relay I host.</span><svg class="icon"><use href="#arrow"/></svg></a>
+        <a href="/hub"><span>On a recurring task</span><span>Put the review checklist in Git, choose an authorized worker, and track each run in Hub.</span><svg class="icon"><use href="#arrow"/></svg></a>
+        <a href="/enterprise"><span>Across a team</span><span>Connect a directory, enroll shared machines, and see what happens when a laptop goes offline.</span><svg class="icon"><use href="#arrow"/></svg></a>
+      </div>
+    </section>
     <section class="editions shell">
       <div><p class="eyebrow">Community &amp; Enterprise</p><h2>Start on your machine.</h2><p>Community runs locally with the agents you already use. Enterprise adds shared access policies, machine enrollment, and audit history.</p></div>
       <a class="button primary" href="/pricing">Compare editions <svg class="icon"><use href="#arrow"/></svg></a>
@@ -110,6 +158,9 @@
         <details><summary>Can I use my existing subscriptions?</summary><p>Yes. Pilsner connects to coding tools you install and sign in to, including Claude Code and Codex. Your provider still handles your subscription, usage limits, and model access.</p></details>
         <details><summary>Where does my code run?</summary><p>Your Pilsner daemon runs Git operations, terminals, and agent processes on the machine you choose. A connected model provider may receive code or prompts according to its own settings.</p></details>
         <details><summary>Do I need a Pilsner account?</summary><p>No account is required for Community. A billing account is for Enterprise purchases, renewals, and license downloads.</p></details>
+        <details><summary>Does each agent need its own copy of the repository?</summary><p>Git worktrees share the repository's object history. Each task has its own working files and branch. Run setup in each checkout when it needs separate dependencies or build output.</p></details>
+        <details><summary>What happens if I close my browser?</summary><p>The agent process runs on the host. If it stays online, reconnect to the same workspace to see what happened. If the host itself stopped, check the saved history and any held work before sending another prompt.</p></details>
+        <details><summary>When do I need Hub?</summary><p>Use <a href="/hub">Hub</a> when a comment, a schedule, or a repeatable request should send work to a particular machine. You can run agents locally without it.</p></details>
         <details><summary>Can I try it today?</summary><p>The <a href="#workspace">interactive demo</a> uses sample projects. Check <a href="/download">downloads</a> for published builds and installation details.</p></details>
       </div>
     </section>
@@ -130,13 +181,32 @@
     </div>
     <!-- service --><p class="inset">Need a billing access key or a different arrangement? <a href="/sales">Send an inquiry &#8594;</a></p><!-- /service -->
     <p class="contact-note">Questions about Enterprise? <a href="mailto:sales@pilsner.app">Email Enterprise sales</a>.</p>
+    <div class="capacity">
+      <div><p class="eyebrow">Count your machines</p><h2>What counts as one?</h2><p>One enrolled host counts once, even when a whole team shares it. A phone or laptop used only to view work adds nothing.</p><a href="/enterprise">Read the rollout guide &#8594;</a></div>
+      <div class="counter">
+        <label>Shared execution servers<input id="server-count" type="number" min="0" max="10000" value="1" inputmode="numeric"></label>
+        <label>Other machines running agents<input id="local-count" type="number" min="0" max="10000" value="2" inputmode="numeric"></label>
+        <label>Devices used only for viewing<input id="viewer-count" type="number" min="0" max="10000" value="6" inputmode="numeric"></label>
+        <output id="machine-count" for="server-count local-count viewer-count" aria-live="polite">3 enrolled machines</output>
+      </div>
+    </div>
   </section>
   <section data-page="/docs" hidden class="subpage shell">
     <header class="page-head"><p class="eyebrow"><span></span> REFERENCE / 03</p><h1>From desk to fleet<span class="period">.</span></h1><p class="intro">Understand what stays local, what the signed documents control, and how to keep owner access available.</p></header>
     <div class="docs">
       <nav aria-label="On this page"><a href="#local">01 / Community</a><a href="#enroll">02 / Enterprise</a><a href="#policy">03 / Policy and renewal</a><a href="#identity">04 / Identity</a><a href="#help">05 / Support and security</a></nav>
       <div class="prose">
-        <article id="local"><h2>Start with Community.</h2><p>Open a repository in the local workbench. Create a worktree for an isolated change, then start or resume an agent in that workspace. The provider you select controls where model requests are sent.</p><a href="/download">See available downloads &#8594;</a></article>
+        <article id="local"><h2>Start with Community.</h2>
+          <p>Once you have the CLI, start the daemon on the machine with your checkout. Replace the path with your repository's absolute path. The workspace command returns an ID that you can use to run an agent.</p>
+          <pre><code>pilsner daemon start
+pilsner workspace create /absolute/path/to/atlas
+pilsner provider ls</code></pre>
+          <p>If Codex is installed and signed in on this host, use that workspace ID to request a first review. Use the returned agent ID to inspect its work.</p>
+          <pre><code>pilsner run --provider codex --workspace WORKSPACE_ID \
+  "Explain how Atlas ranks an exact search result."
+pilsner logs AGENT_ID --tail 20</code></pre>
+          <p>Need a different tool? <a href="/providers">Compare agent controls</a> or <a href="/workflows">try the Atlas walkthrough</a> before starting a second task.</p>
+          <a href="/download">See available downloads &#8594;</a></article>
         <article id="enroll"><h2>Enroll a managed machine.</h2><p>Get your organization and machine IDs from your Enterprise administrator. Install the signed license and independently supplied trust configuration. Enrollment starts with a one-time token and requires a proof signed by the machine key.</p><pre><code>pilsner-enterprise --db DB --trust-file TRUST \
   install-license ORG pilsner-license.json</code></pre></article>
         <article id="policy"><h2>Install a policy lease.</h2><p>A lease belongs to one machine and the current license revision. If a lease is missing or expired while the license is active, managed actions are denied. At the exact license expiry, the machine returns to Community authorization. Renew before expiry and distribute the new license and leases.</p><pre><code>pilsner-enterprise --db DB --trust-file TRUST \
@@ -152,6 +222,18 @@
   <section data-page="/download" hidden class="subpage shell">
     <header class="page-head"><p class="eyebrow"><span></span> BUILDS / 04</p><h1>Bring it local<span class="period">.</span></h1><p class="intro">Published Community builds and their checksums appear here. Enterprise customers can download a license from their account.</p></header>
     <div class="release-list" id="releases"><p class="inset">This preview has no published downloads.</p></div><!-- service --><a class="button ghost" href="/account">Open billing account <span>&#8594;</span></a><!-- /service -->
+    <div class="prose release-help">
+      <article><h2>Before you install.</h2><p>Choose a build for the machine that will run the agents. Have Git, a checkout, and a signed-in coding tool ready there. You can <a href="/#workspace">try the workspace demo</a> without installing anything.</p></article>
+      <article><h2>Verify a download.</h2><p>When a build is available, compare the full SHA-256 value beside the download with the result for your local file. Replace <code>FILENAME</code> with the path to the package.</p>
+        <pre><code># Linux
+sha256sum FILENAME
+# macOS
+shasum -a 256 FILENAME
+# Windows PowerShell
+Get-FileHash FILENAME -Algorithm SHA256</code></pre>
+        <p>If the values differ, discard the file and check the release entry before trying again. Once installed, <a href="/docs#local">start a local workspace</a>.</p>
+      </article>
+    </div>
   </section>
   <section data-page="/account" hidden class="subpage shell">
     <header class="page-head"><p class="eyebrow"><span></span> SUBSCRIPTIONS / 05</p><h1>Your billing desk<span class="period">.</span></h1><p class="intro">Check paid machine seats, manage your subscription, and download the current signed license.</p></header>
@@ -170,12 +252,16 @@
     <header class="page-head"><p class="eyebrow"><span></span> SALES / 06</p><h1>Tell us about your fleet<span class="period">.</span></h1><p class="intro">Share your approximate machine count and what you need from Enterprise. The team can follow up at your work email.</p></header>
     <form class="form-card narrow" id="sales"><label>Work email<input name="email" type="email" autocomplete="email" maxlength="254" required></label><label>What do you need?<textarea name="message" required minlength="10" maxlength="3000" rows="6"></textarea></label><button class="button primary" type="submit">Submit inquiry <span>&#8594;</span></button><p class="note">Leave out payment information and credentials.</p><p id="sales-result" role="status"></p></form>
   </section>
+  <!-- guide -->
 </main>
 <footer class="footer shell">
   <div class="footer-main">
     <a class="wordmark" href="/"><img src="/pilsner-logo.svg" width="114" height="32" alt="Pilsner"></a>
     <nav aria-label="Footer navigation"><a href="/docs">Docs</a><a href="/pricing">Pricing</a><!-- service --><a href="/sales">Contact sales</a><!-- /service --><a href="/fonts/licenses.txt">Font licenses</a></nav>
   </div>
+  <nav class="footer-contact footer-guides" aria-label="Field guides">
+    <span>Guides</span><a href="/workflows">Developer workflows</a><a href="/providers">Coding agents</a><a href="/self-hosting">Self-hosting</a><a href="/hub">Hub automation</a><a href="/enterprise">Enterprise rollout</a>
+  </nav>
   <nav class="footer-contact" aria-label="Contact">
     <span>Contact</span>
     <a href="mailto:info@pilsner.app">General questions</a>

@@ -18,6 +18,9 @@ use std::sync::Arc;
 use url::Url;
 use zeroize::Zeroizing;
 
+#[path = "../../site/guides.rs"]
+mod guides;
+
 pub struct App {
     pub db: Arc<Db>,
     pub stripe: Option<Client>,
@@ -50,8 +53,25 @@ impl Download {
 }
 
 pub fn router(state: Arc<App>) -> Router {
-    Router::new()
-        .route("/", get(page))
+    let mut site = Router::new();
+    for guide in guides::GUIDES {
+        site = site.route(
+            guide.path,
+            get(move || async move {
+                let html =
+                    include_str!("../../site/index.html").replace("<!-- guide -->", guide.body);
+                asset(
+                    "text/html; charset=utf-8",
+                    guides::with_metadata(
+                        html,
+                        &format!("{} | Pilsner", guide.title),
+                        guide.description,
+                    ),
+                )
+            }),
+        );
+    }
+    site.route("/", get(page))
         .route("/pricing", get(page))
         .route("/docs", get(page))
         .route("/download", get(page))

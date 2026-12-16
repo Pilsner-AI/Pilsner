@@ -5,6 +5,7 @@ const { mkdtempSync, rmSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { checkContacts } = require("./contact-test.cjs");
+const { publicRoutes, checkRoute, checkNarrowCode, checkGuideAnchors, checkPublicControls } = require("./preview-test.cjs");
 const { chromium } = require(process.env.PILSNER_PLAYWRIGHT_MODULE || "playwright");
 
 async function main() {
@@ -24,14 +25,16 @@ async function main() {
       const page = await browser.newPage({viewport,isMobile:mobile,hasTouch:mobile});
       const failures = [];
       page.on("pageerror", (error) => failures.push(error.message));
-      for (const [path,heading] of [
-        ["/","All your coding agents"],["/pricing","Choose your setup"],["/docs","From desk to fleet"],
-        ["/download","Bring it local"],["/account","Your billing desk"],["/sales","Tell us about your fleet"]
+      for (const [path, heading] of [
+        ...publicRoutes, ["/account", "Your billing desk"], ["/sales", "Tell us about your fleet"],
       ]) {
         assert.equal((await page.goto(origin + path, {waitUntil:"networkidle"})).status(), 200);
-        assert.match(await page.locator("h1:visible").innerText(), new RegExp(heading));
-        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), path);
+        await page.evaluate(() => document.fonts.ready);
+        const section = await checkRoute(page, path, heading, viewport.width);
+        await checkNarrowCode(section, path, viewport.width);
+        await checkGuideAnchors(page, section, path);
         await checkContacts(page, path);
+        await checkPublicControls(page, path);
         assert.equal(await page.getByRole("navigation", { name: "Footer navigation" })
           .getByRole("link", { name: "Contact sales" }).getAttribute("href"), "/sales");
         if (path === "/") {
@@ -84,7 +87,7 @@ async function main() {
     }
     const inquiry = JSON.parse(execFileSync(binary,["--db",db,"sales"]));
     assert.equal(inquiry.email, "fixture@example.invalid");
-    console.log("Chromium desktop and mobile: demo, navigation, fonts, six routes, pricing, account, and durable sales flow passed.");
+    console.log("Chromium desktop and mobile: demo, navigation, fonts, eleven routes, pricing, account, and durable sales flow passed.");
   } finally {
     await browser?.close();
     if (service.exitCode === null) { service.kill(); await once(service, "exit"); }

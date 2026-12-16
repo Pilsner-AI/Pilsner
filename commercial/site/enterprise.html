@@ -1,0 +1,46 @@
+<section data-page="/enterprise" hidden class="subpage shell guide" aria-labelledby="enterprise-title">
+  <header class="page-head">
+    <p class="eyebrow">FIELD GUIDE / ENTERPRISE</p>
+    <h1 id="enterprise-title">Start with one team<span class="period">.</span></h1>
+    <p class="intro">Suppose eight engineers share a build server. Two also run agents on their laptops. Here's how to decide what to enroll, who can act, and what happens when a machine goes offline.</p>
+  </header>
+  <div class="docs">
+    <nav aria-label="On this page">
+      <a href="#enterprise-machines">01 / Count machines</a>
+      <a href="#enterprise-identity">02 / Assign access</a>
+      <a href="#enterprise-offline">03 / Test offline work</a>
+      <a href="#enterprise-audit">04 / Review a decision</a>
+    </nav>
+    <div class="prose">
+      <article id="enterprise-machines">
+        <h2>Count the hosts that run agents.</h2>
+        <p>Enroll the shared server and the two execution laptops. That uses three machine slots. The other six laptops only connect to the server, so they use none. Opening another agent, terminal, or browser tab doesn't change the count.</p>
+        <dl class="machine-example">
+          <div><dt>Shared build server</dt><dd>1</dd></div>
+          <div><dt>Two laptops running agents</dt><dd>2</dd></div>
+          <div><dt>Six clients viewing remote work</dt><dd>0</dd></div>
+          <div><dt>Enrolled machines</dt><dd>3</dd></div>
+        </dl>
+        <p>Keep a record of each enrollment. Retire a machine when you replace it so the replacement can use its slot. An offline machine still counts until you retire it.</p>
+        <a href="/pricing">Compare editions &#8594;</a>
+      </article>
+      <article id="enterprise-identity">
+        <h2>Start with a single repository.</h2>
+        <p>Connect your directory with OIDC or SAML, and use SCIM for provisioning. Link verified identities to directory users. Keep an independent local owner who can recover the host if the directory is unavailable.</p>
+        <p>For a pilot, allow the team to run one provider on a test repository. Try an allowed review and a request outside the grant. Check both outcomes before assigning the policy to other hosts. Pilsner governs work requested through Pilsner; operating system and repository permissions still matter.</p>
+        <a href="/docs#enroll">Read the enrollment steps &#8594;</a>
+      </article>
+      <article id="enterprise-offline">
+        <h2>Unplug a laptop during the pilot.</h2>
+        <p>Eligible work can continue under the machine's signed policy while it is valid. The default lease lasts up to 24 hours and ends no later than the license. A request that needs live approval still has to wait.</p>
+        <p>If the policy expires first, new managed actions pause until it refreshes. If paid coverage ends, Enterprise authority ends immediately. An administrator can reconnect with the separate local owner credential to use Community. A managed session never becomes the local owner.</p>
+      </article>
+      <article id="enterprise-audit">
+        <h2>Trace a denied request.</h2>
+        <p>Check the machine, action, outcome, and policy revision together. The decision record lets an operator explain a denial without putting the developer's prompt in the ordinary log. Test collector downtime, queued delivery, and recovery before relying on an external archive.</p>
+        <p>Planning a pilot? Tell us how many machines run agents, which directory you use, and how long laptops need to work offline.</p>
+        <a class="button primary" href="mailto:sales@pilsner.app">Discuss a pilot <svg class="icon"><use href="#arrow"/></svg></a>
+      </article>
+    </div>
+  </div>
+</section>

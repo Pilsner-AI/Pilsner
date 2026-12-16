@@ -5,6 +5,25 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+LAN preview 06 expands the four-page site with five original field guides,
+a second interactive Atlas example, a machine counter and CLI instructions.
+The reference review looked at the public Onyx and OpenEmployee sites for
+how they present deployments and practical examples. No external scripts,
+customer claims, pricing, or account dependencies were imported. Chromium,
+Firefox and Linux WebKit exercised nine public pages at five widths, verified
+links and section navigation, and checked the two interactive examples.
+The service passed its eleven-route Chromium desktop/mobile check, local
+Rust tests and strict Clippy. No live checkout ran. All 20 served files
+matched the static export; all nine clean page paths worked. Account,
+sales and API paths returned the public 404. See site-content-06-final.log,
+site-content-06-service-01.log and site-content-06-lan.log.
+
+Community export 46 at 54f6cfd passed 517 Rust tests with 22 opt-in skips,
+65 offline journeys, 28 independent manifests and 6,723 source checksums.
+See community-46-54f6cfd.log. GitHub dependency run 49835438497 for
+62bcd51 passed both jobs. The repository still reported 40 open alerts
+(22 high, 17 medium, one low), including 22 high alerts on tar.
+
 Typed project inputs passed 68 Rust tests, two CLI journeys, strict
 Clippy, formatting and all 20 PostgreSQL cases. Invalid object inputs
 left run and receipt counts unchanged. A corrected delivery used the

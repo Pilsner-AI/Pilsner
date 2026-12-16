@@ -1,6 +1,9 @@
 //! Assemble only the public, static part of the site. No database or account keys.
 use std::{env, fs, io, path::Path};
 
+mod guides;
+use guides::GUIDES;
+
 const HTML: &str = include_str!("index.html");
 const ROUTES: [&str; 5] = ["/", "/pricing", "/docs", "/download", "/account"];
 
@@ -24,7 +27,11 @@ fn page(route: &str, next: &str) -> String {
         let tag = if path == "/" { "div" } else { "section" };
         format!("<{tag} data-page=\"{path}\"")
     };
-    let content = &main[main.find(&marker(route)).unwrap()..main.find(&marker(next)).unwrap()];
+    let guide = GUIDES.iter().find(|g| g.path == route);
+    let content = guide.map_or_else(
+        || &main[main.find(&marker(route)).unwrap()..main.find(&marker(next)).unwrap()],
+        |g| g.body,
+    );
     let content = content.replacen(" hidden class=\"subpage", " class=\"subpage", 1);
     let mut result = public_only(&format!(
         "{head}<main id=\"main\">\n{content}</main>{footer}"
@@ -41,28 +48,33 @@ fn page(route: &str, next: &str) -> String {
         " Enterprise customers can download a license from their account.",
         "",
     );
-    for path in &ROUTES[1..4] {
+    for path in ROUTES[1..4]
+        .iter()
+        .copied()
+        .chain(GUIDES.iter().map(|g| g.path))
+    {
         let slug = &path[1..];
-        result = result.replace(
-            &format!("href=\"{slug}\""),
-            &format!("href=\"{slug}.html\""),
-        );
+        result = result
+            .replace(
+                &format!("href=\"{slug}\""),
+                &format!("href=\"{slug}.html\""),
+            )
+            .replace(&format!("href=\"{slug}#"), &format!("href=\"{slug}.html#"));
     }
     if route == "/pricing" {
         result = result.replace("<h2>Enterprise</h2>", "<h2>Enterprise</h2><p>Licensed per enrolled machine. Pricing will be announced before launch.</p>");
     }
-    let title = match route {
-        "/pricing" => "Editions",
-        "/docs" => "Documentation",
-        "/download" => "Downloads",
-        _ => "One workspace for your coding agents",
-    };
-    let title_start = result.find("<title>").unwrap();
-    let title_end = result.find("</title>").unwrap();
+    let (title, description) = guide.map(|g| (g.title, g.description)).unwrap_or(match route {
+        "/pricing" => ("Editions", "Compare Community and Enterprise, and see how enrolled machines count toward a license."),
+        "/docs" => ("Documentation", "Start a workspace, run an agent, and manage Pilsner on your own machines."),
+        "/download" => ("Downloads", "Check the Pilsner release catalog and verify a downloaded build."),
+        _ => ("One workspace for your coding agents", "Run coding agents in parallel on your own machines. Give each task a separate Git worktree and review changes together in Pilsner."),
+    });
+    result = guides::with_metadata(result, &format!("Pilsner - {title}"), description);
     let url = format!("https://pilsner.app{route}");
-    result.replace_range(
-        title_start..title_end,
-        &format!("<link rel=\"canonical\" href=\"{url}\">\n<title>Pilsner - {title}"),
+    result.insert_str(
+        result.find("<title>").unwrap(),
+        &format!("<link rel=\"canonical\" href=\"{url}\">\n"),
     );
     for private in [
         "<form",
@@ -90,6 +102,11 @@ fn main() -> io::Result<()> {
     let pages: Vec<_> = ROUTES
         .windows(2)
         .map(|pair| (pair[0], page(pair[0], pair[1])))
+        .chain(
+            GUIDES
+                .iter()
+                .map(|guide| (guide.path, page(guide.path, ""))),
+        )
         .collect();
     fs::create_dir(dir)?;
     let out = dir.join("public");
@@ -156,8 +173,13 @@ mod tests {
 
     #[test]
     fn public_pages_keep_contact_links_without_service_routes() {
-        for routes in ROUTES.windows(2) {
-            let html = page(routes[0], routes[1]);
+        for html in ROUTES
+            .windows(2)
+            .map(|r| page(r[0], r[1]))
+            .chain(GUIDES.iter().map(|g| page(g.path, "")))
+        {
+            assert_eq!(html.matches("data-page=").count(), 1);
+            assert_eq!(html.matches("<h1").count(), 1);
             for mailbox in ["info", "sales", "support", "security", "legal"] {
                 assert!(html.contains(&format!("href=\"mailto:{mailbox}@pilsner.app\"")));
             }

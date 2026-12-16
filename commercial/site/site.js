@@ -1,5 +1,6 @@
 const $ = (id) => document.getElementById(id);
-const page = document.querySelector(`[data-page="${['/', '/pricing', '/docs', '/download', '/account', '/sales'].includes(location.pathname) ? location.pathname : '/'}"]`);
+const page = Array.from(document.querySelectorAll("[data-page]"))
+  .find((section) => section.dataset.page === location.pathname);
 for (const section of document.querySelectorAll("[data-page]")) section.hidden = section !== page;
 for (const link of document.querySelectorAll(".mast nav a")) {
   if (link.pathname === location.pathname) {

@@ -14,9 +14,9 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M3.11, M9.02 Terminal response | Pending | Coordinator | Loaded browser DOM p95 33.9 ms and instrumented repeat 33.1 ms; all 2,020 deltas preserved on each. Qualify installed desktop presentation. |
 | M9.12 App branding | Pending | Coordinator | Approved glass assets passed 27 client checks and deterministic regeneration. Check native Windows/macOS packaging and Xcode compilation. |
 | M3.11 Terminal attention | Pending | Coordinator | Linux controlled PTYs and surviving worker passed. Verify installed provider hooks, other native platforms and OS notifications. |
-| M0.09 Dependency remediation | Active | Coordinator | At 725bfca, 40 alerts remain, 22 high from tar. Keep #67 and #40/#41 unmerged pending compatible parent and client upgrades. |
+| M0.09 Dependency remediation | Active | Coordinator | At 62bcd51, 40 alerts remain, 22 high from tar. Keep #67 and #40/#41 unmerged pending compatible parent and client upgrades. |
 | M3.18 Project icons | Pending | Coordinator | Automatic revision, cached absence, paired bytes, custom priority and restart passed. Verify larger trees, mobile UI and remaining formats. |
-| M9.10 Community export | Active | Coordinator | Export 45 at 62bcd51 passed: 513 tests, 65 journeys and 6,723 source checksums. Repeat after typed inputs. |
+| M9.10 Community export | Active | Coordinator | Export 46 at 54f6cfd passed: 517 tests, 65 journeys and 6,723 source checksums. Repeat after further Community changes. |
 | M2.01 Graphical project registration | Pending | Coordinator | Exact roots, concurrent registration, Git initialization and policy replay passed. Desktop folder dialog, other platforms and clone remain. |
 | M2.19, M3.18 Project settings | Pending | Coordinator | Linux Chromium and Rust checks passed. Verify mobile and other native platforms. |
 | M2.01 Project suggestions | Pending | Coordinator | Opt-in Unix Codex snapshot passed. Other providers, native catalogs and non-Unix hosts remain open. |
@@ -42,7 +42,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M3.02, M3.12 Desktop | Pending | Coordinator | Linux launch, draft recovery and live daemon restart passed. Qualify native sandboxed installers and fault recovery on other platforms. |
 | M4.13 Client import | Blocked | Coordinator | Neither pinned release exposes a supported draft or layout export. Keep both stores intact and define a verified export path before import. |
 | Operations: Hermes | Deferred | Owner | Provision bot access on a separate machine when requested. No agent or Send As grant is currently required. |
-| M8.09 Website | Active | Coordinator + workflow guide worker | Expand LAN preview 05 with concrete workflows, provider selection, self-hosting, Hub and rollout guidance. Check responsive content and links on all three browser engines before replacing the preview. |
+| M8.09 Website | Ready for preview | Coordinator | LAN preview 06 on port 47862: nine public pages, review walkthrough and machine counter. Chromium, Firefox and WebKit passed at five widths. Production launch awaits release decisions. |
 | M2.13, M2.17 Permission options | Pending | Coordinator | Qualify live vendors and additional providers. Protect secret entries; Claude interactive permission support is separate. |
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 

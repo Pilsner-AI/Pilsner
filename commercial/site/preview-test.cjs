@@ -1,9 +1,132 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { pathToFileURL } = require("node:url");
+const { fileURLToPath, pathToFileURL } = require("node:url");
 const { checkContacts } = require("./contact-test.cjs");
 const playwright = require(process.env.PILSNER_PLAYWRIGHT_MODULE || "playwright");
+
+const publicRoutes = [
+  ["/", "All your coding agents"],
+  ["/pricing", "Choose your setup"],
+  ["/docs", "From desk to fleet"],
+  ["/download", "Bring it local"],
+  ["/workflows"],
+  ["/providers"],
+  ["/self-hosting"],
+  ["/hub"],
+  ["/enterprise"],
+];
+const guideRoutes = new Set(publicRoutes.slice(4).map(([route]) => route));
+
+async function checkPublicControls(page, route) {
+  if (route === "/") {
+    const next = page.locator(".tour-next");
+    await next.click();
+    assert(await page.locator("#tour-gap .missing").isVisible());
+    await next.press("Enter");
+    assert.match(await page.locator("#tour-result:visible pre").innerText(), /refresh_on_reconnect\s+ok/);
+    await next.click();
+    assert(await page.locator("#tour-request").isVisible());
+    await page.getByRole("button", { name: /03 Verify the fix/ }).click();
+    assert.equal(await page.locator(".tour-steps [aria-pressed=true]").count(), 1);
+    assert(await page.locator("#tour-result").isVisible());
+  }
+  if (route === "/pricing") {
+    const total = page.locator("#machine-count");
+    assert.equal(await total.innerText(), "3 enrolled machines");
+    await page.locator("#viewer-count").fill("200");
+    assert.equal(await total.innerText(), "3 enrolled machines");
+    await page.locator("#local-count").fill("0");
+    assert.equal(await total.innerText(), "1 enrolled machine");
+    await page.locator("#server-count").fill("-1");
+    assert.match(await total.innerText(), /whole numbers/);
+  }
+}
+
+async function checkRoute(page, route, heading, width) {
+  const section = page.locator("main [data-page]:visible");
+  assert.equal(await section.count(), 1, route);
+  assert.equal(await section.getAttribute("data-page"), route);
+  assert.equal(await page.locator("h1:visible").count(), 1, route);
+  assert.equal(await section.locator("h1:visible").count(), 1, route);
+  if (heading) assert.match(await section.locator("h1").innerText(), new RegExp(heading));
+  assert(await page.evaluate((width) => {
+    const { scrollWidth, clientWidth } = document.documentElement;
+    return scrollWidth <= clientWidth && clientWidth <= width;
+  }, width), route + " overflows at " + width);
+  return section;
+}
+
+async function checkNarrowCode(section, route, width) {
+  if (width >= 720 || (!["/docs", "/download"].includes(route) && !guideRoutes.has(route))) return;
+  const blocks = section.locator("pre:visible");
+  if (route === "/docs" || route === "/providers") {
+    assert(await blocks.count() > 0, route + " must show code examples");
+  }
+  const contained = await blocks.evaluateAll((blocks) => blocks.every((block) => {
+    const box = block.getBoundingClientRect();
+    block.scrollLeft = block.scrollWidth;
+    return box.left >= 15 && box.right <= innerWidth - 15 &&
+      (block.scrollWidth <= block.clientWidth || block.scrollLeft > 0);
+  }));
+  assert(contained, route + " examples should scroll within the mobile page margins at " + width);
+  const inline = await section.locator(".prose :not(pre) > code:visible").evaluateAll((examples) =>
+    examples.every((code) => Array.from(code.getClientRects()).every((rect) =>
+      rect.left >= 0 && rect.right <= innerWidth
+    ))
+  );
+  assert(inline, route + " inline examples overflow at " + width);
+}
+
+async function checkGuideAnchors(page, section, route) {
+  if (!guideRoutes.has(route)) return;
+  assert(await section.evaluate((el) => el.classList.contains("guide")), route);
+  assert.equal(await section.locator(".docs .prose:visible").count(), 1, route);
+  const links = await section.locator('.docs nav a[href^="#"]:visible').all();
+  assert(links.length > 0, route + " needs visible section links");
+  for (const link of links) {
+    const hash = await link.getAttribute("href");
+    const id = decodeURIComponent(hash.slice(1));
+    await link.click();
+    assert.equal(new URL(page.url()).hash, hash, route + hash);
+    const target = section.locator(".prose [id]:visible");
+    assert(await target.evaluateAll((elements, id) => elements.some((el) => el.id === id), id),
+      route + hash + " has no visible target in the guide");
+    await page.waitForFunction((id) => {
+      const target = document.getElementById(id);
+      const heading = (target.matches("h2") ? target : target.querySelector("h2")) || target;
+      const rect = heading.getBoundingClientRect();
+      return rect.width > 0 && rect.bottom > 0 && rect.top < innerHeight;
+    }, id, { timeout: 4000 });
+  }
+}
+
+async function collectExportLinks(page, url, seen) {
+  const ids = await page.locator("[id]:visible").evaluateAll((elements) => elements.map((el) => el.id));
+  const links = await page.locator("a[href]:visible").evaluateAll((elements) =>
+    elements.map((link) => link.getAttribute("href"))
+  );
+  seen.set(fileURLToPath(url), { ids: new Set(ids), links, url });
+}
+
+function checkExportLinks(root, seen) {
+  for (const { links, url } of seen.values()) {
+    for (const href of links) {
+      const target = new URL(href, url);
+      if (target.protocol === "mailto:") continue;
+      const description = url.pathname + " -> " + href;
+      assert.equal(target.protocol, "file:", description + " should stay in the export");
+      const file = fileURLToPath(target);
+      const relative = path.relative(root, file);
+      assert(relative && relative !== ".." && !relative.startsWith(".." + path.sep) &&
+        !path.isAbsolute(relative) && fs.existsSync(file) && fs.statSync(file).isFile(), description);
+      if (target.hash) {
+        const id = decodeURIComponent(target.hash.slice(1));
+        assert(seen.get(file)?.ids.has(id), description + " has no visible target");
+      }
+    }
+  }
+}
 
 async function run() {
   const root = path.resolve(process.argv[2]);
@@ -23,45 +146,38 @@ async function run() {
       const failures = [];
       page.on("pageerror", (error) => failures.push(error.message));
       page.on("requestfailed", (request) => failures.push(request.url()));
-      for (const slug of ["index", "docs", "pricing", "download"]) {
+      const seen = new Map();
+      for (const [route, heading] of publicRoutes) {
+        const slug = route === "/" ? "index" : route.slice(1);
         const url = pathToFileURL(path.join(root, slug + ".html"));
         await page.goto(url.href);
         await page.evaluate(() => document.fonts.ready);
         assert.equal(await page.locator("form").count(), 0, slug);
-        assert.equal(await page.locator("h1:visible").count(), 1, slug);
-        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), slug + " overflows at " + width);
-        if (slug === "docs" && width < 720) {
-          const contained = await page.locator("pre").evaluateAll((blocks) =>
-            blocks.length > 0 && blocks.every((block) => {
-              const box = block.getBoundingClientRect();
-              block.scrollLeft = block.scrollWidth;
-              return box.left >= 15 && box.right <= innerWidth - 15 &&
-                (block.scrollWidth <= block.clientWidth || block.scrollLeft > 0);
-            })
-          );
-          assert(contained, "Docs examples should scroll within the mobile page margins at " + width);
-        }
-        const files = await page.locator("a[href]").evaluateAll((links) =>
-          links.map((a) => a.getAttribute("href").split("#")[0])
-        );
-        for (const file of files) {
-          if (file && !file.startsWith("mailto:")) assert(fs.existsSync(path.join(root, file)), file);
-        }
-        await checkContacts(page, slug === "index" ? "/" : "/" + slug);
-        if (slug === "index") {
+        const section = await checkRoute(page, route, heading, width);
+        await checkNarrowCode(section, route, width);
+        await collectExportLinks(page, url, seen);
+        await checkGuideAnchors(page, section, route);
+        await checkContacts(page, route);
+        await checkPublicControls(page, route);
+        if (route === "/") {
           await page.locator('[data-task="1"]').click();
           await page.locator('[data-pane="terminal"]').click();
           assert.match(await page.locator("#demo-output").innerText(), /refresh_on_reconnect/);
           assert(await page.evaluate(() => document.fonts.check("700 40px Manrope")));
         }
       }
+      checkExportLinks(root, seen);
       assert.deepEqual(failures, []);
       await page.close();
     }
-    console.log("PASS:", engine, browser.version(), "public preview pages, local assets, links and demo on five viewport widths");
+    console.log("PASS:", engine, browser.version(), "nine public preview pages, local assets, links and demo on five viewport widths");
   } finally {
     await browser.close();
   }
 }
 
-run().catch((error) => { console.error(error); process.exitCode = 1; });
+module.exports = { publicRoutes, checkRoute, checkNarrowCode, checkGuideAnchors, checkPublicControls };
+
+if (require.main === module) {
+  run().catch((error) => { console.error(error); process.exitCode = 1; });
+}
