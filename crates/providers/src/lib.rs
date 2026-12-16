@@ -43,16 +43,18 @@ pub enum Provider {
     Codex,
     Claude,
     Acp,
+    Muse,
     Pi,
     Omp,
     OpenCode,
 }
 
 impl Provider {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Codex,
         Self::Claude,
         Self::Acp,
+        Self::Muse,
         Self::Pi,
         Self::Omp,
         Self::OpenCode,
@@ -63,6 +65,7 @@ impl Provider {
             Self::Codex => "codex",
             Self::Claude => "claude",
             Self::Acp => "acp",
+            Self::Muse => "muse",
             Self::Pi => "pi",
             Self::Omp => "omp",
             Self::OpenCode => "opencode",
@@ -71,7 +74,7 @@ impl Provider {
 
     pub fn default_command(self) -> Option<&'static str> {
         match self {
-            Self::Acp => None,
+            Self::Acp | Self::Muse => None,
             _ => Some(self.id()),
         }
     }
@@ -84,6 +87,7 @@ impl std::str::FromStr for Provider {
             "codex" => Ok(Self::Codex),
             "claude" | "claude-code" => Ok(Self::Claude),
             "acp" => Ok(Self::Acp),
+            "muse" => Ok(Self::Muse),
             "pi" => Ok(Self::Pi),
             "omp" => Ok(Self::Omp),
             "opencode" => Ok(Self::OpenCode),
@@ -105,6 +109,7 @@ pub struct LaunchRequest {
     pub model: Option<String>,
     /// Native preferences used only by the ACP adapter.
     pub acp_mode: Option<String>,
+    pub muse_mode: Option<String>,
     /// Explicitly authorized native boolean settings, keyed by their advertised ACP IDs.
     pub acp_boolean_options: BTreeMap<String, bool>,
     pub thinking_option_id: Option<String>,
@@ -137,6 +142,7 @@ impl LaunchRequest {
             images: Vec::new(),
             model: None,
             acp_mode: None,
+            muse_mode: None,
             acp_boolean_options: BTreeMap::new(),
             thinking_option_id: None,
             opencode_model_probe_args: None,

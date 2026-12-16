@@ -154,7 +154,7 @@ impl Session {
                 "parent_tool_use_id":null,"session_id":""
             })],
             Provider::Pi | Provider::Omp => vec![json!({"type":"get_state","id":"state"})],
-            Provider::OpenCode => vec![],
+            Provider::OpenCode | Provider::Muse => vec![],
         }
     }
 
@@ -276,6 +276,7 @@ impl Session {
             Provider::Claude => self.claude(&frame, &mut next)?,
             Provider::Pi | Provider::Omp => self.pi(&frame, &mut next)?,
             Provider::OpenCode => self.opencode(&frame, &mut next),
+            Provider::Muse => return Err(ProviderError::Unsupported("Muse runtime")),
         };
         if let Some(kind) = native {
             if self.has_images() {

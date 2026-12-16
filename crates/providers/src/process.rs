@@ -136,6 +136,7 @@ pub(crate) fn spawn_provider(
             cmd.arg("--").arg(&request.prompt);
         }
         Provider::Acp => {}
+        Provider::Muse => return Err(ProviderError::Unsupported("Muse runtime")),
     }
 
     cmd.spawn()

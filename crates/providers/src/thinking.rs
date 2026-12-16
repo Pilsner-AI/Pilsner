@@ -22,7 +22,7 @@ pub(crate) fn prepare(request: &mut LaunchRequest) -> Result<(), ProviderError> 
         return Ok(());
     }
     let supported = match request.provider {
-        Provider::Acp => true,
+        Provider::Acp | Provider::Muse => true,
         Provider::Codex => matches!(
             value,
             "none" | "minimal" | "low" | "medium" | "high" | "xhigh"
