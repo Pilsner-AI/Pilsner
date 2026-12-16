@@ -30,6 +30,17 @@ separate installations. The default is ~/.pilsner; the default bind address is
 127.0.0.1:0 to choose an available port. The local CLI reads its actual endpoint.
 Use --json for script output and --key to preserve operation identity on retry.
 
+`pilsner run` streams by default. Use `--format json` for a compact result
+with agentId, status, provider, cwd and title; `--json` keeps the raw record.
+For example:
+
+    pilsner --key review-42 run --workspace WORKSPACE_ID --name "Review 42" --label team=maps --wait-timeout 5m --format json "Review the ranking change"
+
+A wait timeout leaves the agent running. Resume watching with
+`pilsner wait AGENT_ID`. Use `--no-wait` to return immediately.
+The compatibility spellings `--background`, `-d` and `--detach` also leave
+the agent visible. Use `--hidden` for a hidden agent.
+
 Use `pilsner daemon status --format json` to check the selected home without
 starting the host. `localDaemon` differentiates a stopped instance, a locked
 instance that is not ready, and a published endpoint. `connectedDaemon`

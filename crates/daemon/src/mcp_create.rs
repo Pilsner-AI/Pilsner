@@ -16,7 +16,7 @@ struct Request {
     args: Value,
 }
 
-/// Constructed only after resolving and authorizing a local MCP caller.
+/// Constructed only after resolving and authorizing a local launch.
 pub(super) struct Attribution {
     parent: Agent,
     notifying: bool,
@@ -52,7 +52,268 @@ fn checked_id(value: Option<String>) -> Result<Option<String>> {
     choice(value.map(Value::String).as_ref(), "launch ID", 256)
 }
 
+fn child_mode(
+    config: &config::Settings,
+    context: &pilsner_catalog::DiscoveryContext,
+    parent: Option<&Agent>,
+    provider: &str,
+    mut mode: Option<String>,
+    options: &mut provider_options::Options,
+    features: &Value,
+) -> Result<Option<String>> {
+    let configured_mode = |provider: &str| {
+        config
+            .providers
+            .get(provider)
+            .and_then(|p| p.default_mode_id.clone())
+    };
+    let default_mode = configured_mode(provider);
+
+    if let Some(parent) = parent {
+        let parent_mode = parent
+            .mode_id
+            .clone()
+            .or_else(|| configured_mode(&parent.provider));
+        let planning = parent.provider_options.get("plan_mode") == Some(&Value::Bool(true));
+        // Configured modes can carry arbitrary owner-supplied arguments.
+        // Without a permission ordering, only inherit a mode on the same profile.
+        if parent.provider == provider {
+            ensure!(
+                mode.as_ref()
+                    .is_none_or(|mode| Some(mode) == parent_mode.as_ref()),
+                "agent caller cannot change its child to a different mode"
+            );
+            mode = parent_mode;
+            if planning {
+                ensure!(
+                    !features.get("plan_mode").is_some_and(|v| *v != true),
+                    "agent caller cannot leave planning mode through its child"
+                );
+                options.insert("plan_mode".into(), Value::Bool(true));
+            }
+        } else {
+            ensure!(
+                parent_mode.is_none()
+                    && !planning
+                    && mode.is_none()
+                    && default_mode.is_none()
+                    && config.catalog.cached_modes(provider, context).is_empty(),
+                "child mode permissions could not be verified for a different provider"
+            );
+        }
+    }
+    Ok(mode.or(default_mode))
+}
+
 impl Host {
+    async fn resolve_creation_target(
+        &self,
+        actor: &Principal,
+        agent: Option<String>,
+        workspace: Option<String>,
+        explicit_workspace: Option<String>,
+        cwd: Option<String>,
+    ) -> Result<(Option<Agent>, Option<pilsner_storage::Workspace>, PathBuf)> {
+        let (parent, target) = self
+            .db
+            .call(move |db| {
+                let parent = agent.map(|agent| db.agent(&agent)).transpose()?;
+                if let Some(parent) = &parent {
+                    ensure!(!parent.archived, "launch agent is archived");
+                    ensure!(
+                        workspace
+                            .as_ref()
+                            .is_none_or(|id| id == &parent.workspace_id),
+                        "launch agent is outside the launch workspace"
+                    );
+                }
+                let scope = workspace
+                    .as_ref()
+                    .or(parent.as_ref().map(|a| &a.workspace_id));
+                ensure!(
+                    scope
+                        .zip(explicit_workspace.as_ref())
+                        .is_none_or(|(a, b)| a == b),
+                    "target is outside the launch workspace"
+                );
+                let target = scope
+                    .or(explicit_workspace.as_ref())
+                    .map(|id| db.workspace(id))
+                    .transpose()?;
+                ensure!(
+                    target.as_ref().is_none_or(|target| !target.archived),
+                    "workspace is archived"
+                );
+                Ok((parent, target))
+            })
+            .await?;
+        if let Some(parent) = &parent {
+            actor.check(
+                self.policy.as_ref(),
+                "agent.get",
+                &json!({
+                    "id":parent.id,"agentId":parent.id,"workspaceId":parent.workspace_id,
+                }),
+            )?;
+        }
+        let path = match (&target, &cwd) {
+            (Some(target), None) => &target.cwd,
+            (None, Some(cwd)) => cwd,
+            _ => anyhow::bail!("provide a workspace or a working directory, not both"),
+        };
+        let path = PathBuf::from(path);
+        ensure!(
+            path.is_absolute() && path.is_dir(),
+            "working directory must exist on the host"
+        );
+        // Existing workspaces are keyed by ID and use their registered runtime
+        // path. For a new workspace, authorize the canonical directory.
+        let path = if target.is_some() {
+            path
+        } else {
+            path.canonicalize().context("invalid working directory")?
+        };
+        let workspace = target.as_ref().map(|target| target.id.as_str());
+        let position = json!({"workspaceId":workspace,"cwd":path});
+        if workspace.is_some() {
+            actor.check(self.policy.as_ref(), "workspace.inspect", &position)?;
+        }
+        Ok((parent, target, path))
+    }
+
+    pub(super) async fn run_agent(
+        self: &Arc<Self>,
+        actor: &Principal,
+        request: Value,
+        key: String,
+    ) -> Result<Value> {
+        let Request {
+            workspace,
+            agent,
+            cwd,
+            mut args,
+        } = serde_json::from_value(request)?;
+        ensure!(cwd.is_none(), "unexpected launch directory");
+        let fields = args.as_object().context("expected run options")?;
+        ensure!(
+            fields.keys().all(|key| matches!(
+                key.as_str(),
+                "provider"
+                    | "model"
+                    | "modeId"
+                    | "thinkingOptionId"
+                    | "providerOptions"
+                    | "workspaceId"
+                    | "cwd"
+                    | "title"
+                    | "prompt"
+                    | "images"
+                    | "labels"
+                    | "background"
+            )),
+            "unsupported run option"
+        );
+        if agent.is_some() {
+            ensure!(
+                matches!(
+                    actor.origin,
+                    Origin::Local | Origin::ManagedLocal | Origin::RecoveryLocal
+                ),
+                "local launch required for agent parentage"
+            );
+        }
+        let text = |name: &str, size| choice(fields.get(name).filter(|v| !v.is_null()), name, size);
+        let provider = text("provider", 256)?.context("missing provider")?;
+        let model = text("model", 512)?;
+        let mode = text("modeId", 512)?;
+        let thinking = text("thinkingOptionId", 512)?;
+        let explicit = text("workspaceId", 256)?;
+        let cwd = text("cwd", 8192)?;
+        text("title", 4096)?;
+        ensure!(
+            args["background"].is_null() || args["background"].is_boolean(),
+            "invalid background flag"
+        );
+        ensure!(
+            args["prompt"]
+                .as_str()
+                .is_some_and(|prompt| !prompt.trim().is_empty())
+                || args["images"]
+                    .as_array()
+                    .is_some_and(|imgs| !imgs.is_empty()),
+            "provide a prompt or an image"
+        );
+        ensure!(
+            pilsner_storage::agent_labels(&args["labels"])?
+                .iter()
+                .all(|(key, value)| !key.trim().is_empty()
+                    && key.len() <= 256
+                    && !key.trim().to_ascii_lowercase().starts_with("paseo.")
+                    && !key.chars().chain(value.chars()).any(char::is_control)),
+            "invalid or reserved agent labels"
+        );
+        let mut options = provider_options::from_draft(&args)?;
+        let (parent, target, path) = self
+            .resolve_creation_target(
+                actor,
+                checked_id(agent)?,
+                checked_id(workspace)?,
+                explicit,
+                cwd,
+            )
+            .await?;
+        let config = self.config.read().await;
+        let context = discovery_context(path.clone());
+        let mode = child_mode(
+            &config,
+            &context,
+            parent.as_ref(),
+            &provider,
+            mode,
+            &mut options,
+            &args["providerOptions"],
+        )?;
+        let mut launch = config.catalog.launch(
+            &provider,
+            path.clone(),
+            "",
+            &pilsner_catalog::LaunchOptions {
+                model,
+                mode_id: mode.clone(),
+                ..Default::default()
+            },
+        )?;
+        launch.select_thinking(thinking)?;
+        drop(config);
+
+        let workspace = target.as_ref().map(|w| w.id.as_str());
+        args["cwd"] = json!(path);
+        args["workspaceId"] = json!(workspace);
+        args["providerOptions"] = json!(options);
+        if parent.is_some() {
+            args["modeId"] = json!(mode);
+        }
+        if parent.as_ref().is_some_and(|p| p.background) {
+            args["background"] = json!(true);
+        }
+        // Only trusted placement and effective settings are needed by policy.
+        let scope = json!({"workspaceId":workspace,"cwd":path,"provider":provider,"model":launch.model,
+            "modeId":mode,"thinkingOptionId":launch.thinking_option_id,"providerOptions":options,
+            "background":args["background"], "parentId":parent.as_ref().map(|p|&p.id)});
+        actor.check(self.policy.as_ref(), "agent.create", &scope)?;
+        if workspace.is_none() {
+            actor.check(self.policy.as_ref(), "workspace.create", &scope)?;
+        }
+        let attribution = parent.map(|parent| Attribution {
+            parent,
+            notifying: false,
+        });
+        let agent =
+            Box::pin(self.dispatch_with_attribution(actor, "agent.create", args, key, attribution))
+                .await?;
+        Ok(json!({"agent":agent,"cwd":path}))
+    }
+
     pub(super) async fn mcp_create(
         self: &Arc<Self>,
         actor: &Principal,
@@ -152,71 +413,10 @@ impl Host {
                 }
             }
         }
-        let (parent, target) = self
-            .db
-            .call(move |db| {
-                let parent = agent.map(|agent| db.agent(&agent)).transpose()?;
-                if let Some(parent) = &parent {
-                    ensure!(!parent.archived, "launch agent is archived");
-                    ensure!(
-                        workspace
-                            .as_ref()
-                            .is_none_or(|id| id == &parent.workspace_id),
-                        "launch agent is outside the launch workspace"
-                    );
-                }
-                let scope = workspace
-                    .as_ref()
-                    .or(parent.as_ref().map(|a| &a.workspace_id));
-                ensure!(
-                    scope
-                        .zip(explicit_workspace.as_ref())
-                        .is_none_or(|(a, b)| a == b),
-                    "target is outside the launch workspace"
-                );
-                let target = scope
-                    .or(explicit_workspace.as_ref())
-                    .map(|id| db.workspace(id))
-                    .transpose()?;
-                ensure!(
-                    target.as_ref().is_none_or(|target| !target.archived),
-                    "workspace is archived"
-                );
-                Ok((parent, target))
-            })
+        let (parent, target, path) = self
+            .resolve_creation_target(actor, agent, workspace, explicit_workspace, cwd)
             .await?;
-        if let Some(parent) = &parent {
-            actor.check(
-                self.policy.as_ref(),
-                "agent.get",
-                &json!({
-                    "id":parent.id,"agentId":parent.id,"workspaceId":parent.workspace_id,
-                }),
-            )?;
-        }
-        let path = match (&target, &cwd) {
-            (Some(target), None) => &target.cwd,
-            (None, Some(cwd)) => cwd,
-            _ => anyhow::bail!("invalid create_agent placement"),
-        };
-        let path = PathBuf::from(path);
-        ensure!(
-            path.is_absolute() && path.is_dir(),
-            "working directory must exist on the host"
-        );
-        // Existing workspaces are keyed by ID and use their registered runtime
-        // path. For a new workspace, authorize the canonical directory.
-        let path = if target.is_some() {
-            path
-        } else {
-            path.canonicalize()
-                .context("invalid MCP working directory")?
-        };
         let workspace = target.as_ref().map(|target| target.id.as_str());
-        let position = json!({"workspaceId":workspace,"cwd":path});
-        if workspace.is_some() {
-            actor.check(self.policy.as_ref(), "workspace.inspect", &position)?;
-        }
         let config = self.config.read().await;
         let catalog = config.catalog.clone();
         if instructions.is_some() {
@@ -225,50 +425,16 @@ impl Host {
                 "system prompts are supported only by Codex"
             );
         }
-        let configured_mode = |provider: &str| {
-            config
-                .providers
-                .get(provider)
-                .and_then(|p| p.default_mode_id.clone())
-        };
-        let default_mode = configured_mode(&provider);
         let context = discovery_context(path.clone());
-        if let Some(parent) = &parent {
-            let parent_mode = parent
-                .mode_id
-                .clone()
-                .or_else(|| configured_mode(&parent.provider));
-            let planning = parent.provider_options.get("plan_mode") == Some(&Value::Bool(true));
-            // Configured modes can carry arbitrary owner-supplied arguments.
-            // Without a permission ordering, only inherit a mode on the same profile.
-            if parent.provider == provider {
-                ensure!(
-                    mode.as_ref()
-                        .is_none_or(|mode| Some(mode) == parent_mode.as_ref()),
-                    "agent caller cannot change its child to a different mode"
-                );
-                mode = parent_mode;
-                if planning {
-                    ensure!(
-                        !args["settings"]["features"]
-                            .get("plan_mode")
-                            .is_some_and(|v| *v != true),
-                        "agent caller cannot leave planning mode through its child"
-                    );
-                    options.insert("plan_mode".into(), Value::Bool(true));
-                }
-            } else {
-                ensure!(
-                    parent_mode.is_none()
-                        && !planning
-                        && mode.is_none()
-                        && default_mode.is_none()
-                        && catalog.cached_modes(&provider, &context).is_empty(),
-                    "child mode permissions could not be verified for a different provider"
-                );
-            }
-        }
-        mode = mode.or(default_mode);
+        let mode = child_mode(
+            &config,
+            &context,
+            parent.as_ref(),
+            &provider,
+            mode,
+            &mut options,
+            &args["settings"]["features"],
+        )?;
         let launch = catalog.launch(
             &provider,
             path.clone(),
@@ -356,7 +522,10 @@ mod tests {
 
     impl AccessPolicy for DenyEffective {
         fn authorize(&self, _: Origin, _: Option<&str>, method: &str, args: &Value) -> Result<()> {
-            ensure!(method != "mcp.agent.create", "MCP alias reached policy");
+            ensure!(
+                !matches!(method, "mcp.agent.create" | "agent.run"),
+                "unresolved creation alias reached policy"
+            );
             if method == "agent.create" {
                 ensure!(
                     args["provider"] == "synthetic"
@@ -427,10 +596,26 @@ mod tests {
             rejected.to_string().contains("effective model denied"),
             "{rejected}"
         );
+        let run = json!({"args":{
+            "cwd":temp.path(), "provider":"synthetic", "model":"friendly",
+            "prompt":"Never run", "background":true
+        }});
+        let denied = owner.request("agent.run", run.clone()).await.unwrap_err();
+        assert!(
+            denied.to_string().contains("effective model denied"),
+            "{denied}"
+        );
         assert_eq!(owner.request("workspace.list", json!({})).await?, json!([]));
         assert_eq!(owner.request("agent.list", json!({})).await?, json!([]));
 
         let mut remote = Client::connect(&url, Auth::Password(password.to_owned())).await?;
+        let mut attributed = run;
+        attributed["agent"] = json!("someone-else");
+        let denied = remote.request("agent.run", attributed).await.unwrap_err();
+        assert!(
+            denied.to_string().contains("local launch required"),
+            "{denied}"
+        );
         let rejected = remote
             .request("mcp.agent.create", request)
             .await

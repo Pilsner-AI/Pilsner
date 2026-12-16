@@ -7,6 +7,7 @@ mod agent_logs;
 mod agent_mode;
 mod agent_open;
 mod agent_reload;
+mod agent_run;
 mod agent_send;
 mod agent_update;
 mod daemon_config;
@@ -29,6 +30,7 @@ mod schedule;
 mod script;
 mod usage;
 mod wait;
+use agent_run::Run;
 use prompt_input::PromptInput;
 mod ssh;
 mod stream;
@@ -269,32 +271,6 @@ enum Workspace {
     },
 }
 #[derive(Args)]
-struct Run {
-    #[arg(long, default_value = "codex")]
-    provider: String,
-    #[arg(long)]
-    model: Option<String>,
-    #[arg(long)]
-    mode: Option<String>,
-    #[arg(long, alias = "thinking-option-id", value_parser = run_thinking)]
-    thinking: Option<String>,
-    #[command(flatten)]
-    options: CodexOptions,
-    #[arg(long)]
-    cwd: Option<PathBuf>,
-    #[arg(long)]
-    workspace: Option<String>,
-    #[arg(long)]
-    title: Option<String>,
-    #[arg(long, short = 'd', alias = "detach")]
-    no_wait: bool,
-    #[arg(long)]
-    background: bool,
-    #[command(flatten)]
-    input: PromptInput,
-}
-
-#[derive(Args)]
 struct CodexOptions {
     /// Request Codex planning mode or explicitly return to normal collaboration.
     #[arg(long,action=clap::ArgAction::Set)]
@@ -315,13 +291,6 @@ impl CodexOptions {
         }
         options
     }
-}
-fn run_thinking(raw: &str) -> Result<String, String> {
-    let id = raw.trim();
-    if id.is_empty() {
-        return Err("--thinking cannot be empty".into());
-    }
-    Ok(id.to_owned())
 }
 
 #[derive(Subcommand)]
@@ -567,6 +536,7 @@ async fn execute(mut cli: Cli) -> Result<()> {
                 )
                 | Command::Usage(_)
                 | Command::Ls(_)
+                | Command::Run(_)
                 | Command::Stop(_)
                 | Command::Logs(_)
                 | Command::Send(_)
@@ -574,6 +544,7 @@ async fn execute(mut cli: Cli) -> Result<()> {
                 | Command::Detach { .. }
                 | Command::Agent(
                     Agent::Ls(_)
+                        | Agent::Run(_)
                         | Agent::Inspect(_)
                         | Agent::Open(_)
                         | Agent::Update(_)
@@ -962,7 +933,6 @@ async fn connected(
 ) -> Result<()> {
     let remote = cli.host.is_some();
     let private_rpc = stdin_rpc.is_some();
-    let mut follow = false;
     let (action, args) = match command {
         Command::Worktree(op) => {
             return worktree::execute(client, op, remote, cli.output(), cli.quiet, cli.key).await;
@@ -1060,24 +1030,7 @@ async fn connected(
             Agent::Send(send) => return send.execute(client, &cli).await,
             Agent::Attach { .. } | Agent::Detach { .. } => unreachable!(),
             Agent::Wait(_) => unreachable!(),
-            Agent::Run(r) => {
-                follow = !r.no_wait;
-                let (prompt, images) = r.input.resolve()?;
-                let cwd = if r.workspace.is_some() {
-                    None
-                } else {
-                    Some(path_arg(r.cwd, remote)?)
-                };
-                let (provider, model) = r
-                    .provider
-                    .split_once('/')
-                    .map(|(p, m)| (p, Some(m)))
-                    .unwrap_or((&r.provider, None));
-                (
-                    "agent.create",
-                    json!({"provider":provider,"model":r.model.as_deref().or(model),"modeId":r.mode,"thinkingOptionId":r.thinking,"prompt":prompt,"images":images,"workspaceId":r.workspace,"cwd":cwd,"title":r.title,"background":r.background,"providerOptions":r.options.patch()}),
-                )
-            }
+            Agent::Run(r) => return r.execute(client, home, &cli).await,
         },
         Command::Provider(Provider::Usage {
             agent,
@@ -1183,24 +1136,7 @@ async fn connected(
     } else {
         result?
     };
-    if follow {
-        let id = result["id"].as_str().context("missing agent id")?;
-        if !cli.json {
-            eprintln!("agent: {id}");
-        }
-        if cli.json {
-            let state = wait::settle(client, id, None).await?;
-            ensure!(
-                state["status"] != "error",
-                "agent {id} failed; inspect its logs"
-            );
-            print_result(&state, true);
-        } else {
-            stream::follow(client, home, cli.host.as_deref(), id, false).await?;
-        }
-    } else {
-        print_result(&result, cli.json);
-    }
+    print_result(&result, cli.json);
     Ok(())
 }
 #[tokio::main]

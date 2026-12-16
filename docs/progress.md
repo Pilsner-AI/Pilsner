@@ -5,6 +5,15 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Scoped `agent.run` passed five CLI journeys: inherited placement and
+parent attribution, model conflicts, labels, quiet and raw receipts, held
+turn timeout, keyed replay, OpenCode variants, image prompts, restart and
+MCP creation (agent-run-scoped-01.log). One resolved-resource denial
+test, 42 CLI tests, 54 storage tests and strict Clippy passed
+(agent-run-policy-01.log). The additional directory and visibility check
+verified that -d, --background and --detach preserve visibility and
+--hidden explicitly hides the agent (agent-run-flags-02.log).
+
 Website production 05 (bfe3b739-b40a-4837-b190-f15cda49a13d) includes
 four host operations guides and linked breadcrumbs, a responsive comparison
 table, copyable sample prompts and a 1200 by 630 social card. On the first

@@ -411,6 +411,17 @@ message can be withdrawn or promoted; active deliveries cannot be withdrawn.
 The native CLI accepts --active-turn-behavior queue, steer or interrupt on
 send. A rejected steer stays queued; an uncertain one requires review.
 
+With `features.pilsnerScopedAgentRun`, send `agent.run` with an operation key
+and `{agent?, workspace?, args}`. The nested args use the agent creation
+fields, with a prompt or image. An unbound run needs a host directory or
+workspace ID. A bound run must use the inherited workspace and cannot
+replace its path. Only a local launch can claim an agent parent. The host
+derives parentage and checks the effective model, mode, placement and
+workspace creation policy before durable creation. The result is
+`{agent, cwd}`; repeat the same request and key to recover the receipt.
+An unbound CLI can fall back to `agent.create` on an older host. A bound
+CLI requires a scoped host and verifies the launch server identity.
+
 With `features.pilsnerScopedAgentSend`, `agent.send.scoped` takes the launch
 envelope `{agent?, workspace?, args}`. The host resolves an ID or unique
 prefix in that workspace and checks `agent.send` on the canonical resource.

@@ -241,6 +241,7 @@ async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<Admission> {
         "pilsnerReloadReport",
         "agentDetach",
         "pilsnerScopedAgentSend",
+        "pilsnerScopedAgentRun",
         "pilsnerSendOutcomes",
         "pilsnerScopedAgentLogs",
         "pilsnerProjectedLogActivity",
@@ -1268,7 +1269,7 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                         // These RPCs authorize the resolved resource in dispatch.
                         let rpc = m["type"] == "pilsner.request";
                         let resolves_resource = rpc && (agent_lifecycle::handles(method) || matches!(method, "agent.status" | "agent.update" | "agent.activity" | "agent.logs.resolve" | "agent.send.scoped" | "agent.reload")
-                            || terminals::handles(method) || mcp_create::handles(method)
+                            || method == "agent.run" || terminals::handles(method) || mcp_create::handles(method)
                             || mcp_actions::handles(method) || mcp_permissions::handles(method)
                             || change_request_watches::handles(method)
                             || workspace_actions::handles(method) || schedules::mcp_resolves_resource(method));

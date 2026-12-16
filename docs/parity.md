@@ -13,6 +13,12 @@ are out of scope; stock capabilities remain required.
 
 ## Running contract checks
 
+Run `python3 -B tests/agent_run_cli_journey.py target/debug/pilsner` to
+check launch workspace restrictions, child attribution, output formats,
+model selection, labels, background flags, timeout and retry on a local
+synthetic Codex host. The effective-model denial test lives in
+`crates/daemon/src/mcp_create.rs`.
+
 `tests/agent_reload_cli_journey.py` covers selectors, active interruption,
 preserved queue IDs and continuation after a restart. The companion
 `tests/agent_reload_history_journey.py` blocks a synthetic Codex read,

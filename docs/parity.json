@@ -1800,9 +1800,13 @@
     "capability": "agent/run.ts",
     "source": "paseo/packages/cli/src/commands/agent/run.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/agent_run_cli_journey.py",
+      "crates/daemon/src/mcp_create.rs",
+      "tests/prompt_journey.py"
+    ]
   },
   {
     "id": "CLI-DB99D4488A31",
@@ -3765,9 +3769,11 @@
     "capability": "agent/run.ts: --mode <mode>",
     "source": "paseo/packages/cli/src/commands/agent/run.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/host_journey.py"
+    ]
   },
   {
     "id": "FLAG-0662F9D5D8E8",
@@ -3900,9 +3906,11 @@
     "capability": "agent/run.ts: --no-wait",
     "source": "paseo/packages/cli/src/commands/agent/run.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/agent_run_cli_journey.py"
+    ]
   },
   {
     "id": "FLAG-115908BCEEF6",
@@ -3963,9 +3971,11 @@
     "capability": "agent/run.ts: --detach",
     "source": "paseo/packages/cli/src/commands/agent/run.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/agent_run_cli_journey.py"
+    ]
   },
   {
     "id": "FLAG-1AA80BEBF80D",
@@ -4585,9 +4595,11 @@
     "capability": "agent/run.ts: --title <title>",
     "source": "paseo/packages/cli/src/commands/agent/run.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/agent_run_cli_journey.py"
+    ]
   },
   {
     "id": "FLAG-7AFECBE117B8",
@@ -4890,9 +4902,11 @@
     "capability": "agent/run.ts: --cwd <path>",
     "source": "paseo/packages/cli/src/commands/agent/run.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/agent_run_cli_journey.py"
+    ]
   },
   {
     "id": "FLAG-A4E259AED0ED",
@@ -4989,9 +5003,11 @@
     "capability": "agent/run.ts: --workspace <id>",
     "source": "paseo/packages/cli/src/commands/agent/run.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/agent_run_cli_journey.py"
+    ]
   },
   {
     "id": "FLAG-BD85B54B841C",
@@ -5080,9 +5096,11 @@
     "capability": "agent/run.ts: --label <key=value>",
     "source": "paseo/packages/cli/src/commands/agent/run.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/agent_run_cli_journey.py"
+    ]
   },
   {
     "id": "FLAG-CBBDE4C643CD",
@@ -5100,9 +5118,11 @@
     "capability": "agent/run.ts: --model <model>",
     "source": "paseo/packages/cli/src/commands/agent/run.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/agent_run_cli_journey.py"
+    ]
   },
   {
     "id": "FLAG-CC49483945E2",
@@ -5262,9 +5282,11 @@
     "capability": "agent/run.ts: --provider <provider>",
     "source": "paseo/packages/cli/src/commands/agent/run.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/agent_run_cli_journey.py"
+    ]
   },
   {
     "id": "FLAG-DDCDAF8422BB",
@@ -5435,9 +5457,11 @@
     "capability": "agent/run.ts: --wait-timeout <duration>",
     "source": "paseo/packages/cli/src/commands/agent/run.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/agent_run_cli_journey.py"
+    ]
   },
   {
     "id": "FLAG-F2A68287A562",
@@ -5525,9 +5549,11 @@
     "capability": "agent/run.ts: -d, --background",
     "source": "paseo/packages/cli/src/commands/agent/run.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/agent_run_cli_journey.py"
+    ]
   },
   {
     "id": "FLAG-F9D05864384A",
@@ -5622,9 +5648,11 @@
     "capability": "agent/run.ts: --name <name>",
     "source": "paseo/packages/cli/src/commands/agent/run.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/agent_run_cli_journey.py"
+    ]
   },
   {
     "id": "FRAME-061789C64277",
