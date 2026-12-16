@@ -1,4 +1,4 @@
-// Exercise desktop startup with a real Rust host and a disposable, provider-free home.
+// Exercise desktop startup with a real Rust host and an isolated synthetic provider.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -17,7 +17,7 @@ const home = join(profile, "host");
 const project = join(profile, "Orchard");
 const endpoint = join(home, "runtime/endpoint.json");
 const cli = (...args) => JSON.parse(execFileSync(cliPath, ["--home", home, "--json", ...args], {
-  timeout: 20000, encoding: "utf8",
+  timeout: 20000, encoding: "utf8", env: environment,
 }));
 const environment = {
   ...process.env,
@@ -48,16 +48,21 @@ async function closeApp() {
     clearTimeout(timer);
   }
 }
-async function launch() {
+async function launch({ env = environment, clientOnly = false, args = [] } = {}) {
   application = await _electron.launch({
     executablePath: packaged ?? process.env.PILSNER_ELECTRON_PATH,
-    args: packaged ? [] : [desktop],
-    env: environment,
+    args: packaged ? args : [desktop, ...args],
+    env,
     timeout: 45000,
   });
   page = await application.firstWindow();
   page.setDefaultTimeout(15000);
   await page.locator("#root").waitFor({ state: "visible" });
+  assert.equal(new URL(page.url()).protocol, "pilsner-app:");
+  if (clientOnly) {
+    assert.equal(await page.evaluate(() => "pilsnerLocalHost" in window), false);
+    return;
+  }
   const identity = JSON.parse(readFileSync(endpoint, "utf8"));
   assert.match(identity.listen, /^127\.0\.0\.1:[1-9]\d*$/);
   assert.match(identity.serverId, /^srv_[a-f0-9]{32}$/);
@@ -79,11 +84,19 @@ try {
   mkdirSync(project);
   writeFileSync(join(home, "config.json"), JSON.stringify({
     listen: "127.0.0.1:0",
-    providers: Object.fromEntries(["claude", "codex", "copilot", "omp", "opencode", "pi"]
-      .map(name => [name, { disabled: true, probe: false }])),
+    providers: {
+      ...Object.fromEntries(["claude", "copilot", "omp", "opencode", "pi"]
+        .map(name => [name, { disabled: true, probe: false }])),
+      codex: {
+        command: process.env.PILSNER_TEST_PYTHON ?? "/usr/bin/python3",
+        args: ["-B", fileURLToPath(new URL("./browser-provider-fixture.py", import.meta.url)), profile],
+        probe: false, models: [{ id: "fixture", label: "Synthetic model", isDefault: true }],
+        defaultModel: "fixture",
+      },
+    },
   }), { mode: 0o600 });
   const first = await launch();
-  cli("workspace", "create", project, "--name", "Citrus");
+  const workspace = cli("workspace", "create", project, "--name", "Citrus");
   await visible("Citrus");
   await page.reload();
   await visible("Citrus");
@@ -91,16 +104,50 @@ try {
   mkdirSync(afterReload);
   cli("workspace", "create", afterReload, "--name", "Pomelo");
   await visible("Pomelo");
+  const agent = cli("rpc", "agent.create", JSON.stringify({
+    workspaceId: workspace.id, provider: "codex", title: "Preserve this draft",
+  }));
+  const draft = "Unsent note for the citrus agent";
+  await page.goto(new URL(`/h/${first.serverId}/agent/${agent.id}`, page.url()).href);
+  const composer = () => page.getByRole("textbox", { name: "Message agent..." }).first();
+  await composer().fill(draft);
+  await page.waitForFunction(text => Object.keys(localStorage).some(key =>
+    key.includes("drafts") && localStorage.getItem(key)?.includes(text)), draft);
+  await page.evaluate(() => localStorage.setItem("fixture-layout", "two panes"));
   await closeApp();
-  const second = await launch();
+  const second = await launch({ args: ["--open-server=" + first.serverId, "--open-agent=" + agent.id] });
   assert.deepEqual(second, first);
   await visible("Citrus");
+  assert.equal(await page.evaluate(() => localStorage.getItem("fixture-layout")), "two panes");
+  await composer().waitFor();
+  await page.waitForFunction(text => Array.from(document.querySelectorAll("textarea,input"))
+    .some(input => input.value === text), draft);
+  assert.equal(await composer().inputValue(), draft);
+  assert.equal(cli("logs", agent.id).filter(row => row.kind === "user_message").length, 0);
+  if (packaged) {
+    const pendingWindow = application.waitForEvent("window", { timeout: 20000 });
+    const result = cli("agent", "open", agent.id.slice(0, 15));
+    assert.deepEqual(result, { agentId: agent.id, serverId: first.serverId, status: "opened" });
+    const opened = await pendingWindow;
+    await opened.waitForFunction(text => Array.from(document.querySelectorAll("textarea,input"))
+      .some(input => input.value === text), draft);
+    assert.equal(await opened.getByRole("textbox", { name: "Message agent..." }).first().inputValue(), draft);
+    assert.equal(application.windows().length, 2);
+    assert.deepEqual(JSON.parse(readFileSync(endpoint, "utf8")), first);
+    await opened.close();
+    console.log("PASS: packaged CLI resolved an agent prefix and opened it in the running desktop.");
+  }
   const next = join(profile, "Grove");
   mkdirSync(next);
   cli("workspace", "create", next, "--name", "Lemon");
   await visible("Lemon");
   await closeApp();
-  console.log("PASS: automatic desktop authentication, live workspace sync, reload, same-daemon reattachment and foreign-target refusal.");
+  const other = join(profile, "other");
+  await launch({ env: { ...environment, PILSNER_HOME: other, PILSNER_DESKTOP_LOCAL: "0" }, clientOnly: true });
+  assert.equal(await page.evaluate(() => localStorage.getItem("fixture-layout")), null);
+  assert.equal(existsSync(join(other, "runtime/endpoint.json")), false);
+  await closeApp();
+  console.log("PASS: automatic login, live workspace sync, reload, same-daemon reattachment, target refusal, persistent and separate profiles.");
 } catch (error) {
   if (page && !page.isClosed()) {
     console.error((await page.locator("body").innerText()).slice(0, 600));

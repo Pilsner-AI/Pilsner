@@ -45,7 +45,7 @@ case "$mode" in
                 node ../../node_modules/vitest/vitest.mjs run --project unit --maxWorkers=2 src/stores/draft-store
         )
         npm --prefix apps/workspace run build:desktop-main
-        node --test apps/desktop/scripts/test-stdio-bridge.cjs
+        node --test apps/desktop/scripts/test-stdio-bridge.cjs apps/desktop/scripts/test-renderer.cjs
         node apps/desktop/scripts/test-engine.cjs apps/desktop/resources/pilsner-client-engine.node \
             apps/workspace/packages/app/dist/pilsner-engine.wasm
         node apps/workspace/scripts/smoke-web.mjs

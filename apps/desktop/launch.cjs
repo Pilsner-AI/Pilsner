@@ -1,30 +1,55 @@
 /* Pilsner's local renderer launcher. The inherited Electron integration remains in apps/workspace. */
-const { app, BrowserWindow, ipcMain } = require("electron");
+const { app, BrowserWindow, ipcMain, protocol } = require("electron");
 const { installProjection } = require("./projection.cjs");
 const { startDesktopBridge } = require("./stdio-bridge.cjs");
-const { join } = require("node:path");
-const { pathToFileURL } = require("node:url");
+const { agentRoute, assets, local, matchesRenderer, scheme } = require("./renderer.cjs");
+const { join, resolve } = require("node:path");
+const { createHash } = require("node:crypto");
 
 app.setName("Pilsner");
-app.setPath("userData", join(app.getPath("appData"), "Pilsner"));
+const profile = join(app.getPath("appData"), "Pilsner");
+const defaultHome = join(app.getPath("home"), ".pilsner");
+const selectedHome = resolve(process.env.PILSNER_HOME || defaultHome);
+app.setPath("userData", selectedHome !== defaultHome
+  ? join(profile, "profiles", createHash("sha256").update(selectedHome).digest("hex"))
+  : profile);
 app.setAppUserModelId("app.pilsner.desktop");
 
 let renderer;
-let server;
 let bridge;
 const registered = new WeakSet();
 const bundledRenderer = !process.env.PILSNER_DESKTOP_RENDERER &&
   (app.isPackaged || !!process.env.PILSNER_DESKTOP_CLI);
+if (bundledRenderer) {
+  if (!app.requestSingleInstanceLock()) {
+    app.quit();
+    return;
+  }
+  protocol.registerSchemesAsPrivileged([{
+    scheme, privileges: { standard: true, secure: true, supportFetchAPI: true },
+  }]);
+}
+let started = false;
+let upcomingRoute;
+app.on("second-instance", (_event, argv) => {
+  const route = agentRoute(argv);
+  if (!started) {
+    if (route) upcomingRoute = route;
+    return;
+  }
+  const existing = BrowserWindow.getAllWindows()[0];
+  if (route || !existing) {
+    open(route);
+  } else {
+    if (existing.isMinimized()) existing.restore();
+    existing.focus();
+  }
+});
 async function selectRenderer() {
   if (bundledRenderer) {
     const root = app.isPackaged ? process.resourcesPath : join(__dirname, "../workspace");
-    const { startWorkspaceServer } = await import(
-      pathToFileURL(join(root, app.isPackaged ? "serve-web.mjs" : "scripts/serve-web.mjs"))
-    );
-    server = await startWorkspaceServer(
-      join(root, app.isPackaged ? "app-dist" : "packages/app/dist")
-    );
-    return new URL(`http://127.0.0.1:${server.address().port}`);
+    protocol.handle(scheme, await assets(join(root, app.isPackaged ? "app-dist" : "packages/app/dist")));
+    return local;
   }
   const url = new URL(
     process.env.PILSNER_DESKTOP_RENDERER ?? "http://127.0.0.1:8081"
@@ -57,7 +82,7 @@ async function connectLocal() {
     if (!bridge || listen !== bridge.listen || !registered.has(sender) ||
         !senderFrame || senderFrame !== sender.mainFrame) return null;
     try {
-      if (new URL(senderFrame.url).origin !== renderer.origin) return null;
+      if (!matchesRenderer(senderFrame.url, renderer)) return null;
       return await bridge.ticket();
     } catch {
       return null;
@@ -65,7 +90,7 @@ async function connectLocal() {
   });
 }
 
-function open() {
+function open(route = null) {
   const window = new BrowserWindow({
     title: "Pilsner",
     width: 1300,
@@ -87,12 +112,12 @@ function open() {
     },
   });
   registered.add(window.webContents);
-  registerProjection?.(window.webContents, renderer.origin);
+  registerProjection?.(window.webContents, renderer);
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   window.webContents.on("will-navigate", (event, destination) => {
-    if (new URL(destination).origin !== renderer.origin) event.preventDefault();
+    if (!matchesRenderer(destination, renderer)) event.preventDefault();
   });
-  void window.loadURL(renderer.href);
+  void window.loadURL(route ? new URL(route, renderer).href : renderer.href);
 }
 
 void app
@@ -100,7 +125,9 @@ void app
   .then(async () => {
     renderer = await selectRenderer();
     await connectLocal();
-    open();
+    open(bundledRenderer ? agentRoute(process.argv) : null);
+    started = true;
+    if (upcomingRoute) open(upcomingRoute);
     app.on("activate", () => {
       if (BrowserWindow.getAllWindows().length === 0) open();
     });
@@ -110,7 +137,6 @@ void app
     app.exit(1);
   });
 app.once("before-quit", (event) => {
-  server?.close();
   if (!bridge) return;
   event.preventDefault();
   const current = bridge;

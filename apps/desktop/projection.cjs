@@ -1,4 +1,5 @@
 const { join } = require("node:path");
+const { matchesRenderer } = require("./renderer.cjs");
 
 const TIMELINE = "pilsner:projection:timeline";
 const WORKSPACE = "pilsner:projection:workspace";
@@ -29,7 +30,7 @@ function installProjection({ app, ipcMain }) {
     )
       return null;
     try {
-      if (new URL(senderFrame.url).origin !== target.origin) return null;
+      if (!matchesRenderer(senderFrame.url, target.origin)) return null;
       return project(target.engine, input);
     } catch {
       return null;

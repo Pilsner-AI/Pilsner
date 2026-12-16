@@ -9,6 +9,7 @@ files:
   - launch.cjs
   - preload.cjs
   - projection.cjs
+  - renderer.cjs
   - stdio-bridge.cjs
 extraResources:
   - from: resources/bin
@@ -20,7 +21,5 @@ extraResources:
     to: pilsner-client-engine.node
   - from: ../workspace/packages/app/dist
     to: app-dist
-  - from: ../workspace/scripts/serve-web.mjs
-    to: serve-web.mjs
   - from: ../workspace/packages/desktop/assets/icon.png
     to: icon.png
