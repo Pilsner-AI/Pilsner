@@ -87,18 +87,27 @@ impl Store {
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (id, new) = receipt(&tx, KIND, key, &Value::String(root.into()), "prj")?;
         ensure!(!new, "directory reservation missing");
-        ensure!(tx.execute(
-            "UPDATE operations SET phase='created' WHERE kind=?1 AND key=?2 AND phase='accepted'",
-            params![KIND,key],
-        )? == 1, "directory reservation unavailable");
+        ensure!(
+            tx.prepare("SELECT 1 FROM operations WHERE kind=?1 AND key=?2 AND phase='accepted'",)?
+                .exists(params![KIND, key])?,
+            "directory reservation unavailable"
+        );
+        // A second add/open may register the exact path after the caller's
+        // successful mkdir. Preserve that registration rather than strand
+        // the acknowledged mkdir's receipt. Only publication can do this.
         tx.execute(
-            "INSERT INTO projects(id,name,root,kind) VALUES(?1,?2,?3,'directory')",
+            "INSERT INTO projects(id,name,root,kind) VALUES(?1,?2,?3,'directory')
+             ON CONFLICT(root) DO NOTHING",
             params![id, name, root],
         )?;
         let project = tx.query_row(
-            "SELECT * FROM projects WHERE id=?1",
-            [&id],
+            "SELECT * FROM projects WHERE root=?1",
+            [root],
             records::project,
+        )?;
+        tx.execute(
+            "UPDATE operations SET resource_id=?3,phase='created' WHERE kind=?1 AND key=?2",
+            params![KIND, key, project.id],
         )?;
         tx.commit()?;
         Ok(project)
@@ -108,6 +117,33 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn publication_reuses_a_concurrent_registration_but_uncertain_replay_does_not() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let db = temp.path().join("host.db");
+        let dir = temp.path().join("same");
+        let root = dir.to_str().context("fixture path")?;
+        let mut creator = Store::open(&db)?;
+        assert!(matches!(
+            creator.reserve_project_directory("create", root)?,
+            DirectoryClaim::Create
+        ));
+        std::fs::create_dir(&dir)?;
+        let mut other = Store::open(&db)?;
+        let (workspace, project, _) = other.open_project("open", root, "existing choice", true)?;
+        assert!(matches!(
+            creator.reserve_project_directory("create", root)?,
+            DirectoryClaim::Uncertain
+        ));
+        assert_eq!(creator.publish_project_directory("create", root)?, project);
+        assert!(
+            matches!(other.reserve_project_directory("create", root)?, DirectoryClaim::Published(p) if p == project)
+        );
+        assert_eq!(other.workspaces(false)?, [workspace]);
+        assert_eq!(other.projects()?, [project]);
+        Ok(())
+    }
 
     #[test]
     fn restart_preserves_success_refusal_and_unconfirmed_mkdir() -> Result<()> {

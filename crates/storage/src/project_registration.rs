@@ -4,8 +4,9 @@ use super::{
     register_project,
 };
 use anyhow::Context;
-use rusqlite::TransactionBehavior;
+use rusqlite::{OptionalExtension, TransactionBehavior};
 use serde_json::json;
+use sha2::{Digest, Sha256};
 
 const ADD: &str = "project_add";
 const OPEN: &str = "project_open";
@@ -22,7 +23,7 @@ impl Store {
         let tx = self
             .0
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let (saved, fresh) = receipt(&tx, ADD, key, &json!([root, name, git]), "prj")?;
+        let (saved, fresh) = registration_receipt(&tx, ADD, key, root, name, "prj")?;
         let result = if fresh {
             let (project, new) = register_project(&tx, root, name, git)?;
             complete(&tx, ADD, key, &project.id)?;
@@ -30,8 +31,10 @@ impl Store {
         } else {
             (project_by_id(&tx, &saved)?, false)
         };
+        let (project, new) = result;
+        let project = refresh_project_kind(&tx, project, git)?;
         tx.commit()?;
-        Ok(result)
+        Ok((project, new))
     }
 
     /// Open one exact, active local checkout, or create it in the same commit.
@@ -45,7 +48,7 @@ impl Store {
         let tx = self
             .0
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let (saved, fresh) = receipt(&tx, OPEN, key, &json!([root, name, git]), "ws")?;
+        let (saved, fresh) = registration_receipt(&tx, OPEN, key, root, name, "ws")?;
         let result = if fresh {
             let (project, new) = register_project(&tx, root, name, git)?;
             let workspace = match local_workspace(&tx, &project.id, root)? {
@@ -67,9 +70,58 @@ impl Store {
             let project = project_by_id(&tx, &workspace.project_id)?;
             (workspace, project, false)
         };
+        let (mut workspace, project, new) = result;
+        let project = refresh_project_kind(&tx, project, git)?;
+        if git && workspace.kind == "directory" {
+            tx.execute(
+                "UPDATE workspaces SET kind='local_checkout' WHERE id=?1",
+                [&workspace.id],
+            )?;
+            workspace.kind = "local_checkout".into();
+        }
         tx.commit()?;
-        Ok(result)
+        Ok((workspace, project, new))
     }
+}
+
+fn registration_receipt(
+    tx: &Transaction<'_>,
+    kind: &str,
+    key: &str,
+    root: &str,
+    name: &str,
+    prefix: &str,
+) -> Result<(String, bool)> {
+    ensure!(!key.is_empty() && key.len() <= 256, "invalid operation key");
+    let body = json!([root, name]);
+    let existing = tx
+        .query_row(
+            "SELECT digest,resource_id FROM operations WHERE kind=?1 AND key=?2",
+            params![kind, key],
+            |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, String>(1)?)),
+        )
+        .optional()?;
+    if let Some((saved, resource)) = existing {
+        let digest = |body| -> Result<_> { Ok(Sha256::digest(serde_json::to_vec(&body)?)) };
+        // The old format included Git kind, which comes from disk and may change
+        // independently of the request. Only accept old digests for the same root/name.
+        ensure!(
+            saved == digest(body)?.as_slice()
+                || saved == digest(json!([root, name, false]))?.as_slice()
+                || saved == digest(json!([root, name, true]))?.as_slice(),
+            "operation key already used for different input"
+        );
+        return Ok((resource, false));
+    }
+    receipt(tx, kind, key, &body, prefix)
+}
+
+fn refresh_project_kind(tx: &Transaction<'_>, mut project: Project, git: bool) -> Result<Project> {
+    if git && project.kind == "directory" {
+        tx.execute("UPDATE projects SET kind='git' WHERE id=?1", [&project.id])?;
+        project.kind = "git".into();
+    }
+    Ok(project)
 }
 
 fn project_by_id(tx: &Transaction<'_>, id: &str) -> Result<Project> {
@@ -167,7 +219,7 @@ mod tests {
         let error = store.add_project("add", root, "changed", true).unwrap_err();
         assert!(error.to_string().contains("different input"));
         let error = store
-            .open_project("open", root, "project", false)
+            .open_project("open", root, "changed", false)
             .unwrap_err();
         assert!(error.to_string().contains("different input"));
         assert_eq!(store.projects()?.len(), 1);
@@ -228,6 +280,45 @@ mod tests {
             duplicate
         );
         assert!(store.workspace(&archived)?.archived);
+        Ok(())
+    }
+
+    #[test]
+    fn git_discovery_upgrades_existing_rows_and_legacy_receipts_still_replay() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let db = temp.path().join("db");
+        let root = temp.path().to_str().context("fixture path")?;
+        let mut store = Store::open(&db)?;
+        let (workspace, project, _) = store.open_project("open", root, "project", false)?;
+        store.add_project("add", root, "project", false)?;
+        assert_eq!(project.kind, "directory");
+        assert_eq!(workspace.kind, "directory");
+        // Model receipts published by the pre-upgrade implementation.
+        let digest = Sha256::digest(serde_json::to_vec(&json!([root, "project", false]))?);
+        store.0.execute(
+            "UPDATE operations SET digest=?1 WHERE kind IN (?2,?3)",
+            params![digest.as_slice(), ADD, OPEN],
+        )?;
+        drop(store);
+        let mut store = Store::open(&db)?;
+        assert!(store.add_project("add", root, "other", true).is_err());
+        let (upgraded, new) = store.add_project("add", root, "project", true)?;
+        assert!(!new);
+        assert_eq!(upgraded.id, project.id);
+        assert_eq!(upgraded.kind, "git");
+        let (reused, again, new) = store.open_project("open", root, "project", true)?;
+        assert!(!new);
+        assert_eq!(again, upgraded);
+        assert_eq!(reused.id, workspace.id);
+        assert_eq!(reused.kind, "local_checkout");
+        let (replayed, unchanged, _) = store.open_project("open", root, "project", false)?;
+        assert_eq!(replayed, reused);
+        assert_eq!(unchanged, upgraded);
+        assert_eq!(
+            store.open_project("fresh", root, "project", true)?.0,
+            reused
+        );
+        assert_eq!(store.workspaces(false)?.len(), 1);
         Ok(())
     }
 
