@@ -188,6 +188,8 @@ with tempfile.TemporaryDirectory(prefix="pilsner-hub-binding-") as temp:
                      "-i", "dry=true", "--prompt-file", str(prompt_path), "--delivery-key", "typed")
             hub_cli("run", "standalone", "-i", "stage=unknown", expected_success=False)
             hub_cli("run", "standalone", "-i", "stage=prod", "-i", "stage=test", expected_success=False)
+            hub_cli("run", "standalone", "-i", "stage=test", "-i", "counnt=5",
+                    "--delivery-key", "typed", expected_success=False)
             accepted = hub_cli(*typed)
             poll()
             completed = hub_cli(*typed)

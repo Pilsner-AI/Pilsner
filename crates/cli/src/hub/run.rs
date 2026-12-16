@@ -1,4 +1,8 @@
-use super::{Rows, http::Hub};
+use super::{
+    Rows,
+    http::{Hub, InsufficientScope},
+    triggers,
+};
 use anyhow::{Context, Result, ensure};
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
@@ -60,8 +64,9 @@ pub(super) async fn execute(hub: &Hub, options: Options) -> Result<Rows> {
             && !delivery.chars().any(char::is_control),
         "invalid Hub delivery key"
     );
-    let input = invocation(options.input, prompt.trim())?;
+    let (input, names) = invocation(options.input, prompt.trim())?;
     let trigger = options.trigger.trim();
+    let checked = names.is_empty() || check_names(hub, trigger, &names).await?;
     let mut body = json!({"trigger":trigger,"projectSlug":options.project,"actor":options.actor,
         "deliveryKey":delivery,"input":input});
     if let Some(revision) = options.expected_version_id {
@@ -77,6 +82,11 @@ pub(super) async fn execute(hub: &Hub, options: Options) -> Result<Rows> {
         result.delivery_key == delivery && result.configured_trigger_name == trigger,
         "Hub receipt did not match the request; reuse --delivery-key {delivery} when retrying"
     );
+    if !checked {
+        eprintln!(
+            "Hub accepted this delivery, but the CLI could not verify its named inputs against a readable standalone trigger."
+        );
+    }
     let mut data = serde_json::to_value(result)?;
     data["origin"] = json!(hub.origin);
     Ok(Rows {
@@ -92,7 +102,44 @@ pub(super) async fn execute(hub: &Hub, options: Options) -> Result<Rows> {
     })
 }
 
-fn invocation(mut flags: Vec<String>, prompt: &str) -> Result<Value> {
+async fn check_names(
+    hub: &Hub,
+    trigger: &str,
+    names: &std::collections::BTreeSet<String>,
+) -> Result<bool> {
+    let listings = match triggers::list(hub).await {
+        Ok(list) => list,
+        Err(error) if error.is::<InsufficientScope>() => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    let Some((_, yaml)) = listings.into_iter().find(|(name, _)| name == trigger) else {
+        return Ok(false);
+    };
+    #[derive(Deserialize)]
+    struct Definition {
+        on: std::collections::BTreeMap<String, serde::de::IgnoredAny>,
+        #[serde(default)]
+        inputs: std::collections::BTreeMap<String, serde::de::IgnoredAny>,
+    }
+    let Ok(definition) = serde_yaml::from_str::<Definition>(&yaml) else {
+        return Ok(false);
+    };
+    if !definition.on.contains_key("manual.run") {
+        return Ok(false);
+    }
+    for name in names {
+        ensure!(
+            definition.inputs.contains_key(name),
+            "manual trigger has no input named {name}"
+        );
+    }
+    Ok(true)
+}
+
+fn invocation(
+    mut flags: Vec<String>,
+    prompt: &str,
+) -> Result<(Value, std::collections::BTreeSet<String>)> {
     let mut names = std::collections::BTreeSet::new();
     ensure!(flags.len() <= 128, "too many named inputs");
     for flag in &flags {
@@ -106,10 +153,10 @@ fn invocation(mut flags: Vec<String>, prompt: &str) -> Result<Value> {
             "invalid input name"
         );
         ensure!(
-            !value.chars().any(char::is_whitespace),
+            !value.chars().any(|c| c.is_whitespace() || c == '\u{feff}'),
             "named input values cannot contain whitespace"
         );
-        ensure!(names.insert(name), "duplicate input name");
+        ensure!(names.insert(name.to_owned()), "duplicate input name");
     }
     if !prompt.is_empty() {
         flags.push(prompt.to_owned());
@@ -119,9 +166,12 @@ fn invocation(mut flags: Vec<String>, prompt: &str) -> Result<Value> {
         invocation.len() <= 65_536,
         "prompt and inputs exceed 64 KiB"
     );
-    Ok(if invocation.is_empty() {
-        Value::Null
-    } else {
-        Value::String(invocation)
-    })
+    Ok((
+        if invocation.is_empty() {
+            Value::Null
+        } else {
+            Value::String(invocation)
+        },
+        names,
+    ))
 }

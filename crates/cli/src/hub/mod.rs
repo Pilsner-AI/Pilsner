@@ -1,8 +1,10 @@
 //! Direct Hub commands do not start or require a local execution host.
 mod deploy;
 mod discover;
+mod export;
 mod http;
 mod run;
+mod triggers;
 
 use crate::output::{Output, RenderedError, structured};
 use anyhow::{Result, ensure};
@@ -28,6 +30,14 @@ pub(super) struct Options {
 enum Command {
     /// List the organization's active projects.
     Projects,
+    /// Write active trigger definitions as YAML, preserving authored bytes.
+    Export {
+        #[arg(default_value = ".paseo/triggers")]
+        directory: std::path::PathBuf,
+        /// Replace existing files with different contents.
+        #[arg(long)]
+        force: bool,
+    },
     /// Validate or install local triggers, or a project workflow with --project.
     Deploy(deploy::Options),
     /// Dispatch a manual trigger. Reuse --delivery-key for retries.
@@ -127,6 +137,21 @@ async fn request(options: Options) -> Result<Rows> {
                     ("SLUG", "slug"),
                     ("NAME", "name"),
                     ("ID", "id"),
+                    ("HUB", "origin"),
+                ],
+            })
+        }
+        Command::Export { directory, force } => {
+            let directory = std::path::absolute(directory)?;
+            let files = triggers::list(&hub).await?;
+            let (exported, unchanged) = export::write(&directory, &files, force)?;
+            Ok(Rows {
+                data: json!({"origin":hub.origin,"directory":directory,"exported":exported,"unchanged":unchanged}),
+                id: "directory",
+                columns: &[
+                    ("DIRECTORY", "directory"),
+                    ("EXPORTED", "exported"),
+                    ("UNCHANGED", "unchanged"),
                     ("HUB", "origin"),
                 ],
             })

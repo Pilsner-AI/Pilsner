@@ -1,10 +1,22 @@
 use anyhow::{Context, Result, bail, ensure};
-use reqwest::{Client, StatusCode, Url, redirect::Policy};
+use reqwest::{Client, StatusCode, Url, header::HeaderMap, redirect::Policy};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::time::Duration;
 
 const MAX_RESPONSE: usize = 2 * 1024 * 1024;
+const MAX_TRIGGER_PAGE: usize = 8 * 1024 * 1024;
+
+#[derive(Debug)]
+pub(super) struct InsufficientScope;
+
+impl std::fmt::Display for InsufficientScope {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Hub HTTP 403: the API key lacks the required scope")
+    }
+}
+
+impl std::error::Error for InsufficientScope {}
 
 pub(super) struct Hub {
     pub origin: String,
@@ -74,8 +86,24 @@ impl Hub {
         self.request(
             self.client.get(format!("{}{path}", self.origin)),
             StatusCode::OK,
+            MAX_RESPONSE,
         )
         .await
+        .map(|(body, _)| body)
+    }
+
+    pub async fn trigger_page<T: DeserializeOwned>(
+        &self,
+        after: Option<&str>,
+    ) -> Result<(T, HeaderMap)> {
+        let mut url = Url::parse(&format!("{}/api/v1/triggers", self.origin))?;
+        if let Some(cursor) = after {
+            url.query_pairs_mut()
+                .append_pair("limit", "25")
+                .append_pair("after", cursor);
+        }
+        self.request(self.client.get(url), StatusCode::OK, MAX_TRIGGER_PAGE)
+            .await
     }
 
     pub async fn post<T: DeserializeOwned>(
@@ -89,15 +117,18 @@ impl Hub {
                 .post(format!("{}{path}", self.origin))
                 .json(body),
             status,
+            MAX_RESPONSE,
         )
         .await
+        .map(|(body, _)| body)
     }
 
     async fn request<T: DeserializeOwned>(
         &self,
         request: reqwest::RequestBuilder,
         expected: StatusCode,
-    ) -> Result<T> {
+        max_bytes: usize,
+    ) -> Result<(T, HeaderMap)> {
         let mut response = request
             .bearer_auth(&self.key)
             .send()
@@ -108,13 +139,13 @@ impl Hub {
         ensure!(
             response
                 .content_length()
-                .is_none_or(|len| len <= MAX_RESPONSE as u64),
+                .is_none_or(|len| len <= max_bytes as u64),
             "Hub response too large"
         );
         let mut bytes = Vec::new();
         while let Some(chunk) = response.chunk().await.context("reading Hub response")? {
             ensure!(
-                bytes.len() + chunk.len() <= MAX_RESPONSE,
+                bytes.len() + chunk.len() <= max_bytes,
                 "Hub response too large"
             );
             bytes.extend_from_slice(&chunk);
@@ -128,7 +159,9 @@ impl Hub {
                 .unwrap_or_default();
             let reason = match code {
                 "unauthorized" => "check the Hub API key",
-                "insufficient_scope" => "the API key lacks the required scope",
+                "insufficient_scope" if status == StatusCode::FORBIDDEN => {
+                    return Err(InsufficientScope.into());
+                }
                 "daemon_offline" => "the selected worker is offline",
                 "configuration_changed" => "the expected version does not match",
                 "project_grant_changed" => "the project grant has changed",
@@ -149,7 +182,9 @@ impl Hub {
             };
             bail!("Hub HTTP {}: {reason}", status.as_u16());
         }
-        serde_json::from_slice(&bytes).map_err(|_| anyhow::anyhow!("invalid Hub response"))
+        let body =
+            serde_json::from_slice(&bytes).map_err(|_| anyhow::anyhow!("invalid Hub response"))?;
+        Ok((body, std::mem::take(response.headers_mut())))
     }
 }
 
