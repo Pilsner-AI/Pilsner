@@ -36,6 +36,31 @@ It contains no grant. Discard requests for the old address and obtain a new
 ticket only after selecting the new listener. Reattachment does not start a
 stopped host. Closing stdin stops the helper and leaves a running host alone.
 
+With `projectAdd` and `stableProjectIdentity`, `project.add.request` registers
+an existing `cwd` and returns a project descriptor without opening a workspace.
+`open_project_request` returns an exact active local checkout or creates one;
+it never chooses an archived or ambiguous match. Aliases resolve to one
+canonical path, but a repository subdirectory is distinct from its parent.
+Neither operation starts a provider, runs scripts or grants workspace trust.
+
+`projectCreateDirectory` enables `project.create_directory.request` with
+`parentPath` and one plain `name`. The parent must already exist and cannot
+contain symlinks. Only the requested child is created. Supply a unique
+`requestId` of at most 256 bytes and reuse it to retrieve a lost reply.
+Creation is journaled before touching disk; an interrupted, unconfirmed
+creation returns `registration_failed` and requires inspection. A new request
+against an existing child returns `directory_exists`. The daemon rechecks
+current authorization even for completed receipts.
+
+`read_project_config_request` accepts an absolute registered `repoRoot`.
+`write_project_config_request` additionally takes the full raw `config` and
+an explicit `expectedRevision` (null only for an absent file). Both replies
+return a correlated result with the canonical root and either a typed error
+or the raw config and revision. Preserve the fractional millisecond component
+of `mtimeMs`. On `stale_project_config`, reload before retrying. The optional
+`hasUncommittedWorktreeSetupChanges` compares setup commands with a pinned
+HEAD only when Git inspection is allowed and the comparison succeeds.
+
 When the host advertises `projectSuggestions`, a local owner can request
 `project.suggestions.request` with a request ID, optional `providers`,
 RFC 3339 `since` (default: 30 days ago) and `limit` (1-100, default 20).

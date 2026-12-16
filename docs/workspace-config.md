@@ -18,6 +18,19 @@ the entire configuration and the inventory reports a conflict. A malformed
 }
 ```
 
+In project settings, editing a legacy file creates `pilsner.json` and leaves
+`paseo.json` intact. The editor retains unedited command forms and extension
+fields. Save requires a registered project, file read and write access, and
+project setup permission. Archiving every checkout hides project settings.
+Saving does not execute setup. Commit setup changes to the branch used as
+the base of new worktrees.
+
+If a save conflicts with another edit, reload and reapply your change.
+The compatibility revision records modification time and byte length.
+External edits that preserve both values can evade detection between reads.
+The final filesystem check and atomic publication are separate; a concurrent
+external editor does not participate in the host's writer lock.
+
 Setup and teardown accept a command string (including a multiline shell script)
 or a list of commands. Services can omit `port`; ports, when present, must be
 integers from 1 to 65535. Terminal preset names are optional. The parser accepts

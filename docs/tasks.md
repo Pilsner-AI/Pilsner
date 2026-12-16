@@ -7,12 +7,13 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
-| M0.09 Dependency remediation | Active | Coordinator | 40 alerts at 997f5c9 (0 critical, 22 high, 17 medium, 1 low). Six bot PRs remain. Recheck parent versions and the scroll regression before taking further parts of #63. |
-| M9.10 Community export | Active | Coordinator | Export 25 passed at 3f089d1. Confirm the new suggestions journey in CI. |
+| M0.09 Dependency remediation | Active | Coordinator | 40 alerts at 3592092 (0 critical, 22 high, 17 medium, 1 low). Check remote pins before closing superseded toolchain PRs. Native Expo upgrades remain coupled. |
+| M9.10 Community export | Active | Coordinator | Export 29 passed locally. Verify the integrated commit in GitHub CI. |
+| M2.01 Graphical project registration | Pending | Coordinator | Exact roots, concurrent registration, Git initialization and policy replay passed. Desktop folder dialog, other platforms and clone remain. |
+| M2.19, M3.18 Project settings | Pending | Coordinator | Linux Chromium and Rust checks passed. Verify mobile and other native platforms. |
 | M2.01 Project suggestions | Pending | Coordinator | Opt-in Unix Codex snapshot passed. Other providers, native catalogs and non-Unix hosts remain open. |
-| M0.09 Rust toolchain | Active | Coordinator | Qualify #6 and #36 as a unit, including all five workspaces, Wasm, CI, desktop and container checks. |
+| M0.09 Toolchains | Active | Coordinator | Rust 1.100.1 and Node 26.15.0 passed local tests. Verify packaged desktop, CI, container images and dependency submissions for #6, #35 and #36. |
 | M0.09 Expo 58 | Pending | Client worker | Full dependency resolution passed. Port six incompatible patches, verify Android and iOS behavior, and retest navigation and gestures before adoption. |
-| M1.04 Host logging | Active | Runtime worker | Initialize a scoped subscriber in standalone binaries and demonstrate that private event fields are excluded. |
 | M4.13 Large host import | Pending | Coordinator | Forced-interruption fixture passed. Qualify supported native handles and additional source formats. |
 | M4.05 SSH command parity | Pending | Coordinator | Test the negotiated terminal extension and live log follow on a real remote account before claiming OpenSSH interoperability. |
 | M0.09 Private dependency scope | Pending | Coordinator | Monitor the remaining OpenID Connect parent for RSA 0.10 support and qualify on the management identity suite. |
@@ -30,16 +31,29 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M2.17 Agent lifecycle | Pending | Coordinator | Verify names and real provider interruption. Additional requests racing an archive must remain recoverable. |
 | M2.02, M2.17 Worktree commands | Pending | Coordinator | Live forge qualification and recovery after interrupted project setup. Archive keeps dirty files; forced removal is unavailable. |
 | M5.14 Hub calendars | Pending | Coordinator | Qualify additional calendar times and advanced preset authoring; existing YAML editing remains available. |
-| M5.05, M5.06 Hub trigger API | Pending | Coordinator | Standalone install and manual runs passed SQLite and PostgreSQL. Qualify project-backed configuration, provider catalogs and runtime validation. |
+| M5.05, M5.06 Hub trigger API | Pending | Coordinator | Project grants passed on both databases. Durable project installation, provider catalogs and runtime validation remain open. |
 | M3.02, M3.12 Desktop | Pending | Coordinator | Linux launch, draft recovery and live daemon restart passed. Qualify native sandboxed installers and fault recovery on other platforms. |
 | M4.13 Client import | Blocked | Coordinator | Neither pinned release exposes a supported draft or layout export. Keep both stores intact and define a verified export path before import. |
 | Operations: Hermes | Deferred | Owner | Provision bot access on a separate machine when requested. No agent or Send As grant is currently required. |
 | M8.09 Website | Ready for preview | Coordinator | Public export and embedded site checked. Use the private repo and a separate deployable static artifact. Production launch remains a release task. |
 | M2.13, M2.17 Permission options | Pending | Coordinator | Qualify live vendors and additional providers. Protect secret entries; Claude interactive permission support is separate. |
-| M0.08 GitHub Actions | Active | Coordinator | All ten jobs passed on 997f5c9. Monitor the next push including desktop and Hub changes. |
+| M0.08 GitHub Actions | Active | Coordinator | All ten jobs passed on 3592092. Monitor the next push with the updated toolchains and five dependency graphs. |
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
+
+- M9.10 `eceb562`: export 29 passed 433 Rust tests, 58 offline journeys and 6,632 checksums. See evidence/community-29-eceb562.log.
+
+- M0.08 `3592092`: [CI 49689631789](https://github.com/Pilsner-AI/Pilsner-Private/actions/runs/49689631789) passed 10/10 on the repaired runner.
+- M0.09 `733a821`: 1,210 protocol, 26 workflow and 102 relay tests passed. One live relay test skipped. See evidence/relay-local-26-01.log.
+- M2.01 `ddbfe5d`, `0473633`, `0101cc9`: registration and retries passed Linux Chromium and scoped policy tests. See evidence/directory-identity-01.log and evidence/onboarding-replay-01.log.
+- M5.05 `e75b507`, `aa0a97d`: 41 local Hub tests and ten isolated PostgreSQL cases passed in evidence/hub-register-pg-build-01.log and evidence/hub-project-pg-01.log.
+- M1.08 `d5e40ce`: both Node 22 and 26 confirmed the final close frame in evidence/websocket-close-01.log.
+
+- M2.19, M3.18 `3f36979`, `55b44dc`, `a51a71d`: protected project saves, Git status, stale reload, and exact revision round trips. See evidence/project-config-integrated-02.log and evidence/desktop-web-node26-e75b507.log.
+- M0.09 `cccd108`, `1e1ed66`, `33a43be`: five Rust workspaces, Node 26 graphical build and nine routing checks passed. Version pins and client dependencies are coordinated.
+- M1.04 `e2010fe`: scoped host diagnostics and private log permissions passed in evidence/operational-log-integration-01.log.
+- M9.10 `cccd108`: export 26 passed 412 Rust tests, 58 journeys and 6,614 checksums in evidence/community-26-cccd108.log.
 
 - M0.08 `997f5c9`: [CI 49682996641](https://github.com/Pilsner-AI/Pilsner-Private/actions/runs/49682996641) passed 10/10 after the runner repair and sender check fix.
 - M1.05, M3.03 `f1a7731`, `86c4cf9`: packaged Electron followed a verified live restart, preserved the draft and reloaded against the new endpoint. See evidence/desktop-restart-package-01.log.

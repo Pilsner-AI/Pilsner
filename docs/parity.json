@@ -5545,9 +5545,12 @@
     "capability": "/api/v1/configurations/validate",
     "source": "hub/src/public-api/operation-manifest.ts",
     "target": "hub",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "API contract, auth and idempotency",
-    "evidence": []
+    "evidence": [
+      "crates/hub/src/http/public_configuration.rs",
+      "crates/hub/tests/project_configuration.rs"
+    ]
   },
   {
     "id": "HUB-64B7B7CD76CC",
@@ -7719,9 +7722,12 @@
     "capability": "project-settings-screen.tsx",
     "source": "paseo/packages/app/src/screens/project-settings-screen.tsx",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Interactive screen, keyboard, theme and viewport",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/smoke-project-settings.mjs",
+      "apps/workspace/packages/app/src/utils/project-config-form.test.ts"
+    ]
   },
   {
     "id": "UI-B255BE85927B",
@@ -10762,9 +10768,13 @@
     "capability": "write_project_config_response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-project-config.mjs",
+      "crates/daemon/tests/project_config_policy.rs",
+      "crates/workspaces/tests/config_edit.rs"
+    ]
   },
   {
     "id": "WIRE-0890F61FA794",
@@ -11746,9 +11756,12 @@
     "capability": "project.add.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-project-onboarding.mjs",
+      "crates/daemon/tests/project_onboarding_policy.rs"
+    ]
   },
   {
     "id": "WIRE-46FF20EB86E3",
@@ -11965,9 +11978,13 @@
     "capability": "read_project_config_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-project-config.mjs",
+      "crates/daemon/tests/project_config_policy.rs",
+      "crates/workspaces/tests/config_edit.rs"
+    ]
   },
   {
     "id": "WIRE-4ED866CEE54F",
@@ -12048,9 +12065,13 @@
     "capability": "write_project_config_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-project-config.mjs",
+      "crates/daemon/tests/project_config_policy.rs",
+      "crates/workspaces/tests/config_edit.rs"
+    ]
   },
   {
     "id": "WIRE-54D2F1F8DF05",
@@ -13101,9 +13122,12 @@
     "capability": "open_project_response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-project-onboarding.mjs",
+      "crates/daemon/tests/project_onboarding_policy.rs"
+    ]
   },
   {
     "id": "WIRE-8255B7071DC9",
@@ -13850,9 +13874,12 @@
     "capability": "project.create_directory.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-project-onboarding.mjs",
+      "crates/daemon/tests/project_onboarding_policy.rs"
+    ]
   },
   {
     "id": "WIRE-A2764F1227B1",
@@ -14367,9 +14394,12 @@
     "capability": "project.create_directory.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-project-onboarding.mjs",
+      "crates/daemon/tests/project_onboarding_policy.rs"
+    ]
   },
   {
     "id": "WIRE-B4CFBA547F3B",
@@ -14683,9 +14713,12 @@
     "capability": "open_project_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-project-onboarding.mjs",
+      "crates/daemon/tests/project_onboarding_policy.rs"
+    ]
   },
   {
     "id": "WIRE-C2776F2D1476",
@@ -14728,9 +14761,13 @@
     "capability": "read_project_config_response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-project-config.mjs",
+      "crates/daemon/tests/project_config_policy.rs",
+      "crates/workspaces/tests/config_edit.rs"
+    ]
   },
   {
     "id": "WIRE-C443CC8B5765",
@@ -15095,9 +15132,12 @@
     "capability": "project.add.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-project-onboarding.mjs",
+      "crates/daemon/tests/project_onboarding_policy.rs"
+    ]
   },
   {
     "id": "WIRE-D5F0AF18446C",

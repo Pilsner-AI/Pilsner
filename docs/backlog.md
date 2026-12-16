@@ -29,9 +29,14 @@ restart instead. Retain explicit scope checks and local identity validation.
 Worktree setup: qualify remote and non-Unix execution, change-request
 approval and archival during interruption. The trusted local worktree path
 never replays a failed or uncertain command. Explicit setup is unavailable
-over the SSH bridge. Hub trigger validation accepts Pilsner YAML only;
-explicit provider names resolve against organization-scoped native connections.
-External resource catalogs, daemon validation and the full pinned lifecycle remain open.
+over the SSH bridge. Graphical project add, open, create-folder and settings
+have Linux contract coverage. Verify desktop directory picking, mobile and
+Windows/macOS file identity, concurrent external writers and GitHub clone.
+
+Hub standalone triggers use Pilsner YAML. The project bundle dry run accepts
+one manual step with an operator-granted environment and provider. Durable
+project revisions, project-scoped install and dispatch, external catalogs,
+daemon validation and the full pinned lifecycle remain open.
 
 Dependency remediation: preserve the historical measurements and use the
 separate patched-transport-3 track for new runs. The benchmark alerts cleared
@@ -45,11 +50,10 @@ The fixed version requires 0.10. The Linux
 GPUI renderer uses the GTK 3 family and GLib 0.18. Verify the parent
 upgrades, including platform tests, before changing these major versions.
 Rerun packaging and browser checks on the client lock changes.
-Vitest 5.1.2 now resolves after the five Node typing updates, but
-npm nests the tools and the root config cannot resolve vitest/config.
-Resolve the shared browser/UI peer graph before retrying #39. Baseline
-failures include missing example fixtures, desktop expectations and an
-unexported Wrangler CLI subpath. Do not bypass the peer resolver.
+Vitest 5.1.2 and the shared graph passed. Dependabot #65 still mixes React
+Native 0.89.0 with a Metro runtime pinned to 0.86.3. Retest independent
+updates separately. Six Expo 58 patches require porting and native checks;
+do not bypass peer resolution or remove existing behavior to upgrade.
 
 CLI schedules: compare human-readable output and errors across versions;
 exercise real remote installations with legacy hosts. The synthetic SSH

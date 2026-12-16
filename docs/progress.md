@@ -5,6 +5,62 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Community export 29 at eceb562 passed 433 Rust tests, all 58 offline
+journeys and 6,632 exact checksums; 12 opt-in tests were ignored. See
+evidence/community-29-eceb562.log. The subsequent directory identity,
+Git reclassification and npm updates have separate evidence below.
+
+GitHub [49689631789](https://github.com/Pilsner-AI/Pilsner-Private/actions/runs/49689631789)
+passed all ten jobs at 3592092. The next Dependabot npm group (#65) failed
+before tests: React Native 0.89.0 conflicts with Metro's 0.86.3 override.
+At 733a821 the compatible Noble 2.5.0 and AJV 8.20.0 subset passed a clean
+npm 11 install, 1,210 protocol tests, 26 workflow tests and 102 local relay
+tests, including three local encrypted journeys (evidence/relay-local-26-01.log).
+One public relay test was excluded. Keep zod-aot at 0.20.4: 0.21.9 rejected
+valid payloads in 28 protocol cases.
+
+The graphical client now adds projects on a fresh Rust host and opens a
+provider-free workspace. Contract tests cover nested paths, alias reuse,
+concurrent opens and one-level directory creation. The policy tests cover
+canonical scope, denied writes, restart and replay. Chromium checked the
+same workspace ID after reconnect through the saved loopback name.
+See evidence/onboarding-complete-01.log, evidence/onboarding-chromium-02.log
+and evidence/project-directory-receipt-01.log.
+At 0473633 and 0101cc9 a replaced child directory was refused, Git
+initialization preserved existing IDs and a concurrent registration was
+reused only after confirmed creation. See evidence/directory-identity-01.log
+and evidence/onboarding-replay-01.log.
+
+At 3f36979 the project editor reads and saves registered roots. Two clients
+racing to save produce exactly one winner. The regression at a51a71d
+preserves fractional millisecond tokens that previously decoded one f64
+step away. Chromium checked setup changes, Git warnings, preservation of
+legacy files and unedited fields, conflict reload, and malformed input.
+Six managed-host tests passed. See evidence/project-config-integrated-02.log,
+evidence/project-config-managed-02.log and evidence/project-config-browser-01.log.
+
+At aa0a97d all 41 Hub tests and ten isolated PostgreSQL 16.16 cases passed.
+Two independent connections validated the same project bundle without
+changes to triggers, revisions, receipts, runs or audit rows. See
+evidence/hub-register-pg-build-01.log and evidence/hub-project-pg-01.log.
+The private Docker engine was stopped after verifying empty inventories.
+
+Rust 1.100.1 passed all five production workspaces and Wasm. Node 26.15.0
+and npm 11.21.3 passed a clean install, all 14 patches, protocol (1,210),
+relay (99, four opt-in skips) and Chrome (18). The Linux x64 unpacked
+desktop at e75b507 passed the restart, draft and profile journeys using
+the same Xvfb limitations as aab3a07. See evidence/tc11001-core-03.log,
+evidence/desktop-web-node26-e75b507.log and evidence/desktop-package-e75b507.log.
+Standalone host diagnostics omit content and private identifiers; lifecycle
+and recovery tests passed in evidence/operational-log-integration-01.log.
+
+Community export 26 at cccd108 passed 412 Rust tests, 58 journeys and 6,614
+checksums (11 opt-in tests ignored). Export 27 exposed a premature ACP pipe
+close. be6c9b1 now drains bounded output within the original deadline.
+Export 28 exposed abnormal WebSocket EOF on Node 26. At d5e40ce the host
+flushes its close reply. Node 22 and 26 both observed a clean close with
+code 1000 (evidence/websocket-close-01.log).
+
 GitHub run 49682996641 at 997f5c9 passed all ten jobs, including the
 previously failing sender contract. No checkout or temporary storage error
 recurred. The five-workspace dependency submission passed in 49682996679.

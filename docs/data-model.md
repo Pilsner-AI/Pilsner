@@ -41,6 +41,15 @@ sets only `custom_name`; a reset clears that column. Fresh Paseo imports
 retain both displayName and customName. Where an older import stored only
 one resolved name, that name remains the fallback.
 
+Graphical add and open canonicalize the input before registration. Separate
+`project_add` and `project_open` operations bind a request ID to its resource
+in the same transaction. An open replay cannot retarget an archived workspace.
+`project_directory` reserves the target and a project ID before creating a
+single child. Publication commits the project and `created` phase together.
+A failed creation keeps its error code. After a crash, an `accepted` operation
+without a confirmed outcome never repeats mkdir or silently adopts an
+existing path. Inspect the directory and add it explicitly if appropriate.
+
 The workspace settings object keeps user metadata in a nested field separate
 from branch, setup, label assignments, title and pin state. Renaming or
 deleting a label updates the catalog, journal and all matching assignments,
