@@ -37,7 +37,7 @@ pub(crate) fn validate(request: &LaunchRequest) -> Result<(), ProviderError> {
     if request.acp_mode.is_some() {
         return Err(ProviderError::Unsupported("ACP mode for Muse"));
     }
-    if request.prompt.trim().is_empty()
+    if (request.prompt.trim().is_empty() && request.images.is_empty())
         || !request.cwd.is_absolute()
         || request.cwd.to_str().is_none()
         || request.model.as_deref().is_some_and(|id| !valid(id))
@@ -170,8 +170,15 @@ impl State {
     }
 
     fn prompt(&mut self, request: &LaunchRequest, next: &mut Step) {
+        let mut input = Vec::with_capacity(1 + request.images.len());
+        if !request.prompt.is_empty() {
+            input.push(json!({"type":"text","text":request.prompt}));
+        }
+        input.extend(request.images.iter().map(
+            |image| json!({"type":"image","base64Data":image.data,"mediaType":image.mime_type}),
+        ));
         let mut params = json!({
-            "sessionId": self.session, "input":[{"type":"text","text":request.prompt}],
+            "sessionId": self.session, "input":input,
             "displayText":request.prompt, "ifBusy":"queue"
         });
         if let Some(effort) = &request.thinking_option_id {
