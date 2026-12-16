@@ -3,6 +3,7 @@ pub mod access;
 mod activity;
 mod agent_completion;
 mod agent_config;
+mod agent_delete;
 mod agent_import;
 mod agent_lifecycle;
 mod agent_reload;
@@ -137,6 +138,7 @@ struct Host {
     presence: attention::Presence,
     workers: Mutex<HashMap<String, execution::Worker>>,
     agent_reloads: agent_reload::Reloads,
+    agent_target_edits: Arc<Mutex<()>>,
     agent_imports: tokio::sync::Semaphore,
     terminals: pilsner_terminal_bridge::TerminalCatalog,
     terminal_activity: Arc<terminal_activity::Monitor>,
@@ -255,6 +257,7 @@ pub async fn serve_with_policy(
         presence: Default::default(),
         workers: Mutex::new(HashMap::new()),
         agent_reloads: Default::default(),
+        agent_target_edits: Default::default(),
         agent_imports: tokio::sync::Semaphore::new(4),
         terminals: Default::default(),
         terminal_activity: Default::default(),

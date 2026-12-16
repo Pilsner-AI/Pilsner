@@ -157,6 +157,9 @@ impl Queues {
     pub fn watches(&self, id: &str) -> bool {
         self.0.values().any(|v| v.agent == id)
     }
+    pub fn forget_agent(&mut self, id: &str) {
+        self.0.retain(|_, entry| entry.agent != id);
+    }
     async fn sync(&mut self, h: &Host, m: &Value) -> Result<Value> {
         let id = string(&m["args"], "agentId")?;
         let subscribe = m

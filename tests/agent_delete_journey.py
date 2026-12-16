@@ -73,7 +73,8 @@ def exercise(binary, root):
         return {"deletedCount": 1, "agentIds": [ident]}
 
     def ids():
-        return {row["id"] for row in rpc("agent.list", {"archived": True})}
+        return {row["id"] for archived in (True, False)
+                for row in rpc("agent.list", {"archived": archived})}
 
     def agent(ident):
         return rpc("agent.get", {"id": ident})
@@ -130,6 +131,13 @@ def exercise(binary, root):
         assert not (root / f"{active}.interrupts").exists(), "Delete interrupted a running turn"
         assert ids() == initial, "A refused request changed inventory"
 
+        launch = {"PILSNER_AGENT_ID": idle, "PILSNER_WORKSPACE_ID": first}
+        job = cli("heartbeat", "create", "Never dispatch this fixture", "--cron", "0 5 1 1 *",
+                  "--name", "Deletion guard", "--expires-in", "8h", scope=launch)
+        delete(idle, "heartbeat-bound", fail=True)
+        assert agent(idle)["id"] == idle
+        cli("heartbeat", "delete", job["id"], scope=launch)
+
         before = archived[:-8]
         assert delete(before, "archive-delete") == receipt(archived)
         assert delete(before, "archive-delete") == receipt(archived)
@@ -137,11 +145,29 @@ def exercise(binary, root):
         assert rpc("agent.delete", {"id": idle}, key="idle-delete") == receipt(idle)
         delete(peer, "archive-delete", fail=True)
 
-        with connect(endpoint) as wire:
+        with connect(endpoint) as watcher, connect(endpoint) as wire:
+            watcher.send("fetch_agents_request", requestId="inventory", scope="active", sync={}, subscribe={})
+            page = watcher.receive("fetch_agents_response", "inventory")
+            assert graphical in {row["agent"]["id"] for row in page["entries"]}
+            sync = page["sync"]
             reject_wire(wire, "unknown-agent", "unknown-owner-lookup")
+            reject_wire(wire, graphical[:-8], "graphical-needs-exact-id")
+            wire.send("delete_agent_request", agentId=graphical, requestId="bad-key", idempotencyKey=False)
+            assert wire.receive("rpc_error", "bad-key")["code"] == "agent_delete_failed"
+            wire.send("pilsner.request", action="agent.delete", args={"id": graphical}, requestId="unkeyed")
+            assert "operation key" in wire.receive("error", "unkeyed")["message"]
             wire.send("delete_agent_request", agentId=graphical, requestId="graphical-delete")
             result = wire.receive("agent_deleted", "graphical-delete", timeout=10)
             assert result.get("agentId") == graphical and result.get("requestId") == "graphical-delete"
+            change = watcher.receive("agent_update", timeout=10)
+            assert change["kind"] == "remove" and change["agentId"] == graphical
+            assert change["seq"] > sync["headSeq"] and change["generation"] == sync["generation"]
+        with connect(endpoint) as resumed:
+            cursor = {"generation": sync["generation"], "afterSeq": sync["headSeq"]}
+            resumed.send("fetch_agents_request", requestId="reconcile", scope="active", sync=cursor)
+            reconciled = resumed.receive("fetch_agents_response", "reconcile")["sync"]
+            assert reconciled["mode"] == "changes"
+            assert reconciled["removals"] == [{"id": graphical, "seq": change["seq"]}]
 
         rpc("agent.create", create_args, key="fixture-before-delete", fail=True)
         assert ids() == {peer, active}

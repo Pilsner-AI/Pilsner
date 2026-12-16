@@ -345,6 +345,7 @@ async fn authenticate(
     if origin == Origin::Local && !host.remote_listener {
         features["importSessionWorkspaceTarget"] = Value::Bool(true);
         features["importSessionWorkspaceScope"] = Value::Bool(true);
+        features["pilsnerAgentDelete"] = Value::Bool(true);
         features["importSessionSearch"] = Value::Bool(true);
     }
     if crate::project_clone::SUPPORTED {
@@ -444,6 +445,13 @@ async fn handle(
         }
         "pilsner.request" => {
             let action = m["action"].as_str().context("missing action")?;
+            if action == "agent.delete" {
+                ensure!(
+                    project_delete::valid_wire_id(req)
+                        && project_delete::valid_wire_id(&m["idempotencyKey"]),
+                    "agent deletion requires a request ID and operation key"
+                );
+            }
             let result = match action {
                 "daemon.stop" => json!({"stopping":true}),
                 "watch" => {
@@ -711,6 +719,32 @@ async fn handle(
                     json!({"requestType":kind,"code":"agent_refresh_failed","error":e.to_string()}),
                 ),
             })
+        }
+        "delete_agent_request" => {
+            let valid = project_delete::valid_wire_id(req)
+                && m.get("idempotencyKey")
+                    .is_none_or(project_delete::valid_wire_id)
+                && m.as_object().is_some_and(|fields| {
+                    fields.keys().all(|k| {
+                        matches!(
+                            k.as_str(),
+                            "type" | "requestId" | "agentId" | "idempotencyKey"
+                        )
+                    })
+                });
+            if valid
+                && h.delete_agent(principal, &json!({"id":m["agentId"]}), key, true)
+                    .await
+                    .is_ok()
+            {
+                Ok(frame("agent_deleted", json!({"agentId":m["agentId"]})))
+            } else {
+                Ok(frame(
+                    "rpc_error",
+                    json!({"requestType":kind,"code":"agent_delete_failed",
+                    "error":"Could not remove the agent. Check local access, pending work and dependencies."}),
+                ))
+            }
         }
         "archive_agent_request" => {
             let id = super::dispatch::string(m, "agentId")?;
@@ -1199,6 +1233,15 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>, upgrade: password::
                     }
                     continue;
                 }
+                if let Some(id) = ev["agentRemoved"].as_str() {
+                    for heads in subs.timelines.values_mut() { heads.remove(id); }
+                    queues.forget_agent(id);
+                    if waits.update(&h,&principal,&mut ws,id).await.is_err()
+                        || subs.directories.agent(&h,&principal,&mut ws,id,subs.owned).await.is_err() { break; }
+                    if watches.remove(id) && (authorized("agent.get",&json!({"id":id})).is_err()
+                        || send(&mut ws,session_frame("pilsner.event",json!({"agentId":id,"kind":"agent_deleted"}))).await.is_err()) { break; }
+                    continue;
+                }
                 if let Some(id)=ev["queueChanged"].as_str(){
                     if waits.update(&h,&principal,&mut ws,id).await.is_err(){break;}
                     if watches.contains(id) && (authorized("agent.get",&json!({"id":id})).is_err()
@@ -1413,13 +1456,13 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>, upgrade: password::
                         // These RPCs authorize the resolved resource in dispatch.
                         let rpc = m["type"] == "pilsner.request";
                         let resolves_resource = rpc && (agent_lifecycle::handles(method) || matches!(method, "agent.status" | "agent.update" | "agent.activity" | "agent.logs.resolve" | "agent.send.scoped" | "agent.reload")
-                            || matches!(method, "agent.run" | "agent.import" | "agent.sessions" | "project.delete") || terminals::handles(method) || mcp_create::handles(method)
+                            || matches!(method, "agent.run" | "agent.import" | "agent.sessions" | "agent.delete" | "project.delete") || terminals::handles(method) || mcp_create::handles(method)
                             || mcp_actions::handles(method) || mcp_permissions::handles(method)
                             || change_request_watches::handles(method)
                             || workspace_actions::handles(method) || schedules::mcp_resolves_resource(method));
                         // MCP schedule aliases use the same checks as graphical requests.
                         let policy_method = if rpc { schedules::mcp_kind(method).unwrap_or(method) } else { method };
-                        let resolved_on_wire = !rpc && matches!(method, "agent.detach.request" | "workspace.setup.run.request" | "refresh_agent_request" | "import_agent_request" | "fetch_recent_provider_sessions_request" | "project.remove.request");
+                        let resolved_on_wire = !rpc && matches!(method, "agent.detach.request" | "workspace.setup.run.request" | "refresh_agent_request" | "import_agent_request" | "fetch_recent_provider_sessions_request" | "delete_agent_request" | "project.remove.request");
                         if !resolves_resource && !resolved_on_wire && let Err(e)=authorized(policy_method,input){
                             if send(&mut ws,protocol_error(&m["requestId"],&e.to_string())).await.is_err(){break;}
                             continue;

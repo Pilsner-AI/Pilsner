@@ -59,8 +59,13 @@ pub(super) async fn execute(home: &Path, cli: &Cli, id: &str) -> Result<()> {
         ));
     }
     let reply = client.request_keyed("agent.delete", json!({"id":id}), &key).await
-        .map_err(|_| failure("DELETE_AGENT_FAILED",
-            "The local daemon did not confirm deletion. Check that the agent is inactive and the prefix is unique; use the same operation key to retry."))?;
+        .map_err(|error| match error.to_string().as_str() {
+            "agent ID prefix is ambiguous" => failure("AMBIGUOUS_AGENT_ID", "Agent ID prefix is ambiguous. Supply a longer ID."),
+            "conflicting deletion key" => failure("DELETE_KEY_CONFLICT","The deletion key was used for another selection."),
+            "agent not found" => failure("AGENT_NOT_FOUND","No agent matches that ID or prefix."),
+            "remove any schedules or heartbeats targeting this agent first" => failure("AGENT_HAS_AUTOMATION", "Check schedules and heartbeats targeting this agent before deleting it."),
+            _ => failure("DELETE_AGENT_FAILED", "The local daemon did not confirm deletion. Check for active or dependent work. Retry with the original operation key."),
+        })?;
     let canonical = receipt_id(&reply, id).ok_or_else(|| {
         failure(
             "INVALID_DELETE_RECEIPT",

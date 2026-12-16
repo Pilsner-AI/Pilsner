@@ -202,6 +202,12 @@ async fn perform(
         return Ok(json!({"schedule":result,"error":null}));
     }
     if kind == "schedule/create" {
+        // Keep an existing agent present from resolution to schedule commit.
+        let target_guard = if !new_agent_only && m["target"]["type"] == "agent" {
+            Some(h.agent_target_edits.clone().lock_owned().await)
+        } else {
+            None
+        };
         let spec = if new_agent_only {
             create_mcp_spec(h, m).await?
         } else {
@@ -236,6 +242,7 @@ async fn perform(
         let home = h.home.clone();
         let key = request.clone();
         let (job, created) = tokio::task::spawn_blocking(move || {
+            let _target_guard = target_guard;
             let mut store = Schedules::open(&home)?;
             if let Some(seconds) = expires_after {
                 store.create_with_relative_expiry(spec, true, now, max_runs, seconds, Some(&key))
@@ -1027,6 +1034,7 @@ async fn heartbeat(
     );
     let caller =
         string(args, "callerAgentId").context("heartbeat requires an agent-scoped session")?;
+    let target_guard = h.agent_target_edits.clone().lock_owned().await;
     let workspace = string(args, "workspaceId").context("heartbeat requires a launch workspace")?;
     let id = caller.clone();
     let workspace_id = workspace.clone();
@@ -1106,6 +1114,7 @@ async fn heartbeat(
     send_scope["prompt"] = json!(spec.prompt);
     principal.check(h.policy.as_ref(), "agent.send", &send_scope)?;
     tokio::task::spawn_blocking(move || {
+        let _target_guard = target_guard;
         let now = Utc::now().timestamp();
         let mut store = Schedules::open(&home)?;
         let schedule = store.create_heartbeat(spec, now, max_runs, expires_after, &key)?;

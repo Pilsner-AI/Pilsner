@@ -251,6 +251,11 @@ pub struct Store {
 
 pub struct ScheduleLock(File);
 
+/// Keeps the schedule store stable while the host removes an agent.
+pub struct TargetGuard {
+    _connection: Connection,
+}
+
 impl Drop for ScheduleLock {
     fn drop(&mut self) {
         // A concurrent fork can briefly hold a copy of the descriptor.
@@ -259,6 +264,23 @@ impl Drop for ScheduleLock {
 }
 
 impl Store {
+    pub fn guard_agent_removal(self, id: &str) -> Result<TargetGuard> {
+        // Opening an immediate transaction also excludes independent scheduler
+        // writers. Dropping the owned connection releases it without changes.
+        self.db.execute_batch("BEGIN IMMEDIATE")?;
+        let referenced: bool = self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM schedules
+             WHERE json_extract(spec,'$.target.kind')='agent'
+               AND json_extract(spec,'$.target.id')=?1)",
+            [id],
+            |row| row.get(0),
+        )?;
+        ensure!(!referenced, "agent is a schedule or heartbeat target");
+        Ok(TargetGuard {
+            _connection: self.db,
+        })
+    }
+
     pub fn open(home: &Path) -> Result<Self> {
         ensure!(
             home.is_dir(),
