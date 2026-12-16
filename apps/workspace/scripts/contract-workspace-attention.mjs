@@ -108,7 +108,10 @@ async function run(binary, automatic = false) {
     timeout: 20_000,
   }));
 
-  async function connect() {
+  async function connect({
+    clientId = randomUUID(),
+    capabilities = { owned_subscriptions: true, explicit_event_subscriptions: true },
+  } = {}) {
     const { listen } = JSON.parse(readFileSync(endpoint, "utf8"));
     assert.match(listen, /^127\.0\.0\.1:\d+$/);
     const ws = new WebSocket("ws://" + listen + "/ws", { handshakeTimeout: 5000 });
@@ -135,9 +138,9 @@ async function run(binary, automatic = false) {
     send({
       type: "hello",
       protocolVersion: 1,
-      clientId: randomUUID(),
+      clientId,
       clientType: "cli",
-      capabilities: { owned_subscriptions: true, explicit_event_subscriptions: true },
+      capabilities,
       auth: { kind: "localCredential", token: readFileSync(join(home, "runtime/local-credential"), "utf8") },
     });
     await take((message) => message?.type === "status" && message.payload.status === "server_info", "handshake");

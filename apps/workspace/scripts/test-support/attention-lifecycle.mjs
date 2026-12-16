@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 
 const agents = "fetch_agents_request";
@@ -6,16 +7,26 @@ const workspaces = "fetch_workspaces_request";
 const subscribe = "agent.timeline.set_subscription.request";
 const cancel = "cancel_agent_request";
 const clear = "workspace.clear_attention.request";
+const mark = "workspace.mark_unread.request";
+const events = "session.events.set_subscription.request";
+const release = "subscription.release.request";
+const attention = "agent_attention_required";
+const legacyAttention = "attention_required";
 const session = (message) => ({ type: "session", message });
 
 export function checkLifecycleCodec(inbound, outbound) {
   const requestId = "attention-lifecycle";
   const agentId = "fixture-agent";
+  const subscriptionId = "attention-subscription";
+  const timestamp = "2026-12-01T00:00:00.000Z";
   for (const message of [
     { type: subscribe, requestId, agentIds: [agentId] },
     { type: cancel, requestId, agentId },
     { type: agents, requestId, filter: { requiresAttention: true }, subscribe: {} },
     { type: workspaces, requestId, subscribe: {} },
+    { type: events, requestId, events: [attention], notifications: true },
+    { type: events, requestId, events: [attention] },
+    { type: release, requestId, subscriptionId },
   ]) {
     const parsed = inbound.parse(session(message)).message;
     assert.deepEqual(parsed, message);
@@ -25,22 +36,32 @@ export function checkLifecycleCodec(inbound, outbound) {
     { type: "turn_completed" },
     { type: "turn_canceled", reason: "interrupted" },
     { type: "turn_failed", error: "Fixture provider failure" },
+    { type: legacyAttention, reason: "finished", timestamp, shouldNotify: true },
+    { type: legacyAttention, reason: "error", timestamp, shouldNotify: false },
   ]) {
     const message = {
       type: "agent_stream",
       payload: {
         agentId,
         event: { provider: "codex", ...event },
-        timestamp: "2026-12-01T00:00:00.000Z",
+        timestamp,
       },
     };
     assert.deepEqual(outbound.parse(session(message)).message, message);
   }
+  for (const [reason, shouldNotify] of [["finished", true], ["error", false]]) {
+    const message = { type: attention, payload: { subscriptionId, agentId, reason, timestamp, shouldNotify } };
+    assert.deepEqual(outbound.parse(session(message)).message, message);
+    assert.equal(outbound.safeParse(session({
+      ...message, payload: { ...message.payload, shouldNotify: "true" },
+    })).success, false);
+  }
 }
 
 export async function attentionLifecycle({ connect, restart, cli, cwd, openGate }) {
-  let actor = await connect();
-  const observer = await connect();
+  const clientId = randomUUID();
+  let actor = await connect({ clientId });
+  const observer = await connect({ clientId });
   const { workspace, error } = await actor.rpc("workspace.create.request", {
     source: { kind: "directory", path: cwd },
     title: "Automatic attention",
@@ -67,6 +88,7 @@ export async function attentionLifecycle({ connect, restart, cli, cwd, openGate 
   assert.deepEqual(initial.map((row) => [row.id, row.status]), [[workspaceId, "done"]]);
   const { subscriptionId: timelineSub } = await actor.rpc(subscribe, { agentIds: [agentId] });
   assert.ok(timelineSub);
+  const routing = await attentionRouting({ connect, actor, observer, agentId });
 
   const assertAgent = (snapshot, status, reason) => {
     assert.equal(snapshot.id, agentId);
@@ -148,6 +170,8 @@ export async function attentionLifecycle({ connect, restart, cli, cwd, openGate 
   await agentChange("upsert", "idle", "finished");
   await workspaceChange("attention");
   await projection("idle", "finished", "attention");
+  await routing.finished();
+  await routing.release();
 
   await waitAtGate("aborted");
   await agentChange("remove", "running", null);
@@ -162,6 +186,19 @@ export async function attentionLifecycle({ connect, restart, cli, cwd, openGate 
   await agentChange("remove", "idle", null);
   await workspaceChange("done");
   await projection("idle", null, "done");
+  await routing.released();
+  await routing.watch();
+
+  assert.deepEqual(await actor.rpc(mark, { workspaceId }), {
+    workspaceId, markedAgentId: agentId, success: true, error: null,
+  });
+  await agentChange("upsert", "idle", "finished");
+  await workspaceChange("attention");
+  await projection("idle", "finished", "attention");
+  await routing.quiet();
+  await dismiss();
+  await agentChange("remove", "idle", null);
+  await workspaceChange("done");
 
   cli("send", agentId, "Fail turn");
   const failure = await terminal("turn_failed");
@@ -169,6 +206,7 @@ export async function attentionLifecycle({ connect, restart, cli, cwd, openGate 
   await agentChange("upsert", "error", "error");
   await workspaceChange("failed");
   const failureAt = await projection("error", "error", "failed");
+  await routing.failed();
   const terminalKinds = () => rawLog()
     .map(({ kind }) => kind)
     .filter((kind) => ["completed", "cancelled", "failed"].includes(kind));
@@ -182,5 +220,101 @@ export async function attentionLifecycle({ connect, restart, cli, cwd, openGate 
   actor = await restart();
   await projection("error", null, "done");
 
-  console.log("PASS: automatic attention on completion, cancellation and failure; fresh turns, dismissal and restart");
+  console.log("PASS: automatic attention lifecycle, restart persistence, and modern and legacy socket routing");
+}
+
+async function attentionRouting({ connect, actor, observer, agentId }) {
+  const legacy = await connect({ capabilities: {
+    owned_subscriptions: false,
+    explicit_event_subscriptions: true,
+  } });
+  const selective = await connect({ capabilities: {
+    owned_subscriptions: false,
+    explicit_event_subscriptions: true,
+    selective_agent_timeline: true,
+  } });
+  for (const peer of [legacy, selective]) {
+    assert.deepEqual((await peer.rpc(subscribe, { agentIds: [agentId] })).agentIds, [agentId]);
+  }
+  await selective.rpc(events, { events: [attention], notifications: false });
+
+  const subscribeModern = async (notifications) => {
+    const { subscriptionId } = await observer.rpc(events, { events: [attention], notifications });
+    assert.ok(subscriptionId);
+    return subscriptionId;
+  };
+  let dataSub = await subscribeModern(false);
+  const notificationSub = await subscribeModern(true);
+  assert.notEqual(dataSub, notificationSub);
+
+  const takeAttention = async (wire, reason, subscriptionId) => {
+    const { payload } = await wire.take(
+      (message) => message?.type === attention && message.payload.agentId === agentId &&
+        (subscriptionId === undefined || message.payload.subscriptionId === subscriptionId),
+      attention + " for " + reason
+    );
+    assert.equal(payload.reason, reason);
+    assert.ok(Number.isFinite(Date.parse(payload.timestamp)));
+    assert.equal(typeof payload.shouldNotify, "boolean");
+    return payload;
+  };
+  const legacyStream = async (reason) => {
+    const { payload } = await legacy.take(
+      (message) => message?.type === "agent_stream" &&
+        message.payload.agentId === agentId && message.payload.event.type === legacyAttention,
+      "legacy stream attention for " + reason
+    );
+    assert.equal(payload.event.reason, reason);
+    assert.ok(Number.isFinite(Date.parse(payload.event.timestamp)));
+    assert.equal(typeof payload.event.shouldNotify, "boolean");
+  };
+  const selectiveStream = (type) => selective.take(
+    (message) => message?.type === "agent_stream" &&
+      message.payload.agentId === agentId && message.payload.event.type === type,
+    "selective legacy timeline " + type
+  );
+  // A correlated fetch keeps the negative checks on each physical socket.
+  const quiet = async () => {
+    for (const [label, wire] of [
+      ["same identity without opt-in", actor], ["modern owner", observer],
+      ["pre-selective legacy", legacy], ["selective legacy", selective],
+    ]) {
+      await wire.rpc("fetch_agent_request", { agentId });
+      assert.ok(!wire.inbox.some(({ message }) => message?.payload?.agentId === agentId &&
+        (message.type === attention ||
+          (message.type === "agent_stream" && message.payload.event.type === legacyAttention))),
+      "Unexpected attention delivery to " + label);
+    }
+  };
+
+  return {
+    finished: async () => {
+      assert.equal((await takeAttention(observer, "finished", dataSub)).shouldNotify, false);
+      await takeAttention(observer, "finished", notificationSub);
+      await legacyStream("finished");
+      await takeAttention(selective, "finished");
+      await selectiveStream("turn_completed");
+      await quiet();
+    },
+    release: async () => {
+      for (const subscriptionId of [dataSub, notificationSub]) {
+        assert.deepEqual(await observer.rpc(release, { subscriptionId }), { subscriptionId });
+      }
+    },
+    released: async () => {
+      await legacyStream("finished");
+      await takeAttention(selective, "finished");
+      await selectiveStream("turn_canceled");
+      await quiet();
+    },
+    watch: async () => { dataSub = await subscribeModern(false); },
+    quiet,
+    failed: async () => {
+      assert.equal((await takeAttention(observer, "error", dataSub)).shouldNotify, false);
+      await legacyStream("error");
+      await takeAttention(selective, "error");
+      await selectiveStream("turn_failed");
+      await quiet();
+    },
+  };
 }
