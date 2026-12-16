@@ -189,19 +189,38 @@ fn legacy(state: &Value, available: &str, id: &str, current: &str, value: &str) 
     (current || exists).then_some(current)
 }
 
+/// Resolve the model selector shared by catalog discovery and launch.
+pub fn acp_model_selector(options: &Value) -> Option<&Value> {
+    let models = options
+        .as_array()?
+        .iter()
+        .filter(|option| option["category"] == "model");
+    // fx places Provider and speed controls in the same ACP category as Model.
+    // The canonical ID wins even when another control accepts the same value.
+    models
+        .clone()
+        .find(|option| option["id"] == "model")
+        .or_else(|| models.clone().find(|option| option["type"] == "select"))
+        .filter(|option| option["type"] == "select")
+}
+
 fn selector<'a>(options: &'a Value, category: &str, value: &str) -> Option<&'a Value> {
     let matches = |choice: &Value| choice["value"] == value;
+    let accepts = |option: &Value| {
+        option["currentValue"] == value
+            || option["options"].as_array().is_some_and(|choices| {
+                choices.iter().any(|choice| {
+                    matches(choice)
+                        || choice["options"]
+                            .as_array()
+                            .is_some_and(|group| group.iter().any(matches))
+                })
+            })
+    };
+    if category == "model" {
+        return acp_model_selector(options).filter(|option| accepts(option));
+    }
     options.as_array()?.iter().find(|option| {
-        option["category"] == category
-            && option["type"] == "select"
-            && (option["currentValue"] == value
-                || option["options"].as_array().is_some_and(|choices| {
-                    choices.iter().any(|choice| {
-                        matches(choice)
-                            || choice["options"]
-                                .as_array()
-                                .is_some_and(|group| group.iter().any(matches))
-                    })
-                }))
+        option["category"] == category && option["type"] == "select" && accepts(option)
     })
 }

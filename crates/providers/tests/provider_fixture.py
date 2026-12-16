@@ -128,6 +128,33 @@ elif provider == "acp" and os.environ.get("ACP_REOPEN_FIXTURE"):
         update("agent_message_chunk", {"content": {"type": "text", "text": "new reply"}})
         response(req, {"stopReason": "end_turn"})
     assert not sys.stdin.readline()
+elif provider == "acp" and os.environ.get("ACP_FX_MODEL_FIXTURE"):
+    scenario = os.environ["ACP_FX_MODEL_FIXTURE"]
+
+    def select(id, current, values):
+        return {"id": id, "category": "model", "type": "select",
+                "currentValue": current, "options": [{"value": value} for value in values]}
+
+    options = [select("provider", "codex", ["gateway", "codex"]),
+               select("model", "fixture-small", ["fixture-small", "codex"]),
+               select("fast", "false", ["false", "true"])]
+    req = read()
+    assert req["method"] == "initialize"
+    response(req, {"protocolVersion": 1})
+    req = read()
+    assert req["method"] == "session/new"
+    response(req, {"sessionId": "fx-fixture", "configOptions": options})
+    if scenario != "codex":
+        assert not sys.stdin.readline()
+        sys.exit(0)
+    req = read()
+    assert req["method"] == "session/set_config_option" and req["params"] == {
+        "sessionId": "fx-fixture", "configId": "model", "value": "codex"}
+    options[1]["currentValue"] = "codex"
+    response(req, {"configOptions": options})
+    req = read()
+    assert req["method"] == "session/prompt"
+    response(req, {"stopReason": "end_turn"})
 elif provider == "acp" and os.environ.get("ACP_SELECTION_FIXTURE"):
     scenario = os.environ["ACP_SELECTION_FIXTURE"]
     req = read()

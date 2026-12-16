@@ -1,6 +1,9 @@
 use crate::{Adapter, Discovered, DiscoveryContext, Mode, Model, Profile, ThinkingOption};
 use anyhow::{Context, Result, ensure};
-use pilsner_providers::opencode::{InventoryModel, read_models};
+use pilsner_providers::{
+    acp_model_selector,
+    opencode::{InventoryModel, read_models},
+};
 use serde_json::{Value, json};
 use std::{collections::HashSet, path::Path, process::Stdio, time::Duration};
 mod commands;
@@ -640,11 +643,17 @@ struct Choice<'a> {
 }
 
 fn options<'a>(session: &'a Value, category: &str) -> Result<(Option<&'a str>, Vec<Choice<'a>>)> {
-    let Some(selector) = session["configOptions"].as_array().and_then(|options| {
-        options
-            .iter()
-            .find(|opt| opt["category"] == category && opt["type"] == "select")
-    }) else {
+    let options = &session["configOptions"];
+    let selector = if category == "model" {
+        acp_model_selector(options)
+    } else {
+        options.as_array().and_then(|options| {
+            options
+                .iter()
+                .find(|opt| opt["category"] == category && opt["type"] == "select")
+        })
+    };
+    let Some(selector) = selector else {
         return Ok((None, Vec::new()));
     };
     let mut options = Vec::new();

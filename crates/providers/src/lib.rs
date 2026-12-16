@@ -1,5 +1,6 @@
 //! Process-backed adapters for installed coding agent tools.
 mod acp_selection;
+pub use acp_selection::acp_model_selector;
 mod codex_controls;
 mod codex_instructions;
 mod codex_rewind;

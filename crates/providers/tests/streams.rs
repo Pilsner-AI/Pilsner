@@ -626,6 +626,33 @@ async fn acp_applies_session_advertised_selections_before_sending_prompt() {
 }
 
 #[tokio::test]
+async fn acp_model_selection_cannot_select_a_neighboring_fx_control() {
+    let cwd = TempDir::new().unwrap();
+    for (model, expected) in [("codex", true), ("gateway", false), ("true", false)] {
+        let mut req = request(Provider::Acp, cwd.path(), "hello");
+        req.model = Some(model.into());
+        req.env.insert("ACP_FX_MODEL_FIXTURE".into(), model.into());
+        let mut run = launch(req).await.unwrap();
+        let terminal = timeout(Duration::from_secs(5), async {
+            loop {
+                let event = run.events.recv().await.unwrap();
+                if event.is_terminal() {
+                    break event;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        if expected {
+            assert_eq!(terminal, ProviderEvent::Completed);
+        } else {
+            assert!(matches!(terminal, ProviderEvent::Failed { message }
+                if message.contains("does not support ACP model")));
+        }
+    }
+}
+
+#[tokio::test]
 async fn shared_thinking_preference_reaches_native_transport_or_fails_without_prompt() {
     let cwd = TempDir::new().unwrap();
     for (provider, scenario) in [

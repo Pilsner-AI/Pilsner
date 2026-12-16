@@ -171,6 +171,71 @@ assert not sys.stdin.readline()
 }
 
 #[tokio::test]
+async fn configured_fx_discovers_models_instead_of_neighboring_controls() {
+    let root = TempDir::new().unwrap();
+    let binary = fixture(
+        root.path(),
+        "fx",
+        r#"
+import json, os, pathlib, sys
+assert sys.argv[1:] == ["acp"]
+pathlib.Path("fx-launched").touch()
+def ask(method):
+    req = json.loads(sys.stdin.readline())
+    assert req["method"] == method
+    return req
+def reply(req, result):
+    print(json.dumps({"jsonrpc":"2.0","id":req["id"],"result":result}), flush=True)
+def select(id, current, values):
+    return {"id":id,"category":"model","type":"select","currentValue":current,
+            "options":[{"value":value,"name":value} for value in values]}
+reply(ask("initialize"), {"protocolVersion":1})
+req = ask("session/new")
+assert req["params"] == {"cwd":os.getcwd(),"mcpServers":[]}
+reply(req, {"sessionId":"fx-session","configOptions":[
+    select("provider","gateway",["gateway","codex"]),
+    select("model","fixture-small",["fixture-small","fixture-large"]),
+    select("fast","false",["false","true"])]})
+assert not sys.stdin.readline()
+"#,
+    );
+    let ctx = context(root.path());
+    let selected = ["fx".into()];
+    let empty = Catalog::new(CatalogConfig::default()).unwrap();
+    let snapshot = empty
+        .refresh_selected(&ctx, "unconfigured", Some(&selected))
+        .await;
+    assert!(!snapshot.entries.iter().any(|entry| entry.provider == "fx"));
+    assert!(!root.path().join("fx-launched").exists());
+
+    let mut cfg = CatalogConfig::default();
+    let mut profile = Profile::new(Adapter::Acp, binary);
+    profile.probe = true;
+    profile.args.push("acp".into());
+    cfg.profiles.insert("fx".into(), profile);
+    let catalog = Catalog::new(cfg).unwrap();
+    let snapshot = catalog
+        .refresh_selected(&ctx, "configured", Some(&selected))
+        .await;
+    let entry = snapshot
+        .entries
+        .iter()
+        .find(|entry| entry.provider == "fx")
+        .unwrap();
+    assert_eq!(entry.status, Status::Ready, "{:?}", entry.error);
+    assert_eq!(
+        entry
+            .models
+            .iter()
+            .map(|model| model.id.as_str())
+            .collect::<Vec<_>>(),
+        ["fixture-small", "fixture-large"]
+    );
+    assert!(entry.models[0].is_default);
+    assert!(root.path().join("fx-launched").exists());
+}
+
+#[tokio::test]
 async fn custom_acp_probes_the_effective_environment_and_refreshes_after_binary_replacement() {
     let parent = TempDir::new().unwrap();
     let root = parent.path();
