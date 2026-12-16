@@ -673,14 +673,30 @@ impl Store {
         if !t.on.contains_key("webhook.received") {
             return Err(Fault::Invalid("trigger has no webhook event".into()));
         }
-        let key = token();
-        tx.execute(
-            "UPDATE triggers SET webhook_verifier=?3 WHERE org=?1 AND name=?2",
-            params![org, name, digest(&key).as_slice()],
-        )?;
-        audit(&tx, org, "rotate_webhook", name, now_ms())?;
+        let key = replace_webhook_secret(&tx, org, name)?;
         tx.commit()?;
         Ok(key)
+    }
+
+    pub(crate) fn rotate_public_webhook(&self, auth: &str, id: Uuid) -> Result<(String, String)> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
+        let org = Self::public_org_from(&tx, auth, "configure")?;
+        let name: String = tx
+            .query_row(
+                "SELECT name FROM triggers WHERE org=?1 AND public_id=?2 AND name NOT LIKE 'project:%'",
+                params![org, id.to_string()],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or(Fault::NotFound)?;
+        let (_, trigger) = active_trigger(&tx, &org, &name)?.ok_or(Fault::NotFound)?;
+        if !trigger.on.contains_key("webhook.received") {
+            return Err(Fault::NotFound);
+        }
+        let secret = replace_webhook_secret(&tx, &org, &name)?;
+        tx.commit()?;
+        Ok((format!("/hooks/{org}/{name}"), secret))
     }
 
     pub fn ingest(
@@ -1170,6 +1186,16 @@ fn expire(conn: &Connection, now: i64) -> Result<()> {
         params![now],
     )?;
     Ok(())
+}
+
+fn replace_webhook_secret(tx: &Transaction<'_>, org: &str, name: &str) -> Result<String> {
+    let key = token();
+    tx.execute(
+        "UPDATE triggers SET webhook_verifier=?3 WHERE org=?1 AND name=?2",
+        params![org, name, digest(&key).as_slice()],
+    )?;
+    audit(tx, org, "rotate_webhook", name, now_ms())?;
+    Ok(key)
 }
 
 fn active_trigger(conn: &Connection, org: &str, name: &str) -> Result<Option<(i64, Trigger)>> {

@@ -21,6 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod public_configuration;
 mod public_manual;
 mod public_validate;
+mod public_webhook;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -64,6 +65,10 @@ pub fn router_with_project_grants(
         .route(
             "/api/v1/triggers/install",
             post(public_validate::install).fallback(public_validate::method_not_allowed),
+        )
+        .route(
+            "/api/v1/triggers/webhook-secret",
+            post(public_webhook::rotate).fallback(public_validate::method_not_allowed),
         )
         .route(
             "/api/v1/manual-runs",
