@@ -107,6 +107,8 @@ enum Command {
     },
     /// Import a provider session or inspect and import a Paseo snapshot.
     Import(agent_import::TopLevel),
+    /// Set up a private local Pilsner home and start its daemon.
+    Onboard(daemon_lifecycle::onboard::Options),
     #[command(subcommand)]
     Daemon(Daemon),
     #[command(subcommand)]
@@ -528,7 +530,8 @@ async fn execute(mut cli: Cli) -> Result<()> {
     ensure!(
         matches!(
             &command,
-            Command::Project(_)
+            Command::Onboard(_)
+                | Command::Project(_)
                 | Command::Clone(_)
                 | Command::Hub(_)
                 | Command::Worktree(_)
@@ -584,6 +587,16 @@ async fn execute(mut cli: Cli) -> Result<()> {
         raw_json: cli.json && cli.output_format.is_none(),
     };
     match command {
+        Command::Onboard(options) => {
+            return daemon_lifecycle::onboard::execute(
+                &home,
+                remote,
+                cli.key.is_some(),
+                options,
+                lifecycle_format,
+            )
+            .await;
+        }
         Command::Hub(options) => {
             ensure!(cli.key.is_none(), "use --delivery-key for a Hub run");
             ensure!(

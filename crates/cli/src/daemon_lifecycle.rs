@@ -1,4 +1,6 @@
 //! Manage the selected daemon using its runtime lock and authenticated identity.
+pub(super) mod onboard;
+
 use crate::{
     agent_lifecycle::Format,
     launch_scope::Scope,
