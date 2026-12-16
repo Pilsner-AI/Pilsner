@@ -212,10 +212,13 @@ const BASE: &str = "
                                 AND t.kind='user_message' AND t.retired_by IS NULL ORDER BY t.seq DESC LIMIT 1))
                                 FROM agents a WHERE a.workspace_id=w.id AND a.internal=0
                                 AND (w.background OR NOT a.background)),'')), '') AS activity,
-           coalesce((SELECT min(CASE WHEN a.id IN (SELECT value FROM json_each(?7)) THEN 0 ELSE CASE a.status WHEN 'needs_input' THEN 0 WHEN 'error' THEN 1
-                       WHEN 'failed' THEN 1 WHEN 'running' THEN 2 WHEN 'initializing' THEN 3
-                       WHEN 'waiting' THEN 3 WHEN 'attention' THEN 4
-                       ELSE CASE WHEN a.attention_reason IS NOT NULL THEN 4 ELSE 5 END END END)
+           coalesce((SELECT min(CASE
+                       WHEN a.id IN (SELECT value FROM json_each(?7)) OR a.status='needs_input' THEN 0
+                       WHEN a.attention_reason='error' THEN 1
+                       WHEN a.status='running' THEN 2
+                       WHEN a.status IN ('initializing','waiting') THEN 3
+                       WHEN a.attention_reason='finished' OR a.status='attention' THEN 4
+                       ELSE 5 END)
                      FROM agents a WHERE a.workspace_id=w.id AND a.archived=0 AND a.internal=0
                        AND (w.background OR NOT a.background)),5) AS status_priority,
            lower(w.name) AS name_sort, lower(w.project_id) AS project_sort,p.custom_name AS project_override,

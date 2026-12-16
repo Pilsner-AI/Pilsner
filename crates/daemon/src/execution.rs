@@ -176,6 +176,7 @@ impl Host {
                     })
                     .await?;
                 let _ = self.events.send(json!(event));
+                let _ = self.events.send(json!({"workspaceChanged":a.workspace_id}));
                 self.queue_changed(&a.id);
                 return Err(e);
             }
@@ -237,6 +238,7 @@ impl Host {
                     .await
                 {
                     let _ = host.events.send(json!(event));
+                    let _ = host.events.send(json!({"workspaceChanged":a.workspace_id}));
                 }
                 host.queue_changed(&a.id);
             }
@@ -286,6 +288,9 @@ impl Host {
                         .await?;
                     self.grants.clear(id);
                     let _ = self.events.send(json!(row));
+                    let _ = self
+                        .events
+                        .send(json!({"workspaceChanged":worker.scope()["workspaceId"]}));
                     self.queue_changed(id);
                     continue;
                 }

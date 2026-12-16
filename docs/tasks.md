@@ -7,6 +7,9 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
+| M0.08 GitHub Actions | Active | Coordinator | Monitor CI 49704108822 at e7364b5; verify packaging, Community export, client and Rust checks. |
+| M3.17 Agent attention events | Active | Coordinator / contract worker | Verify subscription ownership, release and legacy delivery against the pinned codec. |
+| M3.04 Deferred finish | Active | Storage worker / coordinator | Verify last follow-up withdrawal and hold, claim, restart and close for schema 21. |
 | M0.09 Dependency remediation | Active | Dependency worker / coordinator | Review replacement #66 independently. 40 alerts at e8ed679 (0 critical, 22 high, 17 medium, 1 low). The three tar paths still need parent updates. |
 | M3.04 Turn attention | Active | Storage and contract workers / coordinator | Compare completion, failure, interruption, new turns, live directory state and dismissal to the frozen behavior. |
 | M3.18 Project icons | Active | Coordinator | Pinned RPC, Chromium, restart, upgrade and export 30 passed. Automatic revision and full upstream format parity remain open. |

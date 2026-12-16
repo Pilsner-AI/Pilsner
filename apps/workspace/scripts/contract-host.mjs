@@ -310,6 +310,9 @@ try{
   assert.deepEqual((await rpc("fetch_agent_timeline_request",{agentId:agent.id})).agent.lastUsage,latest);
   assert.deepEqual(cli("agent","inspect",agent.id).lastUsage,latest);
   console.log("PASS: live provider context, sparse replacement, turn completion and persisted agent usage.");
+  const read = await rpc("workspace.clear_attention.request",{workspaceId:workspace.id});
+  assert.equal(read.success,true);
+  assert.ok(read.clearedAgentIds.includes(agent.id));
   const {agent:review}=await rpc("agent.create.request",{config:{cwd,provider:"review"},workspaceId:workspace.id});
   const attention=await connection(listen,hello);
   const workspaceWatch=await attention.rpc("fetch_workspaces_request",{filter:{cwd},subscribe:{}});
