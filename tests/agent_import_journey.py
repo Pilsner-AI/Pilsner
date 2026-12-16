@@ -47,7 +47,7 @@ def provider(root):
                     "status": "inProgress" if thread == "unfinished" else "completed",
                     "items": [
                         {"type": "userMessage", "id": "user", "content": [{"type": "text", "text": "Find the bug"}]},
-                        {"type": "reasoning", "id": "summary", "summary": ["Checked the index"], "content": []},
+                        {"type": "reasoning", "id": "summary", "summary": ["Checked ", "the index"], "content": []},
                         {"type": "agentMessage", "id": "assistant", "text": "An off-by-one in the index."},
                     ],
                 }]
