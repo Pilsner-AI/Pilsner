@@ -7,6 +7,7 @@ pub mod config_edit;
 pub mod creation;
 mod files;
 mod git;
+pub mod project_directory;
 mod scripts;
 pub mod setup_status;
 
