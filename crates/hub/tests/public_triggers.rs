@@ -348,21 +348,24 @@ fn postgres_v5_preserves_trigger_revisions_across_backfill_pages() {
     }
 }
 
-#[tokio::test]
-async fn public_install_is_scoped_idempotent_and_rejects_stale_replays() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("install.sqlite");
-    let store = Store::open(&path, BOOTSTRAP).unwrap();
-    for org in ["one", "two"] {
+async fn assert_install_contract(
+    open: impl Fn() -> Store,
+    counts: impl Fn(&str) -> (i64, i64, i64),
+) {
+    let store = open();
+    let org_one = format!("install-one-{}", uuid::Uuid::new_v4().simple());
+    let org_two = format!("install-two-{}", uuid::Uuid::new_v4().simple());
+    for org in [&org_one, &org_two] {
         store.create_org(org, org).unwrap();
     }
     let key = |org, scope: &str| store.issue_key(org, vec![scope.into()]).unwrap();
-    let one = key("one", "configure").token;
-    let two = key("two", "configure").token;
-    let unscoped = key("one", "activity").token;
-    let revoked = key("one", "configure");
-    store.revoke_key("one", &revoked.id).unwrap();
+    let one = key(&org_one, "configure").token;
+    let two = key(&org_two, "configure").token;
+    let unscoped = key(&org_one, "activity").token;
+    let revoked = key(&org_one, "configure");
+    store.revoke_key(&org_one, &revoked.id).unwrap();
     let app = app(store.clone());
+    let concurrent = crate::app(open());
     let install = |app: &Router, auth: &str, guard: Option<&str>, body: Value| {
         let mut request = Request::post("/api/v1/triggers/install")
             .header(header::AUTHORIZATION, format!("Bearer {auth}"))
@@ -408,7 +411,7 @@ async fn public_install_is_scoped_idempotent_and_rejects_stale_replays() {
         (
             &one,
             None,
-            json!({"yaml":YAML,"organization":"two"}),
+            json!({"yaml":YAML,"organization":org_two}),
             StatusCode::BAD_REQUEST,
         ),
         (&one, Some("*"), document.clone(), StatusCode::BAD_REQUEST),
@@ -421,12 +424,12 @@ async fn public_install_is_scoped_idempotent_and_rejects_stale_replays() {
     ] {
         assert_eq!(install(&app, auth, guard, body).await.0, expected);
     }
-    assert!(store.list_triggers("one").unwrap().is_empty());
-    assert!(store.list_triggers("two").unwrap().is_empty());
+    assert!(store.list_triggers(&org_one).unwrap().is_empty());
+    assert!(store.list_triggers(&org_two).unwrap().is_empty());
 
     let (a, b) = tokio::join!(
         install(&app, &one, Some("0"), document.clone()),
-        install(&app, &one, Some("0"), document.clone())
+        install(&concurrent, &one, Some("0"), document.clone())
     );
     assert_eq!(a, b);
     assert_eq!(a.0, StatusCode::CREATED);
@@ -457,19 +460,79 @@ async fn public_install_is_scoped_idempotent_and_rejects_stale_replays() {
     assert_eq!(status, StatusCode::CREATED);
     assert_ne!(foreign["triggerId"], id);
     assert_eq!(foreign["version"], 1);
-    let db = rusqlite::Connection::open(&path).unwrap();
-    let count = |sql| db.query_row(sql, [], |row| row.get::<_, i64>(0)).unwrap();
-    assert_eq!(count("SELECT COUNT(*) FROM trigger_revisions"), 3);
-    assert_eq!(
-        count("SELECT COUNT(*) FROM audit WHERE action='save_trigger'"),
-        3
-    );
-    assert_eq!(count("SELECT COUNT(*) FROM runs"), 0);
+    assert_eq!(counts(&org_one), (2, 2, 0));
+    assert_eq!(counts(&org_two), (1, 1, 0));
 
-    let reopened = crate::app(Store::open(&path, BOOTSTRAP).unwrap());
-    let (status, rollback) = install(&reopened, &one, Some("2"), document).await;
+    drop(app);
+    drop(concurrent);
+    drop(store);
+    let reopened = crate::app(open());
+    let retry = install(
+        &reopened,
+        &one,
+        Some("1"),
+        json!({"yaml":YAML.replace("public-list-fixture", "second-prompt")}),
+    )
+    .await;
+    assert_eq!(retry, (StatusCode::CREATED, second));
+    let (status, rollback) = install(&reopened, &one, Some("2"), document.clone()).await;
     assert_eq!(status, StatusCode::CREATED);
     assert_eq!(rollback["triggerId"], id);
     assert_eq!(rollback["version"], 3);
     assert_ne!(rollback["revisionId"], revision);
+    drop(reopened);
+
+    let reopened = crate::app(open());
+    assert_eq!(
+        install(&reopened, &one, Some("2"), document).await,
+        (StatusCode::CREATED, rollback)
+    );
+    assert_eq!(counts(&org_one), (3, 3, 0));
+    assert_eq!(counts(&org_two), (1, 1, 0));
+}
+
+const INSTALL_COUNTS: &str = "SELECT
+    (SELECT COUNT(*) FROM trigger_revisions WHERE org=$1 AND name='first'),
+    (SELECT COUNT(*) FROM audit WHERE org=$1 AND action='save_trigger' AND subject='first'),
+    (SELECT COUNT(*) FROM runs WHERE org=$1)";
+
+#[tokio::test]
+async fn public_install_is_scoped_idempotent_and_rejects_stale_replays() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("install.sqlite");
+    assert_install_contract(
+        || Store::open(&path, BOOTSTRAP).unwrap(),
+        |org| {
+            rusqlite::Connection::open(&path)
+                .unwrap()
+                .query_row(INSTALL_COUNTS, [org], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                })
+                .unwrap()
+        },
+    )
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL database and PILSNER_TEST_POSTGRES_URL"]
+async fn postgres_public_install_is_scoped_idempotent_and_rejects_stale_replays() {
+    let dsn =
+        std::env::var("PILSNER_TEST_POSTGRES_URL").expect("set an isolated test database URL");
+    assert_install_contract(
+        || Store::open_postgres(&dsn, BOOTSTRAP).unwrap(),
+        |org| {
+            std::thread::scope(|scope| {
+                scope
+                    .spawn(|| {
+                        let mut db = postgres::Client::connect(&dsn, postgres::NoTls).unwrap();
+                        let row = db.query_one(INSTALL_COUNTS, &[&org]).unwrap();
+                        (row.get(0), row.get(1), row.get(2))
+                    })
+                    .join()
+                    .unwrap()
+            })
+        },
+    )
+    .await;
 }
