@@ -101,7 +101,7 @@ impl Project {
                 args: json!({"cwd":project_path(path.clone(), remote)?}),
             }),
             Self::Delete { id } => {
-                ensure!(!remote, "project deletion requires a local owner");
+                require_delete_owner(remote)?;
                 Ok(Request {
                     action: "project.delete",
                     error_code: "PROJECT_DELETE_FAILED",
@@ -121,6 +121,16 @@ impl Project {
             }
         }
     }
+}
+
+pub(super) fn require_delete_owner(remote: bool) -> Result<()> {
+    ensure!(
+        !remote
+            && !crate::launch_scope::Scope::from_env()?.is_bound()
+            && std::env::var_os("PILSNER_AGENT_SERVER_ID").is_none(),
+        "project deletion requires a local owner outside an agent launch context"
+    );
+    Ok(())
 }
 
 pub(super) fn render_error(error: anyhow::Error, output: Output, code: &str) -> anyhow::Error {

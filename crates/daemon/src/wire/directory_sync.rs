@@ -175,10 +175,10 @@ pub(super) async fn project_list(
     h: &Host,
     cursor: &Value,
     rows: Vec<(String, Value)>,
+    mut index: OwnedMutexGuard<Versions>,
 ) -> Result<(Vec<Value>, Value)> {
     let generation = Scope::Projects.generation(h).to_owned();
     let cursor = cursor.clone();
-    let mut index = Scope::Projects.lock(h).await;
     tokio::task::spawn_blocking(move || index.sync(&generation, &cursor, rows)).await?
 }
 

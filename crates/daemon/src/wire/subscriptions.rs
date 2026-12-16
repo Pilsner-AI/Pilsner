@@ -107,16 +107,31 @@ impl Subscriptions {
         snapshots: &project_icons::Snapshots,
     ) -> Result<()> {
         if self.listeners("project.update").next().is_some() {
-            principal.check(h.policy.as_ref(), "project.list.request", &Value::Null)?;
             let key = id.to_owned();
             let scope = directory_sync::Scope::Projects;
-            let record = h.db.call(move |db| db.project(&key)).await?;
-            let item = project_icons::event(h, principal, &record, snapshots).await?;
             let mut index = scope.lock(h).await;
+            let Some(record) = h.db.call(move |db| db.registered_project(&key)).await? else {
+                // Delete may have committed before a queued upsert reaches this socket.
+                return Ok(());
+            };
+            let binding = json!({"projectId":id});
+            if principal
+                .check(h.policy.as_ref(), "project.list.request", &binding)
+                .is_err()
+            {
+                return Ok(());
+            }
+            let item = project_icons::event(h, principal, &record, snapshots).await?;
             let seq = index
                 .replace(id, Some(&item))
                 .context("project version limit")?;
             drop(index);
+            if principal
+                .check(h.policy.as_ref(), "project.list.request", &binding)
+                .is_err()
+            {
+                return Ok(());
+            }
             for sub in self.listeners("project.update") {
                 deliver(
                     ws,
@@ -147,6 +162,33 @@ impl Subscriptions {
                 self.directories
                     .workspace_members(h, principal, ws, &workspace, self.owned)
                     .await?;
+            }
+        }
+        Ok(())
+    }
+
+    pub async fn project_removed(
+        &self,
+        h: &Host,
+        actor: &access::Principal,
+        ws: &mut WebSocket,
+        id: &str,
+        seq: u64,
+    ) -> Result<()> {
+        let scope = directory_sync::Scope::Projects;
+        let frame = session_frame(
+            "project.update",
+            json!({
+                "kind":"remove","projectId":id,"generation":scope.generation(h),"seq":seq,
+            }),
+        );
+        let binding = json!({"projectId":id});
+        for subscription in self.listeners("project.update") {
+            if actor
+                .check(h.policy.as_ref(), "project.list.request", &binding)
+                .is_ok()
+            {
+                deliver(ws, frame.clone(), subscription).await?;
             }
         }
         Ok(())

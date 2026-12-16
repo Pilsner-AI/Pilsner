@@ -85,9 +85,16 @@ impl Store {
 }
 
 impl Store {
+    pub fn registered_project(&self, id: &str) -> Result<Option<Project>> {
+        Ok(self
+            .0
+            .query_row("SELECT * FROM projects WHERE id=?1", [id], records::project)
+            .optional()?)
+    }
+
     /// Remove only a registration with no workspaces. Keep creation receipts
     /// pointing at the original ID so retries cannot re-register the same path.
-    pub fn delete_empty_project(&mut self, key: &str, id: &str) -> Result<()> {
+    pub fn delete_empty_project(&mut self, key: &str, id: &str) -> Result<bool> {
         const DELETE: &str = "project_delete";
         let tx = self
             .0
@@ -96,7 +103,7 @@ impl Store {
         if !fresh {
             ensure!(resource == id, "invalid project deletion receipt");
             tx.commit()?;
-            return Ok(());
+            return Ok(false);
         }
         project_by_id(&tx, id).context("project not found")?;
         // Every supported schedule target belongs to a workspace (directly
@@ -129,7 +136,7 @@ impl Store {
             "missing project deletion receipt"
         );
         tx.commit()?;
-        Ok(())
+        Ok(true)
     }
 }
 

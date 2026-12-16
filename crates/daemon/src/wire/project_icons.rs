@@ -250,15 +250,24 @@ pub(super) async fn list(
         if sequenced {
             directory_sync::validate_project_request(&request)?;
         }
+        let index = directory_sync::Scope::Projects.lock(&h).await;
         let mut listing = observe(h.clone(), who.clone(), &snapshots, sequenced).await?;
         who.check(h.policy.as_ref(), "project.list.request", &request)?;
         let rows = std::mem::take(&mut listing.rows);
         let mut payload = json!({"requestId":request["requestId"]});
         if sequenced {
-            let (projects, sync) = directory_sync::project_list(&h, &request["sync"], rows).await?;
+            let (projects, sync) =
+                directory_sync::project_list(&h, &request["sync"], rows, index).await?;
             payload["projects"] = Value::Array(projects);
             payload["sync"] = sync;
         } else {
+            // Legacy lists can still subscribe to sequenced project changes.
+            let mut index = index;
+            for (id, row) in &rows {
+                index
+                    .replace(id, Some(row))
+                    .context("project version limit")?;
+            }
             payload["projects"] = Value::Array(rows.into_iter().map(|(_, row)| row).collect());
         }
         listing.install(&snapshots)?;

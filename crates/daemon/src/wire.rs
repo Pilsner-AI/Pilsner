@@ -31,6 +31,20 @@ use subtle::ConstantTimeEq;
 pub(super) fn session_frame(kind: &str, payload: Value) -> Value {
     json!({"type":"session","message":{"type":kind,"payload":payload}})
 }
+pub(super) async fn commit_project_deletion(h: &Host, id: &str, key: &str) -> Result<()> {
+    let scope = directory_sync::Scope::Projects;
+    let mut index = scope.lock(h).await;
+    let (owned, key) = (id.to_owned(), key.to_owned());
+    if h.db
+        .call(move |db| db.delete_empty_project(&key, &owned))
+        .await?
+        && let Some(seq) = index.replace(id, None)
+    {
+        let _ = h.events.send(json!({"projectRemoved":id,"seq":seq}));
+    }
+    Ok(())
+}
+
 fn catalog_frame(
     kind: &str,
     request: &Value,
@@ -866,6 +880,29 @@ async fn handle(
             }
             Ok(frame("send_agent_message_response", reply))
         }
+        "project.remove.request" => {
+            let id = &m["projectId"];
+            let result = if project_delete::valid_wire_id(id)
+                && project_delete::valid_wire_id(req)
+                && m.get("idempotencyKey")
+                    .is_none_or(project_delete::valid_wire_id)
+            {
+                h.delete_project(principal, &json!({"projectId":id}), &key)
+                    .await
+            } else {
+                return Ok(protocol_error(
+                    &Value::Null,
+                    "Invalid project removal request",
+                ));
+            };
+            Ok(frame(
+                "project.remove.response",
+                json!({
+                    "projectId":id,"accepted":result.is_ok(),"removedWorkspaceIds":[],
+                    "error":result.err().map(|error|error.to_string()),
+                }),
+            ))
+        }
         "project.rename.request" => {
             let result = h.rename_project(m).await;
             let payload = match result {
@@ -1066,6 +1103,16 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                             if subs.directories.workspace(&h,&principal,&mut ws,id).await.is_err(){return;}
                         }
                     }
+                    continue;
+                }
+                if (ev["projectRemoved"].is_string() || ev["projectChanged"].is_string())
+                    && !project_list.is_empty() {
+                    let Some(Ok(frame))=project_list.join_next().await else{break};
+                    if authorized("project.list.request",&Value::Null).is_err() || send(&mut ws,frame).await.is_err(){break;}
+                }
+                if let (Some(id),Some(seq))=(ev["projectRemoved"].as_str(),ev["seq"].as_u64()) {
+                    icon_snapshots.lock().unwrap_or_else(|e| e.into_inner()).invalidate(id);
+                    if subs.project_removed(&h,&principal,&mut ws,id,seq).await.is_err(){break;}
                     continue;
                 }
                 if let Some(id) = ev["projectChanged"].as_str() {
@@ -1321,13 +1368,13 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                         // These RPCs authorize the resolved resource in dispatch.
                         let rpc = m["type"] == "pilsner.request";
                         let resolves_resource = rpc && (agent_lifecycle::handles(method) || matches!(method, "agent.status" | "agent.update" | "agent.activity" | "agent.logs.resolve" | "agent.send.scoped" | "agent.reload")
-                            || matches!(method, "agent.run" | "agent.import" | "agent.sessions") || terminals::handles(method) || mcp_create::handles(method)
+                            || matches!(method, "agent.run" | "agent.import" | "agent.sessions" | "project.delete") || terminals::handles(method) || mcp_create::handles(method)
                             || mcp_actions::handles(method) || mcp_permissions::handles(method)
                             || change_request_watches::handles(method)
                             || workspace_actions::handles(method) || schedules::mcp_resolves_resource(method));
                         // MCP schedule aliases use the same checks as graphical requests.
                         let policy_method = if rpc { schedules::mcp_kind(method).unwrap_or(method) } else { method };
-                        let resolved_on_wire = !rpc && matches!(method, "agent.detach.request" | "workspace.setup.run.request" | "refresh_agent_request" | "import_agent_request" | "fetch_recent_provider_sessions_request");
+                        let resolved_on_wire = !rpc && matches!(method, "agent.detach.request" | "workspace.setup.run.request" | "refresh_agent_request" | "import_agent_request" | "fetch_recent_provider_sessions_request" | "project.remove.request");
                         if !resolves_resource && !resolved_on_wire && let Err(e)=authorized(policy_method,input){
                             if send(&mut ws,protocol_error(&m["requestId"],&e.to_string())).await.is_err(){break;}
                             continue;

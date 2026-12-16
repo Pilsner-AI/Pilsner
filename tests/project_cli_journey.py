@@ -27,8 +27,8 @@ def exercise(binary, root):
     env.update(HOME=str(home), GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
     subprocess.run(["git", "init", "-q", str(checkout)], env=env, check=True)
 
-    def call(*args, cwd=plain, ok=True):
-        proc = subprocess.run([binary, "--home", home, *args], cwd=cwd, env=env,
+    def call(*args, cwd=plain, ok=True, environment=None):
+        proc = subprocess.run([binary, "--home", home, *args], cwd=cwd, env={**env, **(environment or {})},
                               text=True, capture_output=True, timeout=cli_timeout(args, 20))
         assert (proc.returncode == 0) == ok, (args, proc.stdout, proc.stderr)
         return proc
@@ -77,6 +77,17 @@ def exercise(binary, root):
         assert "workspaces" in failure.stderr
         assert decoded("project", "ls", "--json") == [row, git]
         git_id = git["projectId"]
+        scoped = {"PILSNER_AGENT_ID": "agt_fixture", "PILSNER_WORKSPACE_ID": kept_workspace["id"]}
+        raw = json.dumps({"projectId": git_id})
+        for args in [
+            ("--json", "project", "delete", git_id),
+            ("rpc", "project.delete", raw),
+            ("exec", kept_workspace["id"], "project.delete", raw),
+        ]:
+            failure = call(*args, ok=False, environment=scoped)
+            assert "local owner" in failure.stderr
+        assert "local owner" in call("--host", "127.0.0.1:9", "rpc", "project.delete", raw, ok=False).stderr
+        assert decoded("project", "ls", "--json") == [row, git]
         removed = {"projectId": git_id, "removedWorkspaceIds": []}
         assert decoded("--key", "remove-repo", "--json", "project", "delete", git_id) == removed
         assert decoded("project", "ls", "--json") == [row]

@@ -900,6 +900,12 @@ async fn execute(mut cli: Cli) -> Result<()> {
         cmd => cmd,
     };
     match &command {
+        Command::Rpc { action, .. } if action == "project.delete" => {
+            project::require_delete_owner(remote)?;
+        }
+        Command::Exec { action, .. } if action == "project.delete" => {
+            anyhow::bail!("Use project delete directly as the local owner");
+        }
         Command::Rpc { action, params }
             if matches!(action.as_str(), "agent.import" | "agent.sessions") =>
         {
