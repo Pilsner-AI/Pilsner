@@ -6,6 +6,8 @@ use serde_json::json;
 mod tests;
 
 const INTERVAL: i64 = 5;
+// Pollers wait on monotonic timers; the persisted deadline uses wall time.
+const POLL_JITTER_MS: i64 = 100;
 const LIFETIME: i64 = 600_000;
 fn verifier(input: &str) -> String {
     base16ct::lower::encode_string(&digest(input))
@@ -156,6 +158,11 @@ impl Store {
         };
         if matches!(state.as_str(), "denied" | "disclosed") {
             return Ok(json!({"status":state,"interval":interval}));
+        }
+        if now < next && next - now <= POLL_JITTER_MS {
+            // Keep the original deadline. A near-boundary retry must not compound
+            // small clock discrepancies by increasing the interval on every poll.
+            return Ok(json!({"status":"retry_later","interval":interval}));
         }
         if now < next || state == "pending" {
             let (status, interval) = if now < next {

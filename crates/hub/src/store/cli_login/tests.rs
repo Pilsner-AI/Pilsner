@@ -24,6 +24,8 @@ fn exercise(open: impl Fn() -> Store) {
     assert_eq!(first["status"], "slow_down");
     assert_eq!(first["interval"], 10);
     let peer = open();
+    let near_next = peer.poll_cli_login(&challenge.device, t + 11_950).unwrap();
+    assert_eq!(near_next, json!({"status":"retry_later","interval":10}));
     assert_eq!(
         peer.poll_cli_login(&challenge.device, t + 12_000).unwrap()["status"],
         "pending"
@@ -48,6 +50,11 @@ fn exercise(open: impl Fn() -> Store) {
         peer.decide_cli_login(&authorizer.token, make(&challenge.user), t + 12_002),
         Err(Fault::NotFound)
     ));
+    let early_approval = peer.poll_cli_login(&challenge.device, t + 21_950).unwrap();
+    assert_eq!(
+        early_approval,
+        json!({"status":"retry_later","interval":10})
+    );
     // Two connections race to collect the same approval. Only one gets a credential.
     let results = std::thread::scope(|threads| {
         let a = threads.spawn(|| store.poll_cli_login(&challenge.device, t + 22_000).unwrap());

@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import secrets
 import selectors
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -111,8 +112,9 @@ def child(args, root, env, credentials):
 def start_hub(binary, root, env, credentials, deadline, name):
     bootstrap = secrets.token_hex(32)
     credentials.append(bootstrap)
+    database = root / f"{name}.db"
     with child(
-        [binary.with_name("pilsner-hub"), "--database", root / f"{name}.db",
+        [binary.with_name("pilsner-hub"), "--database", database,
          "--bind", "127.0.0.1:0"],
         root, {**env, "PILSNER_HUB_BOOTSTRAP_TOKEN": bootstrap}, credentials,
     ) as hub:
@@ -129,7 +131,23 @@ def start_hub(binary, root, env, credentials, deadline, name):
                            {"scopes": ["cli:authorize", "projects:read"]}, deadline, expected=201)["token"]
         assert isinstance(approval, str) and approval, "Hub returned no approval credential"
         credentials.append(approval)
-        yield origin, approval
+        yield origin, approval, database
+
+
+def login_state(database):
+    # The fixture owns this database. Report timing and state only, never codes or keys.
+    try:
+        with sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True, timeout=0.2) as db:
+            row = db.execute(
+                "SELECT state, interval_s, next_poll_ms FROM cli_authorizations ORDER BY rowid DESC LIMIT 1"
+            ).fetchone()
+    except sqlite3.Error:
+        return "Hub polling state unavailable"
+    if row is None:
+        return "No Hub login challenge found"
+    state, interval, next_poll = row
+    remaining_ms = next_poll - time.time_ns() // 1_000_000
+    return f"Hub state={state}, interval={interval}s, next poll in {remaining_ms}ms"
 
 
 def main(binary, root):
@@ -158,7 +176,7 @@ def main(binary, root):
             return json_payload(result.stdout)
         assert result.stderr.strip() or result.stdout.strip(), "Missing Hub CLI failure diagnostic"
 
-    def login(origin, key, decision="approve", *, refusals=False):
+    def login(origin, key, database, decision="approve", *, refusals=False):
         with child([*base, "login", origin], root, env, credentials) as process:
             prompt = await_stderr_line(process, deadline, stdout_must_be_empty=True)
             check_no_secrets(prompt, credentials)
@@ -179,7 +197,13 @@ def main(binary, root):
                     assert not selector.select(0), "CLI wrote stdout after a rejected approval"
             outcome = request(origin, DECISION_PATH, key, body, deadline)
             assert outcome == {"status": "approved" if decision == "approve" else "denied"}
-            out, err = process.communicate(timeout=remaining(deadline, 20))
+            try:
+                out, err = process.communicate(timeout=remaining(deadline, 20))
+            except subprocess.TimeoutExpired as exc:
+                raise AssertionError(
+                    f"CLI did not finish after the {outcome['status']} decision within {exc.timeout:.1f}s; "
+                    f"{login_state(database)}, credential file exists={store.exists()}"
+                ) from None
             check_no_secrets(out + err, credentials)
             check_no_daemon()
             if decision == "approve":
@@ -195,17 +219,17 @@ def main(binary, root):
                 assert process.returncode != 0, "Denied CLI login succeeded"
                 assert b"denied" in (out + err).lower(), "Missing login denial diagnostic"
 
-    with start_hub(binary, root, env, credentials, deadline, "first") as (first, first_key):
+    with start_hub(binary, root, env, credentials, deadline, "first") as (first, first_key, first_db):
         cli("projects", success=False)
-        login(first, first_key, "deny")
+        login(first, first_key, first_db, "deny")
         assert not store.exists(), "Denied login stored credentials"
         cli("projects", success=False)
-        login(first, first_key, refusals=True)
+        login(first, first_key, first_db, refusals=True)
         first_projects = cli("projects")
         assert first_projects == {"origin": first, "projects": []}
-        with start_hub(binary, root, env, credentials, deadline, "second") as (second, second_key):
+        with start_hub(binary, root, env, credentials, deadline, "second") as (second, second_key, second_db):
             assert second != first, "Hub fixtures must use distinct origins"
-            login(second, second_key)
+            login(second, second_key, second_db)
             assert cli("projects") == {"origin": second, "projects": []}
             assert cli("logout") == {
                 "origin": second, "status": "logged_out", "daemonDisconnected": False,
