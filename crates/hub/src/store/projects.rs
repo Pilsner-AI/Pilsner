@@ -3,6 +3,9 @@ use super::*;
 use crate::project_grants::ProjectGrants;
 use public_manual::{Dispatch, Outcome};
 
+pub(crate) mod routing;
+use routing::Routing;
+
 pub(crate) struct Bundle {
     pub project: String,
     pub authored: String,
@@ -12,11 +15,7 @@ pub(crate) struct Bundle {
 pub(crate) struct Install {
     pub trigger: String,
     pub inputs: BTreeMap<String, model::InputRule>,
-    pub environment: String,
-    pub daemon: String,
-    pub workspace: String,
-    pub cwd: String,
-    pub agent: Agent,
+    pub routing: Routing,
     pub prompt: String,
     pub max_runtime: String,
     pub idle_timeout: Option<String>,
@@ -57,6 +56,7 @@ struct Declarations {
     inputs: BTreeMap<String, InputSummary>,
 }
 
+#[derive(PartialEq, Eq)]
 pub(super) struct Binding {
     project: String,
     environment: String,
@@ -73,7 +73,7 @@ impl Binding {
             && self.provider == job.agent.provider
             && self.permits(grants, org)
     }
-    fn read(row: database::Row<'_>) -> database::Result<Self> {
+    fn read(row: &database::Row<'_>) -> database::Result<Self> {
         Ok(Self {
             project: row.get(0)?,
             environment: row.get(1)?,
@@ -97,27 +97,52 @@ impl Binding {
             })
     }
 
-    fn matches(&self, source: &Install) -> bool {
-        self.environment == source.environment
-            && self.daemon == source.daemon
-            && self.workspace == source.workspace
-            && self.cwd == source.cwd
-            && self.provider == source.agent.provider
-            && self.workflow == source.trigger
+    fn routed(&self, routing: &Routing, environment: &str, agent: &str) -> Result<Self> {
+        let destination = routing
+            .environments
+            .get(environment)
+            .ok_or(Fault::Internal)?;
+        let agent = routing.agents.get(agent).ok_or(Fault::Internal)?;
+        Ok(Self {
+            project: self.project.clone(),
+            environment: environment.to_owned(),
+            daemon: destination.daemon.clone(),
+            workspace: destination.workspace.clone(),
+            cwd: destination.cwd.clone(),
+            provider: agent.provider.clone(),
+            workflow: self.workflow.clone(),
+        })
     }
 }
 
 pub(super) fn for_run(conn: &Connection, org: &str, run: &str) -> Result<Option<Binding>> {
-    Ok(conn
+    let stored = conn
         .query_row(
-            "SELECT p.project,p.environment,p.daemon,p.workspace,p.cwd,p.provider,p.workflow
-        FROM project_run_workflows j JOIN project_workflows p
-         ON p.org=j.org AND p.project=j.project AND p.version=j.version AND p.workflow=j.workflow
-         WHERE j.org=?1 AND j.run_id=?2",
+            "SELECT p.project,p.environment,p.daemon,p.workspace,p.cwd,p.provider,p.workflow,
+                    q.compiled,s.environment,s.agent
+             FROM project_run_workflows j JOIN project_workflows p
+               ON p.org=j.org AND p.project=j.project AND p.version=j.version AND p.workflow=j.workflow
+             LEFT JOIN project_workflow_routing q
+               ON q.org=p.org AND q.project=p.project AND q.version=p.version AND q.workflow=p.workflow
+             LEFT JOIN project_run_routing s ON s.run_id=j.run_id
+             WHERE j.org=?1 AND j.run_id=?2",
             params![org, run],
-            Binding::read,
+            |row| Ok((
+                Binding::read(&row)?,
+                row.get::<Option<String>>(7)?,
+                row.get::<Option<String>>(8)?,
+                row.get::<Option<String>>(9)?,
+            )),
         )
-        .optional()?)
+        .optional()?;
+    match stored {
+        Some((binding, Some(compiled), Some(environment), Some(agent))) => binding
+            .routed(&serde_json::from_str(&compiled)?, &environment, &agent)
+            .map(Some),
+        Some((binding, None, None, None)) => Ok(Some(binding)),
+        None => Ok(None),
+        _ => Err(Fault::Internal),
+    }
 }
 
 fn workflow(
@@ -126,32 +151,81 @@ fn workflow(
     project: &str,
     version: i64,
     name: &str,
-) -> Result<Option<(Binding, String)>> {
-    Ok(conn
+) -> Result<Option<(Binding, String, Option<Routing>)>> {
+    let row = conn
         .query_row(
-            "SELECT project,environment,daemon,workspace,cwd,provider,workflow,compiled
-         FROM project_workflows WHERE org=?1 AND project=?2 AND version=?3 AND workflow=?4",
+            "SELECT p.project,p.environment,p.daemon,p.workspace,p.cwd,p.provider,p.workflow,p.compiled,q.compiled
+             FROM project_workflows p LEFT JOIN project_workflow_routing q
+               ON q.org=p.org AND q.project=p.project AND q.version=p.version AND q.workflow=p.workflow
+             WHERE p.org=?1 AND p.project=?2 AND p.version=?3 AND p.workflow=?4",
             params![org, project, version, name],
-            |row| {
-                let compiled = row.get(7)?;
-                Ok((Binding::read(row)?, compiled))
-            },
+            |row| Ok((Binding::read(&row)?, row.get(7)?, row.get::<Option<String>>(8)?)),
         )
-        .optional()?)
+        .optional()?;
+    row.map(|(binding, compiled, routing)| {
+        Ok((
+            binding,
+            compiled,
+            routing.as_deref().map(serde_json::from_str).transpose()?,
+        ))
+    })
+    .transpose()
 }
 
-fn same_bindings(conn: &Connection, org: &str, version: i64, source: &Bundle) -> Result<bool> {
+struct InstalledWorkflow<'a> {
+    source: &'a Install,
+    // Static rows retain their binding; routed rows use this only for the legacy columns.
+    representative: Binding,
+    routing: Option<String>,
+    agent: &'a Agent,
+}
+
+impl<'a> InstalledWorkflow<'a> {
+    fn prepare(project: &str, source: &'a Install) -> Result<Self> {
+        let routing = &source.routing;
+        let (environment, agent) = routing.pairs().next().ok_or(Fault::Internal)?;
+        let agent = &routing.agents[agent];
+        let destination = &routing.environments[environment];
+        Ok(Self {
+            source,
+            representative: Binding {
+                project: project.to_owned(),
+                environment: environment.to_owned(),
+                daemon: destination.daemon.clone(),
+                workspace: destination.workspace.clone(),
+                cwd: destination.cwd.clone(),
+                provider: agent.provider.clone(),
+                workflow: source.trigger.clone(),
+            },
+            routing: (routing.environment.dynamic() || routing.agent.dynamic())
+                .then(|| serde_json::to_string(routing))
+                .transpose()?,
+            agent,
+        })
+    }
+}
+
+fn same_bindings(
+    conn: &Connection,
+    org: &str,
+    project: &str,
+    version: i64,
+    workflows: &[InstalledWorkflow<'_>],
+) -> Result<bool> {
     let saved = conn.query(
-        "SELECT project,environment,daemon,workspace,cwd,provider,workflow
-         FROM project_workflows WHERE org=?1 AND project=?2 AND version=?3",
-        params![org, source.project, version],
-        Binding::read,
+        "SELECT p.project,p.environment,p.daemon,p.workspace,p.cwd,p.provider,p.workflow,q.compiled
+         FROM project_workflows p LEFT JOIN project_workflow_routing q
+           ON q.org=p.org AND q.project=p.project AND q.version=p.version AND q.workflow=p.workflow
+         WHERE p.org=?1 AND p.project=?2 AND p.version=?3",
+        params![org, project, version],
+        |row| Ok((Binding::read(&row)?, row.get::<Option<String>>(7)?)),
     )?;
-    Ok(saved.len() == source.workflows.len()
-        && source
-            .workflows
-            .iter()
-            .all(|flow| saved.iter().any(|row| row.matches(flow))))
+    Ok(saved.len() == workflows.len()
+        && workflows.iter().all(|flow| {
+            saved.iter().any(|(binding, routing)| {
+                binding == &flow.representative && routing == &flow.routing
+            })
+        }))
 }
 
 fn manual_receipt_key(input: &Dispatch<'_>) -> (String, String) {
@@ -175,9 +249,11 @@ impl Store {
         // definitions. Never offer a project choice that would select it.
         let rows = self.lock()?.query(
             "SELECT p.project,p.environment,p.daemon,p.workspace,p.cwd,p.provider,p.workflow,
-                    p.compiled,t.public_id,t.active_revision
+                    p.compiled,t.public_id,t.active_revision,q.compiled
              FROM project_workflows p JOIN triggers t ON t.org=p.org
                 AND t.name=?3 AND t.active_revision=p.version
+             LEFT JOIN project_workflow_routing q
+               ON q.org=p.org AND q.project=p.project AND q.version=p.version AND q.workflow=p.workflow
              WHERE p.org=?1 AND p.project=?2 AND t.enabled
                 AND NOT EXISTS (SELECT 1 FROM triggers s WHERE s.org=p.org AND s.name=p.workflow)
              ORDER BY p.workflow LIMIT 33",
@@ -186,15 +262,33 @@ impl Store {
                 let compiled: String = row.get(7)?;
                 let id: String = row.get(8)?;
                 let version: i64 = row.get(9)?;
-                Ok((Binding::read(row)?, compiled, revision_id(&id, version)))
+                let routing: Option<String> = row.get(10)?;
+                Ok((Binding::read(&row)?, compiled, revision_id(&id, version), routing))
             },
         )?;
         if rows.len() > 32 {
             return Err(Fault::Internal);
         }
         let mut summaries = Vec::with_capacity(rows.len());
-        for (binding, compiled, revision_id) in rows {
-            if binding.permits(grants, org) {
+        for (binding, compiled, revision_id, routing) in rows {
+            // The public catalog exposes all original choices at this exact revision.
+            let permitted = if let Some(routing) = routing {
+                let routing: Routing = serde_json::from_str(&routing)?;
+                let mut permitted = true;
+                for (environment, agent) in routing.pairs() {
+                    if !binding
+                        .routed(&routing, environment, agent)?
+                        .permits(grants, org)
+                    {
+                        permitted = false;
+                        break;
+                    }
+                }
+                permitted
+            } else {
+                binding.permits(grants, org)
+            };
+            if permitted {
                 let declarations: Declarations = serde_json::from_str(&compiled)?;
                 summaries.push(WorkflowSummary {
                     name: binding.workflow,
@@ -271,10 +365,12 @@ impl Store {
             return Ok(Outcome::ConfigurationMissing);
         };
         let version = head.version;
-        let Some((bound, compiled)) = workflow(tx, org, input.project, version, input.name)? else {
+        let Some((mut bound, compiled, routing)) =
+            workflow(tx, org, input.project, version, input.name)?
+        else {
             return Ok(Outcome::TriggerMissing);
         };
-        if !bound.permits(input.grants, org) {
+        if routing.is_none() && !bound.permits(input.grants, org) {
             return Ok(Outcome::GrantChanged);
         }
         if bound.workflow != input.name {
@@ -285,6 +381,30 @@ impl Store {
             .is_some_and(|guard| guard != revision_id(&head.id, version))
         {
             return Ok(Outcome::ConfigurationChanged);
+        }
+        let trigger: Trigger = serde_json::from_str(&compiled)?;
+        if trigger.run.target.workspace != bound.workspace
+            || trigger.run.agent.provider != bound.provider
+            || trigger.name != name
+            || !trigger.matches(&input.event)
+        {
+            return Err(Fault::Internal);
+        }
+        let mut selected = None;
+        let mut routed_inputs = None;
+        let mut agent = &trigger.run.agent;
+        if let Some(routing) = &routing {
+            let Ok(inputs) = trigger.resolve_inputs(&input.event) else {
+                return Ok(Outcome::InvalidInput);
+            };
+            let (environment, agent_name) = routing.resolve(&inputs).ok_or(Fault::Internal)?;
+            bound = bound.routed(routing, environment, agent_name)?;
+            if !bound.permits(input.grants, org) {
+                return Ok(Outcome::GrantChanged);
+            }
+            agent = &routing.agents[agent_name];
+            selected = Some((environment, agent_name));
+            routed_inputs = Some(inputs);
         }
         let body = serde_json::to_string(&input.event)?;
         let (route, delivery) = manual_receipt_key(input);
@@ -303,17 +423,13 @@ impl Store {
         if !serde_json::from_str::<BTreeSet<String>>(&allowed)?.contains(&bound.workspace) {
             return Ok(Outcome::GrantChanged);
         }
-        let trigger: Trigger = serde_json::from_str(&compiled)?;
-        let Ok(prompt) = trigger.render(&input.event) else {
+        let prompt = match &routed_inputs {
+            Some(inputs) => trigger.render_with_inputs(&input.event, inputs),
+            None => trigger.render(&input.event),
+        };
+        let Ok(prompt) = prompt else {
             return Ok(Outcome::InvalidInput);
         };
-        if trigger.run.target.workspace != bound.workspace
-            || trigger.run.agent.provider != bound.provider
-            || trigger.name != name
-            || !trigger.matches(&input.event)
-        {
-            return Err(Fault::Internal);
-        }
         let receipt = id();
         let run = id();
         let deadline = now + model::runtime_ms(&trigger.run.max_runtime).map_err(Fault::Invalid)?;
@@ -326,11 +442,17 @@ impl Store {
             created_ms,deadline_ms,status_changed_ms,worker,continue_session,run_order)
             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,'queued',?9,?10,?9,?11,FALSE,
                 (SELECT COALESCE(MAX(run_order),0)+1 FROM runs))",
-            params![run,org,receipt,name,version,bound.workspace,serde_json::to_string(&trigger.run.agent)?,prompt,now,deadline,worker])?;
+            params![run,org,receipt,name,version,bound.workspace,serde_json::to_string(agent)?,prompt,now,deadline,worker])?;
         tx.execute(
             "INSERT INTO project_run_workflows(run_id,org,project,version,workflow) VALUES(?1,?2,?3,?4,?5)",
             params![run,org,input.project,version,input.name],
         )?;
+        if let Some((environment, agent)) = selected {
+            tx.execute(
+                "INSERT INTO project_run_routing(run_id,environment,agent) VALUES(?1,?2,?3)",
+                params![run, environment, agent],
+            )?;
+        }
         idle::register(tx, &run, &trigger.run)?;
         audit(tx, org, "project_dispatch", &run, now)?;
         public_manual::outcome(receipt, run, "queued")
@@ -347,6 +469,11 @@ impl Store {
         if Self::public_org_from(&tx, auth, PublicScope::Install)? != org {
             return Err(Fault::Unauthorized);
         }
+        let workflows = source
+            .workflows
+            .iter()
+            .map(|workflow| InstalledWorkflow::prepare(&source.project, workflow))
+            .collect::<Result<Vec<_>>>()?;
         let name = format!("project:{}", source.project);
         let head = Self::trigger_head(&tx, org, &name, &source.authored)?;
         let reply = |key: &str, version| InstalledProject {
@@ -357,7 +484,7 @@ impl Store {
         };
         if let Some(old) = &head
             && old.same_document
-            && same_bindings(&tx, org, old.version, &source)?
+            && same_bindings(&tx, org, &source.project, old.version, &workflows)?
         {
             return Ok(reply(&old.id, old.version));
         }
@@ -367,20 +494,20 @@ impl Store {
             return Err(Fault::Conflict("stale configuration".into()));
         }
         let mut compiled = Vec::with_capacity(source.workflows.len());
-        for flow in &source.workflows {
+        for flow in &workflows {
             let trigger = Trigger {
                 name: name.clone(),
                 enabled: true,
                 on: BTreeMap::from([("manual.run".into(), model::EventRule::default())]),
-                inputs: flow.inputs.clone(),
+                inputs: flow.source.inputs.clone(),
                 run: model::RunSpec {
                     target: model::Target {
-                        workspace: flow.workspace.clone(),
+                        workspace: flow.representative.workspace.clone(),
                     },
                     agent: flow.agent.clone(),
-                    prompt: flow.prompt.clone(),
-                    max_runtime: flow.max_runtime.clone(),
-                    idle_timeout: flow.idle_timeout.clone(),
+                    prompt: flow.source.prompt.clone(),
+                    max_runtime: flow.source.max_runtime.clone(),
+                    idle_timeout: flow.source.idle_timeout.clone(),
                     reply: false,
                     continuation: model::Continuation::New,
                 },
@@ -391,7 +518,7 @@ impl Store {
         }
         // Keep the existing project identity and version chain. Dispatch always
         // selects by workflow name, including on pre-migration revisions.
-        let first = source.workflows.first().ok_or(Fault::Internal)?;
+        let first = &workflows.first().ok_or(Fault::Internal)?.representative;
         let (version, key) =
             Self::save_trigger_revision(&tx, org, &compiled[0], &source.authored, head)?;
         tx.execute(
@@ -403,15 +530,16 @@ impl Store {
                 source.project,
                 version,
                 name,
-                first.trigger,
+                first.workflow,
                 first.environment,
                 first.daemon,
                 first.workspace,
                 first.cwd,
-                first.agent.provider
+                first.provider
             ],
         )?;
-        for (flow, trigger) in source.workflows.iter().zip(compiled) {
+        for (flow, trigger) in workflows.iter().zip(compiled) {
+            let binding = &flow.representative;
             tx.execute(
                 "INSERT INTO project_workflows
                  (org,project,version,workflow,environment,daemon,workspace,cwd,provider,compiled)
@@ -420,15 +548,22 @@ impl Store {
                     org,
                     source.project,
                     version,
-                    flow.trigger,
-                    flow.environment,
-                    flow.daemon,
-                    flow.workspace,
-                    flow.cwd,
-                    flow.agent.provider,
+                    binding.workflow,
+                    binding.environment,
+                    binding.daemon,
+                    binding.workspace,
+                    binding.cwd,
+                    binding.provider,
                     serde_json::to_string(&trigger)?
                 ],
             )?;
+            if let Some(routing) = &flow.routing {
+                tx.execute(
+                    "INSERT INTO project_workflow_routing(org,project,version,workflow,compiled)
+                     VALUES(?1,?2,?3,?4,?5)",
+                    params![org, source.project, version, binding.workflow, routing],
+                )?;
+            }
         }
         audit(&tx, org, "install_project", &source.project, now_ms())?;
         tx.commit()?;

@@ -6,7 +6,10 @@ use crate::{
     project_grants::{MAX_ENVIRONMENTS, Project, ProjectGrants, bounded_aliases, valid_cwd},
     store::{
         Fault,
-        projects::{Bundle as ProjectBundle, Install},
+        projects::{
+            Bundle as ProjectBundle, Install,
+            routing::{Destination, Routing, Selector},
+        },
     },
 };
 use axum::{
@@ -90,13 +93,13 @@ fn valid_agent(agent: &Agent) -> bool {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Workflow<P = String> {
+struct Workflow<P = String, S = Selector> {
     name: String,
     on: String,
     #[serde(default, deserialize_with = "workflow_inputs")]
     inputs: BTreeMap<String, InputRule>,
     max_runtime: Option<String>,
-    steps: Vec<Step<P>>,
+    steps: Vec<Step<P, S>>,
 }
 
 fn workflow_inputs<'de, D: serde::Deserializer<'de>>(
@@ -123,10 +126,10 @@ fn workflow_inputs<'de, D: serde::Deserializer<'de>>(
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Step<P> {
+struct Step<P, S> {
     id: String,
-    environment: String,
-    agent: String,
+    environment: S,
+    agent: S,
     max_runtime: Option<String>,
     idle_timeout: Option<String>,
     prompt: P,
@@ -282,10 +285,15 @@ async fn configure(
     let Some(project) = grants.get(&org, slug) else {
         return not_found(id);
     };
-    if let Err(error) = check_grants(&hub, &workflows, project) {
+    if let Err(error) = check_environment_grants(&hub, project) {
         return invalid(id, "invalid_configuration", error);
     }
     if !install {
+        for workflow in &workflows {
+            if let Err(error) = workflow_routing(&hub, workflow, project, false) {
+                return invalid(id, "invalid_configuration", error);
+            }
+        }
         return common::correlated(
             id,
             Json(json!({"projectSlug":slug,"valid":true})).into_response(),
@@ -355,21 +363,11 @@ fn install_bundle(
 
 fn install_spec(hub: &Hub, workflow: &Workflow, project: &Project) -> Result<Install, Issue> {
     let step = &workflow.steps[0];
-    let grant = &project.environments[&step.environment];
-    let workspace = grant.workspace_id.clone().ok_or_else(|| {
-        issue(
-            json!(["steps", 0, "environment"]),
-            "The operator must set workspaceId in the grant for this environment.",
-        )
-    })?;
+    let routing = workflow_routing(hub, workflow, project, true)?;
     Ok(Install {
         trigger: workflow.name.clone(),
         inputs: workflow.inputs.clone(),
-        environment: step.environment.clone(),
-        daemon: grant.daemon.clone(),
-        workspace,
-        cwd: grant.cwd.clone(),
-        agent: hub.agents[&step.agent].clone(),
+        routing,
         prompt: step.prompt.clone(),
         max_runtime: step
             .max_runtime
@@ -472,7 +470,7 @@ fn compile_workflow(
     partials: &BTreeMap<String, &str>,
     used: &mut BTreeSet<String>,
 ) -> Result<Workflow, Issue> {
-    let mut workflow: Workflow<Prompt> = parse_yaml(
+    let mut workflow: Workflow<Prompt, String> = parse_yaml(
         flow_file,
         "Only one manual workflow step with a string or prompt blocks is supported.",
     )?;
@@ -514,8 +512,6 @@ fn compile_workflow(
         _ => false,
     };
     if !valid_slug(&id)
-        || !valid_slug(&agent)
-        || !valid_slug(&environment)
         || prompt.trim().is_empty()
         || validate_workflow_prompt(&workflow.inputs, &prompt).is_err()
         || !durations_valid
@@ -525,6 +521,14 @@ fn compile_workflow(
             "Invalid step, prompt, or runtime limits.",
         ));
     }
+    let selector = |field: &str, source: &str| {
+        Selector::parse(source).ok_or_else(|| {
+            issue(
+                json!(["files", flow_file.path, "steps", 0, field]),
+                "Use a declared name or a single reference to a finite string input.",
+            )
+        })
+    };
     Ok(Workflow {
         name: workflow.name,
         on: workflow.on,
@@ -532,8 +536,8 @@ fn compile_workflow(
         max_runtime: workflow.max_runtime,
         steps: vec![Step {
             id,
-            environment,
-            agent,
+            environment: selector("environment", &environment)?,
+            agent: selector("agent", &agent)?,
             max_runtime,
             idle_timeout,
             prompt,
@@ -541,7 +545,7 @@ fn compile_workflow(
     })
 }
 
-fn check_grants(hub: &Hub, workflows: &[Workflow], project: &Project) -> Result<(), Issue> {
+fn check_environment_grants(hub: &Hub, project: &Project) -> Result<(), Issue> {
     for (name, e) in &hub.environments {
         if project
             .environments
@@ -554,29 +558,80 @@ fn check_grants(hub: &Hub, workflows: &[Workflow], project: &Project) -> Result<
             ));
         }
     }
-    for workflow in workflows {
-        check_workflow_grant(hub, workflow, project)?;
-    }
     Ok(())
 }
 
-fn check_workflow_grant(hub: &Hub, workflow: &Workflow, project: &Project) -> Result<(), Issue> {
+fn workflow_routing(
+    hub: &Hub,
+    workflow: &Workflow,
+    project: &Project,
+    install: bool,
+) -> Result<Routing, Issue> {
     let step = &workflow.steps[0];
-    let agent = hub.agents.get(&step.agent);
-    if !hub.environments.contains_key(&step.environment) || agent.is_none() {
-        return Err(issue(
-            json!(["steps", 0]),
-            "The step must use a declared environment and agent.",
-        ));
+    let choices = |field, selector: &Selector| {
+        selector
+            .choices(&workflow.inputs)
+            .filter(|choices| !choices.is_empty() && choices.len() <= MAX_ENVIRONMENTS)
+            .map(|choices| choices.into_iter().map(str::to_owned).collect::<Vec<_>>())
+            .ok_or_else(|| {
+                issue(
+                    json!(["steps", 0, field]),
+                    "Routing inputs must be required or defaulted strings with finite named choices.",
+                )
+            })
+    };
+    let environment_names = choices("environment", &step.environment)?;
+    let agent_names = choices("agent", &step.agent)?;
+    let dynamic = step.environment.dynamic() || step.agent.dynamic();
+    let mut routing = Routing {
+        environment: step.environment.clone(),
+        agent: step.agent.clone(),
+        environments: BTreeMap::new(),
+        agents: BTreeMap::new(),
+    };
+    for name in environment_names {
+        if !hub.environments.contains_key(&name) {
+            return Err(issue(
+                json!(["steps", 0, "environment"]),
+                "The step must select only declared environments.",
+            ));
+        }
+        let grant = &project.environments[&name];
+        if (install || dynamic) && grant.workspace_id.is_none() {
+            return Err(issue(
+                json!(["steps", 0, "environment"]),
+                "The operator must set workspaceId in the grant for every selected environment.",
+            ));
+        }
+        routing.environments.insert(
+            name,
+            Destination {
+                daemon: grant.daemon.clone(),
+                workspace: grant.workspace_id.clone().unwrap_or_default(),
+                cwd: grant.cwd.clone(),
+            },
+        );
     }
-    let allowed = &project.environments[&step.environment].providers;
-    if agent.is_none_or(|agent| !allowed.contains(&agent.provider)) {
+    for name in agent_names {
+        let agent = hub.agents.get(&name).ok_or_else(|| {
+            issue(
+                json!(["steps", 0, "agent"]),
+                "The step must select only declared agents.",
+            )
+        })?;
+        routing.agents.insert(name, agent.clone());
+    }
+    if routing.pairs().any(|(environment, agent)| {
+        !project.environments[environment]
+            .providers
+            .contains(&routing.agents[agent].provider)
+    }) {
         return Err(issue(
             json!(["steps", 0, "agent"]),
-            "The agent provider is not granted for this environment.",
+            "An agent provider is not granted for an environment the step can select.",
         ));
     }
-    Ok(())
+    Ok(routing)
 }
 
 fn not_found(id: axum::http::HeaderValue) -> Response {

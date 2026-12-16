@@ -841,6 +841,261 @@ async fn postgres_project_inputs_reject_without_creating_deliveries() {
     .await;
 }
 
+const ROUTED_HUB: &str = r#"
+name: payments
+environments:
+  runner: {kind: daemon, daemon: primary, cwd: /workspace/payments}
+  archive: {kind: daemon, daemon: secondary, cwd: /workspace/archive}
+agents:
+  default: {provider: codex, model: fixture-v1}
+  reviewer: {provider: claude, mode: review, thinkingOptionId: low}
+"#;
+
+const ROUTED_FLOW: &str = r#"
+name: deploy
+on: manual.run
+inputs:
+  target: {type: string, required: true, choices: [runner, archive]}
+  agent: {type: string, default: default, choices: [default, reviewer]}
+steps:
+  - id: deploy
+    environment: ${{ paseo.inputs.target }}
+    agent: ${{ paseo.inputs.agent }}
+    prompt: 'target=${{ paseo.inputs.target }} agent=${{ paseo.inputs.agent }}'
+"#;
+
+async fn assert_project_routing(open: impl Fn() -> Store) {
+    const ARCHIVE: &str = "ws_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    const VALIDATE: &str = "/api/v1/configurations/validate";
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("route-grants.json");
+    let org = format!("project-routes-{}", uuid::Uuid::new_v4().simple());
+    let store = open();
+    store.create_org(&org, &org).unwrap();
+    let configure = store
+        .issue_key(&org, vec!["configure".into()])
+        .unwrap()
+        .token;
+    let dispatch = store
+        .issue_key(&org, vec!["runs:dispatch".into()])
+        .unwrap()
+        .token;
+    // Both workers can claim on either workspace; the selected daemon still controls placement.
+    let primary = store
+        .enroll(&org, "primary", [WORKSPACE.into(), ARCHIVE.into()].into())
+        .unwrap();
+    let secondary = store
+        .enroll(&org, "secondary", [WORKSPACE.into(), ARCHIVE.into()].into())
+        .unwrap();
+    let service = |store, providers: Value| {
+        std::fs::write(
+            &path,
+            json!({"version":1,"projects":[{
+                "organization":org,"projectSlug":PROJECT,"environments":{
+                    "runner":{"daemon":"primary","cwd":"/workspace/payments",
+                        "workspaceId":WORKSPACE,"providers":["codex","claude"]},
+                    "archive":{"daemon":"secondary","cwd":"/workspace/archive",
+                        "workspaceId":ARCHIVE,"providers":providers},
+                },
+            }]})
+            .to_string(),
+        )
+        .unwrap();
+        router_with_project_grants(
+            AppState {
+                store,
+                integration: None,
+            },
+            NativeIngress::default(),
+            ProjectGrants::open(&path).unwrap(),
+        )
+    };
+    let app = service(store.clone(), json!(["codex", "claude"]));
+    let narrowed = service(store.clone(), json!(["codex"]));
+
+    let routed = bundle(ROUTED_HUB, ROUTED_FLOW);
+    assert_eq!(
+        request(&app, VALIDATE, &configure, Some(routed.clone()))
+            .await
+            .0,
+        StatusCode::OK
+    );
+    for candidate in [
+        ROUTED_FLOW.replace("[runner, archive]", "[runner, unknown]"),
+        ROUTED_FLOW.replace("[default, reviewer]", "[default, unknown]"),
+        ROUTED_FLOW.replace(", choices: [default, reviewer]", ""),
+        ROUTED_FLOW.replace("required: true, ", ""),
+        ROUTED_FLOW.replace("paseo.inputs.agent }}", "paseo.inputs.agent + }}"),
+    ] {
+        for path in [VALIDATE, INSTALL] {
+            assert_eq!(
+                request(&app, path, &configure, Some(bundle(ROUTED_HUB, &candidate)))
+                    .await
+                    .0,
+                StatusCode::UNPROCESSABLE_ENTITY
+            );
+        }
+    }
+    for path in [VALIDATE, INSTALL] {
+        expect_error(
+            request(&narrowed, path, &configure, Some(routed.clone())).await,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_configuration",
+        );
+    }
+    let first = install_reply(
+        request(&app, INSTALL, &configure, Some(routed.clone())).await,
+        1,
+    );
+    assert_eq!(
+        install_reply(request(&app, INSTALL, &configure, Some(routed)).await, 1),
+        first
+    );
+    let listed = project_catalog(&app, &configure, PROJECT).await;
+    assert_eq!(
+        listed.1["projectWorkflows"][0]["inputs"]["target"]["choices"],
+        json!(["runner", "archive"])
+    );
+    assert_eq!(
+        listed.1["projectWorkflows"][0]["revisionId"],
+        first["versionId"]
+    );
+    assert_eq!(
+        project_catalog(&narrowed, &configure, PROJECT).await.1["projectWorkflows"],
+        json!([])
+    );
+
+    assert!(claim(&app, &primary).await.is_none());
+    let mut archive = manual(&first["versionId"], "archive-destination");
+    for invalid in [
+        json!({"target":"archive","agent":"claude"}),
+        json!({"target":"not-a-workspace"}),
+        json!({"target":false}),
+        json!({"agent":"default"}),
+        json!("target=archive target=runner"),
+    ] {
+        archive["input"] = invalid;
+        expect_error(
+            request(&app, MANUAL, &dispatch, Some(archive.clone())).await,
+            StatusCode::BAD_REQUEST,
+            "invalid_input",
+        );
+    }
+    archive["input"] = json!({"target":"archive","agent":"reviewer"});
+    expect_error(
+        request(&narrowed, MANUAL, &dispatch, Some(archive.clone())).await,
+        StatusCode::FORBIDDEN,
+        "project_grant_changed",
+    );
+    expect_error(
+        request(&app, MANUAL, &dispatch, Some(archive.clone())).await,
+        StatusCode::CONFLICT,
+        "daemon_offline",
+    );
+    assert!(claim(&app, &secondary).await.is_none());
+    let archived = request(&app, MANUAL, &dispatch, Some(archive.clone())).await;
+    assert_eq!(archived.0, StatusCode::OK, "{:?}", archived.1);
+    let mut legacy_guard = manual(&first["versionId"], "old-version");
+    legacy_guard["input"] = json!("target=runner");
+    let old_run = request(&app, MANUAL, &dispatch, Some(legacy_guard.clone())).await;
+    assert_eq!(old_run.0, StatusCode::OK, "{:?}", old_run.1);
+    let second = install_reply(
+        request(
+            &app,
+            INSTALL,
+            &configure,
+            Some(bundle(
+                &ROUTED_HUB.replace("fixture-v1", "fixture-v2"),
+                ROUTED_FLOW,
+            )),
+        )
+        .await,
+        2,
+    );
+    drop(app);
+    drop(store);
+    let app = service(open(), json!(["codex", "claude"]));
+    let narrowed = service(open(), json!(["codex"]));
+    let mut revoked_route = manual(&second["versionId"], "revoked-route");
+    revoked_route["input"] = archive["input"].clone();
+    expect_error(
+        request(&narrowed, MANUAL, &dispatch, Some(revoked_route)).await,
+        StatusCode::FORBIDDEN,
+        "project_grant_changed",
+    );
+    let mut changed = archive.clone();
+    changed["input"]["target"] = json!("runner");
+    expect_error(
+        request(&app, MANUAL, &dispatch, Some(changed)).await,
+        StatusCode::CONFLICT,
+        "dispatch_conflict",
+    );
+    let mut changed = archive.clone();
+    changed["expectedVersionId"] = second["versionId"].clone();
+    expect_error(
+        request(&app, MANUAL, &dispatch, Some(changed)).await,
+        StatusCode::CONFLICT,
+        "configuration_changed",
+    );
+    expect_error(
+        request(&narrowed, MANUAL, &dispatch, Some(archive.clone())).await,
+        StatusCode::FORBIDDEN,
+        "project_grant_changed",
+    );
+    assert_eq!(
+        request(&app, MANUAL, &dispatch, Some(archive.clone())).await,
+        archived
+    );
+    let job = claim(&app, &primary).await.unwrap();
+    assert_eq!(job.run_id, old_run.1["triggerRunId"]);
+    assert_eq!(job.workspace, WORKSPACE);
+    assert_eq!(job.agent.model.as_deref(), Some("fixture-v1"));
+    assert_eq!(job.prompt, "target=runner agent=default");
+    assert_eq!(
+        report(&app, &primary, &job, "succeeded").await,
+        StatusCode::NO_CONTENT
+    );
+    assert!(claim(&app, &primary).await.is_none());
+
+    let job = claim(&app, &secondary).await.unwrap();
+    assert_eq!(job.run_id, archived.1["triggerRunId"]);
+    assert_eq!(job.workspace, ARCHIVE);
+    assert_eq!(job.expected_cwd.as_deref(), Some("/workspace/archive"));
+    assert_eq!(job.agent.provider, "claude");
+    assert_eq!(job.agent.mode.as_deref(), Some("review"));
+    assert_eq!(job.agent.thinking_option_id.as_deref(), Some("low"));
+    assert_eq!(job.prompt, "target=archive agent=reviewer");
+    assert_eq!(
+        report(&narrowed, &secondary, &job, "running").await,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        request(&app, MANUAL, &dispatch, Some(archive)).await.1["workflowStatus"],
+        "failed"
+    );
+
+    legacy_guard["deliveryKey"] = json!("new-version");
+    expect_error(
+        request(&app, MANUAL, &dispatch, Some(legacy_guard.clone())).await,
+        StatusCode::CONFLICT,
+        "configuration_changed",
+    );
+    legacy_guard["expectedVersionId"] = second["versionId"].clone();
+    let next = request(&narrowed, MANUAL, &dispatch, Some(legacy_guard)).await;
+    assert_eq!(next.0, StatusCode::OK, "{:?}", next.1);
+    let job = claim(&narrowed, &primary).await.unwrap();
+    assert_eq!(job.run_id, next.1["triggerRunId"]);
+    assert_eq!(job.agent.model.as_deref(), Some("fixture-v2"));
+    assert!(claim(&app, &secondary).await.is_none());
+}
+
+#[tokio::test]
+async fn sqlite_project_routes_pin_destination_and_recheck_its_grant() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("project-routing.sqlite");
+    assert_project_routing(|| Store::open(&path, BOOTSTRAP).unwrap()).await;
+}
+
 #[tokio::test]
 async fn sqlite_project_install_and_manual_dispatch() {
     let temp = tempfile::tempdir().unwrap();
@@ -849,11 +1104,13 @@ async fn sqlite_project_install_and_manual_dispatch() {
         || Store::open(&path, BOOTSTRAP).unwrap(),
         || {
             // This temporary fixture now has a queued single-workflow delivery.
-            // Remove only the two v12 additions to recreate the previous layout.
+            // Remove the v12 and v13 additions to recreate the previous layout.
             rusqlite::Connection::open(&path)
                 .unwrap()
                 .execute_batch(
-                    "DROP TABLE project_run_workflows;
+                    "DROP TABLE project_run_routing;
+                 DROP TABLE project_workflow_routing;
+                 DROP TABLE project_run_workflows;
                  DROP TABLE project_workflows;
                  PRAGMA user_version=11;",
                 )
@@ -868,5 +1125,7 @@ async fn sqlite_project_install_and_manual_dispatch() {
 async fn postgres_project_install_and_manual_dispatch() {
     let dsn =
         std::env::var("PILSNER_TEST_POSTGRES_URL").expect("set an isolated test database URL");
-    assert_project_install(|| Store::open_postgres(&dsn, BOOTSTRAP).unwrap(), || {}).await;
+    let open = || Store::open_postgres(&dsn, BOOTSTRAP).unwrap();
+    assert_project_install(open, || {}).await;
+    assert_project_routing(open).await;
 }

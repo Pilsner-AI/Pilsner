@@ -129,6 +129,9 @@ with tempfile.TemporaryDirectory(prefix="pilsner-hub-binding-") as temp:
             config = {"name": "atlas", "agents": {"dev": {
                           "provider": "codex", "model": "fixture-model",
                           "mode": "review", "thinkingOptionId": "high",
+                      }, "reviewer": {
+                          "provider": "codex", "model": "fixture-review-model",
+                          "mode": "review", "thinkingOptionId": "high",
                       }},
                       "environments": {"local": {"kind": "daemon", "daemon": "worker", "cwd": str(cwd)}}}
             partial_name = "partials/example/guide.md"
@@ -159,6 +162,10 @@ with tempfile.TemporaryDirectory(prefix="pilsner-hub-binding-") as temp:
                 }]}
                 for name, step in [("check", "build"), ("summarize", "report")]
             }
+            workflows["check"]["inputs"] = {
+                "agent": {"type": "string", "default": "dev", "choices": ["dev", "reviewer"]},
+            }
+            workflows["check"]["steps"][0]["agent"] = "${{ paseo.inputs.agent }}"
             workflows["summarize"]["inputs"] = {
                 "stage": {"type": "string", "required": True, "choices": ["test", "prod"]},
                 "count": {"type": "number", "default": 2},
@@ -265,7 +272,7 @@ with tempfile.TemporaryDirectory(prefix="pilsner-hub-binding-") as temp:
                 poll(*project_allows)
                 return run_args, submitted
 
-            def check_project_replay(run_args, receipt, prompt):
+            def check_project_replay(run_args, receipt, prompt, model="fixture-model"):
                 replay = hub_cli(*run_args, "--hub", origin, "--api-key", key, settings={},
                                  verify_project_inputs=True)
                 assert replay == {"origin": origin, **receipt, "workflowStatus": "succeeded"}
@@ -273,7 +280,7 @@ with tempfile.TemporaryDirectory(prefix="pilsner-hub-binding-") as temp:
                 journal = root / "connector" / (receipt["triggerRunId"] + ".json")
                 agent = json.loads(journal.read_text())["agent_id"]
                 selected = cli("agent", "inspect", agent)
-                assert selected["model"] == "fixture-model"
+                assert selected["model"] == model
                 assert selected["modeId"] == "review" and selected["thinkingOptionId"] == "high"
                 entries = cli("logs", agent, "--after", "0")
                 assert [row["data"]["text"] for row in entries if row["kind"] == "user_message"] == [prompt]
@@ -318,7 +325,7 @@ with tempfile.TemporaryDirectory(prefix="pilsner-hub-binding-") as temp:
             poll(*project_allows)
             assert cli("agent", "list") == [] and trace_bytes() == before_invalid
 
-            deliveries = {"check": project_delivery("check", "one", installed["versionId"])}
+            deliveries = {"check": project_delivery("check", "one", installed["versionId"], "agent=reviewer")}
             output = interactive_run(choose_summary, (stage_prompt, b"2"))
             assert b"could not verify its named inputs" not in output
             # Poll before replaying so the CLI flags cannot create the run under test.
@@ -336,7 +343,10 @@ with tempfile.TemporaryDirectory(prefix="pilsner-hub-binding-") as temp:
                 assert len({receipt[field] for receipt in receipts}) == 2
             host.restart()
             agents = {
-                name: check_project_replay(run_args, receipt, prompts[name])
+                name: check_project_replay(
+                    run_args, receipt, prompts[name],
+                    model="fixture-review-model" if name == "check" else "fixture-model",
+                )
                 for name, (run_args, receipt) in deliveries.items()
             }
             assert len(set(agents.values())) == 2
