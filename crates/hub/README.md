@@ -84,7 +84,24 @@ locally without contacting Hub. Revoke that worker separately on the server.
 For unattended use and platforms without private login storage, set
 `PILSNER_HUB_URL` and `PILSNER_HUB_API_KEY`. Explicit keys take priority
 over saved logins. A different `--hub` cannot reuse an environment key
-bound to another URL. These commands run without a local daemon.
+bound to another URL. Most Hub commands run without a local daemon.
+
+### Guided trigger setup
+
+Run `pilsner hub init` in a terminal at the root of an active workspace.
+Have the local daemon running, a connector registered for this workspace
+and a login with `configuration:validate`. Select the workspace, a configured
+connection, a ready provider/model and one authorized user. The menu reads
+the workspace's existing provider catalog. It never sends a prompt.
+
+For GitHub, the checkout's local origin must match a repository in the
+integration catalog. Only a comment by the selected username containing
+`@pilsner` matches. Slack uses a member ID and Discord a user ID. The wizard
+validates the generated YAML and writes one `.paseo/triggers/*-help.yml`
+file, asking before replacing a different local file. Deployment is optional
+and defaults to no. It requires `configuration:install` and refuses to replace
+a conflicting trigger already on Hub. Use `pilsner hub deploy` after reviewing
+an intentional update. The connector must separately allow the chosen provider.
 
 ~~~sh
 pilsner hub projects

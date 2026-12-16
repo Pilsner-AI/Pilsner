@@ -1,10 +1,11 @@
-//! Direct Hub commands do not start or require a local execution host.
+//! Direct Hub commands. Guided setup inspects the running local host.
 mod connection;
 mod credentials;
 mod deploy;
 mod discover;
 mod export;
 mod http;
+mod init;
 mod login;
 mod run;
 mod triggers;
@@ -34,6 +35,7 @@ impl Options {
         matches!(
             self.command,
             Command::Connect(_)
+                | Command::Init
                 | Command::Logout {
                     disconnect_daemon: true,
                     ..
@@ -47,6 +49,8 @@ impl Options {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Interactively create and optionally deploy a starter trigger in this workspace.
+    Init,
     /// Authorize this CLI through a self-hosted Hub's browser approval page.
     Login { origin: Option<String> },
     /// Remove the active saved CLI login from this home.
@@ -234,6 +238,7 @@ async fn request(home: &std::path::Path, options: Options) -> Result<Rows> {
         | Command::Logout { .. }
         | Command::Connect(_)
         | Command::Permissions(_)
+        | Command::Init
         | Command::Status
         | Command::Disconnect { .. } => unreachable!(),
         Command::Projects => {
@@ -282,6 +287,13 @@ pub(super) async fn execute(
     output: Output,
     quiet: bool,
 ) -> Result<()> {
+    if matches!(options.command, Command::Init) {
+        ensure!(
+            matches!(output, Output::Table) && !quiet,
+            "hub init requires interactive terminal output"
+        );
+        return init::execute(home, options.hub, options.api_key).await;
+    }
     match request(home, options).await {
         Ok(result) => {
             result.render(output, quiet);

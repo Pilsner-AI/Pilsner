@@ -5,6 +5,29 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Guided Hub setup passed 30 CLI tests, strict Clippy, formatting and two
+real-binary journeys. A PTY selected a registered workspace, local GitHub
+origin, configured model and one authorized username. Cancellation, wildcard
+refusal, local-only default, concurrent edit, symlink, remote revision
+conflict and byte-identical deployed export passed without launching the
+provider. Matched logout at 6188034 also preserved a different Hub's worker
+and kept both records on an unconfirmed disconnect. See hub-init-integrated-02.log
+and hub-logout-matched-02.log. Parity: 427 verified, 125 implemented,
+986 inventoried and 85 excluded.
+
+The LAN preview on Meshify port 47862 served the exact four public pages
+from export 04 in Chrome at 1440 and 390 px. The demo and layout checks
+passed at both widths. See lan-preview-04-chrome-verify-02.log.
+
+At ef16a5e CI 49732813276 passed 10/10. The preceding run at 74c93f0
+was superseded; its dependency submission 49730915268 passed. Export 38
+at ef16a5e initially failed three provider fixtures during heavy I/O stalls.
+The same export and unchanged deadlines then passed all 13 provider stream
+tests separately and the full 490-test workspace (20 opt-in cases skipped),
+62 offline journeys, 27 independent manifests and 6,706 source checksums.
+See community-38-ef16a5e.log and community-38-ef16a5e-r2.log. Do not count
+the isolated 13-test rerun twice.
+
 Hub schema 10 and worker permissions passed 91 Linux tests, strict
 Clippy, formatting and all 18 isolated PostgreSQL cases. A running connector
 stopped after revocation, and a lost acknowledgement was reconciled after

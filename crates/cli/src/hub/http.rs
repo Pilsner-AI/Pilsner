@@ -186,6 +186,18 @@ impl Hub {
         .map(|(body, _)| body)
     }
 
+    pub(super) async fn install_starter(&self, body: &Value) -> Result<Value> {
+        // A starter must not silently replace a trigger already active on Hub.
+        let request = self
+            .client
+            .post(format!("{}/api/v1/triggers/install", self.origin))
+            .header(reqwest::header::IF_MATCH, "0")
+            .json(body);
+        self.request(request, StatusCode::CREATED, MAX_RESPONSE)
+            .await
+            .map(|(value, _)| value)
+    }
+
     async fn request<T: DeserializeOwned>(
         &self,
         request: reqwest::RequestBuilder,

@@ -26,6 +26,10 @@ The companion `tests/hub_connection_journey.py` checks one-use enrollment,
 private storage, identity-only polling, login isolation, an interrupted
 exchange, and online and local-only disconnects. Both use the native
 connector polling protocol and a local home on Linux.
+Run `python3 -B tests/hub_init_journey.py target/debug/pilsner` to exercise
+interactive setup through a Linux PTY with a local repository and a
+configured fixture model. It verifies that deployment is opt-in, a changed
+file blocks installation, and an existing Hub definition is preserved.
 
 Install the client with `npm --prefix apps/workspace ci`, then
 `npm --prefix apps/workspace run build:web`. From the repository root run:

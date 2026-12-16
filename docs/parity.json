@@ -731,9 +731,13 @@
     "capability": "hub/starter-trigger.ts",
     "source": "paseo/packages/cli/src/commands/hub/starter-trigger.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/hub/init.rs",
+      "crates/cli/src/hub/init/catalog.rs",
+      "tests/hub_init_journey.py"
+    ]
   },
   {
     "id": "CLI-2C9AABD1A2B5",
@@ -946,9 +950,13 @@
     "capability": "hub/init.ts",
     "source": "paseo/packages/cli/src/commands/hub/init.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/hub/init.rs",
+      "crates/cli/src/hub/init/catalog.rs",
+      "tests/hub_init_journey.py"
+    ]
   },
   {
     "id": "CLI-5A61CFFB5670",
@@ -1192,9 +1200,13 @@
     "capability": "hub/starter-agent-runtime.ts",
     "source": "paseo/packages/cli/src/commands/hub/starter-agent-runtime.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/hub/init.rs",
+      "crates/cli/src/hub/init/runtime.rs",
+      "tests/hub_init_journey.py"
+    ]
   },
   {
     "id": "CLI-7C3C6D9A219F",
@@ -1481,9 +1493,13 @@
     "capability": "hub/init-plan.ts",
     "source": "paseo/packages/cli/src/commands/hub/init-plan.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/hub/init.rs",
+      "crates/cli/src/hub/init/catalog.rs",
+      "tests/hub_init_journey.py"
+    ]
   },
   {
     "id": "CLI-B2475F2B6EA8",

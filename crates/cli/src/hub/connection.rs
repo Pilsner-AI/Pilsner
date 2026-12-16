@@ -38,7 +38,12 @@ pub(super) enum Permissions {
 }
 
 #[cfg(unix)]
-pub(super) use unix::{connect, disconnect_matching, manage, permissions};
+pub(super) use unix::{connect, disconnect_matching, manage, permissions, verify_worker};
+
+#[cfg(not(unix))]
+pub(super) async fn verify_worker(_: &pilsner_hub_connector::Registration) -> Result<()> {
+    anyhow::bail!("Private Hub worker storage is unavailable on this platform")
+}
 
 pub(super) const LOCAL_ONLY: &str =
     "Local registration removed without contacting Hub. Revoke the worker on Hub separately.";
@@ -239,6 +244,10 @@ mod unix {
 
     mod permissions;
     pub(in crate::hub) use permissions::permissions;
+
+    pub(in crate::hub) async fn verify_worker(worker: &Registration) -> Result<()> {
+        verify(worker).await.map(|_| ())
+    }
 
     async fn verify(worker: &Registration) -> Result<Inspection> {
         worker.validate()?;

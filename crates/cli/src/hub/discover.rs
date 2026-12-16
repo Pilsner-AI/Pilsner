@@ -79,6 +79,19 @@ fn open_root(cwd: &Path) -> Result<Dir> {
     }
 }
 
+pub(super) fn check_starter(cwd: &Path, name: &str, yaml: &str) -> Result<()> {
+    ensure!(server_slug(name), "Invalid starter trigger name");
+    let dir = open_root(cwd)?
+        .open_dir_nofollow(PASEO)?
+        .open_dir_nofollow("triggers")?;
+    let file = format!("{name}.yml");
+    ensure!(
+        read(&dir, &file, &file, MAX_FILE)? == yaml,
+        "The trigger changed after validation; review it before deployment"
+    );
+    Ok(())
+}
+
 fn trigger_files(paseo: &Dir) -> Result<Deployment> {
     let dir = match paseo.open_dir_nofollow("triggers") {
         Ok(dir) => dir,

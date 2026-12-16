@@ -20,6 +20,20 @@ pub(super) fn write(
     triggers: &[(String, String)],
     force: bool,
 ) -> Result<(usize, usize)> {
+    write_checked(directory, triggers, |dest| {
+        ensure!(
+            force,
+            "{dest} already exists with different contents. Pass --force to replace it."
+        );
+        Ok(())
+    })
+}
+
+pub(super) fn write_checked(
+    directory: &Path,
+    triggers: &[(String, String)],
+    mut confirm_replace: impl FnMut(&str) -> Result<()>,
+) -> Result<(usize, usize)> {
     ensure!(triggers.len() <= MAX_FILES, "Too many triggers to export");
     let mut names = BTreeSet::new();
     let mut bytes = 0;
@@ -56,10 +70,9 @@ pub(super) fn write(
             unchanged += 1;
             continue;
         }
-        ensure!(
-            force || before.is_none(),
-            "{dest} already exists with different contents. Pass --force to replace it."
-        );
+        if before.is_some() {
+            confirm_replace(&dest)?;
+        }
         changes.push((dest, yaml, before));
     }
 

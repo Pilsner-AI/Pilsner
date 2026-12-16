@@ -48,7 +48,10 @@ catalog synchronization, live daemon validation and the remaining project
 lifecycle. Integration metadata currently comes from the operator, not
 provider OAuth discovery. Qualify Hub login, logout and trigger export on
 other platforms. Complete protected non-Unix credential storage, interactive
-trigger selection, remote daemon enrollment and guided setup. The local Unix
+trigger selection, remote daemon enrollment and guided setup from a fresh
+home. The existing setup flow requires a registered worker and an active
+local workspace. Qualify Slack and Discord against external integrations,
+provider execution modes and non-Unix terminal input. The local Unix
 CLI can enroll, inspect and revoke a polling connector. The upstream daemon
 socket and cross-platform private storage remain open. The current approval
 page uses a scoped organization key; browser membership sessions remain open.

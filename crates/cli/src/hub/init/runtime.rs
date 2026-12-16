@@ -1,0 +1,195 @@
+use anyhow::{Context, Result, ensure};
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+const DEADLINE: Duration = Duration::from_secs(15);
+const MAX_PROVIDERS: usize = 128;
+const MAX_MODELS_PER_PROVIDER: usize = 2048;
+const MAX_CHOICES: usize = 128;
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Runtime {
+    pub provider: String,
+    pub model: String,
+}
+
+pub(super) async fn runtimes(home: &Path, cwd: &Path, workspace: &str) -> Result<Vec<Runtime>> {
+    ensure!(safe_workspace(workspace), "Invalid workspace ID");
+    tokio::time::timeout(DEADLINE, discover(home, cwd, workspace))
+        .await
+        .context("Timed out checking the selected workspace and its provider catalog")?
+}
+
+async fn discover(home: &Path, cwd: &Path, workspace: &str) -> Result<Vec<Runtime>> {
+    let cwd = canonical_directory(cwd.to_owned()).await?;
+    let mut client = crate::connect(home, None).await.map_err(|_| {
+        anyhow::anyhow!("Cannot connect to the local Pilsner daemon. Start it and retry.")
+    })?;
+    let record = client
+        .request("workspace.inspect", json!({"workspaceId": workspace}))
+        .await
+        .map_err(|_| {
+            anyhow::anyhow!(
+                "Cannot inspect the selected workspace. Check that it exists and is not archived."
+            )
+        })?;
+    ensure!(
+        record["workspaceId"].as_str() == Some(workspace)
+            && (record.get("archived").is_none() || record["archived"] == false),
+        "The local daemon did not return the selected active workspace"
+    );
+    check_directory(&record, &cwd).await?;
+    let snapshot = client
+        .request("provider.list", json!({"workspaceId": workspace}))
+        .await
+        .map_err(|_| anyhow::anyhow!("Cannot read providers for the selected workspace"))?;
+    check_directory(&snapshot, &cwd).await?;
+    select(&snapshot)
+}
+
+async fn check_directory(response: &Value, expected: &Path) -> Result<()> {
+    let cwd = response["cwd"]
+        .as_str()
+        .filter(|value| value.len() <= 4096 && !value.chars().any(char::is_control))
+        .context("The local daemon did not return a usable workspace directory")?;
+    let reported = PathBuf::from(cwd);
+    ensure!(
+        reported.is_absolute(),
+        "The local daemon returned a relative workspace directory"
+    );
+    ensure!(
+        canonical_directory(reported).await? == expected,
+        "The selected workspace does not match the current directory"
+    );
+    Ok(())
+}
+
+async fn canonical_directory(path: PathBuf) -> Result<PathBuf> {
+    let resolved = tokio::task::spawn_blocking(move || -> std::io::Result<_> {
+        let path = path.canonicalize()?;
+        if !path.is_dir() {
+            return Err(std::io::ErrorKind::NotADirectory.into());
+        }
+        Ok(path)
+    })
+    .await
+    .map_err(|_| anyhow::anyhow!("Cannot check the workspace directory"))?
+    .map_err(|_| anyhow::anyhow!("Cannot resolve the workspace directory"))?;
+    ensure!(
+        resolved
+            .to_str()
+            .is_some_and(|path| path.len() <= 4096 && !path.chars().any(char::is_control)),
+        "The workspace directory cannot be used for Hub setup"
+    );
+    Ok(resolved)
+}
+
+fn safe_workspace(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 256 && id.trim() == id && !id.chars().any(char::is_control)
+}
+
+fn safe_provider(id: &str) -> bool {
+    id.len() <= 64
+        && id.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-_".contains(&b))
+}
+
+fn safe_model(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 256
+        && id.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_./:@+".contains(&b))
+        && id.split('/').all(|part| !matches!(part, "" | "." | ".."))
+}
+
+fn select(snapshot: &Value) -> Result<Vec<Runtime>> {
+    let providers = snapshot["providers"]
+        .as_array()
+        .context("The local daemon returned an invalid provider catalog")?;
+    ensure!(
+        providers.len() <= MAX_PROVIDERS,
+        "The workspace provider catalog exceeds the setup limit"
+    );
+    let mut choices = BTreeSet::new();
+    for provider in providers {
+        if provider["enabled"] != true
+            || provider["status"] != "ready"
+            || !provider["error"].is_null()
+        {
+            continue;
+        }
+        let Some(id) = provider["provider"].as_str().filter(|id| safe_provider(id)) else {
+            continue;
+        };
+        let models = provider["models"]
+            .as_array()
+            .context("The local daemon returned an invalid model catalog")?;
+        ensure!(
+            models.len() <= MAX_MODELS_PER_PROVIDER,
+            "A workspace model catalog exceeds the setup limit"
+        );
+        for model in models {
+            if model["provider"].as_str() != Some(id) {
+                continue;
+            }
+            if let Some(model) = model["id"].as_str().filter(|id| safe_model(id)) {
+                choices.insert((id, model));
+            }
+        }
+    }
+    ensure!(
+        !choices.is_empty(),
+        "No ready provider advertises a usable model for this workspace. Enable a provider and refresh its model catalog, then retry."
+    );
+    Ok(choices
+        .into_iter()
+        .take(MAX_CHOICES)
+        .map(|(provider, model)| Runtime {
+            provider: provider.into(),
+            model: model.into(),
+        })
+        .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn select_keeps_only_ready_enabled_provider_models_and_deduplicates() {
+        let snapshot = json!({"providers":[
+            {"provider":"one","enabled":true,"status":"ready","models":[
+                {"provider":"one","id":"vendor/beta"},
+                {"provider":"one","id":"vendor/alpha"},
+                {"provider":"one","id":"vendor/beta"},
+                {"provider":"other","id":"not-owned"},
+                {"provider":"one","id":"../escape"},
+                {"provider":"one","id":"escape\nvalue"}
+            ]},
+            {"provider":"disabled","enabled":false,"status":"ready"},
+            {"provider":"loading","enabled":true,"status":"loading"},
+            {"provider":"stale","enabled":true,"status":"ready","error":"old catalog"}
+        ]});
+        assert_eq!(
+            select(&snapshot).unwrap(),
+            ["vendor/alpha", "vendor/beta"].map(|model| Runtime {
+                provider: "one".into(),
+                model: model.into()
+            })
+        );
+        assert!(
+            select(&json!({"providers":[]}))
+                .unwrap_err()
+                .to_string()
+                .contains("No ready provider")
+        );
+    }
+}
