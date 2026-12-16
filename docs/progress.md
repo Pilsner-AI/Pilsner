@@ -5,6 +5,20 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+The static site at https://pilsner.app grew from nine pages in production
+03 (5140363b-f26d-40cd-9eb5-2164f905e7d7) to 45 in production 04
+(67477f34-cd8c-4cd3-a844-cfd7e535fe03). The comparison finder covers
+Pilsner and twelve alternatives. New pages include eight tutorials,
+seven provider guides and six worked examples. Both public domains use
+the same static Worker; canonical links point to the apex. Production
+preflight and Wrangler dry run passed. All sitemap pages and 12 additional
+assets matched over HTTPS; six private or unknown paths returned 404.
+See site-preflight-04.log, site-publish-04.log and site-live-04.log.
+LAN preview 10 passed the same route inventory and its own header checks.
+Chromium exercised the offline export at 320, 390, 768, 1024 and 1440 px
+(site-build-10.log, site-preview-10-lan.log). No account or checkout
+service was deployed. Analytics is deferred.
+
 Agent reload on Linux passed the two CLI journeys, simultaneous WebSocket
 and CLI recovery, policy tests, the MCP lifecycle journey and the Chromium
 archive/restore flow. A stalled synthetic Codex read left its socket able

@@ -1,0 +1,35 @@
+<section data-page="/providers/codex" hidden class="subpage shell guide" aria-labelledby="provider-codex-title">
+  <header class="page-head">
+    <p class="eyebrow">FIELD GUIDE / PROVIDERS</p>
+    <h1 id="provider-codex-title">Run Codex on your Pilsner host<span class="period">.</span></h1>
+    <p class="intro">List the models your Codex installation exposes, then run one focused review in a registered workspace. Pilsner is in preview; the public demo uses sample data while public builds are pending.</p>
+  </header>
+  <div class="docs">
+    <nav aria-label="On this page">
+      <a href="#provider-codex-prepare">01 / Find a model</a>
+      <a href="#provider-codex-run">02 / Review a regression</a>
+      <a href="#provider-codex-troubleshoot">03 / Check overrides</a>
+    </nav>
+    <div class="prose">
+      <article id="provider-codex-prepare">
+        <h2>Check the Codex catalog in the checkout.</h2>
+        <p>Install and sign in to Codex as the account running the Pilsner daemon. Use the workspace ID from <code>pilsner workspace ls</code> in the following commands. Refresh starts model discovery in that workspace; diagnostic checks the executable and cached catalog without starting Codex.</p>
+        <pre><code>pilsner provider diagnostic codex
+pilsner provider refresh --workspace WORKSPACE_ID codex
+pilsner provider models codex --thinking</code></pre>
+      </article>
+      <article id="provider-codex-run">
+        <h2>Ask for test evidence before editing.</h2>
+        <p>Run the review using an advertised model ID. The task is to identify a gap in the existing tests, so you can compare the reply against the test files yourself. Omit <code>--model</code> to let Codex use the configured default.</p>
+        <pre><code>pilsner run --workspace WORKSPACE_ID --provider codex --model MODEL_ID \
+  "Read the search tests. Which case would let an exact title rank below a partial match? Do not edit files."</code></pre>
+      </article>
+      <article id="provider-codex-troubleshoot">
+        <h2>Pick effort and speed for this model.</h2>
+        <p>Add <code>--thinking THINKING_ID</code> only if that option appears for the chosen model. <code>--plan-mode true</code> needs an enabled probe, a resolved model, and advertised plan and default collaboration modes. Choose <code>--service-tier</code> only from the model's advertised tiers; faster tiers may use more of your allowance.</p>
+        <p>If a refresh fails, the old list can remain visible. Check sign-in on the daemon host, refresh again, or retry without the override. See <a href="/providers/choosing-a-model">how to choose a model</a> or follow the sample <a href="/workflows">Atlas review</a>.</p>
+        <a href="/#workspace">Explore the sample workspace &#8594;</a>
+      </article>
+    </div>
+  </div>
+</section>

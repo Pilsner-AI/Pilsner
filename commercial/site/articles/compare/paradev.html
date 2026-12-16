@@ -1,0 +1,32 @@
+<section data-page="/compare/paradev" hidden class="subpage shell guide" aria-labelledby="compare-paradev-title">
+  <header class="page-head">
+    <p class="eyebrow"><span></span> FIELD GUIDE / COMPARISONS</p>
+    <h1 id="compare-paradev-title">Pilsner vs Paradev</h1>
+    <p class="intro">Paradev, formerly Superset, lets you run competing fixes or hand routine checks to an agent on a chosen host. The Pilsner demo focuses on the moment you review a patch and decide whether it is ready to merge.</p>
+  </header>
+  <div class="docs">
+    <nav aria-label="On this page">
+      <a href="#compare-paradev-workflow">01 / Plan an unattended check</a>
+      <a href="#compare-paradev-tradeoffs">02 / Compare hosts and triggers</a>
+      <a href="#compare-paradev-choice">03 / Choose your setup</a>
+    </nav>
+    <div class="prose">
+      <article id="compare-paradev-workflow">
+        <h2>Give the nightly check a narrow brief.</h2>
+        <p>Start with a routine that has a clear stopping point: find slow tests, report the two biggest regressions, and show the commands and results. In Paradev, set a nightly schedule and choose a host or a fresh cloud workspace. Start with a report; add permission to propose code changes after you trust the results.</p>
+        <p>In the <a href="/workflows">Pilsner walkthrough</a>, open the terminal output beside the changes and compare the tests to the claim. A passing suite tells you little if it never exercised the regression.</p>
+      </article>
+      <article id="compare-paradev-tradeoffs">
+        <h2>Choose who supplies the compute.</h2>
+        <p>Paradev supports local work, remote hosts through its relay, and paid cloud workspaces. Each workspace can have its own Git worktree and branch. Its CLI manages hosts, workspaces, agents, and automations. Bring your own agent accounts: options include Claude Code, Codex, OpenCode, Gemini CLI, Cursor Agent, and custom commands.</p>
+        <p>Automations can run on an RRULE schedule or react to events such as a Linear issue assignment, GitHub issue comment, or new Sentry issue. Pilsner's <a href="/hub">Hub guide</a> shows a checklist kept in Git and a dispatch restricted to an approved worker.</p>
+      </article>
+      <article id="compare-paradev-choice">
+        <h2>Decide how you want to run the next job.</h2>
+        <p>Consider Paradev if you want to choose between your machines and a managed sandbox for unattended jobs. Try the <a href="/#workspace">Pilsner demo</a> to see how a run's changes and test results fit together. The demo uses sample data; downloads aren't available yet.</p>
+        <p>Paradev docs, December 16, 2026: <a href="https://docs.paradev.com/">workspaces</a>, <a href="https://docs.paradev.com/cloud-workspaces">cloud workspaces</a>, <a href="https://docs.paradev.com/automations">automations</a>, <a href="https://docs.paradev.com/cli/cli-reference">CLI</a>, and <a href="https://docs.paradev.com/supported-agents">agents</a>.</p>
+        <a href="/compare">Compare other tools &#8594;</a>
+      </article>
+    </div>
+  </div>
+</section>

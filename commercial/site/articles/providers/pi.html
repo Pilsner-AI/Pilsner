@@ -1,0 +1,36 @@
+<section data-page="/providers/pi" hidden class="subpage shell guide" aria-labelledby="provider-pi-title">
+  <header class="page-head">
+    <p class="eyebrow">FIELD GUIDE / PROVIDERS</p>
+    <h1 id="provider-pi-title">Run Pi with its advertised thinking levels<span class="period">.</span></h1>
+    <p class="intro">Use Pi's own model inventory to choose a small test task. Pilsner is in preview; the public demo uses sample data while public builds are pending.</p>
+  </header>
+  <div class="docs">
+    <nav aria-label="On this page">
+      <a href="#provider-pi-prepare">01 / Refresh Pi</a>
+      <a href="#provider-pi-run">02 / Run a test review</a>
+      <a href="#provider-pi-troubleshoot">03 / Check the outcome</a>
+    </nav>
+    <div class="prose">
+      <article id="provider-pi-prepare">
+        <h2>Find the configured model before choosing effort.</h2>
+        <p>Install Pi and set up model access on the machine running the daemon. Run a diagnostic before refreshing. The diagnostic checks availability without starting Pi; refreshing asks Pi for its model catalog.</p>
+        <pre><code>pilsner provider diagnostic pi
+pilsner provider refresh --workspace WORKSPACE_ID pi
+pilsner provider models pi --thinking</code></pre>
+      </article>
+      <article id="provider-pi-run">
+        <h2>Ask for evidence you can verify.</h2>
+        <p>Replace the workspace, model, and thinking placeholders with IDs from your installation. In this example, inspect the existing parser tests before asking for a patch. Pilsner asks Pi to set the requested thinking level, then checks Pi's reported state before sending your prompt.</p>
+        <pre><code>pilsner run --workspace WORKSPACE_ID --provider pi \
+  --model MODEL_ID --thinking THINKING_ID \
+  "Compare tests for blank and malformed input. Point to one path that is not tested."</code></pre>
+      </article>
+      <article id="provider-pi-troubleshoot">
+        <h2>Separate a rejected option from a failed turn.</h2>
+        <p>If Pi reports a different thinking level, Pilsner doesn't send the prompt. Refresh and try an advertised level, or leave <code>--thinking</code> unset. Pi's session statistics may be unavailable on older CLIs; missing statistics do not turn a successful answer into a failed run.</p>
+        <p>Oh My Pi is a separate profile named <code>omp</code> and is disabled by default. A setting verified for Pi does not automatically apply to Oh My Pi. See <a href="/providers">provider setup</a> and the <a href="/workflows">sample review workflow</a>.</p>
+        <a href="/#workspace">Explore the sample workspace &#8594;</a>
+      </article>
+    </div>
+  </div>
+</section>

@@ -1,0 +1,30 @@
+<section data-page="/use-cases/documentation" hidden class="subpage shell guide" aria-labelledby="use-case-documentation-title">
+  <header class="page-head">
+    <p class="eyebrow"><span></span> FIELD GUIDE / USE CASES</p>
+    <h1 id="use-case-documentation-title">Write docs from an example that works</h1>
+    <p class="intro">A command and its output are easier to trust when they come from the current implementation. Test the example before polishing the explanation.</p>
+  </header>
+  <div class="docs">
+    <nav aria-label="On this page">
+      <a href="#use-case-documentation-scenario">01 / Define the reader task</a>
+      <a href="#use-case-documentation-prompt">02 / Sample prompt</a>
+      <a href="#use-case-documentation-success">03 / Walk the example</a>
+    </nav>
+    <div class="prose">
+      <article id="use-case-documentation-scenario">
+        <h2>Pick one task the reader wants to finish.</h2>
+        <p>Write a quickstart for exporting a saved map to GeoJSON using the current CLI. The first-time reader needs to know where the file lands and what happens when the export name already exists. Start with a disposable output folder and a map fixture small enough to inspect.</p>
+      </article>
+      <article id="use-case-documentation-prompt">
+        <h2>Ask for an example grounded in the code.</h2>
+        <p><strong>Sample prompt</strong></p>
+        <blockquote>Draft a first-export guide from the current CLI help and tests. Use the sample North Loop map. Show the exact command, the output path, and one way to confirm the result is valid GeoJSON. Check what happens when the destination file exists. Call out anything you could not run; do not invent a flag.</blockquote>
+      </article>
+      <article id="use-case-documentation-success">
+        <h2>Follow the draft with fresh eyes.</h2>
+        <p>Give the draft to someone who hasn't used the export command. They should create the file with only the documented inputs, identify it as a GeoJSON FeatureCollection, and know whether a repeat command overwrites it. If the implementation and draft disagree, fix the draft or open a separate issue. Browse the Atlas example in the public demo to see the export work in context.</p>
+        <p><a href="/#workspace">Open the Atlas sample demo</a> or <a href="/use-cases">browse the other use cases</a>. Pilsner downloads aren't available yet.</p>
+      </article>
+    </div>
+  </div>
+</section>

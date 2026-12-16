@@ -4,7 +4,9 @@ The [Rust server](../billing/README.md) embeds the product demo, edition compari
 
 An unconfigured instance is a preview: checkout and release downloads remain disabled. A billing access key is required for purchases and account management. The browser handoff goes to Stripe-hosted Checkout or Portal and never asks for payment details in the Pilsner interface. Sales submissions are available to the local operator.
 
-For a public preview of pilsner.app, compile the standalone Rust exporter.
+The public site at https://pilsner.app is a static export. The website and
+the developer preview can be published before application binaries are ready.
+For a local copy, compile the standalone Rust exporter.
 Use a fresh output directory on your build volume. Follow docs/workstation.md
 on Meshify, including for Wrangler. Run from the repository root:
 
@@ -19,9 +21,19 @@ headers, and relative links for offline browsing. It excludes account and
 sales routes, API code and every form. Its configuration has no custom
 domain or service binding. No deployment or DNS change is part of a build.
 
+For production, pass `--production` after a fresh output directory. This
+selects the `pilsner-site` Worker with the apex and www custom domains,
+clean paths, crawlable sitemap, robots file, article metadata and release
+notice. Check the generated config and dry run from the output directory
+with the dedicated Wrangler profile before deploying. After deploying,
+compare every URL in sitemap.xml and every public asset to the export
+over HTTPS. Expect 404 for /account, /sales, /api/catalog, /_headers,
+/wrangler.jsonc and unregistered routes. Never point Wrangler at this
+source directory or the billing server.
+
 Use PILSNER_PLAYWRIGHT_MODULE and PILSNER_BROWSER_PATH to select Playwright
-and the browser executable. The browser-test.cjs test covers all eleven service
-routes, while preview-test.cjs exercises all nine public pages at five widths,
+and the browser executable. The browser-test.cjs test covers all public pages
+and two service routes. preview-test.cjs exercises the static pages at five widths,
 including section links, the Atlas review, machine counts and scrolling
 long commands on phones. Both run in
 the billing website CI job with Chromium. For a second engine, set

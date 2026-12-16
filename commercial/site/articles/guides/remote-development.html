@@ -1,0 +1,37 @@
+<section data-page="/guides/remote-development" hidden class="subpage shell guide" aria-labelledby="guide-remote-development-title">
+  <header class="page-head">
+    <p class="eyebrow"><span></span> FIELD GUIDE / TUTORIALS</p>
+    <h1 id="guide-remote-development-title">Work from your laptop on a remote checkout<span class="period">.</span></h1>
+    <p class="intro">Keep the repository, Git credentials, and agent processes on a development machine, then connect from your laptop.</p>
+  </header>
+  <div class="docs">
+    <nav aria-label="On this page">
+      <a href="#guide-remote-development-host">01 / Prepare the remote host</a>
+      <a href="#guide-remote-development-connect">02 / Connect from your laptop</a>
+      <a href="#guide-remote-development-choose">03 / Pick the right access path</a>
+    </nav>
+    <div class="prose">
+      <article id="guide-remote-development-host">
+        <h2>Set up the machine that will execute the work.</h2>
+        <p>On the remote machine, install a Pilsner development build and authenticate your coding tool as the user who runs the daemon. Register the remote checkout with an absolute path. These commands run on that machine, not on your laptop:</p>
+        <pre><code>pilsner daemon start
+pilsner workspace create /home/dev/atlas
+pilsner provider ls</code></pre>
+        <p>Confirm the provider is available on the host before troubleshooting the network. Its model traffic goes to the service configured by that provider.</p>
+      </article>
+      <article id="guide-remote-development-connect">
+        <h2>Use an existing SSH connection for the CLI.</h2>
+        <p>With the remote host key already trusted by OpenSSH, run these commands on your laptop. Substitute your user and host alias, then take the agent ID from the list.</p>
+        <pre><code>pilsner --host 'ssh://dev@build-box' ls
+pilsner --host 'ssh://dev@build-box' logs AGENT_ID --tail 20</code></pre>
+        <p>The remote account needs Pilsner on its noninteractive shell's <code>PATH</code>. This connection neither uploads a binary nor starts the remote daemon.</p>
+      </article>
+      <article id="guide-remote-development-choose">
+        <h2>Use the connection that fits the device.</h2>
+        <p>SSH is useful for terminal work without opening the daemon's port. If you need browser access, use a private network or a properly configured TLS proxy; paired devices can also use a relay you operate. Those routes have different access models, so choose the one your host owner can support.</p>
+        <a href="/self-hosting">Compare host connection options &#8594;</a>
+        <p><a href="/guides">Back to tutorials</a></p>
+      </article>
+    </div>
+  </div>
+</section>

@@ -1,0 +1,32 @@
+<section data-page="/compare/devin" hidden class="subpage shell guide" aria-labelledby="compare-devin-title">
+  <header class="page-head">
+    <p class="eyebrow"><span></span> FIELD GUIDE / COMPARISONS</p>
+    <h1 id="compare-devin-title">Pilsner vs Devin</h1>
+    <p class="intro">Devin offers a managed coding agent and a local terminal agent. Pilsner's public demo is a place to explore coding work on sample branches, with a separate guide to dispatching tasks to workers you choose.</p>
+  </header>
+  <div class="docs">
+    <nav aria-label="On this page">
+      <a href="#compare-devin-workflow">01 / Follow an issue</a>
+      <a href="#compare-devin-tradeoffs">02 / Compare where work runs</a>
+      <a href="#compare-devin-choice">03 / Choose your setup</a>
+    </nav>
+    <div class="prose">
+      <article id="compare-devin-workflow">
+        <h2>Take a ticket from assignment to review.</h2>
+        <p>In Devin Cloud, use a Linear assignment trigger to start a session for a narrowly scoped issue, such as keeping partial search matches when exact titles rank first. Ask for a pull request and a test covering mixed case. Review the test and the ranking diff together before merging.</p>
+        <p>The <a href="/workflows">Atlas walkthrough</a> lets you practice that review with sample data. Look for the test that proves exact titles still win when the query has leading spaces.</p>
+      </article>
+      <article id="compare-devin-tradeoffs">
+        <h2>Distinguish Cloud, Local, and Desktop.</h2>
+        <p>Devin Cloud runs in Cognition-managed environments and supports one-time or cron schedules and GitHub, Linear, and Jira issue triggers. The <code>devin</code> CLI also runs Devin locally and can hand off work to the cloud. Devin Desktop supports Git worktrees for Devin Local and can run ACP agents such as Codex, Claude Agent, OpenCode, and Gemini CLI.</p>
+        <p>The <a href="/hub">Pilsner Hub guide</a> illustrates an alternative for a team that wants to run its own dispatch service: grant a worker access to a particular checkout before sending it a task.</p>
+      </article>
+      <article id="compare-devin-choice">
+        <h2>Decide who should run unattended work.</h2>
+        <p>Consider Devin if you want issue-driven jobs in a managed environment as well as a local agent. Explore the <a href="/#workspace">Pilsner demo</a> if you're comparing review workflows for your own host. The demo uses sample data; downloads aren't available yet.</p>
+        <p>Devin docs, December 16, 2026: <a href="https://docs.devin.ai/cli/index">local CLI</a>, <a href="https://docs.devin.ai/enterprise/deployment/overview">cloud deployment</a>, <a href="https://docs.devin.ai/desktop/devin-local/worktrees">worktrees</a>, <a href="https://docs.devin.ai/desktop/acp">ACP agents</a>, and <a href="https://docs.devin.ai/product-guides/automations">automations</a>.</p>
+        <a href="/compare">Compare other tools &#8594;</a>
+      </article>
+    </div>
+  </div>
+</section>

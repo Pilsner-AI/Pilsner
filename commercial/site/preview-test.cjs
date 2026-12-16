@@ -10,15 +10,32 @@ const publicRoutes = [
   ["/pricing", "Choose your setup"],
   ["/docs", "From desk to fleet"],
   ["/download", "Bring it local"],
-  ["/workflows"],
-  ["/providers"],
-  ["/self-hosting"],
-  ["/hub"],
-  ["/enterprise"],
+  ["/compare", "Compare coding agent tools"],
+  ["/guides", "Pilsner field guides"],
+  ["/use-cases", "Start with a real task"],
+  ["/workflows"], ["/providers"], ["/self-hosting"], ["/hub"], ["/enterprise"],
+  ...["compare", "guides", "providers", "use-cases"].flatMap((section) =>
+    fs.readdirSync(path.join(__dirname, "articles", section))
+      .filter((name) => name.endsWith(".html"))
+      .map((name) => ["/" + section + "/" + name.slice(0, -5)])),
 ];
-const guideRoutes = new Set(publicRoutes.slice(4).map(([route]) => route));
+const guideRoutes = new Set(publicRoutes.slice(7).map(([route]) => route));
 
 async function checkPublicControls(page, route) {
+  if (route === "/compare") {
+    const rows = page.locator(".matrix tbody tr:visible");
+    const original = await rows.count();
+    assert(original >= 13);
+    await page.getByRole("button", {name:"Managed cloud"}).click();
+    const inCloud = await rows.count();
+    assert(inCloud > 0 && inCloud < original);
+    assert.equal(await page.locator('[data-tool="pilsner"]:visible').count(), 0);
+    await page.getByRole("button", {name:"Git worktrees"}).click();
+    assert(await rows.count() < inCloud);
+    await page.getByRole("button", {name:"Clear", exact:true}).click();
+    assert.equal(await rows.count(), original);
+    assert.equal(await page.locator(".matrix th[scope=row] a").count(), original);
+  }
   if (route === "/") {
     const next = page.locator(".tour-next");
     await next.click();
@@ -114,6 +131,11 @@ function checkExportLinks(root, seen) {
     for (const href of links) {
       const target = new URL(href, url);
       if (target.protocol === "mailto:") continue;
+      if (target.protocol === "https:") {
+        assert(!target.username && !target.password && !target.port && target.hostname !== "pilsner.app",
+          "use relative links for the site and plain HTTPS for external sources");
+        continue;
+      }
       const description = url.pathname + " -> " + href;
       assert.equal(target.protocol, "file:", description + " should stay in the export");
       const file = fileURLToPath(target);
@@ -170,7 +192,7 @@ async function run() {
       assert.deepEqual(failures, []);
       await page.close();
     }
-    console.log("PASS:", engine, browser.version(), "nine public preview pages, local assets, links and demo on five viewport widths");
+    console.log("PASS:", engine, browser.version(), publicRoutes.length, "public pages, local assets, links and demo on five viewport widths");
   } finally {
     await browser.close();
   }

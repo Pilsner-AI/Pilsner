@@ -32,7 +32,7 @@
   <a class="wordmark" href="/" aria-label="Pilsner home"><img src="/pilsner-logo.svg" width="143" height="40" alt="Pilsner"></a>
   <button id="nav-toggle" aria-label="Navigation" aria-controls="navigation" aria-expanded="false"><svg class="icon"><use href="#menu"/></svg></button>
   <nav aria-label="Main navigation" id="navigation">
-    <a href="/#workspace">Product</a><a href="/workflows">Workflows</a><a href="/providers">Providers</a><a href="/docs">Docs</a><a href="/pricing">Pricing</a><a href="/download">Downloads</a>
+    <a href="/#workspace">Product</a><a href="/guides">Guides</a><a href="/providers">Providers</a><a href="/compare">Compare</a><a href="/docs">Docs</a><a href="/pricing">Pricing</a><a href="/download">Downloads</a>
   </nav>
   <!-- service --><a href="/account" class="nav-account">Account <svg class="icon"><use href="#arrow"/></svg></a><!-- /service -->
 </header>
@@ -140,7 +140,7 @@ refresh_on_reconnect   ok</code></pre>
       </div>
     </section>
     <section class="field-notes shell" aria-labelledby="notes-title">
-      <header><p class="eyebrow">Choose your setup</p><h2 id="notes-title">Where will you work?</h2></header>
+      <header><p class="eyebrow">Choose your setup</p><h2 id="notes-title">Where will you work?</h2><a class="more-guides" href="/guides">Browse the field guides &#8594;</a></header>
       <div class="guide-links">
         <a href="/providers"><span>On my laptop</span><span>Use a provider I already pay for. Check which models and controls it offers in this project.</span><svg class="icon"><use href="#arrow"/></svg></a>
         <a href="/self-hosting"><span>On a remote machine</span><span>Keep the checkout on a build server. Compare direct access, SSH, and a relay I host.</span><svg class="icon"><use href="#arrow"/></svg></a>
@@ -161,6 +161,7 @@ refresh_on_reconnect   ok</code></pre>
         <details><summary>Does each agent need its own copy of the repository?</summary><p>Git worktrees share the repository's object history. Each task has its own working files and branch. Run setup in each checkout when it needs separate dependencies or build output.</p></details>
         <details><summary>What happens if I close my browser?</summary><p>The agent process runs on the host. If it stays online, reconnect to the same workspace to see what happened. If the host itself stopped, check the saved history and any held work before sending another prompt.</p></details>
         <details><summary>When do I need Hub?</summary><p>Use <a href="/hub">Hub</a> when a comment, a schedule, or a repeatable request should send work to a particular machine. You can run agents locally without it.</p></details>
+        <details><summary>How does Pilsner compare with other coding tools?</summary><p>Compare where agents run, how each tool separates changes, and which workflows you can automate. See the <a href="/compare">comparison table</a> or read about <a href="/compare/openbot">OpenBot</a>, <a href="/compare/t3-code">T3 Code</a>, and <a href="/compare/paseo">Paseo</a>.</p></details>
         <details><summary>Can I try it today?</summary><p>The <a href="#workspace">interactive demo</a> uses sample projects. Check <a href="/download">downloads</a> for published builds and installation details.</p></details>
       </div>
     </section>
@@ -282,7 +283,9 @@ Get-FileHash FILENAME -Algorithm SHA256</code></pre>
       <nav aria-label="Field guides">
         <h2>Resources</h2>
         <a href="/docs">Documentation</a>
-        <a href="/workflows">Workflows</a>
+        <a href="/guides">Field guides</a>
+        <a href="/use-cases">Use cases</a>
+        <a href="/compare">Compare tools</a>
         <a href="/self-hosting">Self-hosting</a>
         <a href="/hub">Hub automation</a>
       </nav>

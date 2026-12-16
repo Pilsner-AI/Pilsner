@@ -1,0 +1,36 @@
+<section data-page="/guides/review-a-diff" hidden class="subpage shell guide" aria-labelledby="guide-review-a-diff-title">
+  <header class="page-head">
+    <p class="eyebrow"><span></span> FIELD GUIDE / TUTORIALS</p>
+    <h1 id="guide-review-a-diff-title">Review an agent&#x27;s diff<span class="period">.</span></h1>
+    <p class="intro">Use the patch and test output to decide whether a change answers the request. The Atlas demo lets you practice without a checkout.</p>
+  </header>
+  <div class="docs">
+    <nav aria-label="On this page">
+      <a href="#guide-review-a-diff-scope">01 / Check the scope</a>
+      <a href="#guide-review-a-diff-verify">02 / Verify the behavior</a>
+      <a href="#guide-review-a-diff-follow">03 / Send a follow-up</a>
+    </nav>
+    <div class="prose">
+      <article id="guide-review-a-diff-scope">
+        <h2>Read the request beside the files.</h2>
+        <p>Open <a href="/#workspace">Fix search ranking in Atlas</a> and select Changes. The job is to rank exact titles first even when a query contains extra spaces. Start with the ranking function, then read the test. Check that trimming happens before comparison and that partial matches can still appear.</p>
+      </article>
+      <article id="guide-review-a-diff-verify">
+        <h2>Look for the failure the test would catch.</h2>
+        <p>Switch to Terminal in the demo to see the sample output. If you're using a Pilsner development build on a Rust project, run the relevant tests yourself from the task's worktree. These Git commands report the current worktree, its unstaged changes, and what's staged for the next commit.</p>
+        <pre><code>git status --short
+git diff --stat
+git diff
+git diff --cached
+cargo test search</code></pre>
+        <p>Read the test names as well as the exit status. A test for spaces alone does not establish that mixed case still works. Untracked files are listed by <code>git status</code> but do not appear in a normal <code>git diff</code>.</p>
+      </article>
+      <article id="guide-review-a-diff-follow">
+        <h2>Ask for the smallest missing check.</h2>
+        <p>Try: &ldquo;Add one test for mixed case. Keep the exact-match fix and don't expand the change beyond ranking.&rdquo; Review the new diff and test output before committing. If you use Commit All, check for unrelated staged and untracked changes first.</p>
+        <a href="/guides/queue-and-steer">Choose how to send a follow-up &#8594;</a>
+        <p><a href="/guides">Back to tutorials</a></p>
+      </article>
+    </div>
+  </div>
+</section>

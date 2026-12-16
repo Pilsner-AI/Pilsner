@@ -1,0 +1,35 @@
+<section data-page="/guides/backup-and-restore" hidden class="subpage shell guide" aria-labelledby="guide-backup-and-restore-title">
+  <header class="page-head">
+    <p class="eyebrow"><span></span> FIELD GUIDE / TUTORIALS</p>
+    <h1 id="guide-backup-and-restore-title">Back up a host and rehearse recovery<span class="period">.</span></h1>
+    <p class="intro">Save the database and the files it refers to. Practice on a separate private home before replacing a machine.</p>
+  </header>
+  <div class="docs">
+    <nav aria-label="On this page">
+      <a href="#guide-backup-and-restore-backup">01 / Take a database snapshot</a>
+      <a href="#guide-backup-and-restore-files">02 / Keep the missing pieces</a>
+      <a href="#guide-backup-and-restore-restore">03 / Restore and inspect</a>
+    </nav>
+    <div class="prose">
+      <article id="guide-backup-and-restore-backup">
+        <h2>Keep the snapshot somewhere private.</h2>
+        <p>On a development host, run <code>pilsner --json daemon backup</code> and record the returned file. This takes a consistent database snapshot while the daemon is running or stopped. It preserves stored agent history and workspace records; it does not copy your Git checkouts, uploads, provider sessions, credentials, or Hub database.</p>
+      </article>
+      <article id="guide-backup-and-restore-files">
+        <h2>Back up the working files separately.</h2>
+        <p>For a full home copy, stop the daemon, automation, connectors, and any terminals or services that can still write. Preserve the private home and external repositories, including Git metadata, uncommitted edits, and linked worktree files. Keep provider session stores separately if you need native provider history. Do not carry a live <code>runtime/</code> directory into a restored home.</p>
+      </article>
+      <article id="guide-backup-and-restore-restore">
+        <h2>Start with an empty home.</h2>
+        <p>Stop the original daemon, then run the database restore locally into a new private home. For this example, substitute the saved snapshot's path and a genuinely empty destination.</p>
+        <pre><code>pilsner --home NEW_HOME daemon restore SNAPSHOT.db
+pilsner --home NEW_HOME daemon start
+pilsner --home NEW_HOME workspace ls
+pilsner --home NEW_HOME queue list AGENT_ID</code></pre>
+        <p>Compare the host identity and check the checkout paths. Review held prompts before promoting anything and leave automation off until you've checked its schedules. Keep the original until the replacement is usable.</p>
+        <a href="/self-hosting">Read about host setup and recovery &#8594;</a>
+        <p><a href="/guides">Back to tutorials</a></p>
+      </article>
+    </div>
+  </div>
+</section>

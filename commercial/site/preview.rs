@@ -38,29 +38,12 @@ fn page(route: &str, next: &str) -> String {
     ))
     .replace("<script src=\"/site.js\" type=\"module\"></script>", "")
     .replace(r#"<link rel="preload" href="/fonts/manrope.woff2" as="font" type="font/woff2" crossorigin>"#, "")
-    .replace("src=\"/demo.js\" type=\"module\"", "src=\"demo.js\" defer")
+    .replace("src=\"/demo.js\" type=\"module\"", "src=\"/demo.js\" defer")
     .replace("class=\"mast shell\"", "class=\"mast shell public-nav\"")
-    .replace("href=\"/#workspace\"", "href=\"index.html#workspace\"")
-    .replace("href=\"/\"", "href=\"index.html\"")
-    .replace("href=\"/", "href=\"")
-    .replace("src=\"/", "src=\"")
     .replace(
         " Enterprise customers can download a license from their account.",
         "",
     );
-    for path in ROUTES[1..4]
-        .iter()
-        .copied()
-        .chain(GUIDES.iter().map(|g| g.path))
-    {
-        let slug = &path[1..];
-        result = result
-            .replace(
-                &format!("href=\"{slug}\""),
-                &format!("href=\"{slug}.html\""),
-            )
-            .replace(&format!("href=\"{slug}#"), &format!("href=\"{slug}.html#"));
-    }
     if route == "/pricing" {
         result = result.replace("<h2>Enterprise</h2>", "<h2>Enterprise</h2><p>Licensed per enrolled machine. Pricing will be announced before launch.</p>");
     }
@@ -70,7 +53,12 @@ fn page(route: &str, next: &str) -> String {
         "/download" => ("Downloads", "Check the Pilsner release catalog and verify a downloaded build."),
         _ => ("One workspace for your coding agents", "Run coding agents in parallel on your own machines. Give each task a separate Git worktree and review changes together in Pilsner."),
     });
-    result = guides::with_metadata(result, &format!("Pilsner - {title}"), description);
+    let title = if title.starts_with("Pilsner vs ") {
+        format!("{title} | Coding agent comparison")
+    } else {
+        format!("Pilsner - {title}")
+    };
+    result = guides::with_metadata(result, &title, description);
     let url = format!("https://pilsner.app{route}");
     result.insert_str(
         result.find("<title>").unwrap(),
@@ -78,9 +66,9 @@ fn page(route: &str, next: &str) -> String {
     );
     for private in [
         "<form",
-        "/api/",
-        "account\"",
-        "sales\"",
+        "href=\"/api/",
+        "href=\"/account\"",
+        "href=\"/sales\"",
         "site.js",
         "type=\"password\"",
         "billing-mode",
@@ -92,6 +80,33 @@ fn page(route: &str, next: &str) -> String {
         );
     }
     result
+}
+
+// Only file previews need relative links and explicit .html extensions.
+fn offline_links(html: &str, slug: &str) -> String {
+    let prefix = "../".repeat(slug.matches('/').count());
+    let mut result = html
+        .replace("href=\"/#", "href=\"/index.html#")
+        .replace("href=\"/\"", "href=\"/index.html\"");
+    for path in ROUTES[1..4]
+        .iter()
+        .copied()
+        .chain(GUIDES.iter().map(|g| g.path))
+    {
+        let slug = &path[1..];
+        result = result
+            .replace(
+                &format!("href=\"/{slug}\""),
+                &format!("href=\"/{slug}.html\""),
+            )
+            .replace(
+                &format!("href=\"/{slug}#"),
+                &format!("href=\"/{slug}.html#"),
+            );
+    }
+    result
+        .replace("href=\"/", &format!("href=\"{prefix}"))
+        .replace("src=\"/", &format!("src=\"{prefix}"))
 }
 
 fn main() -> io::Result<()> {
@@ -140,15 +155,6 @@ fn main() -> io::Result<()> {
         let mut html = source.clone();
         let slug = if route == "/" { "index" } else { &route[1..] };
         if production {
-            html = html.replace("href=\"index.html", "href=\"/");
-            for (path, _) in &pages {
-                if *path != "/" {
-                    html = html.replace(
-                        &format!("href=\"{}.html", &path[1..]),
-                        &format!("href=\"{path}"),
-                    );
-                }
-            }
             let title = html
                 .split_once("<title>")
                 .unwrap()
@@ -174,8 +180,12 @@ fn main() -> io::Result<()> {
             );
             html.insert_str(html.find("<title>").unwrap(), &tags);
             html = html.replace("<div class=\"hero-copy shell\">", "<div class=\"hero-copy shell\"><p class=\"eyebrow\">Developer preview &middot; Public builds coming soon</p>");
+        } else {
+            html = offline_links(&html, slug);
         }
-        fs::write(out.join(format!("{slug}.html")), html)?;
+        let file = out.join(format!("{slug}.html"));
+        fs::create_dir_all(file.parent().unwrap())?;
+        fs::write(file, html)?;
     }
     macro_rules! copy {
         ($($name:literal),+) => {$(fs::write(out.join($name), include_bytes!($name))?;)+};
@@ -247,7 +257,7 @@ mod tests {
             for mailbox in ["info", "sales", "support", "security", "legal"] {
                 assert!(html.contains(&format!("href=\"mailto:{mailbox}@pilsner.app\"")));
             }
-            assert!(!html.contains("href=\"sales.html\""));
+            assert!(!html.contains("href=\"/sales\""));
         }
     }
 }

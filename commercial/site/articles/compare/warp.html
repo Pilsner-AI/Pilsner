@@ -1,0 +1,32 @@
+<section data-page="/compare/warp" hidden class="subpage shell guide" aria-labelledby="compare-warp-title">
+  <header class="page-head">
+    <p class="eyebrow"><span></span> FIELD GUIDE / COMPARISONS</p>
+    <h1 id="compare-warp-title">Pilsner vs Warp</h1>
+    <p class="intro">Decide where a failed build should be investigated. Warp can start the work from its terminal or from a Factory. Pilsner is in development, with a public workspace demo and guides for a host you run.</p>
+  </header>
+  <div class="docs">
+    <nav aria-label="On this page">
+      <a href="#compare-warp-workflow">01 / Open the failing branch</a>
+      <a href="#compare-warp-tradeoffs">02 / Follow an automated run</a>
+      <a href="#compare-warp-choice">03 / Pick the useful boundary</a>
+    </nav>
+    <div class="prose">
+      <article id="compare-warp-workflow">
+        <h2>Reproduce a failure without leaving your current branch.</h2>
+        <p>Imagine a GitHub Actions build starts failing while you're working on a separate fix. Warp detects an existing Git worktree when you open a terminal in it. Its branch status, diffs, and code context then refer to that worktree. You can investigate with the built-in Warp Agent or work with a third-party CLI such as Claude Code, Codex, or OpenCode in the terminal.</p>
+        <p>Try the same review habit in Pilsner's <a href="/#workspace">Atlas demo</a>: open a sample task, read the diff, and check the terminal output against the code it claims to test. Separate worktrees let you keep the failure and today's patch in different checkouts.</p>
+      </article>
+      <article id="compare-warp-tradeoffs">
+        <h2>Ask who runs the job and who tracks it.</h2>
+        <p>Warp Factories document GitHub workflow result filters, schedules, Slack and Linear events, and custom webhooks. You can run Factory workloads on your own infrastructure through a managed worker. Warp still hosts the service that assigns and tracks runs. Transcripts and artifacts use Warp-managed storage by default, with separate options for selected data in your own storage.</p>
+        <p>Pilsner's <a href="/hub">Hub guide</a> describes operating both the dispatch service and its execution host. The example sends a review to a worker granted access to one workspace. Compare which service receives the request, where the output lands, and who has to keep each service running.</p>
+      </article>
+      <article id="compare-warp-choice">
+        <h2>Decide whether your team wants to operate dispatch.</h2>
+        <p>Consider Warp if your team already works in a terminal and wants managed coordination with the option to bring its own compute. Explore Pilsner if running the dispatch service yourself is part of the requirement, and check the guides before planning a rollout.</p>
+        <p>Official sources checked December 16, 2026: <a href="https://docs.warp.dev/agents.md">Warp agents</a>, <a href="https://docs.warp.dev/code/git-worktrees.md">Git worktrees</a>, <a href="https://docs.warp.dev/factories/automations.md">Factory events</a>, <a href="https://docs.warp.dev/factories/factory-as-code.md">Factory schedules</a>, <a href="https://docs.warp.dev/factories/self-hosting.md">self-hosted workers</a>.</p>
+        <a href="/compare">Compare other tools &#8594;</a>
+      </article>
+    </div>
+  </div>
+</section>

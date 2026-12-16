@@ -1,0 +1,39 @@
+<section data-page="/guides/project-setup" hidden class="subpage shell guide" aria-labelledby="guide-project-setup-title">
+  <header class="page-head">
+    <p class="eyebrow"><span></span> FIELD GUIDE / TUTORIALS</p>
+    <h1 id="guide-project-setup-title">Register a checkout and prepare its workspace<span class="period">.</span></h1>
+    <p class="intro">Give each repository a clear entry point, then decide which setup steps should run when a task gets its own worktree.</p>
+  </header>
+  <div class="docs">
+    <nav aria-label="On this page">
+      <a href="#guide-project-setup-register">01 / Register the repository</a>
+      <a href="#guide-project-setup-configure">02 / Describe project setup</a>
+      <a href="#guide-project-setup-trust">03 / Review before trusting</a>
+    </nav>
+    <div class="prose">
+      <article id="guide-project-setup-register">
+        <h2>Start with an existing checkout.</h2>
+        <p>In a development build, register the Atlas checkout and identify it in the project list. Registering a project records its root; creating the local workspace gives agents a place to work.</p>
+        <pre><code>pilsner project create /absolute/path/to/atlas
+pilsner project ls
+pilsner workspace create --isolation local --path /absolute/path/to/atlas</code></pre>
+        <p>If you need a fresh GitHub checkout on a supported host, use <code>pilsner clone OWNER/REPO --protocol https --dir /absolute/parent</code>. This registers the new project without starting a workspace or an agent.</p>
+      </article>
+      <article id="guide-project-setup-configure">
+        <h2>Keep commands in the repository.</h2>
+        <p>Use <code>pilsner.json</code> at the project root to describe setup and named tasks. For example, a Node repository can list dependency installation and a repeatable test command:</p>
+        <pre><code>{
+  "worktree": { "setup": ["npm ci"] },
+  "scripts": { "test": { "command": "npm test" } }
+}</code></pre>
+        <p>Review this file and commit it on the base branch before creating worktrees. Reading or saving it doesn't execute its commands.</p>
+      </article>
+      <article id="guide-project-setup-trust">
+        <h2>Grant setup permission from the host.</h2>
+        <p>A repository cannot grant itself permission to run setup. If a managed worktree is blocked, inspect its setup commands first. A local host owner can explicitly trust the source and worktree IDs in the host configuration, reload it, then request setup with <code>pilsner workspace setup WORKSPACE_ID</code>. Check completion in the setup view before starting an agent.</p>
+        <a href="/guides/parallel-worktrees">Split work across branches &#8594;</a>
+        <p><a href="/guides">Back to tutorials</a></p>
+      </article>
+    </div>
+  </div>
+</section>

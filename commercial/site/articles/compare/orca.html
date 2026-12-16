@@ -1,0 +1,32 @@
+<section data-page="/compare/orca" hidden class="subpage shell guide" aria-labelledby="compare-orca-title">
+  <header class="page-head">
+    <p class="eyebrow"><span></span> FIELD GUIDE / COMPARISONS</p>
+    <h1 id="compare-orca-title">Pilsner vs Orca</h1>
+    <p class="intro">Orca organizes terminal agents, Git worktrees, and review tools on computers you control. The Pilsner sample shows a related checkout-and-review workflow, with a separate Hub guide for teams that want to grant automation access one workspace at a time.</p>
+  </header>
+  <div class="docs">
+    <nav aria-label="On this page">
+      <a href="#compare-orca-workflow">01 / Route a reported regression</a>
+      <a href="#compare-orca-tradeoffs">02 / Trace where the job runs</a>
+      <a href="#compare-orca-choice">03 / Choose your setup</a>
+    </nav>
+    <div class="prose">
+      <article id="compare-orca-workflow">
+        <h2>Give a Linear bug its own checkout.</h2>
+        <p>In Orca, connect a bot to Linear and have it pick up a new issue in a particular project. For a report that saved maps fail offline, send it to a worktree on the team's SSH host. Ask for a cache-miss test and a reconnect test before reviewing the patch.</p>
+        <p>The <a href="/workflows">Pilsner Atlas walkthrough</a> uses the same offline bug to show what a reviewer should look for: the fallback diff, the case where a map was never saved, and what changes when the connection returns.</p>
+      </article>
+      <article id="compare-orca-tradeoffs">
+        <h2>Separate the machine from the event source.</h2>
+        <p>Orca runs CLI agents such as Claude Code, Codex, OpenCode, and Gemini CLI locally, over SSH, or on a self-hosted Orca server. Its per-workspace cloud environments use your provider account. The <code>orca</code> CLI manages worktrees and cron or RRULE automations. GitHub and Linear bot connectors use Orca Cloud for incoming events; the agent still runs on your computer or a paired host.</p>
+        <p>Pilsner's <a href="/hub">Hub guide</a> illustrates a different split: a workflow selects a registered checkout and the worker needs an explicit grant to run there.</p>
+      </article>
+      <article id="compare-orca-choice">
+        <h2>Decide how much you want in one app.</h2>
+        <p>Consider Orca if you want terminal panes, diffs, remote worktrees, and issue-driven bots together. Try the <a href="/#workspace">Pilsner demo</a> if you want to explore the review view before planning a self-hosted setup. It uses sample data; downloads aren't available yet.</p>
+        <p>Orca docs, December 16, 2026: <a href="https://orca.dev/docs/ways-to-run">hosting</a>, <a href="https://orca.dev/docs/model/worktrees">worktrees</a>, <a href="https://orca.dev/docs/cli/automations">CLI automations</a>, <a href="https://orca.dev/docs/bots/connectors">bot connectors</a>, and <a href="https://orca.dev/docs/agents/supported">agents</a>.</p>
+        <a href="/compare">Compare other tools &#8594;</a>
+      </article>
+    </div>
+  </div>
+</section>

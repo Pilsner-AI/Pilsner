@@ -1,0 +1,32 @@
+<section data-page="/compare/maestro" hidden class="subpage shell guide" aria-labelledby="maestro-title">
+  <header class="page-head">
+    <p class="eyebrow"><span></span> FIELD GUIDE / COMPARISONS</p>
+    <h1 id="maestro-title">Pilsner vs Maestro</h1>
+    <p class="intro">When a laptop goes to sleep, which machine owns the work? Maestro and Pilsner both let you put the checkout on a separate host. They give you different ways to schedule the next task.</p>
+  </header>
+  <div class="docs">
+    <nav aria-label="On this page">
+      <a href="#maestro-host">01 / Choose a host</a>
+      <a href="#maestro-events">02 / Trigger a review</a>
+      <a href="#maestro-pick">03 / Choose a workflow</a>
+    </nav>
+    <div class="prose">
+      <article id="maestro-host">
+        <h2>Run a check with the laptop closed.</h2>
+        <p>Suppose the nightly compatibility suite takes two hours. Maestro distinguishes running a provider over SSH from connecting to another Maestro host through Federation. In the second case, the remote host owns the agent, its files and its saved state. Browser and Lite clients can connect to a running host.</p>
+        <p>In Pilsner, the <a href="/self-hosting">host daemon</a> owns the session and checkout. A browser can disconnect while the daemon keeps working. The host still needs to be awake and able to reach the model provider.</p>
+      </article>
+      <article id="maestro-events">
+        <h2>Decide what starts the next review.</h2>
+        <p>Maestro Cue can respond to a timer, a file change, an agent finishing or a GitHub event. Its server can run unattended on Linux. For example, the end of one agent's task could prompt another to check its output.</p>
+        <p>Pilsner's development builds separate local schedules from <a href="/hub">Hub</a> dispatch. A worker receives a grant for a specific workspace. For a review that starts with a repository comment, choose who can trigger the work and which checkout the worker can use.</p>
+      </article>
+      <article id="maestro-pick">
+        <h2>Choose around the handoff.</h2>
+        <p>Look at Maestro for chained local events and remote agent ownership. Try the <a href="/#workspace">Pilsner sample</a> to see a conversation, diff and test output together. Pilsner has no public installer yet.</p>
+        <p>Official sources checked December 16, 2026: <a href="https://docs.runmaestro.ai/federation">Federation</a>, <a href="https://docs.runmaestro.ai/remote-control">remote control</a>, <a href="https://docs.runmaestro.ai/git-worktrees">worktrees</a>, <a href="https://docs.runmaestro.ai/maestro-cue-events">Cue events</a> and <a href="https://docs.runmaestro.ai/maestro-cue-server">Cue server</a>.</p>
+        <a href="/compare">Compare other tools &#8594;</a>
+      </article>
+    </div>
+  </div>
+</section>

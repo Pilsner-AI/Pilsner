@@ -1,0 +1,35 @@
+<section data-page="/providers/opencode" hidden class="subpage shell guide" aria-labelledby="provider-opencode-title">
+  <header class="page-head">
+    <p class="eyebrow">FIELD GUIDE / PROVIDERS</p>
+    <h1 id="provider-opencode-title">Choose an OpenCode model and variant<span class="period">.</span></h1>
+    <p class="intro">An OpenCode thinking variant belongs to a particular model. Verify the pair in the workspace before starting a turn. Pilsner is in preview; the public demo uses sample data while public builds are pending.</p>
+  </header>
+  <div class="docs">
+    <nav aria-label="On this page">
+      <a href="#provider-opencode-prepare">01 / List the models</a>
+      <a href="#provider-opencode-run">02 / Run with a variant</a>
+      <a href="#provider-opencode-troubleshoot">03 / Use the fallback</a>
+    </nav>
+    <div class="prose">
+      <article id="provider-opencode-prepare">
+        <h2>Refresh from the workspace you plan to use.</h2>
+        <p>Install OpenCode and configure its model provider on the daemon host. Refresh the named profile from your registered workspace. Use the model ID, including its vendor prefix, rather than the display label.</p>
+        <pre><code>pilsner provider refresh --workspace WORKSPACE_ID opencode
+pilsner provider models opencode --thinking</code></pre>
+      </article>
+      <article id="provider-opencode-run">
+        <h2>Test one model and variant together.</h2>
+        <p>Replace <code>VENDOR/MODEL</code> and <code>VARIANT_ID</code> with a pair you actually see. Ask for a narrow inventory of a feature before you ask OpenCode to edit it. Pilsner checks the variant against the selected model in the launch directory before sending the prompt.</p>
+        <pre><code>pilsner run --workspace WORKSPACE_ID --provider opencode \
+  --model VENDOR/MODEL --thinking VARIANT_ID \
+  "Find the GeoJSON export entry point and list the tests that exercise malformed geometry."</code></pre>
+      </article>
+      <article id="provider-opencode-troubleshoot">
+        <h2>Keep the model if variants aren't available.</h2>
+        <p>Older or differently configured OpenCode installs may return model IDs without a variant inventory. If you can list the model but can't confirm the variant, omit <code>--thinking</code> or use <code>--thinking default</code>. Selecting an explicit variant without a resolved model, or one for a different model, prevents the prompt from being sent.</p>
+        <p>Keep this sample text-only: Pilsner's OpenCode adapter doesn't support image turns. If you need to compare alternatives, start with <a href="/providers/choosing-a-model">the model selection guide</a>.</p>
+        <a href="/#workspace">Explore the sample workspace &#8594;</a>
+      </article>
+    </div>
+  </div>
+</section>

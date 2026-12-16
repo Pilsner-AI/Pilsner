@@ -1,0 +1,35 @@
+<section data-page="/guides/parallel-worktrees" hidden class="subpage shell guide" aria-labelledby="guide-parallel-worktrees-title">
+  <header class="page-head">
+    <p class="eyebrow"><span></span> FIELD GUIDE / TUTORIALS</p>
+    <h1 id="guide-parallel-worktrees-title">Run two coding tasks in parallel<span class="period">.</span></h1>
+    <p class="intro">Fix search ranking while another agent works on offline maps. Each task gets a branch and a checkout of its own.</p>
+  </header>
+  <div class="docs">
+    <nav aria-label="On this page">
+      <a href="#guide-parallel-worktrees-split">01 / Split the work</a>
+      <a href="#guide-parallel-worktrees-create">02 / Create the checkouts</a>
+      <a href="#guide-parallel-worktrees-review">03 / Review separately</a>
+    </nav>
+    <div class="prose">
+      <article id="guide-parallel-worktrees-split">
+        <h2>Pick tasks that can land independently.</h2>
+        <p>In Atlas, search ranking changes search code and its tests. Offline maps change the loader and cache. Give each agent one outcome and a test command. If both tasks change the same API, agree on that interface first; separate worktrees don't prevent merge conflicts.</p>
+      </article>
+      <article id="guide-parallel-worktrees-create">
+        <h2>Branch twice from the same base.</h2>
+        <p>In a development build, run from the root of a registered Git project. These commands use the exact local <code>main</code> ref; fetch or update it first if your work should start from a newer commit. The worktree command does not run project setup scripts.</p>
+        <pre><code>pilsner worktree create --mode branch-off --new-branch fix/search-ranking --base refs/heads/main
+pilsner worktree create --mode branch-off --new-branch feat/offline --base refs/heads/main
+pilsner workspace ls</code></pre>
+        <p>Use the corresponding workspace IDs to start one agent per checkout. For example, give the search agent this task:</p>
+        <pre><code>pilsner run --provider codex --workspace SEARCH_ID "Rank exact titles first and test extra spaces"</code></pre>
+      </article>
+      <article id="guide-parallel-worktrees-review">
+        <h2>Check the branch before you merge.</h2>
+        <p>Confirm you are reviewing the intended workspace, then open its diff and run its focused tests. Compare the other branch separately. A worktree isolates Git state, not processes or access to files outside the checkout. You can see both tasks side by side in the public <a href="/#workspace">Atlas demo</a>.</p>
+        <a href="/guides/review-a-diff">Review a diff &#8594;</a>
+        <p><a href="/guides">Back to tutorials</a></p>
+      </article>
+    </div>
+  </div>
+</section>

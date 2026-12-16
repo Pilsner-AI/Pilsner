@@ -1,0 +1,32 @@
+<section data-page="/compare/openhands" hidden class="subpage shell guide" aria-labelledby="compare-openhands-title">
+  <header class="page-head">
+    <p class="eyebrow"><span></span> FIELD GUIDE / COMPARISONS</p>
+    <h1 id="compare-openhands-title">Pilsner vs OpenHands</h1>
+    <p class="intro">An issue tracker can start a coding task without someone copying the ticket into a prompt. Compare where the incoming event lands, what the agent can read, and what your team has to run.</p>
+  </header>
+  <div class="docs">
+    <nav aria-label="On this page">
+      <a href="#compare-openhands-workflow">01 / Trace an issue</a>
+      <a href="#compare-openhands-tradeoffs">02 / Choose the receiver</a>
+      <a href="#compare-openhands-choice">03 / Make the first run small</a>
+    </nav>
+    <div class="prose">
+      <article id="compare-openhands-workflow">
+        <h2>Follow a Linear ticket into an agent run.</h2>
+        <p>Suppose a new search regression ticket should produce a short reproduction report. OpenHands documents event automations with custom webhooks, including Linear, as well as work on a schedule. Start with one project and a narrow action. Include enough of the ticket to reproduce the bug, and check which repository and model the automation will use before enabling it.</p>
+        <p>OpenHands Agent Canvas can run the native OpenHands agent or compatible agents such as Claude Code, Codex, and OpenCode. If two Canvas conversations mount the same host directory, their edits can affect each other. The official README recommends different directories or Git worktrees when the tasks should stay independent.</p>
+      </article>
+      <article id="compare-openhands-tradeoffs">
+        <h2>Give the event a place to land.</h2>
+        <p>OpenHands schedules are available with Agent Canvas, Cloud, and Enterprise. To receive a webhook with Canvas, the documented option is a reachable VM backend, while hosted Cloud supplies a public webhook URL. Self-hosted Enterprise also documents a built-in GitHub event integration, with setup for routing events to the correct organization.</p>
+        <p>Pilsner is in development. Its <a href="/hub">Hub guide</a> walks through a repository-owned review checklist, a manually tested run, and deployment to a worker with permission to use a specific checkout. It also shows a GitHub comment trigger. The <a href="/#workspace">public demo</a> shows how a developer reviews sample work; it does not receive live tickets.</p>
+      </article>
+      <article id="compare-openhands-choice">
+        <h2>Start with one ticket and one report.</h2>
+        <p>Look at OpenHands if your first requirement is receiving tracker events on one of its documented backends. Explore Pilsner's guides if the first decision is which checkout an existing agent on your own host can use. Test the smallest workflow before adding repositories or granting broader access.</p>
+        <p>Official sources checked December 16, 2026: <a href="https://github.com/OpenHands/OpenHands">OpenHands README</a>, <a href="https://docs.openhands.dev/enterprise/enterprise-vs-oss.md">deployment comparison</a>, <a href="https://docs.openhands.dev/openhands/usage/automations/overview.md">automation overview</a>, <a href="https://docs.openhands.dev/openhands/usage/automations/event-automations.md">webhooks</a>, <a href="https://docs.openhands.dev/enterprise/automations/github-events.md">Enterprise GitHub events</a>.</p>
+        <a href="/compare">Compare other tools &#8594;</a>
+      </article>
+    </div>
+  </div>
+</section>

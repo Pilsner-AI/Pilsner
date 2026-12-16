@@ -1,0 +1,37 @@
+<section data-page="/guides/resume-a-session" hidden class="subpage shell guide" aria-labelledby="guide-resume-a-session-title">
+  <header class="page-head">
+    <p class="eyebrow"><span></span> FIELD GUIDE / TUTORIALS</p>
+    <h1 id="guide-resume-a-session-title">Reconnect to an existing agent<span class="period">.</span></h1>
+    <p class="intro">A dropped connection does not tell you whether the agent accepted the prompt. Find the original conversation before starting another.</p>
+  </header>
+  <div class="docs">
+    <nav aria-label="On this page">
+      <a href="#guide-resume-a-session-find">01 / Find the host</a>
+      <a href="#guide-resume-a-session-follow">02 / Read saved activity</a>
+      <a href="#guide-resume-a-session-retry">03 / Decide what to send</a>
+    </nav>
+    <div class="prose">
+      <article id="guide-resume-a-session-find">
+        <h2>Check the same Pilsner home.</h2>
+        <p>Reconnect to the machine and Pilsner home that originally ran the work. From a development build on that host, check whether the daemon is reachable and find the agent by title, then keep its exact ID for the next steps.</p>
+        <pre><code>pilsner daemon status --format json
+pilsner ls --all
+pilsner agent inspect AGENT_ID</code></pre>
+        <p>If you are on another computer, use your usual connection to that host. A different home has its own saved state.</p>
+      </article>
+      <article id="guide-resume-a-session-follow">
+        <h2>Attach without sending a prompt.</h2>
+        <p>Use the logs to see the last saved messages. Attach when you want to watch a running conversation; it replays saved output and then follows new events. Attaching by itself does not submit another prompt.</p>
+        <pre><code>pilsner logs AGENT_ID --tail 20
+pilsner attach AGENT_ID</code></pre>
+        <p>If the host went down, inspect what it recorded before shutdown. A saved transcript is not evidence that the provider process or its in-flight turn survived.</p>
+      </article>
+      <article id="guide-resume-a-session-retry">
+        <h2>Treat a lost reply as uncertain.</h2>
+        <p>If the first request appears in history, wait for its result or send a distinct next task. For CLI operations that accept <code>--key</code>, reuse the saved key and the original arguments when a submission reply was lost. For a Hub run, use its original <code>--delivery-key</code> instead. A new key means a new submission.</p>
+        <a href="/hub">Read about Hub dispatch and retries &#8594;</a>
+        <p><a href="/guides">Back to tutorials</a></p>
+      </article>
+    </div>
+  </div>
+</section>

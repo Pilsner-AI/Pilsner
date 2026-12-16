@@ -19,5 +19,7 @@
   losing the management link does not grant unrestricted access.
 - Customer-hosted Hub and relay are Community features. Vendor-operated remote
   control and managed compute remain post-launch.
-- Use separate private billing and signing systems. No live charges or publication
-  during development. Dollar pricing and legal seller are not set.
+- Use separate private billing and signing systems. No live charges or software
+  publication during development. Dollar pricing and legal seller are not set.
+  The owner authorized the public static website before general availability.
+  Keep checkout and account routes out of that export. Leave GA4 deferred.

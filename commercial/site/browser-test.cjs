@@ -87,7 +87,7 @@ async function main() {
     }
     const inquiry = JSON.parse(execFileSync(binary,["--db",db,"sales"]));
     assert.equal(inquiry.email, "fixture@example.invalid");
-    console.log("Chromium desktop and mobile: demo, navigation, fonts, eleven routes, pricing, account, and durable sales flow passed.");
+    console.log("Chromium desktop and mobile:", publicRoutes.length + 2, "routes, demo, pricing, account and sales flow passed.");
   } finally {
     await browser?.close();
     if (service.exitCode === null) { service.kill(); await once(service, "exit"); }

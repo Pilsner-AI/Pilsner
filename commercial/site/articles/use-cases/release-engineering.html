@@ -1,0 +1,30 @@
+<section data-page="/use-cases/release-engineering" hidden class="subpage shell guide" aria-labelledby="use-case-release-engineering-title">
+  <header class="page-head">
+    <p class="eyebrow"><span></span> FIELD GUIDE / USE CASES</p>
+    <h1 id="use-case-release-engineering-title">Review a release before it goes live</h1>
+    <p class="intro">Treat a release candidate as evidence you can inspect. A checklist should tell you what was built, what was tested, and what still needs a decision.</p>
+  </header>
+  <div class="docs">
+    <nav aria-label="On this page">
+      <a href="#use-case-release-engineering-scenario">01 / Set the release scope</a>
+      <a href="#use-case-release-engineering-prompt">02 / Sample prompt</a>
+      <a href="#use-case-release-engineering-success">03 / Read the evidence</a>
+    </nav>
+    <div class="prose">
+      <article id="use-case-release-engineering-scenario">
+        <h2>Compare the candidate to the last release.</h2>
+        <p>Version <code>2.8.0-rc.1</code> changes GeoJSON exports and updates a dependency. Review the candidate commit against tag <code>v2.7.3</code> with the release notes and build output on hand. Check the export change against a representative file; a package build alone will not catch a consumer that rejects it.</p>
+      </article>
+      <article id="use-case-release-engineering-prompt">
+        <h2>Ask for a read-only release check.</h2>
+        <p><strong>Sample prompt</strong></p>
+        <blockquote>Prepare a release checklist for 2.8.0-rc.1 against v2.7.3. Verify the candidate commit, summarize user-visible changes, and identify compatibility risks in GeoJSON exports. List the test and artifact evidence, or mark it missing. Do not create a tag, upload an artifact, or deploy anything.</blockquote>
+      </article>
+      <article id="use-case-release-engineering-success">
+        <h2>Make a go or no-go decision.</h2>
+        <p>A second reviewer should be able to find the commit and match each claimed check to a result. Keep a missing consumer test or a version mismatch open as a release decision. The public Pilsner demo illustrates reviewing a diff and test output; it does not build or publish releases.</p>
+        <p><a href="/#workspace">Open the Atlas sample demo</a> or <a href="/use-cases">browse the other use cases</a>. Pilsner downloads aren't available yet.</p>
+      </article>
+    </div>
+  </div>
+</section>

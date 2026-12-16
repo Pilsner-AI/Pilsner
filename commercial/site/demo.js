@@ -225,3 +225,31 @@ document.addEventListener("keydown", (event) => {
     menu.focus();
   }
 });
+
+// Filtering never removes the underlying table from the static document.
+const finder = document.querySelector(".comparisons");
+if (finder) {
+  const filters = Array.from(finder.querySelectorAll("[data-filter]"));
+  const rows = Array.from(finder.querySelectorAll("[data-support]"));
+  const reset = byId("compare-reset");
+  function filterTools() {
+    const selected = filters.filter((b) => b.getAttribute("aria-pressed") === "true");
+    let count = 0;
+    for (const row of rows) {
+      row.hidden = !selected.every((b) => "YP".includes(row.dataset.support[b.dataset.filter]));
+      if (!row.hidden) count++;
+    }
+    byId("compare-count").textContent = count + (count === 1 ? " tool" : " tools");
+    reset.disabled = !selected.length;
+  }
+  for (const b of filters) b.addEventListener("click", () => {
+    b.setAttribute("aria-pressed", String(b.getAttribute("aria-pressed") !== "true"));
+    filterTools();
+  });
+  reset.addEventListener("click", () => {
+    filters.forEach((b) => b.setAttribute("aria-pressed", "false"));
+    filterTools();
+    filters[0].focus();
+  });
+  finder.querySelector(".compare-tools").hidden = false;
+}

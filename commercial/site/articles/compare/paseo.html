@@ -1,0 +1,32 @@
+<section data-page="/compare/paseo" hidden class="subpage shell guide" aria-labelledby="compare-paseo-title">
+  <header class="page-head">
+    <p class="eyebrow"><span></span> FIELD GUIDE / COMPARISONS</p>
+    <h1 id="compare-paseo-title">Pilsner vs Paseo</h1>
+    <p class="intro">Paseo is Pilsner's upstream reference. The projects share ideas about agents, workspaces, and hosts, but the public Paseo release and Pilsner's Rust development builds have different compatibility boundaries.</p>
+  </header>
+  <div class="docs">
+    <nav aria-label="On this page">
+      <a href="#compare-paseo-workflow">01 / Try a workflow</a>
+      <a href="#compare-paseo-tradeoffs">02 / Weigh the tradeoffs</a>
+      <a href="#compare-paseo-choice">03 / Make your choice</a>
+    </nav>
+    <div class="prose">
+      <article id="compare-paseo-workflow">
+        <h2>Put a recurring repository check on a host.</h2>
+        <p>Suppose you want an agent to review a branch each week and report failing tests. Paseo documents local cron schedules that start agents in workspaces and a separate Hub for external events and schedules. Its worktree guide covers setup hooks and cleanup if the scheduled run needs its own checkout.</p>
+        <p>In Pilsner's <a href="/hub">Hub example</a>, install a trigger and grant the worker only the workspace needed for the run. Review its status and output before acting on the result. The public demo shows how to review a result. Connecting a live repository will require a Pilsner build.</p>
+      </article>
+      <article id="compare-paseo-tradeoffs">
+        <h2>Check the upstream release and the host you need.</h2>
+        <p>Paseo documents desktop, native mobile, web, and CLI clients, with a headless daemon and an official Docker image. Its provider catalog includes Claude Code, Codex, OpenCode, Pi, Oh My Pi, and ACP agents. Its Hub can be hosted or self-hosted. These are capabilities of current Paseo releases, not a list of features inherited by Pilsner.</p>
+        <p>Pilsner's development work uses a pinned Paseo release as a reference. If you're evaluating Pilsner, check the supported provider controls and connection options on your target host. A familiar command or workspace concept doesn't establish that every setting or session will transfer.</p>
+      </article>
+      <article id="compare-paseo-choice">
+        <h2>Choose by the compatibility you need today.</h2>
+        <p>Consider Paseo when you want its documented clients, plugins, or hosted Hub. When Pilsner builds become available, use a separate application home to evaluate the Rust host and try restoring a session. Keep existing data intact until you've checked the paths you rely on.</p>
+        <p>Official sources checked December 16, 2026: <a href="https://paseo.sh/docs">Paseo getting started</a>, <a href="https://paseo.sh/docs/worktrees">Git worktrees</a>, <a href="https://paseo.sh/docs/schedules">schedules</a>, and <a href="https://paseo.sh/docs/hub">Hub</a>.</p>
+        <a href="/compare">Compare other tools &#8594;</a>
+      </article>
+    </div>
+  </div>
+</section>

@@ -1,0 +1,30 @@
+<section data-page="/use-cases/code-review" hidden class="subpage shell guide" aria-labelledby="use-case-code-review-title">
+  <header class="page-head">
+    <p class="eyebrow"><span></span> FIELD GUIDE / USE CASES</p>
+    <h1 id="use-case-code-review-title">Review a patch against its promise</h1>
+    <p class="intro">A green test run is useful only if the tests exercise what changed. Give the reviewer a specific behavior to check and ask for evidence you can find in the diff.</p>
+  </header>
+  <div class="docs">
+    <nav aria-label="On this page">
+      <a href="#use-case-code-review-scenario">01 / Pick the behavior</a>
+      <a href="#use-case-code-review-prompt">02 / Sample prompt</a>
+      <a href="#use-case-code-review-success">03 / Verify the review</a>
+    </nav>
+    <div class="prose">
+      <article id="use-case-code-review-scenario">
+        <h2>Start with the ranking contract.</h2>
+        <p>A patch moves exact map titles ahead of partial matches. It adds a test for <code>Atlas</code>, but the same ranking may fail when a user searches for <code> atlas </code>. Start from the pull request diff and the existing search tests. Keep the review separate from any edits so the findings are easy to assess.</p>
+      </article>
+      <article id="use-case-code-review-prompt">
+        <h2>Ask for a review you can follow.</h2>
+        <p><strong>Sample prompt</strong></p>
+        <blockquote>Review this search ranking patch without editing files. Find where the query is trimmed and case is normalized. Check that exact titles rank first for " atlas " and partial matches still appear. Cite the relevant file and line for each finding, say which tests you ran, and name one case the tests miss.</blockquote>
+      </article>
+      <article id="use-case-code-review-success">
+        <h2>Check the failure case yourself.</h2>
+        <p>A useful review points to both the sort logic and a test that would fail if exact and partial matches were reversed. If the test only checks whether both results appear, ask for an assertion about their order. Open Changes and the terminal output in the Atlas demo to see what those two kinds of evidence look like side by side.</p>
+        <p><a href="/#workspace">Open the Atlas sample demo</a> or <a href="/use-cases">browse the other use cases</a>. Pilsner downloads aren't available yet.</p>
+      </article>
+    </div>
+  </div>
+</section>

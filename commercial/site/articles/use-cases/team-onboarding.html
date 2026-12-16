@@ -1,0 +1,30 @@
+<section data-page="/use-cases/team-onboarding" hidden class="subpage shell guide" aria-labelledby="use-case-team-onboarding-title">
+  <header class="page-head">
+    <p class="eyebrow"><span></span> FIELD GUIDE / USE CASES</p>
+    <h1 id="use-case-team-onboarding-title">Give a teammate a safe first task</h1>
+    <p class="intro">A small code change teaches more than a tour of every tool. Choose a task the newcomer can trace from the request to a test result without production access.</p>
+  </header>
+  <div class="docs">
+    <nav aria-label="On this page">
+      <a href="#use-case-team-onboarding-scenario">01 / Choose a starter task</a>
+      <a href="#use-case-team-onboarding-prompt">02 / Sample prompt</a>
+      <a href="#use-case-team-onboarding-success">03 / Check understanding</a>
+    </nav>
+    <div class="prose">
+      <article id="use-case-team-onboarding-scenario">
+        <h2>Use a first task with a clear boundary.</h2>
+        <p>A new teammate will add a mixed-case test to Atlas search. Give them a sample repository or disposable branch and identify the one test command they need. Leave deployment and production credentials out of the exercise. Ask them to locate the current assertion before running an agent.</p>
+      </article>
+      <article id="use-case-team-onboarding-prompt">
+        <h2>Ask for a short walkthrough.</h2>
+        <p><strong>Sample prompt</strong></p>
+        <blockquote>Help a new contributor find the search ranking test for exact map titles. Explain in two or three sentences how it works, then suggest one mixed-case assertion and the narrow test command to run. Do not change files yet. Point out where the contributor can review the resulting diff after making the change.</blockquote>
+      </article>
+      <article id="use-case-team-onboarding-success">
+        <h2>Let the newcomer explain the result.</h2>
+        <p>The teammate should be able to name the file, explain why their new case might fail, and find the test output and diff without another walkthrough. If they can't tell whether the run modified code, pause and inspect the change together. You can walk through this sequence in the public Atlas demo, which uses sample data and needs no installation.</p>
+        <p><a href="/#workspace">Open the Atlas sample demo</a> or <a href="/use-cases">browse the other use cases</a>. Pilsner downloads aren't available yet.</p>
+      </article>
+    </div>
+  </div>
+</section>

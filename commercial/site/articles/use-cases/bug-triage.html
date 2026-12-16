@@ -1,0 +1,30 @@
+<section data-page="/use-cases/bug-triage" hidden class="subpage shell guide" aria-labelledby="use-case-bug-triage-title">
+  <header class="page-head">
+    <p class="eyebrow"><span></span> FIELD GUIDE / USE CASES</p>
+    <h1 id="use-case-bug-triage-title">Turn a bug report into a repeatable test</h1>
+    <p class="intro">A report that a map goes blank is a starting point. Triage is complete when someone else can reproduce the failure and tell it apart from similar symptoms.</p>
+  </header>
+  <div class="docs">
+    <nav aria-label="On this page">
+      <a href="#use-case-bug-triage-scenario">01 / Narrow the symptom</a>
+      <a href="#use-case-bug-triage-prompt">02 / Sample prompt</a>
+      <a href="#use-case-bug-triage-success">03 / Check the handoff</a>
+    </nav>
+    <div class="prose">
+      <article id="use-case-bug-triage-scenario">
+        <h2>Separate two reports that look alike.</h2>
+        <p>A teammate says saved maps open offline, but one stays blank after the connection returns. Compare a map with a cached copy against one that was never saved. Both can fail to display, but only the cached map should show old data while the app waits for a fresh response.</p>
+      </article>
+      <article id="use-case-bug-triage-prompt">
+        <h2>Ask for the smallest reproduction.</h2>
+        <p><strong>Sample prompt</strong></p>
+        <blockquote>Investigate the blank map after reconnecting. Reproduce with one cached map and one map that has never been saved. Record the steps, the expected and actual result, and whether the reload request starts in each case. Use fixture data. Leave the implementation unchanged and say if you cannot reproduce the report.</blockquote>
+      </article>
+      <article id="use-case-bug-triage-success">
+        <h2>Write a handoff someone can replay.</h2>
+        <p>Hand off one set of steps and the first observation that separates the two cases. For example, the cached map stays stale while the unsaved map shows the expected error. If the behavior is intermittent, include the number of tries and the conditions you controlled. The Atlas demo shows the sample offline task and its test output for reference.</p>
+        <p><a href="/#workspace">Open the Atlas sample demo</a> or <a href="/use-cases">browse the other use cases</a>. Pilsner downloads aren't available yet.</p>
+      </article>
+    </div>
+  </div>
+</section>

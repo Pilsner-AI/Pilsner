@@ -31,5 +31,12 @@ required gap. Require recovery and migration rehearsals, live integrations,
 performance and 24-hour stability evidence, managed downgrade and reactivation,
 payment lifecycle in test mode, supported native platforms, install/update
 and rollback, documented operations, branding, price and legal approval.
-Release manifests, production signatures and public publication are gated.
+Release manifests, production signatures and software publication are gated.
 No development job publishes or charges customers.
+
+The public website has an independent release path. Follow
+[the static export procedure](../commercial/site/README.md). Record the
+Worker version and HTTPS checks in progress.md. To roll back, restore
+the preceding verified static version in Cloudflare and recheck its
+sitemap, assets and excluded paths. A website release does not authorize
+publishing installers or connecting the billing service.

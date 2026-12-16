@@ -1,0 +1,32 @@
+<section data-page="/compare/conductor" hidden class="subpage shell guide" aria-labelledby="compare-conductor-title">
+  <header class="page-head">
+    <p class="eyebrow"><span></span> FIELD GUIDE / COMPARISONS</p>
+    <h1 id="compare-conductor-title">Pilsner vs Conductor</h1>
+    <p class="intro">Can a pull request review keep running after you close your Mac? Conductor offers both local workspaces and cloud routines. Pilsner is in development; its public demo uses sample data, and its guides describe a setup you operate yourself.</p>
+  </header>
+  <div class="docs">
+    <nav aria-label="On this page">
+      <a href="#compare-conductor-workflow">01 / Split the review</a>
+      <a href="#compare-conductor-tradeoffs">02 / Follow the data</a>
+      <a href="#compare-conductor-choice">03 / Choose the host</a>
+    </nav>
+    <div class="prose">
+      <article id="compare-conductor-workflow">
+        <h2>Separate the sensitive check from the overnight work.</h2>
+        <p>Say you need to reproduce a bug with a data export that sits on your Mac, then review an unrelated pull request overnight. In Conductor, use a local worktree for the bug and a cloud workspace or routine for the review. Its Mac app lets you switch among agents including Claude Code, Codex, and OpenCode, and review each branch separately.</p>
+        <p>Pilsner's <a href="/workflows">Atlas walkthrough</a> shows a similar split between independent tasks. For work that should outlast the laptop, its <a href="/self-hosting">host guide</a> describes putting the checkout and signed-in coding tool on a machine you control and connecting to it over SSH.</p>
+      </article>
+      <article id="compare-conductor-tradeoffs">
+        <h2>Check where each workspace puts its files and chats.</h2>
+        <p>Conductor says local chats stay on your Mac and model requests go directly to your provider. Its cloud workspaces run in managed Linux sandboxes hosted by Vercel, with files and session data stored in Conductor-managed infrastructure. The cloud option can keep work moving while the Mac is closed; check whether the repository and review instructions are allowed there.</p>
+        <p>Conductor documents scheduled and GitHub routines in the cloud, and its API can create a routine that runs on a webhook. Pilsner's <a href="/hub">Hub guide</a> describes a separate service you run to dispatch requests to an approved checkout. In either case, the chosen model provider still has its own data policy.</p>
+      </article>
+      <article id="compare-conductor-choice">
+        <h2>Decide who should keep the work running.</h2>
+        <p>Consider Conductor if you want a Mac workbench with the option to hand a review to managed cloud infrastructure. Use Pilsner's <a href="/#workspace">public demo</a> to explore the review flow if keeping the checkout on a machine you operate matters more.</p>
+        <p>Official sources checked December 16, 2026: <a href="https://www.conductor.build/docs">Conductor introduction</a>, <a href="https://www.conductor.build/docs/concepts/git-worktrees">worktrees</a>, <a href="https://www.conductor.build/docs/reference/security-and-permissions">execution</a>, <a href="https://www.conductor.build/docs/reference/privacy">privacy</a>, <a href="https://www.conductor.build/docs/api#routines">routines API</a>, <a href="https://www.conductor.build/changelog/0.85.0-sections-routines-and-a-new-model-picker">scheduled routines</a>.</p>
+        <a href="/compare">Compare other tools &#8594;</a>
+      </article>
+    </div>
+  </div>
+</section>

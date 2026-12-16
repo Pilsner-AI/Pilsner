@@ -1,0 +1,32 @@
+<section data-page="/compare/t3-code" hidden class="subpage shell guide" aria-labelledby="compare-t3-code-title">
+  <header class="page-head">
+    <p class="eyebrow"><span></span> FIELD GUIDE / COMPARISONS</p>
+    <h1 id="compare-t3-code-title">Pilsner vs T3 Code</h1>
+    <p class="intro">Both organize coding agents around repositories and worktrees. T3 Code documents a thread-based workflow across devices. Pilsner is in development; its examples focus on local review and explicit worker grants.</p>
+  </header>
+  <div class="docs">
+    <nav aria-label="On this page">
+      <a href="#compare-t3-code-workflow">01 / Try a workflow</a>
+      <a href="#compare-t3-code-tradeoffs">02 / Weigh the tradeoffs</a>
+      <a href="#compare-t3-code-choice">03 / Make your choice</a>
+    </nav>
+    <div class="prose">
+      <article id="compare-t3-code-workflow">
+        <h2>Run two fixes without moving your main checkout.</h2>
+        <p>In T3 Code, start a thread to fix search ranking in a new worktree. Start a second thread for offline maps or delegate a review to a subagent. Its source control tools let you review the resulting diff and prepare a pull request.</p>
+        <p>In Pilsner's <a href="/workflows">Atlas examples</a>, the search and offline tasks also use separate worktrees. Keep the review focused: inspect the ranking diff and rerun the tests for whitespace and mixed case. For a repeated check, the <a href="/hub">Hub guide</a> shows how a configured trigger dispatches to a worker allowed to use that workspace.</p>
+      </article>
+      <article id="compare-t3-code-tradeoffs">
+        <h2>Compare how you connect and automate.</h2>
+        <p>T3 Code runs a server on the machine with your code and provider tools. Desktop, web, iOS, and Android clients can connect to it. Its guide lists Codex, Claude, OpenCode, Pi, and other harnesses, including ACP agents. Scheduled tasks and webhooks are documented separately from durable multi-step TypeScript workflows, which are labeled Labs.</p>
+        <p>Pilsner's development builds give you a daemon, CLI, and a separate Hub for dispatch. Evaluate which provider controls you need and how you want to manage the host. A Git worktree keeps edits apart in either tool; it does not resolve merge conflicts or isolate processes.</p>
+      </article>
+      <article id="compare-t3-code-choice">
+        <h2>Choose by how you want to operate.</h2>
+        <p>Consider T3 Code if you want a documented cross-device thread workflow with integrated source control. Evaluate Pilsner if you're testing a workbench on your own host with workspace-specific automation grants. Verify the particular provider, client, and deployment you plan to use.</p>
+        <p>Official sources checked December 16, 2026: <a href="https://t3.codes/docs">T3 Code user guide</a>, <a href="https://t3.codes/docs/project-settings#scheduled-tasks-and-webhooks">scheduled tasks and webhooks</a>, and <a href="https://t3.codes/docs/workflows">workflows</a>.</p>
+        <a href="/compare">Compare other tools &#8594;</a>
+      </article>
+    </div>
+  </div>
+</section>

@@ -1,0 +1,36 @@
+<section data-page="/guides/troubleshoot-a-provider" hidden class="subpage shell guide" aria-labelledby="guide-troubleshoot-a-provider-title">
+  <header class="page-head">
+    <p class="eyebrow"><span></span> FIELD GUIDE / TUTORIALS</p>
+    <h1 id="guide-troubleshoot-a-provider-title">Diagnose a missing provider or model<span class="period">.</span></h1>
+    <p class="intro">Check the executable, account, and model catalog separately so you know which part of a launch needs attention.</p>
+  </header>
+  <div class="docs">
+    <nav aria-label="On this page">
+      <a href="#guide-troubleshoot-a-provider-executable">01 / Check the executable</a>
+      <a href="#guide-troubleshoot-a-provider-catalog">02 / Refresh the catalog</a>
+      <a href="#guide-troubleshoot-a-provider-retry">03 / Retry with fewer overrides</a>
+    </nav>
+    <div class="prose">
+      <article id="guide-troubleshoot-a-provider-executable">
+        <h2>Look on the machine that runs the agent.</h2>
+        <p>Suppose Codex works in your laptop terminal but is missing in a remote workspace. Run the diagnostic against the execution host's Pilsner development build. It checks the executable and cached catalog without starting the provider.</p>
+        <pre><code>pilsner provider ls --workspace WORKSPACE_ID
+pilsner provider diagnostic codex</code></pre>
+        <p>If the executable is missing, check the daemon user's <code>PATH</code> or the command set in the host's provider profile. Being able to run it in your own interactive shell does not prove the daemon can find it.</p>
+      </article>
+      <article id="guide-troubleshoot-a-provider-catalog">
+        <h2>Check sign-in and query the right workspace.</h2>
+        <p>Sign in to the provider as the host account, then refresh Codex in the workspace that had the problem. A failed probe can leave a previous catalog visible, so inspect the refresh result before relying on it.</p>
+        <pre><code>pilsner provider refresh --workspace WORKSPACE_ID codex
+pilsner provider list --workspace WORKSPACE_ID
+pilsner provider models codex --thinking</code></pre>
+      </article>
+      <article id="guide-troubleshoot-a-provider-retry">
+        <h2>Start from the provider&#x27;s defaults.</h2>
+        <p>If the executable and account work but launch still fails, omit explicit model, mode, and thinking settings for a small test. Then add one advertised option at a time. For example, an OpenCode thinking variant belongs to a specific model; a variant from another model can be rejected before a prompt is sent.</p>
+        <a href="/providers">Compare provider controls and model selection &#8594;</a>
+        <p><a href="/guides">Back to tutorials</a></p>
+      </article>
+    </div>
+  </div>
+</section>

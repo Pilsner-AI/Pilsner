@@ -21,11 +21,11 @@
       <article id="provider-choices">
         <h2>Compare the controls each agent offers.</h2>
         <ul>
-          <li><strong>Codex (<code>codex</code>).</strong> Discovers models and their reasoning options through the Codex app server. Plan and speed choices depend on what the app server advertises.</li>
-          <li><strong>Claude Code (<code>claude</code>).</strong> Uses configured model entries. Pilsner passes supported effort levels and permission modes to the CLI; it doesn't expose every Claude control.</li>
-          <li><strong>OpenCode (<code>opencode</code>).</strong> Uses model IDs such as <code>vendor/model</code>. Thinking variants belong to a particular model. Plain discovery can list models even when it can't list variants.</li>
-          <li><strong>Pi (<code>pi</code>) and Oh My Pi (<code>omp</code>).</strong> Both query their CLI for models and confirm an explicit thinking level before sending a prompt. Oh My Pi is disabled by default.</li>
-          <li><strong>ACP agents.</strong> The built-in Copilot profile uses the Agent Client Protocol. Custom profiles specify a trusted command and <code>adapter: acp</code> under <code>providers</code> in the host's <code>config.json</code>. Custom discovery requires <code>probe: true</code>; available controls depend on the agent.</li>
+          <li><strong><a href="/providers/codex">Codex</a> (<code>codex</code>).</strong> Discovers models and their reasoning options through the Codex app server. Plan and speed choices depend on what the app server advertises.</li>
+          <li><strong><a href="/providers/claude-code">Claude Code</a> (<code>claude</code>).</strong> Uses configured model entries. Pilsner passes supported effort levels and permission modes to the CLI; it doesn't expose every Claude control.</li>
+          <li><strong><a href="/providers/opencode">OpenCode</a> (<code>opencode</code>).</strong> Uses model IDs such as <code>vendor/model</code>. Thinking variants belong to a particular model. Plain discovery can list models even when it can't list variants.</li>
+          <li><strong><a href="/providers/pi">Pi</a> (<code>pi</code>) and Oh My Pi (<code>omp</code>).</strong> Both query their CLI for models and confirm an explicit thinking level before sending a prompt. Oh My Pi is disabled by default.</li>
+          <li><strong><a href="/providers/acp">ACP agents</a>.</strong> The built-in <a href="/providers/copilot">Copilot profile</a> uses the Agent Client Protocol. Custom profiles specify a trusted command and <code>adapter: acp</code> under <code>providers</code> in the host's <code>config.json</code>. Custom discovery requires <code>probe: true</code>; available controls depend on the agent.</li>
         </ul>
       </article>
       <article id="provider-models">
@@ -35,6 +35,7 @@
 pilsner provider refresh --workspace WORKSPACE_ID codex
 pilsner provider models codex --thinking
 pilsner run --workspace WORKSPACE_ID --provider codex --model MODEL_ID "Review the search tests"</code></pre>
+        <a href="/providers/choosing-a-model">Choose a model for a real task &#8594;</a>
       </article>
       <article id="provider-troubleshooting">
         <h2>Check availability before retrying.</h2>

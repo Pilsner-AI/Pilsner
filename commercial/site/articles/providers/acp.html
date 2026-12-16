@@ -1,0 +1,35 @@
+<section data-page="/providers/acp" hidden class="subpage shell guide" aria-labelledby="provider-acp-title">
+  <header class="page-head">
+    <p class="eyebrow">FIELD GUIDE / PROVIDERS</p>
+    <h1 id="provider-acp-title">Configure a trusted ACP provider<span class="period">.</span></h1>
+    <p class="intro">Add an agent that speaks Agent Client Protocol v1 without switching your other profiles. Pilsner is in preview; public builds are pending and the browser demo uses sample data.</p>
+  </header>
+  <div class="docs">
+    <nav aria-label="On this page">
+      <a href="#provider-acp-prepare">01 / Define the command</a>
+      <a href="#provider-acp-run">02 / Try the default</a>
+      <a href="#provider-acp-troubleshoot">03 / Opt into discovery</a>
+    </nav>
+    <div class="prose">
+      <article id="provider-acp-prepare">
+        <h2>Start with a profile that does not probe.</h2>
+        <p>Add the following entry alongside existing providers in the daemon's <code>config.json</code>. Replace the command with a trusted executable on that host; use the provider's documented arguments if it needs a flag to enter ACP mode. Do not copy client-side credentials into this file.</p>
+        <pre><code>{"providers":{"reviewer":{"adapter":"acp","command":"/opt/team/reviewer","probe":false}}}</code></pre>
+      </article>
+      <article id="provider-acp-run">
+        <h2>Reload and send a small text prompt.</h2>
+        <p>Reload the daemon, check the new profile, and use a workspace the agent is allowed to read. First try the profile without a model, mode, or thinking override. A custom profile name is the string you pass to <code>--provider</code>.</p>
+        <pre><code>pilsner daemon reload
+pilsner provider diagnostic reviewer
+pilsner run --workspace WORKSPACE_ID --provider reviewer \
+  "Read the contributor guide and list the commands for running tests."</code></pre>
+      </article>
+      <article id="provider-acp-troubleshoot">
+        <h2>Check the controls that the session offers.</h2>
+        <p>Set <code>probe: true</code>, reload, and run <code>pilsner provider refresh --workspace WORKSPACE_ID reviewer</code> to opt into discovery. The host opens an empty ACP session without sending a prompt. Its selections depend on what the session advertises and confirms; a probe cannot install the executable or sign it in.</p>
+        <p>If the profile appears but discovery is empty, check the configured command, arguments, and working directory on the host. After a failed refresh, older results may still be shown. For the built-in example, see <a href="/providers/copilot">Copilot through ACP</a>.</p>
+        <a href="/#workspace">Explore the sample workspace &#8594;</a>
+      </article>
+    </div>
+  </div>
+</section>

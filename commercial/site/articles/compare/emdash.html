@@ -1,0 +1,32 @@
+<section data-page="/compare/emdash" hidden class="subpage shell guide" aria-labelledby="compare-emdash-title">
+  <header class="page-head">
+    <p class="eyebrow"><span></span> FIELD GUIDE / COMPARISONS</p>
+    <h1 id="compare-emdash-title">Pilsner vs Emdash</h1>
+    <p class="intro">A weekly maintenance task is a useful way to compare Emdash Classic with Pilsner's approach. Decide whether the scheduled run should create a fresh branch or inspect one checkout you approve in advance.</p>
+  </header>
+  <div class="docs">
+    <nav aria-label="On this page">
+      <a href="#compare-emdash-workflow">01 / Set up the weekly check</a>
+      <a href="#compare-emdash-tradeoffs">02 / Check what stays on the host</a>
+      <a href="#compare-emdash-choice">03 / Choose the schedule</a>
+    </nav>
+    <div class="prose">
+      <article id="compare-emdash-workflow">
+        <h2>Keep a dependency review away from your feature branch.</h2>
+        <p>In Emdash Classic, schedule a weekly prompt to identify stale dependencies and summarize which upgrades need tests. Choose the project, agent, and a new worktree if the run might edit files. For read-only reporting, use an existing workspace only if you intend the agent to see its current changes. Classic works on macOS, Windows, and Linux, and detects installed coding tools including Claude Code, Codex, and OpenCode.</p>
+        <p>Classic can also schedule the task on a remote project's machine. Its Workspace Server can run the schedule while the desktop is disconnected, provided the machine, runtime, and required credentials remain available.</p>
+      </article>
+      <article id="compare-emdash-tradeoffs">
+        <h2>Separate desktop privacy from the team offering.</h2>
+        <p>Classic's README says it stores app state in local SQLite and does not send code or chats to Emdash. Your selected agent CLI can still send context to its own model provider. Emdash also advertises a separate team offering with customer infrastructure or Emdash cloud and Slack, Linear, and GitHub handoffs. Its announcement describes that offering as early access.</p>
+        <p>Pilsner is in development. Its <a href="/hub">Hub guide</a> describes saving a shared checklist with the repository and pairing it with a worker allowed to use a specific checkout. In the <a href="/#workspace">public demo</a>, inspect sample changes and terminal output without connecting a repository.</p>
+      </article>
+      <article id="compare-emdash-choice">
+        <h2>Decide where you'll edit the instructions next week.</h2>
+        <p>Consider Classic if project-local scheduling, a desktop history of runs, and the option of a new worktree each time fit your routine. Explore Pilsner's guide if you prefer the checklist to live beside the code and want to review the worker's workspace grant before turning the schedule on.</p>
+        <p>Official sources checked December 16, 2026: <a href="https://github.com/generalaction/emdash">Emdash Classic README</a>, <a href="https://emdash.com/docs/automations.md">Classic scheduling</a>, <a href="https://emdash.com/docs/providers.md">providers</a>, <a href="https://emdash.com/">team offering</a>, <a href="https://emdash.com/blog/whats-next-for-emdash">early access announcement</a>.</p>
+        <a href="/compare">Compare other tools &#8594;</a>
+      </article>
+    </div>
+  </div>
+</section>

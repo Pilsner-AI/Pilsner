@@ -13,7 +13,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M2.05, M2.17 Agent reload | Pending | Coordinator | Scoped CLI, interruption, held queue, concurrent graphical recovery and plain text Codex suffix passed. Qualify native accounts, tool-rich and other provider histories. |
 | M2.17 Agent run | Active | Coordinator, CLI and journey workers | Add scoped launch, explicit output, title, label and wait deadline support with raw receipt compatibility; verify denial and keyed replay. |
 | M2.20 Watch storage | Active | Coordinator | Move checkpoint disk waits off async workers. Verify ordering, cancellation, restart and unsubscribe. |
-| M0.08 CI | Active | Coordinator | Clone moved to Node job in 1a48970. Run 49852900911 hit the tunnel TERM fixture race. Fix 831eefc passed all three cases and 40 repeats. Verify the next main run. |
+| M0.08 CI | Active | Coordinator | Main e5487c9 passed all ten jobs in run 49857256448 after the tunnel fixture fix. Verify subsequent pushes. |
 | M5.16 Hub CLI | Pending | Coordinator | Local sign-in, interactive runs, guided mode selection, exact connector grants and restart passed. Qualify native providers, legacy workflows and live services. |
 | M5.03, M5.04 Hub enrollment | Pending | Coordinator | One-use tokens, permission revisions, job interruption, stale connector exit and lost replies passed on Linux. Qualify remote targets, upstream daemon socket and other OS credential stores. |
 | M5.05 Public API | Pending | Coordinator | Project model, mode and thinking choices passed across revisions, restart and dispatch on SQLite and PostgreSQL. Provider-backed resource discovery remains open. |
@@ -48,11 +48,16 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M3.02, M3.12 Desktop | Pending | Coordinator | Linux launch, draft recovery and live daemon restart passed. Qualify native sandboxed installers and fault recovery on other platforms. |
 | M4.13 Client import | Blocked | Coordinator | Neither pinned release exposes a supported draft or layout export. Keep both stores intact and define a verified export path before import. |
 | Operations: Hermes | Deferred | Owner | Provision bot access on a separate machine when requested. No agent or Send As grant is currently required. |
-| M8.09 Website | Ready for preview | Coordinator | LAN preview 06 on port 47862: nine public pages, review walkthrough and machine counter. Chromium, Firefox and WebKit passed at five widths. Production launch awaits release decisions. |
+| M8.09 Website | Live | Coordinator | Production 04: 45 routes and 12 assets matched over HTTPS. LAN preview 10 verified on port 47862. GA4 deferred by owner. |
+| M8.09 Operations guides | Active | Coordinator and editorial worker | Publish host selection, workspace isolation, team pilot and incident handoff guides with cross-links and browser checks. |
+| M5.14 Calendar presets | Active | Hub worker | Verify minute and hour choices against the pinned form, timezone boundaries and saved trigger behavior. |
+| M2.16 Grok account usage | Active | Usage worker | Complete the fixed endpoint adapter with a synthetic local fixture and explicit host configuration. |
 | M2.13, M2.17 Permission options | Pending | Coordinator | Qualify live vendors and additional providers. Protect secret entries; Claude interactive permission support is separate. |
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
+
+- M8.09: site-live-04.log, site-preflight-04.log, site-build-10.log and site-preview-10-lan.log cover production metadata, deployment, Chromium across five widths and LAN routing.
 
 - M5.05, M5.07, M5.16: schema 12 installed one shared project revision for multiple workflows. SQLite upgrade, atomic rejection, independent routing and restart passed. See evidence/hub-multifile-02.log, evidence/hub-multifile-activity-01.log and evidence/hub-multifile-postgres-01.log.
 - M5.07: schema 11 and the polling connector enforce opted-in idle deadlines. The Hub and connector passed 71 Rust tests, the project journey, browser checks and 19 PostgreSQL cases. See evidence/hub-idle-cleanup-01.log, evidence/hub-idle-details-01.log and evidence/hub-idle-postgres-02.log.

@@ -1,0 +1,33 @@
+<section data-page="/guides/queue-and-steer" hidden class="subpage shell guide" aria-labelledby="guide-queue-and-steer-title">
+  <header class="page-head">
+    <p class="eyebrow"><span></span> FIELD GUIDE / TUTORIALS</p>
+    <h1 id="guide-queue-and-steer-title">Queue or steer a follow-up<span class="period">.</span></h1>
+    <p class="intro">Decide whether a new instruction needs to wait, guide a running turn, or replace work that should stop.</p>
+  </header>
+  <div class="docs">
+    <nav aria-label="On this page">
+      <a href="#guide-queue-and-steer-queue">01 / Queue the next task</a>
+      <a href="#guide-queue-and-steer-steer">02 / Steer while work is active</a>
+      <a href="#guide-queue-and-steer-stop">03 / Stop when necessary</a>
+    </nav>
+    <div class="prose">
+      <article id="guide-queue-and-steer-queue">
+        <h2>Let the active turn finish first.</h2>
+        <p>Say an agent is running the offline map tests and you want it to document the new error message afterward. Queue a separate prompt. In a development build, <code>--no-wait</code> returns a delivery receipt rather than waiting for the answer.</p>
+        <pre><code>pilsner send AGENT_ID "Document the cache-miss error after the tests" --behavior queue --no-wait
+pilsner queue list AGENT_ID</code></pre>
+      </article>
+      <article id="guide-queue-and-steer-steer">
+        <h2>Use steering when the current approach needs a correction.</h2>
+        <p>Suppose the agent treats a server error as though the device were offline. Try a steering message so it can adjust the current turn. Support depends on the provider. If the provider cannot steer, Pilsner can queue the instruction instead, so check the conversation before assuming it took effect.</p>
+        <pre><code>pilsner send AGENT_ID "Use the cache only when the device is offline" --behavior steer --no-wait</code></pre>
+      </article>
+      <article id="guide-queue-and-steer-stop">
+        <h2>Make interruption a deliberate choice.</h2>
+        <p>If the active work should stop, use <code>pilsner stop AGENT_ID</code> and inspect the checkout before resuming. A normal interactive human send interrupts an active turn by default; specify the behavior when timing matters. Stopping a turn does not undo file edits it already made.</p>
+        <a href="/guides/resume-a-session">Find the existing conversation &#8594;</a>
+        <p><a href="/guides">Back to tutorials</a></p>
+      </article>
+    </div>
+  </div>
+</section>

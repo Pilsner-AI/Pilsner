@@ -1,0 +1,35 @@
+<section data-page="/providers/copilot" hidden class="subpage shell guide" aria-labelledby="provider-copilot-title">
+  <header class="page-head">
+    <p class="eyebrow">FIELD GUIDE / PROVIDERS</p>
+    <h1 id="provider-copilot-title">Use GitHub Copilot through ACP<span class="period">.</span></h1>
+    <p class="intro">Start with an authenticated Copilot CLI and its own defaults. Add discovery only if you need to see the session's available controls. Pilsner is in preview; the public demo uses sample data while public builds are pending.</p>
+  </header>
+  <div class="docs">
+    <nav aria-label="On this page">
+      <a href="#provider-copilot-prepare">01 / Check the profile</a>
+      <a href="#provider-copilot-run">02 / Start a review</a>
+      <a href="#provider-copilot-troubleshoot">03 / Inspect choices</a>
+    </nav>
+    <div class="prose">
+      <article id="provider-copilot-prepare">
+        <h2>Confirm the Copilot executable without launching it.</h2>
+        <p>Install and authenticate the GitHub Copilot CLI as the daemon's user. Pilsner's built-in <code>copilot</code> profile starts that CLI with <code>--acp</code>. Authentication in your GitHub browser session or in a different host account is not a substitute for the CLI's own sign-in.</p>
+        <pre><code>pilsner provider diagnostic copilot
+pilsner provider ls --workspace WORKSPACE_ID</code></pre>
+      </article>
+      <article id="provider-copilot-run">
+        <h2>Test the default conversation first.</h2>
+        <p>Use a registered workspace. Keep the first question text-only and small enough that you can check the result by reading the workflow file.</p>
+        <pre><code>pilsner run --workspace WORKSPACE_ID --provider copilot \
+  "Read the repository CI workflow. Which step runs unit tests, and what command does it use?"</code></pre>
+      </article>
+      <article id="provider-copilot-troubleshoot">
+        <h2>Enable discovery only when you want it.</h2>
+        <p>Copilot model discovery is off by default. To opt in, add this complete profile to the host's <code>config.json</code>, preserving other settings. The new profile replaces the built-in entry, so keep the ACP argument. Run <code>pilsner daemon reload</code>, then <code>pilsner provider refresh --workspace WORKSPACE_ID copilot</code>. A probe opens an empty ACP session without sending a prompt.</p>
+        <pre><code>{"providers":{"copilot":{"adapter":"acp","command":"copilot","args":["--acp"],"probe":true}}}</code></pre>
+        <p>If discovery is empty or a launch refuses an explicit option, verify that the installed CLI supports ACP and that sign-in works on the host. Omit overrides until the session advertises them. See the <a href="/providers/acp">custom ACP guide</a>.</p>
+        <a href="/#workspace">Explore the sample workspace &#8594;</a>
+      </article>
+    </div>
+  </div>
+</section>

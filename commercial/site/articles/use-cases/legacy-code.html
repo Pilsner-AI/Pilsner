@@ -1,0 +1,30 @@
+<section data-page="/use-cases/legacy-code" hidden class="subpage shell guide" aria-labelledby="use-case-legacy-code-title">
+  <header class="page-head">
+    <p class="eyebrow"><span></span> FIELD GUIDE / USE CASES</p>
+    <h1 id="use-case-legacy-code-title">Make a small change to unfamiliar code</h1>
+    <p class="intro">Before replacing an old function, learn which behavior callers still rely on. A test that preserves a surprising result can make a small refactor much easier to review.</p>
+  </header>
+  <div class="docs">
+    <nav aria-label="On this page">
+      <a href="#use-case-legacy-code-scenario">01 / Trace the callers</a>
+      <a href="#use-case-legacy-code-prompt">02 / Sample prompt</a>
+      <a href="#use-case-legacy-code-success">03 / Check equivalence</a>
+    </nav>
+    <div class="prose">
+      <article id="use-case-legacy-code-scenario">
+        <h2>Find the behavior worth preserving.</h2>
+        <p>An old route importer treats an empty elevation field differently from the value <code>0</code>. You need to simplify its parsing, but a downstream renderer may rely on that distinction. Find callers and fixtures first. Treat the odd behavior as part of the current contract until you have evidence to change it.</p>
+      </article>
+      <article id="use-case-legacy-code-prompt">
+        <h2>Ask for tests before a rewrite.</h2>
+        <p><strong>Sample prompt</strong></p>
+        <blockquote>Trace the route importer's elevation field to its callers. Add tests for a missing value, an explicit zero, and an invalid value. Record what the current code returns for each. Propose a parsing-only refactor that keeps those results, and explain any behavior you cannot confirm. Do not change the data format.</blockquote>
+      </article>
+      <article id="use-case-legacy-code-success">
+        <h2>Compare the same inputs on both versions.</h2>
+        <p>Run the new tests against the old implementation before reviewing the refactor. The same inputs should pass before and after, including the invalid value. If a test exposes an existing bug, record it separately so the refactor doesn't silently become a behavior change. The public demo gives you a sample branch and diff to practice this kind of review.</p>
+        <p><a href="/#workspace">Open the Atlas sample demo</a> or <a href="/use-cases">browse the other use cases</a>. Pilsner downloads aren't available yet.</p>
+      </article>
+    </div>
+  </div>
+</section>

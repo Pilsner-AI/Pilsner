@@ -1,0 +1,35 @@
+<section data-page="/providers/choosing-a-model" hidden class="subpage shell guide" aria-labelledby="provider-choosing-a-model-title">
+  <header class="page-head">
+    <p class="eyebrow">FIELD GUIDE / PROVIDERS</p>
+    <h1 id="provider-choosing-a-model-title">Choose a model for the task<span class="period">.</span></h1>
+    <p class="intro">Start with the models the execution host can actually use. Change one setting at a time so you can tell what made the difference. Pilsner is in preview; public builds are pending and the demo uses sample data.</p>
+  </header>
+  <div class="docs">
+    <nav aria-label="On this page">
+      <a href="#provider-choosing-a-model-prepare">01 / Read the host catalog</a>
+      <a href="#provider-choosing-a-model-run">02 / Compare like with like</a>
+      <a href="#provider-choosing-a-model-troubleshoot">03 / Recover from a rejection</a>
+    </nav>
+    <div class="prose">
+      <article id="provider-choosing-a-model-prepare">
+        <h2>Find the ID behind the display name.</h2>
+        <p>Run the list command for the workspace you're using. Refresh only the provider you want to check. The models view shows IDs and, when available, the thinking controls for each model. Use the exact model ID in commands; a friendly display name may not resolve.</p>
+        <pre><code>pilsner provider ls --workspace WORKSPACE_ID
+pilsner provider refresh --workspace WORKSPACE_ID codex
+pilsner provider models codex --thinking</code></pre>
+      </article>
+      <article id="provider-choosing-a-model-run">
+        <h2>Use an observable result.</h2>
+        <p>Ask for the same short test review with the provider's default and then with an explicitly selected model. Keep the prompt and checkout fixed. Compare whether each reply points to the right assertion and identifies a missing case; speed alone cannot tell you whether either reply was useful.</p>
+        <pre><code>pilsner run --workspace WORKSPACE_ID --provider codex --model MODEL_ID \
+  "Read the search tests. What proves an exact title ranks first? Do not edit files."</code></pre>
+      </article>
+      <article id="provider-choosing-a-model-troubleshoot">
+        <h2>Remove one override at a time.</h2>
+        <p>Leave <code>--thinking</code> unset to use the provider's default. A visible model does not mean every mode, effort level, or speed tier is supported. <a href="/providers/opencode">OpenCode variants</a> are model-specific, and ACP capabilities come from the live session. If discovery fails after a sign-in or CLI change, the previous catalog can still be visible.</p>
+        <p>Check the provider diagnostic, sign in as the daemon's user, and refresh before retrying. Subscription access and usage limits are still set by your provider. See the <a href="/providers">provider overview</a> for launch differences.</p>
+        <a href="/#workspace">Explore the sample workspace &#8594;</a>
+      </article>
+    </div>
+  </div>
+</section>
