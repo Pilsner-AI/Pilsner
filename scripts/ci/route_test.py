@@ -1,4 +1,6 @@
+import re
 import unittest
+from pathlib import Path
 from route import PRIVATE, everything, select
 
 
@@ -22,6 +24,25 @@ class Routing(unittest.TestCase):
 
     def test_index_journey_requires_the_node_enabled_job(self):
         self.assertTrue(select(["tests/index_journey.py"])["web"])
+        self.assertTrue(select(["tests/project_suggestions_journey.py"])["web"])
+
+    def test_rust_compiler_matches_build_and_deployment_images(self):
+        root = Path(__file__).resolve().parents[2]
+        pin = (root / "rust-toolchain.toml").read_text()
+        versions = re.findall(r'^channel = "(\d+\.\d+\.\d+)"$', pin, re.M)
+        self.assertEqual(len(versions), 1)
+        for name in (
+            "scripts/ci/Dockerfile", "scripts/ci/Dockerfile.community",
+            "scripts/ci/export.sh", "scripts/ci/rust.sh", "scripts/ci/web.sh",
+            "deploy/community/Dockerfile", "deploy/enterprise/Dockerfile",
+            "deploy/enterprise/Dockerfile.managed-host",
+            ".github/workflows/dependency-submission.yml",
+        ):
+            pins = re.findall(
+                r"(?:rust:|--toolchain |RUSTUP_TOOLCHAIN=|(?:cargo|rustc) \+)(\d+\.\d+\.\d+)",
+                (root / name).read_text(),
+            )
+            self.assertEqual(set(pins), set(versions), name)
 
     def test_enterprise_library_checks_all_dependent_private_workspaces(self):
         self.assertEqual(select(["enterprise/src/lib.rs"])["private"], list(PRIVATE))

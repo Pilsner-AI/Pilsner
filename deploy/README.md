@@ -2,7 +2,7 @@
 
 These artifacts build and run the Rust host, Hub, relay, and Enterprise management service on Linux. Use dedicated deployment accounts and a separate directory for each service. The examples bind published Compose ports to the host's loopback interface. Use a trusted TLS reverse proxy or VPN for remote access. The Hub and relay expose HTTP inside their containers; the host and relay use WebSockets and need an upgrade-capable proxy. Do not expose the Enterprise management service directly to an untrusted network.
 
-The images use the repository's Rust 1.97.1 toolchain and checked-in lockfiles. Runtime containers run as numeric UID/GID 10001, with no capabilities and a read-only root filesystem in Compose and Helm. The Dockerfiles accept `RUST_IMAGE`, `DEBIAN_IMAGE`, and `CARGO_BUILD_JOBS`; pin base images by digest for repeatable deployment and rebuild them for security updates.
+The images use the repository's Rust 1.100.1 toolchain and checked-in lockfiles. Runtime containers run as numeric UID/GID 10001, with no capabilities and a read-only root filesystem in Compose and Helm. The Dockerfiles accept `RUST_IMAGE`, `DEBIAN_IMAGE`, and `CARGO_BUILD_JOBS`; pin base images by digest for repeatable deployment and rebuild them for security updates.
 
 ## Compose: Community
 

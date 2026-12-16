@@ -24,7 +24,7 @@ The private integration branch is main. Assign independent GPT-6.2-Sol tasks in
 isolated worktrees. The coordinator owns integration, root manifests and lockfiles,
 and verifies changes before pushing. No release publishing from development jobs.
 
-Run Rust 1.97.1. Keep test homes and ports isolated from real user services. Never
+Run Rust 1.100.1. Keep test homes and ports isolated from real user services. Never
 start a developer's provider, access a real agent transcript, replace a checkout,
 or modify an existing Paseo installation in a fixture. Test with temporary homes,
 synthetic providers and loopback ports. Never put credentials or release keys in Git.

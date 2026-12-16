@@ -32,7 +32,8 @@ def select(paths):
         elif path.startswith("tests/"):
             enable("core", "export")
             if path in {
-                "tests/index_journey.py", "tests/cli_deadlines.py", "tests/rewind_provider.py",
+                "tests/index_journey.py", "tests/project_suggestions_journey.py",
+                "tests/cli_deadlines.py", "tests/rewind_provider.py",
                 "tests/mcp_voice_journey.py", "tests/dictation_journey.py",
                 "tests/live_voice_journey.py", "tests/mcp_fixture.py",
                 "tests/home_recovery_journey.py", "tests/home_recovery_wire.mjs",

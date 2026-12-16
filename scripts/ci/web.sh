@@ -13,13 +13,13 @@ case "$mode" in
     if [[ "$CHECK_WEB" == true ]]; then
         cp -a /source/apps/desktop /work/apps/
         cp -a /source/{Cargo.toml,Cargo.lock,LICENSE,LICENSE-APACHE,NOTICE,crates,tests} /work/
-        cargo +1.97.1 fetch --locked
+        cargo +1.100.1 fetch --locked
     fi
     if [[ "$CHECK_BILLING_WEB" == true ]]; then
         mkdir -p commercial
         cp -a /source/enterprise .
         cp -a /source/commercial/{billing,site} commercial/
-        cargo +1.97.1 fetch --locked --manifest-path commercial/billing/Cargo.toml
+        cargo +1.100.1 fetch --locked --manifest-path commercial/billing/Cargo.toml
     fi
     ;;
   check)
@@ -49,7 +49,7 @@ case "$mode" in
         node apps/desktop/scripts/test-engine.cjs apps/desktop/resources/pilsner-client-engine.node \
             apps/workspace/packages/app/dist/pilsner-engine.wasm
         node apps/workspace/scripts/smoke-web.mjs
-        cargo +1.97.1 build --locked --offline -p pilsner-cli -p pilsner-terminal-worker -p pilsner-relay -p pilsner-automation -p pilsner-mcp -p pilsner-hub
+        cargo +1.100.1 build --locked --offline -p pilsner-cli -p pilsner-terminal-worker -p pilsner-relay -p pilsner-automation -p pilsner-mcp -p pilsner-hub
         PILSNER_PLAYWRIGHT_MODULE=/work/apps/workspace/node_modules/playwright \
             node crates/hub/tests/events-browser.mjs "$CARGO_TARGET_DIR/debug/pilsner-hub" /usr/bin/chromium
         TMPDIR=/tmp python3 -B tests/mcp_voice_journey.py "$CARGO_TARGET_DIR/debug/pilsner" --voice-codec apps/workspace/packages/protocol/dist/messages.js
@@ -86,11 +86,11 @@ case "$mode" in
         TMPDIR=/tmp python3 tests/index_journey.py "$CARGO_TARGET_DIR/debug/pilsner"
     fi
     if [[ "$CHECK_BILLING_WEB" == true ]]; then
-        rustc +1.97.1 --edition 2024 -Dwarnings commercial/site/preview.rs -o /work/pilsner-site
+        rustc +1.100.1 --edition 2024 -Dwarnings commercial/site/preview.rs -o /work/pilsner-site
         /work/pilsner-site /work/pilsner-static
         PILSNER_PLAYWRIGHT_MODULE=/work/apps/workspace/node_modules/playwright PILSNER_BROWSER_PATH=/usr/bin/chromium \
             node commercial/site/preview-test.cjs /work/pilsner-static/public
-        cargo +1.97.1 build --locked --offline --manifest-path commercial/billing/Cargo.toml
+        cargo +1.100.1 build --locked --offline --manifest-path commercial/billing/Cargo.toml
         PILSNER_PLAYWRIGHT_MODULE=/work/apps/workspace/node_modules/playwright PILSNER_BROWSER_PATH=/usr/bin/chromium \
             node commercial/site/browser-test.cjs "$CARGO_TARGET_DIR/debug/pilsner-billing"
     fi

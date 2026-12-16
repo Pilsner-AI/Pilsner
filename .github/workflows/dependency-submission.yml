@@ -18,7 +18,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 -B scripts/ci/check_storage.py
-          image=rust:1.97.1-bookworm
+          image=rust:1.100.1-bookworm
           source_volume=$(docker volume create)
           trap 'docker volume rm "$source_volume" >/dev/null' EXIT
           bash scripts/ci/source-volume.sh "$image" "$source_volume" dependencies

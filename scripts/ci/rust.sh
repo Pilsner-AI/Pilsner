@@ -35,27 +35,27 @@ case "$mode" in
         cp -a "/source/commercial/$workspace" commercial/
         if [[ "$workspace" == billing ]]; then
             cp -a /source/commercial/{site,issuer} commercial/
-            cargo +1.97.1 fetch --manifest-path commercial/issuer/Cargo.toml --locked
+            cargo +1.100.1 fetch --manifest-path commercial/issuer/Cargo.toml --locked
         fi
         ;;
     esac
-    cargo +1.97.1 fetch --manifest-path "$manifest" --locked
+    cargo +1.100.1 fetch --manifest-path "$manifest" --locked
     ;;
   check)
     export CARGO_NET_OFFLINE=true
-    cargo +1.97.1 fmt --manifest-path "$manifest" --all --check
-    cargo +1.97.1 clippy --manifest-path "$manifest" --locked --all-targets "${workspace_flags[@]}" "${features[@]}" -- -D warnings
-    cargo +1.97.1 test --manifest-path "$manifest" --locked "${workspace_flags[@]}" "${features[@]}"
+    cargo +1.100.1 fmt --manifest-path "$manifest" --all --check
+    cargo +1.100.1 clippy --manifest-path "$manifest" --locked --all-targets "${workspace_flags[@]}" "${features[@]}" -- -D warnings
+    cargo +1.100.1 test --manifest-path "$manifest" --locked "${workspace_flags[@]}" "${features[@]}"
     if [[ "$workspace" == billing ]]; then
         issuer_target="${CARGO_TARGET_DIR:-$PWD/target}/issuer-fixture"
-        cargo +1.97.1 build --manifest-path commercial/issuer/Cargo.toml --locked \
+        cargo +1.100.1 build --manifest-path commercial/issuer/Cargo.toml --locked \
             --target-dir "$issuer_target" --bin pilsner-issuer
         PILSNER_TEST_ISSUER_BINARY="$issuer_target/debug/pilsner-issuer" \
-            cargo +1.97.1 test --manifest-path "$manifest" --locked --test fulfillment -- \
+            cargo +1.100.1 test --manifest-path "$manifest" --locked --test fulfillment -- \
             --ignored --exact paid_outbox_recovers_lost_reply_and_redelivers_verified_license
     fi
     if [[ "$workspace" == core ]]; then
-        cargo +1.97.1 build --locked -p pilsner-cli -p pilsner-terminal-worker -p pilsner-relay -p pilsner-mcp -p pilsner-automation
+        cargo +1.100.1 build --locked -p pilsner-cli -p pilsner-terminal-worker -p pilsner-relay -p pilsner-mcp -p pilsner-automation
         python3 tests/host_journey.py target/debug/pilsner
         python3 -B tests/daemon_status_cli_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/daemon_config_cli_journey.py "$PWD/target/debug/pilsner"

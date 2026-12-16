@@ -1,6 +1,6 @@
-FROM rust:1.97.1-bookworm AS rust-base
+FROM rust:1.100.1-bookworm AS rust-base
 FROM rust-base AS rust-checks
-RUN rustup component add --toolchain 1.97.1 rustfmt clippy
+RUN rustup component add --toolchain 1.100.1 rustfmt clippy
 
 FROM node:22.23.3-bookworm AS node
 FROM rust-base AS web
@@ -12,4 +12,4 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && rm -rf /var/lib/apt/lists/* \
     && install -d /opt/google/chrome \
     && ln -s /usr/bin/chromium /opt/google/chrome/chrome \
-    && rustup target add --toolchain 1.97.1 wasm32-unknown-unknown
+    && rustup target add --toolchain 1.100.1 wasm32-unknown-unknown

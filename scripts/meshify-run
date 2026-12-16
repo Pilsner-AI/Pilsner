@@ -40,6 +40,7 @@ scratch="$local_data/scratch/$slot"
 container_tmp="$local_data/docker/fixtures/$slot"
 cargo="$build/cargo"
 target="$cargo/$slot"
+source_root="$checkout"
 target_parents=()
 # Cargo can treat an older checkout's local crates as fresh when two
 # worktrees use the same target directory. Share the registry only.
@@ -47,8 +48,20 @@ if [[ "$PWD" == "$build/worktrees/"* ]]; then
     tree=${PWD#"$build/worktrees/"}
     tree=${tree%%/*}
     [[ "$tree" =~ ^[a-zA-Z0-9._-]+$ && "$tree" != . && "$tree" != .. ]] || exit 64
+    source_root="$build/worktrees/$tree"
     target_parents=("$cargo/worktrees" "$cargo/worktrees/$tree")
     target="$cargo/worktrees/$tree/$slot"
+fi
+# Keep older worktrees on their original toolchain. An isolated installation
+# under Pilsner's build root takes precedence for its exact release only.
+rustup_dir=/srv/meshify/relocated/home/m/.rustup
+if [[ -f "$source_root/rust-toolchain.toml" ]]; then
+    release=$(sed -nE 's/^channel = "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' "$source_root/rust-toolchain.toml")
+    if [[ "$release" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && -d "$build/tools/rust-$release" ]]; then
+        rustup_dir="$build/tools/rust-$release"
+        verify "$rustup_dir"
+        verify "$rustup_dir/toolchains/$release-x86_64-unknown-linux-gnu/bin/rustc"
+    fi
 fi
 extra=()
 if [[ "${PILSNER_OFFLINE:-0}" == 1 ]]; then
@@ -97,7 +110,7 @@ exec bwrap --die-with-parent --ro-bind / / --proc /proc --dev /dev \
     --chdir "$(pwd -P)" --unsetenv SSH_AUTH_SOCK \
     --setenv PILSNER_BUILD_SLOT "$slot" \
     --setenv CARGO_HOME "$cargo/home" --setenv CARGO_TARGET_DIR "$target" \
-    --setenv CARGO_BUILD_JOBS 5 --setenv RUSTUP_HOME /srv/meshify/relocated/home/m/.rustup \
+    --setenv CARGO_BUILD_JOBS 5 --setenv RUSTUP_HOME "$rustup_dir" \
     --setenv XDG_CONFIG_HOME "$state/config" --setenv XDG_CACHE_HOME "$state/cache" \
     --setenv XDG_DATA_HOME "$state/data" --setenv XDG_STATE_HOME "$state/local" \
     --setenv XDG_RUNTIME_DIR "$state/run" --setenv npm_config_cache "$state/npm" \
