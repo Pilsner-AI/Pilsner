@@ -17,7 +17,7 @@ mod finish;
 mod fork_context;
 mod handoff;
 mod provider_switch;
-pub use directory::{WorkspacePage, WorkspaceRow};
+pub use directory::{TerminalPriorities, WorkspacePage, WorkspaceRow};
 pub use finish::FinishState;
 pub use provider_switch::switch_target;
 mod history;

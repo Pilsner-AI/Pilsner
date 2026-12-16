@@ -4,7 +4,10 @@ use rusqlite::{Row, params, params_from_iter, types::Value as Sql};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::path::{Component, PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Component, PathBuf},
+};
 
 pub(crate) const SYNC_ROW_LIMIT: usize = 65_536;
 const SYNC_BYTE_LIMIT: usize = 16 * 1024 * 1024;
@@ -25,6 +28,25 @@ pub(crate) fn check_sync_row(row: &Row<'_>, count: usize, bytes: &mut usize) -> 
         *bytes += len;
     }
     Ok(())
+}
+
+/// Live terminal status grouped by the owning workspace ID.
+#[derive(Clone, Default)]
+pub struct TerminalPriorities(BTreeMap<String, u8>);
+
+impl TerminalPriorities {
+    pub fn add(&mut self, workspace_id: &str, status: &str) {
+        let priority = match status {
+            "needs_input" => 0,
+            "running" => 2,
+            "attention" => 4,
+            _ => return,
+        };
+        self.0
+            .entry(workspace_id.to_owned())
+            .and_modify(|current| *current = (*current).min(priority))
+            .or_insert(priority);
+    }
 }
 
 #[derive(Debug)]
@@ -200,8 +222,9 @@ fn normalize_cwd(input: &str) -> Result<String> {
         .map_err(|_| anyhow::anyhow!("invalid workspace directory path"))
 }
 
-// The agent state and last activity are read from persisted state, never from a provider process.
+// Terminal reports supplement the persisted agent state by exact workspace ID.
 const BASE: &str = "
+    WITH terminal_priorities AS MATERIALIZED (SELECT key, value FROM json_each(?8))
     SELECT w.id,w.project_id,w.name,w.cwd,w.kind,w.archived,w.background,
            coalesce(p.custom_name,p.name),p.root,p.kind,w.metadata,
            nullif(max(coalesce(json_extract(w.metadata,'$.createdAt'),''),
@@ -212,7 +235,7 @@ const BASE: &str = "
                                 AND t.kind='user_message' AND t.retired_by IS NULL ORDER BY t.seq DESC LIMIT 1))
                                 FROM agents a WHERE a.workspace_id=w.id AND a.internal=0
                                 AND (w.background OR NOT a.background)),'')), '') AS activity,
-           coalesce((SELECT min(CASE
+           min(coalesce((SELECT min(CASE
                        WHEN a.id IN (SELECT value FROM json_each(?7)) OR a.status='needs_input' THEN 0
                        WHEN a.attention_reason='error' THEN 1
                        WHEN a.status='running' THEN 2
@@ -220,10 +243,11 @@ const BASE: &str = "
                        WHEN a.attention_reason='finished' OR a.status='attention' THEN 4
                        ELSE 5 END)
                      FROM agents a WHERE a.workspace_id=w.id AND a.archived=0 AND a.internal=0
-                       AND (w.background OR NOT a.background)),5) AS status_priority,
+                       AND (w.background OR NOT a.background)),5),coalesce(t.value,5)) AS status_priority,
            lower(w.name) AS name_sort, lower(w.project_id) AS project_sort,p.custom_name AS project_override,
            p.custom_icon_revision
     FROM workspaces w JOIN projects p ON p.id=w.project_id
+    LEFT JOIN terminal_priorities t ON t.key=w.id
     WHERE w.archived=0 AND (?1 OR w.background=0 OR w.id=?2)
        AND (?3 IS NULL OR w.project_id=?3)
        AND (?4 IS NULL OR w.cwd=?4 OR substr(w.cwd,1,length(?5))=?5)
@@ -235,7 +259,7 @@ fn select() -> String {
     )
 }
 
-fn parameters(filter: &Filter, id: Option<&str>, attention: &str) -> Vec<Sql> {
+fn parameters(filter: &Filter, id: Option<&str>, attention: &str, terminals: &str) -> Vec<Sql> {
     fn text(value: Option<&str>) -> Sql {
         value.map_or(Sql::Null, |value| Sql::Text(value.to_owned()))
     }
@@ -255,6 +279,7 @@ fn parameters(filter: &Filter, id: Option<&str>, attention: &str) -> Vec<Sql> {
         text(prefix.as_deref()),
         text(id),
         text(Some(attention)),
+        text(Some(terminals)),
     ]
 }
 
@@ -454,7 +479,16 @@ impl Store {
         request: &Value,
         attention: &[String],
     ) -> Result<WorkspacePage> {
+        self.workspace_directory_with_activity(request, attention, &TerminalPriorities::default())
+    }
+    pub fn workspace_directory_with_activity(
+        &self,
+        request: &Value,
+        attention: &[String],
+        terminals: &TerminalPriorities,
+    ) -> Result<WorkspacePage> {
         let attention = serde_json::to_string(attention)?;
+        let terminals = serde_json::to_string(&terminals.0)?;
         let request = Request::parse(request, true)?;
         let filter = &request.filter;
         let ranked = request.sort.is_empty() && filter.query.is_some();
@@ -498,7 +532,7 @@ impl Store {
         let mut entries = Vec::with_capacity(limit + 1);
         let mut next = None;
         'ranks: for current_rank in cursor.as_ref().map_or(0, |cursor| cursor.rank)..=max_rank {
-            let mut values = parameters(filter, None, &attention);
+            let mut values = parameters(filter, None, &attention, &terminals);
             let after = cursor
                 .as_ref()
                 .filter(|cursor| cursor.rank == current_rank)
@@ -579,13 +613,31 @@ impl Store {
         background: bool,
         attention: &[String],
     ) -> Result<Vec<WorkspaceRow>> {
+        self.workspace_sync_rows_with_activity(
+            background,
+            attention,
+            &TerminalPriorities::default(),
+        )
+    }
+
+    pub fn workspace_sync_rows_with_activity(
+        &self,
+        background: bool,
+        attention: &[String],
+        terminals: &TerminalPriorities,
+    ) -> Result<Vec<WorkspaceRow>> {
         let filter = Filter {
             include_background: background,
             ..Default::default()
         };
-        let mut values = parameters(&filter, None, &serde_json::to_string(attention)?);
+        let mut values = parameters(
+            &filter,
+            None,
+            &serde_json::to_string(attention)?,
+            &serde_json::to_string(&terminals.0)?,
+        );
         values.push(Sql::Integer((SYNC_ROW_LIMIT + 1) as i64));
-        let mut stmt = self.0.prepare_cached(&format!("{BASE} LIMIT ?8"))?;
+        let mut stmt = self.0.prepare_cached(&format!("{BASE} LIMIT ?9"))?;
         let mut rows = stmt.query(params_from_iter(values))?;
         let mut entries = Vec::new();
         let mut bytes = 0;
@@ -609,6 +661,20 @@ impl Store {
         request: &Value,
         attention: &[String],
     ) -> Result<Option<WorkspaceRow>> {
+        self.workspace_directory_member_with_activity(
+            id,
+            request,
+            attention,
+            &TerminalPriorities::default(),
+        )
+    }
+    pub fn workspace_directory_member_with_activity(
+        &self,
+        id: &str,
+        request: &Value,
+        attention: &[String],
+        terminals: &TerminalPriorities,
+    ) -> Result<Option<WorkspaceRow>> {
         let request = Request::parse(request, false)?;
         let mut stmt = self
             .0
@@ -617,6 +683,7 @@ impl Store {
             &request.filter,
             Some(id),
             &serde_json::to_string(attention)?,
+            &serde_json::to_string(&terminals.0)?,
         )))?;
         let entry = rows.next()?.map(row).transpose()?;
         Ok(entry.filter(|entry| rank(request.filter.query.as_deref(), entry).is_some()))

@@ -1,4 +1,4 @@
-use pilsner_storage::Store;
+use pilsner_storage::{Store, TerminalPriorities};
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 use std::path::Path;
@@ -199,4 +199,84 @@ fn mixed_sort_cursor_is_stable_and_member_ignores_the_page() {
         .unwrap()
         .unwrap();
     assert_eq!(row.project.id, "hidden");
+}
+
+#[test]
+fn terminal_activity_merges_by_workspace_id_before_status_paging() -> anyhow::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let path = tmp.path().join("host.db");
+    let store = dataset(&path);
+    Connection::open(&path)?.execute_batch(
+        "UPDATE workspaces SET cwd='/repo/a' WHERE id='inside';
+         INSERT INTO agents(id,workspace_id,provider,title,status,background,attention_reason,attention_at)
+         VALUES ('failed','similar','fixture','Failed','error',0,'error','2026-04-01T00:00:00Z');",
+    )?;
+    let mut terminals = TerminalPriorities::default();
+    for (id, status) in [
+        ("word", "attention"),
+        ("scattered", "attention"),
+        ("scattered", "needs_input"),
+        ("scattered", "running"),
+        ("similar", "running"),
+        ("hidden-id", "needs_input"),
+        ("archived-id", "needs_input"),
+        ("/repo/a", "needs_input"),
+        ("inside", "unknown"),
+    ] {
+        terminals.add(id, status);
+    }
+    let mut request =
+        json!({"sort":[{"key":"status_priority","direction":"asc"}],"page":{"limit":1}});
+    for (id, expected) in [
+        ("scattered", "needs_input"),
+        ("similar", "failed"),
+        ("word", "running"),
+        ("inside", "done"),
+    ] {
+        let page = store.workspace_directory_with_activity(&request, &[], &terminals)?;
+        assert_eq!(page.entries.len(), 1);
+        assert_eq!(page.entries[0].workspace.id, id);
+        assert_eq!(page.entries[0].status, expected);
+        assert_eq!(
+            store
+                .workspace_directory_member_with_activity(id, &request, &[], &terminals)?
+                .unwrap()
+                .status,
+            expected
+        );
+        request["page"]["cursor"] = json!(page.next);
+    }
+    assert!(request["page"]["cursor"].is_null());
+    assert_eq!(
+        store
+            .workspace_directory_member_with_activity(
+                "word",
+                &json!({}),
+                &["agent".into()],
+                &terminals
+            )?
+            .unwrap()
+            .status,
+        "needs_input"
+    );
+    assert_eq!(
+        store
+            .workspace_sync_rows_with_activity(false, &[], &terminals)?
+            .into_iter()
+            .find(|row| row.workspace.id == "scattered")
+            .unwrap()
+            .status,
+        "needs_input"
+    );
+    assert_eq!(
+        store.automation_workspace_with_activity("scattered", &[], &terminals)?["status"],
+        "needs_input"
+    );
+    let listed = store.automation_workspaces_with_activity(
+        &json!({"query":"hidden-id"}),
+        &[],
+        &terminals,
+    )?;
+    assert_eq!(listed["workspaces"][0]["workspaceId"], "hidden-id");
+    Ok(())
 }

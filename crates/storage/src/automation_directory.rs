@@ -1,4 +1,4 @@
-use crate::{Store, WorkspaceRow};
+use crate::{Store, TerminalPriorities, WorkspaceRow};
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Statement, params};
 use serde_json::{Map, Value, json};
@@ -97,6 +97,15 @@ impl Store {
 
     /// List MCP workspace summaries from the caller's read snapshot.
     pub fn automation_workspaces(&self, request: &Value, attention: &[String]) -> Result<Value> {
+        self.automation_workspaces_with_activity(request, attention, &TerminalPriorities::default())
+    }
+
+    pub fn automation_workspaces_with_activity(
+        &self,
+        request: &Value,
+        attention: &[String],
+        terminals: &TerminalPriorities,
+    ) -> Result<Value> {
         let request = request
             .as_object()
             .context("Expected a workspace list object")?;
@@ -136,14 +145,15 @@ impl Store {
             "workspace query is too long"
         );
 
-        let mut rows = self.workspace_sync_rows(background, attention)?;
+        let mut rows = self.workspace_sync_rows_with_activity(background, attention, terminals)?;
         // The upstream visibility filter makes an exception for exact workspace IDs.
         if !background && !query.is_empty() && !rows.iter().any(|row| row.workspace.id == query) {
             rows.extend(
-                self.workspace_directory_member_with_attention(
+                self.workspace_directory_member_with_activity(
                     query,
                     &json!({"includeBackground": true}),
                     attention,
+                    terminals,
                 )?
                 .filter(|row| row.workspace.background),
             );
@@ -185,13 +195,23 @@ impl Store {
 
     /// Inspect an active MCP workspace from the caller's read snapshot.
     pub fn automation_workspace(&self, id: &str, attention: &[String]) -> Result<Value> {
+        self.automation_workspace_with_activity(id, attention, &TerminalPriorities::default())
+    }
+
+    pub fn automation_workspace_with_activity(
+        &self,
+        id: &str,
+        attention: &[String],
+        terminals: &TerminalPriorities,
+    ) -> Result<Value> {
         let id = id.trim_matches(js_space);
         ensure!(!id.is_empty(), "Expected a workspace ID");
         let row = self
-            .workspace_directory_member_with_attention(
+            .workspace_directory_member_with_activity(
                 id,
                 &json!({"includeBackground": true}),
                 attention,
+                terminals,
             )?
             .with_context(|| format!("Workspace {id} not found"))?;
         let mut times = self.0.prepare_cached(WORKSPACE_TIMES)?;
