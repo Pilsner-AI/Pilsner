@@ -104,13 +104,15 @@ impl Subscriptions {
         ws: &mut WebSocket,
         id: &str,
         registered: bool,
+        snapshots: &project_icons::Snapshots,
     ) -> Result<()> {
         if self.listeners("project.update").next().is_some() {
             principal.check(h.policy.as_ref(), "project.list.request", &Value::Null)?;
             let key = id.to_owned();
             let scope = directory_sync::Scope::Projects;
+            let record = h.db.call(move |db| db.project(&key)).await?;
+            let item = project_icons::event(h, principal, &record, snapshots).await?;
             let mut index = scope.lock(h).await;
-            let item = project(&h.db.call(move |db| db.project(&key)).await?);
             let seq = index
                 .replace(id, Some(&item))
                 .context("project version limit")?;

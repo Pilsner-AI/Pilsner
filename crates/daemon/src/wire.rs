@@ -804,13 +804,6 @@ async fn handle(
             };
             Ok(frame("project.rename.response", payload))
         }
-        "project.list.request" => {
-            let projects = h.db.call(|db| db.projects()).await?;
-            Ok(frame(
-                "project.list.response",
-                json!({"projects":projects.iter().map(project).collect::<Vec<_>>()}),
-            ))
-        }
         "fetch_workspace_request" | "fetch_workspaces_request" | "fetch_agents_request" => {
             let payload = directory::fetch(h, m).await;
             principal.check(h.policy.as_ref(), kind, m)?;
@@ -864,6 +857,8 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
     let mut speech = tokio::task::JoinSet::<Value>::new();
     let mut probes = tokio::task::JoinSet::<Value>::new();
     let mut project_requests = tokio::task::JoinSet::<Value>::new();
+    let mut project_list = tokio::task::JoinSet::<Value>::new();
+    let icon_snapshots = project_icons::Snapshots::default();
     let mut status_requests = tokio::task::JoinSet::<(Value, Value)>::new();
     let mut provider_queries = tokio::task::JoinSet::<(Value, Value)>::new();
     let catalog_caps = Capabilities::from_client(&capabilities);
@@ -927,6 +922,10 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                 }
                 if send(&mut ws,frame).await.is_err(){break;}
             },
+            result=project_list.join_next(),if !project_list.is_empty()=>{
+                let Some(Ok(frame))=result else{break};
+                if authorized("project.list.request",&Value::Null).is_err() || send(&mut ws,frame).await.is_err(){break;}
+            },
             result=project_requests.join_next(),if !project_requests.is_empty()=>{
                 let Some(Ok(frame))=result else{break};
                 if authorized("connect", &Value::Null).is_err() || send(&mut ws,frame).await.is_err(){break;}
@@ -987,7 +986,10 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                 }
                 if let Some(id) = ev["projectChanged"].as_str() {
                     let registered = ev["registered"]==true;
-                    if subs.project_changed(&h,&principal,&mut ws,id,registered).await.is_err() ||
+                    if ev["iconReset"] == true {
+                        icon_snapshots.lock().unwrap_or_else(|e| e.into_inner()).invalidate(id);
+                    }
+                    if subs.project_changed(&h,&principal,&mut ws,id,registered,&icon_snapshots).await.is_err() ||
                         (!registered && archives.update(&h,&principal,&mut ws,None).await.is_err()) {break;}
                     continue;
                 }
@@ -1097,7 +1099,7 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                                 if let Some(reply) = project_icons::reject(m, text.len(), project_requests.len()) {
                                     if send(&mut ws,reply).await.is_err(){break;}
                                 } else {
-                                    project_requests.spawn(project_icons::reply(h.clone(), principal.clone(), m.clone()));
+                                    project_requests.spawn(project_icons::reply(h.clone(), principal.clone(), m.clone(), icon_snapshots.clone()));
                                 }
                                 continue;
                             }
@@ -1380,11 +1382,19 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                             if send(&mut ws,frame).await.is_err(){break;}
                             continue;
                         }
-                        if m.get("sync").is_some() && matches!(kind,"fetch_workspaces_request"|"fetch_agents_request"|"project.list.request") {
+                        if kind=="project.list.request" {
+                            if !project_list.is_empty() || text.len()>128*1024 {
+                                if send(&mut ws,protocol_error(&m["requestId"],"Project list unavailable; retry")).await.is_err(){break;}
+                            } else {
+                                project_list.spawn(project_icons::list(h.clone(),principal.clone(),m.clone(),icon_snapshots.clone()));
+                            }
+                            continue;
+                        }
+                        if m.get("sync").is_some() && matches!(kind,"fetch_workspaces_request"|"fetch_agents_request") {
                             let reply = match directory_sync::read(&h,m).await {
                                 Ok((mut data,seed)) => {
                                     if authorized(kind,m).is_err() { break; }
-                                    if m["subscribe"].is_object() && kind!="project.list.request" {
+                                    if m["subscribe"].is_object() {
                                         subs.directories.install(m,&mut data,subs.owned,seed);
                                     }
                                     session_frame(&kind.replace("request","response"),data)

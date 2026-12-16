@@ -1,17 +1,274 @@
 //! Host-side project icons; uploaded bytes never enter directory projections.
-use super::{Host, session_frame};
+use super::{Host, directory_sync, project, session_frame};
 use crate::{access::Principal, project_icon_image::validate};
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use pilsner_storage::Project;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{path::Path, sync::Arc};
+use std::{
+    collections::HashMap,
+    path::Path,
+    sync::{Arc, Mutex},
+};
 
 const SET: &str = "project.icon.set.request";
 const GET: &str = "project.icon.get.request";
 const LEGACY: &str = "project_icon_request";
 const LIMIT: usize = 512 * 1024;
+const MAX_SCANS: usize = 128;
+const MAX_CACHE_BYTES: usize = 1024 * 1024;
+const NONE: &str = "automatic:none:v1";
+
+#[derive(Default)]
+pub(super) struct Cache {
+    epoch: u64,
+    bytes: usize,
+    entries: HashMap<String, Observation>,
+}
+
+#[derive(Clone)]
+struct Observation {
+    root: String,
+    revision: String,
+    icon: Option<Arc<Value>>,
+}
+
+impl Observation {
+    fn bytes(&self) -> usize {
+        self.icon
+            .as_ref()
+            .and_then(|v| v["data"].as_str())
+            .map_or(0, str::len)
+    }
+}
+
+impl Cache {
+    fn insert(&mut self, id: String, observation: Observation) -> bool {
+        let old_bytes = self.entries.get(&id).map_or(0, Observation::bytes);
+        let bytes = self.bytes - old_bytes + observation.bytes();
+        if bytes > MAX_CACHE_BYTES
+            || (self.entries.len() == MAX_SCANS && !self.entries.contains_key(&id))
+        {
+            return false;
+        }
+        self.entries.insert(id, observation);
+        self.bytes = bytes;
+        true
+    }
+
+    pub(super) fn invalidate(&mut self, id: &str) {
+        self.epoch = self.epoch.wrapping_add(1);
+        if let Some(entry) = self.entries.remove(id) {
+            self.bytes -= entry.bytes();
+        }
+    }
+
+    fn get(&self, project: &Project) -> Option<Option<Arc<Value>>> {
+        self.entries
+            .get(&project.id)
+            .filter(|entry| entry.root == project.root)
+            .map(|entry| entry.icon.clone())
+    }
+}
+
+pub(super) type Snapshots = Arc<Mutex<Cache>>;
+type Rows = Vec<(String, Value)>;
+
+pub(super) struct Listing {
+    epoch: u64,
+    snapshots: Cache,
+    pub rows: Rows,
+}
+
+impl Listing {
+    pub(super) fn install(self, cache: &Snapshots) -> Result<()> {
+        let mut current = cache.lock().unwrap_or_else(|e| e.into_inner());
+        ensure!(
+            current.epoch == self.epoch,
+            "Project icons changed during the list; retry"
+        );
+        *current = self.snapshots;
+        Ok(())
+    }
+}
+
+fn discover(path: &str) -> Observation {
+    let mut mime = None;
+    let image = pilsner_workspaces::project_icons::discover(Path::new(path), |bytes| {
+        mime = validate(bytes, true);
+        mime.is_some()
+    });
+    let (revision, icon) = match image.zip(mime) {
+        Some((bytes, mime)) => {
+            let data = STANDARD.encode(bytes);
+            (
+                revision("automatic", mime, &data),
+                Some(Arc::new(json!({"mimeType":mime,"data":data}))),
+            )
+        }
+        None => (NONE.to_string(), None),
+    };
+    Observation {
+        root: path.to_owned(),
+        revision,
+        icon,
+    }
+}
+
+fn private_root(path: &Path, home: &Path) -> bool {
+    !path.is_absolute() || path.starts_with(home) || home.starts_with(path)
+}
+
+fn check_eligible(h: &Host, principal: &Principal, project: &Project, home: &Path) -> bool {
+    project.id.len() <= 256
+        && project.root.len() <= 8192
+        && !private_root(Path::new(&project.root), home)
+        && authorized(h, principal, GET, project).is_ok()
+}
+
+async fn observe(
+    h: Arc<Host>,
+    who: Principal,
+    snapshots: &Snapshots,
+    sequenced: bool,
+) -> Result<Listing> {
+    who.check(h.policy.as_ref(), "project.list.request", &Value::Null)?;
+    let epoch = snapshots.lock().unwrap_or_else(|e| e.into_inner()).epoch;
+    let permit = h
+        .project_edits
+        .clone()
+        .try_acquire_owned()
+        .context("Project icons busy; retry")?;
+    let home = tokio::fs::canonicalize(&h.home).await?;
+    let path = h.home.join("data/pilsner.db");
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        let rows = super::Store::read_snapshot(&path, |db| {
+            let mut projects = db.project_sync_rows()?;
+            if !sequenced {
+                projects.sort_unstable_by(|a, b| {
+                    a.custom_name
+                        .as_ref()
+                        .unwrap_or(&a.name)
+                        .cmp(b.custom_name.as_ref().unwrap_or(&b.name))
+                        .then(a.id.cmp(&b.id))
+                });
+            }
+            let mut eligible = Vec::with_capacity(MAX_SCANS);
+            for p in &projects {
+                if eligible.len() == MAX_SCANS {
+                    break;
+                }
+                if p.custom_icon_revision.is_none()
+                    && check_eligible(&h, &who, p, &home)
+                    && db.settings_project(&p.root)?.as_ref() == Some(&p.id)
+                {
+                    eligible.push(p.id.clone());
+                }
+            }
+            Ok((
+                projects,
+                eligible
+                    .into_iter()
+                    .collect::<std::collections::HashSet<_>>(),
+            ))
+        })?;
+        let mut snapshots = Cache {
+            epoch,
+            ..Default::default()
+        };
+        let mut result = Vec::with_capacity(rows.0.len());
+        for p in rows.0 {
+            let mut item = project(&p);
+            if rows.1.contains(&p.id) && authorized(&h, &who, GET, &p).is_ok() {
+                let observation = discover(&p.root);
+                let revision = observation.revision.clone();
+                if snapshots.insert(p.id.clone(), observation) {
+                    item["projectIconRevision"] = json!(revision);
+                }
+            }
+            result.push((p.id, item));
+        }
+        Ok(Listing {
+            epoch,
+            snapshots,
+            rows: result,
+        })
+    })
+    .await?
+}
+
+pub(super) async fn event(
+    h: &Host,
+    who: &Principal,
+    project_record: &Project,
+    snapshots: &Snapshots,
+) -> Result<Value> {
+    let mut item = project(project_record);
+    if project_record.custom_icon_revision.is_some() {
+        return Ok(item);
+    }
+    let Ok(permit) = h.project_edits.clone().try_acquire_owned() else {
+        return Ok(item);
+    };
+    let home = tokio::fs::canonicalize(&h.home).await?;
+    if !check_eligible(h, who, project_record, &home) {
+        return Ok(item);
+    }
+    let path = project_record.root.clone();
+    let activity_path = path.clone();
+    let active =
+        h.db.call(move |db| db.settings_project(&activity_path))
+            .await?;
+    if active.as_ref() != Some(&project_record.id) {
+        return Ok(item);
+    }
+    let epoch = snapshots.lock().unwrap_or_else(|e| e.into_inner()).epoch;
+    let observation = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        discover(&path)
+    })
+    .await?;
+    authorized(h, who, GET, project_record)?;
+    let revision = observation.revision.clone();
+    let mut cache = snapshots.lock().unwrap_or_else(|e| e.into_inner());
+    if epoch == cache.epoch && cache.insert(project_record.id.clone(), observation) {
+        item["projectIconRevision"] = json!(revision);
+    }
+    Ok(item)
+}
+
+pub(super) async fn list(
+    h: Arc<Host>,
+    who: Principal,
+    request: Value,
+    snapshots: Snapshots,
+) -> Value {
+    let result = async {
+        let sequenced = request.get("sync").is_some();
+        if sequenced {
+            directory_sync::validate_project_request(&request)?;
+        }
+        let mut listing = observe(h.clone(), who.clone(), &snapshots, sequenced).await?;
+        who.check(h.policy.as_ref(), "project.list.request", &request)?;
+        let rows = std::mem::take(&mut listing.rows);
+        let mut payload = json!({"requestId":request["requestId"]});
+        if sequenced {
+            let (projects, sync) = directory_sync::project_list(&h, &request["sync"], rows).await?;
+            payload["projects"] = Value::Array(projects);
+            payload["sync"] = sync;
+        } else {
+            payload["projects"] = Value::Array(rows.into_iter().map(|(_, row)| row).collect());
+        }
+        listing.install(&snapshots)?;
+        Ok::<_, anyhow::Error>(session_frame("project.list.response", payload))
+    }
+    .await;
+    result.unwrap_or_else(|e| session_frame("rpc_error", json!({
+        "requestId":request["requestId"],"requestType":"project.list.request","code":"invalid_request","error":e.to_string()
+    })))
+}
 
 pub(super) fn reject(m: &Value, bytes: usize, active: usize) -> Option<Value> {
     let string = |key: &str, max| {
@@ -72,13 +329,13 @@ fn answer(m: &Value, result: Result<Value>) -> Value {
     session_frame(kind, payload)
 }
 
-fn revision(mime: &str, data: &str) -> String {
+fn revision(source: &str, mime: &str, data: &str) -> String {
     let digest = Sha256::new()
         .chain_update(mime.as_bytes())
         .chain_update([0])
         .chain_update(data.as_bytes())
         .finalize();
-    format!("custom:{}", base16ct::lower::encode_string(&digest))
+    format!("{source}:{}", base16ct::lower::encode_string(&digest))
 }
 
 async fn resolve(h: &Host, m: &Value) -> Result<Project> {
@@ -111,10 +368,7 @@ async fn resolve(h: &Host, m: &Value) -> Result<Project> {
         .await?;
     let home = tokio::fs::canonicalize(&h.home).await?;
     let root = Path::new(&record.root);
-    ensure!(
-        root.is_absolute() && !root.starts_with(&home) && !home.starts_with(root),
-        "private path"
-    );
+    ensure!(!private_root(root, &home), "private path");
     Ok(record)
 }
 
@@ -137,13 +391,18 @@ fn decode(source: Value) -> Result<Option<(String, Vec<u8>)>> {
             ensure!(data.len() <= LIMIT.div_ceil(3) * 4, "too large");
             let bytes = STANDARD.decode(data)?;
             let mime = validate(&bytes, false).context("invalid image")?;
-            Ok(Some((revision(mime, data), bytes)))
+            Ok(Some((revision("custom", mime, data), bytes)))
         }
         _ => anyhow::bail!("invalid source"),
     }
 }
 
-async fn execute(h: Arc<Host>, who: Principal, m: &mut Value) -> Result<Value> {
+async fn execute(
+    h: Arc<Host>,
+    who: Principal,
+    m: &mut Value,
+    snapshots: Snapshots,
+) -> Result<Value> {
     let method = match m["type"].as_str() {
         Some(SET) => SET,
         Some(GET) => GET,
@@ -176,7 +435,11 @@ async fn execute(h: Arc<Host>, who: Principal, m: &mut Value) -> Result<Value> {
                 icon.as_ref()
                     .map(|(rev, data)| (rev.as_str(), data.as_slice())),
             )?;
-            let _ = events.send(json!({"projectChanged":id}));
+            snapshots
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .invalidate(&id);
+            let _ = events.send(json!({"projectChanged":id,"iconReset":true}));
             Ok(())
         })
         .await?;
@@ -192,28 +455,36 @@ async fn execute(h: Arc<Host>, who: Principal, m: &mut Value) -> Result<Value> {
     };
     let path = project.root.clone();
     let expected = project.custom_icon_revision.clone();
-    let result = tokio::task::spawn_blocking(move || -> Result<Value> {
-        let _permit = permit;
-        if let Some(bytes) = custom {
-            let mime = validate(&bytes, false).context("invalid stored icon")?;
-            let data = STANDARD.encode(bytes);
-            ensure!(
-                Some(revision(mime, &data)) == expected,
-                "icon revision mismatch"
-            );
-            return Ok(json!({"mimeType":mime,"data":data}));
-        }
-        let mut mime = None;
-        let image = pilsner_workspaces::project_icons::discover(Path::new(&path), |bytes| {
-            mime = validate(bytes, true);
-            mime.is_some()
-        });
-        Ok(match image {
-            Some(bytes) => json!({"mimeType":mime,"data":STANDARD.encode(bytes)}),
-            None => Value::Null,
+    let cached = if method == GET && expected.is_none() {
+        snapshots
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&project)
+    } else {
+        None
+    };
+    let result = if let Some(cached) = cached {
+        cached.as_deref().cloned().unwrap_or(Value::Null)
+    } else {
+        tokio::task::spawn_blocking(move || -> Result<Value> {
+            let _permit = permit;
+            if let Some(bytes) = custom {
+                let mime = validate(&bytes, false).context("invalid stored icon")?;
+                let data = STANDARD.encode(bytes);
+                ensure!(
+                    Some(revision("custom", mime, &data)) == expected,
+                    "icon revision mismatch"
+                );
+                return Ok(json!({"mimeType":mime,"data":data}));
+            }
+            Ok(discover(&path)
+                .icon
+                .as_deref()
+                .cloned()
+                .unwrap_or(Value::Null))
         })
-    })
-    .await??;
+        .await??
+    };
     let latest = resolve(&h, m).await?;
     ensure!(
         latest.id == project.id
@@ -225,7 +496,12 @@ async fn execute(h: Arc<Host>, who: Principal, m: &mut Value) -> Result<Value> {
     Ok(result)
 }
 
-pub(super) async fn reply(host: Arc<Host>, principal: Principal, mut request: Value) -> Value {
-    let result = execute(host, principal, &mut request).await;
+pub(super) async fn reply(
+    host: Arc<Host>,
+    principal: Principal,
+    mut request: Value,
+    snapshots: Snapshots,
+) -> Value {
+    let result = execute(host, principal, &mut request, snapshots).await;
     answer(&request, result)
 }

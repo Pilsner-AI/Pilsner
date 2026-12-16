@@ -127,16 +127,7 @@ async fn project_rows(h: &Host, scope: Scope) -> Result<Projection> {
         bytes: 0,
     };
     match scope {
-        Scope::Projects => {
-            let rows = tokio::task::spawn_blocking(move || {
-                Store::read_snapshot(&path, Store::project_sync_rows)
-            })
-            .await??;
-            for row in rows {
-                let value = project(&row);
-                projection.add(row.id, None, value)?;
-            }
-        }
+        Scope::Projects => anyhow::bail!("Use project icon projection for project lists"),
         Scope::Workspaces(bg) => {
             let attention = directory::attention(h).await;
             let rows = tokio::task::spawn_blocking(move || {
@@ -168,6 +159,26 @@ async fn project_rows(h: &Host, scope: Scope) -> Result<Projection> {
     Ok(projection)
 }
 
+pub(super) fn validate_project_request(m: &Value) -> Result<()> {
+    ensure!(
+        serde_json::to_vec(m)?.len() <= 128 * 1024,
+        "Directory request too large"
+    );
+    ensure!(Scope::parse(m)? == Scope::Projects, "Not a project list");
+    Ok(())
+}
+
+pub(super) async fn project_list(
+    h: &Host,
+    cursor: &Value,
+    rows: Vec<(String, Value)>,
+) -> Result<(Vec<Value>, Value)> {
+    let generation = Scope::Projects.generation(h).to_owned();
+    let cursor = cursor.clone();
+    let mut index = Scope::Projects.lock(h).await;
+    tokio::task::spawn_blocking(move || index.sync(&generation, &cursor, rows)).await?
+}
+
 pub(super) async fn read(h: &Host, m: &Value) -> Result<(Value, Seed)> {
     ensure!(
         serde_json::to_vec(m)?.len() <= 128 * 1024,
@@ -185,14 +196,10 @@ pub(super) async fn read(h: &Host, m: &Value) -> Result<(Value, Seed)> {
         .context("missing directory version")?;
     let mut payload = json!({"requestId":m["requestId"]});
     payload["sync"] = sync;
-    if scope == Scope::Projects {
-        payload["projects"] = Value::Array(items);
-    } else {
-        payload["entries"] = Value::Array(items);
-        payload["pageInfo"] = json!({"nextCursor":null,"prevCursor":null,"hasMore":false});
-        if matches!(scope, Scope::Workspaces(_)) {
-            payload["emptyProjects"] = json!([]);
-        }
+    payload["entries"] = Value::Array(items);
+    payload["pageInfo"] = json!({"nextCursor":null,"prevCursor":null,"hasMore":false});
+    if matches!(scope, Scope::Workspaces(_)) {
+        payload["emptyProjects"] = json!([]);
     }
     Ok((
         payload,
