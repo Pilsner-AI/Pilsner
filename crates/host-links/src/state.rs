@@ -1,5 +1,6 @@
 use crate::{
-    LinkClient, RelayEndpoint, Scope,
+    LinkClient, MetadataPatch, RelayEndpoint, Scope,
+    metadata::{MAX_METADATA_BYTES, decode as decode_metadata},
     protocol::{Invitation, check_name, new_secret, valid_id, valid_secret},
 };
 use anyhow::{Context, Result, ensure};
@@ -8,6 +9,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, pa
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
+    collections::BTreeMap,
     fs::{self, OpenOptions},
     path::Path,
     sync::{Arc, Mutex, MutexGuard},
@@ -18,7 +20,7 @@ use uuid::Uuid;
 const MAX_LABELS: i64 = 1024;
 const MAX_TTL: Duration = Duration::from_secs(7 * 24 * 3600);
 const OBSERVATION_TTL_MS: i64 = 60_000;
-const REGISTRY_VERSION: u32 = 2;
+const REGISTRY_VERSION: u32 = 3;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Device {
@@ -36,6 +38,13 @@ pub struct RegisteredHost {
     pub device_id: String,
     pub scope: Scope,
     pub label: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct HostDetails {
+    #[serde(flatten)]
+    pub registration: RegisteredHost,
+    pub metadata: BTreeMap<String, String>,
 }
 
 /// Credential-free view of a registration, suitable for host discovery.
@@ -497,12 +506,15 @@ impl Registry {
                      device_id TEXT NOT NULL, scope TEXT NOT NULL, secret TEXT NOT NULL);",
             )?;
         }
-        if version < REGISTRY_VERSION {
+        if version < 2 {
             tx.execute_batch(
                 "ALTER TABLE hosts ADD COLUMN label TEXT;
                  ALTER TABLE hosts ADD COLUMN observation INTEGER;
                  ALTER TABLE hosts ADD COLUMN observed_at INTEGER;",
             )?;
+        }
+        if version < 3 {
+            tx.execute_batch("ALTER TABLE hosts ADD COLUMN metadata TEXT NOT NULL DEFAULT '{}';")?;
             tx.pragma_update(None, "user_version", REGISTRY_VERSION)?;
         }
         tx.commit()?;
@@ -522,6 +534,43 @@ impl Registry {
     pub fn hosts(&self) -> Result<Vec<RegisteredHost>> {
         let db = lock(&self.db)?;
         read_hosts(&db, REGISTRY_VERSION)
+    }
+
+    /// Read an existing registration without creating or upgrading its registry.
+    pub fn inspect(private_dir: &Path, id: &str) -> Result<Option<HostDetails>> {
+        valid_id(id)?;
+        let Some((db, version)) = read_registry(private_dir)? else {
+            return Ok(None);
+        };
+        read_details(&db, version, id)
+    }
+
+    /// Edit only local display information. The transaction reads and writes the same snapshot.
+    pub fn update(
+        &self,
+        id: &str,
+        label: Option<Option<&str>>,
+        patch: MetadataPatch,
+    ) -> Result<Option<HostDetails>> {
+        valid_id(id)?;
+        if let Some(label) = label {
+            check_label(label)?;
+        }
+        let mut db = lock(&self.db)?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let Some(mut details) = read_details(&tx, REGISTRY_VERSION, id)? else {
+            return Ok(None);
+        };
+        if let Some(label) = label {
+            details.registration.label = label.map(str::to_owned);
+        }
+        let encoded = patch.apply(&mut details.metadata)?;
+        tx.execute(
+            "UPDATE hosts SET label=?1,metadata=?2 WHERE id=?3",
+            params![details.registration.label, encoded, id],
+        )?;
+        tx.commit()?;
+        Ok(Some(details))
     }
 
     pub fn set_label(&self, id: &str, label: Option<&str>) -> Result<bool> {
@@ -608,6 +657,34 @@ impl Registry {
     }
 }
 
+fn read_details(db: &Connection, version: u32, id: &str) -> Result<Option<HostDetails>> {
+    let sql = match version {
+        1 => "SELECT id,relay,device_id,scope,NULL,'{}' FROM hosts WHERE id=?1",
+        2 => "SELECT id,relay,device_id,scope,label,'{}' FROM hosts WHERE id=?1",
+        _ => {
+            "SELECT id,relay,device_id,scope,label,
+                 CASE WHEN length(CAST(metadata AS BLOB))<=?2 THEN metadata END
+              FROM hosts WHERE id=?1"
+        }
+    };
+    let mut query = db.prepare(sql)?;
+    let mut rows = if version < 3 {
+        query.query([id])?
+    } else {
+        query.query(params![id, MAX_METADATA_BYTES as i64])?
+    };
+    let Some(row) = rows.next()? else {
+        return Ok(None);
+    };
+    let registration = host_info(row)?;
+    check_label(registration.label.as_deref())?;
+    let metadata = decode_metadata(row.get(5)?)?;
+    Ok(Some(HostDetails {
+        registration,
+        metadata,
+    }))
+}
+
 fn read_hosts(db: &Connection, version: u32) -> Result<Vec<RegisteredHost>> {
     let sql = if version == 1 {
         "SELECT id,relay,device_id,scope,NULL FROM hosts ORDER BY id"
@@ -658,6 +735,11 @@ mod tests {
         let directory = root.path().join("registry");
         assert!(Registry::destinations(&directory).unwrap().is_empty());
         assert!(Registry::list(&directory).unwrap().is_empty());
+        assert!(
+            Registry::inspect(&directory, "srv_fixture")
+                .unwrap()
+                .is_none()
+        );
         assert!(!directory.exists());
 
         let db = database(&directory, "registry.db").unwrap();
@@ -681,6 +763,11 @@ mod tests {
         );
         let legacy = Registry::list(&directory).unwrap();
         assert_eq!(legacy[0].id, "srv_fixture");
+        let details = Registry::inspect(&directory, "srv_fixture")
+            .unwrap()
+            .unwrap();
+        assert_eq!(details.registration, legacy[0]);
+        assert!(details.metadata.is_empty());
         assert_eq!(fs::read(&file).unwrap(), before);
 
         let registry = Registry::open(&directory).unwrap();
@@ -690,6 +777,100 @@ mod tests {
             Registry::destinations(&directory).unwrap()[0]
                 .label
                 .as_deref(),
+            Some("Build")
+        );
+    }
+
+    #[test]
+    fn v2_metadata_upgrade_and_concurrent_updates_preserve_grant_and_pin() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("links");
+        let db = database(&dir, "registry.db").unwrap();
+        db.execute_batch(
+            "CREATE TABLE hosts(id TEXT PRIMARY KEY, relay TEXT NOT NULL, key BLOB NOT NULL,
+                 device_id TEXT NOT NULL, scope TEXT NOT NULL, secret TEXT NOT NULL,
+                 label TEXT, observation INTEGER, observed_at INTEGER);
+             INSERT INTO hosts VALUES ('srv_fixture','ws://127.0.0.1:1/ws',zeroblob(32),
+                 'dev_fixture','observe','fixture-only','Original',1,1234);
+             PRAGMA user_version=2;",
+        )
+        .unwrap();
+        let before = fs::read(dir.join("registry.db")).unwrap();
+        let legacy = Registry::inspect(&dir, "srv_fixture").unwrap().unwrap();
+        assert_eq!(legacy.registration.label.as_deref(), Some("Original"));
+        assert!(legacy.metadata.is_empty());
+        assert_eq!(fs::read(dir.join("registry.db")).unwrap(), before);
+        drop(db);
+
+        let a = Registry::open(&dir).unwrap();
+        let b = Registry::open(&dir).unwrap();
+        let barrier = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let patch = MetadataPatch::parse(&["region=test".into()], &[]).unwrap();
+                barrier.wait();
+                a.update("srv_fixture", Some(Some("Build")), patch)
+                    .unwrap()
+                    .unwrap();
+            });
+            scope.spawn(|| {
+                let patch = MetadataPatch::parse(&["team=tools".into()], &[]).unwrap();
+                barrier.wait();
+                b.update("srv_fixture", None, patch).unwrap().unwrap();
+            });
+        });
+        drop(a);
+        drop(b);
+        let merged = Registry::inspect(&dir, "srv_fixture").unwrap().unwrap();
+        assert_eq!(
+            merged.metadata,
+            [
+                ("region".into(), "test".into()),
+                ("team".into(), "tools".into())
+            ]
+            .into()
+        );
+        assert_eq!(merged.registration.label.as_deref(), Some("Build"));
+        let mut expected = legacy;
+        expected.registration.label = Some("Build".into());
+        assert_eq!(merged.registration, expected.registration);
+
+        // After reading the current values, the patch itself can still exceed
+        // the persisted bound. The updated label must not be saved on failure.
+        let assignments: Vec<_> = (0..17)
+            .map(|i| format!("key{i}={}", "x".repeat(4096)))
+            .collect();
+        let too_large = MetadataPatch::parse(&assignments, &[]).unwrap();
+        let registry = Registry::open(&dir).unwrap();
+        assert!(
+            registry
+                .update("srv_fixture", Some(None), too_large)
+                .is_err()
+        );
+        assert_eq!(
+            Registry::inspect(&dir, "srv_fixture").unwrap().unwrap(),
+            merged
+        );
+
+        let db = database(&dir, "registry.db").unwrap();
+        let bound: bool = db.query_row(
+            "SELECT key=zeroblob(32) AND secret='fixture-only' AND observation=1 AND observed_at=1234
+             FROM hosts WHERE id='srv_fixture'",
+            [],
+            |row| row.get(0),
+        ).unwrap();
+        assert!(bound);
+        // A malformed record cannot be overwritten as if it had empty metadata.
+        db.execute("UPDATE hosts SET metadata='[]' WHERE id='srv_fixture'", [])
+            .unwrap();
+        assert!(Registry::inspect(&dir, "srv_fixture").is_err());
+        assert!(
+            registry
+                .update("srv_fixture", Some(None), MetadataPatch::default())
+                .is_err()
+        );
+        assert_eq!(
+            Registry::list(&dir).unwrap()[0].label.as_deref(),
             Some("Build")
         );
     }

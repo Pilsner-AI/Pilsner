@@ -67,3 +67,12 @@ Integration tests start the actual relay on loopback and exercise two owners,
 scope checks, concurrent redemption, expiry, wrong host keys, reconnect after
 restart, and revocation; they use a synthetic host callback and no real device
 or provider.
+
+
+`pilsner host inspect HOST` reads the local registration without calling the
+host. `pilsner host inspect HOST AGENT` still inspects an agent on the connected
+host. To edit the local registration, use
+`pilsner host update HOST --label "Build host" --meta region=west --remove-meta old`.
+Repeat either metadata flag for more keys. An empty label clears it; an empty
+metadata value stores an empty string. These changes leave pairing and grants
+in place. Metadata is local text, not a place to store passwords or tokens.

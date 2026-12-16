@@ -1,5 +1,5 @@
 use super::*;
-use pilsner_host_links::{Operation, Owner, Registry, RelayEndpoint, Scope};
+use pilsner_host_links::{MetadataPatch, Operation, Owner, Registry, RelayEndpoint, Scope};
 use std::io::Read;
 
 #[derive(Subcommand)]
@@ -49,9 +49,23 @@ pub enum HostCommand {
     Agents {
         host: String,
     },
+    /// Inspect a local registration, or inspect an agent on that host.
     Inspect {
         host: String,
-        agent: String,
+        agent: Option<String>,
+    },
+    /// Update a local host label or metadata without connecting to the host.
+    Update {
+        host: String,
+        /// Set the label; an empty value clears it.
+        #[arg(long)]
+        label: Option<String>,
+        /// Set a metadata entry; repeat to set more than one.
+        #[arg(long, value_name = "KEY=VALUE")]
+        meta: Vec<String>,
+        /// Remove a metadata entry; repeat to remove more than one.
+        #[arg(long, value_name = "KEY")]
+        remove_meta: Vec<String>,
     },
     Logs {
         host: String,
@@ -113,7 +127,32 @@ pub async fn execute(home: &Path, cmd: HostCommand) -> Result<Value> {
         HostCommand::Workspaces { host } => (host, Operation::Workspaces),
         HostCommand::Projects { host } => (host, Operation::Projects),
         HostCommand::Agents { host } => (host, Operation::Agents),
-        HostCommand::Inspect { host, agent } => (host, Operation::Agent { id: agent }),
+        HostCommand::Inspect {
+            host,
+            agent: Some(agent),
+        } => (host, Operation::Agent { id: agent }),
+        HostCommand::Inspect { host, agent: None } => {
+            return Ok(json!(
+                Registry::inspect(&directory, &host)?.context("unknown registered host")?
+            ));
+        }
+        HostCommand::Update {
+            host,
+            label,
+            meta,
+            remove_meta,
+        } => {
+            let details = if label.is_none() && meta.is_empty() && remove_meta.is_empty() {
+                Registry::inspect(&directory, &host)?
+            } else {
+                let patch = MetadataPatch::parse(&meta, &remove_meta)?;
+                let label = label
+                    .as_deref()
+                    .map(|value| (!value.is_empty()).then_some(value));
+                registry()?.update(&host, label, patch)?
+            };
+            return Ok(json!(details.context("unknown registered host")?));
+        }
         HostCommand::Logs { host, agent, after } => (
             host,
             Operation::Timeline {
