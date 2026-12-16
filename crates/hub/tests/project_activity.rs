@@ -45,7 +45,8 @@ async fn activity(store: Store) {
     let path = temp.path().join("grants.json");
     let grants = [&org, &other].map(|org| json!({
         "organization":org,"projectSlug":PROJECT,"environments":{
-            "fixture":{"daemon":"fixture","workspaceId":WS,"cwd":"/fixture/workspace","providers":["codex"]}
+            "fixture":{"daemon":"fixture","workspaceId":WS,"cwd":"/fixture/workspace","providers":["codex"]},
+            "audit":{"daemon":"audit-only","workspaceId":"ws_audit","cwd":"/fixture/audit","providers":["fixture"]}
         },
     }));
     std::fs::write(&path, json!({"version":1,"projects":grants}).to_string()).unwrap();
@@ -87,12 +88,47 @@ async fn activity(store: Store) {
     let install_and_run = |name: &'static str, key: String| {
         let app = app.clone();
         async move {
-            let result = request(&app, "/api/v1/configurations/install", &key, Some(json!({
+            // The first workflow has a different provider and an offline worker.
+            // Dispatch and history must use the requested workflow's own binding.
+            let mut bundle = json!({
                 "projectSlug":PROJECT,"files":[
-                    {"path":".paseo/hub.yml","content":"environments:\n  fixture:\n    kind: daemon\n    daemon: fixture\n    cwd: /fixture/workspace\nagents:\n  fixture:\n    provider: codex\n"},
+                    {"path":".paseo/hub.yml","content":"environments:\n  fixture:\n    kind: daemon\n    daemon: fixture\n    cwd: /fixture/workspace\n  audit:\n    kind: daemon\n    daemon: audit-only\n    cwd: /fixture/audit\nagents:\n  fixture:\n    provider: codex\n  audit:\n    provider: fixture\n"},
+                    {"path":".paseo/workflows/audit.yml","content":"name: audit\non: manual.run\nsteps:\n  - id: check\n    environment: audit\n    agent: audit\n    prompt: Private audit fixture\n"},
                     {"path":".paseo/workflows/run.yml","content":format!("name: {name}\non: manual.run\nsteps:\n  - id: run\n    environment: fixture\n    agent: fixture\n    prompt: Fixture\n")}
                 ]
-            })), StatusCode::CREATED).await;
+            });
+            let result = request(
+                &app,
+                "/api/v1/configurations/install",
+                &key,
+                Some(bundle.clone()),
+                StatusCode::CREATED,
+            )
+            .await;
+            bundle["files"].as_array_mut().unwrap().reverse();
+            assert_eq!(
+                request(
+                    &app,
+                    "/api/v1/configurations/install",
+                    &key,
+                    Some(bundle),
+                    StatusCode::CREATED
+                )
+                .await,
+                result
+            );
+            let unavailable = request(
+                &app,
+                "/api/v1/manual-runs",
+                &key,
+                Some(json!({
+                    "projectSlug":PROJECT,"expectedVersionId":result["versionId"],
+                    "trigger":"audit","actor":"fixture","deliveryKey":name,"input":null
+                })),
+                StatusCode::CONFLICT,
+            )
+            .await;
+            assert_eq!(unavailable["code"], "daemon_offline");
             request(
                 &app,
                 "/api/v1/manual-runs",

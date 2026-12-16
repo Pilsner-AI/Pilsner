@@ -133,7 +133,7 @@ direct `.yml` files in `.paseo/triggers` and validates the entire batch
 before installing each file. This needs both configuration scopes. Each
 installation is independent; an error identifies the first unconfirmed
 file and how many installs succeeded. With `--project`, deploy reads
-the two-file bundle described below. A dry run only needs validation.
+the project bundle described below. A dry run only needs validation.
 
 In an interactive terminal, run `pilsner hub run` without a name to choose
 an enabled manual trigger. The menu requires `configuration:validate`.
@@ -272,9 +272,12 @@ project from this directory at the next Hub startup.
 Use an organization `configure` credential and a JSON body with
 `projectSlug` and `files`, each with `path` and `content`. When
 `projectSlug` is omitted, the name in `.paseo/hub.yml` selects an existing
-grant. Supply `.paseo/hub.yml` and one direct `.paseo/workflows/<slug>.yml`
-with one `manual.run` step and a plain prompt. Environment aliases, daemon,
-cwd and the step's provider must match the organization and project grants.
+grant. Supply `.paseo/hub.yml` and 1 to 32 direct
+`.paseo/workflows/<slug>.yml` files. Each file declares a unique workflow
+name, one `manual.run` step and a plain prompt. Use the declared name for
+`hub run`; it may differ from the filename. Files are limited to 128 KiB
+each and the entire JSON request to 256 KiB. Environment aliases, daemon,
+cwd and each step's provider must match the organization and project grants.
 Named agents may set `model`, `mode` and `thinkingOptionId` alongside
 `provider`. Each queued job keeps the settings of its installed revision.
 For example, this agent requires a connector that allows Codex, the
@@ -298,8 +301,11 @@ Send the same bundle to `POST /api/v1/configurations/install` to activate
 it. Installation also requires a granted `workspaceId` from the daemon.
 An optional step-level `idle_timeout` cannot exceed the step's runtime.
 HTTP 201 returns `projectSlug`,
-`versionId`, `version` and `active`. Resubmitting the same files with
-the same binding keeps the active revision. An edit creates a new revision;
+`versionId`, `version` and `active`. The version covers every workflow in
+the bundle. Installation publishes all workflows in one transaction.
+An invalid file leaves the previous version active. Resubmitting the same
+files in any order with the same bindings keeps the active revision.
+An edit creates a new revision;
 replaying historical files returns 409. Keep the grants file with the
 deployment configuration and restart Hub to apply operator changes.
 

@@ -5,6 +5,20 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Multi-workflow deployment passed 101 local Rust tests, the real connector
+journey, formatting and strict Clippy. An invalid second workflow did not
+change the active version. Both prior prompts ran once and replayed the
+original receipts after restart. A queued schema 11 SQLite job survived
+migration. A separate routing case verified independent workers, reordered
+files and correct historical names. All 19 PostgreSQL cases passed, including
+the routing case, and the fixture engine was stopped. See hub-multifile-02.log,
+hub-multifile-activity-01.log and hub-multifile-postgres-01.log.
+
+Community export 43 at 4345b46 passed 506 Rust tests with 21 opt-in
+skips, 65 offline journeys, 27 independent manifests and 6,719 source
+checksums. See community-43-4345b46.log. At 746352c GitHub run 49746189045
+passed all six selected jobs; packaging was skipped by path routing.
+
 Optional idle deadlines passed 71 local Hub and connector tests plus
 the real project and standalone connector journey. The tests covered
 first claim, active periods without output, repeated idle observations,

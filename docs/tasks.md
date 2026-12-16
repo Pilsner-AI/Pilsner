@@ -15,7 +15,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M3.11 Terminal attention | Pending | Coordinator | Linux controlled PTYs and surviving worker passed. Verify installed provider hooks, other native platforms and OS notifications. |
 | M0.09 Dependency remediation | Active | Coordinator | At 725bfca, 40 alerts remain, 22 high from tar. Keep #67 and #40/#41 unmerged pending compatible parent and client upgrades. |
 | M3.18 Project icons | Pending | Coordinator | Automatic revision, cached absence, paired bytes, custom priority and restart passed. Verify larger trees, mobile UI and remaining formats. |
-| M9.10 Community export | Active | Coordinator | Export 42 at 746352c passed: 501 tests, 65 journeys and 6,716 source checksums. Repeat after schema 11 and idle tracking. |
+| M9.10 Community export | Active | Coordinator | Export 43 at 4345b46 passed: 506 tests, 65 journeys and 6,719 source checksums. Repeat after multi-workflow deployment. |
 | M2.01 Graphical project registration | Pending | Coordinator | Exact roots, concurrent registration, Git initialization and policy replay passed. Desktop folder dialog, other platforms and clone remain. |
 | M2.19, M3.18 Project settings | Pending | Coordinator | Linux Chromium and Rust checks passed. Verify mobile and other native platforms. |
 | M2.01 Project suggestions | Pending | Coordinator | Opt-in Unix Codex snapshot passed. Other providers, native catalogs and non-Unix hosts remain open. |
@@ -37,7 +37,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M2.17 Agent lifecycle | Pending | Coordinator | Verify names and real provider interruption. Additional requests racing an archive must remain recoverable. |
 | M2.02, M2.17 Worktree commands | Pending | Coordinator | Live forge qualification and recovery after interrupted project setup. Archive keeps dirty files; forced removal is unavailable. |
 | M5.14 Hub calendars | Pending | Coordinator | Qualify additional calendar times and advanced preset authoring; existing YAML editing remains available. |
-| M5.05, M5.06 Hub trigger API | Pending | Coordinator | Single-step projects and optional idle deadlines passed on both databases. Multi-step workflows, provider catalogs and live validation remain open. |
+| M5.05, M5.06 Hub trigger API | Pending | Coordinator | Atomic bundles with up to 32 single-step workflows and optional idle deadlines passed on both databases. Multi-step workflows, prompt partials, provider catalogs and live validation remain open. |
 | M3.02, M3.12 Desktop | Pending | Coordinator | Linux launch, draft recovery and live daemon restart passed. Qualify native sandboxed installers and fault recovery on other platforms. |
 | M4.13 Client import | Blocked | Coordinator | Neither pinned release exposes a supported draft or layout export. Keep both stores intact and define a verified export path before import. |
 | Operations: Hermes | Deferred | Owner | Provision bot access on a separate machine when requested. No agent or Send As grant is currently required. |
@@ -47,6 +47,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 ## Recently verified
 
+- M5.05, M5.07, M5.16: schema 12 installed one shared project revision for multiple workflows. SQLite upgrade, atomic rejection, independent routing and restart passed. See evidence/hub-multifile-02.log, evidence/hub-multifile-activity-01.log and evidence/hub-multifile-postgres-01.log.
 - M5.07: schema 11 and the polling connector enforce opted-in idle deadlines. The Hub and connector passed 71 Rust tests, the project journey, browser checks and 19 PostgreSQL cases. See evidence/hub-idle-cleanup-01.log, evidence/hub-idle-details-01.log and evidence/hub-idle-postgres-02.log.
 - M5.05: project provider settings, revision isolation, three SQLite contracts, real connector delivery and 18 PostgreSQL tests passed. See evidence/hub-bundle-options-01.log and evidence/hub-bundle-options-postgres-01.log.
 - M5.07, M5.16: 40 Rust tests and four journeys passed with exact mode and thinking grants. See evidence/hub-runtime-controls-01.log and evidence/hub-runtime-controls-02.log.

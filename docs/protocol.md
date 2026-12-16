@@ -571,8 +571,11 @@ cannot change a queued run's settings. A connector must independently
 allow the requested mode and thinking option for the provider.
 
 `POST /api/v1/configurations/validate` is read-only. The corresponding
-`/install` endpoint returns the active version UUID for a two-file,
-single-step manual workflow. Both use an organization `configure` key.
+`/install` endpoint returns one active version UUID for the entire set
+of 1 to 32 manual workflows and their shared Hub configuration. Each
+workflow currently has one step. File paths and declared names must be
+unique. File order does not affect version identity. Both endpoints
+accept an organization `configure` key or the respective narrower scope.
 `POST /api/v1/manual-runs` requires a `dispatch` key, accepts that UUID
 as `expectedVersionId` and returns a receipt, run ID and workflow status.
 Reuse one delivery key across retries. A changed body conflicts.

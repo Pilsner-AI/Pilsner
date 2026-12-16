@@ -19,9 +19,11 @@ home, a synthetic Codex app-server, real Git and a real shell. The native provid
 integration is not an authenticated vendor run.
 
 Run `python3 -B tests/hub_project_journey.py target/debug/pilsner` with the
-Hub and connector binaries alongside the CLI. This fixture checks one
-manual project workflow through the local daemon, including a restart
-and duplicate delivery. It does not exercise an external service.
+Hub and connector binaries alongside the CLI. This fixture checks two
+manual workflows in one revision, rejects a partial edit and confirms
+exact prompt and receipt identity after restart. The project activity
+contract also checks an offline worker beside an available worker.
+Each workflow currently supports one step. No external service is used.
 The companion `tests/hub_connection_journey.py` checks one-use enrollment,
 private storage, identity-only polling, login isolation, an interrupted
 exchange, and online and local-only disconnects. Both use the native

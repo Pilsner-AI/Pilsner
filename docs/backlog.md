@@ -42,9 +42,10 @@ the automatic scan and cache budgets, supported vector formats and additional
 ICO, GIF and WebP layouts.
 
 Hub standalone triggers use Pilsner YAML. Project installation and dispatch
-support one manual step with an operator-granted environment and provider,
+support up to 32 named workflows with one manual step each and an
+operator-granted environment and provider,
 including optional model, mode and thinking settings.
-Finish multi-step workflows, multiple files, external
+Finish multi-step workflows, prompt partials, external
 catalog synchronization, live daemon validation and the remaining project
 lifecycle. Integration metadata currently comes from the operator, not
 provider OAuth discovery. Qualify Hub login, logout and trigger export on

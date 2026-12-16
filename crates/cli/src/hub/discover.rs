@@ -15,6 +15,7 @@ const TRIGGERS: &str = ".paseo/triggers";
 const WORKFLOWS: &str = ".paseo/workflows";
 const HUB: &str = ".paseo/hub.yml";
 const MAX_ENTRIES: usize = 128;
+const MAX_WORKFLOWS: usize = 32;
 const MAX_FILE: usize = 128 * 1024;
 const MAX_REQUEST: usize = 256 * 1024;
 const MAX_TRIGGER_BATCH: usize = 4 * 1024 * 1024;
@@ -134,27 +135,34 @@ fn project_bundle(paseo: &Dir, slug: &str) -> Result<Deployment> {
         .context("Cannot open .paseo/workflows without following links")?;
     let workflows = entries(&dir, WORKFLOWS, true)?;
     ensure!(
-        workflows.len() == 1,
-        "Hub project deploy requires exactly one direct-child .yml workflow."
+        workflows.len() <= MAX_WORKFLOWS,
+        "Hub project deploy supports up to 32 direct-child .yml workflows."
     );
-    let name = &workflows[0];
     ensure!(
-        name.strip_suffix(".yml").is_some_and(server_slug),
-        "Use a Hub-compatible slug for the workflow filename."
+        workflows
+            .iter()
+            .all(|name| name.strip_suffix(".yml").is_some_and(server_slug)),
+        "Use Hub-compatible slugs for workflow filenames."
     );
-    let workflow = format!("{WORKFLOWS}/{name}");
-    let body = json!({
-        "projectSlug":slug,
-        "files":[
-            {"path":HUB,"content":read(paseo,"hub.yml",HUB,MAX_FILE)?},
-            {"path":workflow,"content":read(&dir,name,&workflow,MAX_FILE)?}
-        ]
-    });
+    let hub = read(paseo, "hub.yml", HUB, MAX_FILE)?;
+    let mut remaining = MAX_REQUEST - hub.len();
+    let mut files = Vec::with_capacity(workflows.len() + 1);
+    files.push(json!({"path":HUB,"content":hub}));
+    for name in &workflows {
+        let path = format!("{WORKFLOWS}/{name}");
+        let content = read(&dir, name, &path, remaining.min(MAX_FILE))?;
+        remaining -= content.len();
+        files.push(json!({"path":path,"content":content}));
+    }
+    let body = json!({"projectSlug":slug,"files":files});
     ensure!(
         serde_json::to_vec(&body)?.len() <= MAX_REQUEST,
         "Project bundle exceeds the Hub request size limit"
     );
-    Ok(Deployment::Project { body, workflows: 1 })
+    Ok(Deployment::Project {
+        body,
+        workflows: workflows.len(),
+    })
 }
 
 fn server_slug(s: &str) -> bool {
@@ -196,7 +204,7 @@ fn entries(dir: &Dir, relative: &str, workflows: bool) -> Result<Vec<String>> {
             "{relative} contains an unsupported filename"
         );
         if workflows && name == "partials" && ty.is_dir() {
-            // The Hub supports two files only. An unused partials directory is never opened.
+            // Unused partials are outside the supported bundle and are never opened.
             continue;
         }
         ensure!(
@@ -305,12 +313,30 @@ mod tests {
         let root = temp.path();
         bundle(root);
         assert!(discover(root, Some("path/fixture")).is_err());
-        let extra = root.join(WORKFLOWS).join("extra.yml");
-        fs::write(&extra, "name: extra\n").unwrap();
-        assert!(discover(root, Some("fixture")).is_err());
-        fs::remove_file(extra).unwrap();
-        fs::create_dir(root.join(WORKFLOWS).join("partials")).unwrap();
-        assert!(discover(root, Some("fixture")).is_ok());
+        let extra = root.join(WORKFLOWS).join("alpha.yml");
+        fs::write(&extra, "name: alpha\n").unwrap();
+        let partials = root.join(WORKFLOWS).join("partials");
+        fs::create_dir(&partials).unwrap();
+        fs::write(partials.join("partial.yml"), vec![0; MAX_FILE + 1]).unwrap();
+        let Deployment::Project { body, workflows } = discover(root, Some("fixture")).unwrap()
+        else {
+            panic!("expected project bundle");
+        };
+        assert_eq!(workflows, 2);
+        assert_eq!(
+            body,
+            json!({"projectSlug":"fixture","files":[
+                {"path":HUB,"content":"name: fixture\n"},
+                {"path":".paseo/workflows/alpha.yml","content":"name: alpha\n"},
+                {"path":".paseo/workflows/check.yml","content":"name: check\n"}
+            ]})
+        );
+        let invalid = root.join(WORKFLOWS).join("Bad Name.yml");
+        fs::write(&invalid, "private fixture").unwrap();
+        let error = discover(root, Some("fixture")).err().unwrap().to_string();
+        assert!(error.contains("workflow filenames"));
+        assert!(!error.contains("private fixture"));
+        fs::remove_file(invalid).unwrap();
         let unsupported = root.join(WORKFLOWS).join("check.yaml");
         fs::write(&unsupported, "private fixture").unwrap();
         assert!(discover(root, Some("fixture")).is_err());
@@ -331,6 +357,47 @@ mod tests {
                 .to_string()
                 .contains("hub.toml")
         );
+    }
+
+    #[test]
+    fn project_workflow_count_and_cumulative_raw_size_are_bounded() {
+        let temp = fixture();
+        let root = temp.path();
+        bundle(root);
+        for index in 1..MAX_WORKFLOWS {
+            fs::write(
+                root.join(WORKFLOWS).join(format!("flow-{index}.yml")),
+                "fixture\n",
+            )
+            .unwrap();
+        }
+        let Deployment::Project { workflows, .. } = discover(root, Some("fixture")).unwrap() else {
+            panic!("expected project bundle");
+        };
+        assert_eq!(workflows, MAX_WORKFLOWS);
+        let overflow = root.join(WORKFLOWS).join("overflow.yml");
+        fs::write(&overflow, "fixture\n").unwrap();
+        assert!(
+            discover(root, Some("fixture"))
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("up to 32")
+        );
+        fs::remove_file(overflow).unwrap();
+
+        let private = "private fixture ".repeat(MAX_FILE / "private fixture ".len());
+        fs::write(root.join(HUB), &private).unwrap();
+        fs::write(root.join(WORKFLOWS).join("check.yml"), &private).unwrap();
+        fs::write(root.join(WORKFLOWS).join("flow-1.yml"), &private).unwrap();
+        let error = discover(root, Some("fixture")).err().unwrap().to_string();
+        assert!(error.contains("deployment size limit"));
+        assert!(!error.contains("private fixture"));
+
+        fs::write(root.join(HUB), "secret".repeat(MAX_FILE / 6 + 1)).unwrap();
+        let error = discover(root, Some("fixture")).err().unwrap().to_string();
+        assert!(error.contains("deployment size limit"));
+        assert!(!error.contains("secret"));
     }
 
     #[cfg(unix)]

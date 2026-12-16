@@ -154,7 +154,7 @@ async fn report(app: &Router, worker: &NewCredential, job: &Job, status: &str) -
         .status()
 }
 
-async fn assert_project_install(open: impl Fn() -> Store) {
+async fn assert_project_install(open: impl Fn() -> Store, upgrade: impl FnOnce()) {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("grants.json");
     let store = open();
@@ -282,6 +282,12 @@ async fn assert_project_install(open: impl Fn() -> Store) {
     }
     assert_eq!(outcome["deliveryKey"], "delivery-one");
     assert_eq!(outcome["configuredTriggerName"], "deploy");
+    upgrade();
+    let recovered = application(open(), &path, &org, WORKSPACE);
+    assert_eq!(
+        request(&recovered, MANUAL, &dispatch, Some(input.clone())).await,
+        (StatusCode::OK, outcome.clone())
+    );
 
     let controlled =
         format!("{HUB}    model: vendor/review\n    mode: review\n    thinkingOptionId: high\n");
@@ -594,7 +600,22 @@ async fn assert_project_install(open: impl Fn() -> Store) {
 async fn sqlite_project_install_and_manual_dispatch() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("project-install.sqlite");
-    assert_project_install(|| Store::open(&path, BOOTSTRAP).unwrap()).await;
+    assert_project_install(
+        || Store::open(&path, BOOTSTRAP).unwrap(),
+        || {
+            // This temporary fixture now has a queued single-workflow delivery.
+            // Remove only the two v12 additions to recreate the previous layout.
+            rusqlite::Connection::open(&path)
+                .unwrap()
+                .execute_batch(
+                    "DROP TABLE project_run_workflows;
+                 DROP TABLE project_workflows;
+                 PRAGMA user_version=11;",
+                )
+                .unwrap();
+        },
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -602,5 +623,5 @@ async fn sqlite_project_install_and_manual_dispatch() {
 async fn postgres_project_install_and_manual_dispatch() {
     let dsn =
         std::env::var("PILSNER_TEST_POSTGRES_URL").expect("set an isolated test database URL");
-    assert_project_install(|| Store::open_postgres(&dsn, BOOTSTRAP).unwrap()).await;
+    assert_project_install(|| Store::open_postgres(&dsn, BOOTSTRAP).unwrap(), || {}).await;
 }

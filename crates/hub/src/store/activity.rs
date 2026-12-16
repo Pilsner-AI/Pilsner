@@ -31,8 +31,8 @@ pub(crate) enum Direction {
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Order(pub Sort, pub Direction);
 
-const PROJECT_REVISION: &str = "LEFT JOIN project_revisions p ON p.org=r.org
-    AND p.runtime_name=r.trigger_name AND p.version=r.trigger_revision";
+const PROJECT_REVISION: &str = "LEFT JOIN project_run_workflows p ON p.org=r.org
+    AND p.run_id=r.id AND p.version=r.trigger_revision";
 const DISPLAY_TRIGGER: &str = "CASE WHEN p.workflow IS NOT NULL THEN p.workflow
     WHEN r.trigger_name LIKE 'project:%' THEN '' ELSE r.trigger_name END";
 

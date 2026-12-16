@@ -124,12 +124,20 @@ with tempfile.TemporaryDirectory(prefix="pilsner-hub-binding-") as temp:
                           "mode": "review", "thinkingOptionId": "high",
                       }},
                       "environments": {"local": {"kind": "daemon", "daemon": "worker", "cwd": str(cwd)}}}
-            workflow = {"name": "check", "on": "manual.run", "steps": [{
-                "id": "build", "environment": "local", "agent": "dev",
-                "prompt": "Review the project binding", "max_runtime": "2m", "idle_timeout": "1m",
-            }]}
-            bundle = {"files": [{"path": ".paseo/hub.yml", "content": json.dumps(config)},
-                                {"path": ".paseo/workflows/check.yml", "content": json.dumps(workflow)}]}
+            prompts = {"check": "Review the project binding", "summarize": "Summarize the fixture project"}
+            workflows = {
+                name: {"name": name, "on": "manual.run", "steps": [{
+                    "id": step, "environment": "local", "agent": "dev",
+                    "prompt": prompts[name], "max_runtime": "2m", "idle_timeout": "1m",
+                }]}
+                for name, step in [("check", "build"), ("summarize", "report")]
+            }
+            workflow_files = {name: f".paseo/workflows/{name}.yml" for name in workflows}
+            bundle = {"files": [
+                {"path": ".paseo/hub.yml", "content": json.dumps(config)},
+                *({"path": workflow_files[name], "content": json.dumps(flow)}
+                  for name, flow in workflows.items()),
+            ]}
             for entry in bundle["files"]:
                 target = cwd / entry["path"]
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -147,17 +155,33 @@ with tempfile.TemporaryDirectory(prefix="pilsner-hub-binding-") as temp:
 
             hub_cli("deploy", "--project", "atlas", "--hub", origin, "--api-key", dispatch_only,
                     settings={}, expected_success=False)
-            dry_run = hub_cli("deploy", "--project", "atlas", "--dry-run")
-            assert dry_run == {"origin": origin, "workflows": 1, "projectSlug": "atlas", "valid": True}
-            deployed = hub_cli("deploy", "--project", "atlas")
-            assert deployed.pop("origin") == origin
-            assert deployed.pop("workflows") == 1
-            installed = deployed
+            deploy_project = ("deploy", "--project", "atlas")
+            dry_run = hub_cli(*deploy_project, "--dry-run")
+            assert dry_run == {"origin": origin, "workflows": 2, "projectSlug": "atlas", "valid": True}
+            deployed = hub_cli(*deploy_project)
+            assert deployed["origin"] == origin and deployed["workflows"] == 2
+            installed = {field: value for field, value in deployed.items() if field not in ("origin", "workflows")}
             assert installed["version"] == 1 and installed["active"] is True
             assert installed["projectSlug"] == "atlas"
             uuid.UUID(installed["versionId"])
+            assert hub_cli(*deploy_project) == deployed
             assert request(origin, "/api/v1/configurations/install", key,
                            {**bundle, "projectSlug": "atlas"}) == installed
+
+            # A bad second workflow must not activate an otherwise valid change to the first.
+            check_file, summarize_file = (cwd / workflow_files[name] for name in workflows)
+            check_source, summarize_source = (file.read_text(encoding="utf-8")
+                                              for file in (check_file, summarize_file))
+            check_file.write_text(check_source.replace(prompts["check"], "Uninstalled replacement"),
+                                  encoding="utf-8")
+            summarize_file.write_text(summarize_source.replace('"agent": "dev"', '"agent": "missing"'),
+                                      encoding="utf-8")
+            try:
+                hub_cli(*deploy_project, "--dry-run", expected_success=False)
+                hub_cli(*deploy_project, expected_success=False)
+            finally:
+                check_file.write_text(check_source, encoding="utf-8")
+                summarize_file.write_text(summarize_source, encoding="utf-8")
 
             standalone = cwd / ".paseo/triggers/standalone.yml"
             standalone.parent.mkdir()
@@ -181,32 +205,42 @@ with tempfile.TemporaryDirectory(prefix="pilsner-hub-binding-") as temp:
 
             poll()
             assert hub_cli("status", settings={})[0]["lastSeenMs"] is not None
-            job = {"projectSlug": "atlas", "trigger": "check", "deliveryKey": "one",
-                   "expectedVersionId": installed["versionId"], "input": None, "actor": "fixture"}
-            run_args = ("run", "check", "--project", "atlas", "--actor", "fixture", "--delivery-key",
-                        "one", "--expected-version-id", installed["versionId"])
-            submitted = hub_cli(*run_args)
-            assert submitted.pop("origin") == origin
-            first = submitted
-            assert first["workflowStatus"] == "running"
-            assert request(origin, "/api/v1/manual-runs", key, job) == first
-            poll("--allow-mode", "codex=review", "--allow-thinking", "codex=high")
+            project_allows = ("--allow-mode", "codex=review", "--allow-thinking", "codex=high")
+            deliveries = {}
+            for name, delivery in [("check", "one"), ("summarize", "two")]:
+                job = {"projectSlug": "atlas", "trigger": name, "deliveryKey": delivery,
+                       "expectedVersionId": installed["versionId"], "input": None, "actor": "fixture"}
+                run_args = ("run", name, "--project", "atlas", "--actor", "fixture", "--delivery-key",
+                            delivery, "--expected-version-id", installed["versionId"])
+                submitted = hub_cli(*run_args)
+                assert submitted.pop("origin") == origin
+                assert submitted["workflowStatus"] == "running" and submitted["configuredTriggerName"] == name
+                assert request(origin, "/api/v1/manual-runs", key, job) == submitted
+                deliveries[name] = (run_args, submitted)
+                poll(*project_allows)
+
+            receipts = [receipt for _, receipt in deliveries.values()]
+            for field in ("triggerRunId", "providerEventReceiptId"):
+                assert len({receipt[field] for receipt in receipts}) == 2
             host.restart()
+            agents = set()
+            for name, (run_args, receipt) in deliveries.items():
+                replay = hub_cli(*run_args, "--hub", origin, "--api-key", key, settings={})
+                assert replay == {"origin": origin, **receipt, "workflowStatus": "succeeded"}
+                poll(*project_allows)
+                journal = root / "connector" / (receipt["triggerRunId"] + ".json")
+                agent = json.loads(journal.read_text())["agent_id"]
+                agents.add(agent)
+                selected = cli("agent", "inspect", agent)
+                assert selected["model"] == "fixture-model"
+                assert selected["modeId"] == "review" and selected["thinkingOptionId"] == "high"
+                entries = cli("logs", agent, "--after", "0")
+                assert [row["data"]["text"] for row in entries if row["kind"] == "user_message"] == [prompts[name]]
+                assert sum(row["kind"] == "completed" for row in entries) == 1
+            assert len(agents) == 2
+            assert {row["id"] for row in cli("agent", "list")} == agents
             assert request(origin, "/api/v1/configurations/install", key,
                            {**bundle, "projectSlug": "atlas"}) == installed
-            replay = hub_cli(*run_args, "--hub", origin, "--api-key", key, settings={})
-            assert replay == {"origin": origin, **first, "workflowStatus": "succeeded"}
-            poll()
-            journal = root / "connector" / (first["triggerRunId"] + ".json")
-            agent = json.loads(journal.read_text())["agent_id"]
-            selected = cli("agent", "inspect", agent)
-            assert selected["model"] == "fixture-model"
-            assert selected["modeId"] == "review" and selected["thinkingOptionId"] == "high"
-            entries = cli("logs", agent, "--after", "0")
-            assert [row["data"]["text"] for row in entries if row["kind"] == "user_message"] == [
-                "Review the project binding"
-            ]
-            assert sum(row["kind"] == "completed" for row in entries) == 1
             prompt_path = cwd / "review.txt"
             prompt_path.write_text("Review both steps\n", encoding="utf-8")
             typed = ("run", "standalone", "-i", "stage=test", "--input", "count=2.5",

@@ -199,11 +199,62 @@ async fn assert_contract(open: impl Fn() -> Store, counts: impl Fn() -> [i64; 5]
         .0,
         StatusCode::METHOD_NOT_ALLOWED
     );
-    assert_eq!(counts(), baseline);
     let accepted = (
         StatusCode::OK,
         json!({"projectSlug":"payments","valid":true}),
     );
+    let second = FLOW.replace("name: deploy", "name: second");
+    let multiple = |path: &str, content: &str| {
+        let mut request = bundle(HUB, FLOW);
+        request["files"].as_array_mut().unwrap().push(json!({
+            "path": path, "content": content,
+        }));
+        request
+    };
+    // The filename is not required to match the declared workflow name.
+    let valid = multiple(".paseo/workflows/other.yml", &second);
+    assert_eq!(post(&app, &key, valid.clone()).await, accepted);
+    let mut reordered = valid;
+    reordered["files"].as_array_mut().unwrap().reverse();
+    assert_eq!(post(&app, &key, reordered).await, accepted);
+
+    for bad in [
+        multiple(".paseo/workflows/second.yml", "steps: ["),
+        multiple(".paseo/workflows/second.yml", FLOW),
+        multiple(".paseo/workflows/deploy.yml", &second),
+        multiple(".paseo/hub.yml", HUB),
+    ] {
+        let result = post(&app, &key, bad).await;
+        assert_eq!(result.0, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(result.1["code"], "invalid_bundle");
+    }
+    let denied = multiple(
+        ".paseo/workflows/second.yml",
+        &second.replace("environment: runner", "environment: unavailable"),
+    );
+    let result = post(&app, &key, denied).await;
+    assert_eq!(result.0, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(result.1["code"], "invalid_configuration");
+
+    let mut boundary = bundle(HUB, FLOW);
+    let files = boundary["files"].as_array_mut().unwrap();
+    for n in 0..31 {
+        let name = format!("flow-{n}");
+        files.push(json!({
+            "path": format!(".paseo/workflows/{name}.yml"),
+            "content": FLOW.replace("name: deploy", &format!("name: {name}")),
+        }));
+    }
+    assert_eq!(post(&app, &key, boundary.clone()).await, accepted);
+    boundary["files"].as_array_mut().unwrap().push(json!({
+        "path": ".paseo/workflows/overflow.yml",
+        "content": FLOW.replace("name: deploy", "name: overflow"),
+    }));
+    let result = post(&app, &key, boundary).await;
+    assert_eq!(result.0, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(result.1["code"], "invalid_bundle");
+
+    assert_eq!(counts(), baseline);
     let (a, b) = tokio::join!(
         post(&app, &key, content.clone()),
         post(&peer, &key, content.clone())

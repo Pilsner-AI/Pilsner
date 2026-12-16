@@ -4,7 +4,10 @@ use crate::store::PublicScope;
 use crate::{
     model::{Agent, MAX_PROMPT_BYTES, runtime_ms, valid_slug},
     project_grants::{MAX_ENVIRONMENTS, Project, ProjectGrants, bounded_aliases, valid_cwd},
-    store::{Fault, projects::Install},
+    store::{
+        Fault,
+        projects::{Bundle as ProjectBundle, Install},
+    },
 };
 use axum::{
     Extension, Json,
@@ -15,11 +18,12 @@ use axum::{
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const DEFAULT_RUNTIME: &str = "2h";
 const MAX_REQUEST: usize = 256 * 1024;
 const MAX_FILE: usize = 128 * 1024;
+const MAX_WORKFLOWS: usize = 32;
 const HUB_FILE: &str = ".paseo/hub.yml";
 const FLOW_DIR: &str = ".paseo/workflows/";
 
@@ -232,7 +236,7 @@ async fn configure(
     {
         return not_found(id);
     }
-    let (hub, workflow) = match compile(&bundle) {
+    let (hub, workflows) = match compile(&bundle) {
         Ok(config) => config,
         Err(error) => {
             let code = if install {
@@ -253,7 +257,7 @@ async fn configure(
     let Some(project) = grants.get(&org, slug) else {
         return not_found(id);
     };
-    if let Err(error) = check_grants(&hub, &workflow, project) {
+    if let Err(error) = check_grants(&hub, &workflows, project) {
         return invalid(id, "invalid_configuration", error);
     }
     if !install {
@@ -262,7 +266,7 @@ async fn configure(
             Json(json!({"projectSlug":slug,"valid":true})).into_response(),
         );
     }
-    let compiled = match install_spec(&bundle, slug, &hub, &workflow, project) {
+    let compiled = match install_bundle(&bundle, slug, &hub, &workflows, project) {
         Ok(compiled) => compiled,
         Err(error) => return invalid(id, "invalid_configuration", error),
     };
@@ -298,21 +302,13 @@ async fn configure(
     }
 }
 
-fn install_spec(
+fn install_bundle(
     bundle: &Bundle,
     slug: &str,
     hub: &Hub,
-    workflow: &Workflow,
+    workflows: &[Workflow],
     project: &Project,
-) -> Result<Install, Issue> {
-    let step = &workflow.steps[0];
-    let grant = &project.environments[&step.environment];
-    let workspace = grant.workspace_id.clone().ok_or_else(|| {
-        issue(
-            json!(["steps", 0, "environment"]),
-            "The operator must set workspaceId in the grant for this environment.",
-        )
-    })?;
+) -> Result<ProjectBundle, Issue> {
     let authored = serde_json::to_string(
         &bundle
             .files
@@ -321,8 +317,27 @@ fn install_spec(
             .collect::<BTreeMap<_, _>>(),
     )
     .map_err(|_| issue(json!(["files"]), "The bundle could not be encoded."))?;
-    Ok(Install {
+    let workflows = workflows
+        .iter()
+        .map(|workflow| install_spec(hub, workflow, project))
+        .collect::<Result<_, _>>()?;
+    Ok(ProjectBundle {
         project: slug.to_owned(),
+        authored,
+        workflows,
+    })
+}
+
+fn install_spec(hub: &Hub, workflow: &Workflow, project: &Project) -> Result<Install, Issue> {
+    let step = &workflow.steps[0];
+    let grant = &project.environments[&step.environment];
+    let workspace = grant.workspace_id.clone().ok_or_else(|| {
+        issue(
+            json!(["steps", 0, "environment"]),
+            "The operator must set workspaceId in the grant for this environment.",
+        )
+    })?;
+    Ok(Install {
         trigger: workflow.name.clone(),
         environment: step.environment.clone(),
         daemon: grant.daemon.clone(),
@@ -336,12 +351,11 @@ fn install_spec(
             .or(workflow.max_runtime.as_ref())
             .map_or_else(|| DEFAULT_RUNTIME.to_owned(), Clone::clone),
         idle_timeout: step.idle_timeout.clone(),
-        authored,
     })
 }
 
-fn compile(bundle: &Bundle) -> Result<(Hub, Workflow), Issue> {
-    if bundle.files.len() != 2
+fn compile(bundle: &Bundle) -> Result<(Hub, Vec<Workflow>), Issue> {
+    if !(2..=MAX_WORKFLOWS + 1).contains(&bundle.files.len())
         || bundle
             .files
             .iter()
@@ -349,29 +363,32 @@ fn compile(bundle: &Bundle) -> Result<(Hub, Workflow), Issue> {
     {
         return Err(issue(
             json!(["files"]),
-            "Provide a Hub file and one workflow, each up to 128 KiB.",
+            "Provide a Hub file and 1 to 32 workflows, each up to 128 KiB.",
         ));
     }
-    let hub_file = bundle.files.iter().find(|f| f.path == HUB_FILE);
-    let flow_file = bundle.files.iter().find(|f| {
-        f.path
+    let mut files = BTreeMap::new();
+    for file in &bundle.files {
+        if files.insert(file.path.as_str(), file).is_some() {
+            return Err(issue(json!(["files"]), "Bundle paths must be unique."));
+        }
+    }
+    let Some(hub_file) = files.remove(HUB_FILE) else {
+        return Err(issue(json!(["files"]), "Provide .paseo/hub.yml."));
+    };
+    if files.keys().any(|path| {
+        !path
             .strip_prefix(FLOW_DIR)
-            .and_then(|s| s.strip_suffix(".yml"))
+            .and_then(|name| name.strip_suffix(".yml"))
             .is_some_and(valid_slug)
-    });
-    let (Some(hub_file), Some(flow_file)) = (hub_file, flow_file) else {
+    }) {
         return Err(issue(
             json!(["files"]),
-            "Use .paseo/hub.yml and one direct .paseo/workflows/<slug>.yml file.",
+            "Use direct .paseo/workflows/<slug>.yml workflow files.",
         ));
-    };
+    }
     let hub: Hub = parse_yaml(
         hub_file,
         "Only name, named daemon environments, and named provider agents are supported.",
-    )?;
-    let workflow: Workflow = parse_yaml(
-        flow_file,
-        "Only one manual workflow step with a plain prompt is supported.",
     )?;
     if hub.name.as_deref().is_some_and(|name| !valid_slug(name))
         || !(1..=MAX_ENVIRONMENTS).contains(&hub.environments.len())
@@ -389,6 +406,27 @@ fn compile(bundle: &Bundle) -> Result<(Hub, Workflow), Issue> {
             "Provide valid named agents and daemon environments with absolute workspace paths.",
         ));
     }
+    let mut workflows = Vec::with_capacity(files.len());
+    let mut names = BTreeSet::new();
+    for file in files.into_values() {
+        let workflow = compile_workflow(file)?;
+        if !names.insert(workflow.name.clone()) {
+            return Err(issue(
+                json!(["files", file.path]),
+                "Workflow names must be unique.",
+            ));
+        }
+        workflows.push(workflow);
+    }
+    workflows.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+    Ok((hub, workflows))
+}
+
+fn compile_workflow(flow_file: &File) -> Result<Workflow, Issue> {
+    let workflow: Workflow = parse_yaml(
+        flow_file,
+        "Only one manual workflow step with a plain prompt is supported.",
+    )?;
     if workflow.on != "manual.run" || !valid_slug(&workflow.name) || workflow.steps.len() != 1 {
         return Err(issue(
             json!(["files", flow_file.path]),
@@ -419,10 +457,10 @@ fn compile(bundle: &Bundle) -> Result<(Hub, Workflow), Issue> {
             "Invalid step, prompt, or runtime limits.",
         ));
     }
-    Ok((hub, workflow))
+    Ok(workflow)
 }
 
-fn check_grants(hub: &Hub, workflow: &Workflow, project: &Project) -> Result<(), Issue> {
+fn check_grants(hub: &Hub, workflows: &[Workflow], project: &Project) -> Result<(), Issue> {
     for (name, e) in &hub.environments {
         if project
             .environments
@@ -435,6 +473,13 @@ fn check_grants(hub: &Hub, workflow: &Workflow, project: &Project) -> Result<(),
             ));
         }
     }
+    for workflow in workflows {
+        check_workflow_grant(hub, workflow, project)?;
+    }
+    Ok(())
+}
+
+fn check_workflow_grant(hub: &Hub, workflow: &Workflow, project: &Project) -> Result<(), Issue> {
     let step = &workflow.steps[0];
     let agent = hub.agents.get(&step.agent);
     if !hub.environments.contains_key(&step.environment) || agent.is_none() {

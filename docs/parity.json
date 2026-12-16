@@ -1656,7 +1656,10 @@
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/hub/discover.rs",
-      "tests/hub_project_journey.py"
+      "tests/hub_project_journey.py",
+      "crates/hub/src/http/public_configuration.rs",
+      "crates/hub/tests/project_configuration.rs",
+      "crates/hub/tests/project_install.rs"
     ]
   },
   {
@@ -5738,7 +5741,9 @@
     "evidence": [
       "crates/hub/src/http/public_configuration.rs",
       "crates/hub/tests/project_configuration.rs",
-      "crates/hub/src/project_grants.rs"
+      "crates/hub/src/project_grants.rs",
+      "crates/cli/src/hub/discover.rs",
+      "tests/hub_project_journey.py"
     ]
   },
   {
@@ -5795,7 +5800,9 @@
       "scripts/ci/hub_postgres.py",
       "tests/hub_project_journey.py",
       "crates/hub/src/store/idle.rs",
-      "crates/hub/src/store/idle/tests.rs"
+      "crates/hub/src/store/idle/tests.rs",
+      "crates/hub/src/project_workflows.sql",
+      "crates/hub/tests/project_activity.rs"
     ]
   },
   {

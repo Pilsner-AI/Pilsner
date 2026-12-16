@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 #[derive(clap::Args)]
 pub(super) struct Options {
-    /// Install the workflow in .paseo/hub.yml and .paseo/workflows/ for this project.
+    /// Install the .paseo/hub.yml bundle and its workflows for this project.
     #[arg(long, short)]
     project: Option<String>,
     /// Ask Hub to validate without activating a new version.

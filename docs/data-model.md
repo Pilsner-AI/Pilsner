@@ -162,6 +162,14 @@ claim starts the deadline and an active observation clears it. Terminal
 transitions remove timer rows while retaining run history. Both database
 engines install the table and index in the schema migration transaction.
 
+Hub schema 12 adds `project_workflows` and `project_run_workflows`.
+The project version remains the unit of installation. Each workflow
+stores its compiled prompt, agent and environment binding for that
+version. Each accepted project run points to exactly one workflow.
+The migration copies existing single-workflow revisions and links their
+original run IDs without dispatching, renumbering or rewriting receipts.
+History and lease checks resolve the run's binding, not the latest version.
+
 For graphical Git creation the operation row binds a workspace ID to the
 normalized request before touching Git. Its phase changes from reserved to
 created in the transaction publishing the workspace and its metadata. A
