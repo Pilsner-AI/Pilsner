@@ -25,6 +25,8 @@ pub struct ProviderConfig {
     pub command: Option<PathBuf>,
     pub args: Vec<String>,
     pub env: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub acp_boolean_options: Option<BTreeMap<String, bool>>,
     pub adapter: Option<String>,
     pub timeout_seconds: Option<u64>,
     pub disabled: bool,
@@ -374,6 +376,13 @@ impl Config {
             };
             profile.enabled = !item.disabled;
             profile.env.clone_from(&item.env);
+            if let Some(options) = &item.acp_boolean_options {
+                ensure!(
+                    native == Adapter::Acp,
+                    "acpBooleanOptions requires an ACP provider"
+                );
+                profile.acp_boolean_options.clone_from(options);
+            }
             profile.label.clone_from(&item.label);
             profile.description.clone_from(&item.description);
             profile.models.clone_from(&item.models);

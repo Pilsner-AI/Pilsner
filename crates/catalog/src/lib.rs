@@ -488,6 +488,9 @@ impl Catalog {
         request.command = Some(profile.command.clone());
         request.args.clone_from(&profile.args);
         request.env.clone_from(&profile.env);
+        request
+            .acp_boolean_options
+            .clone_from(&profile.acp_boolean_options);
         if profile.adapter == Adapter::Opencode {
             request.opencode_model_probe_args = Some(
                 profile

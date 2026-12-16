@@ -68,6 +68,9 @@ pub struct Profile {
     pub probe_args: Vec<String>,
     #[serde(default)]
     pub env: BTreeMap<String, String>,
+    /// Owner-set native ACP options; never exposed as per-agent controls.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub acp_boolean_options: BTreeMap<String, bool>,
     #[serde(default)]
     pub models: Vec<ModelConfig>,
     #[serde(default)]
@@ -88,6 +91,7 @@ impl Profile {
             args: Vec::new(),
             probe_args: Vec::new(),
             env: BTreeMap::new(),
+            acp_boolean_options: BTreeMap::new(),
             models: Vec::new(),
             modes: Vec::new(),
             default_model: None,
@@ -102,6 +106,20 @@ impl Profile {
         );
         validate_args(&self.args)?;
         validate_args(&self.probe_args)?;
+        ensure!(
+            self.acp_boolean_options.is_empty() || self.adapter == Adapter::Acp,
+            "acpBooleanOptions requires an ACP provider"
+        );
+        ensure!(
+            self.acp_boolean_options.len() <= 16
+                && self.acp_boolean_options.keys().all(|key| {
+                    !key.is_empty()
+                        && key.len() <= 512
+                        && key.trim() == key
+                        && !key.chars().any(char::is_control)
+                }),
+            "invalid acpBooleanOptions"
+        );
         ensure!(
             self.env.len() <= 100
                 && self.env.iter().all(|(key, val)| {
