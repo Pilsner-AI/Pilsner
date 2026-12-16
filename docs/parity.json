@@ -11370,9 +11370,12 @@
     "capability": "project_icon_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-project-icons.mjs",
+      "apps/workspace/scripts/smoke-project-icons.mjs"
+    ]
   },
   {
     "id": "WIRE-2F5F4313F836",
@@ -11410,9 +11413,12 @@
     "capability": "project.icon.set.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-project-icons.mjs",
+      "apps/workspace/scripts/smoke-project-icons.mjs"
+    ]
   },
   {
     "id": "WIRE-2FF38AF9103D",
@@ -13689,9 +13695,12 @@
     "capability": "project.icon.get.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-project-icons.mjs",
+      "apps/workspace/scripts/smoke-project-icons.mjs"
+    ]
   },
   {
     "id": "WIRE-9A047AFEA152",
@@ -13986,9 +13995,12 @@
     "capability": "project.icon.get.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-project-icons.mjs",
+      "apps/workspace/scripts/smoke-project-icons.mjs"
+    ]
   },
   {
     "id": "WIRE-A75768D81E96",
@@ -14229,9 +14241,12 @@
     "capability": "project_icon_response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-project-icons.mjs",
+      "apps/workspace/scripts/smoke-project-icons.mjs"
+    ]
   },
   {
     "id": "WIRE-AFC5ADA01E5F",
@@ -15430,9 +15445,12 @@
     "capability": "project.icon.set.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-project-icons.mjs",
+      "apps/workspace/scripts/smoke-project-icons.mjs"
+    ]
   },
   {
     "id": "WIRE-E7E6D6EC2E59",

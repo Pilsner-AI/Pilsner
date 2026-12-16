@@ -7,6 +7,14 @@ file in private storage. The host also saves an automatic snapshot in
 the copy cannot be written or verified. These snapshots include committed
 WAL data and do not require separate sidecars.
 
+For rollback from schema 19 to 18, use the previous binary and restore the
+automatic `before-v18-to-v19-*.db` snapshot into a new empty home. The
+snapshot predates the upgrade: edits made afterward are not part of it.
+Keep the newer home intact until you have checked the restored data.
+Rehearse the two versions with
+`python3 -B tests/host_upgrade.py PREVIOUS_PILSNER CURRENT_PILSNER`.
+This uses disposable homes, random loopback ports and no provider.
+
 For a database-only recovery, stop the original, then run
 `pilsner --home NEW_HOME daemon restore SNAPSHOT.db`. This is local-only,
 requires an empty data directory and never overwrites existing files. Use a

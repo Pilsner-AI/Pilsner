@@ -32,6 +32,9 @@ never replays a failed or uncertain command. Explicit setup is unavailable
 over the SSH bridge. Graphical project add, open, create-folder and settings
 have Linux contract coverage. Verify desktop directory picking, mobile and
 Windows/macOS file identity, concurrent external writers and GitHub clone.
+Project icons: verify mobile acquisition and rendering, automatic revision
+invalidation, larger mixed trees, supported vector formats and additional
+ICO, GIF and WebP layouts.
 
 Hub standalone triggers use Pilsner YAML. The project bundle dry run accepts
 one manual step with an operator-granted environment and provider. Durable

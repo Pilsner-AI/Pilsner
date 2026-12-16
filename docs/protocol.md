@@ -61,6 +61,22 @@ of `mtimeMs`. On `stale_project_config`, reload before retrying. The optional
 `hasUncommittedWorktreeSetupChanges` compares setup commands with a pinned
 HEAD only when Git inspection is allowed and the comparison succeeds.
 
+With `projectCustomIcon`, use `project.icon.get.request` with `projectId` or
+`project.icon.set.request` with the same ID and `source` of
+`{"type":"upload","data":"<base64>"}` or `{"type":"automatic"}`.
+The host never fetches an image URL. Permission and project registration
+are checked independently of client hints. Legacy `project_icon_request`
+accepts an active registered root and discovers a repository image even if
+a custom icon is set. Custom project changes send a revision fingerprint
+in the directory update; clients fetch the actual bytes separately.
+Automatic lookup is bounded and has no persistent cache revision yet.
+
+Icons are square PNG, JPEG, GIF, WebP or supported ICO images up to 1024
+pixels per side. Uploads are limited to 512 KiB and automatic files to 32
+KiB. Unsupported images include SVG, APNG, animated WebP and some ICO
+variants. Automatic discovery skips links, special files and invalid
+candidates. No request changes repository files.
+
 When the host advertises `projectSuggestions`, a local owner can request
 `project.suggestions.request` with a request ID, optional `providers`,
 RFC 3339 `since` (default: 30 days ago) and `limit` (1-100, default 20).

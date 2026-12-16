@@ -5,6 +5,27 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+At 308af2a, two loopback clients verified a revision-only update and a
+separate download of the same custom PNG. The legacy root request continued
+to use the repository image. The upload survived a restart; clearing it
+restored the repository image without altering the file. Invalid images,
+private host paths and archived-only projects were refused. Chromium
+exercised the picker and sidebar at cfab1ac. See evidence/icon-live-updates-01.log
+and evidence/icon-browser-01.log. Automatic lookup does not have a durable
+cache revision; SVG, APNG, animated WebP and some ICO layouts are not supported.
+
+All 81 storage tests and six managed-host tests passed, as did 13 importer
+and four icon decoder tests (two optional importer cases excluded). The
+Linux v18 package at e75b507 created a workspace in a disposable home.
+The new binary upgraded it to v19, retained the server ID and replayed the
+original creation receipt. The old binary restored the automatic pre-upgrade
+backup to an empty home and replayed the same receipt. See evidence/icon-storage-01.log,
+evidence/icon-managed-01.log, evidence/icon-migration-01.log and
+evidence/upgrade-v18-v19-01.log.
+
+The toolchain changes were verified on remote main at e8ed679 before
+closing #6, #35 and #36. The broader npm and Expo changes remain separate.
+
 Community export 29 at eceb562 passed 433 Rust tests, all 58 offline
 journeys and 6,632 exact checksums; 12 opt-in tests were ignored. See
 evidence/community-29-eceb562.log. The subsequent directory identity,

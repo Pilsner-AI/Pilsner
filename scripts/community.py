@@ -20,6 +20,7 @@ ALLOW = [
     "tests/workspace_setup_cli_journey.py",
     "tests/cli_deadlines.py",
     "tests/backup_journey.py", "tests/community_check.py",
+    "tests/host_upgrade.py",
     "tests/prompt_journey.py", "tests/prompt_provider.py",
     "tests/wait_cli_journey.py", "tests/send_cli_journey.py", "tests/agent_attach_cli_journey.py",
     "tests/workspace_annotations.py", "tests/mcp_fixture.py",
