@@ -3,6 +3,7 @@
 pub mod branches;
 mod change_request;
 pub mod config;
+pub mod config_edit;
 pub mod creation;
 mod files;
 mod git;
