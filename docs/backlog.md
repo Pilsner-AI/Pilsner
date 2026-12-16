@@ -65,6 +65,12 @@ Directory follow-up: measure large snapshots and concurrent reconnects on
 reference hardware. Verify native clients and very large paginated fallbacks.
 
 Daemon configuration: check non-Unix edits and native installer sandboxing.
+The Unix password command uses a private terminal and Pilsner verifier;
+upstream password-file migration, OS credential-store support and native
+Windows entry still need qualification. Pairing uses a scoped invitation
+with a configured relay. QR codes and Paseo pairing links remain open.
+Verify provider hook installation on real terminals and add cancellable
+non-Unix input for payload-based Claude notification events.
 Linux packaged startup, reattachment and a changed port on restart passed.
 Dynamic listener replacement without restart is not supported: reload reports a
 restart instead. Retain explicit scope checks and local identity validation.

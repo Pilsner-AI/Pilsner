@@ -63,9 +63,12 @@
     "capability": "minimax-usage-source",
     "source": "paseo/packages/server/src/server/plugins/builtin/index.ts",
     "target": "providers/workspaces",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "First-party path with plugin loading disabled",
-    "evidence": []
+    "evidence": [
+      "crates/usage/src/transport.rs",
+      "crates/usage/tests/usage.rs"
+    ]
   },
   {
     "id": "BUNDLE-78634785CE98",
@@ -97,9 +100,12 @@
     "capability": "fx-provider",
     "source": "paseo/packages/server/src/server/plugins/builtin/index.ts",
     "target": "providers/workspaces",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "First-party path with plugin loading disabled",
-    "evidence": []
+    "evidence": [
+      "crates/catalog/tests/catalog.rs",
+      "crates/providers/tests/streams.rs"
+    ]
   },
   {
     "id": "BUNDLE-9E32C6418C20",
@@ -617,9 +623,12 @@
     "capability": "hooks.ts",
     "source": "paseo/packages/cli/src/commands/hooks.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/hooks.rs",
+      "tests/hooks_cli_journey.py"
+    ]
   },
   {
     "id": "CLI-13A745B7C9D3",
@@ -638,9 +647,13 @@
     "capability": "daemon/set-password.ts",
     "source": "paseo/packages/cli/src/commands/daemon/set-password.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/daemon_password.rs",
+      "crates/daemon/src/password.rs",
+      "tests/daemon_password_journey.py"
+    ]
   },
   {
     "id": "CLI-1956FADFF90C",
@@ -1542,9 +1555,12 @@
     "capability": "daemon/pair.ts",
     "source": "paseo/packages/cli/src/commands/daemon/pair.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/daemon_pair.rs",
+      "tests/pairing.py"
+    ]
   },
   {
     "id": "CLI-B1FD7B403670",

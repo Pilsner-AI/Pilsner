@@ -188,8 +188,17 @@ Pilsner keeps the original listener, remote allowance and relay address
 until restart. A saved difference stays in the restart list until it is
 reverted or the daemon restarts. A launch-time listen override is reported
 only on edits since the last successful reload. A remote listener retains
-its active password file when a saved edit removes remote access. Failed
+its active password source when a saved edit removes remote access. Failed
 validation leaves the live settings and comparison baseline intact.
+
+Password changes invalidate the lease of each password-authenticated
+socket, including browser upgrades waiting for hello. A negotiated
+`paseo.bearer.` subprotocol still requires a matching password hello.
+Use hello alone when a password is not a valid subprotocol token.
+The local owner's detailed reload reply includes `passwordConfigured`
+and, on a change, `disconnectedSessionCount` (leases signalled for
+closure, not a count of client acknowledgements). The generic config
+editor redacts `passwordVerifier` and refuses to set or delete it.
 
 `daemon.get_status.request` returns the authenticated server's identity,
 actual bound address, process start time and optional provider summary.

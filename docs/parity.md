@@ -13,6 +13,14 @@ are out of scope; stock capabilities remain required.
 
 ## Running contract checks
 
+Pass the CLI binary to `tests/daemon_password_journey.py` for a real Linux
+PTY, offline edits, competing saves and password socket rotation across
+restart. `tests/pairing.py` creates a disposable relay and redeems an
+owner-generated invitation. `tests/hooks_cli_journey.py` runs the Rust
+terminal worker and checks `pilsner hooks AGENT EVENT` for Claude, Codex
+and OpenCode, including ignored and malformed events. These are Linux
+checks; vendor-installed hooks and native device pairing remain open.
+
 Run `python3 -B tests/agent_run_cli_journey.py target/debug/pilsner` to
 check launch workspace restrictions, child attribution, output formats,
 model selection, labels, background flags, timeout and retry on a local

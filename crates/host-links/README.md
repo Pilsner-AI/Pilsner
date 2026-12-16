@@ -5,6 +5,14 @@ relay transport. It adds no listener to the daemon and makes no network
 connection until an operator configures a relay and the caller starts
 `RelayHost::serve`.
 
+For a running loopback daemon configured with a Pilsner relay, run
+`pilsner daemon pair --scope observe --ttl 600` as the local owner.
+Use `interact` only for devices allowed to submit prompts. The default
+lifetime is ten minutes. Transfer the single-use invitation privately
+and provide it on standard input to `pilsner host add - --name Laptop`
+on the other device. The command neither enables a relay nor changes
+the saved host configuration.
+
 - On a host, open `Owner::open(private_directory, server_id)` with its stable
   Pilsner server ID. Parse the chosen relay using `RelayEndpoint::parse` and
   run `RelayHost::new(owner.clone(), relay.clone()).serve(shutdown, handler)`.

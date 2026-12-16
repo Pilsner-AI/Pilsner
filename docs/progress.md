@@ -5,6 +5,29 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+The full password rotation pass included replacing an external file at the
+same path, no-op reload, rejected malformed and conflicting sources, Ctrl-C
+restoring terminal state, and continuity of the local-owner socket.
+Strict Clippy and the locked build passed (daemon-password-build-23-02.log).
+The six-crate run passed 249 tests (one helper ignored) and eight journeys
+before the harness used a wrong filename for the last usage check
+(daemon-password-integration-23-02.log). The corrected usage CLI journey
+and the new competing-edit PTY case passed (password-conflict-usage-23-01.log).
+The managed-host suite passed all six tests again (managed-password-23-02.log).
+ACP split selectors and MiniMax quotas use synthetic fixtures only.
+
+GitHub run 49912426195 at 73d93a2 passed all seven scheduled jobs. The
+preceding run at c284536 was cancelled. Independent Community export 55
+at c284536 passed 592 Rust tests (23 ignored), 75 offline journeys,
+6,773 source checksums and 28 standalone manifests (community-55-c284536.log).
+
+The integrated ACP selector, terminal hooks, one-use daemon invitations
+and initial interactive password editor passed strict Clippy, the locked
+build, 221 Rust tests (one helper ignored) and eight Linux journeys
+(daemon-password-integration-23-01.log). The managed host passed format,
+strict Clippy and six tests with its independent lockfile
+(managed-password-23-01.log). Fixtures used local providers and loopback.
+
 At 0e129a8, the integrated CLI, daemon and storage passed strict Clippy,
 the workspace build, both authorization tests, three CLI/daemon journeys,
 the Chrome picker and the pinned project and directory contracts

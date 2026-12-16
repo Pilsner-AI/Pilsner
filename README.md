@@ -270,6 +270,15 @@ legacy `--json` form returns a compact acknowledgement. Reload closes
 active preview tunnels. An invalid edit leaves the running catalog intact. See the
 [catalog contract](crates/catalog/README.md) for adapter limits.
 
+## Terminal activity
+
+Within a Pilsner terminal, a provider's own hooks can run
+`pilsner hooks AGENT EVENT`, for example `pilsner hooks codex PermissionRequest`.
+The command reports running, waiting or idle state to that terminal's
+local worker. It supports Claude, Codex and OpenCode. Unknown events and
+calls outside a configured terminal are quiet no-ops. On Unix, Claude's
+`Notification` hook reads a bounded JSON payload on standard input.
+
 ## Browser
 
 Use Node 26.15.0 (see `.node-version`) and its bundled npm. Add the browser compilation target before building:
@@ -278,8 +287,19 @@ Use Node 26.15.0 (see `.node-version`) and its bundled npm. Add the browser comp
     npm --prefix apps/workspace ci
     npm --prefix apps/workspace run build:web
 
-Before first browser access, create a private file containing a unique host
-password (12 to 256 bytes). In your Pilsner home, set config.json to:
+On Unix, use an existing private Pilsner home (0700). Set a unique password
+at the hidden prompt, then select the local port:
+
+    pilsner daemon set-password
+    pilsner daemon config set listen 127.0.0.1:7878
+
+Use 12 to 256 UTF-8 bytes with no control characters or surrounding spaces.
+Run the first command again to rotate the password. To stop password access
+on a local-only daemon, run `pilsner daemon set-password --remove`.
+Rotation and removal disconnect password sessions.
+
+For an externally managed password, use a private file and an absolute path
+instead of the interactive command. Example config.json:
 
     {"listen":"127.0.0.1:7878","passwordFile":"/absolute/path/to/private/password"}
 
@@ -288,7 +308,7 @@ Start a fresh daemon with the built-in web server:
     pilsner daemon start --web "$PWD/apps/workspace/packages/app/dist"
 
 Open http://127.0.0.1:7878 and choose Direct connection. Use host 127.0.0.1,
-port 7878, and the password from that file. This password permits actions as the
+port 7878, and the password you set. This password permits actions as the
 host account. See [host access](docs/security.md).
 
 ## Other components

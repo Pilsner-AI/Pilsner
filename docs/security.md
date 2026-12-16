@@ -2,7 +2,20 @@
 
 Each host owns a separate private home. Keep it readable only by its operating
 system account. The local CLI reads a per-run credential from the runtime directory.
-The password file is configured by absolute path and must contain 12–256 bytes.
+On Unix, `pilsner daemon set-password` prompts twice without echo and writes
+only a versioned verifier to the private host configuration. The verifier
+uses PBKDF2-HMAC-SHA256, 600,000 iterations, a random 16-byte salt and a
+32-byte derived key. At most four checks run concurrently, off the async
+runtime. Changing or removing the password invalidates password sessions;
+it does not revoke local-owner credentials, device grants or organization sessions.
+The command rejects remote targets and inherited agent launch contexts.
+If saving succeeds but live reload fails, fix the reported configuration
+and reload or restart the daemon before assuming the change is in effect.
+
+An alternative external `passwordFile` must be an absolute path and contain
+12–256 bytes after trimming trailing whitespace. Do not mix the two
+password sources. After replacing the file, run `pilsner daemon reload`
+to disconnect old password sessions even when the path has not changed.
 The owner password authorizes host operations including file changes, terminal
 creation and agent execution. Only grant it to users trusted with that host.
 Direct production connections need TLS at a reverse proxy or a private network.

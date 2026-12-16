@@ -7,6 +7,16 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
+| M1.06, M2.17 Daemon password | Verified locally | Coordinator | Hidden PTY, rotation, restart, file replacement, cancellation and competing edits passed. Unix only. See password-conflict-usage-23-01.log. |
+| M2.08 ACP effort selector | Verified locally | Coordinator | Discover and set the advertised level while preserving older toggle requests. See daemon-password-integration-23-02.log. |
+| M2.16 MiniMax quota | Verified locally | Coordinator | Consumed counters, missing plan and output redaction passed synthetic native fixtures and CLI checks. |
+| M2.08 Typed ACP settings | In progress | Coordinator | Integrate advertised boolean controls with owner-defined provider settings and verify acknowledgment before prompting. |
+| M2.16 Oh My Pi and Amp | In progress | Coordinator | Integrate period, tier and fallback balance display; no live accounts. |
+| M2.14 Codex history | In progress | History worker / coordinator | Preserve multiple public summaries with strict ordered IDs and part boundaries on import and reload. |
+| M2.14, M3.07 Shared checkout selection | In progress | Coordinator | Select an exact active workspace when the same checkout belongs to more than one workspace. |
+| M2.08, M2.11 fx model selection | Verified locally | Coordinator | Bundled fx discovery and launch select the same model control. Synthetic ACP only. |
+| M2.17 Terminal hooks | Verified locally | Coordinator | Linux PTY hook activity passed for Claude, Codex and OpenCode. See daemon-password-integration-23-01.log. |
+| M4.07 Pair command | Verified locally | Coordinator | Local owner invitation and encrypted redemption passed. Upstream device URL and QR flows remain. |
 | M8.09 Site usability | Verified | Coordinator | Search, nested navigation, responsive code controls, and contact navigation passed at five widths. See site-browser-16d.log, site-matrix-16.log and site-integrated-billing-16.log. |
 | M8.09 Contact delivery | Verified | Coordinator / owner | Production 08: owner confirmed a real submission arrived in the Microsoft 365 shared inbox. D1 showed one saved, one sent, zero queued and zero uncertain. |
 | M8.09 GA4 | Verified locally | Coordinator | Production container present exactly once on 56 HTML files. Real container generated a single intercepted page view per tested page, including the form. Owner-side Analytics reporting is separate. |
