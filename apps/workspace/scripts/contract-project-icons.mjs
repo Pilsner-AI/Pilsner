@@ -115,6 +115,7 @@ async function run(binary) {
     const ready = expect(ws, (message) => message?.type === "status" && message.payload.status === "server_info");
     ws.send(JSON.stringify(inbound.parse({
       type: "hello", protocolVersion: 1, clientId: randomUUID(), clientType: "cli",
+      capabilities: { owned_subscriptions: true, explicit_event_subscriptions: true, project_updates: true },
       auth: { kind: "localCredential", token: readFileSync(join(home, "runtime/local-credential"), "utf8") },
     })));
     const { payload } = await ready;
@@ -191,7 +192,15 @@ async function run(binary) {
 
     await projections(null);
     assertIcon(await oldGet(ws, alias + "/"), AUTOMATIC);
-    const applied = await set(ws, projectId, upload);
+    const { ws: observer } = await connect();
+    const subscription = await request(observer, "session.events.set_subscription.request", { events: ["project.update"] });
+    assert.ok(subscription.subscriptionId);
+    const [applied, update] = await Promise.all([
+      set(ws, projectId, upload),
+      expect(observer, (message) => message?.type === "project.update" &&
+        message.payload.project?.projectId === projectId &&
+        message.payload.project.projectCustomIconRevision),
+    ]);
     assert.equal(applied.projectId, projectId);
     assert.equal(applied.accepted, true);
     assert.equal(applied.error, null);
@@ -199,6 +208,10 @@ async function run(binary) {
     const revision = projects.find((entry) => entry.projectId === projectId)?.projectCustomIconRevision;
     assert.ok(typeof revision === "string" && revision.length > 0);
     const firstProjection = await projections(revision);
+    assert.equal(update.payload.project.projectIconRevision, firstProjection.projectIconRevision);
+    assert.ok(!JSON.stringify(update).includes(CUSTOM), "directory event contains image data");
+    assertIcon(await get(observer, projectId), CUSTOM);
+    observer.terminate();
     assertIcon(await get(ws, projectId), CUSTOM);
     // The legacy RPC discovers from the checked-out directory, independent of the stored custom icon.
     assertIcon(await oldGet(ws, repo), AUTOMATIC);

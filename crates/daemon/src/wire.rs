@@ -12,6 +12,7 @@ mod labels;
 pub(super) mod managed;
 mod onboarding;
 mod project_config;
+mod project_icons;
 mod project_suggestions;
 mod queue;
 mod schedules;
@@ -51,8 +52,13 @@ fn catalog_frame(
     }
 }
 fn project(p: &Project) -> Value {
-    json!({"projectId":p.id,"projectDisplayName":p.name,"projectCustomName":p.custom_name,
-        "projectRootPath":p.root,"projectKind":p.kind,"projectKey":p.id})
+    let mut result = json!({"projectId":p.id,"projectDisplayName":p.name,"projectCustomName":p.custom_name,
+        "projectCustomIconRevision":p.custom_icon_revision,
+        "projectRootPath":p.root,"projectKind":p.kind,"projectKey":p.id});
+    if let Some(revision) = &p.custom_icon_revision {
+        result["projectIconRevision"] = json!(revision);
+    }
+    result
 }
 fn workspace(w: &Workspace, p: &Project) -> Value {
     let mut v = project(p);
@@ -265,6 +271,7 @@ async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<Admission> {
         "projectList",
         "projectAdd",
         "projectCreateDirectory",
+        "projectCustomIcon",
         "stableProjectIdentity",
         "pilsnerProjection",
         "providersSnapshot",
@@ -428,10 +435,6 @@ async fn handle(
             }
             Ok(frame(&response, payload))
         }
-        "project_icon_request" => Ok(frame(
-            "project_icon_response",
-            json!({"cwd":m["cwd"],"icon":null,"error":null}),
-        )),
         "agent.timeline.search.request" | "agent.timeline.list_prompts.request" => {
             let id = super::dispatch::string(m, "agentId")?;
             let path = h.home.join("data/pilsner.db");
@@ -1056,6 +1059,14 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                                     None => protocol_error(req,"Desktop ticket unavailable"),
                                 };
                                 if send(&mut ws,reply).await.is_err(){break;}
+                                continue;
+                            }
+                            Some("project_icon_request" | "project.icon.get.request" | "project.icon.set.request") => {
+                                if let Some(reply) = project_icons::reject(m, text.len(), project_requests.len()) {
+                                    if send(&mut ws,reply).await.is_err(){break;}
+                                } else {
+                                    project_requests.spawn(project_icons::reply(h.clone(), principal.clone(), m.clone()));
+                                }
                                 continue;
                             }
                             Some("project.add.request" | "open_project_request" | "project.create_directory.request") => {
