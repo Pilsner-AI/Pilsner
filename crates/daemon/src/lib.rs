@@ -29,6 +29,8 @@ mod operational_log;
 pub use operational_log::{install_operational_tracing, operational_failure};
 mod permissions;
 mod profiles;
+#[cfg(test)]
+mod project_icon_image;
 mod prompts;
 mod provider_diagnostic;
 mod provider_options;
