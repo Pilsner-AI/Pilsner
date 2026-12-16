@@ -13,6 +13,13 @@ are out of scope; stock capabilities remain required.
 
 ## Running contract checks
 
+`python3 -B tests/project_clone_journey.py target/debug/pilsner` checks
+the CLI and graphical GitHub clone contracts against a disposable Git
+repository. `apps/workspace/scripts/smoke-project-onboarding.mjs` uses the
+real browser flow with a local substitute for GitHub. The public GitHub
+host allowlist is narrower than Paseo's general Git URL parsing. Live
+repository access and native OS coverage remain release checks.
+
 Build the CLI and worker together: `cargo build --locked --workspace`. Run
 `python3 tests/host_journey.py target/debug/pilsner`. This uses a disposable
 home, a synthetic Codex app-server, real Git and a real shell. The native provider

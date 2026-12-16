@@ -47,7 +47,13 @@ impl AccessPolicy for Policy {
         ensure!(origin == Origin::Local, "fixture requires the local owner");
         if matches!(
             action,
-            ADD | OPEN | CREATE | "project.create" | "workspace.create" | "file.write"
+            ADD | OPEN
+                | CREATE
+                | "project.create"
+                | "workspace.create"
+                | "file.write"
+                | "project.clone"
+                | "project.github.clone.request"
         ) {
             self.calls
                 .lock()
@@ -113,6 +119,54 @@ async fn assert_empty(client: &mut Client) -> Result<()> {
         json!([])
     );
     Ok(())
+}
+
+#[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+#[tokio::test]
+async fn both_clone_protocols_check_the_real_destination_before_writing() -> Result<()> {
+    let fixture = tempfile::tempdir()?;
+    let root = fixture.path().canonicalize()?;
+    let home = root.join("host");
+    let parent = root.join("new-parent");
+    let checkout = parent.join("example");
+    init_home(&home)?;
+    fs::write(home.join("config.json"), r#"{"listen":"127.0.0.1:0"}"#)?;
+    let policy = Arc::new(Policy::default());
+    let (host, mut client) = start(&home, policy.clone()).await?;
+    let args = json!({"repo":"fixture/example","cloneProtocol":"https","targetDirectory":parent,
+                      "cwd":home, "repoRoot":home, "projectId":"spoofed"});
+    for action in [
+        "project.clone",
+        "project.github.clone.request",
+        "project.create",
+        "file.write",
+        "project.list.request",
+    ] {
+        policy.deny(Some(action));
+        let cli = client
+            .request("project.clone", args.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(cli.to_string(), "Project clone access denied");
+        let reply = wire(
+            &mut client,
+            "project.github.clone.request",
+            "denied",
+            args.clone(),
+        )
+        .await?;
+        assert_eq!(reply["type"], "project.github.clone.response");
+        assert_eq!(reply["payload"]["error"], "Project clone access denied");
+        assert!(reply["payload"]["project"].is_null());
+        let calls = policy.take_calls();
+        assert!(!calls.is_empty());
+        assert!(calls.iter().all(|(_, input)| input
+            == &json!({"cwd":checkout, "repoRoot":checkout,"repo":"fixture/example"})));
+        assert!(!parent.exists());
+    }
+    policy.deny(None);
+    assert_empty(&mut client).await?;
+    host.stop(&mut client).await
 }
 
 #[tokio::test]

@@ -36,7 +36,10 @@ approval and archival during interruption. The trusted local worktree path
 never replays a failed or uncertain command. Explicit setup is unavailable
 over the SSH bridge. Graphical project add, open, create-folder and settings
 have Linux contract coverage. Verify desktop directory picking, mobile and
-Windows/macOS file identity, concurrent external writers and GitHub clone.
+Windows/macOS file identity and concurrent external writers. The Linux
+clone path has offline CLI, graphical and disconnect coverage; qualify
+live GitHub credentials, non-GitHub remotes, recovery after abrupt process
+termination, and safe publication on other platforms.
 Project icons: verify mobile acquisition and rendering, mixed trees beyond
 the automatic scan and cache budgets, supported vector formats and additional
 ICO, GIF and WebP layouts.

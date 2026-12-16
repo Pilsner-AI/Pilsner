@@ -1,6 +1,8 @@
 //! Prepare a directory creation for host authorization, then create one child
 //! relative to the retained parent capability.
 use cap_fs_ext::{DirExt, MetadataExt};
+#[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+pub mod checkout;
 use cap_std::{
     ambient_authority,
     fs::{Dir, Metadata},
@@ -183,6 +185,10 @@ fn validate_name(name: &str) -> Result<()> {
 }
 
 fn open_parent(path: &Path) -> Result<(PathBuf, Dir)> {
+    walk_parent(path, false)
+}
+
+fn walk_parent(path: &Path, create: bool) -> Result<(PathBuf, Dir)> {
     if !path.is_absolute() {
         return Err(DirectoryError::ParentDirectoryNotFound);
     }
@@ -200,7 +206,20 @@ fn open_parent(path: &Path) -> Result<(PathBuf, Dir)> {
                 };
                 // A link is not an eligible parent; a failed traversal never
                 // consults the symlink destination.
-                dir = Some(base.open_dir_nofollow(name).map_err(|error| {
+                let mut child = base.open_dir_nofollow(name);
+                if create
+                    && child
+                        .as_ref()
+                        .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+                {
+                    match base.create_dir(name) {
+                        Ok(()) => {}
+                        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                        Err(e) => return Err(DirectoryError::from_io(e)),
+                    }
+                    child = base.open_dir_nofollow(name);
+                }
+                dir = Some(child.map_err(|error| {
                     if base
                         .symlink_metadata(name)
                         .is_ok_and(|entry| entry.is_symlink())

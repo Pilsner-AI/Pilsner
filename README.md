@@ -111,6 +111,14 @@ session, skip setup scripts and list only active Pilsner checkouts. Archive
 keeps the branch and working files, including uncommitted changes. Forced
 deletion is unavailable. An agent can list and archive only its own checkout.
 
+Clone and register a GitHub repository on a supported host with
+`pilsner clone OWNER/REPO --protocol https --dir /absolute/parent`.
+For SSH use `--protocol ssh` or a complete GitHub remote such as
+`git@github.com:OWNER/REPO.git`. The host uses its own Git installation.
+Choose an unused checkout name; the new project appears in the sidebar
+without starting a workspace or an agent. Use the same `--key` and arguments
+to recover a lost reply. See docs/protocol.md for limits and recovery.
+
 Rename a workspace with `pilsner workspace rename WORKSPACE_ID "Release"`
 or restore its original name with `pilsner workspace rename WORKSPACE_ID --reset`.
 Use `workspace pin`, `workspace unpin` and `workspace inspect` with that ID.

@@ -41,7 +41,7 @@ pub(super) fn reject(m: &Value, bytes: usize, active: usize) -> Option<Value> {
     }
 }
 
-fn absolute(path: &str) -> Option<PathBuf> {
+pub(super) fn absolute(path: &str) -> Option<PathBuf> {
     if path.len() > 8192 || path.chars().any(char::is_control) {
         return None;
     }

@@ -30,6 +30,8 @@ mod operational_log;
 pub use operational_log::{install_operational_tracing, operational_failure};
 mod permissions;
 mod profiles;
+mod project_clone;
+pub use project_clone::validate_clone_repository;
 mod project_icon_image;
 mod prompts;
 mod provider_diagnostic;
@@ -131,6 +133,7 @@ struct Host {
     terminal_activity: Arc<terminal_activity::Monitor>,
     script_ports: Arc<Mutex<scripts::Ports>>,
     project_edits: Arc<tokio::sync::Semaphore>,
+    project_clones: tokio::sync::Semaphore,
     setup_runs: workspace_setup::Runs,
     watches: change_request_watches::Watches,
     voice: voice::Outputs,
@@ -237,6 +240,7 @@ pub async fn serve_with_policy(
         terminal_activity: Default::default(),
         script_ports: Default::default(),
         project_edits: Arc::new(tokio::sync::Semaphore::new(8)),
+        project_clones: tokio::sync::Semaphore::new(project_clone::LIMIT as usize),
         setup_runs: Default::default(),
         health: Default::default(),
         files: Default::default(),
@@ -335,6 +339,12 @@ pub async fn serve_with_policy(
         .await;
     operational_log::shutdown();
     host.request_stop();
+    // Let active clones reap Git and record interruption before closing the database.
+    let _ = tokio::time::timeout(
+        Duration::from_secs(10),
+        host.project_clones.acquire_many(project_clone::LIMIT),
+    )
+    .await;
     host.terminal_activity.shutdown().await;
     host.setup_runs.shutdown().await;
     completion_monitor.await?;

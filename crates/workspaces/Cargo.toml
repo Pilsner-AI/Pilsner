@@ -19,6 +19,7 @@ ignore = "0.4"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+rustix = { version = "1", features = ["fs", "process"] }
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -709,9 +709,13 @@
     "capability": "clone.ts",
     "source": "paseo/packages/cli/src/commands/clone.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/project_clone.rs",
+      "crates/daemon/src/project_clone.rs",
+      "tests/project_clone_journey.py"
+    ]
   },
   {
     "id": "CLI-2510645BD094",
@@ -10540,9 +10544,12 @@
     "capability": "add-project-github.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/add-project-github.real.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/smoke-project-onboarding.mjs",
+      "tests/project_clone_journey.py"
+    ]
   },
   {
     "id": "WEB-DD215B5BA47F",
@@ -11222,9 +11229,13 @@
     "capability": "project.github.clone.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "crates/daemon/src/wire/project_clone.rs",
+      "crates/storage/src/project_clone.rs",
+      "tests/project_clone_journey.py"
+    ]
   },
   {
     "id": "WIRE-1419684EB259",
@@ -15895,9 +15906,14 @@
     "capability": "project.github.clone.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "crates/daemon/src/wire/project_clone.rs",
+      "crates/daemon/src/project_clone/operation.rs",
+      "crates/daemon/tests/project_onboarding_policy.rs",
+      "tests/project_clone_journey.py"
+    ]
   },
   {
     "id": "WIRE-F01AD921F419",

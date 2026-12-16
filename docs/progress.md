@@ -5,6 +5,26 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Linux GitHub cloning passed with a disposable local Git repository.
+The CLI and graphical protocol exercised shorthand HTTPS and SSH, pasted
+URLs, replay across restart, changed-key conflict, existing files, failure
+cleanup and invalid remote redaction. Closing the socket during Git did
+not cancel accepted work. Stopping the daemon interrupted Git, removed its
+private staging directory and retained the interruption on restart. The
+policy fixture denied both request forms before changing disk. The
+Chromium Clone tab registered exactly one project across a reload with
+no new agent or workspace. The initial 36 workspace tests, both storage
+tests, three CLI/daemon unit tests, final ten directory/policy cases,
+six managed-host tests, formatting and strict Clippy passed. Some suites
+overlap. See clone-files-02.log, clone-stage-01.log, clone-integrated-01.log,
+clone-shutdown-01.log, clone-managed-01.log and clone-chromium-01.log.
+Live GitHub accounts and non-Linux platforms were not used.
+
+Community export 47 at ee76e8a passed 521 Rust tests with 22 opt-in skips,
+65 offline journeys, 28 independent manifests and 6,724 source checksums.
+See community-47-ee76e8a.log. GitHub run 49839617230 for the website
+and input changes at 79b1944 passed ten jobs.
+
 Project workflow discovery passed 111 Rust tests, all three project,
 manual and export CLI journeys, strict Clippy, formatting and 20 isolated
 PostgreSQL cases. The menu lists permitted project workflows alongside

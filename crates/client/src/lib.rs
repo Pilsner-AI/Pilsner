@@ -192,8 +192,12 @@ impl Client {
     ) -> Result<Result<Value>> {
         let id = Uuid::new_v4().to_string();
         self.send(json!({"type":"session","message":{"type":"pilsner.request","action":action,"args":args,"requestId":id,"idempotencyKey":key}})).await?;
-        // Allow up to five minutes of playback plus time to receive its acknowledgment.
-        let reply_timeout = if action == "voice.speak" { 310 } else { 60 };
+        // Both operations allow five minutes plus time for the acknowledgment.
+        let reply_timeout = if matches!(action, "voice.speak" | "project.clone") {
+            310
+        } else {
+            60
+        };
         timeout(Duration::from_secs(reply_timeout), async {
             loop {
                 let frame = self.recv().await?;

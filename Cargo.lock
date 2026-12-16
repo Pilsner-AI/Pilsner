@@ -2656,6 +2656,7 @@ dependencies = [
  "cap-std",
  "ignore",
  "libc",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",

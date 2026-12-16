@@ -40,6 +40,7 @@ ALLOW = [
     "tests/permit_cli_journey.py", "tests/provider_cli_journey.py",
     "tests/opencode_variant_journey.py", "tests/agent_mode_cli_journey.py",
     "tests/agent_list_cli_journey.py", "tests/project_cli_journey.py",
+    "tests/project_clone_journey.py",
     "tests/project_suggestions_journey.py",
     "tests/agent_inspect_cli_journey.py",
     "tests/agent_open_cli_journey.py",

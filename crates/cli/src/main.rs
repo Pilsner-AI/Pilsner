@@ -20,6 +20,7 @@ mod links;
 mod output;
 mod permit;
 mod project;
+mod project_clone;
 mod prompt_input;
 mod provider_views;
 mod rpc_input;
@@ -109,6 +110,8 @@ enum Command {
     Daemon(Daemon),
     #[command(subcommand)]
     Project(project::Project),
+    /// Clone and register a GitHub project on the selected host.
+    Clone(project_clone::Options),
     #[command(subcommand)]
     Workspace(Workspace),
     /// Manage isolated Git checkouts on the selected host.
@@ -536,6 +539,7 @@ async fn execute(mut cli: Cli) -> Result<()> {
         matches!(
             &command,
             Command::Project(_)
+                | Command::Clone(_)
                 | Command::Hub(_)
                 | Command::Worktree(_)
                 | Command::Workspace(
@@ -719,6 +723,18 @@ async fn execute(mut cli: Cli) -> Result<()> {
                 options,
                 true,
                 cli.output(),
+                cli.quiet,
+            )
+            .await;
+        }
+        Command::Clone(options) => {
+            let output = cli.output();
+            return project_clone::execute(
+                &home,
+                cli.host.as_deref(),
+                options,
+                cli.key,
+                output,
                 cli.quiet,
             )
             .await;

@@ -51,7 +51,7 @@ struct Request {
     args: Value,
 }
 
-fn absolute_local_path(path: PathBuf) -> Result<PathBuf> {
+pub(super) fn absolute_local_path(path: PathBuf) -> Result<PathBuf> {
     let absolute = std::path::absolute(path)?;
     let mut resolved = PathBuf::new();
     for part in absolute.components() {
@@ -106,7 +106,7 @@ impl Project {
     }
 }
 
-fn render_error(error: anyhow::Error, output: Output, code: &str) -> anyhow::Error {
+pub(super) fn render_error(error: anyhow::Error, output: Output, code: &str) -> anyhow::Error {
     if matches!(output, Output::Table) {
         error
     } else {

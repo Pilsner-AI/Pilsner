@@ -12,6 +12,7 @@ mod hello;
 mod labels;
 pub(super) mod managed;
 mod onboarding;
+mod project_clone;
 mod project_config;
 mod project_icons;
 mod project_suggestions;
@@ -289,6 +290,9 @@ async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<Admission> {
     }
     if project_suggestions::available(host, origin).await {
         features["projectSuggestions"] = Value::Bool(true);
+    }
+    if crate::project_clone::SUPPORTED {
+        features["projectGithubClone"] = Value::Bool(true);
     }
     let capabilities = json!({"voice":{
         "dictation":{"enabled":dictation,"reason":if dictation {""} else {"Dictation is not configured"}},
@@ -1110,6 +1114,19 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                                     if send(&mut ws,reply).await.is_err(){break;}
                                 } else {
                                     project_requests.spawn(project_icons::reply(h.clone(), principal.clone(), m.clone(), icon_snapshots.clone()));
+                                }
+                                continue;
+                            }
+                            Some(_) if project_clone::handles(m) => {
+                                let id = &m["requestId"];
+                                if !id.as_str().is_some_and(|id| !id.is_empty() && id.len() <= 256) {
+                                    if send(&mut ws,protocol_error(&Value::Null,"Invalid project clone request")).await.is_err(){break;}
+                                } else if text.len() > 32 * 1024 {
+                                    if send(&mut ws,protocol_error(id,"Project clone request too large")).await.is_err(){break;}
+                                } else if project_requests.len() >= 4 {
+                                    if send(&mut ws,protocol_error(id,"Project registration is busy")).await.is_err(){break;}
+                                } else {
+                                    project_requests.spawn(project_clone::reply(h.clone(), principal.clone(), m.clone()));
                                 }
                                 continue;
                             }

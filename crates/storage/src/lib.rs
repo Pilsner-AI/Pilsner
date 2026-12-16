@@ -10,6 +10,7 @@ pub use archive::ArchiveHead;
 mod backup;
 mod diagnostics;
 mod directory;
+mod project_clone;
 mod project_directory;
 mod project_icons;
 pub use project_directory::DirectoryClaim;

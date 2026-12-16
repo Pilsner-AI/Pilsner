@@ -33,10 +33,33 @@ const { chromium, expect } = require("@playwright/test");
 const root = mkdtempSync(join(tmpdir(), "pilsner-chromium-project-onboarding-"));
 const home = join(root, "home");
 const project = join(root, "onboarding-project");
+const source = join(root, "sample-source");
+const tools = join(root, "bin");
+const remote = "https://github.com/fixture/atlas-web.git";
 const endpoint = join(home, "runtime/endpoint.json");
 const password = randomUUID();
 mkdirSync(home, { mode: 0o700 });
 mkdirSync(project, { mode: 0o700 });
+mkdirSync(tools, { mode: 0o700 });
+mkdirSync(source, { mode: 0o700 });
+const seed = (...args) =>
+  execFileSync("git", args, {
+    cwd: source, env: { PATH: "/usr/bin:/bin", HOME: home, GIT_CONFIG_NOSYSTEM: "1" },
+  });
+seed("init", "-q", "-b", "main");
+writeFileSync(join(source, "README.md"), "Atlas fixture\n");
+seed("add", "README.md");
+seed("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "Initial commit");
+// Only the clone fetch is substituted. The application, daemon and Git all run locally.
+writeFileSync(join(tools, "git"), `#!/usr/bin/env python3
+import os, sys
+args = sys.argv[1:]
+if "clone" in args:
+    assert args[-4:] == ["clone", "--", "${remote}", "."]
+    args[-2] = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "sample-source")
+    os.environ["GIT_ALLOW_PROTOCOL"] = "file"
+os.execv("/usr/bin/git", ["git", *args])
+`, { mode: 0o700 });
 writeFileSync(join(home, "password"), password, { mode: 0o600 });
 writeFileSync(
   join(home, "config.json"),
@@ -56,7 +79,7 @@ writeFileSync(
 const cli = (...args) =>
   JSON.parse(
     execFileSync(binary, ["--home", home, "--json", ...args], {
-      env: { PATH: "/usr/bin:/bin", HOME: home, TMPDIR: tmpdir() },
+      env: { PATH: tools + ":/usr/bin:/bin", HOME: home, TMPDIR: tmpdir() },
       encoding: "utf8",
       timeout: 20_000,
     })
@@ -203,10 +226,30 @@ try {
   await expect(workspaceRow).toBeVisible();
   assert.deepEqual(cli("workspace", "list").map(({ id }) => id), [workspaceId]);
   assert.deepEqual(cli("project", "list").map(({ id }) => id), [id]);
+  await page.locator('[data-testid="sidebar-add-project"]:visible').click();
+  await page.getByTestId("add-project-flow-tab-clone").click();
+  await pathField.fill(remote);
+  await expect(page.getByTestId("add-project-flow-location")).toContainText("atlas-web");
+  await page.getByTestId("add-project-flow-submit").click();
+  const clone = await waitFor(() => messages(sent, "project.github.clone.request")[0]);
+  const cloned = await waitFor(() => messages(replies, "project.github.clone.response")
+    .find(({ payload }) => payload.requestId === clone.requestId)?.payload);
+  assert.equal(cloned.error, null);
+  assert.equal(cloned.repo, "fixture/atlas-web");
+  assert.equal(cloned.checkoutPath, join(root, "atlas-web"));
+  assert.equal(readFileSync(join(cloned.checkoutPath, "README.md"), "utf8"), "Atlas fixture\n");
+  const clonedRow = page.locator('[data-testid^="sidebar-project-row-"]:visible')
+    .filter({ hasText: "atlas-web" });
+  await expect(clonedRow).toHaveCount(1);
+  await expect(flow).not.toBeVisible();
+  await page.reload();
+  await expect(clonedRow).toHaveCount(1);
+  assert.equal(messages(sent, "project.github.clone.request").length, 1);
+  assert.deepEqual(cli("workspace", "list").map(({ id }) => id), [workspaceId]);
   assert.equal(messages(sent, "agent.create.request").length, 0);
   assert.equal(messages(sent, "create_agent_request").length, 0);
   assert.deepEqual(errors, []);
-  console.log("PASS: Chromium adds an existing path to an empty host and opens a workspace with no provider.");
+  console.log("PASS: Chromium registers a path, opens a blank workspace and clones a project once across reload.");
 } catch (error) {
   console.error("Browser errors:", errors);
   console.error("Observed protocol:", sent.map(({ message }) => message.type).slice(-30));

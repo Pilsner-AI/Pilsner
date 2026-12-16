@@ -20,3 +20,9 @@ The independent Rust project bundle reader follows the pinned Paseo CLI
 `src/config/prompt-partials.ts`, `prompt-partial-limits.ts`, `compiler.ts`
 and `src/workflows/engine.ts` for reference discovery, ordering and joining.
 See the project run contract in protocol.md for the stricter path and byte limits.
+
+Project cloning uses the behavior in the pinned Paseo
+`packages/cli/src/commands/clone.ts`, `packages/protocol/src/messages.ts`
+and `packages/server/src/server/session.ts` as references. The Rust host
+adds durable operation keys, an explicit GitHub host allowlist, no-follow
+directory traversal and a no-replace publication step.

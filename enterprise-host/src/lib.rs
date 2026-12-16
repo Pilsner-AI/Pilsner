@@ -392,6 +392,8 @@ fn classify(method: &str) -> Option<Action> {
         | "queue.remove"
         | "agent.queue.withdraw.request" => Action::AgentCancel,
         "project.create"
+        | "project.clone"
+        | "project.github.clone.request"
         | "project.add.request"
         | "project.create_directory.request"
         | "open_project_request"
@@ -651,7 +653,12 @@ mod tests {
         ] {
             assert_eq!(classify(method), Some(Action::WorkspaceOpen), "{method}");
         }
-        for method in ["workspace.update", "agent.update"] {
+        for method in [
+            "workspace.update",
+            "agent.update",
+            "project.clone",
+            "project.github.clone.request",
+        ] {
             assert_eq!(classify(method), Some(Action::WorkspaceCreate), "{method}");
         }
         assert_eq!(classify("agent.close"), Some(Action::AgentCancel));

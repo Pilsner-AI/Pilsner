@@ -52,6 +52,29 @@ creation returns `registration_failed` and requires inspection. A new request
 against an existing child returns `directory_exists`. The daemon rechecks
 current authorization even for completed receipts.
 
+`projectGithubClone` advertises `project.github.clone.request`. Send
+`repo`, `targetDirectory`, `requestId` and, for an owner/name shorthand,
+`cloneProtocol` (`https` or `ssh`). GitHub HTTPS, SCP-style SSH, SSH URLs
+and the ssh.github.com port 443 SSH form also work. This implementation
+accepts only GitHub remotes; embedded access tokens and filesystem paths
+are invalid. `project.github.clone.response` has the normalized repository,
+checkout path, project descriptor and nullable error. The equivalent keyed
+CLI RPC `project.clone` returns `repo`, `checkoutPath`, `projectId` and
+`projectName`. The graphical key is the request ID. Reusing either key
+with a changed destination or remote is rejected.
+
+The daemon checks the destination and policy before creating parent
+directories. It runs up to two noninteractive Git clones at once, each
+with a five-minute deadline. Missing parents are created without following
+links. A sibling directory is published with an atomic no-replace rename,
+then registered with no workspace, setup or provider launch. A closing
+socket does not cancel the operation. A normal host stop interrupts Git
+and records that outcome. An unconfirmed receipt after a crash never
+replays Git automatically. Inspect the target and any remaining private
+`.pilsner-clone-*` directory before choosing how to recover. Only Linux
+has been exercised. Hosts without the required directory operations omit
+the capability.
+
 `read_project_config_request` accepts an absolute registered `repoRoot`.
 `write_project_config_request` additionally takes the full raw `config` and
 an explicit `expectedRevision` (null only for an absent file). Both replies
