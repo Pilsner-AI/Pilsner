@@ -1,3 +1,4 @@
+pub mod catalog;
 mod database;
 pub mod http;
 pub mod ingress;
