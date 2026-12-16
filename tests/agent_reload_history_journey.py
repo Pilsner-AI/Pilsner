@@ -19,6 +19,7 @@ LOCAL_REPLY = "Local fixture reply"
 EXTERNAL_REPLY = "External fixture reply"
 LOCAL_SUMMARY = "Compare the local fixture."
 EXTERNAL_SUMMARY = "Compare the external fixture."
+SECOND_PARTS = ["Verify ", "the result."]
 
 
 def wait_for(test, description, seconds=15):
@@ -99,9 +100,10 @@ def provider(root):
             thread = {"id": THREAD, "status": {"type": "idle"}, "historyMode": "legacy"}
             if include:
                 first = json.loads(local.read_text(encoding="utf-8"))
-                if (root / "diverge").exists():
-                    first["items"][1]["summary"] = ["Changed public summary."]
-                thread["turns"] = [first, turn(EXTERNAL_TURN, PROMPT, EXTERNAL_REPLY, EXTERNAL_SUMMARY)]
+                external = turn(EXTERNAL_TURN, PROMPT, EXTERNAL_REPLY, EXTERNAL_SUMMARY)
+                parts = ["".join(SECOND_PARTS)] if (root / "diverge").exists() else SECOND_PARTS
+                external["items"].insert(2, reasoning("second", parts))
+                thread["turns"] = [first, external]
             result = {"thread": thread}
         else:
             raise AssertionError(request)
@@ -159,7 +161,7 @@ def exercise(binary, root):
         original = raw_logs(agent)
         before = calls()
         assert [entry["method"] for entry in before] == ["initialize", "thread/start", "turn/start"]
-        receipt = {"agentId": agent, "status": "reloaded", "timelineSize": 6}
+        receipt = {"agentId": agent, "status": "reloaded", "timelineSize": 7}
 
         with connect(endpoint, "reload-history-concurrent") as wire:
             cli = subprocess.Popen([*argv, "--json", "agent", "reload", agent], **options,
@@ -186,7 +188,7 @@ def exercise(binary, root):
                     cli.communicate(timeout=5)
 
         assert graphical["agentId"] == agent and graphical["status"] == "agent_refreshed", graphical
-        assert graphical["timelineSize"] == 6 and not graphical.get("historyDiverged"), graphical
+        assert graphical["timelineSize"] == 7 and not graphical.get("historyDiverged"), graphical
         reads = calls()[len(before):]
         assert [entry["method"] for entry in reads] == [
             "initialize", "thread/read", "thread/read", "thread/read",
@@ -198,15 +200,19 @@ def exercise(binary, root):
         assert full[:len(original)] == original
         suffix = full[len(original):]
         assert [row["kind"] for row in suffix] == [
-            "user_message", "native", "reasoning_delta", "native", "text_delta", "completed",
+            "user_message", "native", "reasoning_delta", "native", "reasoning_delta", "native",
+            "text_delta", "completed",
         ], suffix
         assert suffix[2]["data"]["text"] == EXTERNAL_SUMMARY
         recovered = suffix[3]["data"]["payload"]["params"]
         assert recovered["turnId"] == EXTERNAL_TURN
         assert recovered["item"] == {"type": "reasoning", "id": f"{EXTERNAL_TURN}-summary",
                                      "summary": [EXTERNAL_SUMMARY], "content": []}
+        assert suffix[4]["data"]["text"] == "".join(SECOND_PARTS)
+        assert suffix[5]["data"]["payload"]["params"]["item"] == {
+            "type": "reasoning", "id": "second-summary", "summary": SECOND_PARTS, "content": []}
         assert visible_text(agent) == [PROMPT, LOCAL_SUMMARY, LOCAL_REPLY,
-                                       PROMPT, EXTERNAL_SUMMARY, EXTERNAL_REPLY]
+                                       PROMPT, EXTERNAL_SUMMARY, "".join(SECOND_PARTS), EXTERNAL_REPLY]
 
         endpoint = host.restart()
         assert call("agent", "reload", agent) == receipt
@@ -217,10 +223,10 @@ def exercise(binary, root):
             wire.send("refresh_agent_request", agentId=agent, requestId="diverged")
             diverged = wire.receive("status", "diverged", timeout=15)
         assert diverged["agentId"] == agent and diverged["status"] == "agent_refreshed", diverged
-        assert diverged["historyDiverged"] is True and diverged["timelineSize"] == 6, diverged
+        assert diverged["historyDiverged"] is True and diverged["timelineSize"] == 7, diverged
         assert raw_logs(agent) == full
         assert [entry["prompt"] for entry in calls() if entry["method"] == "turn/start"] == [PROMPT]
-        print("PASS: concurrent reload shares one native read, imports a public summary once, and refuses a divergent summary")
+        print("PASS: concurrent reload shares one read, preserves both public summaries, and refuses changed part boundaries")
 
 
 if __name__ == "__main__":

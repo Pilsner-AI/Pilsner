@@ -237,7 +237,7 @@ impl Host {
                 id: turn.id,
                 prompt: turn.prompt,
                 response: turn.response,
-                summary: turn.summary,
+                summaries: turn.summaries,
             })
             .collect();
         let settings = self.config.read().await;
