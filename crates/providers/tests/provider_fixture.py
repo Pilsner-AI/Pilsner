@@ -80,6 +80,54 @@ if provider == "codex":
     else:
         status = "completed"
     notice("turn/completed", {"threadId": "synthetic-thread", "turn": {"id": "t1", "status": status}})
+elif provider == "acp" and os.environ.get("ACP_REOPEN_FIXTURE"):
+    scenario = os.environ["ACP_REOPEN_FIXTURE"]
+    capabilities = {
+        "loadSession": scenario == "load",
+        "sessionCapabilities": {"resume": False if scenario == "unsupported" else {}},
+    }
+
+    def update(kind, data, session="saved-session"):
+        notice("session/update", {"sessionId": session, "update": {"sessionUpdate": kind, **data}})
+
+    req = read()
+    assert req["method"] == "initialize"
+    response(req, {"protocolVersion": 1, "agentCapabilities": capabilities})
+    if scenario == "unsupported":
+        assert not sys.stdin.readline()
+        sys.exit(0)
+
+    req = read()
+    assert req["method"] == ("session/load" if scenario == "load" else "session/resume")
+    assert req["params"] == {"cwd": os.getcwd(), "mcpServers": [], "sessionId": "saved-session"}
+    if scenario == "rejected":
+        out({"jsonrpc": "2.0", "id": req["id"],
+             "error": {"code": -32602, "message": "Saved session no longer exists"}})
+    elif scenario == "wrong-session":
+        response(req, {"sessionId": "unrelated-session"})
+    elif scenario == "invalid-result":
+        response(req, None)
+    else:
+        model = {"id": "model", "category": "model", "type": "select",
+                 "currentValue": "old", "options": [{"value": "new"}]}
+        update("agent_message_chunk", {"content": {"type": "text", "text": "old reply"}})
+        update("agent_thought_chunk", {"content": {"type": "text", "text": "old thought"}})
+        update("tool_call", {"toolCallId": "old-tool", "title": "Old tool"})
+        # A valid reopen acknowledgment can omit the ID.
+        response(req, {"configOptions": [model]})
+        req = read()
+        assert req["method"] == "session/set_config_option"
+        assert req["params"] == {"sessionId": "saved-session", "configId": "model", "value": "new"}
+        update("agent_message_chunk", {"content": {"type": "text", "text": "more replay"}})
+        response(req, {"configOptions": [{**model, "currentValue": "new"}]})
+        req = read()
+        assert req["method"] == "session/prompt"
+        assert req["params"] == {"sessionId": "saved-session", "prompt": [{"type": "text", "text": "follow up"}]}
+        update("agent_message_chunk", {"content": {"type": "text", "text": "wrong reply"}}, "other-session")
+        update("agent_thought_chunk", {"content": {"type": "text", "text": "new thought"}})
+        update("agent_message_chunk", {"content": {"type": "text", "text": "new reply"}})
+        response(req, {"stopReason": "end_turn"})
+    assert not sys.stdin.readline()
 elif provider == "acp" and os.environ.get("ACP_SELECTION_FIXTURE"):
     scenario = os.environ["ACP_SELECTION_FIXTURE"]
     req = read()

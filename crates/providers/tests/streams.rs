@@ -341,6 +341,67 @@ async fn every_adapter_streams_a_turn_and_exposes_the_native_handle() {
     }
 }
 
+async fn reopen_acp(scenario: &str) -> Vec<ProviderEvent> {
+    let cwd = TempDir::new().unwrap();
+    let mut request = request(Provider::Acp, cwd.path(), "follow up");
+    request.session_id = Some("saved-session".into());
+    request.model = Some("new".into());
+    request
+        .env
+        .insert("ACP_REOPEN_FIXTURE".into(), scenario.into());
+    let mut run = launch(request).await.unwrap();
+    timeout(Duration::from_secs(6), async {
+        let mut events = Vec::new();
+        while let Some(event) = run.events.recv().await {
+            events.push(event);
+        }
+        events
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn acp_reopens_the_saved_session_without_replaying_history_into_the_next_turn() {
+    for scenario in ["resume", "load"] {
+        assert_eq!(
+            reopen_acp(scenario).await,
+            [
+                ProviderEvent::SessionStarted {
+                    session_id: "saved-session".into()
+                },
+                ProviderEvent::ReasoningDelta {
+                    text: "new thought".into()
+                },
+                ProviderEvent::TextDelta {
+                    text: "new reply".into()
+                },
+                ProviderEvent::Completed,
+            ],
+            "{scenario}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn acp_reopen_never_prompts_after_an_unsupported_or_invalid_acknowledgment() {
+    for (scenario, expected) in [
+        ("unsupported", "does not support ACP session resume"),
+        ("rejected", "Saved session no longer exists"),
+        ("wrong-session", "ACP returned a different session ID"),
+        (
+            "invalid-result",
+            "ACP session open returned an invalid result",
+        ),
+    ] {
+        let events = reopen_acp(scenario).await;
+        assert!(
+            matches!(&events[..], [ProviderEvent::Failed { message }] if message.contains(expected)),
+            "{scenario}: {events:?}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn native_steer_and_cancel_use_the_captured_turn_and_resume_ids() {
     let cwd = TempDir::new().unwrap();

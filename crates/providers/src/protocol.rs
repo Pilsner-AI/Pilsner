@@ -39,6 +39,7 @@ pub struct Session {
     opencode_cost: Option<f64>,
     opencode_cost_complete: bool,
     acp_selection: Option<Selection>,
+    acp_prompt_sent: bool,
     pi_thinking_phase: u8,
     codex_setup: Option<CodexSetup>,
 }
@@ -124,6 +125,7 @@ impl Session {
             opencode_cost: None,
             opencode_cost_complete: true,
             acp_selection: None,
+            acp_prompt_sent: false,
             pi_thinking_phase: 0,
             codex_setup,
         }
@@ -428,6 +430,11 @@ impl Session {
                     _ => {}
                 }
             } else if method == "session/update" {
+                // session/load can replay existing history. Keep setup updates out of
+                // the new turn; Pilsner already owns the stored timeline.
+                if self.request.session_id.is_some() && !self.acp_prompt_sent {
+                    return Ok(None);
+                }
                 if str_at(p, &["/sessionId"])
                     .is_some_and(|id| self.session_id.as_deref().is_some_and(|s| s != id))
                 {
@@ -539,14 +546,16 @@ impl Session {
                 }
                 let mut params = json!({"cwd":self.request.cwd, "mcpServers":[]});
                 let method = if let Some(id) = &self.request.session_id {
-                    if r.pointer("/agentCapabilities/loadSession")
-                        .and_then(Value::as_bool)
-                        != Some(true)
-                    {
+                    params["sessionId"] = json!(id);
+                    let capabilities = &r["agentCapabilities"];
+                    // Paseo 0.21.3's ACP adapter prefers load over the resume extension.
+                    if capabilities["loadSession"].as_bool() == Some(true) {
+                        "session/load"
+                    } else if capabilities["sessionCapabilities"]["resume"].is_object() {
+                        "session/resume"
+                    } else {
                         return Err(ProviderError::Unsupported("ACP session resume"));
                     }
-                    params["sessionId"] = json!(id);
-                    "session/load"
                 } else {
                     "session/new"
                 };
@@ -574,14 +583,18 @@ impl Session {
                 next.writes.push(rpc(3, "turn/start", params));
             }
             2 => {
-                let id = r
-                    .get("sessionId")
-                    .and_then(Value::as_str)
-                    .or(self.request.session_id.as_deref())
-                    .ok_or_else(|| {
-                        ProviderError::Protocol("ACP response has no session id".into())
-                    })?
-                    .to_owned();
+                if !r.is_object() {
+                    return Err(ProviderError::Protocol(
+                        "ACP session open returned an invalid result".into(),
+                    ));
+                }
+                // Load and resume may acknowledge the session without echoing its ID.
+                let id = match r.get("sessionId") {
+                    Some(value) => value.as_str(),
+                    None => self.request.session_id.as_deref(),
+                }
+                .ok_or_else(|| ProviderError::Protocol("ACP response has no session id".into()))?
+                .to_owned();
                 if id.is_empty()
                     || self
                         .request
@@ -625,7 +638,8 @@ impl Session {
         Ok(None)
     }
 
-    fn acp_prompt(&self, next: &mut Step) {
+    fn acp_prompt(&mut self, next: &mut Step) {
+        self.acp_prompt_sent = true;
         next.writes.push(rpc(
             4,
             "session/prompt",
