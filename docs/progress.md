@@ -5,6 +5,16 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Hub provider controls passed 40 Rust tests, strict Clippy, formatting and
+four CLI journeys. The wizard offered a cached mode and omitted explicit
+settings for the default choice. Missing either connector grant stopped
+dispatch before provider execution. With both grants, the synthetic Codex
+turn received high effort, the saved agent retained review mode and high
+effort after restart, and replay sent no second prompt. The initial project
+test compared a relative deployment path to an absolute path; the corrected
+assertion checks the exact path from the project root. See
+hub-runtime-controls-01.log and hub-runtime-controls-02.log.
+
 CI 49739943090 at 5ee7e42 passed 10/10. The subsequent retry-guidance
 change passed 34 CLI tests, strict Clippy, formatting and five journeys.
 The lost-reply fixture accepted one POST, closed before replying and

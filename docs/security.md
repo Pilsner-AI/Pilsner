@@ -65,6 +65,11 @@ identity and workspace set with Hub does the CLI publish the worker token.
 The connector rechecks the local record before polling, invoking the CLI
 and reporting results. A registration permits presence by default; running
 jobs requires both a saved workspace grant and explicit local allowlists.
+Provider modes may include owner-configured process arguments. The connector
+requires exact local provider/setting pairs for explicit mode and thinking
+choices. It also checks the stored agent's provider settings before sending
+a continuation. Implicit defaults remain the responsibility of the local
+provider profile. The upstream trigger catalog itself grants no permission.
 
 Use a new empty home for import and inspect the dry-run exclusions first. Do not
 put source homes, runtime data, logs, pairing links or installation credentials in Git.

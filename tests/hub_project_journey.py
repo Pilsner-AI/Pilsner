@@ -35,9 +35,14 @@ with tempfile.TemporaryDirectory(prefix="pilsner-hub-binding-") as temp:
     home.mkdir(mode=0o700)
     cwd.mkdir()
     env = {"HOME": str(root), "PATH": os.defpath, "TMPDIR": temp, "LANG": "C.UTF-8"}
+    provider_trace = root / "codex.jsonl"
     (home / "config.json").write_text(json.dumps({
         "listen": "127.0.0.1:0",
-        "providers": {"codex": {"command": sys.executable, "args": ["-B", str(provider), "codex"]}},
+        "providers": {"codex": {
+            "command": sys.executable, "args": ["-B", str(provider), "codex"],
+            "modes": [{"id": "review", "label": "Review", "args": []}],
+            "env": {"CODEX_CONTROLS_LOG": str(provider_trace)},
+        }},
     }))
 
     def cli(*args):
@@ -105,11 +110,11 @@ with tempfile.TemporaryDirectory(prefix="pilsner-hub-binding-") as temp:
             assert worker["permissions"] == "hub.execute" and worker["workspaces"] == [workspace]
             assert worker["lastSeenMs"] is None
 
-            def poll():
+            def poll(*allows):
                 subprocess.run(
                     [connector, "--saved", "--once",
                      "--state", root / "connector", "--pilsner", binary, "--pilsner-home", home,
-                     "--allow-workspace", workspace, "--allow-provider", "codex"],
+                     "--allow-workspace", workspace, "--allow-provider", "codex", *allows],
                     env=env, cwd=root,
                     timeout=75, check=True,
                 )
@@ -213,8 +218,67 @@ with tempfile.TemporaryDirectory(prefix="pilsner-hub-binding-") as temp:
             assert [row["data"]["text"] for row in events if row["kind"] == "user_message"] == [
                 "test|2.5|true|stage=test count=2.5 dry=true Review both steps"
             ]
+            controls = standalone.with_name("review-controls.yml")
+            review_prompt = "Review with explicit mode and thinking"
+            controls.write_text(
+                "name: review-controls\non:\n  manual.run: {}\nrun:\n"
+                f"  target: {{ workspace: {workspace} }}\n"
+                "  agent: { provider: codex, mode: review, thinkingOptionId: high }\n"
+                f"  prompt: {review_prompt}\n"
+                "  max_runtime: 2m\n",
+                encoding="utf-8",
+            )
+            deployed_rules = {row["name"]: row for row in hub_cli("deploy")}
+            assert deployed_rules["standalone"] == legacy[0]
+            rule = deployed_rules["review-controls"]
+            assert rule["active"] and Path(rule["path"]) == controls.relative_to(cwd)
+            review = ("run", "review-controls", "--expected-version-id", rule["revisionId"])
+
+            def agent_ids():
+                return {row["id"] for row in cli("agent", "list")}
+
+            initial_agents = agent_ids()
+            initial_trace = provider_trace.read_bytes()
+            allow_mode = ("--allow-mode", "codex=review")
+            allow_thinking = ("--allow-thinking", "codex=high")
+            for delivery, allows in [
+                ("neither-control", ()),
+                ("only-mode", allow_mode),
+                ("only-thinking", allow_thinking),
+            ]:
+                denied = (*review, "--delivery-key", delivery)
+                receipt = hub_cli(*denied)
+                assert receipt["workflowStatus"] == "running"
+                poll(*allows)
+                assert hub_cli(*denied) == {**receipt, "workflowStatus": "failed"}
+                assert agent_ids() == initial_agents, f"{delivery} created an agent"
+                assert provider_trace.read_bytes() == initial_trace, f"{delivery} started the provider"
+
+            allowed = (*review, "--delivery-key", "both-controls")
+            receipt = hub_cli(*allowed)
+            assert receipt["workflowStatus"] == "running"
+            poll(*allow_mode, *allow_thinking)
+            host.restart()
+            assert hub_cli(*allowed) == {**receipt, "workflowStatus": "succeeded"}
+            poll(*allow_mode, *allow_thinking)
+
+            new_agents = agent_ids() - initial_agents
+            assert len(new_agents) == 1
+            review_agent, = new_agents
+            persisted = cli("agent", "inspect", review_agent)
+            assert persisted["workspaceId"] == workspace and persisted["provider"] == "codex"
+            assert persisted["modeId"] == "review" and persisted["thinkingOptionId"] == "high"
+            logs = cli("logs", review_agent, "--after", "0")
+            assert [row["data"]["text"] for row in logs if row["kind"] == "user_message"] == [review_prompt]
+            assert sum(row["kind"] == "completed" for row in logs) == 1
+            trace = provider_trace.read_bytes()
+            assert trace.startswith(initial_trace)
+            frames = [json.loads(line) for line in trace[len(initial_trace):].splitlines()]
+            turn, = [frame["params"] for frame in frames if frame["method"] == "turn/start"]
+            assert turn["input"][0]["text"] == review_prompt and turn["effort"] == "high"
+
             assert hub_cli("disconnect", settings={})[0]["state"] == "disconnected"
-            print("PASS: Hub saved connection, project listing, validation, standalone and project deploy, scoped denial, and replay")
+            print("PASS: Hub project and standalone delivery, scoped denial, provider controls, and replay")
         finally:
             if server.poll() is None:
                 server.terminate()

@@ -45,6 +45,18 @@ pub fn origin(raw: &str) -> Result<String> {
     Ok(url.origin().ascii_serialization())
 }
 
+/// Exact identifier shared by guided setup and host-side connector grants.
+pub fn setting_id(value: &str) -> bool {
+    value.len() <= 128
+        && value
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_alphanumeric)
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
+}
+
 pub fn validate_grant(name: &str, workspaces: &BTreeSet<String>) -> Result<()> {
     ensure!(
         (1..=64).contains(&name.len())

@@ -28,10 +28,25 @@ fn confirm(prompt: &str) -> Result<bool> {
     }
 }
 
+fn optional_setting<'a>(items: &'a [String], label: &str) -> Result<Option<&'a str>> {
+    if items.is_empty() {
+        return Ok(None);
+    }
+    let choices: Vec<_> = std::iter::once(None)
+        .chain(items.iter().map(|id| Some(id.as_str())))
+        .collect();
+    choose(&choices, label, |id| {
+        id.unwrap_or("Provider default").to_owned()
+    })
+    .copied()
+}
+
 fn scaffold(
     choice: &Choice,
     workspace: &str,
     agent: &Runtime,
+    mode: Option<&str>,
+    thinking: Option<&str>,
     actor: &str,
 ) -> Result<(String, String)> {
     let mut filters = json!({"from_users":[actor]});
@@ -72,13 +87,20 @@ fn scaffold(
         _ => bail!("Unsupported starter event"),
     };
     let name = format!("{service}-help");
+    let mut settings = json!({"provider": agent.provider, "model": agent.model});
+    if let Some(id) = mode {
+        settings["mode"] = json!(id);
+    }
+    if let Some(id) = thinking {
+        settings["thinkingOptionId"] = json!(id);
+    }
     let trigger = json!({
         "name": name,
         "enabled": true,
         "on": { (choice.source): {"connection": choice.connection,"filters":filters} },
         "run": {
             "target": {"workspace":workspace},
-            "agent":{"provider":agent.provider,"model":agent.model},
+            "agent":settings,
             "prompt":"Review the request in this workspace and report the result.\n\n${{ pilsner.prompt }}",
             "max_runtime":"90m"
         }
@@ -156,6 +178,16 @@ async fn setup(home: &Path, origin: Option<String>, key: Option<String>) -> Resu
     let agent = choose(&models, "Agent", |a| {
         format!("{} / {}", a.provider, a.model)
     })?;
+    let mode = optional_setting(&agent.modes, "Mode")?;
+    let thinking = optional_setting(&agent.thinking, "Thinking")?;
+    for (flag, selection) in [("--allow-mode", mode), ("--allow-thinking", thinking)] {
+        if let Some(id) = selection {
+            println!(
+                "The local connector also requires {flag} {}={id}.",
+                agent.provider
+            );
+        }
+    }
     println!(
         "Allow one {} to start runs.",
         match choice.source {
@@ -164,7 +196,14 @@ async fn setup(home: &Path, origin: Option<String>, key: Option<String>) -> Resu
             _ => "GitHub username",
         }
     );
-    let (name, yaml) = scaffold(choice, workspace, agent, &ask("Authorized user")?)?;
+    let (name, yaml) = scaffold(
+        choice,
+        workspace,
+        agent,
+        mode,
+        thinking,
+        &ask("Authorized user")?,
+    )?;
     let body = json!({"yaml":yaml});
     let valid: Value = hub
         .post("/api/v1/triggers/validate", &body, StatusCode::OK)

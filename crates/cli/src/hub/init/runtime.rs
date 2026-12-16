@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -11,11 +11,14 @@ const MAX_WORKSPACES: usize = 4096;
 const MAX_PROVIDERS: usize = 128;
 const MAX_MODELS_PER_PROVIDER: usize = 2048;
 const MAX_CHOICES: usize = 128;
+const MAX_RUNTIME_OPTIONS: usize = 128;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Runtime {
     pub provider: String,
     pub model: String,
+    pub modes: Vec<String>,
+    pub thinking: Vec<String>,
 }
 
 pub(super) async fn local_workspaces(home: &Path, cwd: &Path) -> Result<Vec<String>> {
@@ -208,6 +211,35 @@ fn safe_model(id: &str) -> bool {
         && id.split('/').all(|part| !matches!(part, "" | "." | ".."))
 }
 
+fn option_ids<'a>(record: &'a Value, field: &str) -> Result<Vec<&'a str>> {
+    let Some(entries) = record.get(field) else {
+        return Ok(Vec::new());
+    };
+    let entries = entries
+        .as_array()
+        .context("The local daemon returned an invalid runtime option list")?;
+    ensure!(
+        entries.len() <= MAX_RUNTIME_OPTIONS,
+        "A workspace runtime option list exceeds the setup limit"
+    );
+    let mut definitions = BTreeMap::new();
+    let mut ids = Vec::new();
+    for entry in entries {
+        let Some(id) = entry["id"]
+            .as_str()
+            .filter(|id| pilsner_hub_connector::setting_id(id))
+        else {
+            continue;
+        };
+        if let Some(previous) = definitions.insert(id, entry) {
+            ensure!(previous == entry, "Conflicting runtime option definitions");
+        } else if entry.get("enabled").is_none_or(|value| value == true) {
+            ids.push(id);
+        }
+    }
+    Ok(ids)
+}
+
 fn select(snapshot: &Value) -> Result<Vec<Runtime>> {
     let providers = snapshot["providers"]
         .as_array()
@@ -216,17 +248,27 @@ fn select(snapshot: &Value) -> Result<Vec<Runtime>> {
         providers.len() <= MAX_PROVIDERS,
         "The workspace provider catalog exceeds the setup limit"
     );
-    let mut choices = BTreeSet::new();
+    let mut choices = BTreeMap::new();
+    let mut providers_seen = BTreeMap::new();
+    let mut provider_modes = BTreeMap::new();
     for provider in providers {
+        let Some(id) = provider["provider"].as_str().filter(|id| safe_provider(id)) else {
+            continue;
+        };
+        if let Some(previous) = providers_seen.insert(id, provider) {
+            ensure!(
+                previous == provider,
+                "Conflicting runtime provider definitions"
+            );
+            continue;
+        }
         if provider["enabled"] != true
             || provider["status"] != "ready"
             || !provider["error"].is_null()
         {
             continue;
         }
-        let Some(id) = provider["provider"].as_str().filter(|id| safe_provider(id)) else {
-            continue;
-        };
+        provider_modes.insert(id, option_ids(provider, "modes")?);
         let models = provider["models"]
             .as_array()
             .context("The local daemon returned an invalid model catalog")?;
@@ -238,8 +280,18 @@ fn select(snapshot: &Value) -> Result<Vec<Runtime>> {
             if model["provider"].as_str() != Some(id) {
                 continue;
             }
-            if let Some(model) = model["id"].as_str().filter(|id| safe_model(id)) {
-                choices.insert((id, model));
+            if let Some(model_id) = model["id"].as_str().filter(|id| safe_model(id)) {
+                match choices.entry((id, model_id)) {
+                    std::collections::btree_map::Entry::Vacant(entry) => {
+                        entry.insert((model, option_ids(model, "thinkingOptions")?));
+                    }
+                    std::collections::btree_map::Entry::Occupied(entry) => {
+                        ensure!(
+                            entry.get().0 == model,
+                            "Conflicting runtime model definitions"
+                        );
+                    }
+                }
             }
         }
     }
@@ -250,9 +302,14 @@ fn select(snapshot: &Value) -> Result<Vec<Runtime>> {
     Ok(choices
         .into_iter()
         .take(MAX_CHOICES)
-        .map(|(provider, model)| Runtime {
+        .map(|((provider, model), (_, thinking))| Runtime {
             provider: provider.into(),
             model: model.into(),
+            modes: provider_modes[provider]
+                .iter()
+                .map(|id| (*id).to_owned())
+                .collect(),
+            thinking: thinking.into_iter().map(str::to_owned).collect(),
         })
         .collect())
 }
@@ -301,7 +358,9 @@ mod tests {
             select(&snapshot).unwrap(),
             ["vendor/alpha", "vendor/beta"].map(|model| Runtime {
                 provider: "one".into(),
-                model: model.into()
+                model: model.into(),
+                modes: vec![],
+                thinking: vec![],
             })
         );
         assert!(
@@ -310,5 +369,56 @@ mod tests {
                 .to_string()
                 .contains("No ready provider")
         );
+    }
+
+    #[test]
+    fn runtime_options_follow_provider_and_model_catalogs() -> Result<()> {
+        let snapshot = json!({"providers":[
+            {"provider":"z","enabled":true,"status":"ready","models":[{"provider":"z","id":"other"}]},
+            {"provider":"a","enabled":true,"status":"ready",
+              "modes":[{"id":"Ask.once"},{"id":"Plan-2"},{"id":"Ask.once"},
+                       {"id":"disabled","enabled":false},{"id":" leading"},{"id":"path/mode"},{"id":"."}],
+              "models":[
+                {"provider":"a","id":"two","thinkingOptions":[{"id":"One_1"},{"id":"low"},{"id":"One_1"}]},
+                {"provider":"a","id":"one","thinkingOptions":[{"id":"high"},{"id":"bad\nline"},{"id":""}]},
+                {"provider":"a","id":"three","thinkingOptions":[]},
+              ]}
+        ]});
+        let choices = select(&snapshot)?;
+        assert_eq!(
+            choices.iter().map(|r| r.model.as_str()).collect::<Vec<_>>(),
+            ["one", "three", "two", "other"]
+        );
+        assert_eq!(choices[0].modes, ["Ask.once", "Plan-2"]);
+        assert_eq!(choices[0].thinking, ["high"]);
+        assert!(choices[1].thinking.is_empty());
+        assert_eq!(choices[2].thinking, ["One_1", "low"]);
+        assert!(choices[3].modes.is_empty() && choices[3].thinking.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn conflicting_or_oversized_runtime_options_fail_closed() {
+        assert!(
+            option_ids(
+                &json!({"modes":[{"id":"plan"},{"id":"plan","enabled":false}]}),
+                "modes"
+            )
+            .is_err()
+        );
+        assert!(
+            option_ids(
+                &json!({"modes": vec![json!({"id":"x"}); MAX_RUNTIME_OPTIONS + 1]}),
+                "modes"
+            )
+            .is_err()
+        );
+        let snapshot = json!({"providers":[
+            {"provider":"a","enabled":true,"status":"ready","models":[
+                {"provider":"a","id":"model","thinkingOptions":[{"id":"high"}]},
+                {"provider":"a","id":"model","thinkingOptions":[{"id":"low"}]}
+            ]}
+        ]});
+        assert!(select(&snapshot).is_err());
     }
 }

@@ -27,10 +27,11 @@ from mcp_fixture import FixtureHost
 WORKSPACE = b"Workspace: "
 CONNECTION = b"Connection: "
 AGENT = b"Agent: "
+MODE = b"Mode: "
 AUTHORIZED_USER = b"Authorized user: "
 REPLACE = b"Replace existing file? [y/N]: "
 DEPLOY = b"Deploy now? [y/N]: "
-MENU = ((WORKSPACE, b"1"), (CONNECTION, b"1"), (AGENT, b"1"), (AUTHORIZED_USER, b"octocat"))
+MENU = ((WORKSPACE, b"1"), (CONNECTION, b"1"), (AGENT, b"1"), (MODE, b"2"), (AUTHORIZED_USER, b"octocat"))
 
 
 def terminal(argv, cwd, env, credentials, deadline, choices, *, allow_early_exit=False, observe=None):
@@ -104,6 +105,7 @@ def main(binary, root):
             "args": [str(marker)],
             "probe": False,
             "models": [{"id": "vendor/main", "label": "Fixture model"}],
+            "modes": [{"id": "review", "label": "Review", "args": []}],
             "defaultModel": "vendor/main",
         }},
     }), encoding="utf-8")
@@ -220,10 +222,12 @@ def main(binary, root):
             wizard(settings, (*MENU, (REPLACE, b"y"), (DEPLOY, b"")))
             empty = run("--json", "hub", "export", str(root / "after-default"), settings=settings)
             assert json_payload(empty.stdout)["exported"] == 0
-            wizard(settings, (*MENU, (DEPLOY, b"y")))
+            selected = wizard(settings, (*MENU, (DEPLOY, b"y")))
+            assert b"--allow-mode codex=review" in selected
             assert authored.is_file() and not authored.is_symlink()
             original = authored.read_bytes()
             document = original.decode("utf-8")
+            assert re.search(r"(?m)^    mode: review$", document)
             for pattern in [
                 r"github\.issue_comment_created\s*:",
                 r"contains\s*:\s*['\"]?@pilsner",
@@ -266,7 +270,7 @@ def main(binary, root):
                 name = f"{chat}-help.yml"
                 path = authored.with_name(name)
                 source, slug = f"{chat}.mention", f"fixture-{chat}"
-                select = ((WORKSPACE, b"1"), (CONNECTION, choice), (AGENT, b"1"))
+                select = ((WORKSPACE, b"1"), (CONNECTION, choice), (AGENT, b"1"), (MODE, b"1"))
                 for invalid in invalid_actors:
                     wizard(settings, (*select, (AUTHORIZED_USER, invalid)), success=False)
                     assert not path.exists(), f"Invalid {chat} actor wrote a trigger"
@@ -276,6 +280,7 @@ def main(binary, root):
                 assert path.is_file() and not path.is_symlink()
                 expected_exports[name] = path.read_bytes()
                 document = expected_exports[name].decode("utf-8")
+                assert not re.search(r"(?m)^    (mode|thinkingOptionId):", document)
                 for pattern in [
                     rf"(?m)^  {re.escape(source)}:\s*$",
                     rf"(?m)^    connection:\s*{re.escape(slug)}\s*$",

@@ -1,11 +1,11 @@
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
-use pilsner_hub_connector::{Registration, load};
+use pilsner_hub_connector::{Registration, load, setting_id};
 use reqwest::{Client, Url};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     ffi::OsString,
     net::IpAddr,
     path::{Path, PathBuf},
@@ -37,6 +37,12 @@ struct Options {
     allow_workspaces: Vec<String>,
     #[arg(long = "allow-provider")]
     allow_providers: Vec<String>,
+    /// Allow one exact mode for a locally allowed provider; repeat to allow more.
+    #[arg(long = "allow-mode", value_name = "PROVIDER=MODE")]
+    allow_modes: Vec<String>,
+    /// Allow one exact thinking option for a locally allowed provider; repeat to allow more.
+    #[arg(long = "allow-thinking", value_name = "PROVIDER=OPTION")]
+    allow_thinking: Vec<String>,
     #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u64).range(1..=10))]
     poll_seconds: u64,
     #[arg(long)]
@@ -85,6 +91,10 @@ struct Agent {
     status: String,
     model: Option<String>,
     session_id: Option<String>,
+    mode_id: Option<String>,
+    thinking_option_id: Option<String>,
+    #[serde(default)]
+    provider_options: serde_json::Map<String, Value>,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -120,6 +130,8 @@ struct Connector {
     execute_jobs: bool,
     workspaces: BTreeSet<String>,
     providers: BTreeSet<String>,
+    modes: AllowedSettings,
+    thinking: AllowedSettings,
 }
 
 const PROCESS_TIMEOUT: Duration = Duration::from_secs(5);
@@ -167,6 +179,8 @@ impl Connector {
     async fn new(options: Options) -> Result<Self> {
         let workspaces: BTreeSet<_> = options.allow_workspaces.iter().cloned().collect();
         let providers: BTreeSet<_> = options.allow_providers.iter().cloned().collect();
+        let modes = AllowedSettings::parse(&options.allow_modes, &providers)?;
+        let thinking = AllowedSettings::parse(&options.allow_thinking, &providers)?;
         let registration = if options.saved {
             ensure!(
                 options.hub.is_none()
@@ -255,6 +269,8 @@ impl Connector {
             execute_jobs: !workspaces.is_empty(),
             workspaces,
             providers,
+            modes,
+            thinking,
             options,
         })
     }
@@ -361,10 +377,16 @@ impl Connector {
             "provider is not enabled locally",
         )?;
         require(
-            job.agent.mode.is_none()
-                && job.agent.thinking.is_none()
-                && job.agent.options.is_empty(),
+            job.agent.options.is_empty(),
             "daemon CLI cannot apply this job's requested provider options",
+        )?;
+        require(
+            self.modes
+                .permits(&job.agent.provider, job.agent.mode.as_deref())
+                && self
+                    .thinking
+                    .permits(&job.agent.provider, job.agent.thinking.as_deref()),
+            "requested mode or thinking option is not enabled locally",
         )?;
         ensure!(now() < job.deadline_ms, "job deadline has passed");
         self.check_workspace(job).await?;
@@ -434,12 +456,19 @@ impl Connector {
             if let Some(model) = job.agent.model.as_deref() {
                 args.extend(["--model", model]);
             }
+            if let Some(mode) = job.agent.mode.as_deref() {
+                args.extend(["--mode", mode]);
+            }
+            if let Some(thinking) = job.agent.thinking.as_deref() {
+                args.extend(["--thinking", thinking]);
+            }
             args.extend(["--", &job.prompt]);
             if job.expected_cwd.is_some() {
                 self.check_workspace(job).await?;
             }
             let agent: Agent = self.cli(Some(job.run_id), &args).await?;
             check_identity(&agent, job)?;
+            self.check_settings(&agent, job)?;
             saved.agent_id = Some(agent.id);
             self.save(&entry_path, &saved).await?;
         }
@@ -512,7 +541,25 @@ impl Connector {
         let agent: Agent = self.cli(None, &["agent", "inspect", id]).await?;
         require(agent.id == id, "daemon returned a different agent")?;
         check_identity(&agent, job)?;
+        self.check_settings(&agent, job)?;
         Ok(agent)
+    }
+
+    fn check_settings(&self, agent: &Agent, job: &Job) -> Result<()> {
+        require(
+            agent.provider_options.is_empty()
+                && self.modes.matches(
+                    &agent.provider,
+                    job.agent.mode.as_deref(),
+                    agent.mode_id.as_deref(),
+                )
+                && self.thinking.matches(
+                    &agent.provider,
+                    job.agent.thinking.as_deref(),
+                    agent.thinking_option_id.as_deref(),
+                ),
+            "local agent mode or provider options do not match the authorized settings",
+        )
     }
 
     async fn report(
@@ -623,6 +670,47 @@ impl Connector {
     }
 }
 
+#[derive(Default)]
+struct AllowedSettings(BTreeMap<String, BTreeSet<String>>);
+
+impl AllowedSettings {
+    fn parse(flags: &[String], providers: &BTreeSet<String>) -> Result<Self> {
+        ensure!(flags.len() <= 128, "too many mode or thinking permissions");
+        let mut result = Self::default();
+        for flag in flags {
+            let (provider, setting) = flag
+                .split_once('=')
+                .context("use PROVIDER=VALUE for mode and thinking permissions")?;
+            ensure!(
+                setting_id(provider) && setting_id(setting) && providers.contains(provider),
+                "invalid mode or thinking permission; allow that provider explicitly and use exact IDs"
+            );
+            ensure!(
+                result
+                    .0
+                    .entry(provider.into())
+                    .or_default()
+                    .insert(setting.into()),
+                "duplicate mode or thinking permission"
+            );
+        }
+        Ok(result)
+    }
+
+    fn permits(&self, provider: &str, value: Option<&str>) -> bool {
+        value.is_none_or(|value| {
+            self.0
+                .get(provider)
+                .is_some_and(|values| values.contains(value))
+        })
+    }
+
+    fn matches(&self, provider: &str, requested: Option<&str>, actual: Option<&str>) -> bool {
+        self.permits(provider, actual)
+            && requested.is_none_or(|requested| actual == Some(requested))
+    }
+}
+
 fn daemon_id(value: &str, prefix: &str) -> bool {
     value
         .strip_prefix(prefix)
@@ -682,4 +770,50 @@ async fn main() -> Result<()> {
         tokio::time::sleep(Duration::from_secs(connector.options.poll_seconds)).await;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod permission_tests {
+    use super::*;
+
+    #[test]
+    fn local_permissions_require_exact_safe_ids_and_an_allowed_provider() {
+        let providers = BTreeSet::from(["codex".to_owned()]);
+        for invalid in [
+            "other=full",
+            "codex=*",
+            "codex=--option",
+            "codex=full=other",
+            "codex=two words",
+            "codex=",
+        ] {
+            assert!(AllowedSettings::parse(&[invalid.into()], &providers).is_err());
+        }
+        assert!(
+            AllowedSettings::parse(&["codex=read".into(), "codex=read".into()], &providers)
+                .is_err()
+        );
+        let allowed =
+            AllowedSettings::parse(&["codex=read".into(), "codex=edit".into()], &providers)
+                .unwrap();
+        assert!(allowed.permits("codex", Some("read")));
+        assert!(!allowed.permits("other", Some("read")));
+        assert!(!allowed.permits("codex", Some("READ")));
+    }
+
+    #[test]
+    fn actual_explicit_settings_require_approval_even_when_the_job_omits_them() {
+        let empty = AllowedSettings::default();
+        assert!(empty.matches("codex", None, None));
+        assert!(!empty.matches("codex", None, Some("full")));
+        let allowed = AllowedSettings::parse(
+            &["codex=read".into(), "codex=edit".into()],
+            &BTreeSet::from(["codex".into()]),
+        )
+        .unwrap();
+        assert!(allowed.matches("codex", None, Some("read")));
+        assert!(allowed.matches("codex", Some("read"), Some("read")));
+        assert!(!allowed.matches("codex", Some("read"), Some("edit")));
+        assert!(!allowed.matches("codex", Some("read"), None));
+    }
 }

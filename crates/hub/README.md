@@ -103,8 +103,10 @@ inspect the saved worker. A worker with existing grants uses its current
 allowlist. Change it explicitly with `pilsner hub permissions`.
 
 Select a configured connection, a ready provider/model and one authorized
-user. The menu reads the existing provider catalog. Setup never sends an
-agent prompt or starts a connector.
+user. If the cached catalog advertises modes or model-specific thinking
+options, select one or keep the provider default. Explicit settings are
+included in the trigger and require separate permission on the connector.
+Setup never sends an agent prompt or starts a connector.
 
 For GitHub, the checkout's local origin must match a repository in the
 integration catalog. Only a comment by the selected username containing
@@ -466,6 +468,13 @@ directory private and dedicated to this worker. The journal and daemon use the
 Hub run ID to recover a lost dispatch response; the connector reports status
 without uploading transcripts. Hub deadlines terminate its own run record; they
 do not force-stop a daemon agent.
+
+For a rule containing `mode: review` and `thinkingOptionId: high` on
+Codex, for example, start the connector with `--allow-provider codex`,
+`--allow-mode codex=review` and `--allow-thinking codex=high`. Each
+setting requires its own exact local grant. Repeat flags for additional
+values. Defaults require no extra flags. Generic provider option maps
+remain unsupported. A refused job is interrupted without creating an agent.
 
 Set `run.continuation: same_revision` to reuse the session from the preceding
 successful run on the same trigger revision when that daemon reported a provider
