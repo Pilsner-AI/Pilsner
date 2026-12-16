@@ -73,6 +73,10 @@ pub fn router_with_project_grants(
             "/api/v1/configurations/validate",
             post(public_configuration::validate).fallback(public_validate::method_not_allowed),
         )
+        .route(
+            "/api/v1/configurations/install",
+            post(public_configuration::install).fallback(public_validate::method_not_allowed),
+        )
         .route("/v1/organizations", post(create_org))
         .route("/v1/organizations/{org}/keys", post(issue_key))
         .route("/v1/organizations/{org}/keys/{id}", delete(revoke_key))

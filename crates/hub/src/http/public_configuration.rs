@@ -1,8 +1,9 @@
-//! Dry-run validation of a bounded, project-backed Hub bundle subset.
+//! Validate and install a bounded, project-backed Hub bundle subset.
 use super::{AppState, background, bearer, public_validate as common};
 use crate::{
     model::{MAX_PROMPT_BYTES, runtime_ms, valid_slug},
-    project_grants::{MAX_ENVIRONMENTS, ProjectGrants, bounded_aliases, valid_cwd},
+    project_grants::{MAX_ENVIRONMENTS, Project, ProjectGrants, bounded_aliases, valid_cwd},
+    store::{Fault, projects::Install},
 };
 use axum::{
     Extension, Json,
@@ -15,6 +16,7 @@ use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+const DEFAULT_RUNTIME: &str = "2h";
 const MAX_REQUEST: usize = 256 * 1024;
 const MAX_FILE: usize = 128 * 1024;
 const HUB_FILE: &str = ".paseo/hub.yml";
@@ -102,14 +104,32 @@ pub(super) async fn validate(
     Extension(grants): Extension<ProjectGrants>,
     request: Request<Body>,
 ) -> Response {
+    configure(state, grants, request, false).await
+}
+
+pub(super) async fn install(
+    State(state): State<AppState>,
+    Extension(grants): Extension<ProjectGrants>,
+    request: Request<Body>,
+) -> Response {
+    configure(state, grants, request, true).await
+}
+
+async fn configure(
+    state: AppState,
+    grants: ProjectGrants,
+    request: Request<Body>,
+    install: bool,
+) -> Response {
     let (parts, body) = request.into_parts();
     let id = common::correlation(&parts.headers);
     let key = match bearer(&parts.headers) {
         Ok(key) => key.to_owned(),
         Err(fault) => return common::authorization_problem_for(id, fault, "configure"),
     };
-    let store = state.store;
-    let org = match background(move || store.public_configuration_org(&key)).await {
+    let store = state.store.clone();
+    let auth = key.clone();
+    let org = match background(move || store.public_configuration_org(&auth)).await {
         Ok(org) => org,
         Err(fault) => return common::authorization_problem_for(id, fault, "configure"),
     };
@@ -172,7 +192,14 @@ pub(super) async fn validate(
     }
     let (hub, workflow) = match compile(&bundle) {
         Ok(config) => config,
-        Err(error) => return invalid(id, "invalid_bundle", error),
+        Err(error) => {
+            let code = if install {
+                "invalid_configuration_bundle"
+            } else {
+                "invalid_bundle"
+            };
+            return invalid(id, code, error);
+        }
     };
     let Some(slug) = bundle.project_slug.as_deref().or(hub.name.as_deref()) else {
         return common::invalid_request(
@@ -187,10 +214,93 @@ pub(super) async fn validate(
     if let Err(error) = check_grants(&hub, &workflow, project) {
         return invalid(id, "invalid_configuration", error);
     }
-    common::correlated(
-        id,
-        Json(json!({"projectSlug":slug,"valid":true})).into_response(),
+    if !install {
+        return common::correlated(
+            id,
+            Json(json!({"projectSlug":slug,"valid":true})).into_response(),
+        );
+    }
+    let compiled = match install_spec(&bundle, slug, &hub, &workflow, project) {
+        Ok(compiled) => compiled,
+        Err(error) => return invalid(id, "invalid_configuration", error),
+    };
+    match background(move || state.store.install_project(&org, &key, compiled)).await {
+        Ok(installed) => {
+            common::correlated(id, (StatusCode::CREATED, Json(installed)).into_response())
+        }
+        Err(fault @ (Fault::Unauthorized | Fault::Forbidden)) => {
+            common::authorization_problem_for(id, fault, "configure")
+        }
+        Err(Fault::NotFound) => not_found(id),
+        Err(Fault::Invalid(_)) => invalid(
+            id,
+            "invalid_configuration",
+            issue(json!([]), "The configuration could not be installed."),
+        ),
+        Err(Fault::Conflict(_)) => common::problem(
+            id,
+            StatusCode::CONFLICT,
+            "configuration_conflict",
+            "Configuration conflict",
+            "The project configuration conflicts with an existing installation.",
+            None,
+        ),
+        Err(_) => common::problem(
+            id,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "infrastructure_unavailable",
+            "Service unavailable",
+            "The operation could not reach durable storage. Retry the request later.",
+            None,
+        ),
+    }
+}
+
+fn install_spec(
+    bundle: &Bundle,
+    slug: &str,
+    hub: &Hub,
+    workflow: &Workflow,
+    project: &Project,
+) -> Result<Install, Issue> {
+    let step = &workflow.steps[0];
+    if step.idle_timeout.is_some() {
+        return Err(issue(
+            json!(["steps", 0, "idle_timeout"]),
+            "Installation does not yet support idle_timeout.",
+        ));
+    }
+    let grant = &project.environments[&step.environment];
+    let workspace = grant.workspace_id.clone().ok_or_else(|| {
+        issue(
+            json!(["steps", 0, "environment"]),
+            "The operator must set workspaceId in the grant for this environment.",
+        )
+    })?;
+    let authored = serde_json::to_string(
+        &bundle
+            .files
+            .iter()
+            .map(|file| (file.path.as_str(), file.content.as_str()))
+            .collect::<BTreeMap<_, _>>(),
     )
+    .map_err(|_| issue(json!(["files"]), "The bundle could not be encoded."))?;
+    Ok(Install {
+        project: slug.to_owned(),
+        trigger: workflow.name.clone(),
+        environment: step.environment.clone(),
+        daemon: grant.daemon.clone(),
+        workspace,
+        cwd: grant.cwd.clone(),
+        provider: hub.agents[&step.agent].provider.clone(),
+        prompt: step.prompt.clone(),
+        max_runtime: step
+            .max_runtime
+            .as_ref()
+            .or(workflow.max_runtime.as_ref())
+            .map_or_else(|| DEFAULT_RUNTIME.to_owned(), Clone::clone),
+        authored,
+    })
 }
 
 fn compile(bundle: &Bundle) -> Result<(Hub, Workflow), Issue> {
@@ -275,11 +385,7 @@ fn compile(bundle: &Bundle) -> Result<(Hub, Workflow), Issue> {
     Ok((hub, workflow))
 }
 
-fn check_grants(
-    hub: &Hub,
-    workflow: &Workflow,
-    project: &crate::project_grants::Project,
-) -> Result<(), Issue> {
+fn check_grants(hub: &Hub, workflow: &Workflow, project: &Project) -> Result<(), Issue> {
     for (name, e) in &hub.environments {
         if project
             .environments

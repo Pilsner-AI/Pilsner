@@ -38,10 +38,11 @@ pub(crate) struct Project {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Environment {
     pub(crate) daemon: String,
     pub(crate) cwd: String,
+    pub(crate) workspace_id: Option<String>,
     pub(crate) providers: BTreeSet<String>,
 }
 
@@ -82,6 +83,9 @@ impl ProjectGrants {
                         valid_slug(name)
                             && valid_slug(&e.daemon)
                             && valid_cwd(&e.cwd)
+                            && e.workspace_id
+                                .as_deref()
+                                .is_none_or(|id| valid_workspace(id) && id == id.trim())
                             && (1..=16).contains(&e.providers.len())
                             && e.providers.iter().all(|id| valid_slug(id))
                     }),
