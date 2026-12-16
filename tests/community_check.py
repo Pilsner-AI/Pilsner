@@ -27,6 +27,7 @@ JOURNEYS = (
     "mcp_heartbeats_journey", "mcp_permissions_journey", "mcp_hosts_journey",
     "permit_cli_journey", "provider_cli_journey", "opencode_variant_journey",
     "acp_owner_journey",
+    "muse_journey",
     "agent_mode_cli_journey", "usage_cli_journey", "terminal_cli_journey",
     "agent_list_cli_journey", "project_cli_journey",
     "project_clone_journey",

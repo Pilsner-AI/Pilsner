@@ -44,6 +44,7 @@ ALLOW = [
     "tests/schedule_cli_journey.py", "tests/heartbeat_cli_journey.py",
     "tests/permit_cli_journey.py", "tests/provider_cli_journey.py",
     "tests/acp_owner_journey.py",
+    "tests/muse_journey.py",
     "tests/opencode_variant_journey.py", "tests/agent_mode_cli_journey.py",
     "tests/agent_list_cli_journey.py", "tests/project_cli_journey.py",
     "tests/project_clone_journey.py",

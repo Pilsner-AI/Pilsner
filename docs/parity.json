@@ -36,9 +36,15 @@
     "capability": "muse-provider",
     "source": "paseo/packages/server/src/server/plugins/builtin/index.ts",
     "target": "providers/workspaces",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "First-party path with plugin loading disabled",
-    "evidence": []
+    "evidence": [
+      "crates/providers/src/muse.rs",
+      "crates/catalog/src/probe/muse.rs",
+      "crates/usage/tests/usage.rs",
+      "crates/providers/tests/muse.rs",
+      "tests/muse_journey.py"
+    ]
   },
   {
     "id": "BUNDLE-3870D02A7D7F",

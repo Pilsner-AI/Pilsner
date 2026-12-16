@@ -5,6 +5,17 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Muse Code now uses MSP instead of ACP. At e40cdf8 the locked workspace
+build, strict Clippy, formatting and 265 tests in six crates passed
+(native-muse-28-01.log). Five CLI journeys passed (muse-cli-28-01.log).
+The Muse shim stayed idle before opt-in, listed models without opening
+a session, accepted the chosen mode and effort, and resumed after a host
+restart. Replaying the creation receipt sent no additional prompt. Missing
+cursor data stopped the next launch before submission. Usage tests cover
+synthetic Muse and Antigravity quota reports. No real provider ran.
+The separate Enterprise host passed formatting, strict Clippy and all
+six tests (managed-native-28-01.log).
+
 Independent Community export 58 at 7125846 passed 616 Rust tests
 (23 ignored), all 80 offline journeys and the exact 6,790-file checksum
 inventory (community-58-7125846.log). It includes single-agent deletion,

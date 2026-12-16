@@ -8,7 +8,9 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
 | M2.12 Upload retention | Verified locally | Coordinator | Stopped-home lock, live and backup references, aggregate dry runs, explicit pruning, malformed snapshots and repeat verified. See upload-retention-27-02.log. |
-| M2.11, M2.16 Muse Code | In progress | Coordinator and provider, catalog and usage workers | Replace the ACP assumption with native MSP. Verify opt-in probing, fresh and resumed sessions, typed effort and synthetic usage. |
+| M2.11, M2.16 Muse Code | Verified locally | Coordinator and provider, catalog and usage workers | Native MSP opt-in, model discovery, effort, text, resume, duplicate prevention and synthetic quota reports. See native-muse-28-01.log and muse-cli-28-01.log. Interactive permissions and live qualification remain. |
+| M2.08, M2.11 Bundled ACP adapters | In progress | Coordinator, runtime and catalog workers | Hoplite workspace-only discovery and progress; Antigravity skills, model-scoped effort and terminal errors. Verify against generic ACP and isolated host fixtures. |
+| M2.16 Antigravity usage | In progress | Usage worker and coordinator | Verify explicit private manual refresh, no discovery, fixed arguments, output budgets, redacted failures and profile isolation. |
 | M1.06, M2.17 Daemon password | Verified locally | Coordinator | Hidden PTY, rotation, restart, file replacement, cancellation and competing edits passed. Unix only. See password-conflict-usage-23-01.log. |
 | M2.08 ACP effort selector | Verified locally | Coordinator | Discover and set the advertised level while preserving older toggle requests. See daemon-password-integration-23-02.log. |
 | M2.16 MiniMax quota | Verified locally | Coordinator | Consumed counters, missing plan and output redaction passed synthetic native fixtures and CLI checks. |

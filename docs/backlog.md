@@ -18,6 +18,12 @@ are not a percent-complete estimate.
 | M8 | Connect independent automatic fulfillment, customer onboarding/recovery and invoice workflows. Verify paid revisions and machine replacement across offline installations, Stripe test mode and end-to-end renewal/cancellation. No live purchases. |
 | M9 | Run all performance and durability gates, native OS/device qualification and signed update rehearsal. Close remaining parity and licensing evidence; verify the chosen glass branding, confirm pricing, seller and distribution before publishing. |
 
+Muse Code: qualify the native MSP transport on a separate test account.
+Interactive approvals and questions, full access, steering, image input,
+skills, MCP configuration, child sessions, tool history and live quota
+collection are open. A session needing interaction currently stops without
+granting access. Resume uses Pilsner's own persisted history.
+
 Onboarding: qualify Windows and native installers. The Unix local command
 does not configure hosted pairing, enroll a device or download models.
 ACP: qualify boolean profiles with real vendors and late history after a prompt on a live test peer. Both advertised
