@@ -328,7 +328,29 @@ async function run(binary) {
     await workspaceChanged(b, "done");
     await workspaceStatuses("done", "done");
     await quiet();
-    console.log("PASS: controlled PTY reports, scoped terminal attention, workspace rollups, and dismissal");
+
+    await first.report("running");
+    await activity(first, "working");
+    await first.report("idle");
+    const beforeRestart = await activity(first, "idle", "finished");
+    await delivered(first, "finished");
+    await workspaceStatuses("attention", "done");
+    for (const ws of sockets) ws.terminate();
+    sockets.clear();
+    cli("daemon", "restart");
+    actor = await connect(clientId);
+    const subscribed = await actor.rpc(watchEvents, { events: [attention], notifications: false });
+    assert.ok(subscribed.subscriptionId);
+    assert.deepEqual(await read(first), beforeRestart);
+    await workspaceStatuses("attention", "done");
+    assert.ok(!actor.inbox.some(({ message }) => message?.type === attention),
+      "Reattaching to a finished terminal must not replay its notification");
+    await clearWorkspace(a);
+    await workspaceStatuses("done", "done");
+    await first.report("needs-input");
+    await takeAttention(actor, first, "needs_input", subscribed.subscriptionId);
+    await workspaceStatuses("needs_input", "done");
+    console.log("PASS: controlled PTY reports, scoped terminal attention, workspace rollups, dismissal and daemon reattachment");
   } finally {
     try {
       if (actor) {

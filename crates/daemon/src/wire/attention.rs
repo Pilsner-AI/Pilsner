@@ -13,8 +13,66 @@ const MARK: &str = "workspace.mark_unread.request";
 const CLEAR: &str = "workspace.clear_attention.request";
 const LEGACY: &str = "clear_agent_attention";
 const ALERT: &str = "agent_attention_required";
+const TERMINAL: &str = "terminal_attention_required";
 
 impl Subscriptions {
+    pub(super) fn wants_terminal_alerts(&self) -> bool {
+        self.listeners(TERMINAL)
+            .any(|id| self.notification_owners.contains(id))
+    }
+
+    pub(super) async fn terminal_attention(
+        &self,
+        host: &Host,
+        principal: &Principal,
+        ws: &mut WebSocket,
+        socket: &crate::attention::Socket,
+        scoped: bool,
+        event: &Value,
+    ) -> Result<()> {
+        if (self.owned && self.listeners(TERMINAL).next().is_none()) || (!self.owned && !scoped) {
+            return Ok(());
+        }
+        let mut payload = json!({"terminalId":event["terminalAttention"],"cwd":event["cwd"],
+            "reason":event["reason"], "title":event["title"],"body":event["body"],
+            "serverId":host.server_id,"shouldNotify":false});
+        if let Some(workspace) = event["workspaceId"].as_str() {
+            payload["workspaceId"] = json!(workspace);
+            if principal
+                .check(host.policy.as_ref(), "fetch_workspace_request", &payload)
+                .is_err()
+            {
+                return Ok(());
+            }
+            let key = workspace.to_owned();
+            if !host
+                .db
+                .call(move |db| Ok(db.workspace(&key).is_ok_and(|w| !w.archived)))
+                .await?
+            {
+                return Ok(());
+            }
+        }
+        if principal
+            .check(host.policy.as_ref(), "terminal.list", &payload)
+            .is_err()
+        {
+            return Ok(());
+        }
+        let mut selected = socket.selected(event);
+        if self.owned {
+            for sub in self.listeners(TERMINAL) {
+                let notify = selected && self.notification_owners.contains(sub);
+                selected &= !notify;
+                payload["shouldNotify"] = json!(notify);
+                deliver(ws, session_frame(TERMINAL, payload.clone()), sub).await?;
+            }
+        } else {
+            payload["shouldNotify"] = json!(selected);
+            deliver(ws, session_frame(TERMINAL, payload), "").await?;
+        }
+        Ok(())
+    }
     pub(super) fn wants_alerts(&self) -> bool {
         self.listeners(ALERT)
             .any(|id| self.notification_owners.contains(id))
@@ -208,7 +266,14 @@ async fn change_workspace(
             Ok(Ok(changes))
         })
         .await;
-    result.unwrap_or_else(|_| Err("Workspace attention could not be changed".into()))
+    let agents =
+        result.unwrap_or_else(|_| Err("Workspace attention could not be changed".into()))?;
+    if method == CLEAR {
+        h.clear_terminal_badges(principal, Some(id), None)
+            .await
+            .map_err(|_| "Terminal attention could not be cleared".to_string())?;
+    }
+    Ok(agents)
 }
 
 async fn clear_agents(

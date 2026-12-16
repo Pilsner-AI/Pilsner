@@ -48,12 +48,14 @@ pub(super) async fn fetch(h: &Host, m: &Value) -> Result<Value> {
         Some("fetch_workspace_request") => {
             let id = string(m, "workspaceId")?;
             let waiting = attention(h).await;
+            let terminals = h.terminal_activity.priorities().await;
             let row =
                 h.db.call(move |db| {
-                    db.workspace_directory_member_with_attention(
+                    db.workspace_directory_member_with_activity(
                         &id,
                         &json!({"includeBackground":true}),
                         &waiting,
+                        &terminals,
                     )
                 })
                 .await?;
@@ -61,9 +63,12 @@ pub(super) async fn fetch(h: &Host, m: &Value) -> Result<Value> {
         }
         Some("fetch_workspaces_request") => {
             let waiting = attention(h).await;
+            let terminals = h.terminal_activity.priorities().await;
             let result =
-                h.db.call(move |db| db.workspace_directory_with_attention(&request, &waiting))
-                    .await?;
+                h.db.call(move |db| {
+                    db.workspace_directory_with_activity(&request, &waiting, &terminals)
+                })
+                .await?;
             let items = result
                 .entries
                 .into_iter()

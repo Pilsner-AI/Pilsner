@@ -7,10 +7,10 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
-| M9.12 App branding | Active | Graphical worker / coordinator | Owner selected the gold glass kit. Check desktop assets, mobile icon layers, splash, favicon states and accessible React Native mark. |
-| M3.11 Terminal attention | Active | Terminal, bridge and contract workers / coordinator | Implement reported activity, scoped badge changes, focus, legacy subscriptions, input requests and restart. |
+| M9.12 App branding | Pending | Coordinator | Approved glass assets passed 27 client checks and deterministic regeneration. Check native Windows/macOS packaging and Xcode compilation. |
+| M3.11 Terminal attention | Pending | Coordinator | Linux controlled PTYs and surviving worker passed. Verify installed provider hooks, other native platforms and OS notifications. |
 | M0.09 Dependency remediation | Active | Coordinator | #66 esbuild deduplication landed. Review replacement #67 and Expo #40/#41. 40 alerts at e7364b5, including 22 tar findings across three packaging paths. |
-| M3.18 Project icons | Active | Coordinator | Pinned RPC, Chromium, restart, upgrade and export 30 passed. Automatic revision and full upstream format parity remain open. |
+| M3.18 Project icons | Pending | Coordinator | Automatic revision, cached absence, paired bytes, custom priority and restart passed. Verify larger trees, mobile UI and remaining formats. |
 | M9.10 Community export | Active | Coordinator | Recheck schema 21, automatic attention and terminal changes in export 32. |
 | M2.01 Graphical project registration | Pending | Coordinator | Exact roots, concurrent registration, Git initialization and policy replay passed. Desktop folder dialog, other platforms and clone remain. |
 | M2.19, M3.18 Project settings | Pending | Coordinator | Linux Chromium and Rust checks passed. Verify mobile and other native platforms. |
@@ -42,6 +42,9 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
+
+- M3.11, M3.17 Terminal worker and bridge checks passed, including physical socket subscriptions and daemon restart. See evidence/terminal-activity-host-02.log and evidence/terminal-activity-managed-01.log.
+- M8.09 Static LAN preview 04: both Chrome sizes passed the four pages and demo on the LAN URL. See evidence/lan-site-check-04.log.
 
 - M0.08 `e7364b5`: [CI 49704108822](https://github.com/Pilsner-AI/Pilsner-Private/actions/runs/49704108822) passed 10/10. All four full runs after the runner repair passed.
 - M8.09 Public preview 04 passed Chrome at 320, 390, 768, 1024 and 1440 pixels. See evidence/pilsner-app-site-04.log and release/pilsner-app-preview-04.

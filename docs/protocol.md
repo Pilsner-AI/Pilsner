@@ -69,7 +69,12 @@ are checked independently of client hints. Legacy `project_icon_request`
 accepts an active registered root and discovers a repository image even if
 a custom icon is set. Custom project changes send a revision fingerprint
 in the directory update; clients fetch the actual bytes separately.
-Automatic lookup is bounded and has no persistent cache revision yet.
+Automatic revisions are `automatic:` plus the SHA-256 of MIME type, a zero
+byte and the base64 data, or `automatic:none:v1` for no image. Listing
+projects refreshes a socket's observations. A project-ID download uses
+the matching observation, while a legacy root lookup reads the current
+file. The per-socket budget is 128 automatic scans and 1 MiB of encoded
+images. Beyond it, descriptors may omit the revision and downloads read live.
 
 Icons are square PNG, JPEG, GIF, WebP or supported ICO images up to 1024
 pixels per side. Uploads are limited to 512 KiB and automatic files to 32
@@ -104,6 +109,17 @@ subscriber suppresses the alert. Otherwise at most one subscription on the
 most recently active eligible socket receives `shouldNotify: true`.
 Older timeline clients receive `attention_required` in the agent stream.
 Manual unread changes update directories without sending alerts.
+
+The terminal worker can negotiate `terminal_activity_capability`. It reports
+explicit activity without inspecting shell output. A transition from working
+to idle sets `finished`; a request for input sets `needs_input`. An ordinary
+shell without reports has no activity. Workspace status uses the highest
+priority among its agents and bound terminals before paging. A workspace
+clear removes finished terminal badges only; a visible heartbeat with the
+focused terminal ID dismisses either reason. Modern sockets subscribe to
+`terminal_attention_required`; legacy sockets need a matching terminal
+directory subscription. A daemon reattaches to the surviving worker's
+inventory without replaying old alerts.
 
 When the host advertises `projectSuggestions`, a local owner can request
 `project.suggestions.request` with a request ID, optional `providers`,

@@ -15841,9 +15841,14 @@
     "capability": "terminal_attention_required",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-terminal-activity.mjs",
+      "apps/workspace/scripts/test-support/terminal-activity-pty.py",
+      "crates/daemon/src/terminal_activity.rs",
+      "crates/terminal/src/activity.rs"
+    ]
   },
   {
     "id": "WIRE-F6A317712530",

@@ -130,8 +130,11 @@ async fn project_rows(h: &Host, scope: Scope) -> Result<Projection> {
         Scope::Projects => anyhow::bail!("Use project icon projection for project lists"),
         Scope::Workspaces(bg) => {
             let attention = directory::attention(h).await;
+            let terminals = h.terminal_activity.priorities().await;
             let rows = tokio::task::spawn_blocking(move || {
-                Store::read_snapshot(&path, |db| db.workspace_sync_rows(bg, &attention))
+                Store::read_snapshot(&path, |db| {
+                    db.workspace_sync_rows_with_activity(bg, &attention, &terminals)
+                })
             })
             .await??;
             for row in rows {

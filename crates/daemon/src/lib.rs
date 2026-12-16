@@ -42,6 +42,7 @@ pub use reload::INVALID_MODE_TRANSITIONS;
 mod rewind;
 mod scheduled_runs;
 mod scripts;
+mod terminal_activity;
 mod terminals;
 #[cfg(test)]
 extern crate self as pilsner_daemon;
@@ -127,6 +128,7 @@ struct Host {
     presence: attention::Presence,
     workers: Mutex<HashMap<String, execution::Worker>>,
     terminals: pilsner_terminal_bridge::TerminalCatalog,
+    terminal_activity: Arc<terminal_activity::Monitor>,
     script_ports: Arc<Mutex<scripts::Ports>>,
     project_edits: Arc<tokio::sync::Semaphore>,
     setup_runs: workspace_setup::Runs,
@@ -232,6 +234,7 @@ pub async fn serve_with_policy(
         presence: Default::default(),
         workers: Mutex::new(HashMap::new()),
         terminals: Default::default(),
+        terminal_activity: Default::default(),
         script_ports: Default::default(),
         project_edits: Arc::new(tokio::sync::Semaphore::new(8)),
         setup_runs: Default::default(),
@@ -239,6 +242,9 @@ pub async fn serve_with_policy(
         files: Default::default(),
         index: Default::default(),
     });
+    if let Ok(Some(client)) = host.existing_worker().await {
+        let _ = host.observe_terminals(&client).await;
+    }
     let relay = if let Some(url) = host.config.read().await.relay_url.as_deref() {
         use pilsner_host_links::{Owner, RelayEndpoint, RelayHost};
         let owner = Owner::open(&host.home.join("identities/links"), &host.server_id)?;
@@ -329,6 +335,7 @@ pub async fn serve_with_policy(
         .await;
     operational_log::shutdown();
     host.request_stop();
+    host.terminal_activity.shutdown().await;
     host.setup_runs.shutdown().await;
     completion_monitor.await?;
     service_monitor.await?;

@@ -19,4 +19,4 @@ Colorways
 
 Formats     SVG = master, any size. PNG = transparent background, 4096 px on the long side (mark and icon 1024 px).
 Layout      the glass body spans the cap height of the name: rim on the cap line, base on the baseline.
-Source      ~/.hermes/integrations/pilsner/brand/make_logo.py (mark, icon) + make_lockups.py (logo, wordmark)
+Source      Owner-supplied Pilsner kit. This checkout includes the SVG masters used by the app.

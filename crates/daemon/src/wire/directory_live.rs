@@ -70,8 +70,9 @@ impl Directory {
             }
         } else {
             let pending = directory::attention(h).await;
+            let terminals = h.terminal_activity.priorities().await;
             h.db.call(move |db| {
-                db.workspace_directory_member_with_attention(&key, &request, &pending)
+                db.workspace_directory_member_with_activity(&key, &request, &pending, &terminals)
             })
             .await?
             .map(directory::workspace_item)

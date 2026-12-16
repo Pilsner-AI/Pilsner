@@ -9,8 +9,10 @@ pub(super) struct Presence(Arc<std::sync::Mutex<BTreeMap<String, Activity>>>);
 #[derive(Default)]
 struct Activity {
     enabled: bool,
+    terminals: bool,
     last: Option<i64>,
     focused: Option<String>,
+    focused_terminal: Option<String>,
 }
 
 pub(super) struct Socket {
@@ -31,14 +33,26 @@ impl Presence {
         }
     }
 
-    fn recipient(&self, agent: &str, now: i64) -> Option<String> {
+    pub(super) fn terminal_recipient(&self, id: &str) -> Option<String> {
+        self.recipient(id, true, chrono::Utc::now().timestamp_millis())
+    }
+
+    fn recipient(&self, target: &str, terminal: bool, now: i64) -> Option<String> {
         let peers = self.0.lock().unwrap();
         let mut best = None;
-        for (id, state) in peers.iter().filter(|(_, p)| p.enabled) {
+        for (id, state) in peers
+            .iter()
+            .filter(|(_, p)| if terminal { p.terminals } else { p.enabled })
+        {
             let Some(at) = state.last.filter(|at| now.saturating_sub(*at) <= 180_000) else {
                 continue;
             };
-            if state.focused.as_deref() == Some(agent) {
+            let focused = if terminal {
+                &state.focused_terminal
+            } else {
+                &state.focused
+            };
+            if focused.as_deref() == Some(target) {
                 return None;
             }
             if best.is_none_or(|(last, _)| at > last) {
@@ -53,29 +67,33 @@ impl Socket {
     pub fn selected(&self, event: &Value) -> bool {
         event["recipient"].as_str() == Some(&self.id)
     }
-    pub fn enable(&self, enabled: bool) {
+    pub fn enable(&self, enabled: bool, terminals: bool) {
         if let Some(state) = self.presence.0.lock().unwrap().get_mut(&self.id) {
             state.enabled = enabled;
+            state.terminals = terminals;
         }
     }
-    pub fn heartbeat(&self, message: &Value) {
-        let Some(at) = message["lastActivityAt"]
+    pub fn heartbeat(&self, message: &Value) -> Option<String> {
+        let at = message["lastActivityAt"]
             .as_str()
             .filter(|s| s.len() <= 64)
-            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-        else {
-            return;
-        };
+            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())?;
         let focused = message["focusedAgentId"]
             .as_str()
             .filter(|s| s.len() <= 256 && message["appVisible"] == true);
+        let terminal = message["focusedTerminalId"]
+            .as_str()
+            .map(str::trim)
+            .filter(|id| !id.is_empty() && id.len() <= 256 && message["appVisible"] == true);
         if let Some(state) = self.presence.0.lock().unwrap().get_mut(&self.id) {
             state.last = Some(
                 at.timestamp_millis()
                     .min(chrono::Utc::now().timestamp_millis()),
             );
             state.focused = focused.map(str::to_owned);
+            state.focused_terminal = terminal.map(str::to_owned);
         }
+        terminal.map(str::to_owned)
     }
 }
 
@@ -105,9 +123,9 @@ impl Updates {
         if agent.archived || agent.background {
             return;
         }
-        let recipient = self
-            .presence
-            .recipient(&agent.id, chrono::Utc::now().timestamp_millis());
+        let recipient =
+            self.presence
+                .recipient(&agent.id, false, chrono::Utc::now().timestamp_millis());
         let _ = self.events.send(
             json!({"attentionRaised":agent.id,"workspaceId":agent.workspace_id,
             "provider":agent.provider,"reason":reason,"timestamp":at,"recipient":recipient}),

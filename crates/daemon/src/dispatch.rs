@@ -153,7 +153,11 @@ impl Host {
             std::env::consts::EXE_SUFFIX
         ));
         let record = self.home.join("runtime/worker.json");
-        Ok(TerminalClient::ensure(&record, &path).await?)
+        let client = TerminalClient::ensure(&record, &path).await?;
+        if self.observe_terminals(&client).await.is_err() {
+            tracing::warn!("Terminal activity unavailable; will retry on next attachment");
+        }
+        Ok(client)
     }
 
     pub(super) async fn dispatch(
@@ -319,6 +323,7 @@ impl Host {
                     .then(|| string(&args, "workspaceId"))
                     .transpose()?;
                 let attention = crate::wire::directory::attention(self).await;
+                let terminals = self.terminal_activity.priorities().await;
                 let path = self.home.join("data/pilsner.db");
                 let permit = self
                     .archive_queries
@@ -329,8 +334,12 @@ impl Host {
                     let _permit = permit;
                     Store::read_snapshot(&path, |db| match (providers, workspace) {
                         (Some(enabled), _) => db.automation_agents(&args, &attention, &enabled),
-                        (None, Some(id)) => db.automation_workspace(&id, &attention),
-                        (None, None) => db.automation_workspaces(&args, &attention),
+                        (None, Some(id)) => {
+                            db.automation_workspace_with_activity(&id, &attention, &terminals)
+                        }
+                        (None, None) => {
+                            db.automation_workspaces_with_activity(&args, &attention, &terminals)
+                        }
                     })
                 })
                 .await?

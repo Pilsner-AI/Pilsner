@@ -967,6 +967,11 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                     if subs.label_change(&h,&principal,&mut ws,change).await.is_err() {break;}
                     continue;
                 }
+                if let Some(id) = ev["terminalAttention"].as_str() {
+                    let scoped = terminals.as_ref().is_some_and(|bridge| bridge.watches_terminal(id));
+                    if subs.terminal_attention(&h,&principal,&mut ws,&presence,scoped,&ev).await.is_err(){break;}
+                    continue;
+                }
                 if let Some(id) = ev["attentionRaised"].as_str() {
                     if subs.attention(&h, &principal, &mut ws, &presence, id, &ev).await.is_err(){break;}
                     continue;
@@ -1052,7 +1057,12 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                         }
                         if v["type"]!="session"{continue;}
                         let m=&v["message"];
-                        if m["type"]=="client_heartbeat"{presence.heartbeat(m);continue;}
+                        if m["type"]=="client_heartbeat"{
+                            if let Some(id) = presence.heartbeat(m) {
+                                let _ = h.clear_terminal_badges(&principal,None,Some(&id)).await;
+                            }
+                            continue;
+                        }
                         if m["type"]=="ping" {
                             // Unpaced mobile senders wait for a correlated pong before
                             // sending their next window of file chunks.
@@ -1321,7 +1331,7 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                         if let Some(id)=m["subscriptionId"].as_str(){
                             if kind=="subscription.release.request"{
                                 subs.release(id);
-                                presence.enable(subs.wants_alerts());
+                                presence.enable(subs.wants_alerts(),subs.wants_terminal_alerts());
                             }
                             if kind=="subscription.release.request"{queues.release(id);}
                             if kind=="subscription.release.request"{archives.release(id);}
@@ -1416,7 +1426,7 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                         if !matches!(reply["message"]["type"].as_str(),Some("error"|"rpc_error"))
                             && subs.register(m,&mut reply).is_err(){break;}
                         if kind=="session.events.set_subscription.request" {
-                            presence.enable(subs.wants_alerts());
+                            presence.enable(subs.wants_alerts(),subs.wants_terminal_alerts());
                         }
                         let terminate=m["type"]=="pilsner.request"&&m["action"]=="daemon.stop";
                         let ok=send(&mut ws,reply).await.is_ok();

@@ -5,6 +5,24 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Linux terminal activity passed the pinned codec with controlled PTY children.
+The two same-directory workspaces kept separate status, inputs and attention.
+Legacy and owned notifications, finished-only clear, visible focus, duplicate
+reports, interruption and daemon reattachment passed. The next input request
+arrived after reconnect without replaying the old finish. The storage worker
+reported 90 passing tests. Workspace Clippy and all six managed-host tests
+passed. See evidence/terminal-activity-host-02.log and
+evidence/terminal-activity-managed-01.log. Installed provider hooks and other
+platforms still require qualification.
+
+The same host run verified project icon revisions, including missing images,
+paired bytes after an edit, reset to automatic, custom priority and restart.
+The app branding at d07a180 passed 27 client checks and byte-identical asset
+regeneration in the worker checkout. Icon Composer and Android prebuild
+resources were checked without claiming native installer qualification.
+Preview 04 passed browser checks on its LAN URL at 390 and 1440 pixels,
+including the demo and all four public pages (evidence/lan-site-check-04.log).
+
 The owner selected the gold-and-brown glass logo. Static preview 04 passed
 all four pages at five widths (320-1440 px). The Rust service passed its
 six-route Chrome checks on desktop and mobile, including local sample account

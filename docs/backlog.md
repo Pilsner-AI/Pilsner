@@ -32,8 +32,8 @@ never replays a failed or uncertain command. Explicit setup is unavailable
 over the SSH bridge. Graphical project add, open, create-folder and settings
 have Linux contract coverage. Verify desktop directory picking, mobile and
 Windows/macOS file identity, concurrent external writers and GitHub clone.
-Project icons: verify mobile acquisition and rendering, automatic revision
-invalidation, larger mixed trees, supported vector formats and additional
+Project icons: verify mobile acquisition and rendering, mixed trees beyond
+the automatic scan and cache budgets, supported vector formats and additional
 ICO, GIF and WebP layouts.
 
 Hub standalone triggers use Pilsner YAML. The project bundle dry run accepts
@@ -53,7 +53,7 @@ The fixed version requires 0.10. The Linux
 GPUI renderer uses the GTK 3 family and GLib 0.18. Verify the parent
 upgrades, including platform tests, before changing these major versions.
 Rerun packaging and browser checks on the client lock changes.
-Vitest 5.1.2 and the shared graph passed. Dependabot #66 replaced #65 and still mixes React
+Vitest 5.1.2 and the shared graph passed. Dependabot #67 replaced #66 and still mixes React
 Native 0.89.0 with a Metro runtime pinned to 0.86.3. Retest independent
 updates separately. Six Expo 58 patches require porting and native checks;
 do not bypass peer resolution or remove existing behavior to upgrade.
