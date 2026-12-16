@@ -8,6 +8,7 @@ use serde_json::json;
 use std::collections::BTreeSet;
 
 const IMPORT_KIND: &str = "codex_import";
+const MAX_DISCOVERY_SESSIONS: usize = 200;
 const MAX_TURNS: usize = 512;
 const MAX_ROWS: usize = 4096;
 const MAX_ROW_BYTES: usize = 512 * 1024;
@@ -41,6 +42,11 @@ impl CodexHistoryCursor {
 }
 
 impl Store {
+    /// Identify already attached sessions from one native discovery window.
+    pub fn attached_codex_sessions(&self, ids: &[String]) -> Result<BTreeSet<String>> {
+        attached_sessions(&self.0, ids)
+    }
+
     /// Recover the original attachment without reading provider history again.
     pub fn codex_import_receipt(&self, key: &str, candidate: &Agent) -> Result<Option<Agent>> {
         let identity = import_identity(key, candidate)?;
@@ -220,17 +226,42 @@ fn read_import_agent(db: &Connection, id: &str) -> Result<Agent> {
 }
 
 fn session_was_attached(db: &Connection, session: &str) -> Result<bool> {
-    // Archived agents, pre-rewind sessions, and provider switches still own
-    // their history. A new import must never silently reattach that thread.
-    Ok(db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM agents WHERE session_id=?1)
-             OR EXISTS(SELECT 1 FROM rewinds WHERE original_session=?1 OR replacement_session=?1)
-             OR EXISTS(SELECT 1 FROM timeline WHERE
-                 (kind='provider_switch' AND json_extract(data,'$.fromSessionId')=?1)
-                 OR (kind='session_started' AND json_extract(data,'$.session_id')=?1))",
-        [session],
-        |row| row.get(0),
-    )?)
+    Ok(!attached_sessions(db, &[session])?.is_empty())
+}
+
+fn attached_sessions(
+    db: &Connection,
+    ids: &[impl AsRef<str> + serde::Serialize],
+) -> Result<BTreeSet<String>> {
+    ensure!(
+        ids.len() <= MAX_DISCOVERY_SESSIONS && ids.iter().all(|id| valid_id(id.as_ref())),
+        "invalid Codex discovery session IDs"
+    );
+    if ids.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    // Archived agents, pre-rewind sessions and switched providers still own
+    // their history. The same statement runs inside the import write transaction.
+    let mut statement = db.prepare_cached(
+        "WITH wanted(id) AS MATERIALIZED (SELECT value FROM json_each(?1)),
+         historic(id) AS (
+             SELECT CASE kind
+                 WHEN 'provider_switch' THEN json_extract(data,'$.fromSessionId')
+                 WHEN 'session_started' THEN json_extract(data,'$.session_id')
+             END
+             FROM timeline WHERE kind IN ('provider_switch','session_started')
+         )
+         SELECT session_id FROM agents WHERE session_id IN (SELECT id FROM wanted)
+         UNION
+         SELECT original_session FROM rewinds WHERE original_session IN (SELECT id FROM wanted)
+         UNION
+         SELECT replacement_session FROM rewinds WHERE replacement_session IN (SELECT id FROM wanted)
+         UNION
+         SELECT id FROM historic WHERE id IN (SELECT id FROM wanted)",
+    )?;
+    Ok(statement
+        .query_map([serde_json::to_string(ids)?], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
 }
 
 fn project_turns(
@@ -771,6 +802,87 @@ mod tests {
                 .is_err()
         );
         assert!(db.codex_import_receipt("attempt", &request)?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn batch_attachment_filter_includes_prior_sessions_and_excludes_unrelated_events() -> Result<()>
+    {
+        let (_dir, mut db) = fixture()?;
+        db.record(AGENT, "session_started", json!({"session_id":"first"}))?;
+        db.record(AGENT, "session_started", json!({"session_id":SESSION}))?;
+        db.record(
+            AGENT,
+            "provider_switch",
+            json!({"fromSessionId":"switched"}),
+        )?;
+        db.record(AGENT, "native", json!({"fromSessionId":"unrelated"}))?;
+        db.0.execute(
+            "UPDATE timeline SET retired_by=4 WHERE agent_id=?1 AND kind='provider_switch'",
+            [AGENT],
+        )?;
+        db.0.execute(
+            "INSERT INTO rewinds(agent_id,request_key,target,head,original_session,turns_before,
+             turns_removed,status,replacement_session)
+             VALUES(?1,'fixture-rewind',1,2,'rewind-original',2,1,'confirmed','rewind-replacement')",
+            [AGENT],
+        )?;
+        db.archive_agent(AGENT, true)?;
+
+        let ids = [
+            SESSION,
+            "first",
+            "switched",
+            "rewind-original",
+            "rewind-replacement",
+            "unrelated",
+            "missing",
+            SESSION,
+        ]
+        .map(str::to_owned);
+        let attached = db.attached_codex_sessions(&ids)?;
+        assert_eq!(
+            attached,
+            [
+                SESSION,
+                "first",
+                "switched",
+                "rewind-original",
+                "rewind-replacement"
+            ]
+            .map(str::to_owned)
+            .into_iter()
+            .collect()
+        );
+        for id in &ids {
+            assert_eq!(attached.contains(id), session_was_attached(&db.0, id)?);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn batch_attachment_filter_validates_ids_before_querying() -> Result<()> {
+        let (_dir, db) = fixture()?;
+        assert!(db.attached_codex_sessions(&[])?.is_empty());
+        assert_eq!(
+            db.attached_codex_sessions(&vec![SESSION.into(); 200])?,
+            BTreeSet::from([SESSION.into()])
+        );
+        assert!(
+            db.attached_codex_sessions(&vec![SESSION.into(); 201])
+                .is_err()
+        );
+        for value in [
+            String::new(),
+            " space".into(),
+            "line\nfeed".into(),
+            "x".repeat(257),
+        ] {
+            assert!(
+                db.attached_codex_sessions(&[SESSION.into(), value])
+                    .is_err()
+            );
+        }
         Ok(())
     }
 
