@@ -5,6 +5,23 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+The Expo 58 fixture passed 36 focused checks, pointer capture probes,
+clean application and reversal of six ported patches, and offline iOS
+and Android source generation using the SDK 58 template. See
+evidence/expo58-patch-ports-01.md. Native compilation and device checks
+remain open; production still uses the Expo 57 graph.
+
+Through edd6ce8, 45 local Hub and connector tests passed, with all 12
+opt-in PostgreSQL cases then passing in isolated databases. Strict Clippy,
+formatting and the parity ledger passed. A new standalone trigger no
+longer shadows retries of accepted project deliveries. Project authority
+changes during renewal or completion durably invalidate the old lease;
+restoring the grant cannot settle that run. The Chrome activity journey
+checked historical workflow names, project filters, shared URLs, and
+clearing details and filters on organization change. See
+evidence/hub-grant-activity-integrated-01.log, hub-lease-activity-pg-01.log
+and crates/hub/tests/events-browser.mjs. The temporary engine was stopped.
+
 Hub schema 7 and the bounded manual project API passed 42 local Hub tests,
 11 isolated PostgreSQL cases and strict Clippy. Two connector tests verified
 workspace binding and lost acknowledgments. The end-to-end test installed

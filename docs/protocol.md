@@ -516,6 +516,13 @@ with daemon workspace inspection before executing. Older workers can
 still claim standalone work. A recent poll is a routing signal, not proof
 of a live provider or a successful turn.
 
+Retries resolve the original project receipt before looking up a new
+standalone trigger. A different request body or expected revision cannot
+reuse it. Hub rechecks project authority before accepting a worker renewal
+or completion. A changed grant returns 403 and records an interruption;
+further reports with the invalidated lease return 409. Activity displays
+the project slug and workflow from the actual run revision.
+
 ## Scheduled run workspaces
 
 MCP `create_schedule` accepts a boolean `archiveOnFinish` (default `true`).

@@ -58,7 +58,7 @@ Native 0.89.0 with a Metro runtime pinned to 0.86.3. Retest independent
 updates separately. Its zod-aot 0.21.9 upgrade previously failed 28 protocol
 cases. The 4f35f15 review found 22 high, 17 medium and one low alert. Expo
 57.0.34 passed the local config suite but closes no alerts. Clipboard and
-localization PRs #41 and #40 require Expo 58. Six patches need porting and native checks;
+localization PRs #41 and #40 require Expo 58. Six candidate patches need web and native qualification;
 do not bypass peer resolution or remove existing behavior to upgrade.
 
 The 22 remaining tar alerts require at least 8.0.2 across all three paths.
