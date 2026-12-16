@@ -139,8 +139,21 @@ try {
   }
   const next = join(profile, "Grove");
   mkdirSync(next);
-  cli("workspace", "create", next, "--name", "Lemon");
+  const lemon = cli("workspace", "create", next, "--name", "Lemon");
   await visible("Lemon");
+  if (packaged) {
+    for (const command of ["workspace", "project"]) {
+      const pending = application.waitForEvent("window", { timeout: 20000 });
+      const result = cli(command, "open", next);
+      assert.equal(result.workspaceId, lemon.id);
+      const opened = await pending;
+      await opened.waitForURL(url => url.pathname === `/h/${first.serverId}/workspace/${lemon.id}`);
+      await opened.getByTestId("workspace-new-tab-button").filter({ visible: true }).first().waitFor();
+      await opened.close();
+    }
+    assert.deepEqual(JSON.parse(readFileSync(endpoint, "utf8")), first);
+    console.log("PASS: packaged workspace and project commands select the requested checkout.");
+  }
   await closeApp();
   const other = join(profile, "other");
   await launch({ env: { ...environment, PILSNER_HOME: other, PILSNER_DESKTOP_LOCAL: "0" }, clientOnly: true });

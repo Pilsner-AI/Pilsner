@@ -3,15 +3,17 @@ const { mkdtemp, mkdir, rm, symlink, writeFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const test = require("node:test");
-const { agentRoute, assets, local, matchesRenderer } = require("../renderer.cjs");
+const { desktopRoute, assets, local, matchesRenderer } = require("../renderer.cjs");
 
 test("only one complete pair of desktop arguments becomes an agent route", () => {
   const target = ["--open-server=srv_demo", "--open-agent=agent.1"];
-  assert.equal(agentRoute(target), "/h/srv_demo/agent/agent.1");
-  assert.equal(agentRoute(target.slice(0, 1)), null);
-  assert.equal(agentRoute([...target, target[0]]), null);
+  assert.equal(desktopRoute(target), "/h/srv_demo/agent/agent.1");
+  assert.equal(desktopRoute([target[0], "--open-workspace=ws_2"]), "/h/srv_demo/workspace/ws_2");
+  assert.equal(desktopRoute([...target, "--open-workspace=ws_2"]), null);
+  assert.equal(desktopRoute(target.slice(0, 1)), null);
+  assert.equal(desktopRoute([...target, target[0]]), null);
   for (const value of ["", "../agent", "#other", "a/b", "a?b", "a%23", "a".repeat(129)]) {
-    assert.equal(agentRoute([target[0], "--open-agent=" + value]), null);
+    assert.equal(desktopRoute([target[0], "--open-agent=" + value]), null);
   }
 });
 

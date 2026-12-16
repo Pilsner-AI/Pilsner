@@ -6,7 +6,7 @@ const { Readable } = require("node:stream");
 const scheme = "pilsner-app";
 const local = new URL(scheme + "://workspace/");
 
-function agentRoute(args) {
+function desktopRoute(args) {
   const read = (prefix) => {
     const values = args.filter(arg => arg.startsWith(prefix));
     if (values.length !== 1) return null;
@@ -14,8 +14,11 @@ function agentRoute(args) {
     return /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(id) ? id : null;
   };
   const server = read("--open-server=");
-  const agent = read("--open-agent=");
-  return server && agent ? `/h/${server}/agent/${agent}` : null;
+  const targets = args.filter(arg => /^--open-(?:agent|workspace)=/.test(arg));
+  if (!server || targets.length !== 1) return null;
+  const kind = targets[0].startsWith("--open-agent=") ? "agent" : "workspace";
+  const id = read(`--open-${kind}=`);
+  return id ? `/h/${server}/${kind}/${id}` : null;
 }
 
 function matchesRenderer(value, expected) {
@@ -57,7 +60,7 @@ async function assets(directory) {
       if (route.includes("\\") || route.includes("\0")) return missing();
       const path = resolve(root, "." + route);
       if (!inside(root, path)) return missing();
-      const isRoute = path === root || !extname(path) || /^\/h\/[^/]+\/agent\/[^/]+$/.test(route);
+      const isRoute = path === root || !extname(path) || /^\/h\/[^/]+\/(?:agent|workspace)\/[^/]+$/.test(route);
       const file = await realpath(isRoute ? index : path);
       if (!inside(root, file) || !(await stat(file)).isFile()) return missing();
       const body = request.method === "HEAD" ? null : Readable.toWeb(createReadStream(file));
@@ -72,4 +75,4 @@ async function assets(directory) {
   };
 }
 
-module.exports = { agentRoute, assets, local, matchesRenderer, scheme };
+module.exports = { desktopRoute, assets, local, matchesRenderer, scheme };

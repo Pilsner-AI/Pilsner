@@ -2,7 +2,7 @@
 const { app, BrowserWindow, ipcMain, protocol } = require("electron");
 const { installProjection } = require("./projection.cjs");
 const { startDesktopBridge } = require("./stdio-bridge.cjs");
-const { agentRoute, assets, local, matchesRenderer, scheme } = require("./renderer.cjs");
+const { desktopRoute, assets, local, matchesRenderer, scheme } = require("./renderer.cjs");
 const { join, resolve } = require("node:path");
 const { createHash } = require("node:crypto");
 
@@ -32,7 +32,7 @@ if (bundledRenderer) {
 let started = false;
 let upcomingRoute;
 app.on("second-instance", (_event, argv) => {
-  const route = agentRoute(argv);
+  const route = desktopRoute(argv);
   if (!started) {
     if (route) upcomingRoute = route;
     return;
@@ -125,7 +125,7 @@ void app
   .then(async () => {
     renderer = await selectRenderer();
     await connectLocal();
-    open(bundledRenderer ? agentRoute(process.argv) : null);
+    open(bundledRenderer ? desktopRoute(process.argv) : null);
     started = true;
     if (upcomingRoute) open(upcomingRoute);
     app.on("activate", () => {
