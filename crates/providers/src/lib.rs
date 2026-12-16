@@ -6,6 +6,8 @@ mod codex_instructions;
 mod codex_rewind;
 mod codex_schema;
 mod images;
+mod muse;
+pub use muse::MUSE_MSP_FINGERPRINT;
 pub mod opencode;
 pub use images::PromptImage;
 mod permission;

@@ -1,0 +1,470 @@
+//! Bounded single-turn MSP runtime for the opt-in Muse provider.
+use crate::{LaunchRequest, Provider, ProviderError, ProviderEvent, protocol::Step};
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    time::{Duration, SystemTime},
+};
+use tokio::time::Instant;
+use uuid::Uuid;
+
+pub const MUSE_MSP_FINGERPRINT: &str =
+    "sha256:e0e163db6ccf00dbe68402ce55d6319b3edc33c421f31e9583b587b2de8a118f";
+
+const PORTION_LIMIT: usize = 1024 * 1024;
+const ITEM_LIMIT: usize = 256;
+
+fn invalid(reason: &'static str) -> ProviderError {
+    ProviderError::Protocol(reason.into())
+}
+
+fn valid(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 512
+        && value.trim() == value
+        && !value.chars().any(char::is_control)
+}
+
+pub(crate) fn validate(request: &LaunchRequest) -> Result<(), ProviderError> {
+    if request.provider != Provider::Muse {
+        if request.muse_mode.is_some() {
+            return Err(ProviderError::Unsupported("Muse approval mode"));
+        }
+        return Ok(());
+    }
+    if !request.images.is_empty() {
+        return Err(ProviderError::Unsupported("Muse image prompts"));
+    }
+    if request.acp_mode.is_some() {
+        return Err(ProviderError::Unsupported("ACP mode for Muse"));
+    }
+    if request.prompt.trim().is_empty()
+        || !request.cwd.is_absolute()
+        || request.cwd.to_str().is_none()
+        || request.model.as_deref().is_some_and(|id| !valid(id))
+        || request.session_id.as_deref().is_some_and(|id| !valid(id))
+        || request
+            .muse_mode
+            .as_deref()
+            .is_some_and(|mode| !matches!(mode, "onRequest" | "promptUnmatched" | "denyUnmatched"))
+        || request.thinking_option_id.as_deref().is_some_and(|effort| {
+            !matches!(
+                effort,
+                "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra"
+            )
+        })
+    {
+        return Err(invalid("Invalid or unsupported Muse launch settings"));
+    }
+    Ok(())
+}
+
+pub(crate) fn initial() -> Value {
+    rpc(
+        1,
+        "initialize",
+        json!({
+            "clientInfo":{"name":"pilsner","version":env!("CARGO_PKG_VERSION")},
+            "capabilities":{"experimentalApi":true,"requestedCapabilities":[]}
+        }),
+    )
+}
+
+fn rpc(id: u64, method: &str, params: Value) -> Value {
+    json!({"jsonrpc":"2.0","id":id,"method":method,"params":params})
+}
+
+fn command_id() -> String {
+    let millis = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+    let mut bytes = *Uuid::new_v4().as_bytes();
+    bytes[..6].copy_from_slice(&millis.to_be_bytes()[2..]);
+    bytes[6] = (bytes[6] & 0x0f) | 0x70;
+    Uuid::from_bytes(bytes).to_string()
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    Initialize,
+    Open,
+    Mode,
+    Model,
+    Prompt,
+    Active,
+}
+
+pub(crate) struct State {
+    phase: Phase,
+    deadline: Option<Instant>,
+    command: String,
+    session: String,
+    provider: Option<String>,
+    opened_model: Option<String>,
+    turn: Option<String>,
+    terminal: Option<ProviderEvent>,
+    interrupt: Option<(String, bool)>,
+    items: HashMap<String, Item>,
+    bytes: usize,
+}
+
+#[derive(Default)]
+struct Item {
+    text: String,
+    revision: u64,
+    completed: bool,
+}
+
+impl State {
+    pub(crate) fn new() -> Self {
+        Self {
+            phase: Phase::Initialize,
+            deadline: Some(Instant::now() + Duration::from_secs(30)),
+            command: String::new(),
+            session: String::new(),
+            provider: None,
+            opened_model: None,
+            turn: None,
+            terminal: None,
+            interrupt: None,
+            items: HashMap::new(),
+            bytes: 0,
+        }
+    }
+
+    pub(crate) fn deadline(&self) -> Option<Instant> {
+        self.deadline
+    }
+
+    pub(crate) fn interrupt(&mut self) -> Option<Value> {
+        let turn = self.turn.as_ref()?;
+        let command = command_id();
+        let value = rpc(
+            6,
+            "turn/interrupt",
+            json!({
+                "sessionId": self.session, "turnId": turn, "commandId":command
+            }),
+        );
+        self.interrupt = Some((command, false));
+        Some(value)
+    }
+
+    fn command(&mut self, phase: Phase, id: u64, method: &str, mut params: Value, next: &mut Step) {
+        self.phase = phase;
+        self.deadline = Some(Instant::now() + Duration::from_secs(10));
+        self.command = command_id();
+        params["commandId"] = json!(self.command);
+        next.writes.push(rpc(id, method, params));
+    }
+
+    fn prompt(&mut self, request: &LaunchRequest, next: &mut Step) {
+        let mut params = json!({
+            "sessionId": self.session, "input":[{"type":"text","text":request.prompt}],
+            "displayText":request.prompt, "ifBusy":"queue"
+        });
+        if let Some(effort) = &request.thinking_option_id {
+            params["reasoningEffort"] = json!(effort);
+        }
+        self.command(Phase::Prompt, 5, "turn/start", params, next);
+    }
+
+    fn model_or_prompt(&mut self, request: &LaunchRequest, next: &mut Step) {
+        if let Some(model_id) = &request.model
+            && self.opened_model.as_ref() != Some(model_id)
+        {
+            let mut model = json!({"modelId": model_id});
+            if let Some(provider) = &self.provider {
+                model["providerId"] = json!(provider);
+            }
+            self.command(
+                Phase::Model,
+                4,
+                "session/setModel",
+                json!({"sessionId":self.session, "model":model}),
+                next,
+            );
+        } else {
+            self.prompt(request, next);
+        }
+    }
+
+    pub(crate) fn process(
+        &mut self,
+        request: &LaunchRequest,
+        frame: &Value,
+        next: &mut Step,
+    ) -> Result<(), ProviderError> {
+        if frame["jsonrpc"] != "2.0" {
+            return Err(invalid("Invalid Muse frame"));
+        }
+        if let Some(method) = frame["method"].as_str() {
+            if let Some(id) = frame.get("id").filter(|id| id.is_string() || id.is_i64()) {
+                next.writes.push(json!({"jsonrpc":"2.0","id":id,
+                    "error":{"code":-32601,"message":"Unsupported server request"}}));
+                if matches!(method, "approval/request" | "userInput/request") {
+                    next.terminal = Some(ProviderEvent::Failed {
+                        message:
+                            "Muse requires an interactive approval or input that is not supported"
+                                .into(),
+                    });
+                }
+                return Ok(());
+            }
+            return self.notification(method, &frame["params"], next);
+        }
+        let expected = match self.phase {
+            Phase::Initialize => 1,
+            Phase::Open => 2,
+            Phase::Mode => 3,
+            Phase::Model => 4,
+            Phase::Prompt => 5,
+            Phase::Active => 0,
+        };
+        if frame["id"].is_null() {
+            return Err(invalid("Invalid Muse response ID"));
+        }
+        if frame["id"] == 6 && self.interrupt.is_some() {
+            let r = result(frame)?;
+            let Some((command, ack)) = self.interrupt.as_mut() else {
+                unreachable!()
+            };
+            if r["status"] != "accepted"
+                || r["commandId"] != command.as_str()
+                || r["turnId"].as_str() != self.turn.as_deref()
+            {
+                return Err(invalid("Muse did not confirm the requested interruption"));
+            }
+            *ack = true;
+            self.finish(next);
+            return Ok(());
+        }
+        if expected == 0 || frame["id"] != expected {
+            // Late or duplicate responses cannot advance the current command.
+            return Ok(());
+        }
+        let r = result(frame)?;
+        let mode = request.muse_mode.as_deref().unwrap_or("onRequest");
+        match self.phase {
+            Phase::Initialize => {
+                if r["schema"]["fingerprint"] != MUSE_MSP_FINGERPRINT {
+                    return Err(invalid(
+                        "Muse MSP schema does not match the supported version",
+                    ));
+                }
+                next.writes
+                    .push(json!({"jsonrpc":"2.0","method":"initialized","params":{}}));
+                if let Some(session) = &request.session_id {
+                    self.command(
+                        Phase::Open,
+                        2,
+                        "session/resume",
+                        json!({
+                            "sessionId":session,"excludeItems":true
+                        }),
+                        next,
+                    );
+                } else {
+                    let mut args = json!({"workspaceRoot":request.cwd,"approvalMode":mode});
+                    if let Some(model) = &request.model {
+                        args["modelId"] = json!(model);
+                    }
+                    self.command(Phase::Open, 2, "session/start", args, next);
+                }
+            }
+            Phase::Open => {
+                let opened = &r["session"];
+                let id = field(opened, "sessionId")?;
+                if request
+                    .session_id
+                    .as_deref()
+                    .is_some_and(|saved| saved != id)
+                    || opened["workspaceRoot"].as_str() != request.cwd.to_str()
+                    || opened["status"] != "idle"
+                    || !opened["activeTurnId"].is_null()
+                    || (!r["pendingRequests"].is_null()
+                        && !r["pendingRequests"].as_array().is_some_and(Vec::is_empty))
+                {
+                    return Err(invalid(
+                        "Muse did not return the expected idle workspace session",
+                    ));
+                }
+                field(r, "viewCursor")?;
+                self.session = id.into();
+                self.provider = opened["providerId"]
+                    .as_str()
+                    .filter(|id| valid(id))
+                    .map(str::to_owned);
+                self.opened_model = opened["modelId"]
+                    .as_str()
+                    .filter(|id| valid(id))
+                    .map(str::to_owned);
+                next.events.push(ProviderEvent::SessionStarted {
+                    session_id: self.session.clone(),
+                });
+                if opened["approvalMode"]["mode"] != mode {
+                    self.command(
+                        Phase::Mode,
+                        3,
+                        "session/setApprovalMode",
+                        json!({"sessionId":self.session, "mode":mode}),
+                        next,
+                    );
+                } else {
+                    self.model_or_prompt(request, next);
+                }
+            }
+            Phase::Mode => {
+                self.ack(r)?;
+                if r["effectiveMode"]["mode"] != mode {
+                    return Err(invalid("Muse did not apply the requested approval mode"));
+                }
+                self.model_or_prompt(request, next);
+            }
+            Phase::Model => {
+                self.ack(r)?;
+                self.prompt(request, next);
+            }
+            Phase::Prompt => {
+                self.ack(r)?;
+                let turn = field(r, "turnId")?;
+                if r["disposition"] != "started"
+                    || self.turn.as_deref().is_some_and(|seen| seen != turn)
+                {
+                    return Err(invalid("Muse did not start the requested turn"));
+                }
+                self.turn = Some(turn.into());
+                self.phase = Phase::Active;
+                self.deadline = None;
+                self.finish(next);
+            }
+            Phase::Active => unreachable!(),
+        }
+        Ok(())
+    }
+
+    fn ack(&self, result: &Value) -> Result<(), ProviderError> {
+        if result["status"] == "accepted" && result["commandId"] == self.command {
+            Ok(())
+        } else {
+            Err(invalid("Muse did not acknowledge the requested command"))
+        }
+    }
+
+    fn finish(&mut self, next: &mut Step) {
+        if self.phase == Phase::Active && self.interrupt.as_ref().is_none_or(|(_, ack)| *ack) {
+            next.terminal = self.terminal.take();
+        }
+    }
+
+    fn notification(
+        &mut self,
+        method: &str,
+        p: &Value,
+        next: &mut Step,
+    ) -> Result<(), ProviderError> {
+        if !matches!(self.phase, Phase::Prompt | Phase::Active) || p["sessionId"] != self.session {
+            return Ok(());
+        }
+        if method == "turn/started" && p["commandId"] == self.command {
+            let turn = field(p, "turnId")?;
+            if self.turn.as_deref().is_some_and(|seen| seen != turn) {
+                return Err(invalid("Muse returned a conflicting turn ID"));
+            }
+            self.turn = Some(turn.into());
+        }
+        let Some(turn) = self.turn.as_deref() else {
+            return Ok(());
+        };
+        if self.terminal.is_some() {
+            return Ok(());
+        }
+        match method {
+            "view/gap" => return Err(invalid("Muse reported a gap in the live turn")),
+            "approval/requested" | "approval/updated" | "userInput/requested" => {
+                next.terminal = Some(ProviderEvent::Failed {
+                    message: "Muse requires an interactive approval or input that is not supported"
+                        .into(),
+                });
+            }
+            "turn/completed" if p["turnId"] == turn => {
+                self.terminal = Some(match p["terminal"].as_str() {
+                    Some("completed") if p["error"].is_null() => ProviderEvent::Completed,
+                    Some("cancelled") => ProviderEvent::Cancelled,
+                    _ => ProviderEvent::Failed {
+                        message: "Muse turn did not complete".into(),
+                    },
+                });
+                self.finish(next);
+            }
+            "item/started" | "item/updated" | "item/completed" => {
+                let item = &p["item"];
+                if item["turnId"] == turn && item["kind"] == "agentMessage" {
+                    let id = field(item, "itemId")?;
+                    let revision = item["revision"]
+                        .as_u64()
+                        .filter(|revision| *revision > 0)
+                        .ok_or_else(|| invalid("Invalid Muse item revision"))?;
+                    if !self.items.contains_key(id) && self.items.len() >= ITEM_LIMIT {
+                        return Err(invalid("Muse exceeded the text-item limit"));
+                    }
+                    let entry = self.items.entry(id.into()).or_default();
+                    if revision > entry.revision && !entry.completed {
+                        let text = item["text"].as_str().unwrap_or("");
+                        let suffix = text.strip_prefix(entry.text.as_str()).ok_or_else(|| {
+                            invalid("Muse message disagrees with its streamed text")
+                        })?;
+                        append(entry, suffix, &mut self.bytes, next)?;
+                        entry.revision = revision;
+                        entry.completed = method == "item/completed";
+                    }
+                }
+            }
+            "item/delta" if p["field"] == "text" => {
+                let id = field(p, "itemId")?;
+                if let Some(item) = self.items.get_mut(id).filter(|item| !item.completed) {
+                    let delta = p["delta"]
+                        .as_str()
+                        .ok_or_else(|| invalid("Invalid Muse text delta"))?;
+                    append(item, delta, &mut self.bytes, next)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+fn append(
+    item: &mut Item,
+    text: &str,
+    bytes: &mut usize,
+    next: &mut Step,
+) -> Result<(), ProviderError> {
+    if text.is_empty() {
+        return Ok(());
+    }
+    *bytes += text.len();
+    if *bytes > PORTION_LIMIT {
+        return Err(invalid("Muse exceeded the turn text limit"));
+    }
+    item.text.push_str(text);
+    next.events
+        .push(ProviderEvent::TextDelta { text: text.into() });
+    Ok(())
+}
+
+fn field<'a>(object: &'a Value, key: &str) -> Result<&'a str, ProviderError> {
+    object[key]
+        .as_str()
+        .filter(|value| valid(value))
+        .ok_or_else(|| invalid("Muse response is missing an identity"))
+}
+
+fn result(frame: &Value) -> Result<&Value, ProviderError> {
+    if frame.get("error").is_some() || !frame["result"].is_object() {
+        return Err(invalid("Muse rejected or returned an invalid response"));
+    }
+    Ok(&frame["result"])
+}

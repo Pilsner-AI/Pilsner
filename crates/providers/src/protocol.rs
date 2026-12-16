@@ -32,6 +32,7 @@ pub struct Session {
     pending: BTreeMap<u64, (Instant, Reply)>,
     next_id: u64,
     has_delta: bool,
+    muse: Option<crate::muse::State>,
     saw_done: bool,
     latest_usage: Option<ProviderUsage>,
     pi_last_usage: Option<TokenUsage>,
@@ -108,6 +109,7 @@ impl Session {
         listener: Option<PermissionListener>,
         local_images: Option<LocalImages>,
     ) -> Self {
+        let muse = (request.provider == Provider::Muse).then(crate::muse::State::new);
         let codex_setup = codex_instructions::custom(&request).map(|_| CodexSetup::Initializing);
         Self {
             request,
@@ -118,6 +120,7 @@ impl Session {
             pending: BTreeMap::new(),
             next_id: 10,
             has_delta: false,
+            muse,
             saw_done: false,
             latest_usage: None,
             pi_last_usage: None,
@@ -154,7 +157,8 @@ impl Session {
                 "parent_tool_use_id":null,"session_id":""
             })],
             Provider::Pi | Provider::Omp => vec![json!({"type":"get_state","id":"state"})],
-            Provider::OpenCode | Provider::Muse => vec![],
+            Provider::OpenCode => vec![],
+            Provider::Muse => vec![crate::muse::initial()],
         }
     }
 
@@ -191,13 +195,18 @@ impl Session {
         }
     }
 
-    pub fn cancel(&self) -> Option<Value> {
+    pub(crate) fn muse_deadline(&self) -> Option<Instant> {
+        self.muse.as_ref()?.deadline()
+    }
+
+    pub fn cancel(&mut self) -> Option<Value> {
         match self.request.provider {
             Provider::Codex => Some(rpc(
                 6,
                 "turn/interrupt",
                 json!({"threadId":self.session_id.as_ref()?, "turnId":self.turn_id.as_ref()?}),
             )),
+            Provider::Muse => self.muse.as_mut()?.interrupt(),
             Provider::Acp => Some(notification(
                 "session/cancel",
                 json!({"sessionId":self.session_id.as_ref()?}),
@@ -276,7 +285,14 @@ impl Session {
             Provider::Claude => self.claude(&frame, &mut next)?,
             Provider::Pi | Provider::Omp => self.pi(&frame, &mut next)?,
             Provider::OpenCode => self.opencode(&frame, &mut next),
-            Provider::Muse => return Err(ProviderError::Unsupported("Muse runtime")),
+            Provider::Muse => {
+                self.muse.as_mut().expect("Muse launch state").process(
+                    &self.request,
+                    &frame,
+                    &mut next,
+                )?;
+                None
+            }
         };
         if let Some(kind) = native {
             if self.has_images() {

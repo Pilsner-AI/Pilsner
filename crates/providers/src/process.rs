@@ -136,7 +136,9 @@ pub(crate) fn spawn_provider(
             cmd.arg("--").arg(&request.prompt);
         }
         Provider::Acp => {}
-        Provider::Muse => return Err(ProviderError::Unsupported("Muse runtime")),
+        Provider::Muse => {
+            cmd.args(["serve", "--sandbox-network", "proxy-only"]);
+        }
     }
 
     cmd.spawn()
@@ -153,6 +155,7 @@ pub async fn launch(
     crate::codex_schema::prepare(&mut request)?;
     request.provider.validate_prompt_images(&request.images)?;
     crate::thinking::prepare(&mut request)?;
+    crate::muse::validate(&request)?;
     if request.provider == Provider::OpenCode && request.thinking_option_id.is_some() {
         crate::opencode::verify_variant(&request).await?;
     }
@@ -163,7 +166,8 @@ pub async fn launch(
     } else {
         None
     };
-    let private_instructions = codex_instructions::custom(&request).is_some();
+    let private_instructions =
+        codex_instructions::custom(&request).is_some() || request.provider == Provider::Muse;
     let stderr = if private_instructions {
         Stdio::null()
     } else {
@@ -319,7 +323,9 @@ async fn drive(
             .chain(session.permissions.next_deadline())
             .min();
         let permission_watch = session.permissions.listener_watch();
-        let config_deadline = session.codex_config_deadline();
+        let config_deadline = session
+            .codex_config_deadline()
+            .or_else(|| session.muse_deadline());
         tokio::select! {
             biased;
             _ = events.closed() => return Err(ProviderError::Closed),
@@ -333,7 +339,13 @@ async fn drive(
                 if stop.as_ref().is_some_and(|(until, _)| *until <= Instant::now()) {
                     child.start_kill()?;
                     child.wait().await?;
-                    if let Some((_, reply)) = stop.take() { let _ = reply.send(Ok(())); }
+                    if let Some((_, reply)) = stop.take() {
+                        if session.request.provider == Provider::Muse {
+                            let _ = reply.send(Err(ProviderError::Timeout));
+                            return Err(ProviderError::Timeout);
+                        }
+                        let _ = reply.send(Ok(()));
+                    }
                     return Ok(ProviderEvent::Cancelled);
                 }
                 session.expire_controls();
@@ -386,6 +398,10 @@ async fn drive(
                 if read? == 0 {
                     let status = timeout(STOP_GRACE, child.wait()).await.map_err(|_| ProviderError::Timeout)??;
                     if let Some((_, reply)) = stop.take() {
+                        if session.request.provider == Provider::Muse {
+                            let _ = reply.send(Err(ProviderError::Protocol("Muse exited without confirming cancellation".into())));
+                            return Err(ProviderError::Protocol("Muse exited without confirming cancellation".into()));
+                        }
                         let _ = reply.send(Ok(()));
                         return Ok(ProviderEvent::Cancelled);
                     }
@@ -413,6 +429,10 @@ async fn drive(
                 }
                 if let Some(terminal) = next.terminal {
                     if let Some((_, reply)) = stop.take() {
+                        if session.request.provider == Provider::Muse && terminal != ProviderEvent::Cancelled {
+                            let _ = reply.send(Err(ProviderError::Protocol("Muse did not cancel the active turn".into())));
+                            return Ok(terminal);
+                        }
                         let _ = reply.send(Ok(()));
                         return Ok(ProviderEvent::Cancelled);
                     }
