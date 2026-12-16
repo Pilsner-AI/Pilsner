@@ -87,6 +87,107 @@ for line in sys.stdin:
         emit({"type": "agent_end", "messages": [{"role": "assistant", "stopReason": "stop"}]})
 """
 
+ANTIGRAVITY_FIXTURE = r"""
+import json
+import os
+from pathlib import Path
+import sys
+
+home = Path(os.environ["HOME"])
+assert Path.cwd() == home
+assert sys.argv[1:] == ["-p", "/usage", "--output-format", "json"]
+assert sys.stdin.buffer.read(1) == b""
+with (home / "antigravity-calls.jsonl").open("a") as calls:
+    print(json.dumps(sys.argv[1:]), file=calls)
+mode = (home / "antigravity-mode").read_text()
+if mode == "malformed":
+    print(PRIVATE)
+    sys.exit(0)
+if mode == "failed":
+    print(PRIVATE)
+    print(PRIVATE, file=sys.stderr)
+    sys.exit(1)
+print(PRIVATE, file=sys.stderr)
+print(json.dumps({"status": "SUCCESS", "response": PRIVATE, "command": {
+    "name": "usage", "data": {"groups": [{"name": "Example Models", "buckets": [
+        {"id": "week", "name": "Weekly Limit Remaining", "window": "weekly",
+         "remaining_fraction": 0.25, "reset_time": "2027-01-08T00:00:00Z"},
+    ]}]},
+}}))
+"""
+
+
+def exercise_export_accounts(home, structured, error, call):
+    executable = home / "synthetic-agy"
+    executable.write_text(f"#!{sys.executable}\nPRIVATE = {PRIVATE!r}\n{ANTIGRAVITY_FIXTURE}",
+                          encoding="utf-8")
+    executable.chmod(0o700)
+    calls = home / "antigravity-calls.jsonl"
+    mode = home / "antigravity-mode"
+    mode.write_text("success", encoding="utf-8")
+    source = home / "data/usage-sources.json"
+    config = json.loads(source.read_text(encoding="utf-8"))
+    antigravity = {"source": "antigravity", "key": "command", "manual": True,
+                   "cli": {"executable": str(executable)}}
+    config["accounts"].extend([
+        antigravity,
+        {"source": "muse", "key": "export", "fixture": {"usage": {
+            "tier": "Fixture Pro", "observedAtMs": 1798761600123,
+            "window": {"windowDurationMins": 300, "usedPercent": 0, "resetsAtMs": 1798779600000},
+            "weekly": {"usedPercent": 75, "resetsAtMs": 1799366400000},
+            "email": PRIVATE,
+        }}},
+    ])
+    report_id = "antigravity:command"
+    inspect = ("usage", "inspect", report_id)
+    source.chmod(0o600)
+    antigravity["manual"] = False
+    source.write_text(json.dumps(config), encoding="utf-8")
+    assert "Invalid usage account configuration" in error(*inspect, "--refresh")["message"]
+    antigravity["manual"] = True
+    source.write_text(json.dumps(config), encoding="utf-8")
+    source.chmod(0o644)
+    assert "private owner usage configuration" in error(*inspect, "--refresh")["message"]
+    assert not calls.exists()
+    source.chmod(0o600)
+
+    before_refresh = {row["id"]: row for row in structured("usage", "ls")}
+    muse = before_refresh["muse:export"]
+    assert muse["sourceLabel"] == "Muse Code"
+    assert muse["report"]["planLabel"] == "Fixture Pro"
+    assert muse["report"]["observedAt"] == "2027-01-01T00:00:00.123Z"
+    assert [(w["shortLabel"], w["usedPct"]) for w in muse["report"]["windows"]] == [
+        ("5h", 0), ("wk", 75),
+    ]
+    assert before_refresh[report_id]["refresh"] == "manual"
+    assert before_refresh[report_id]["report"]["status"] == "not_fetched"
+    broad = {row["id"]: row for row in structured("usage", "ls", "--refresh")}
+    assert broad[report_id] == before_refresh[report_id]
+    assert not calls.exists()
+
+    latest = structured(*inspect, "--refresh")
+    assert latest["report"]["status"] == "available"
+    weekly, = latest["report"]["windows"]
+    assert weekly["usedPct"] == 75 and weekly["resetsAt"] == "2027-01-08T00:00:00.000Z"
+    assert structured(*inspect) == latest
+    assert [json.loads(line) for line in calls.read_text().splitlines()] == [
+        ["-p", "/usage", "--output-format", "json"],
+    ]
+    for failed_mode, message in [
+        ("malformed", "Antigravity CLI usage output is not valid JSON."),
+        ("failed", "Antigravity CLI usage command failed."),
+    ]:
+        mode.write_text(failed_mode, encoding="utf-8")
+        failed = structured(*inspect, "--refresh")
+        assert failed["report"] == {"status": "error", "error": message}
+        assert failed["lastSuccessful"] == {
+            "fetchedAt": latest["successfulAt"], "report": latest["report"],
+        }
+        assert structured(*inspect) == failed
+        detail = call(*inspect)
+        assert "Retained usage:" in detail and "75% used" in detail
+    assert len(calls.read_text().splitlines()) == 3
+
 
 def exercise(binary, root):
     home = root / "home"
@@ -184,6 +285,8 @@ def exercise(binary, root):
         assert next(r for r in all_refreshed if r["id"] == second["id"])["report"]["windows"][0]["usedPct"] == 55
         assert error("usage", "inspect", "codex:work")["code"] == "REPORT_NOT_FOUND"
 
+        exercise_export_accounts(home, structured, error, call)
+
     fake_ssh = root / "fixture-ssh"
     fake_ssh.write_text(f"#!{sys.executable}\n{SSH_PEER}", encoding="utf-8")
     fake_ssh.chmod(0o700)
@@ -224,7 +327,7 @@ def exercise(binary, root):
                  "Runs out: 2026-10-09T16:00:00Z", "Shortfall: 4.25%", "Credit: 0 used",
                  "Tier: Fixture tier", "Login rejected (HTTP 401). Run fixture login"):
         assert text in retained, (text, retained)
-    print("PASS: usage defaults, exact inspect, scoped accounts, refresh, output, and capability checks")
+    print("PASS: usage defaults, exact inspect, scoped accounts, export refresh, output, and capability checks")
 
 
 if __name__ == "__main__":
