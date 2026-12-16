@@ -22,6 +22,7 @@ CASES = {
     "trigger_install": ("public_triggers", "postgres_public_install_is_scoped_idempotent_and_rejects_stale_replays"),
     "manual_runs": ("public_triggers", "postgres_public_manual_runs_are_scoped_and_durable"),
     "trigger_upgrade": ("public_triggers", "postgres_v5_preserves_trigger_revisions_across_backfill_pages"),
+    "project_configuration": ("project_configuration", "postgres_project_bundle_validation_is_scoped_and_read_only"),
 }
 
 

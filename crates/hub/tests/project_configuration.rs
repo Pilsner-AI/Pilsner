@@ -43,12 +43,22 @@ async fn post(app: &Router, key: &str, body: Value) -> (StatusCode, Value) {
     (parts.status, value)
 }
 
-#[tokio::test]
-async fn validates_project_bundle_only_against_current_organization_grants_without_writes() {
+const BOOTSTRAP: &str = "synthetic-project-bootstrap-fixture";
+const COUNTS: &str = "SELECT
+    (SELECT COUNT(*) FROM triggers),
+    (SELECT COUNT(*) FROM trigger_revisions),
+    (SELECT COUNT(*) FROM receipts),
+    (SELECT COUNT(*) FROM runs),
+    (SELECT COUNT(*) FROM audit)";
+
+async fn assert_contract(open: impl Fn() -> Store, counts: impl Fn() -> [i64; 5]) {
     let temp = tempfile::tempdir().unwrap();
-    let db_path = temp.path().join("hub.sqlite");
-    let store = Store::open(&db_path, "synthetic-project-bootstrap-fixture").unwrap();
-    for org in ["primary", "other", "empty"] {
+    let store = open();
+    let suffix = uuid::Uuid::new_v4().simple();
+    let primary = format!("primary-{suffix}");
+    let other = format!("other-{suffix}");
+    let empty = format!("empty-{suffix}");
+    for org in [&primary, &other, &empty] {
         store.create_org(org, org).unwrap();
     }
     let configure = |org: &str| {
@@ -57,17 +67,15 @@ async fn validates_project_bundle_only_against_current_organization_grants_witho
             .unwrap()
             .token
     };
-    let key = configure("primary");
-    let foreign = configure("other");
-    let no_project = configure("empty");
+    let key = configure(&primary);
+    let foreign = configure(&other);
+    let no_project = configure(&empty);
     let read_only = store
-        .issue_key("primary", vec!["activity".into()])
+        .issue_key(&primary, vec!["activity".into()])
         .unwrap()
         .token;
-    let revoked = store
-        .issue_key("primary", vec!["configure".into()])
-        .unwrap();
-    store.revoke_key("primary", &revoked.id).unwrap();
+    let revoked = store.issue_key(&primary, vec!["configure".into()]).unwrap();
+    store.revoke_key(&primary, &revoked.id).unwrap();
     let state = AppState {
         store,
         integration: None,
@@ -76,9 +84,9 @@ async fn validates_project_bundle_only_against_current_organization_grants_witho
     std::fs::write(
         &config,
         json!({"version":1,"projects":[
-            {"organization":"primary","projectSlug":"payments","environments":{
+            {"organization":primary,"projectSlug":"payments","environments":{
                 "runner":{"daemon":"primary","cwd":"/workspace/payments","providers":["codex"]}}},
-            {"organization":"other","projectSlug":"payments","environments":{
+            {"organization":other,"projectSlug":"payments","environments":{
                 "runner":{"daemon":"foreign","cwd":"/hidden/foreign","providers":["fixture"]}}}
         ]})
         .to_string(),
@@ -93,23 +101,19 @@ async fn validates_project_bundle_only_against_current_organization_grants_witho
             &json!("project_grants_unavailable")
         )
     );
-    let app = router_with_project_grants(
-        state,
+    let grants = ProjectGrants::open(&config).unwrap();
+    let app = router_with_project_grants(state, NativeIngress::default(), grants.clone());
+    let peer = router_with_project_grants(
+        AppState {
+            store: open(),
+            integration: None,
+        },
         NativeIngress::default(),
-        ProjectGrants::open(&config).unwrap(),
+        grants,
     );
     // Files are loaded at startup. A request cannot replace the operator's active grants.
     std::fs::write(&config, "{}").unwrap();
 
-    let db = rusqlite::Connection::open(db_path).unwrap();
-    let counts = || {
-        ["triggers", "trigger_revisions", "receipts", "runs", "audit"].map(|table| {
-            db.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| {
-                r.get::<_, i64>(0)
-            })
-            .unwrap()
-        })
-    };
     let baseline = counts();
     let content = bundle(HUB, FLOW);
     let accepted = (
@@ -118,7 +122,7 @@ async fn validates_project_bundle_only_against_current_organization_grants_witho
     );
     let (a, b) = tokio::join!(
         post(&app, &key, content.clone()),
-        post(&app, &key, content.clone())
+        post(&peer, &key, content.clone())
     );
     assert_eq!(a, accepted);
     assert_eq!(b, accepted);
@@ -142,6 +146,18 @@ async fn validates_project_bundle_only_against_current_organization_grants_witho
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(denial["code"], "invalid_configuration");
     assert!(!denial.to_string().contains("/hidden/foreign"));
+    let foreign_hub = HUB
+        .replace("daemon: primary", "daemon: foreign")
+        .replace("/workspace/payments", "/hidden/foreign")
+        .replace("provider: codex", "provider: fixture");
+    assert_eq!(
+        post(&peer, &foreign, bundle(&foreign_hub, FLOW)).await,
+        accepted
+    );
+    assert_eq!(
+        post(&peer, &key, bundle(&foreign_hub, FLOW)).await.0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
 
     for body in [
         bundle(
@@ -192,4 +208,51 @@ async fn validates_project_bundle_only_against_current_organization_grants_witho
         assert_eq!(result.1["code"], "invalid_bundle");
     }
     assert_eq!(counts(), baseline);
+}
+
+#[tokio::test]
+async fn validates_project_bundle_only_against_current_organization_grants_without_writes() {
+    let temp = tempfile::tempdir().unwrap();
+    let db_path = temp.path().join("hub.sqlite");
+    assert_contract(
+        || Store::open(&db_path, BOOTSTRAP).unwrap(),
+        || {
+            rusqlite::Connection::open(&db_path)
+                .unwrap()
+                .query_row(COUNTS, [], |row| {
+                    Ok([
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ])
+                })
+                .unwrap()
+        },
+    )
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL database and PILSNER_TEST_POSTGRES_URL"]
+async fn postgres_project_bundle_validation_is_scoped_and_read_only() {
+    let dsn =
+        std::env::var("PILSNER_TEST_POSTGRES_URL").expect("set an isolated test database URL");
+    assert_contract(
+        || Store::open_postgres(&dsn, BOOTSTRAP).unwrap(),
+        || {
+            std::thread::scope(|scope| {
+                scope
+                    .spawn(|| {
+                        let mut db = postgres::Client::connect(&dsn, postgres::NoTls).unwrap();
+                        let row = db.query_one(COUNTS, &[]).unwrap();
+                        std::array::from_fn(|i| row.get(i))
+                    })
+                    .join()
+                    .unwrap()
+            })
+        },
+    )
+    .await;
 }
