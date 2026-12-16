@@ -14,7 +14,7 @@
 <script src="/site.js" type="module"></script>
 <script src="/demo.js" type="module"></script>
 </head>
-<body>
+<body id="top">
 <svg aria-hidden="true" class="symbols" width="0" height="0" xmlns="http://www.w3.org/2000/svg">
   <symbol id="down" viewBox="0 0 24 24"><path d="M12 4v15m-6-6 6 6 6-6"/></symbol>
   <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
@@ -254,22 +254,53 @@ Get-FileHash FILENAME -Algorithm SHA256</code></pre>
   </section>
   <!-- guide -->
 </main>
-<footer class="footer shell">
-  <div class="footer-main">
-    <a class="wordmark" href="/"><img src="/pilsner-logo.svg" width="114" height="32" alt="Pilsner"></a>
-    <nav aria-label="Footer navigation"><a href="/docs">Docs</a><a href="/pricing">Pricing</a><!-- service --><a href="/sales">Contact sales</a><!-- /service --><a href="/fonts/licenses.txt">Font licenses</a></nav>
+<footer class="footer">
+  <div class="shell">
+    <div class="footer-main">
+      <div class="footer-brand">
+        <a class="wordmark" href="/" aria-label="Pilsner home"><img src="/pilsner-logo.svg" width="128" height="36" alt="Pilsner"></a>
+        <p>One workspace for coding agents <br>on your own machines.</p>
+        <svg class="footer-valley" aria-hidden="true" viewBox="0 0 258 64" fill="none">
+          <circle cx="105" cy="28" r="17" fill="#f5be39"/>
+          <path d="M1 41Q52 9 120 36Q174 3 257 30V60H1Z" fill="#dae4c2"/>
+          <path d="M1 41Q52 9 120 36Q174 3 257 30M1 56Q34 28 81 37T170 59M66 59Q113 22 193 59M142 44Q206 11 257 38" stroke="#829b71" stroke-width="1.4"/>
+          <path d="M1 53Q38 29 95 48L133 60H1ZM144 60Q211 22 257 45V60Z" fill="#95ae75"/>
+          <path d="M27 59Q47 42 63 41M49 59Q65 45 75 43M73 59Q81 49 90 47M172 59Q191 43 227 39M198 59Q215 44 244 41M224 59Q234 51 257 46" stroke="#eff1df" stroke-width="1.4"/>
+          <path d="M1 60H257M197 34V17M207 32V12M216 31V19M25 44V27" stroke="#446b50" stroke-width="2" stroke-linecap="round"/>
+          <path d="M197 10L191 28H203ZM207 4L200 25H214ZM216 13L211 26H221ZM25 18L18 38H32Z" fill="#497755"/>
+        </svg>
+      </div>
+      <nav aria-label="Footer navigation">
+        <h2>Product</h2>
+        <a href="/#workspace">Interactive demo</a>
+        <a href="/providers">Coding agents</a>
+        <a href="/pricing">Pricing</a>
+        <a href="/enterprise">Enterprise</a>
+        <a href="/download">Downloads</a>
+        <!-- service --><a href="/sales">Contact sales</a><!-- /service -->
+      </nav>
+      <nav aria-label="Field guides">
+        <h2>Resources</h2>
+        <a href="/docs">Documentation</a>
+        <a href="/workflows">Workflows</a>
+        <a href="/self-hosting">Self-hosting</a>
+        <a href="/hub">Hub automation</a>
+      </nav>
+      <nav aria-label="Contact">
+        <h2>Contact</h2>
+        <a href="mailto:info@pilsner.app">General questions</a>
+        <a href="mailto:sales@pilsner.app">Enterprise sales</a>
+        <a href="mailto:support@pilsner.app">Product support</a>
+        <a href="mailto:security@pilsner.app" aria-label="Report a vulnerability">Security</a>
+        <a href="mailto:legal@pilsner.app" aria-label="Legal inquiries">Legal</a>
+      </nav>
+    </div>
+    <div class="footer-base">
+      <span>&copy; 2026 Pilsner</span>
+      <a href="/fonts/licenses.txt">Font licenses</a>
+      <a href="#top">Back to top <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+    </div>
   </div>
-  <nav class="footer-contact footer-guides" aria-label="Field guides">
-    <span>Guides</span><a href="/workflows">Developer workflows</a><a href="/providers">Coding agents</a><a href="/self-hosting">Self-hosting</a><a href="/hub">Hub automation</a><a href="/enterprise">Enterprise rollout</a>
-  </nav>
-  <nav class="footer-contact" aria-label="Contact">
-    <span>Contact</span>
-    <a href="mailto:info@pilsner.app">General questions</a>
-    <a href="mailto:sales@pilsner.app">Enterprise sales</a>
-    <a href="mailto:support@pilsner.app">Product support</a>
-    <a href="mailto:security@pilsner.app">Report a vulnerability</a>
-    <a href="mailto:legal@pilsner.app">Legal inquiries</a>
-  </nav>
 </footer>
 </body>
 </html>

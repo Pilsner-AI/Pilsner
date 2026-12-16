@@ -95,9 +95,16 @@ fn page(route: &str, next: &str) -> String {
 }
 
 fn main() -> io::Result<()> {
-    let destination = env::args_os()
-        .nth(1)
-        .expect("usage: pilsner-site NEW_DIRECTORY");
+    let mut args = env::args_os().skip(1);
+    let destination = args
+        .next()
+        .expect("usage: pilsner-site NEW_DIRECTORY [--production]");
+    let production = match args.next() {
+        None => false,
+        Some(flag) if flag == "--production" => true,
+        _ => panic!("expected --production"),
+    };
+    assert!(args.next().is_none());
     let dir = Path::new(&destination);
     let pages: Vec<_> = ROUTES
         .windows(2)
@@ -112,8 +119,62 @@ fn main() -> io::Result<()> {
     let out = dir.join("public");
     fs::create_dir(&out)?;
     fs::create_dir(out.join("fonts"))?;
-    for (route, html) in pages {
+    if production {
+        let urls = pages
+            .iter()
+            .map(|(route, _)| format!("  <url><loc>https://pilsner.app{route}</loc></url>\n"))
+            .collect::<String>();
+        fs::write(
+            out.join("sitemap.xml"),
+            format!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n{urls}</urlset>\n"
+            ),
+        )?;
+        fs::write(
+            out.join("robots.txt"),
+            "User-agent: *\nAllow: /\nSitemap: https://pilsner.app/sitemap.xml\n",
+        )?;
+    }
+    for (route, source) in &pages {
+        let route = *route;
+        let mut html = source.clone();
         let slug = if route == "/" { "index" } else { &route[1..] };
+        if production {
+            html = html.replace("href=\"index.html", "href=\"/");
+            for (path, _) in &pages {
+                if *path != "/" {
+                    html = html.replace(
+                        &format!("href=\"{}.html", &path[1..]),
+                        &format!("href=\"{path}"),
+                    );
+                }
+            }
+            let title = html
+                .split_once("<title>")
+                .unwrap()
+                .1
+                .split_once("</title>")
+                .unwrap()
+                .0;
+            let description = html
+                .split_once("<meta name=\"description\" content=\"")
+                .unwrap()
+                .1
+                .split_once("\">")
+                .unwrap()
+                .0;
+            let tags = format!(
+                r#"<meta property="og:url" content="https://pilsner.app{route}">
+<meta property="og:title" content="{title}">
+<meta property="og:description" content="{description}">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="{title}">
+<meta name="twitter:description" content="{description}">
+"#
+            );
+            html.insert_str(html.find("<title>").unwrap(), &tags);
+            html = html.replace("<div class=\"hero-copy shell\">", "<div class=\"hero-copy shell\"><p class=\"eyebrow\">Developer preview &middot; Public builds coming soon</p>");
+        }
         fs::write(out.join(format!("{slug}.html")), html)?;
     }
     macro_rules! copy {
@@ -152,17 +213,20 @@ fn main() -> io::Result<()> {
         out.join("404.html"),
         r#"<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Page not found | Pilsner</title><link rel="stylesheet" href="/site.css"><main class="subpage shell"><h1>Page not found.</h1><p class="intro"><a href="/">Back to Pilsner</a></p></main></html>"#,
     )?;
-    fs::write(
-        dir.join("wrangler.jsonc"),
-        r#"{
+    let config = r#"{
   "name": "pilsner-site",
   "compatibility_date": "2026-12-01",
   "workers_dev": false,
   "preview_urls": false,
   "assets": { "directory": "./public", "not_found_handling": "404-page" }
 }
-"#,
-    )?;
+"#;
+    let config = if production {
+        config.replace("  \"assets\":", "  \"routes\": [{\"pattern\": \"pilsner.app\", \"custom_domain\": true}, {\"pattern\": \"www.pilsner.app\", \"custom_domain\": true}],\n  \"assets\":")
+    } else {
+        config.to_owned()
+    };
+    fs::write(dir.join("wrangler.jsonc"), config)?;
     println!("Created {}", out.display());
     Ok(())
 }
