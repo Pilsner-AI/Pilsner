@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import {
   existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync,
@@ -24,6 +24,13 @@ const LEGACY = "project_icon_request";
 const session = (message) => ({ type: "session", message });
 const AUTOMATIC = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
 const CUSTOM = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYPgPAAEDAQAIicLsAAAAAElFTkSuQmCC";
+const CHANGED = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNg+M8AAAICAQB7CYF4AAAAAElFTkSuQmCC";
+
+function automaticRevision(bytes) {
+  if (bytes === null) return "automatic:none:v1";
+  return "automatic:" + createHash("sha256").update("image/png\0").update(bytes).digest("hex");
+}
+
 const reset = { type: "automatic" };
 const upload = { type: "upload", data: CUSTOM };
 
@@ -155,7 +162,6 @@ async function run(binary) {
       "-c", "core.hooksPath=/dev/null", "commit", "--allow-empty", "-qm", "Fixture");
     symlinkSync(repo, alias, "dir");
     const localIcon = join(publicDir, "favicon.png");
-    writeFileSync(localIcon, Buffer.from(AUTOMATIC, "base64"));
     // If icon discovery accidentally treated private host state as a project,
     // it would have valid data to disclose.
     mkdirSync(join(home, "public"), { mode: 0o700 });
@@ -190,8 +196,34 @@ async function run(binary) {
       return project;
     }
 
-    await projections(null);
+    async function automaticProjection(bytes) {
+      assert.equal((await projections(null)).projectIconRevision, automaticRevision(bytes));
+      const response = await get(ws, projectId);
+      if (bytes === null) {
+        assert.equal(response.error, null);
+        assert.equal(response.icon, null);
+      } else {
+        assertIcon(response, bytes);
+      }
+    }
+    const writeAutomatic = (bytes) => writeFileSync(localIcon, Buffer.from(bytes, "base64"));
+
+    await automaticProjection(null);
+    writeAutomatic(AUTOMATIC);
     assertIcon(await oldGet(ws, alias + "/"), AUTOMATIC);
+    const cachedMiss = await get(ws, projectId);
+    assert.equal(cachedMiss.error, null);
+    assert.equal(cachedMiss.icon, null);
+    await automaticProjection(AUTOMATIC);
+
+    // The ID lookup serves the last advertised snapshot; project.list refreshes it.
+    writeAutomatic(CHANGED);
+    assertIcon(await oldGet(ws, repo), CHANGED);
+    assertIcon(await get(ws, projectId), AUTOMATIC);
+    await automaticProjection(CHANGED);
+    writeAutomatic(CHANGED);
+    await automaticProjection(CHANGED);
+
     const { ws: observer } = await connect();
     const subscription = await request(observer, "session.events.set_subscription.request", { events: ["project.update"] });
     assert.ok(subscription.subscriptionId);
@@ -213,7 +245,8 @@ async function run(binary) {
     assertIcon(await get(observer, projectId), CUSTOM);
     observer.terminate();
     assertIcon(await get(ws, projectId), CUSTOM);
-    // The legacy RPC discovers from the checked-out directory, independent of the stored custom icon.
+    // A new repository icon does not replace the custom icon.
+    writeAutomatic(AUTOMATIC);
     assertIcon(await oldGet(ws, repo), AUTOMATIC);
     const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>').toString("base64");
     denied(await set(ws, projectId, { type: "upload", data: svg }), "accepted");
@@ -239,14 +272,26 @@ async function run(binary) {
     assert.equal(cleared.error, null);
     assertIcon(await get(ws, projectId), AUTOMATIC);
     assertIcon(await oldGet(ws, repo), AUTOMATIC);
-    await projections(null);
+    await automaticProjection(AUTOMATIC);
+    rmSync(localIcon);
+    assertIcon(await get(ws, projectId), AUTOMATIC);
+    await automaticProjection(null);
+
+    ws.terminate();
+    writeAutomatic(CHANGED);
+    assert.equal(cli("daemon", "restart").serverId, serverId);
+    const restarted = await connect();
+    assert.equal(restarted.serverId, serverId);
+    ws = restarted.ws;
+    assertIcon(await get(ws, projectId), CHANGED);
+    await automaticProjection(CHANGED);
     assert.equal(cli("workspace", "archive", workspace.id).archived, true);
     denied(await get(ws, projectId), "icon");
     denied(await set(ws, projectId, upload), "accepted");
-    assert.deepEqual(readFileSync(localIcon), Buffer.from(AUTOMATIC, "base64"));
+    assert.deepEqual(readFileSync(localIcon), Buffer.from(CHANGED, "base64"));
     assert.equal(readFileSync(configPath, "utf8"), config);
     assert.ok(!existsSync(marker), "Project icon operations must not run commands");
-    console.log("PASS: frozen project icon feature, legacy lookup, custom bytes, persistence, reset, and denials");
+    console.log("PASS: project icon discovery, paired automatic snapshots, custom priority, restart, and denials");
   } finally {
     for (const ws of sockets) ws.terminate();
     if (existsSync(endpoint)) {
