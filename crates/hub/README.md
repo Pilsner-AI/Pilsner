@@ -274,10 +274,30 @@ Use an organization `configure` credential and a JSON body with
 `projectSlug` is omitted, the name in `.paseo/hub.yml` selects an existing
 grant. Supply `.paseo/hub.yml` and 1 to 32 direct
 `.paseo/workflows/<slug>.yml` files. Each file declares a unique workflow
-name, one `manual.run` step and a plain prompt. Use the declared name for
+name and one `manual.run` step. Use the declared name for
 `hub run`; it may differ from the filename. Files are limited to 128 KiB
 each and the entire JSON request to 256 KiB. Environment aliases, daemon,
 cwd and each step's provider must match the organization and project grants.
+
+Use a string for a simple prompt. To reuse instructions, save them in
+`.paseo/workflows/partials/review/guide.md` and reference them in the step:
+
+~~~yaml
+prompt:
+  - text: Review the diff.
+  - include: partials/review/guide.md
+  - text: List the changes you would make.
+~~~
+
+`hub deploy` reads only referenced files, without following links. Paths
+start with `partials/` and use letters A-Z or a-z, digits, dots, underscores,
+hyphens and forward slashes. Avoid hidden names, trailing dots and Windows
+device names. Hub joins the blocks with one newline, preserving whitespace
+already in each block. An included file is text, not another list of blocks.
+The deployed version retains that text until you deploy a change. Use up
+to 100 different partial files per project and 1,024 blocks per prompt.
+The resolved prompt and final rendered message must each fit in 64 KiB.
+
 Named agents may set `model`, `mode` and `thinkingOptionId` alongside
 `provider`. Each queued job keeps the settings of its installed revision.
 For example, this agent requires a connector that allows Codex, the

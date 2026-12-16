@@ -203,6 +203,52 @@ async fn assert_contract(open: impl Fn() -> Store, counts: impl Fn() -> [i64; 5]
         StatusCode::OK,
         json!({"projectSlug":"payments","valid":true}),
     );
+    let partial_path = ".paseo/workflows/partials/shared.md";
+    let flow_with_partial = FLOW.replace(
+        "prompt: Review the fixture",
+        "prompt: [{text: Review the fixture}, {include: partials/shared.md}]",
+    );
+    let with_partial = |flow: &str, path: &str, content: &str| {
+        let mut request = bundle(HUB, flow);
+        request["files"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"path":path,"content":content}));
+        request
+    };
+    let good = with_partial(
+        &flow_with_partial,
+        partial_path,
+        "Synthetic partial content",
+    );
+    assert_eq!(post(&app, &key, good.clone()).await, accepted);
+    let mut duplicate = good;
+    duplicate["files"].as_array_mut().unwrap().push(json!({
+        "path":partial_path,"content":"Duplicate partial"
+    }));
+    for bad in [
+        bundle(HUB, &flow_with_partial),
+        duplicate,
+        with_partial(FLOW, partial_path, "Unreferenced fixture"),
+        with_partial(
+            &flow_with_partial,
+            ".paseo/workflows/partials/../shared.md",
+            "Invalid",
+        ),
+        with_partial(&flow_with_partial, partial_path, &"x".repeat(65_536)),
+        bundle(
+            HUB,
+            &FLOW.replace(
+                "prompt: Review the fixture",
+                "prompt: [{text: text, include: partials/shared.md}]",
+            ),
+        ),
+    ] {
+        let result = post(&app, &key, bad).await;
+        assert_eq!(result.0, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(result.1["code"], "invalid_bundle");
+        assert!(!result.1.to_string().contains("Synthetic partial content"));
+    }
     let second = FLOW.replace("name: deploy", "name: second");
     let multiple = |path: &str, content: &str| {
         let mut request = bundle(HUB, FLOW);

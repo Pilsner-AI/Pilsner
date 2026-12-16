@@ -124,11 +124,25 @@ with tempfile.TemporaryDirectory(prefix="pilsner-hub-binding-") as temp:
                           "mode": "review", "thinkingOptionId": "high",
                       }},
                       "environments": {"local": {"kind": "daemon", "daemon": "worker", "cwd": str(cwd)}}}
-            prompts = {"check": "Review the project binding", "summarize": "Summarize the fixture project"}
+            partial_name = "partials/example/guide.md"
+            partial_path = f".paseo/workflows/{partial_name}"
+            partial = cwd / partial_path
+            original_guide = "  Guide: caf\u00e9.\r\nKeep these spaces.  \n"
+            edited_guide = "  Guide: revised locally.  \n"
+            intro, outro = "Summarize the fixture project", "End of guide."
+
+            def summarize_prompt(guide):
+                return f"{intro}\n{guide}\n{outro}"
+
+            prompts = {"check": "Review the project binding", "summarize": summarize_prompt(original_guide)}
+            prompts_in_yaml = {
+                "check": prompts["check"],
+                "summarize": [{"text": intro}, {"include": partial_name}, {"text": outro}],
+            }
             workflows = {
                 name: {"name": name, "on": "manual.run", "steps": [{
                     "id": step, "environment": "local", "agent": "dev",
-                    "prompt": prompts[name], "max_runtime": "2m", "idle_timeout": "1m",
+                    "prompt": prompts_in_yaml[name], "max_runtime": "2m", "idle_timeout": "1m",
                 }]}
                 for name, step in [("check", "build"), ("summarize", "report")]
             }
@@ -156,6 +170,14 @@ with tempfile.TemporaryDirectory(prefix="pilsner-hub-binding-") as temp:
             hub_cli("deploy", "--project", "atlas", "--hub", origin, "--api-key", dispatch_only,
                     settings={}, expected_success=False)
             deploy_project = ("deploy", "--project", "atlas")
+            # The first successful install must still produce version 1.
+            hub_cli(*deploy_project, "--dry-run", expected_success=False)
+            hub_cli(*deploy_project, expected_success=False)
+            partial.parent.mkdir(parents=True)
+            partial.write_bytes(original_guide.encode("utf-8"))
+            bundle["files"].append({"path": partial_path, "content": original_guide})
+            unused = partial.with_name("unused.md")
+            unused.write_text("This unrelated file is not in the bundle.", encoding="utf-8")
             dry_run = hub_cli(*deploy_project, "--dry-run")
             assert dry_run == {"origin": origin, "workflows": 2, "projectSlug": "atlas", "valid": True}
             deployed = hub_cli(*deploy_project)
@@ -164,6 +186,7 @@ with tempfile.TemporaryDirectory(prefix="pilsner-hub-binding-") as temp:
             assert installed["version"] == 1 and installed["active"] is True
             assert installed["projectSlug"] == "atlas"
             uuid.UUID(installed["versionId"])
+            unused.write_text("Changing the unused guide must not create a revision.", encoding="utf-8")
             assert hub_cli(*deploy_project) == deployed
             assert request(origin, "/api/v1/configurations/install", key,
                            {**bundle, "projectSlug": "atlas"}) == installed
@@ -183,6 +206,7 @@ with tempfile.TemporaryDirectory(prefix="pilsner-hub-binding-") as temp:
                 check_file.write_text(check_source, encoding="utf-8")
                 summarize_file.write_text(summarize_source, encoding="utf-8")
 
+            partial.write_bytes(edited_guide.encode("utf-8"))
             standalone = cwd / ".paseo/triggers/standalone.yml"
             standalone.parent.mkdir()
             standalone.write_text(
@@ -206,41 +230,67 @@ with tempfile.TemporaryDirectory(prefix="pilsner-hub-binding-") as temp:
             poll()
             assert hub_cli("status", settings={})[0]["lastSeenMs"] is not None
             project_allows = ("--allow-mode", "codex=review", "--allow-thinking", "codex=high")
-            deliveries = {}
-            for name, delivery in [("check", "one"), ("summarize", "two")]:
+
+            def project_delivery(name, delivery, version):
                 job = {"projectSlug": "atlas", "trigger": name, "deliveryKey": delivery,
-                       "expectedVersionId": installed["versionId"], "input": None, "actor": "fixture"}
+                       "expectedVersionId": version, "input": None, "actor": "fixture"}
                 run_args = ("run", name, "--project", "atlas", "--actor", "fixture", "--delivery-key",
-                            delivery, "--expected-version-id", installed["versionId"])
+                            delivery, "--expected-version-id", version)
                 submitted = hub_cli(*run_args)
                 assert submitted.pop("origin") == origin
                 assert submitted["workflowStatus"] == "running" and submitted["configuredTriggerName"] == name
                 assert request(origin, "/api/v1/manual-runs", key, job) == submitted
-                deliveries[name] = (run_args, submitted)
                 poll(*project_allows)
+                return run_args, submitted
 
-            receipts = [receipt for _, receipt in deliveries.values()]
-            for field in ("triggerRunId", "providerEventReceiptId"):
-                assert len({receipt[field] for receipt in receipts}) == 2
-            host.restart()
-            agents = set()
-            for name, (run_args, receipt) in deliveries.items():
+            def check_project_replay(run_args, receipt, prompt):
                 replay = hub_cli(*run_args, "--hub", origin, "--api-key", key, settings={})
                 assert replay == {"origin": origin, **receipt, "workflowStatus": "succeeded"}
                 poll(*project_allows)
                 journal = root / "connector" / (receipt["triggerRunId"] + ".json")
                 agent = json.loads(journal.read_text())["agent_id"]
-                agents.add(agent)
                 selected = cli("agent", "inspect", agent)
                 assert selected["model"] == "fixture-model"
                 assert selected["modeId"] == "review" and selected["thinkingOptionId"] == "high"
                 entries = cli("logs", agent, "--after", "0")
-                assert [row["data"]["text"] for row in entries if row["kind"] == "user_message"] == [prompts[name]]
+                assert [row["data"]["text"] for row in entries if row["kind"] == "user_message"] == [prompt]
                 assert sum(row["kind"] == "completed" for row in entries) == 1
-            assert len(agents) == 2
-            assert {row["id"] for row in cli("agent", "list")} == agents
+                return agent
+
+            def provider_prompts():
+                frames = [json.loads(line) for line in provider_trace.read_bytes().splitlines()]
+                return [frame["params"]["input"][0]["text"] for frame in frames if frame["method"] == "turn/start"]
+
+            deliveries = {
+                name: project_delivery(name, delivery, installed["versionId"])
+                for name, delivery in [("check", "one"), ("summarize", "two")]
+            }
+            receipts = [receipt for _, receipt in deliveries.values()]
+            for field in ("triggerRunId", "providerEventReceiptId"):
+                assert len({receipt[field] for receipt in receipts}) == 2
+            host.restart()
+            agents = {
+                name: check_project_replay(run_args, receipt, prompts[name])
+                for name, (run_args, receipt) in deliveries.items()
+            }
+            assert len(set(agents.values())) == 2
+            assert {row["id"] for row in cli("agent", "list")} == set(agents.values())
+            assert provider_prompts() == [prompts["check"], prompts["summarize"]]
             assert request(origin, "/api/v1/configurations/install", key,
                            {**bundle, "projectSlug": "atlas"}) == installed
+
+            revised = hub_cli(*deploy_project)
+            assert revised["origin"] == origin and revised["workflows"] == 2
+            assert revised["projectSlug"] == "atlas" and revised["active"] and revised["version"] == 2
+            assert revised["versionId"] != installed["versionId"]
+            assert hub_cli(*deploy_project) == revised
+            run_args, receipt = project_delivery("summarize", "three", revised["versionId"])
+            revised_prompt = summarize_prompt(edited_guide)
+            new_agent = check_project_replay(run_args, receipt, revised_prompt)
+            assert new_agent not in agents.values()
+            assert check_project_replay(*deliveries["summarize"], prompts["summarize"]) == agents["summarize"]
+            assert {row["id"] for row in cli("agent", "list")} == {*agents.values(), new_agent}
+            assert provider_prompts() == [prompts["check"], prompts["summarize"], revised_prompt]
             prompt_path = cwd / "review.txt"
             prompt_path.write_text("Review both steps\n", encoding="utf-8")
             typed = ("run", "standalone", "-i", "stage=test", "--input", "count=2.5",

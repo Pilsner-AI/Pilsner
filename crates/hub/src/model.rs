@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod manual;
 
 pub const MAX_RUNTIME_MS: i64 = 86_400_000;
-pub const MAX_PROMPT_BYTES: usize = 65_536;
+pub use pilsner_hub_bundle::MAX_PROMPT_BYTES;
 pub const SOURCES: &[&str] = &[
     "manual.run",
     "webhook.received",

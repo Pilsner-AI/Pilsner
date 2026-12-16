@@ -7,6 +7,7 @@ license-file = "../../LICENSE"
 publish.workspace = true
 
 [dependencies]
+pilsner-hub-bundle = {path="../hub-bundle"}
 anyhow.workspace = true
 axum.workspace = true
 clap.workspace = true

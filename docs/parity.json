@@ -1659,7 +1659,9 @@
       "tests/hub_project_journey.py",
       "crates/hub/src/http/public_configuration.rs",
       "crates/hub/tests/project_configuration.rs",
-      "crates/hub/tests/project_install.rs"
+      "crates/hub/tests/project_install.rs",
+      "crates/hub-bundle/src/lib.rs",
+      "crates/hub-bundle/tests/prompts.rs"
     ]
   },
   {
@@ -5743,7 +5745,9 @@
       "crates/hub/tests/project_configuration.rs",
       "crates/hub/src/project_grants.rs",
       "crates/cli/src/hub/discover.rs",
-      "tests/hub_project_journey.py"
+      "tests/hub_project_journey.py",
+      "crates/hub-bundle/src/lib.rs",
+      "crates/hub-bundle/tests/prompts.rs"
     ]
   },
   {
@@ -5802,7 +5806,9 @@
       "crates/hub/src/store/idle.rs",
       "crates/hub/src/store/idle/tests.rs",
       "crates/hub/src/project_workflows.sql",
-      "crates/hub/tests/project_activity.rs"
+      "crates/hub/tests/project_activity.rs",
+      "crates/hub-bundle/src/lib.rs",
+      "crates/hub-bundle/tests/prompts.rs"
     ]
   },
   {

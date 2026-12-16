@@ -16,6 +16,7 @@ use axum::{
     http::{Request, StatusCode, header},
     response::{IntoResponse, Response},
 };
+use pilsner_hub_bundle::{MAX_PARTIALS, Prompt, valid_partial_path};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -89,22 +90,22 @@ fn valid_agent(agent: &Agent) -> bool {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Workflow {
+struct Workflow<P = String> {
     name: String,
     on: String,
     max_runtime: Option<String>,
-    steps: Vec<Step>,
+    steps: Vec<Step<P>>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Step {
+struct Step<P> {
     id: String,
     environment: String,
     agent: String,
     max_runtime: Option<String>,
     idle_timeout: Option<String>,
-    prompt: String,
+    prompt: P,
 }
 
 struct Issue {
@@ -355,7 +356,7 @@ fn install_spec(hub: &Hub, workflow: &Workflow, project: &Project) -> Result<Ins
 }
 
 fn compile(bundle: &Bundle) -> Result<(Hub, Vec<Workflow>), Issue> {
-    if !(2..=MAX_WORKFLOWS + 1).contains(&bundle.files.len())
+    if !(2..=1 + MAX_WORKFLOWS + MAX_PARTIALS).contains(&bundle.files.len())
         || bundle
             .files
             .iter()
@@ -363,7 +364,7 @@ fn compile(bundle: &Bundle) -> Result<(Hub, Vec<Workflow>), Issue> {
     {
         return Err(issue(
             json!(["files"]),
-            "Provide a Hub file and 1 to 32 workflows, each up to 128 KiB.",
+            "Provide a Hub file, 1 to 32 workflows, and their referenced partials, each up to 128 KiB.",
         ));
     }
     let mut files = BTreeMap::new();
@@ -375,15 +376,27 @@ fn compile(bundle: &Bundle) -> Result<(Hub, Vec<Workflow>), Issue> {
     let Some(hub_file) = files.remove(HUB_FILE) else {
         return Err(issue(json!(["files"]), "Provide .paseo/hub.yml."));
     };
-    if files.keys().any(|path| {
-        !path
-            .strip_prefix(FLOW_DIR)
-            .and_then(|name| name.strip_suffix(".yml"))
-            .is_some_and(valid_slug)
-    }) {
+    let mut partials = BTreeMap::new();
+    let mut workflow_files = Vec::new();
+    for (path, file) in files {
+        let Some(relative) = path.strip_prefix(FLOW_DIR) else {
+            return Err(issue(json!(["files"]), "Unexpected bundle path."));
+        };
+        if relative.starts_with("partials/") && valid_partial_path(relative) {
+            partials.insert(relative.to_owned(), file.content.as_str());
+        } else if relative.strip_suffix(".yml").is_some_and(valid_slug) {
+            workflow_files.push(file);
+        } else {
+            return Err(issue(
+                json!(["files"]),
+                "Provide direct workflow files and valid partial paths only.",
+            ));
+        }
+    }
+    if !(1..=MAX_WORKFLOWS).contains(&workflow_files.len()) || partials.len() > MAX_PARTIALS {
         return Err(issue(
             json!(["files"]),
-            "Use direct .paseo/workflows/<slug>.yml workflow files.",
+            "Provide 1 to 32 workflows and at most 100 partials.",
         ));
     }
     let hub: Hub = parse_yaml(
@@ -406,10 +419,11 @@ fn compile(bundle: &Bundle) -> Result<(Hub, Vec<Workflow>), Issue> {
             "Provide valid named agents and daemon environments with absolute workspace paths.",
         ));
     }
-    let mut workflows = Vec::with_capacity(files.len());
+    let mut workflows = Vec::with_capacity(workflow_files.len());
+    let mut used = BTreeSet::new();
     let mut names = BTreeSet::new();
-    for file in files.into_values() {
-        let workflow = compile_workflow(file)?;
+    for file in workflow_files {
+        let workflow = compile_workflow(file, &partials, &mut used)?;
         if !names.insert(workflow.name.clone()) {
             return Err(issue(
                 json!(["files", file.path]),
@@ -418,14 +432,24 @@ fn compile(bundle: &Bundle) -> Result<(Hub, Vec<Workflow>), Issue> {
         }
         workflows.push(workflow);
     }
+    if partials.keys().any(|path| !used.contains(path)) {
+        return Err(issue(
+            json!(["files"]),
+            "Every uploaded partial must be referenced.",
+        ));
+    }
     workflows.sort_unstable_by(|a, b| a.name.cmp(&b.name));
     Ok((hub, workflows))
 }
 
-fn compile_workflow(flow_file: &File) -> Result<Workflow, Issue> {
-    let workflow: Workflow = parse_yaml(
+fn compile_workflow(
+    flow_file: &File,
+    partials: &BTreeMap<String, &str>,
+    used: &mut BTreeSet<String>,
+) -> Result<Workflow, Issue> {
+    let mut workflow: Workflow<Prompt> = parse_yaml(
         flow_file,
-        "Only one manual workflow step with a plain prompt is supported.",
+        "Only one manual workflow step with a string or prompt blocks is supported.",
     )?;
     if workflow.on != "manual.run" || !valid_slug(&workflow.name) || workflow.steps.len() != 1 {
         return Err(issue(
@@ -433,10 +457,29 @@ fn compile_workflow(flow_file: &File) -> Result<Workflow, Issue> {
             "Use one manual.run workflow with exactly one step.",
         ));
     }
-    let step = &workflow.steps[0];
+    let Some(Step {
+        id,
+        environment,
+        agent,
+        max_runtime,
+        idle_timeout,
+        prompt,
+    }) = workflow.steps.pop()
+    else {
+        return Err(issue(
+            json!(["files", flow_file.path]),
+            "The workflow step is missing.",
+        ));
+    };
+    let prompt = prompt.resolve(partials, used).map_err(|message| {
+        issue(
+            json!(["files", flow_file.path, "steps", 0, "prompt"]),
+            message,
+        )
+    })?;
     let limit = workflow.max_runtime.as_deref().map(runtime_ms).transpose();
-    let step_runtime = step.max_runtime.as_deref().map(runtime_ms).transpose();
-    let idle = step.idle_timeout.as_deref().map(runtime_ms).transpose();
+    let step_runtime = max_runtime.as_deref().map(runtime_ms).transpose();
+    let idle = idle_timeout.as_deref().map(runtime_ms).transpose();
     let durations_valid = match (limit, step_runtime, idle) {
         (Ok(limit), Ok(step), Ok(idle)) => {
             let limit = limit.unwrap_or(7_200_000);
@@ -445,11 +488,11 @@ fn compile_workflow(flow_file: &File) -> Result<Workflow, Issue> {
         }
         _ => false,
     };
-    if !valid_slug(&step.id)
-        || !valid_slug(&step.agent)
-        || !valid_slug(&step.environment)
-        || step.prompt.trim().is_empty()
-        || step.prompt.len() > MAX_PROMPT_BYTES
+    if !valid_slug(&id)
+        || !valid_slug(&agent)
+        || !valid_slug(&environment)
+        || prompt.trim().is_empty()
+        || prompt.len() > MAX_PROMPT_BYTES
         || !durations_valid
     {
         return Err(issue(
@@ -457,7 +500,19 @@ fn compile_workflow(flow_file: &File) -> Result<Workflow, Issue> {
             "Invalid step, prompt, or runtime limits.",
         ));
     }
-    Ok(workflow)
+    Ok(Workflow {
+        name: workflow.name,
+        on: workflow.on,
+        max_runtime: workflow.max_runtime,
+        steps: vec![Step {
+            id,
+            environment,
+            agent,
+            max_runtime,
+            idle_timeout,
+            prompt,
+        }],
+    })
 }
 
 fn check_grants(hub: &Hub, workflows: &[Workflow], project: &Project) -> Result<(), Issue> {

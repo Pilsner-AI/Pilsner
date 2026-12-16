@@ -4,8 +4,10 @@ use cap_std::{
     ambient_authority,
     fs::{Dir, OpenOptions},
 };
+use pilsner_hub_bundle::{MAX_PARTIALS, includes};
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeSet,
     io::{self, Read},
     path::{Component, Path, PathBuf},
 };
@@ -146,11 +148,32 @@ fn project_bundle(paseo: &Dir, slug: &str) -> Result<Deployment> {
     );
     let hub = read(paseo, "hub.yml", HUB, MAX_FILE)?;
     let mut remaining = MAX_REQUEST - hub.len();
-    let mut files = Vec::with_capacity(workflows.len() + 1);
-    files.push(json!({"path":HUB,"content":hub}));
+    let mut documents = Vec::with_capacity(workflows.len());
     for name in &workflows {
         let path = format!("{WORKFLOWS}/{name}");
         let content = read(&dir, name, &path, remaining.min(MAX_FILE))?;
+        remaining -= content.len();
+        documents.push((path, content));
+    }
+
+    let mut files = Vec::with_capacity(workflows.len() + 1);
+    files.push(json!({"path":HUB,"content":hub}));
+    let mut partials = BTreeSet::new();
+    for (path, content) in documents {
+        for partial in includes(&content)
+            .map_err(|_| anyhow::anyhow!("Invalid workflow prompt includes in {path}"))?
+        {
+            partials.insert(partial);
+            ensure!(
+                partials.len() <= MAX_PARTIALS,
+                "Project bundle contains too many referenced prompt partials"
+            );
+        }
+        files.push(json!({"path":path,"content":content}));
+    }
+    for partial in partials {
+        let path = format!("{WORKFLOWS}/{partial}");
+        let content = read_partial(&dir, &partial, remaining.min(MAX_FILE))?;
         remaining -= content.len();
         files.push(json!({"path":path,"content":content}));
     }
@@ -163,6 +186,21 @@ fn project_bundle(paseo: &Dir, slug: &str) -> Result<Deployment> {
         body,
         workflows: workflows.len(),
     })
+}
+
+fn read_partial(workflows: &Dir, path: &str, limit: usize) -> Result<String> {
+    let (directories, file) = path
+        .rsplit_once('/')
+        .context("Invalid prompt partial path")?;
+    let mut parent = workflows
+        .try_clone()
+        .context("Cannot open the workflow directory")?;
+    for name in directories.split('/') {
+        parent = parent.open_dir_nofollow(name).context(
+            "Cannot open the referenced prompt partial directory without following links",
+        )?;
+    }
+    read(&parent, file, "Referenced prompt partial", limit)
 }
 
 fn server_slug(s: &str) -> bool {
@@ -266,10 +304,16 @@ mod tests {
         root
     }
 
+    fn workflow(name: &str) -> String {
+        format!(
+            "name: {name}\non: manual.run\nsteps:\n  - id: build\n    environment: fixture\n    agent: fixture\n    prompt: Review\n"
+        )
+    }
+
     fn bundle(root: &Path) {
         fs::create_dir(root.join(WORKFLOWS)).unwrap();
         fs::write(root.join(HUB), "name: fixture\n").unwrap();
-        fs::write(root.join(WORKFLOWS).join("check.yml"), "name: check\n").unwrap();
+        fs::write(root.join(WORKFLOWS).join("check.yml"), workflow("check")).unwrap();
     }
 
     #[test]
@@ -288,7 +332,7 @@ mod tests {
             body,
             json!({"projectSlug":"fixture","files":[
                 {"path":HUB,"content":"name: fixture\n"},
-                {"path":".paseo/workflows/check.yml","content":"name: check\n"}
+                {"path":".paseo/workflows/check.yml","content":workflow("check")}
             ]})
         );
         fs::create_dir(root.join(TRIGGERS)).unwrap();
@@ -314,7 +358,7 @@ mod tests {
         bundle(root);
         assert!(discover(root, Some("path/fixture")).is_err());
         let extra = root.join(WORKFLOWS).join("alpha.yml");
-        fs::write(&extra, "name: alpha\n").unwrap();
+        fs::write(&extra, workflow("alpha")).unwrap();
         let partials = root.join(WORKFLOWS).join("partials");
         fs::create_dir(&partials).unwrap();
         fs::write(partials.join("partial.yml"), vec![0; MAX_FILE + 1]).unwrap();
@@ -327,8 +371,8 @@ mod tests {
             body,
             json!({"projectSlug":"fixture","files":[
                 {"path":HUB,"content":"name: fixture\n"},
-                {"path":".paseo/workflows/alpha.yml","content":"name: alpha\n"},
-                {"path":".paseo/workflows/check.yml","content":"name: check\n"}
+                {"path":".paseo/workflows/alpha.yml","content":workflow("alpha")},
+                {"path":".paseo/workflows/check.yml","content":workflow("check")}
             ]})
         );
         let invalid = root.join(WORKFLOWS).join("Bad Name.yml");
@@ -367,7 +411,7 @@ mod tests {
         for index in 1..MAX_WORKFLOWS {
             fs::write(
                 root.join(WORKFLOWS).join(format!("flow-{index}.yml")),
-                "fixture\n",
+                workflow(&format!("flow-{index}")),
             )
             .unwrap();
         }
@@ -376,7 +420,7 @@ mod tests {
         };
         assert_eq!(workflows, MAX_WORKFLOWS);
         let overflow = root.join(WORKFLOWS).join("overflow.yml");
-        fs::write(&overflow, "fixture\n").unwrap();
+        fs::write(&overflow, workflow("overflow")).unwrap();
         assert!(
             discover(root, Some("fixture"))
                 .err()
@@ -388,8 +432,9 @@ mod tests {
 
         let private = "private fixture ".repeat(MAX_FILE / "private fixture ".len());
         fs::write(root.join(HUB), &private).unwrap();
-        fs::write(root.join(WORKFLOWS).join("check.yml"), &private).unwrap();
-        fs::write(root.join(WORKFLOWS).join("flow-1.yml"), &private).unwrap();
+        let padded = format!("{}# {}", workflow("check"), "x".repeat(MAX_FILE - 128));
+        fs::write(root.join(WORKFLOWS).join("check.yml"), &padded).unwrap();
+        fs::write(root.join(WORKFLOWS).join("flow-1.yml"), &padded).unwrap();
         let error = discover(root, Some("fixture")).err().unwrap().to_string();
         assert!(error.contains("deployment size limit"));
         assert!(!error.contains("private fixture"));
@@ -398,6 +443,77 @@ mod tests {
         let error = discover(root, Some("fixture")).err().unwrap().to_string();
         assert!(error.contains("deployment size limit"));
         assert!(!error.contains("secret"));
+    }
+
+    fn included(paths: &[&str]) -> String {
+        let mut workflow = "name: fixture\non: manual.run\nsteps:\n  - id: build\n    environment: fixture\n    agent: fixture\n    prompt:\n".to_owned();
+        for path in paths {
+            workflow.push_str(&format!("      - include: {path}\n"));
+        }
+        workflow
+    }
+
+    #[test]
+    fn includes_only_referenced_nested_partials_in_sorted_order() {
+        let temp = fixture();
+        let root = temp.path();
+        bundle(root);
+        let dir = root.join(WORKFLOWS);
+        fs::create_dir_all(dir.join("partials/style")).unwrap();
+        let first = included(&["partials/z.md", "partials/style/review.md"]);
+        let second = included(&["partials/z.md"]);
+        fs::write(dir.join("check.yml"), &first).unwrap();
+        fs::write(dir.join("alpha.yml"), &second).unwrap();
+        fs::write(dir.join("partials/z.md"), "tail\n").unwrap();
+        fs::write(dir.join("partials/style/review.md"), "review\n").unwrap();
+        fs::write(dir.join("partials/unused.md"), vec![0; MAX_FILE + 1]).unwrap();
+        let Deployment::Project { body, workflows } = discover(root, Some("fixture")).unwrap()
+        else {
+            panic!("expected project bundle");
+        };
+        assert_eq!(workflows, 2);
+        assert_eq!(
+            body["files"],
+            json!([
+                {"path":HUB,"content":"name: fixture\n"},
+                {"path":".paseo/workflows/alpha.yml","content":second},
+                {"path":".paseo/workflows/check.yml","content":first},
+                {"path":".paseo/workflows/partials/style/review.md","content":"review\n"},
+                {"path":".paseo/workflows/partials/z.md","content":"tail\n"},
+            ])
+        );
+        fs::remove_file(dir.join("partials/style/review.md")).unwrap();
+        let error = discover(root, Some("fixture")).err().unwrap().to_string();
+        assert!(error.contains("Referenced prompt partial"));
+        assert!(!error.contains("include:"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_symlinked_partial_files_and_nested_directories() {
+        use std::os::unix::fs::symlink;
+
+        let temp = fixture();
+        let root = temp.path();
+        bundle(root);
+        let dir = root.join(WORKFLOWS);
+        let outside = tempfile::tempdir().unwrap();
+        let outside_file = outside.path().join("review.md");
+        fs::write(&outside_file, "fixture-private-content").unwrap();
+        fs::create_dir(dir.join("partials")).unwrap();
+        fs::write(dir.join("check.yml"), included(&["partials/review.md"])).unwrap();
+        symlink(outside_file, dir.join("partials/review.md")).unwrap();
+        let error = discover(root, Some("fixture")).err().unwrap().to_string();
+        assert!(!error.contains("fixture-private-content"));
+        fs::write(
+            dir.join("check.yml"),
+            included(&["partials/style/review.md"]),
+        )
+        .unwrap();
+        symlink(outside.path(), dir.join("partials/style")).unwrap();
+        let error = discover(root, Some("fixture")).err().unwrap().to_string();
+        assert!(error.contains("prompt partial directory"));
+        assert!(!error.contains("fixture-private-content"));
     }
 
     #[cfg(unix)]

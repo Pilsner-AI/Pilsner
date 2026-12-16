@@ -5,6 +5,23 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Project prompt partials passed 107 local Rust tests, strict Clippy,
+formatting and the CLI-to-connector journey. The synthetic provider saw
+the exact deployed UTF-8 and line endings. Editing an unused file kept
+the same version, an edited include took effect only after deployment,
+and replay of either revision produced no additional turn. The initial
+parser test caught an empty document accepted as a default mapping;
+the corrected parser passed all four cases. All 19 PostgreSQL cases
+passed, including read-only validation of missing, duplicate, malformed,
+oversized and unreferenced partials. The fixture engine was stopped.
+See hub-partials-parse-02.log, hub-partials-integrated-01.log and
+hub-partials-postgres-01.log.
+
+Community export 44 at 64e75ef passed 507 Rust tests with 21 opt-in
+skips, 65 offline journeys, 27 independent manifests and 6,720 source
+checksums. See community-44-64e75ef.log. GitHub run 49748362863 for
+4345b46 passed all ten jobs.
+
 Multi-workflow deployment passed 101 local Rust tests, the real connector
 journey, formatting and strict Clippy. An invalid second workflow did not
 change the active version. Both prior prompts ran once and replayed the

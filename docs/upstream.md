@@ -14,3 +14,9 @@ The separate Conductor importer is AGPL and is not part of this fork.
 The optional registry and downloadable plugin artifacts are outside the baseline;
 all 20 bundled registrations represent first-party capabilities to preserve.
 Later updates require a recorded revision, rationale, files affected and regression evidence.
+
+The independent Rust project bundle reader follows the pinned Paseo CLI
+`packages/cli/src/commands/hub/deploy-bundle.ts` and Hub's
+`src/config/prompt-partials.ts`, `prompt-partial-limits.ts`, `compiler.ts`
+and `src/workflows/engine.ts` for reference discovery, ordering and joining.
+See the project run contract in protocol.md for the stricter path and byte limits.

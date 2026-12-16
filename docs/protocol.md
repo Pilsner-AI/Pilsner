@@ -580,6 +580,19 @@ accept an organization `configure` key or the respective narrower scope.
 as `expectedVersionId` and returns a receipt, run ID and workflow status.
 Reuse one delivery key across retries. A changed body conflicts.
 
+A project step's `prompt` accepts a string or an ordered array of 1–1,024
+objects containing exactly one string field: `text` or `include`. Include
+names such as `partials/common.md` are relative to `.paseo/workflows/`.
+The matching `files` entry carries the full repository-relative path and
+UTF-8 text. Include each referenced file exactly once, with no extra files.
+Hub never reads a server-local file for an include. The bundle admits
+100 unique partials, paths of at most 512 ASCII bytes, 128 KiB per file
+and 256 KiB for the JSON request. Pilsner rejects encoded names, backslashes
+and noncanonical segments rather than normalizing them. The step joins
+blocks with a single LF, with no trimming or recursive includes, and must
+fit within 64 KiB before and after expression substitution. Included files
+are part of revision identity.
+
 A connector advertises `x-pilsner-project-binding: 1` on its authenticated
 claim. Only such a worker can receive a project job. Hub sends the
 operator-provided `expected_cwd` in the job, and the connector compares it

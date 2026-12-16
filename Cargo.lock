@@ -2261,6 +2261,7 @@ dependencies = [
  "pilsner-client",
  "pilsner-daemon",
  "pilsner-host-links",
+ "pilsner-hub-bundle",
  "pilsner-hub-connector",
  "pilsner-migration",
  "reqwest",
@@ -2408,6 +2409,7 @@ dependencies = [
  "ed25519-dalek",
  "hmac",
  "native-tls",
+ "pilsner-hub-bundle",
  "postgres",
  "postgres-native-tls",
  "reqwest",
@@ -2423,6 +2425,14 @@ dependencies = [
  "tokio",
  "tower",
  "uuid",
+]
+
+[[package]]
+name = "pilsner-hub-bundle"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_yaml",
 ]
 
 [[package]]
