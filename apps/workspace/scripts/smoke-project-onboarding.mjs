@@ -61,6 +61,7 @@ const cli = (...args) =>
       timeout: 20_000,
     })
   );
+const sockets = [];
 const sent = [],
   replies = [],
   errors = [];
@@ -99,13 +100,20 @@ async function connect(server) {
       ? route.continue()
       : route.abort()
   );
+
+  const isHostSocket = (value) => {
+    const url = new URL(value);
+    return url.protocol === "ws:" && url.pathname === "/ws" &&
+      url.port === new URL(base).port &&
+      ["127.0.0.1", "localhost"].includes(url.hostname);
+  };
+  // The direct form and the saved connection can use different loopback aliases.
   await page.routeWebSocket("**", (route) =>
-    route.url() === "ws://" + server.listen + "/ws"
-      ? route.connectToServer()
-      : route.close()
+    isHostSocket(route.url()) ? route.connectToServer() : route.close()
   );
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("websocket", (ws) => {
+    if (isHostSocket(ws.url())) sockets.push(ws);
     for (const [event, bucket] of [
       ["framesent", sent],
       ["framereceived", replies],
@@ -189,7 +197,9 @@ try {
   await expect(workspaceRow).toBeVisible();
   await expect.poll(() => page.url()).toContain(workspaceId);
 
+  const beforeReload = sockets.length;
   await page.reload();
+  await expect.poll(() => sockets.length).toBeGreaterThan(beforeReload);
   await expect(workspaceRow).toBeVisible();
   assert.deepEqual(cli("workspace", "list").map(({ id }) => id), [workspaceId]);
   assert.deepEqual(cli("project", "list").map(({ id }) => id), [id]);
@@ -198,6 +208,7 @@ try {
   assert.deepEqual(errors, []);
   console.log("PASS: Chromium adds an existing path to an empty host and opens a workspace with no provider.");
 } catch (error) {
+  console.error("Browser errors:", errors);
   console.error("Observed protocol:", sent.map(({ message }) => message.type).slice(-30));
   for (const context of browser?.contexts() ?? []) {
     for (const page of context.pages()) {
