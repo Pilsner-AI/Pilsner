@@ -553,6 +553,28 @@ fn copilot(raw: &Value, out: &mut Output) {
     out.detail("reset", "Quota reset", text(&raw["quota_reset_date"]));
 }
 
+fn omp_short_label(window: &Value, scope: &Value, seconds: Option<u64>) -> Option<String> {
+    let id = text(&window["id"])
+        .or_else(|| text(&scope["windowId"]))
+        .map(|id| id.to_ascii_lowercase());
+    let period = match (id.as_deref(), seconds) {
+        (Some("5h"), _) => Some("5h".into()),
+        (Some("7d" | "weekly"), _) => Some("wk".into()),
+        (Some("monthly" | "30d"), _) => Some("mo".into()),
+        (Some("daily" | "1d" | "24h"), _) => Some("1d".into()),
+        (_, Some(18_000)) => Some("5h".into()),
+        (_, Some(604_800)) => Some("wk".into()),
+        (_, Some(n)) if n.is_multiple_of(86_400) => Some(format!("{}d", n / 86_400)),
+        (_, Some(n)) if n.is_multiple_of(3600) => Some(format!("{}h", n / 3600)),
+        (_, Some(n)) if n.is_multiple_of(60) => Some(format!("{}m", n / 60)),
+        _ => id,
+    };
+    match (period, text(&scope["tier"])) {
+        (Some(period), Some(tier)) => Some(format!("{period} {tier}")),
+        (period, tier) => period.or(tier),
+    }
+}
+
 fn omp(source: Source, raw: &Value, out: &mut Output) {
     let raw = if raw["reports"].is_array() {
         let mut reports =
@@ -574,15 +596,17 @@ fn omp(source: Source, raw: &Value, out: &mut Output) {
         .iter()
         .find_map(|k| text(&metadata[*k]));
     out.observed = epoch(&raw["fetchedAt"], 1.);
+    let mut fallback = Vec::new();
     for limit in items(&raw["limits"]) {
         let Some(id) = text(&limit["id"]) else {
             continue;
         };
+        let w = &limit["window"];
+        let scope = &limit["scope"];
         let label = text(&limit["label"])
-            .or_else(|| text(&limit["window"]["label"]))
+            .or_else(|| text(&w["label"]))
             .unwrap_or_else(|| id.clone());
         let amount = &limit["amount"];
-        let w = &limit["window"];
         let reset = epoch(&w["resetsAt"], 1.);
         let seconds = number(&w["durationMs"])
             .map(|n| (n / 1000.).round())
@@ -590,18 +614,30 @@ fn omp(source: Source, raw: &Value, out: &mut Output) {
             .map(|n| n as u64);
         let used = number(&amount["used"]);
         let total = number(&amount["limit"]);
+        let explicit_left = number(&amount["remaining"]);
         let unit = amount["unit"].as_str();
         let usage = number(&amount["usedFraction"])
             .map(|n| n * 100.)
             .or_else(|| percent(used, total))
             .or_else(|| unit.filter(|u| *u == "percent").and(used))
-            .or_else(|| number(&amount["remainingFraction"]).map(|n| (1. - n) * 100.));
-        let tone = match limit["status"].as_str() {
+            .or_else(|| number(&amount["remainingFraction"]).map(|n| (1. - n).max(0.) * 100.))
+            .filter(|n| n.is_finite());
+        let status_tone = match limit["status"].as_str() {
             Some("exhausted") => Some("danger"),
             Some("warning") => Some("warning"),
             _ => None,
         };
-        if let Some(unit @ ("usd" | "credits" | "requests" | "tokens")) = unit {
+        let balance = unit
+            .filter(|unit| matches!(*unit, "usd" | "credits" | "requests" | "tokens"))
+            .filter(|_| used.is_some() || total.is_some() || explicit_left.is_some());
+        if let Some(unit) = balance {
+            let left = explicit_left
+                .or_else(|| total.zip(used).map(|(total, used)| (total - used).max(0.)));
+            let tone = if let Some(usage) = usage {
+                status_tone.unwrap_or_else(|| tone(Some(usage)))
+            } else {
+                left.map_or("default", |left| if left > 0. { "ok" } else { "danger" })
+            };
             out.balance(
                 &id,
                 &label,
@@ -609,26 +645,42 @@ fn omp(source: Source, raw: &Value, out: &mut Output) {
                 Counts {
                     used,
                     limit: total,
-                    left: number(&amount["remaining"]),
+                    left,
                     reset: reset.clone(),
-                    tone,
+                    tone: Some(tone),
                     ..Counts::default()
                 },
             );
         }
-        if w.is_object() || unit.is_none_or(|u| u == "percent") || out.windows.is_empty() {
-            out.window(
-                &id,
-                &label,
-                Window {
-                    used: usage,
-                    resets: reset,
-                    duration: seconds,
-                    summary: out.windows.is_empty(),
-                    tone,
-                    ..Window::default()
-                },
-            );
+        let Some(usage) = usage else { continue };
+        let mut window = Window {
+            used: Some(usage),
+            resets: reset,
+            duration: seconds,
+            short: omp_short_label(w, scope, seconds),
+            summary: scope["shared"] == true
+                && ["modelId", "sharedGroup", "tier"]
+                    .iter()
+                    .all(|key| scope[*key].is_null()),
+            tone: status_tone,
+            ..Window::default()
+        };
+        if w.is_object() || balance.is_none() {
+            out.window(&id, &label, window);
+        } else {
+            window.summary = true;
+            fallback.push((id, label, window));
+        }
+    }
+    // Amount-only balances supply summary windows only when the report has no windows of its own.
+    if out.windows.is_empty() {
+        for (id, label, window) in fallback {
+            out.window(&id, &label, window);
+        }
+    }
+    if !out.windows.iter().any(|window| window["summary"] == true) {
+        for window in out.windows.iter_mut().take(2) {
+            window["summary"] = json!(true);
         }
     }
     if source == Source::Amp && out.windows.is_empty() && out.balances.is_empty() {

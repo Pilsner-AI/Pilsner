@@ -692,3 +692,102 @@ async fn minimax_counts_are_consumed_and_status_controls_window_tone() {
         assert_eq!(window["resetsAt"], "2027-01-15T08:00:00.000Z");
     }
 }
+
+#[tokio::test]
+async fn omp_snapshots_prioritize_reported_periods_and_shared_summary_windows() {
+    let home = TempDir::new().unwrap();
+    configure(
+        &home,
+        json!([{
+            "source":"omp","key":"fixture","fixture":{
+                "fetchedAt":1800000000000_u64,
+                "metadata":{"subscriptionPlan":"Fixture","accountEmail":"private@example.invalid"},
+                "limits":[
+                    {"id":"credit","amount":{"unit":"credits","used":35,"limit":100}},
+                    {"id":"weekly","label":"Weekly model","scope":{"shared":true,"modelId":"model",
+                        "tier":"Pro"}, "window":{"id":"weekly","durationMs":604800000},
+                        "amount":{"unit":"percent","used":12}},
+                    {"id":"shared","scope":{"shared":true},"window":{"durationMs":18000000},
+                        "amount":{"remainingFraction":0.5}},
+                    {"id":"daily","scope":{"windowId":"Daily"},"amount":{"usedFraction":0.25}},
+                    {"id":"reset-only","window":{"resetsAt":1800000000000_u64}},
+                    {"id":"depleted","amount":{"unit":"usd","remaining":0}},
+                    {"id":"available","amount":{"unit":"requests","remaining":3}}
+                ]
+            }
+        }]),
+    );
+    let result = list(&UsageService::new(home.path(), true), json!({}), None).await;
+    let report = &entry(&result, 0)["report"];
+    assert_eq!(report["observedAt"], "2027-01-15T08:00:00.000Z");
+    assert_eq!(report["planLabel"], "Fixture");
+    assert!(!report.to_string().contains("private@example.invalid"));
+    assert_eq!(
+        report["windows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|window| (
+                window["id"].as_str().unwrap(),
+                window["shortLabel"].as_str().unwrap(),
+                window["summary"].as_bool().unwrap_or(false),
+            ))
+            .collect::<Vec<_>>(),
+        [
+            ("weekly", "wk Pro", false),
+            ("shared", "5h", true),
+            ("daily", "1d", false)
+        ]
+    );
+    assert_eq!(report["windows"][0]["durationSeconds"], 604800);
+    assert_eq!(report["balances"][0]["remaining"], 65.0);
+    assert_eq!(report["balances"][1]["tone"], "danger");
+    assert_eq!(report["balances"][2]["tone"], "ok");
+}
+
+#[tokio::test]
+async fn omp_and_amp_snapshots_handle_balance_only_and_missing_summary_cases() {
+    let home = TempDir::new().unwrap();
+    configure(
+        &home,
+        json!([
+            {"source":"amp","key":"balance","fixture":{"reports":[
+                {"provider":"other","limits":[{"id":"wrong","amount":{"usedFraction":0.5}}]},
+                {"provider":"amp","limits":[
+                    {"id":"dollars","amount":{"unit":"usd","used":10,"limit":40,"remaining":15}},
+                    {"id":"credits","amount":{"unit":"credits","used":1,"limit":20}},
+                    {"id":"rest","amount":{"unit":"requests","remaining":1}}
+                ]}
+            ]}},
+            {"source":"omp","key":"period","fixture":{"limits":[
+                {"id":"model","scope":{"modelId":"example"},"window":{"durationMs":7200000},
+                    "amount":{"usedFraction":0.1}},
+                {"id":"model","scope":{"tier":"Max"},"window":{"durationMs":1800000},
+                    "amount":{"usedFraction":0.2}},
+                {"id":"third","amount":{"usedFraction":0.3}}
+            ]}}
+        ]),
+    );
+    let result = list(&UsageService::new(home.path(), true), json!({}), None).await;
+    let amp = &entry(&result, 0)["report"];
+    assert_eq!(amp["balances"][0]["remaining"], 15.0);
+    assert_eq!(amp["balances"][1]["remaining"], 19.0);
+    assert_eq!(amp["windows"].as_array().unwrap().len(), 2);
+    for (window, id) in amp["windows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(["dollars", "credits"])
+    {
+        assert_eq!(window["id"], id);
+        assert_eq!(window["summary"], true);
+    }
+    let omp = &entry(&result, 1)["report"]["windows"];
+    assert_eq!(omp[0]["shortLabel"], "2h");
+    assert_eq!(omp[0]["summary"], true);
+    assert_eq!(omp[1]["id"], "model_2");
+    assert_eq!(omp[1]["shortLabel"], "30m Max");
+    assert_eq!(omp[1]["summary"], true);
+    assert_eq!(omp[2]["id"], "third");
+    assert!(omp[2].get("summary").is_none());
+}
