@@ -7,7 +7,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
-| M5.16 Hub CLI | Pending | Coordinator | Matched logout and GitHub starter setup passed. Complete fresh-home guidance, Slack and Discord service tests, interactive runs and upstream interoperability. |
+| M5.16 Hub CLI | Active | Coordinator, log_activity, hub_filters, graphical_deps | Add interactive manual runs and input completion, a PTY journey, and Slack/Discord starter coverage. Fresh-home guidance and remote interoperability remain open. |
 | M5.03, M5.04 Hub enrollment | Pending | Coordinator | One-use tokens, permission revisions, job interruption, stale connector exit and lost replies passed on Linux. Qualify remote targets, upstream daemon socket and other OS credential stores. |
 | M5.05 Public API | Pending | Coordinator | Add provider-backed resource discovery and wider configuration support. Keep grants independent from catalog labels. |
 | M3.11, M9.02 Terminal response | Pending | Coordinator | Loaded browser DOM p95 33.9 ms and instrumented repeat 33.1 ms; all 2,020 deltas preserved on each. Qualify installed desktop presentation. |
@@ -15,7 +15,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M3.11 Terminal attention | Pending | Coordinator | Linux controlled PTYs and surviving worker passed. Verify installed provider hooks, other native platforms and OS notifications. |
 | M0.09 Dependency remediation | Active | Coordinator | At 4f35f15, 40 alerts remain, 22 high from tar. Keep #67 and #40/#41 unmerged pending compatible parent and client upgrades. |
 | M3.18 Project icons | Pending | Coordinator | Automatic revision, cached absence, paired bytes, custom priority and restart passed. Verify larger trees, mobile UI and remaining formats. |
-| M9.10 Community export | Active | Coordinator | Export 38 passed on rerun: 490 tests, 62 journeys and 6,706 source checksums. Track provider fixture timing under SSD contention and repeat after guided setup. |
+| M9.10 Community export | Active | Coordinator | Export 39 at 725bfca passed: 493 tests, 63 journeys and 6,710 source checksums. Repeat after interactive manual runs. |
 | M2.01 Graphical project registration | Pending | Coordinator | Exact roots, concurrent registration, Git initialization and policy replay passed. Desktop folder dialog, other platforms and clone remain. |
 | M2.19, M3.18 Project settings | Pending | Coordinator | Linux Chromium and Rust checks passed. Verify mobile and other native platforms. |
 | M2.01 Project suggestions | Pending | Coordinator | Opt-in Unix Codex snapshot passed. Other providers, native catalogs and non-Unix hosts remain open. |
@@ -41,14 +41,14 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M3.02, M3.12 Desktop | Pending | Coordinator | Linux launch, draft recovery and live daemon restart passed. Qualify native sandboxed installers and fault recovery on other platforms. |
 | M4.13 Client import | Blocked | Coordinator | Neither pinned release exposes a supported draft or layout export. Keep both stores intact and define a verified export path before import. |
 | Operations: Hermes | Deferred | Owner | Provision bot access on a separate machine when requested. No agent or Send As grant is currently required. |
-| M8.09 Website | Ready for preview | Coordinator | LAN preview 04 on Meshify port 47862 uses the approved glass logo. All four public pages and the demo passed in Chrome at 1440px and 390px. Production launch remains a release task. |
+| M8.09 Website | Ready for preview | Coordinator | LAN preview 05 on Meshify port 47862 uses the approved glass logo. All four public pages and the demo passed in Chromium, Firefox and WebKit at five widths. Production launch remains a release task. |
 | M2.13, M2.17 Permission options | Pending | Coordinator | Qualify live vendors and additional providers. Protect secret entries; Claude interactive permission support is separate. |
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
 
 - M5.16: matched logout at `6188034` and interactive GitHub trigger setup passed. See evidence/hub-logout-matched-02.log and evidence/hub-init-integrated-02.log.
-- M8.09: LAN Chrome verification matched the preview bytes and exercised the demo. See evidence/lan-preview-04-chrome-verify-02.log.
+- M8.09: LAN verification matched the preview bytes, exercised the demo and checked mobile code scrolling. See evidence/site-matrix-05-lan.log and evidence/site-preview-test-05-01.log.
 
 - M5.03, M5.16 `293a5b0`: 90 local tests, 17 PostgreSQL tests and four real-binary Hub journeys passed. See evidence/hub-worker-integrated-03.log, evidence/hub-worker-control-pg-01.log and evidence/hub-worker-authorization-03.log.
 - M3.11, M9.02 `680e554`, `21a5c37`: two 300-key browser samples with verified output. See [performance](performance.md).

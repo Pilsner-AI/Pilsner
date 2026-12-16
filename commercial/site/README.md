@@ -20,9 +20,12 @@ sales routes, API code and every form. Its configuration has no custom
 domain or service binding. No deployment or DNS change is part of a build.
 
 Use PILSNER_PLAYWRIGHT_MODULE and PILSNER_BROWSER_PATH to select Playwright
-and Chromium. The browser-test.cjs test covers all six service routes, while
-preview-test.cjs exercises all four public pages at five widths. Both run
-in the billing website CI job.
+and the browser executable. The browser-test.cjs test covers all six service
+routes, while preview-test.cjs exercises all four public pages at five widths,
+including scrolling long commands within the mobile Docs page. Both run in
+the billing website CI job with Chromium. For a second engine, set
+PILSNER_PREVIEW_ENGINE to firefox or webkit for preview-test.cjs. Leave
+PILSNER_BROWSER_PATH unset to use Playwright's installed browser.
 
 Self-hosted Latin font subsets: DM Sans variable (Fontsource 5.3.1),
 Manrope variable (5.3.2) and IBM Plex Mono Regular (5.3.2). Original OFL

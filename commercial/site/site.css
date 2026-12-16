@@ -257,7 +257,7 @@ textarea{resize:vertical}
  .conversation{padding:18px;gap:14px}
  .inspector{min-height:341px}
  #demo-source{font-size:11px}
- .features,.plans,.form-layout,.docs{grid-template-columns:1fr;gap:25px}
+ .features,.plans,.form-layout,.docs{grid-template-columns:minmax(0,1fr);gap:25px}
  .features{margin-top:34px}
  .features article{padding-top:23px}
  .features h3{margin-top:11px}

@@ -3,18 +3,20 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { checkContacts } = require("./contact-test.cjs");
-const { chromium } = require(process.env.PILSNER_PLAYWRIGHT_MODULE || "playwright");
+const playwright = require(process.env.PILSNER_PLAYWRIGHT_MODULE || "playwright");
 
 async function run() {
   const root = path.resolve(process.argv[2]);
-  const browser = await chromium.launch({
+  const engine = process.env.PILSNER_PREVIEW_ENGINE || "chromium";
+  assert(["chromium", "firefox", "webkit"].includes(engine), "Unknown preview engine");
+  const browser = await playwright[engine].launch({
     executablePath: process.env.PILSNER_BROWSER_PATH || undefined,
   });
   try {
     for (const width of [1440, 1024, 768, 390, 320]) {
       const page = await browser.newPage({
         viewport: { width, height: width < 720 ? 845 : 1050 },
-        isMobile: width < 720,
+        isMobile: engine !== "firefox" && width < 720,
         hasTouch: width < 720,
         reducedMotion: "reduce",
       });
@@ -28,6 +30,17 @@ async function run() {
         assert.equal(await page.locator("form").count(), 0, slug);
         assert.equal(await page.locator("h1:visible").count(), 1, slug);
         assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), slug + " overflows at " + width);
+        if (slug === "docs" && width < 720) {
+          const contained = await page.locator("pre").evaluateAll((blocks) =>
+            blocks.length > 0 && blocks.every((block) => {
+              const box = block.getBoundingClientRect();
+              block.scrollLeft = block.scrollWidth;
+              return box.left >= 15 && box.right <= innerWidth - 15 &&
+                (block.scrollWidth <= block.clientWidth || block.scrollLeft > 0);
+            })
+          );
+          assert(contained, "Docs examples should scroll within the mobile page margins at " + width);
+        }
         const files = await page.locator("a[href]").evaluateAll((links) =>
           links.map((a) => a.getAttribute("href").split("#")[0])
         );
@@ -45,7 +58,7 @@ async function run() {
       assert.deepEqual(failures, []);
       await page.close();
     }
-    console.log("PASS: public preview pages, local assets, links and demo on five viewport widths");
+    console.log("PASS:", engine, browser.version(), "public preview pages, local assets, links and demo on five viewport widths");
   } finally {
     await browser.close();
   }

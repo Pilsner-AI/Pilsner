@@ -5,6 +5,10 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Export 39 at 725bfca passed 493 Rust tests with 20 opt-in cases skipped,
+63 offline journeys, 27 independent manifests and 6,710 exact source
+checksums with two Cargo build jobs. See community-39-725bfca.log.
+
 Guided Hub setup passed 30 CLI tests, strict Clippy, formatting and two
 real-binary journeys. A PTY selected a registered workspace, local GitHub
 origin, configured model and one authorized username. Cancellation, wildcard
@@ -15,9 +19,14 @@ and kept both records on an unconfirmed disconnect. See hub-init-integrated-02.l
 and hub-logout-matched-02.log. Parity: 427 verified, 125 implemented,
 986 inventoried and 85 excluded.
 
-The LAN preview on Meshify port 47862 served the exact four public pages
-from export 04 in Chrome at 1440 and 390 px. The demo and layout checks
-passed at both widths. See lan-preview-04-chrome-verify-02.log.
+LAN preview 05 on Meshify port 47862 fixed a narrow Firefox Docs grid
+that widened the page to 459 px. All four pages matched the exported bytes
+in Chromium, Firefox and Linux WebKit at 320, 390, 768, 1024 and 1440 px.
+The demo, mobile code scrolling, local links, contact links and asset
+checks passed. All 15 served files matched the export. The archive also
+contains the deployment headers. See site-lan-firefox-01.log for the
+original failure, site-matrix-05-lan.log for HTTP and site-preview-test-05-01.log
+for local files. Linux WebKit is not an iOS device test.
 
 At ef16a5e CI 49732813276 passed 10/10. The preceding run at 74c93f0
 was superseded; its dependency submission 49730915268 passed. Export 38
