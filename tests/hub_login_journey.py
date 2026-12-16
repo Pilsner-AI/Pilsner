@@ -104,7 +104,9 @@ def child(args, root, env, credentials):
                 out, err = process.communicate(timeout=2)
             except subprocess.TimeoutExpired:
                 process.kill()
-                out, err = process.communicate(timeout=2)
+                # Killing is asynchronous. Bound reaping separately from the
+                # graceful exit window, while still capturing both pipes.
+                out, err = process.communicate(timeout=15)
             check_no_secrets(out + err, credentials)
 
 

@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 
-from service_journey import eventually, stop_owned_worker
+from service_journey import eventually, local_body, stop_owned_worker
 
 from cli_deadlines import cli_timeout
 
@@ -160,6 +160,10 @@ def exercise(cli, mcp, root):
         started = tool("start_workspace_script", workspaceId=first, scriptName="web")["script"]
         assert started["scriptName"] == "web" and started["lifecycle"] == "running", started
         assert started["terminalId"] and 0 < started["port"] <= 65535, started
+        # Wait for the fixture itself before starting fresh MCP clients to
+        # query the host monitor. The HTTP check also proves port ownership.
+        eventually("fixture HTTP server", lambda: local_body(started["port"]),
+                   lambda body: body is not None and "paseo.json" in body)
         healthy = eventually("loopback service health", lambda: listing(first)["web"],
                              lambda row: row["health"] == "healthy")
         assert marker.read_text(encoding="utf-8") == first
