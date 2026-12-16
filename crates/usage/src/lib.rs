@@ -1,4 +1,5 @@
 //! Host-owned usage sources and the Paseo v0.21.3 usage wire contract.
+mod antigravity_cli;
 mod normalize;
 mod profiles;
 mod transport;
@@ -101,6 +102,8 @@ struct Account {
     #[serde(default)]
     fixture: Option<Value>,
     native: Option<Native>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cli: Option<antigravity_cli::Input>,
 }
 
 // Omission retains provider-wide matching; null must not silently widen a selector.
@@ -173,7 +176,15 @@ impl Account {
             );
         }
         ensure!(
-            self.fixture.is_some() != self.native.is_some(),
+            [
+                self.fixture.is_some(),
+                self.native.is_some(),
+                self.cli.is_some()
+            ]
+            .into_iter()
+            .filter(|present| *present)
+            .count()
+                == 1,
             "choose one usage input"
         );
         if let Some(native) = &self.native {
@@ -190,6 +201,16 @@ impl Account {
             ensure!(
                 transport::endpoint(self.source, native.meter).is_some(),
                 "native API is unsupported for this source or meter"
+            );
+        }
+        if let Some(cli) = &self.cli {
+            ensure!(
+                cfg!(unix)
+                    && self.source == Source::Antigravity
+                    && self.manual
+                    && self.agent_id.is_none()
+                    && cli.valid(),
+                "CLI usage requires a manual Antigravity host account and an absolute executable"
             );
         }
         Ok(())
@@ -303,7 +324,13 @@ impl UsageService {
             account.matches(agent) && ids.is_none_or(|ids| ids.contains(account.id().as_str()))
         });
         let entries = stream::iter(jobs)
-            .map(|account| self.get(account, agent, force))
+            .map(|account| {
+                // CLI accounts run only on a refresh targeting this one host report.
+                let force = force
+                    && (account.cli.is_none()
+                        || (agent.is_none() && ids.is_some_and(|ids| ids.len() == 1)));
+                self.get(account, agent, force)
+            })
             .buffer_unordered(4);
         let mut entries: Vec<Value> = entries.collect().await;
         entries.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
@@ -350,6 +377,8 @@ impl UsageService {
             json!({"status":"not_fetched"})
         } else if let Some(raw) = &account.fixture {
             normalize::normalize(account.source, raw)
+        } else if let Some(cli) = &account.cli {
+            antigravity_cli::fetch(cli, &self.path).await
         } else if let (Some(client), Some(native), Some(token)) =
             (&self.client, &account.native, token)
         {
@@ -489,6 +518,9 @@ fn load_config(path: &Path) -> Result<Vec<Account>, &'static str> {
         account.validate().map_err(
             |_| "Invalid usage account configuration; see the usage source documentation.",
         )?;
+        if account.cli.is_some() && !antigravity_cli::private_config(path, &meta) {
+            return Err("Antigravity CLI requires a private owner usage configuration.");
+        }
         if !seen.insert((account.agent_id.as_deref(), account.id())) {
             return Err("Duplicate usage report ID in the same scope.");
         }

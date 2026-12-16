@@ -97,8 +97,8 @@ Each account specifies exactly one input:
 - `fixture` takes a credential-free JSON response or export. Supported
   sources are `codex`, `claude`, `copilot`, `omp`, `amp`, `cursor`,
   `grok`, `kimi`, `minimax`, `zai`, `openrouter-host`, and
-  `opencode-go`. Codex and Claude fixtures represent subscription quota
-  windows. Claude merges legacy and model or surface weekly quotas per
+  `opencode-go`, `muse`, and `antigravity`. Codex and Claude fixtures
+  represent subscription quota windows. Claude merges legacy and model or surface weekly quotas per
   measurement. Extra usage adds a USD balance when reported, and provides a
   monthly summary window only when the payload has no rolling quota windows.
   Copilot fixtures include premium request quotas. OMP and Amp take
@@ -107,13 +107,39 @@ Each account specifies exactly one input:
   summaries, with tier labels where supplied. Amp also understands a `credits` balance with numeric
   `used`, `remaining`, or `limit`. Kimi fixtures derive labels from explicit
   durations, including nested detail fields; 300 minutes becomes a 5-hour
-  limit. Missing or unknown periods keep a generic name. The fixture input
-  never makes a request.
+  limit. Missing or unknown periods keep a generic name. Muse accepts an
+  MSP `usage/read` response with `usage`, including its tier, observation
+  time, current window, and weekly quota. Antigravity accepts the JSON
+  export of `/usage`, including group windows and disabled quotas.
+  The fixture input never makes a request.
+- `cli` runs an explicitly configured Antigravity executable on Unix:
+
+  ```json
+  {
+    "source": "antigravity",
+    "key": "subscription",
+    "manual": true,
+    "cli": { "executable": "/absolute/path/to/agy" }
+  }
+  ```
+
+  Omit `agentId`. The host user must own the private host home (mode
+  `0700`) and usage configuration (mode `0600`, with no hard links).
+  The `data` directory must be a regular directory owned by that user
+  and writable only by the owner. Use a trusted executable owned by
+  that user or root and writable only by its owner.
+  `pilsner usage inspect antigravity:subscription --refresh` runs the fixed
+  command `agy -p /usage --output-format json`. Lists, broad refreshes,
+  and profile checks only show the cached result or an unfetched report.
+  Pilsner runs the executable with the private host home as its working
+  directory and `HOME`, with no inherited environment or interactive input.
+  Provision the CLI's sign-in separately for that home. The command has an
+  18-second timeout and a 1 MiB stdout limit.
 
 Automatic accounts refresh when listed after five minutes (fifteen for Claude).
 Set `manual` to fetch only on Refresh. Failed fetches expose a diagnostic and
-keep the previous successful report when one exists. An explicit Refresh
-bypasses the cache. Results are held in memory.
+keep the previous successful report when one exists. An eligible explicit
+refresh bypasses the cache. Results are held in memory.
 
 The crate implements the modern v0.21.3 report updates and terminal response
 and the legacy provider list. Provider contracts were compared against the
