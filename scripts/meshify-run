@@ -63,6 +63,17 @@ if [[ -f "$source_root/rust-toolchain.toml" ]]; then
         verify "$rustup_dir/toolchains/$release-x86_64-unknown-linux-gnu/bin/rustc"
     fi
 fi
+tool_path=$PATH
+if [[ -f "$source_root/.node-version" ]]; then
+    node_release=$(<"$source_root/.node-version")
+    [[ "$node_release" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 64
+    node_bin="$build/tools/node-$node_release/node-v$node_release-linux-x64/bin"
+    if [[ -d "$node_bin" ]]; then
+        verify "$node_bin/node"
+        verify "$node_bin/npm"
+        tool_path="$node_bin:$tool_path"
+    fi
+fi
 extra=()
 if [[ "${PILSNER_OFFLINE:-0}" == 1 ]]; then
     extra+=(--unshare-net --setenv CARGO_NET_OFFLINE true --setenv npm_config_offline true)
@@ -109,6 +120,7 @@ exec bwrap --die-with-parent --ro-bind / / --proc /proc --dev /dev \
     --bind "$scratch" /tmp --bind "$scratch" /var/tmp --bind "$state/profile" /home/m "${extra[@]}" \
     --chdir "$(pwd -P)" --unsetenv SSH_AUTH_SOCK \
     --setenv PILSNER_BUILD_SLOT "$slot" \
+    --setenv PATH "$tool_path" \
     --setenv CARGO_HOME "$cargo/home" --setenv CARGO_TARGET_DIR "$target" \
     --setenv CARGO_BUILD_JOBS 5 --setenv RUSTUP_HOME "$rustup_dir" \
     --setenv XDG_CONFIG_HOME "$state/config" --setenv XDG_CACHE_HOME "$state/cache" \

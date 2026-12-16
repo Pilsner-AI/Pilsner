@@ -9,7 +9,7 @@ notice and the Git history: product assets and identity, separate app storage,
 direct daemon defaults, launcher/build glue, and removal of upstream update
 and plugin execution paths.
 
-With Node.js 22.16 or newer, from the repository root:
+With the Node.js version in the repository's `.node-version` and its bundled npm, from the repository root:
 
 ```sh
 npm --prefix apps/workspace ci

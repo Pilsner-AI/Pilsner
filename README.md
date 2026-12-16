@@ -194,7 +194,7 @@ active preview tunnels. An invalid edit leaves the running catalog intact. See t
 
 ## Browser
 
-Use Node 22.16+ and npm. Add the browser compilation target before building:
+Use Node 26.15.0 (see `.node-version`) and its bundled npm. Add the browser compilation target before building:
 
     rustup target add wasm32-unknown-unknown
     npm --prefix apps/workspace ci

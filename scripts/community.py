@@ -9,7 +9,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 ALLOW = [
-    "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".gitignore",
+    "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".node-version", ".gitignore",
     "README.md", "LICENSE", "LICENSE-APACHE", "NOTICE",
     "crates", "apps/workspace", "apps/mobile", "apps/desktop",
     "tests/host_journey.py", "tests/index_journey.py", "tests/ssh_journey.py",

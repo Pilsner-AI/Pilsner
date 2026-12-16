@@ -44,6 +44,15 @@ class Routing(unittest.TestCase):
             )
             self.assertEqual(set(pins), set(versions), name)
 
+    def test_browser_and_public_export_use_the_pinned_node_release(self):
+        root = Path(__file__).resolve().parents[2]
+        version = (root / ".node-version").read_text().strip()
+        self.assertRegex(version, r"^\d+\.\d+\.\d+$")
+        for name in ("Dockerfile", "Dockerfile.community"):
+            image = (root / "scripts" / "ci" / name).read_text()
+            self.assertEqual(re.findall(r"^FROM node:(\S+) AS node$", image, re.M),
+                             [f"{version}-bookworm"], name)
+
     def test_enterprise_library_checks_all_dependent_private_workspaces(self):
         self.assertEqual(select(["enterprise/src/lib.rs"])["private"], list(PRIVATE))
 

@@ -14,7 +14,8 @@ tests/community_check.py to verify exact checksums, Cargo manifest locations, th
 locked workspace build and tests, and the CLI and MCP journeys. To reproduce
 locally, use a fresh build slot, run from the exported root, and set an absolute
 CARGO_TARGET_DIR outside the export. The workstation launcher sets this for you.
-Use Python 3.11+, Git, Node 22 and the pinned Rust toolchain on Linux:
+Use Python 3.11+, Git and the Node and Rust versions pinned by
+`.node-version` and `rust-toolchain.toml` on Linux:
 
     python3 -B tests/community_check.py
 
