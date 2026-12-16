@@ -41,6 +41,7 @@ async function exercise(base) {
     return data ? JSON.parse(data) : null;
   }
   await post("/v1/organizations", { id: "browser", title: "Browser fixture" });
+  const approver = await post(prefix + "/keys", { scopes: ["cli:authorize", "projects:read"] });
   const reviewer = (await post(prefix + "/keys", { scopes: ["activity"] })).token;
   const operator = (await post(prefix + "/keys", { scopes: ["activity", "dispatch"] })).token;
   const { receipt_id: receipt } = await post(prefix + "/events", {
@@ -54,6 +55,22 @@ async function exercise(base) {
     page.setDefaultTimeout(5000);
     await page.goto(base);
     await page.getByLabel("Organization ID").fill("browser");
+    const login = await post("/api/v1/cli-authorizations", {});
+    const approval = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    await approval.goto(login.verificationUriComplete);
+    assert.equal(approval.url(), base + "/cli-login");
+    assert.equal(await approval.locator("#user-code").textContent(), login.userCode);
+    assert.equal(await approval.locator("img").evaluate(img => img.naturalWidth > 0), true);
+    assert.equal(await approval.locator("input:checked").count(), 1);
+    await approval.getByLabel("Organization ID").fill("browser");
+    await approval.getByLabel("Organization approval key").fill(approver.token);
+    await approval.getByLabel("Organization approval key").press("Enter");
+    assert.equal(await approval.locator("#login-status").textContent(), "");
+    await approval.getByRole("button", { name: "Approve", exact: true }).click();
+    await approval.getByText("Login approved. Return to your terminal.", {exact:true}).waitFor();
+    assert.equal(await approval.getByLabel("Organization approval key").inputValue(), "");
+    assert.equal(await approval.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await approval.close();
     const access = page.getByLabel("Access key");
     const open = page.getByRole("button", { name: "Open organization" });
     const review = page.getByRole("button", { name: "Review github.issue_created receipt " + receipt });

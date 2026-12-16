@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Approve CLI login | Pilsner Hub</title>
+<link rel="icon" href="/pilsner-glass.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/hub.css">
+<link rel="stylesheet" href="/cli-login.css">
+<script src="/cli-login.js" defer></script>
+</head>
+<body>
+<header>
+  <div class="mark" aria-hidden="true"><img src="/pilsner-glass.svg" alt="" width="42" height="42"></div>
+  <div><div class="brand">Pilsner Hub</div><div class="caption">Terminal access</div></div>
+</header>
+<main class="login">
+  <section class="hero login-hero">
+    <p>CLI login / approval</p>
+    <h1>Connect your terminal.</h1>
+    <p class="login-intro">Only approve a login you started. Check that the code below matches the one shown in your terminal.</p>
+  </section>
+  <section class="panel login-panel" aria-labelledby="login-heading">
+    <div class="login-code">
+      <h2 id="login-heading">Terminal code</h2>
+      <code id="user-code">Unavailable</code>
+    </div>
+    <noscript><p>JavaScript is required to approve or deny this request.</p></noscript>
+    <form id="cli-login" autocomplete="off" hidden>
+      <label for="organization">Organization ID
+        <input id="organization" required maxlength="64" pattern="[a-z][a-z0-9_\-]*" autocapitalize="none" spellcheck="false">
+      </label>
+      <label for="approval-key">Organization approval key
+        <input id="approval-key" type="password" autocomplete="off" required maxlength="1024" autocapitalize="none" spellcheck="false" aria-describedby="approval-help">
+      </label>
+      <p id="approval-help">Use an organization key with <code>cli:authorize</code> and every permission you grant.</p>
+      <fieldset>
+        <legend>Grant only the access you need</legend>
+        <label><input type="checkbox" value="projects:read" checked> List projects</label>
+        <label><input type="checkbox" value="configuration:validate"> Validate configuration</label>
+        <label><input type="checkbox" value="configuration:install"> Install configuration</label>
+        <label><input type="checkbox" value="runs:dispatch"> Dispatch runs</label>
+      </fieldset>
+      <div class="login-actions">
+        <button type="submit" value="approve">Approve</button>
+        <button type="submit" value="deny" class="quiet">Deny</button>
+      </div>
+    </form>
+    <p id="login-status" role="status" aria-live="polite"></p>
+  </section>
+</main>
+</body>
+</html>

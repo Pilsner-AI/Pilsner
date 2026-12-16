@@ -19,6 +19,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod cli_login;
+pub use cli_login::LoginOrigin;
 mod public_configuration;
 mod public_manual;
 mod public_resources;
@@ -61,6 +63,7 @@ pub fn router_with_catalog(
     catalog: IntegrationCatalog,
 ) -> Router {
     let routes = Router::new()
+        .merge(cli_login::routes())
         .route("/", get(home))
         .route("/hub.css", get(stylesheet))
         .route("/hub.js", get(script))
@@ -170,7 +173,7 @@ async fn response_headers(request: Request<Body>, next: Next) -> Response {
         HeaderValue::from_static("nosniff"),
     );
     headers.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(
-        "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"));
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"));
     response
 }
 

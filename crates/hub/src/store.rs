@@ -15,6 +15,7 @@ use subtle::ConstantTimeEq;
 use uuid::Uuid;
 
 pub(crate) mod activity;
+pub(crate) mod cli_login;
 mod events;
 pub(crate) mod projects;
 pub(crate) mod public_manual;
@@ -32,7 +33,7 @@ type ExistingLease = (
     bool,
 );
 pub const LEASE_MS: i64 = 30_000;
-const VERSION: i64 = 7;
+const VERSION: i64 = 8;
 const WEBHOOK_LIMIT: i64 = 60;
 const SCOPES: &[&str] = &[
     "configure",
@@ -43,6 +44,7 @@ const SCOPES: &[&str] = &[
     "configuration:validate",
     "configuration:install",
     "runs:dispatch",
+    "cli:authorize",
 ];
 
 #[derive(Clone, Copy)]
@@ -303,7 +305,10 @@ impl Store {
             }
             if version < 7 {
                 migration.batch(include_str!("project_revisions.sql"))?;
-                migration.batch("PRAGMA user_version = 7")?;
+            }
+            if version < 8 {
+                migration.batch(include_str!("cli_login.sql"))?;
+                migration.batch("PRAGMA user_version = 8")?;
             }
         } else {
             // Schema installation can flush many new relations. Keep the
@@ -340,6 +345,9 @@ impl Store {
             }
             if version < 7 {
                 migration.batch(include_str!("project_revisions.sql"))?;
+            }
+            if version < 8 {
+                migration.batch(include_str!("cli_login.sql"))?;
                 migration.execute(
                     "UPDATE pilsner_hub_schema_version SET version=?1 WHERE singleton=TRUE",
                     params![VERSION],
@@ -487,6 +495,11 @@ impl Store {
         let now = now_ms();
         if tx.execute("UPDATE organization_keys SET revoked_ms=?3 WHERE org=?1 AND id=?2 AND revoked_ms IS NULL",
             params![org,key,now])? == 0 { return Err(Fault::NotFound); }
+        tx.execute(
+            "UPDATE organization_keys SET revoked_ms=?3 WHERE org=?1 AND revoked_ms IS NULL
+            AND id IN (SELECT child FROM cli_delegations WHERE parent=?2)",
+            params![org, key, now],
+        )?;
         audit(&tx, org, "revoke_key", key, now)?;
         tx.commit()?;
         Ok(())

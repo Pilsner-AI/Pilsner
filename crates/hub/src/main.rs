@@ -14,6 +14,9 @@ use std::{net::SocketAddr, path::PathBuf, time::Duration};
 struct Settings {
     #[arg(long, env = "PILSNER_HUB_BIND", default_value = "127.0.0.1:7880")]
     bind: SocketAddr,
+    /// Externally reachable HTTPS origin for browser approval (defaults to loopback when bound locally).
+    #[arg(long, env = "PILSNER_HUB_PUBLIC_ORIGIN")]
+    public_origin: Option<String>,
     #[arg(long, env = "PILSNER_HUB_DATABASE")]
     database: Option<PathBuf>,
     #[arg(long, env = "PILSNER_HUB_GITHUB_ORG")]
@@ -115,10 +118,13 @@ async fn main() -> anyhow::Result<()> {
         Ok::<(), tokio::task::JoinError>(())
     });
     let listener = tokio::net::TcpListener::bind(settings.bind).await?;
+    let login = http::LoginOrigin::new(settings.public_origin.as_deref(), listener.local_addr()?)?;
     eprintln!("Pilsner Hub listening on {}", listener.local_addr()?);
     axum::serve(
         listener,
-        http::router_with_catalog(AppState { store, integration }, native, grants, catalog),
+        http::router_with_catalog(AppState { store, integration }, native, grants, catalog)
+            .layer(axum::Extension(login))
+            .into_make_service_with_connect_info::<SocketAddr>(),
     )
     .with_graceful_shutdown(shutdown())
     .await?;
