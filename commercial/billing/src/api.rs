@@ -58,8 +58,16 @@ pub fn router(state: Arc<App>) -> Router {
         .route("/account", get(page))
         .route("/sales", get(page))
         .route(
-            "/hop.svg",
-            get(|| async { asset("image/svg+xml", include_str!("../../site/hop.svg")) }),
+            "/pilsner-logo.svg",
+            get(|| async { asset("image/svg+xml", include_str!("../../site/pilsner-logo.svg")) }),
+        )
+        .route(
+            "/pilsner-icon.svg",
+            get(|| async { asset("image/svg+xml", include_str!("../../site/pilsner-icon.svg")) }),
+        )
+        .route(
+            "/pilsner-mark.svg",
+            get(|| async { asset("image/svg+xml", include_str!("../../site/pilsner-mark.svg")) }),
         )
         .route(
             "/meadow.svg",

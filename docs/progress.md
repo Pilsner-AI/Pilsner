@@ -5,6 +5,14 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+The owner selected the gold-and-brown glass logo. Static preview 04 passed
+all four pages at five widths (320-1440 px). The Rust service passed its
+six-route Chrome checks on desktop and mobile, including local sample account
+and sales tests. The preview ZIP contains only the public files. See
+evidence/pilsner-app-site-04.log and evidence/glass-service-01.log.
+GitHub CI 49704108822 passed all ten jobs on e7364b5, including core,
+packaging, browser and the independent Community build.
+
 The 21st schema and foreground turn changes passed 197 local Rust tests
 across storage, importer and daemon (two opt-in tests skipped), and strict
 workspace Clippy. The v20 binary restored its pre-v21 backup and replayed

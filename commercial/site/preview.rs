@@ -104,7 +104,9 @@ fn main() -> io::Result<()> {
     }
     copy!(
         "meadow.svg",
-        "hop.svg",
+        "pilsner-logo.svg",
+        "pilsner-icon.svg",
+        "pilsner-mark.svg",
         "demo.js",
         "fonts/dm-sans.woff2",
         "fonts/manrope.woff2",

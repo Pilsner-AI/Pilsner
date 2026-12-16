@@ -27,4 +27,5 @@ in the billing website CI job.
 Self-hosted Latin font subsets: DM Sans variable (Fontsource 5.3.1),
 Manrope variable (5.3.2) and IBM Plex Mono Regular (5.3.2). Original OFL
 licenses and notices are in fonts/ and included at /fonts/licenses.txt.
-The hop mark, landscape and sample project are original Pilsner assets.
+The glass icon, gold mark and outlined wordmark come from the approved
+Pilsner logo kit. The landscape and sample project are original Pilsner assets.

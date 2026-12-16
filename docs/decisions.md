@@ -10,6 +10,8 @@
   browser content. Use Rust for process, protocol, storage and service ownership.
 - Keep conventional local development free. Community builds require no account.
   No arbitrary plugin installation. Port bundled features as application code.
+- Use the owner-selected glass and outlined Pilsner wordmark across the app
+  and website. The supplied kit uses gold #F4B41A and brown #5C3310.
 - Sell Enterprise per enrolled host per month or year. Retiring a machine immediately
   releases capacity. Viewing clients do not count. Signed policy leases default to
   24 hours, clipped to the license end. No renewal grace period.
@@ -18,4 +20,4 @@
 - Customer-hosted Hub and relay are Community features. Vendor-operated remote
   control and managed compute remain post-launch.
 - Use separate private billing and signing systems. No live charges or publication
-  during development. Dollar pricing, legal seller and launch branding are not set.
+  during development. Dollar pricing and legal seller are not set.

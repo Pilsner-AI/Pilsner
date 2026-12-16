@@ -16,7 +16,7 @@ are not a percent-complete estimate.
 | M6 | Qualify staggered rollout and recovery across enrolled fleets. Complete organization bootstrap, delegated role coverage, central PostgreSQL, identity-provider qualification and console workflows. Verify cross-host authority changes. |
 | M7 | Enforce the complete hook event list and controlled rollout, review policy simulator coverage, content auditing and preservation holds. Qualify required audit streams with external collectors. Repeat the optimized synthetic fleet run on dedicated hardware with PostgreSQL and distributed refresh. |
 | M8 | Connect independent automatic fulfillment, customer onboarding/recovery and invoice workflows. Verify paid revisions and machine replacement across offline installations, Stripe test mode and end-to-end renewal/cancellation. No live purchases. |
-| M9 | Run all performance and durability gates, native OS/device qualification and signed update rehearsal. Close remaining parity and licensing evidence; confirm pricing, seller, branding and distribution before publishing. |
+| M9 | Run all performance and durability gates, native OS/device qualification and signed update rehearsal. Close remaining parity and licensing evidence; verify the chosen glass branding, confirm pricing, seller and distribution before publishing. |
 
 Directory follow-up: measure large snapshots and concurrent reconnects on
 reference hardware. Verify native clients and very large paginated fallbacks.

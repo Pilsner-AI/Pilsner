@@ -7,9 +7,9 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
-| M0.08 GitHub Actions | Active | Coordinator | Monitor CI 49704108822 at e7364b5; verify packaging, Community export, client and Rust checks. |
+| M9.12 App branding | Active | Graphical worker / coordinator | Owner selected the gold glass kit. Check desktop assets, mobile icon layers, splash, favicon states and accessible React Native mark. |
 | M3.11 Terminal attention | Active | Terminal, bridge and contract workers / coordinator | Implement reported activity, scoped badge changes, focus, legacy subscriptions, input requests and restart. |
-| M0.09 Dependency remediation | Active | Coordinator | #66 esbuild deduplication landed. Other updates need compatible native and protocol graphs. 40 alerts at e8ed679, including 22 tar findings across three packaging paths. |
+| M0.09 Dependency remediation | Active | Coordinator | #66 esbuild deduplication landed. Review replacement #67 and Expo #40/#41. 40 alerts at e7364b5, including 22 tar findings across three packaging paths. |
 | M3.18 Project icons | Active | Coordinator | Pinned RPC, Chromium, restart, upgrade and export 30 passed. Automatic revision and full upstream format parity remain open. |
 | M9.10 Community export | Active | Coordinator | Recheck schema 21, automatic attention and terminal changes in export 32. |
 | M2.01 Graphical project registration | Pending | Coordinator | Exact roots, concurrent registration, Git initialization and policy replay passed. Desktop folder dialog, other platforms and clone remain. |
@@ -37,11 +37,14 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M3.02, M3.12 Desktop | Pending | Coordinator | Linux launch, draft recovery and live daemon restart passed. Qualify native sandboxed installers and fault recovery on other platforms. |
 | M4.13 Client import | Blocked | Coordinator | Neither pinned release exposes a supported draft or layout export. Keep both stores intact and define a verified export path before import. |
 | Operations: Hermes | Deferred | Owner | Provision bot access on a separate machine when requested. No agent or Send As grant is currently required. |
-| M8.09 Website | Ready for preview | Coordinator | Public export and embedded site checked. Use the private repo and a separate deployable static artifact. Production launch remains a release task. |
+| M8.09 Website | Ready for preview | Coordinator | Static preview 04 uses the approved glass logo. All six embedded service routes passed in Chrome. Production launch remains a release task. |
 | M2.13, M2.17 Permission options | Pending | Coordinator | Qualify live vendors and additional providers. Protect secret entries; Claude interactive permission support is separate. |
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
+
+- M0.08 `e7364b5`: [CI 49704108822](https://github.com/Pilsner-AI/Pilsner-Private/actions/runs/49704108822) passed 10/10. All four full runs after the runner repair passed.
+- M8.09 Public preview 04 passed Chrome at 320, 390, 768, 1024 and 1440 pixels. See evidence/pilsner-app-site-04.log and release/pilsner-app-preview-04.
 
 - M3.04, M3.17 Automatic completion, stop, failure, permission, focus, same-client socket isolation, opt-in and dismissal passed. Deferred completion storage and v20 to v21 recovery passed. See evidence/attention-routing-wire-02.log and evidence/attention-rust-integrated-01.log.
 - M9.10 `e7364b5`: export 31 passed 448 Rust tests, 58 offline journeys and 6,644 checksums. See evidence/community-31-e7364b5.log.
