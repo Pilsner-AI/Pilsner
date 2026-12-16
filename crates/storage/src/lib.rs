@@ -19,6 +19,7 @@ pub use directory::{WorkspacePage, WorkspaceRow};
 pub use finish::FinishState;
 pub use provider_switch::switch_target;
 mod history;
+mod project_registration;
 mod prompt_parts;
 pub use history::{HistoryPage, HistoryRow};
 pub use prompt_parts::{ClaimedPrompt, PromptParts};
