@@ -206,6 +206,22 @@ impl Session {
         self.muse.as_ref()?.deadline()
     }
 
+    pub(crate) fn permission_delivered(
+        &mut self,
+        settlement: crate::permission::Settlement,
+        reply: Option<Reply>,
+    ) -> Result<(), ProviderError> {
+        if let Some(muse) = self.muse.as_mut() {
+            muse.permission_delivered(settlement, reply)
+        } else {
+            settlement.delivered();
+            if let Some(reply) = reply {
+                let _ = reply.send(Ok(()));
+            }
+            Ok(())
+        }
+    }
+
     pub fn cancel(&mut self) -> Option<Value> {
         match self.request.provider {
             Provider::Codex => Some(rpc(
@@ -296,6 +312,7 @@ impl Session {
                 self.muse.as_mut().expect("Muse launch state").process(
                     &self.request,
                     &frame,
+                    &mut self.permissions,
                     &mut next,
                 )?;
                 None

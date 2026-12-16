@@ -64,7 +64,7 @@ pub(crate) fn initial() -> Value {
         "initialize",
         json!({
             "clientInfo":{"name":"pilsner","version":env!("CARGO_PKG_VERSION")},
-            "capabilities":{"experimentalApi":true,"requestedCapabilities":[]}
+            "capabilities":{"experimentalApi":true,"requestedCapabilities":[],"userInputDialogs":false}
         }),
     )
 }
@@ -73,7 +73,7 @@ fn rpc(id: u64, method: &str, params: Value) -> Value {
     json!({"jsonrpc":"2.0","id":id,"method":method,"params":params})
 }
 
-fn command_id() -> String {
+pub(crate) fn command_id() -> String {
     let millis = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap_or_default()
@@ -96,6 +96,7 @@ enum Phase {
 
 pub(crate) struct State {
     phase: Phase,
+    approvals: crate::muse_permission::MuseApprovals,
     deadline: Option<Instant>,
     command: String,
     session: String,
@@ -128,6 +129,7 @@ impl State {
     pub(crate) fn new() -> Self {
         Self {
             phase: Phase::Initialize,
+            approvals: crate::muse_permission::MuseApprovals::default(),
             deadline: Some(Instant::now() + Duration::from_secs(30)),
             command: String::new(),
             session: String::new(),
@@ -145,6 +147,17 @@ impl State {
 
     pub(crate) fn deadline(&self) -> Option<Instant> {
         self.deadline
+            .into_iter()
+            .chain(self.approvals.deadline())
+            .min()
+    }
+
+    pub(crate) fn permission_delivered(
+        &mut self,
+        settlement: crate::permission::Settlement,
+        reply: Option<tokio::sync::oneshot::Sender<Result<(), ProviderError>>>,
+    ) -> Result<(), ProviderError> {
+        self.approvals.sent(settlement, reply)
     }
 
     pub(crate) fn interrupt(&mut self) -> Option<Value> {
@@ -211,16 +224,49 @@ impl State {
         &mut self,
         request: &LaunchRequest,
         frame: &Value,
+        permissions: &mut crate::permission::Permissions,
         next: &mut Step,
     ) -> Result<(), ProviderError> {
         if frame["jsonrpc"] != "2.0" {
             return Err(invalid("Invalid Muse frame"));
         }
         if let Some(method) = frame["method"].as_str() {
+            if method == "approval/request"
+                && !frame
+                    .get("id")
+                    .is_some_and(|id| id.is_i64() || id.as_str().is_some_and(valid))
+            {
+                return Err(invalid("Invalid Muse approval callback ID"));
+            }
             if let Some(id) = frame.get("id").filter(|id| id.is_string() || id.is_i64()) {
+                if method == "approval/request" {
+                    let p = &frame["params"];
+                    let same_session = !self.session.is_empty() && p["sessionId"] == self.session;
+                    let matching = matches!(self.phase, Phase::Prompt | Phase::Active)
+                        && self.interrupt.is_none()
+                        && self.terminal.is_none()
+                        && self.turn.as_deref().is_some_and(|turn| p["turnId"] == turn);
+                    if same_session && matching {
+                        match self.approvals.request(p, &self.session, permissions, false) {
+                            Ok(()) => next
+                                .writes
+                                .push(json!({"jsonrpc":"2.0","id":id,"result":{}})),
+                            Err(_) => {
+                                next.writes.push(approval_callback_error(id));
+                                next.terminal = Some(approval_failure());
+                            }
+                        }
+                    } else {
+                        next.writes.push(approval_callback_error(id));
+                        if same_session && p["turnId"].is_null() && self.turn.is_some() {
+                            next.terminal = Some(approval_failure());
+                        }
+                    }
+                    return Ok(());
+                }
                 next.writes.push(json!({"jsonrpc":"2.0","id":id,
                     "error":{"code":-32601,"message":"Unsupported server request"}}));
-                if matches!(method, "approval/request" | "userInput/request") {
+                if method == "userInput/request" {
                     next.terminal = Some(ProviderEvent::Failed {
                         message:
                             "Muse requires an interactive approval or input that is not supported"
@@ -229,7 +275,7 @@ impl State {
                 }
                 return Ok(());
             }
-            return self.notification(method, &frame["params"], next);
+            return self.notification(method, &frame["params"], permissions, next);
         }
         let expected = match self.phase {
             Phase::Initialize => 1,
@@ -241,6 +287,11 @@ impl State {
         };
         if frame["id"].is_null() {
             return Err(invalid("Invalid Muse response ID"));
+        }
+        if frame["id"].as_u64().is_some_and(|id| id >= 10) {
+            self.approvals.response(frame)?;
+            self.finish(next);
+            return Ok(());
         }
         if frame["id"] == 6 && self.interrupt.is_some() {
             let r = result(frame)?;
@@ -370,7 +421,10 @@ impl State {
     }
 
     fn finish(&mut self, next: &mut Step) {
-        if self.phase == Phase::Active && self.interrupt.as_ref().is_none_or(|(_, ack)| *ack) {
+        if self.phase == Phase::Active
+            && self.interrupt.as_ref().is_none_or(|(_, ack)| *ack)
+            && !self.approvals.awaiting()
+        {
             next.terminal = self.terminal.take();
         }
     }
@@ -379,6 +433,7 @@ impl State {
         &mut self,
         method: &str,
         p: &Value,
+        permissions: &mut crate::permission::Permissions,
         next: &mut Step,
     ) -> Result<(), ProviderError> {
         if !matches!(self.phase, Phase::Prompt | Phase::Active) || p["sessionId"] != self.session {
@@ -394,18 +449,40 @@ impl State {
         let Some(turn) = self.turn.as_deref() else {
             return Ok(());
         };
+        if method == "approval/resolved" && p["turnId"] == turn {
+            self.approvals.resolved(p, permissions)?;
+            self.finish(next);
+            return Ok(());
+        }
         if self.terminal.is_some() {
             return Ok(());
         }
         match method {
             "view/gap" => return Err(invalid("Muse reported a gap in the live turn")),
-            "approval/requested" | "approval/updated" | "userInput/requested" => {
+            "approval/requested" | "approval/updated"
+                if self.interrupt.is_none()
+                    && (p["turnId"] == turn
+                        || method == "approval/updated" && p.get("turnId").is_none()) =>
+            {
+                if self
+                    .approvals
+                    .request(p, &self.session, permissions, method == "approval/updated")
+                    .is_err()
+                {
+                    next.terminal = Some(approval_failure());
+                }
+            }
+            "approval/requested" if p["turnId"].is_null() => {
+                next.terminal = Some(approval_failure());
+            }
+            "userInput/requested" => {
                 next.terminal = Some(ProviderEvent::Failed {
                     message: "Muse requires an interactive approval or input that is not supported"
                         .into(),
                 });
             }
             "turn/completed" if p["turnId"] == turn => {
+                self.approvals.dismiss_pending(permissions);
                 self.terminal = Some(match p["terminal"].as_str() {
                     Some("completed") if p["error"].is_null() => ProviderEvent::Completed,
                     Some("cancelled") => ProviderEvent::Cancelled,
@@ -527,6 +604,16 @@ fn tool_identifier(value: &Value, max: usize) -> Option<&str> {
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || b"_.:-".contains(&byte))
     })
+}
+
+fn approval_callback_error(id: &Value) -> Value {
+    json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Unsupported server request"}})
+}
+
+fn approval_failure() -> ProviderEvent {
+    ProviderEvent::Failed {
+        message: "Muse requires an interactive approval or input that is not supported".into(),
+    }
 }
 
 fn append(

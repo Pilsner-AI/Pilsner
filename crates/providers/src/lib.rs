@@ -8,6 +8,7 @@ mod codex_rewind;
 mod codex_schema;
 mod images;
 mod muse;
+mod muse_permission;
 pub use muse::MUSE_MSP_FINGERPRINT;
 pub mod opencode;
 pub use images::PromptImage;

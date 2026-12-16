@@ -349,10 +349,12 @@ async fn drive(
                     return Ok(ProviderEvent::Cancelled);
                 }
                 session.expire_controls();
-                send_settlements(&mut input, session.permissions.expire()).await?;
+                let settlements = session.permissions.expire();
+                send_settlements(&mut input, session, settlements).await?;
             }
             _ = async { permission_watch.as_ref().expect("guarded").closed().await }, if permission_watch.is_some() => {
-                send_settlements(&mut input, session.permissions.cancel_all(PermissionReason::NoListener)).await?;
+                let settlements = session.permissions.cancel_all(PermissionReason::NoListener);
+                send_settlements(&mut input, session, settlements).await?;
             }
             message = control.recv(), if control_open => {
                 let Some(Control { op, reply }) = message else { control_open = false; continue };
@@ -362,7 +364,8 @@ async fn drive(
                             let _ = reply.send(Err(ProviderError::Protocol("cancellation is already pending".into())));
                             continue;
                         }
-                        send_settlements(&mut input, session.permissions.cancel_all(PermissionReason::Cancelled)).await?;
+                        let settlements = session.permissions.cancel_all(PermissionReason::Cancelled);
+                        send_settlements(&mut input, session, settlements).await?;
                         if let Some(frame) = session.cancel() {
                             stop = Some((Instant::now() + STOP_GRACE, reply));
                             write_json(&mut input, &frame).await?;
@@ -383,11 +386,11 @@ async fn drive(
                     Operation::Permission(id, decision) => {
                         match session.permissions.resolve(id, decision) {
                             Ok(settlement) => {
-                                let result = write_json(&mut input, &settlement.frame).await;
-                                if result.is_ok() { settlement.delivered(); }
-                                let failed = result.is_err();
-                                let _ = reply.send(result);
-                                if failed { return Err(ProviderError::Protocol("could not deliver permission response".into())); }
+                                if let Err(error) = write_json(&mut input, &settlement.frame).await {
+                                    let _ = reply.send(Err(error));
+                                    return Err(ProviderError::Protocol("could not deliver permission response".into()));
+                                }
+                                session.permission_delivered(settlement, Some(reply))?;
                             }
                             Err(error) => { let _ = reply.send(Err(error)); }
                         }
@@ -496,11 +499,12 @@ async fn pi_usage_response(
 
 async fn send_settlements(
     input: &mut ChildStdin,
+    session: &mut Session,
     settlements: Vec<Settlement>,
 ) -> Result<(), ProviderError> {
     for settlement in settlements {
         write_json(input, &settlement.frame).await?;
-        settlement.delivered();
+        session.permission_delivered(settlement, None)?;
     }
     Ok(())
 }

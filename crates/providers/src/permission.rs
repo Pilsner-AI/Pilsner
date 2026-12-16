@@ -1,5 +1,5 @@
 //! Provider-neutral decisions. Native option IDs never leave this module.
-use crate::{Provider, ProviderError};
+use crate::{Provider, ProviderError, muse_permission::MuseStage};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -202,6 +202,15 @@ pub(crate) struct Permissions {
     stopping: bool,
 }
 
+struct PermissionOffer {
+    provider: Provider,
+    kind: PermissionKind,
+    title: String,
+    detail: Option<String>,
+    native_id: Value,
+    options: Options,
+}
+
 struct Pending {
     when: Instant,
     native_id: Value,
@@ -210,6 +219,7 @@ struct Pending {
 }
 
 enum Options {
+    Muse(MuseStage),
     Codex,
     CodexQuestion(Vec<Question>),
     CodexProtectedQuestion,
@@ -315,6 +325,9 @@ impl Options {
     }
 
     fn supports_allow(&self) -> bool {
+        if let Self::Muse(stage) = self {
+            return stage.has_allow();
+        }
         matches!(
             self,
             Self::Codex
@@ -328,6 +341,7 @@ impl Options {
 
     fn response(&self, id: &Value, choice: PermissionChoice) -> Value {
         let result = match self {
+            Self::Muse(stage) => return stage.decide(choice),
             Self::Codex => json!({"decision": match choice {
                 PermissionChoice::AllowOnce => "accept",
                 PermissionChoice::Deny => "decline",
@@ -361,6 +375,10 @@ pub(crate) struct Settlement {
 }
 
 impl Settlement {
+    pub(crate) fn choice(&self) -> PermissionChoice {
+        self.resolution.choice
+    }
+
     pub(crate) fn delivered(mut self) {
         if let Some(permit) = self.permit.take() {
             permit.send(PermissionEvent::Resolved {
@@ -521,19 +539,62 @@ impl Permissions {
         if !self.seen.insert(native_key) {
             return None;
         }
-        let fallback = || Some(options.response(id, PermissionChoice::Deny));
-        let Some(listener) = &self.listener else {
-            return fallback();
-        };
-        if listener.timeout.is_zero() || self.pending.len() >= MAX_PENDING {
-            return fallback();
+        let fallback = options.response(id, PermissionChoice::Deny);
+        self.offer(PermissionOffer {
+            provider,
+            kind,
+            title,
+            detail,
+            native_id: id.clone(),
+            options,
+        })
+        .is_none()
+        .then_some(fallback)
+    }
+
+    pub(crate) fn offer_muse(
+        &mut self,
+        stage: MuseStage,
+        detail: Option<String>,
+    ) -> Option<PermissionId> {
+        self.offer(PermissionOffer {
+            provider: Provider::Muse,
+            kind: PermissionKind::Tool,
+            title: "Approve Muse tool use".into(),
+            detail,
+            native_id: Value::Null,
+            options: Options::Muse(stage),
+        })
+    }
+
+    pub(crate) fn dismiss(&mut self, id: PermissionId) {
+        if let Some(item) = self.pending.remove(&id) {
+            item.permit.send(PermissionEvent::Resolved {
+                resolution: PermissionResolution {
+                    id,
+                    choice: PermissionChoice::Cancel,
+                    reason: PermissionReason::ProviderEnded,
+                    message: None,
+                },
+            });
         }
-        let Ok(request_permit) = listener.events.clone().try_reserve_owned() else {
-            return fallback();
-        };
-        let Ok(resolution_permit) = listener.events.clone().try_reserve_owned() else {
-            return fallback();
-        };
+    }
+
+    fn offer(&mut self, offer: PermissionOffer) -> Option<PermissionId> {
+        let PermissionOffer {
+            provider,
+            kind,
+            title,
+            detail,
+            native_id,
+            options,
+        } = offer;
+        let listener = self.listener.as_ref()?;
+        if self.stopping || listener.timeout.is_zero() || self.pending.len() >= MAX_PENDING {
+            return None;
+        }
+        let request_permit = listener.events.clone().try_reserve_owned().ok()?;
+        let resolution_permit = listener.events.clone().try_reserve_owned().ok()?;
         let normalized = PermissionId(uuid::Uuid::new_v4());
         let mut choices = Vec::with_capacity(3);
         if options.supports_allow() {
@@ -547,7 +608,7 @@ impl Permissions {
             normalized,
             Pending {
                 when: Instant::now() + listener.timeout,
-                native_id: id.clone(),
+                native_id,
                 options,
                 permit: resolution_permit,
             },
@@ -565,7 +626,7 @@ impl Permissions {
                 questions,
             },
         });
-        None
+        Some(normalized)
     }
 
     pub(crate) fn resolve(
