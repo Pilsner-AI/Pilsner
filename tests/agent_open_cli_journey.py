@@ -49,13 +49,13 @@ def exercise(binary, root):
             assert result.returncode == 0 and not result.stderr, result
         return result.stdout
 
-    def launched(agent, server):
+    def launched(agent, server, kind="agent"):
         deadline = time.monotonic() + 5
         while not marker.exists():
             assert time.monotonic() < deadline, "fake desktop did not receive the launch"
             time.sleep(0.02)
         assert marker.read_text().splitlines() == [
-            str(home), "unset", "unset", "unset", f"--open-server={server}", f"--open-agent={agent}",
+            str(home), "unset", "unset", "unset", f"--open-server={server}", f"--open-{kind}={agent}",
         ]
         marker.unlink()
 
@@ -97,7 +97,42 @@ def exercise(binary, root):
         launched(agent, endpoint["serverId"])
         assert invoke("agent", "open", agent, flags=("--quiet",)) == f"{agent}\n"
         launched(agent, endpoint["serverId"])
-    print("PASS: verified daemon resolution opens the full ID; not-found never opens Desktop")
+        alias = root / "checkout alias"
+        alias.symlink_to(cwd, target_is_directory=True)
+        server = endpoint["serverId"]
+        workspace_id = workspace["id"]
+        project_id = workspace["projectId"]
+        for command, target in (
+            ("workspace", str(alias)), ("workspace", workspace_id),
+            ("project", str(alias)), ("project", project_id),
+        ):
+            assert json.loads(invoke(command, "open", target)) == {
+                "workspaceId": workspace_id, "serverId": server, "status": "opened",
+            }
+            launched(workspace_id, server, kind="workspace")
+
+        unregistered = root / "unregistered"
+        unregistered.mkdir()
+        invoke("workspace", "open", str(unregistered), fail="WORKSPACE_NOT_FOUND")
+        invoke("project", "open", str(unregistered), fail="PROJECT_NOT_FOUND")
+        invoke("workspace", "open", str(root / "missing"), fail="CHECKOUT_PATH_NOT_FOUND")
+        invoke("workspace", "open", "ws_nonexistent", fail="WORKSPACE_NOT_FOUND")
+        invoke("workspace", "open", workspace_id, extra={"PILSNER_WORKSPACE_ID": workspace_id},
+               fail="OPEN_SCOPE")
+        invoke("--host", "127.0.0.1:1", "workspace", "open", str(alias),
+               fail="REMOTE_OPEN_REQUIRES_ID")
+        explicit_project = json.loads(invoke("project", "create", str(unregistered)))
+        invoke("project", "open", explicit_project["id"], fail="PROJECT_CHECKOUT_NOT_FOUND")
+        assert not list(unregistered.iterdir())
+        duplicate = json.loads(invoke("workspace", "create", str(cwd), "--name", "Open duplicate"))
+        assert duplicate["id"] != workspace_id
+        for command in ("project", "workspace"):
+            invoke(command, "open", str(cwd), fail="AMBIGUOUS_WORKSPACE")
+        assert invoke("workspace", "open", workspace_id, flags=("--quiet",)) == f"{workspace_id}\n"
+        launched(workspace_id, server, kind="workspace")
+        assert len(json.loads(invoke("workspace", "list"))) == 2
+        assert not list(cwd.iterdir())
+    print("PASS: registered agent and workspace resolution, project roots, and ambiguous paths without side effects")
 
 
 if __name__ == "__main__":

@@ -10,6 +10,8 @@ use std::path::{Component, Path, PathBuf};
 pub(crate) enum Project {
     /// List registered projects.
     Ls,
+    /// Open the registered checkout at a project's root in Pilsner Desktop.
+    Open(crate::workspace_open::Open),
     /// List project records using the original Pilsner fields.
     List,
     /// Register a project directory (default: current directory).
@@ -78,6 +80,7 @@ fn project_path(path: Option<PathBuf>, remote: bool) -> Result<String> {
 impl Project {
     fn request(&self, remote: bool) -> Result<Request> {
         match self {
+            Self::Open(_) => unreachable!(),
             Self::Ls | Self::List => Ok(Request {
                 action: "project.list",
                 error_code: "PROJECT_LIST_FAILED",
@@ -146,6 +149,7 @@ fn render(
     legacy_json: bool,
 ) -> Result<()> {
     match op {
+        Project::Open(_) => unreachable!(),
         Project::List if matches!(output, Output::Table) && !quiet => {
             crate::print_result(&result, false);
         }

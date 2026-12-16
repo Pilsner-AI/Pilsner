@@ -23,8 +23,8 @@ pub(super) struct Open {
     server: Option<String>,
 }
 
-struct Failure(&'static str, &'static str);
-type Outcome<T> = std::result::Result<T, Failure>;
+pub(super) struct Failure(pub(super) &'static str, pub(super) &'static str);
+pub(super) type Outcome<T> = std::result::Result<T, Failure>;
 
 const UNCONFIRMED: Failure = Failure(
     "OPEN_FAILED",
@@ -68,21 +68,7 @@ pub(super) async fn execute(
 }
 
 async fn open(home: &Path, host: Option<&str>, options: Open) -> Outcome<(String, String)> {
-    if !Scope::from_env().is_ok_and(|scope| !scope.is_bound()) {
-        return Err(Failure(
-            "OPEN_SCOPE",
-            "Open Desktop outside an agent or workspace launch.",
-        ));
-    }
-    if ["PILSNER_DESKTOP_CLI", "PASEO_DESKTOP_CLI"]
-        .iter()
-        .any(|name| std::env::var(name).is_ok_and(|value| value == "1"))
-    {
-        return Err(Failure(
-            "OPEN_FAILED",
-            "Cannot open Desktop from its CLI passthrough.",
-        ));
-    }
+    guard_launch()?;
     let id = options.agent_id.trim();
     if !valid_id(id) {
         return Err(Failure("INVALID_AGENT_ID", "A valid agent ID is required."));
@@ -98,11 +84,30 @@ async fn open(home: &Path, host: Option<&str>, options: Open) -> Outcome<(String
     } else {
         resolve(home, host, id).await?
     };
-    launch(home, &server_id, &agent_id)?;
+    launch(home, &server_id, DesktopTarget::Agent(&agent_id))?;
     Ok((server_id, agent_id))
 }
 
-fn valid_id(id: &str) -> bool {
+pub(super) fn guard_launch() -> Outcome<()> {
+    if !Scope::from_env().is_ok_and(|scope| !scope.is_bound()) {
+        return Err(Failure(
+            "OPEN_SCOPE",
+            "Open Desktop outside an agent or workspace launch.",
+        ));
+    }
+    if ["PILSNER_DESKTOP_CLI", "PASEO_DESKTOP_CLI"]
+        .iter()
+        .any(|name| std::env::var(name).is_ok_and(|value| value == "1"))
+    {
+        return Err(Failure(
+            "OPEN_FAILED",
+            "Cannot open Desktop from its CLI passthrough.",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn valid_id(id: &str) -> bool {
     id.len() <= 128
         && id.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
         && id
@@ -156,7 +161,16 @@ async fn resolve(home: &Path, host: Option<&str>, target: &str) -> Outcome<(Stri
     found
 }
 
-fn launch(home: &Path, server: &str, agent: &str) -> Outcome<()> {
+pub(super) enum DesktopTarget<'a> {
+    Agent(&'a str),
+    Workspace(&'a str),
+}
+
+pub(super) fn launch(home: &Path, server: &str, target: DesktopTarget<'_>) -> Outcome<()> {
+    let (kind, id) = match target {
+        DesktopTarget::Agent(id) => ("agent", id),
+        DesktopTarget::Workspace(id) => ("workspace", id),
+    };
     let app = desktop_app().ok_or(Failure(
         "DESKTOP_NOT_FOUND",
         "Pilsner Desktop is not installed in a supported location.",
@@ -164,7 +178,7 @@ fn launch(home: &Path, server: &str, agent: &str) -> Outcome<()> {
     let mut child = Command::new(app);
     child
         .arg(format!("--open-server={server}"))
-        .arg(format!("--open-agent={agent}"))
+        .arg(format!("--open-{kind}={id}"))
         .env("PILSNER_HOME", home)
         .stdin(Stdio::null())
         .stdout(Stdio::null())

@@ -30,6 +30,7 @@ use prompt_input::PromptInput;
 mod ssh;
 mod stream;
 mod terminal;
+mod workspace_open;
 mod workspace_setup;
 mod workspace_view;
 mod worktree;
@@ -212,6 +213,8 @@ enum Daemon {
 }
 #[derive(Subcommand)]
 enum Workspace {
+    /// Open a registered workspace in Pilsner Desktop.
+    Open(workspace_open::Open),
     /// List active workspaces in bounded pages.
     Ls {
         /// Include workspaces hidden in the background.
@@ -536,6 +539,7 @@ async fn execute(mut cli: Cli) -> Result<()> {
                         | Workspace::Create(_)
                         | Workspace::Archive(_)
                         | Workspace::Setup { .. }
+                        | Workspace::Open(_)
                 )
                 | Command::Terminal(_)
                 | Command::Daemon(
@@ -682,6 +686,28 @@ async fn execute(mut cli: Cli) -> Result<()> {
                     raw_json: cli.json && cli.output_format.is_none(),
                 },
                 cli.key.as_deref(),
+            )
+            .await;
+        }
+        Command::Workspace(Workspace::Open(options)) => {
+            return workspace_open::execute(
+                &home,
+                cli.host.as_deref(),
+                options,
+                false,
+                cli.output(),
+                cli.quiet,
+            )
+            .await;
+        }
+        Command::Project(project::Project::Open(options)) => {
+            return workspace_open::execute(
+                &home,
+                cli.host.as_deref(),
+                options,
+                true,
+                cli.output(),
+                cli.quiet,
             )
             .await;
         }
@@ -907,7 +933,7 @@ async fn connected(
         Command::Daemon(Daemon::Status) => ("status", json!({})),
         Command::Daemon(Daemon::Diagnostics) => ("daemon.diagnostics", json!({})),
         Command::Workspace(w) => match w {
-            Workspace::Setup { .. } => unreachable!(),
+            Workspace::Setup { .. } | Workspace::Open(_) => unreachable!(),
             Workspace::Ls {
                 background,
                 archived: false,
