@@ -15,6 +15,9 @@ use std::{
 
 #[derive(Args)]
 pub(super) struct Sessions {
+    /// Search eligible registered checkouts instead of the current directory.
+    #[arg(long, conflicts_with_all = ["cwd", "workspace_id"])]
+    all: bool,
     /// Registered checkout to search. Defaults to the current directory.
     #[arg(long)]
     cwd: Option<PathBuf>,
@@ -266,13 +269,16 @@ pub(super) async fn list(home: &Path, options: Sessions, cli: &Cli) -> Result<()
             "Run agent sessions directly as the local owner without --host.",
         )
     })?;
-    let cwd = path_arg(options.cwd, false).map_err(|_| {
-        failure(
-            output,
-            "INVALID_CWD",
-            "Could not resolve the working directory.",
-        )
-    })?;
+    let cwd = (!options.all)
+        .then(|| path_arg(options.cwd, false))
+        .transpose()
+        .map_err(|_| {
+            failure(
+                output,
+                "INVALID_CWD",
+                "Could not resolve the working directory.",
+            )
+        })?;
     let args = json!({
         "cwd":cwd, "providers":["codex"], "limit":options.limit, "query":options.query,
         "workspaceId":options.workspace_id,"since":options.since.map(|date| date.to_rfc3339()),
@@ -325,19 +331,28 @@ pub(super) async fn list(home: &Path, options: Sessions, cli: &Cli) -> Result<()
         if row["providerId"] != "codex" || !(row["title"].is_null() || row["title"].is_string()) {
             return Err(invalid());
         }
-        items.push((id, at, row["title"].as_str().unwrap_or("")));
+        let path = row["cwd"]
+            .as_str()
+            .filter(|p| Path::new(p).is_absolute())
+            .ok_or_else(invalid)?;
+        items.push((id, at, path, row["title"].as_str().unwrap_or("")));
     }
     if cli.quiet {
-        for (id, _, _) in items {
+        for (id, ..) in items {
             println!("{id}");
         }
     } else if matches!(output, Output::Table) {
         if items.is_empty() {
             println!("No matching saved Codex sessions.");
         } else {
-            println!("SESSION ID  LAST ACTIVITY  TITLE");
-            for (id, at, title) in items {
-                println!("{id}  {at}  {}", cell(title));
+            let directory = if options.all { "CWD  " } else { "" };
+            println!("SESSION ID  LAST ACTIVITY  {directory}TITLE");
+            for (id, at, path, title) in items {
+                if options.all {
+                    println!("{id}  {at}  {}  {}", cell(path), cell(title));
+                } else {
+                    println!("{id}  {at}  {}", cell(title));
+                }
             }
         }
     } else {

@@ -22,12 +22,14 @@ def provider(root):
         if method == "initialize":
             result = {"userAgent": "codex/0.159.0"}
         elif method == "thread/list":
-            assert request["params"]["cwd"] == os.getcwd()
+            if "cwd" in request["params"]:
+                assert request["params"]["cwd"] == os.getcwd()
+            checkout = str(root / "checkout")
             result = {"data": [
-                {"id": "native-one", "name": "Attached", "cwd": os.getcwd(), "updatedAt": 1000},
+                {"id": "native-one", "name": "Attached", "cwd": checkout, "updatedAt": 1000},
                 {"id": "unrelated", "name": "Private title", "cwd": str(root / "other"), "updatedAt": 2000},
-                {"id": "older", "name": "Older thread", "cwd": os.getcwd(), "createdAt": 300},
-                {"id": "native-two", "name": "Review fix", "cwd": os.getcwd(), "updatedAt": 500,
+                {"id": "older", "name": "Older thread", "cwd": checkout, "createdAt": 300},
+                {"id": "native-two", "name": "Review fix", "cwd": checkout, "updatedAt": 500,
                  "preview": "Private prompt"},
             ]}
         else:
@@ -88,7 +90,18 @@ def run(binary, root):
         endpoint = host.start()
         attach("no-workspace", "first", success=False)
         assert not (root / "calls").exists()
+        assert call("agent", "sessions", "--all")["entries"] == []
+        assert not (root / "calls").exists()
         wid = call("workspace", "create", checkout)["id"]
+        assert "Private" not in json.dumps(call("agent", "sessions", "--all"))
+        other = call("workspace", "create", root / "other")["id"]
+        before_global = calls()
+        global_list = call("agent", "sessions", "--all")
+        assert global_list["entries"][0]["providerHandleId"] == "unrelated"
+        assert global_list["entries"][0]["cwd"] == str(root / "other")
+        assert calls()[len(before_global):].count("initialize") == 1
+        call("rpc", "workspace.archive", json.dumps({"id": other}))
+        assert "Private" not in json.dumps(call("agent", "sessions", "--all"))
         page = call("agent", "sessions", "--workspace-id", wid, "--query", "review", "--limit", "1")
         assert [row["providerHandleId"] for row in page["entries"]] == ["native-two"]
         assert "Private" not in json.dumps(page) and "thread/read" not in calls()

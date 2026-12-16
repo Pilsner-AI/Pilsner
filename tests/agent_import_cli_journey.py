@@ -172,6 +172,8 @@ def exercise(binary, root):
             (("rpc", "agent.import", "{}"), {"PILSNER_WORKSPACE_ID": "ws_fixture"}),
             (("--host", remote, "rpc", "agent.import", "{}"), None),
             (("agent", "sessions", "--limit", "201"), None),
+            (("agent", "sessions", "--all", "--cwd", "."), None),
+            (("agent", "sessions", "--all", "--workspace-id", "ws_fixture"), None),
             (("agent", "sessions", "--since", "invalid"), None),
             (("agent", "sessions"), {"PILSNER_AGENT_ID": "agt_caller"}),
             (("--host", remote, "agent", "sessions"), None),

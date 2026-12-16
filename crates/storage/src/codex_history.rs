@@ -43,6 +43,19 @@ impl CodexHistoryCursor {
 }
 
 impl Store {
+    /// Host-wide results have no workspace selector, so omit ambiguous roots.
+    pub fn session_import_roots(&self) -> Result<Vec<(String, String)>> {
+        let mut q = self.0.prepare_cached(
+            "SELECT w.id, w.cwd FROM workspaces w
+             WHERE w.archived=0 AND NOT EXISTS (
+                 SELECT 1 FROM workspaces other
+                 WHERE other.cwd=w.cwd AND other.archived=0 AND other.id<>w.id
+             ) ORDER BY w.rowid DESC LIMIT 256",
+        )?;
+        Ok(q.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Identify already attached sessions from one native discovery window.
     pub fn attached_codex_sessions(&self, ids: &[String]) -> Result<BTreeSet<String>> {
         attached_sessions(&self.0, ids)

@@ -1,4 +1,4 @@
-//! Metadata-only session picker for a registered local checkout.
+//! Metadata-only session picker for registered local checkouts.
 use super::*;
 use chrono::{DateTime, SecondsFormat, Utc};
 use pilsner_providers::CodexSessionSummary;
@@ -8,7 +8,7 @@ const MAX_SESSIONS: usize = 200;
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Query {
-    cwd: String,
+    cwd: Option<String>,
     workspace_id: Option<String>,
     providers: Option<Vec<String>>,
     limit: Option<usize>,
@@ -76,23 +76,68 @@ impl Host {
             .agent_imports
             .try_acquire()
             .context("Session listing is busy")?;
-        let cwd = self.import_directory(&query.cwd).await?;
-        let find = cwd.clone();
-        let selected = query.workspace_id.clone();
-        let workspace = self
-            .db
-            .call(move |db| target(db, &find, selected.as_deref()))
-            .await?;
-        let (launch, revision) = self.import_launch(&cwd, None).await?;
-        let scope =
-            json!({"workspaceId":workspace.id,"cwd":cwd,"provider":"codex","model":launch.model});
-        authorize_list(actor, self.policy.as_ref(), &scope, graphical)?;
-
+        let global = query.cwd.is_none();
+        let candidates = if let Some(path) = &query.cwd {
+            let cwd = self.import_directory(path).await?;
+            let selected = query.workspace_id.clone();
+            let workspace = self
+                .db
+                .call(move |db| target(db, &cwd, selected.as_deref()))
+                .await?;
+            vec![(workspace.id, workspace.cwd)]
+        } else {
+            ensure!(
+                query.workspace_id.is_none(),
+                "A workspace selector requires its directory"
+            );
+            self.db.call(|db| db.session_import_roots()).await?
+        };
+        let Some((_, first)) = candidates.first() else {
+            return Ok(json!({"entries":[]}));
+        };
+        let (mut launch, revision) = self.import_launch(first, None).await?;
+        let mut allowed = Vec::new();
+        for (id, cwd) in candidates {
+            let scope = json!({"workspaceId":id,"cwd":cwd,"provider":"codex","model":launch.model});
+            if let Err(error) = authorize_list(actor, self.policy.as_ref(), &scope, graphical) {
+                if global {
+                    continue;
+                }
+                return Err(error);
+            }
+            if global
+                && !self
+                    .import_directory(&cwd)
+                    .await
+                    .is_ok_and(|path| path == cwd)
+            {
+                continue;
+            }
+            allowed.push((id, cwd, scope));
+        }
+        let Some((_, anchor, _)) = allowed.first() else {
+            return Ok(json!({"entries":[]}));
+        };
+        // Start a single provider in an authorized checkout. No process ever
+        // runs in a rejected path or in the host's private home.
+        launch.cwd = PathBuf::from(anchor);
+        let read = async {
+            if global {
+                let roots: Vec<_> = allowed
+                    .iter()
+                    .map(|(_, cwd, _)| PathBuf::from(cwd))
+                    .collect();
+                pilsner_providers::list_codex_sessions_in_workspaces(launch, &roots, MAX_SESSIONS)
+                    .await
+            } else {
+                pilsner_providers::list_codex_sessions(launch, MAX_SESSIONS).await
+            }
+        };
         let mut stop = self.stop.subscribe();
         let result = tokio::select! {
             biased;
             _ = stop.wait_for(|closing| *closing) => anyhow::bail!("Host is shutting down"),
-            rows = pilsner_providers::list_codex_sessions(launch, MAX_SESSIONS) => rows,
+            rows = read => rows,
         };
         let config = self.config.read().await;
         ensure!(
@@ -122,16 +167,26 @@ impl Host {
             .iter()
             .map(|(_, row)| row.id.clone())
             .collect::<Vec<_>>();
-        let find = cwd.clone();
-        let attached = self
+        // Only scopes contributing to this response need a second read.
+        let mut relevant = Vec::new();
+        for (id, cwd, scope) in allowed {
+            if rows.iter().any(|(_, row)| row.cwd == Path::new(&cwd)) {
+                relevant.push((id, cwd, scope));
+            }
+        }
+        let (attached, relevant) = self
             .db
             .call(move |db| {
-                let current = target(db, &find, query.workspace_id.as_deref())?;
-                ensure!(current.id == workspace.id, "Session workspace changed");
-                db.attached_codex_sessions(&ids)
+                for (id, cwd, _) in &relevant {
+                    let current = target(db, cwd, query.workspace_id.as_deref())?;
+                    ensure!(&current.id == id, "Session workspace changed");
+                }
+                Ok((db.attached_codex_sessions(&ids)?, relevant))
             })
             .await?;
-        authorize_list(actor, self.policy.as_ref(), &scope, graphical)?;
+        for (_, _, scope) in relevant {
+            authorize_list(actor, self.policy.as_ref(), &scope, graphical)?;
+        }
         let entries: Vec<_> = rows
             .into_iter()
             .filter(|(_, row)| !attached.contains(&row.id))
@@ -139,7 +194,7 @@ impl Host {
             .map(|(time, row)| {
                 json!({
                     "providerId":"codex","providerLabel":label,"providerHandleId":row.id,
-                    "cwd":cwd,"title":row.title,"firstPromptPreview":null,"lastPromptPreview":null,
+                    "cwd":row.cwd,"title":row.title,"firstPromptPreview":null,"lastPromptPreview":null,
                     "lastActivityAt":time.to_rfc3339_opts(SecondsFormat::Millis,true),
                 })
             })

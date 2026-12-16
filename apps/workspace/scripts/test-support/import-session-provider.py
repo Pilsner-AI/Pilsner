@@ -22,13 +22,18 @@ for line in sys.stdin:
     if method == "initialize":
         result = {"userAgent": "codex/0.159.0"}
     elif method == "thread/list":
-        assert params["cwd"] == cwd == os.getcwd(), params
+        if "cwd" in params:
+            assert params["cwd"] == cwd == os.getcwd(), params
+        else:
+            assert os.getcwd() in {cwd, str(root / "other")}
         now = int(time.time())
         result = {"data": [
             {"id": primary, "cwd": cwd, "name": "Scoped import fixture", "updatedAt": now},
             {"id": secondary, "cwd": cwd, "name": "Another local session", "updatedAt": now - 1},
             {"id": "fixture-other-directory", "cwd": str(root / "other"),
              "name": "Other checkout session", "updatedAt": now + 1},
+            {"id": "fixture-private", "cwd": str(root / "unregistered"),
+             "name": "Private fixture", "updatedAt": now + 2},
         ], "nextCursor": None}
     elif method == "thread/read":
         assert params["threadId"] == primary and os.getcwd() == cwd, params

@@ -71,6 +71,7 @@ try {
   assert.match(endpoint.listen, /^127\.0\.0\.1:[1-9][0-9]*$/);
   const base = "http://" + endpoint.listen;
   const workspace = cli("workspace", "create", cwd, "--name", "Scoped import checkout");
+  cli("workspace", "create", join(root, "other"), "--name", "Another checkout");
   const route = "/h/" + endpoint.serverId + "/workspace/" + workspace.id;
   browser = await chromium.launch({ channel: "chrome", headless: true });
   const context = await browser.newContext({
@@ -164,10 +165,18 @@ try {
   await openPicker();
   await expect(row(secondary)).toBeVisible();
   await expect(row(primary)).toHaveCount(0);
+  await sheet.getByTestId("import-session-show-all").click();
+  await expect(row("fixture-other-directory")).toBeVisible();
+  await expect(row("fixture-private")).toHaveCount(0);
+  await expect(row(primary)).toHaveCount(0);
+  await sheet.getByTestId("import-session-search").fill("Another local");
+  await expect(row("fixture-other-directory")).toHaveCount(0);
+  await expect(row(secondary)).toBeVisible();
   assert.ok(sent.slice(before).some(message => message.type === "fetch_recent_provider_sessions_request" &&
     message.cwd === cwd && message.providers?.includes("codex")), "Reload did not refresh scoped discovery");
   const calls = readFileSync(join(root, "provider-calls"), "utf8").trim().split("\n").map(line => JSON.parse(line));
   assert.ok(calls.some(call => call.method === "thread/list" && call.params.cwd === cwd));
+  assert.ok(calls.some(call => call.method === "thread/list" && !("cwd" in call.params)));
   assert.equal(calls.filter(call => call.method === "thread/read" && call.params.includeTurns).length, 1);
   assert.ok(calls.every(call => ["initialize", "initialized", "thread/list", "thread/read"].includes(call.method)));
   console.log("PASS: scoped Codex picker, one-use owner ticket, imported transcript, reload and attached-session filtering; no new turn.");

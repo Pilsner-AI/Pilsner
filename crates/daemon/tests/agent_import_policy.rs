@@ -90,10 +90,15 @@ async fn import_requires_local_authority_and_resolved_history_access() -> Result
     let denied = owner.request("agent.sessions", listing).await.unwrap_err();
     assert!(denied.to_string().contains("Session listing denied"));
     assert!(!denied.to_string().contains("private policy details"));
+    let global = owner
+        .request("agent.sessions", json!({"providers":["codex"]}))
+        .await?;
+    assert_eq!(global, json!({"entries":[]}));
     {
         let values = policy.0.lock().unwrap();
-        assert_eq!(values.len(), 2);
+        assert_eq!(values.len(), 3);
         assert_eq!(values[0], values[1]);
+        assert_eq!(values[1], values[2]);
         assert!(values[1].get("query").is_none());
         assert_eq!(values[0]["workspaceId"], workspace["id"]);
         assert_eq!(values[0]["provider"], "codex");
