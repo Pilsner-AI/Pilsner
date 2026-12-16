@@ -1,0 +1,35 @@
+<section data-page="/cli/retry-a-run" hidden class="subpage shell guide" aria-labelledby="cli-retry-a-run-title">
+  <header class="page-head">
+    <!-- breadcrumbs -->
+    <h1 id="cli-retry-a-run-title">Retry a run without duplicating it<span class="period">.</span></h1>
+    <p class="intro">Save a request key before starting an Atlas run so you can recover the same agent after a lost reply.</p>
+  </header>
+  <div class="docs">
+    <nav aria-label="On this page">
+      <a href="#cli-retry-a-run-key">01 / Save a request key</a>
+      <a href="#cli-retry-a-run-recover">02 / Recover the receipt</a>
+      <a href="#cli-retry-a-run-watch">03 / Watch the existing agent</a>
+    </nav>
+    <div class="prose">
+      <article id="cli-retry-a-run-key">
+        <h2>Choose one key per intended run.</h2>
+        <p>In a development build, set <code>WORKSPACE_ID</code> to the Atlas workspace ID from <code>pilsner workspace list</code>. Use a key unique to this job; <code>atlas-offline-review-42</code> identifies one sample review. Save the key and arguments before sending the command. If you omit the key the CLI generates one for that invocation, so running the command again can create a second agent.</p>
+        <pre><code>pilsner --key atlas-offline-review-42 --format json run \
+  --workspace "$WORKSPACE_ID" --provider codex --no-wait \
+  "Review the Atlas cache fallback and identify the missing offline test. Do not edit files."</code></pre>
+      </article>
+      <article id="cli-retry-a-run-recover">
+        <h2>If the connection drops, recover the receipt.</h2>
+        <p>Inspect the original host first. If you did not get the receipt, repeat the exact command against the same host and home. If the host already recorded the request, it returns the original agent rather than starting another one. Keep the prompt, provider, workspace, environment, schema, and any worktree options unchanged. A changed request with a used key is refused; choose a fresh key only when you intend to start a new run.</p>
+      </article>
+      <article id="cli-retry-a-run-watch">
+        <h2>With an agent ID, wait for that run.</h2>
+        <p>The <code>--no-wait</code> receipt confirms creation; it does not report a finished review. Set <code>AGENT_ID</code> to its <code>agentId</code>, then wait for that agent and read its logs. If a foreground command reaches its <code>--wait-timeout</code>, the agent can still be running.</p>
+        <pre><code>pilsner wait "$AGENT_ID"
+pilsner logs "$AGENT_ID"</code></pre>
+        <p><a href="/cli/isolated-runs">Use the same key with a worktree recipe</a>, <a href="/cli/environment">check which settings are bound to the request</a>, or <a href="/cli/structured-output">request validated JSON</a>.</p>
+        <p><a href="/guides#cli">Back to CLI tutorials</a></p>
+      </article>
+    </div>
+  </div>
+</section>

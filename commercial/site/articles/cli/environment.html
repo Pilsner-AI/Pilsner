@@ -1,0 +1,35 @@
+<section data-page="/cli/environment" hidden class="subpage shell guide" aria-labelledby="cli-environment-title">
+  <header class="page-head">
+    <!-- breadcrumbs -->
+    <h1 id="cli-environment-title">Set project variables for one agent<span class="period">.</span></h1>
+    <p class="intro">Give an Atlas agent sample settings that stay with its provider across follow-up turns.</p>
+  </header>
+  <div class="docs">
+    <nav aria-label="On this page">
+      <a href="#cli-environment-set">01 / Set project values</a>
+      <a href="#cli-environment-follow-up">02 / Continue the same agent</a>
+      <a href="#cli-environment-private">03 / Keep credentials separate</a>
+    </nav>
+    <div class="prose">
+      <article id="cli-environment-set">
+        <h2>Set the values at launch.</h2>
+        <p>Say the Atlas test helper reads <code>ATLAS_REGION</code> and <code>ATLAS_PREVIEW</code> to choose sample data. In a development build, set <code>WORKSPACE_ID</code> to the Atlas ID from <code>pilsner workspace list</code> and run this from your own shell on the host. These flags set environment variables for the provider process; Atlas will only use them if its code reads them.</p>
+        <pre><code>pilsner --format json run --workspace "$WORKSPACE_ID" --provider codex \
+  --env ATLAS_REGION=west --env ATLAS_PREVIEW=1 \
+  "Check which sample map Atlas uses in preview mode. Do not edit files."</code></pre>
+        <p>Repeat <code>--env KEY=VALUE</code> for each setting. <code>--env ATLAS_REGION=</code> passes an empty string. The host rejects reserved variables such as <code>PATH</code> and <code>PILSNER_AGENT_ID</code>. Remote requests and commands launched from inside an agent's bound workspace cannot set these overrides.</p>
+      </article>
+      <article id="cli-environment-follow-up">
+        <h2>Send follow-ups to the original agent.</h2>
+        <p>Once the first run completes, set <code>AGENT_ID</code> to the receipt's <code>agentId</code>. The saved values override the provider profile for later turns from this agent on the same provider, including after a host restart. A new agent in the same workspace uses its own settings.</p>
+        <pre><code>pilsner send "$AGENT_ID" "Check the offline case using the same sample region."</code></pre>
+      </article>
+      <article id="cli-environment-private">
+        <h2>Keep credentials out of the launch command.</h2>
+        <p>Pilsner saves overrides as private agent settings and omits their values from the run receipt and agent record. Values still reach the provider process and can appear in shell history, tool output or an agent's reply. Use sample settings here and your provider's sign-in for credentials.</p>
+        <p><a href="/cli/retry-a-run">Keep the same settings on a retry</a>, <a href="/cli/isolated-runs">pick the checkout</a>, or <a href="/cli/structured-output">give the report a schema</a>.</p>
+        <p><a href="/guides#cli">Back to CLI tutorials</a></p>
+      </article>
+    </div>
+  </div>
+</section>

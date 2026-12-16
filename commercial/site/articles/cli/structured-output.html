@@ -1,0 +1,44 @@
+<section data-page="/cli/structured-output" hidden class="subpage shell guide" aria-labelledby="cli-structured-output-title">
+  <header class="page-head">
+    <!-- breadcrumbs -->
+    <h1 id="cli-structured-output-title">Get structured JSON from a run<span class="period">.</span></h1>
+    <p class="intro">Use a JSON schema to turn an Atlas review into a result your script can validate and read.</p>
+  </header>
+  <div class="docs">
+    <nav aria-label="On this page">
+      <a href="#cli-structured-output-schema">01 / Define the result</a>
+      <a href="#cli-structured-output-run">02 / Run the review</a>
+      <a href="#cli-structured-output-failure">03 / Handle failure</a>
+    </nav>
+    <div class="prose">
+      <article id="cli-structured-output-schema">
+        <h2>Define the result your script needs.</h2>
+        <p>Ask the Atlas agent to identify which offline map case lacks coverage and name one test to add. Put this schema in <code>atlas-review.schema.json</code> on the machine running the CLI. The validator uses Draft 7, accepts schemas up to 64 KiB, and resolves references only within the same document. Use an enum so your script does not have to interpret prose to choose a case.</p>
+        <pre><code>{
+  "type": "object",
+  "properties": {
+    "case": {"type": "string", "enum": ["saved", "unsaved", "none"]},
+    "evidence": {"type": "string"},
+    "nextTest": {"type": "string"}
+  },
+  "required": ["case", "evidence", "nextTest"],
+  "additionalProperties": false
+}</code></pre>
+      </article>
+      <article id="cli-structured-output-run">
+        <h2>Run the review in the foreground.</h2>
+        <p>Use a development build of the CLI and host with Codex configured. Set <code>WORKSPACE_ID</code> to the Atlas workspace ID from <code>pilsner workspace list</code>. An inline schema works too; the file keeps the contract easy to review.</p>
+        <pre><code>pilsner --format json run --workspace "$WORKSPACE_ID" --provider codex \
+  --output-schema ./atlas-review.schema.json \
+  "Review Atlas offline map tests without editing files. Pick the missing case or none. Cite a test file and suggest the next check."</code></pre>
+        <p>On success, standard output contains the validated JSON value. Read the cited test before acting: the schema checks the shape of the report, and the reviewer checks its evidence.</p>
+      </article>
+      <article id="cli-structured-output-failure">
+        <h2>Decide what your script should do if validation fails.</h2>
+        <p>The CLI can ask the same agent for up to two corrections when its reply fails validation. A timeout or a permission request ends the wait without starting a correction. Check the exit status before consuming the result. Leave out <code>--no-wait</code>, <code>--hidden</code>, and <code>--quiet</code> when using an output schema.</p>
+        <p><a href="/cli/retry-a-run">Recover a run after a lost reply</a> or <a href="/cli/isolated-runs">choose where the review runs</a>. See also <a href="/cli/environment">settings for one agent</a>.</p>
+        <p><a href="/guides#cli">Back to CLI tutorials</a></p>
+      </article>
+    </div>
+  </div>
+</section>

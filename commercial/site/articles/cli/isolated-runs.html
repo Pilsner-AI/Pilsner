@@ -1,0 +1,37 @@
+<section data-page="/cli/isolated-runs" hidden class="subpage shell guide" aria-labelledby="cli-isolated-runs-title">
+  <header class="page-head">
+    <!-- breadcrumbs -->
+    <h1 id="cli-isolated-runs-title">Run in a separate Git worktree<span class="period">.</span></h1>
+    <p class="intro">Pick an existing workspace or start an Atlas task on a separate branch from a known commit.</p>
+  </header>
+  <div class="docs">
+    <nav aria-label="On this page">
+      <a href="#cli-isolated-runs-existing">01 / Reuse a workspace</a>
+      <a href="#cli-isolated-runs-fresh">02 / Create a worktree</a>
+      <a href="#cli-isolated-runs-check">03 / Check the result</a>
+    </nav>
+    <div class="prose">
+      <article id="cli-isolated-runs-existing">
+        <h2>Use an existing workspace to review its current files.</h2>
+        <p>Suppose Atlas search already has an in-progress ranking patch. With a development CLI and host, run a fresh agent in the workspace that contains the patch. Set <code>WORKSPACE_ID</code> to its ID from <code>pilsner workspace list</code>. This starts another conversation using those same files, including any uncommitted edits.</p>
+        <pre><code>pilsner --format json run --workspace "$WORKSPACE_ID" \
+  "Review the Atlas ranking patch for missing whitespace tests. Do not edit files."</code></pre>
+      </article>
+      <article id="cli-isolated-runs-fresh">
+        <h2>Use a worktree when the patch should start separately.</h2>
+        <p>From your own shell on the host, set <code>ATLAS_ROOT</code> to the absolute path of the registered Atlas repository. This example assumes a local <code>main</code> branch and an unused <code>atlas/ranking-whitespace</code> branch name. The new checkout starts at the local <code>main</code> commit, without bringing along uncommitted edits. Do not combine this placement with <code>--workspace</code>.</p>
+        <pre><code>pilsner --format json run --cwd "$ATLAS_ROOT" --new-workspace worktree \
+  --worktree-mode branch-off --new-branch atlas/ranking-whitespace \
+  --base refs/heads/main \
+  "Add an Atlas search test that puts exact titles first when the query has surrounding spaces."</code></pre>
+        <p>Use <code>refs/heads/main</code> to select the local branch explicitly; a bare branch name can prefer the cached branch from <code>origin</code>. If the branch already exists locally and is not checked out elsewhere, use <code>--worktree-mode checkout-branch --branch</code> followed by its name instead of the branch-off options.</p>
+      </article>
+      <article id="cli-isolated-runs-check">
+        <h2>Review the checkout the host actually used.</h2>
+        <p>Take the <code>cwd</code> from the JSON receipt and open that checkout's diff and test output. The branch and index are separate; processes, ports, credentials, and paths outside the checkout still need care. If you only want a separate workspace record with the same files, use <code>--new-workspace local</code>.</p>
+        <p><a href="/cli/retry-a-run">Save a key before a worktree run</a>, <a href="/cli/environment">set one agent's project variables</a>, or <a href="/cli/structured-output">return a JSON report</a>.</p>
+        <p><a href="/guides#cli">Back to CLI tutorials</a></p>
+      </article>
+    </div>
+  </div>
+</section>
