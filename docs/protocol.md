@@ -593,6 +593,16 @@ blocks with a single LF, with no trimming or recursive includes, and must
 fit within 64 KiB before and after expression substitution. Included files
 are part of revision identity.
 
+Project workflows accept up to 128 uniquely named top-level `inputs`.
+Rules declare `type` (string, number or boolean), optionally a nonempty
+`choices` list and either `required: true` or a matching `default`.
+Prompt references can appear in text or included files. Validation checks
+the declared names and default expansion without requiring invocation
+values. Manual dispatch accepts a scalar input object or leading
+`name=value` prompt fields. Rejected project input creates no receipt
+and a corrected request may reuse its delivery key. Environment and agent
+names remain static.
+
 A connector advertises `x-pilsner-project-binding: 1` on its authenticated
 claim. Only such a worker can receive a project job. Hub sends the
 operator-provided `expected_cwd` in the job, and the connector compares it

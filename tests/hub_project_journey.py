@@ -82,7 +82,7 @@ with tempfile.TemporaryDirectory(prefix="pilsner-hub-binding-") as temp:
             enrollment = request(origin, "/v1/organizations/demo/keys", bootstrap,
                                  {"scopes": ["daemons:enroll"]})["token"]
 
-            def hub_cli(*args, settings=None, expected_success=True):
+            def hub_cli(*args, settings=None, expected_success=True, expected_error=None, expected_warning=None):
                 result = subprocess.run(
                     [binary, "--home", home, "--json", "hub", *args],
                     env={**env, **(settings if settings is not None else {
@@ -94,8 +94,12 @@ with tempfile.TemporaryDirectory(prefix="pilsner-hub-binding-") as temp:
                     assert credential not in result.stdout and credential not in result.stderr
                 assert (result.returncode == 0) == expected_success, result.stderr
                 if expected_success:
+                    if expected_warning is not None:
+                        assert expected_warning in result.stderr
                     return json.loads(result.stdout)
                 assert result.stderr.strip() or result.stdout.strip(), "Missing CLI failure diagnostic"
+                if expected_error is not None:
+                    assert json.loads(result.stderr)["error"]["code"] == expected_error
 
             enroll = {"PILSNER_HUB_API_KEY": enrollment}
             connect = ("connect", origin, "--name", "worker")
@@ -127,14 +131,20 @@ with tempfile.TemporaryDirectory(prefix="pilsner-hub-binding-") as temp:
             partial_name = "partials/example/guide.md"
             partial_path = f".paseo/workflows/{partial_name}"
             partial = cwd / partial_path
-            original_guide = "  Guide: caf\u00e9.\r\nKeep these spaces.  \n"
-            edited_guide = "  Guide: revised locally.  \n"
+            input_line = (
+                'stage=${{ paseo.inputs.stage }} count=${{ paseo.inputs.count }} dry=${{ paseo.inputs.dry }}'
+            )
+            original_guide = "  Guide: caf\u00e9.\r\nKeep these spaces.  \n" + input_line + "\n"
+            edited_guide = "  Guide: revised locally.  \n" + input_line + "\n"
             intro, outro = "Summarize the fixture project", "End of guide."
 
-            def summarize_prompt(guide):
-                return f"{intro}\n{guide}\n{outro}"
+            def summarize_prompt(guide, rendered_inputs):
+                return f"{intro}\n{guide.replace(input_line, rendered_inputs)}\n{outro}"
 
-            prompts = {"check": "Review the project binding", "summarize": summarize_prompt(original_guide)}
+            prompts = {
+                "check": "Review the project binding",
+                "summarize": summarize_prompt(original_guide, "stage=prod count=2 dry=false"),
+            }
             prompts_in_yaml = {
                 "check": prompts["check"],
                 "summarize": [{"text": intro}, {"include": partial_name}, {"text": outro}],
@@ -145,6 +155,11 @@ with tempfile.TemporaryDirectory(prefix="pilsner-hub-binding-") as temp:
                     "prompt": prompts_in_yaml[name], "max_runtime": "2m", "idle_timeout": "1m",
                 }]}
                 for name, step in [("check", "build"), ("summarize", "report")]
+            }
+            workflows["summarize"]["inputs"] = {
+                "stage": {"type": "string", "required": True, "choices": ["test", "prod"]},
+                "count": {"type": "number", "default": 2},
+                "dry": {"type": "boolean", "default": False},
             }
             workflow_files = {name: f".paseo/workflows/{name}.yml" for name in workflows}
             bundle = {"files": [
@@ -231,12 +246,17 @@ with tempfile.TemporaryDirectory(prefix="pilsner-hub-binding-") as temp:
             assert hub_cli("status", settings={})[0]["lastSeenMs"] is not None
             project_allows = ("--allow-mode", "codex=review", "--allow-thinking", "codex=high")
 
-            def project_delivery(name, delivery, version):
+            def project_run(name, delivery, version, *inputs):
+                return ("run", name, "--project", "atlas", "--actor", "fixture", "--delivery-key",
+                        delivery, "--expected-version-id", version,
+                        *(part for item in inputs for part in ("--input", item)))
+
+            def project_delivery(name, delivery, version, *inputs):
                 job = {"projectSlug": "atlas", "trigger": name, "deliveryKey": delivery,
-                       "expectedVersionId": version, "input": None, "actor": "fixture"}
-                run_args = ("run", name, "--project", "atlas", "--actor", "fixture", "--delivery-key",
-                            delivery, "--expected-version-id", version)
-                submitted = hub_cli(*run_args)
+                       "expectedVersionId": version, "input": " ".join(inputs) or None, "actor": "fixture"}
+                run_args = project_run(name, delivery, version, *inputs)
+                warning = "could not verify its named inputs" if inputs else None
+                submitted = hub_cli(*run_args, expected_warning=warning)
                 assert submitted.pop("origin") == origin
                 assert submitted["workflowStatus"] == "running" and submitted["configuredTriggerName"] == name
                 assert request(origin, "/api/v1/manual-runs", key, job) == submitted
@@ -261,9 +281,20 @@ with tempfile.TemporaryDirectory(prefix="pilsner-hub-binding-") as temp:
                 frames = [json.loads(line) for line in provider_trace.read_bytes().splitlines()]
                 return [frame["params"]["input"][0]["text"] for frame in frames if frame["method"] == "turn/start"]
 
+            def trace_bytes():
+                return provider_trace.read_bytes() if provider_trace.exists() else b""
+
+            before_invalid = trace_bytes()
+            for delivery, inputs in [("missing-stage", ()), ("invalid-stage", ("stage=unknown",))]:
+                hub_cli(*project_run("summarize", delivery, installed["versionId"], *inputs),
+                        expected_success=False, expected_error="HUB_INVALID_INPUT")
+            poll(*project_allows)
+            assert cli("agent", "list") == []
+            assert trace_bytes() == before_invalid
+
             deliveries = {
-                name: project_delivery(name, delivery, installed["versionId"])
-                for name, delivery in [("check", "one"), ("summarize", "two")]
+                "check": project_delivery("check", "one", installed["versionId"]),
+                "summarize": project_delivery("summarize", "two", installed["versionId"], "stage=prod"),
             }
             receipts = [receipt for _, receipt in deliveries.values()]
             for field in ("triggerRunId", "providerEventReceiptId"):
@@ -284,8 +315,10 @@ with tempfile.TemporaryDirectory(prefix="pilsner-hub-binding-") as temp:
             assert revised["projectSlug"] == "atlas" and revised["active"] and revised["version"] == 2
             assert revised["versionId"] != installed["versionId"]
             assert hub_cli(*deploy_project) == revised
-            run_args, receipt = project_delivery("summarize", "three", revised["versionId"])
-            revised_prompt = summarize_prompt(edited_guide)
+            run_args, receipt = project_delivery(
+                "summarize", "three", revised["versionId"], "stage=test", "count=4.5", "dry=true",
+            )
+            revised_prompt = summarize_prompt(edited_guide, "stage=test count=4.5 dry=true")
             new_agent = check_project_replay(run_args, receipt, revised_prompt)
             assert new_agent not in agents.values()
             assert check_project_replay(*deliveries["summarize"], prompts["summarize"]) == agents["summarize"]

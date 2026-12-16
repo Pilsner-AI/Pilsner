@@ -5,6 +5,18 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Typed project inputs passed 68 Rust tests, two CLI journeys, strict
+Clippy, formatting and all 20 PostgreSQL cases. Invalid object inputs
+left run and receipt counts unchanged. A corrected delivery used the
+same key once and replayed after restart. A nested prompt file rendered
+typed defaults and explicit CLI values. The fixture engine was stopped.
+See hub-project-inputs-01.log and hub-project-inputs-postgres-01.log.
+
+Community export 45 at 62bcd51 passed 513 Rust tests with 21 opt-in
+skips, 65 offline journeys, 28 independent manifests and 6,723 source
+checksums. See community-45-62bcd51.log. GitHub run 49751368613 for
+64e75ef passed.
+
 Project prompt partials passed 107 local Rust tests, strict Clippy,
 formatting and the CLI-to-connector journey. The synthetic provider saw
 the exact deployed UTF-8 and line endings. Editing an unused file kept

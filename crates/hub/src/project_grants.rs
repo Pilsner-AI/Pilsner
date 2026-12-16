@@ -163,8 +163,18 @@ where
     D: Deserializer<'de>,
     T: Deserialize<'de>,
 {
-    struct Aliases<T>(PhantomData<T>);
-    impl<'de, T: Deserialize<'de>> Visitor<'de> for Aliases<T> {
+    bounded_names::<D, T, MAX_ENVIRONMENTS>(input)
+}
+
+pub(crate) fn bounded_names<'de, D, T, const LIMIT: usize>(
+    input: D,
+) -> Result<BTreeMap<String, T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    struct Aliases<T, const LIMIT: usize>(PhantomData<T>);
+    impl<'de, T: Deserialize<'de>, const LIMIT: usize> Visitor<'de> for Aliases<T, LIMIT> {
         type Value = BTreeMap<String, T>;
 
         fn expecting(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -174,10 +184,7 @@ where
         fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
             let mut result = BTreeMap::new();
             while let Some(name) = map.next_key::<String>()? {
-                if result.len() >= MAX_ENVIRONMENTS
-                    || !valid_slug(&name)
-                    || result.contains_key(&name)
-                {
+                if result.len() >= LIMIT || !valid_slug(&name) || result.contains_key(&name) {
                     return Err(de::Error::custom("Invalid, duplicate or excessive aliases"));
                 }
                 result.insert(name, map.next_value()?);
@@ -185,5 +192,5 @@ where
             Ok(result)
         }
     }
-    input.deserialize_map(Aliases(PhantomData))
+    input.deserialize_any(Aliases::<T, LIMIT>(PhantomData))
 }

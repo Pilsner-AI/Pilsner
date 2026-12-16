@@ -11,6 +11,7 @@ pub(crate) struct Bundle {
 
 pub(crate) struct Install {
     pub trigger: String,
+    pub inputs: BTreeMap<String, model::InputRule>,
     pub environment: String,
     pub daemon: String,
     pub workspace: String,
@@ -301,7 +302,7 @@ impl Store {
                 name: name.clone(),
                 enabled: true,
                 on: BTreeMap::from([("manual.run".into(), model::EventRule::default())]),
-                inputs: BTreeMap::new(),
+                inputs: flow.inputs.clone(),
                 run: model::RunSpec {
                     target: model::Target {
                         workspace: flow.workspace.clone(),
@@ -314,8 +315,7 @@ impl Store {
                     continuation: model::Continuation::New,
                 },
             };
-            trigger
-                .render(&Event::manual(None, String::new(), BTreeMap::new()))
+            model::validate_workflow_prompt(&trigger.inputs, &trigger.run.prompt)
                 .map_err(Fault::Invalid)?;
             compiled.push(trigger);
         }

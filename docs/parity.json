@@ -5717,7 +5717,9 @@
       "crates/hub/src/model/manual.rs",
       "scripts/ci/hub_postgres.py",
       "crates/hub/src/store/idle.rs",
-      "crates/hub/src/store/idle/tests.rs"
+      "crates/hub/src/store/idle/tests.rs",
+      "crates/hub/src/model.rs",
+      "crates/hub/tests/project_configuration.rs"
     ]
   },
   {
@@ -5747,7 +5749,9 @@
       "crates/cli/src/hub/discover.rs",
       "tests/hub_project_journey.py",
       "crates/hub-bundle/src/lib.rs",
-      "crates/hub-bundle/tests/prompts.rs"
+      "crates/hub-bundle/tests/prompts.rs",
+      "crates/hub/src/model.rs",
+      "crates/hub/tests/project_install.rs"
     ]
   },
   {
@@ -5808,7 +5812,9 @@
       "crates/hub/src/project_workflows.sql",
       "crates/hub/tests/project_activity.rs",
       "crates/hub-bundle/src/lib.rs",
-      "crates/hub-bundle/tests/prompts.rs"
+      "crates/hub-bundle/tests/prompts.rs",
+      "crates/hub/src/model.rs",
+      "crates/hub/tests/project_configuration.rs"
     ]
   },
   {

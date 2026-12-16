@@ -2,7 +2,7 @@
 use super::{AppState, background, bearer, public_validate as common};
 use crate::store::PublicScope;
 use crate::{
-    model::{Agent, MAX_PROMPT_BYTES, runtime_ms, valid_slug},
+    model::{Agent, InputRule, runtime_ms, valid_slug, validate_workflow_prompt},
     project_grants::{MAX_ENVIRONMENTS, Project, ProjectGrants, bounded_aliases, valid_cwd},
     store::{
         Fault,
@@ -93,8 +93,32 @@ fn valid_agent(agent: &Agent) -> bool {
 struct Workflow<P = String> {
     name: String,
     on: String,
+    #[serde(default, deserialize_with = "workflow_inputs")]
+    inputs: BTreeMap<String, InputRule>,
     max_runtime: Option<String>,
     steps: Vec<Step<P>>,
+}
+
+fn workflow_inputs<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> Result<BTreeMap<String, InputRule>, D::Error> {
+    use serde::de::Error;
+    let rules = crate::project_grants::bounded_names::<D, serde_yaml::Value, 128>(input)?;
+    rules
+        .into_iter()
+        .map(|(name, raw)| {
+            // Authored fields may be omitted. Explicit null must not disable a constraint.
+            if !raw.is_mapping()
+                || ["choices", "default"]
+                    .iter()
+                    .any(|key| raw.get(*key).is_some_and(serde_yaml::Value::is_null))
+            {
+                return Err(D::Error::custom("Invalid workflow input rule."));
+            }
+            let rule: InputRule = serde_yaml::from_value(raw).map_err(D::Error::custom)?;
+            Ok((name, rule))
+        })
+        .collect()
 }
 
 #[derive(Deserialize)]
@@ -340,6 +364,7 @@ fn install_spec(hub: &Hub, workflow: &Workflow, project: &Project) -> Result<Ins
     })?;
     Ok(Install {
         trigger: workflow.name.clone(),
+        inputs: workflow.inputs.clone(),
         environment: step.environment.clone(),
         daemon: grant.daemon.clone(),
         workspace,
@@ -492,7 +517,7 @@ fn compile_workflow(
         || !valid_slug(&agent)
         || !valid_slug(&environment)
         || prompt.trim().is_empty()
-        || prompt.len() > MAX_PROMPT_BYTES
+        || validate_workflow_prompt(&workflow.inputs, &prompt).is_err()
         || !durations_valid
     {
         return Err(issue(
@@ -503,6 +528,7 @@ fn compile_workflow(
     Ok(Workflow {
         name: workflow.name,
         on: workflow.on,
+        inputs: workflow.inputs,
         max_runtime: workflow.max_runtime,
         steps: vec![Step {
             id,

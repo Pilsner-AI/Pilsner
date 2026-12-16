@@ -23,7 +23,8 @@ Hub and connector binaries alongside the CLI. This fixture checks two
 manual workflows in one revision, rejects incomplete bundles and confirms
 exact prompt and receipt identity after restart. It compares plain text
 with a nested prompt include, changes that file before and after deployment
-and checks the exact provider calls on original and replayed runs. The project activity
+and checks the exact provider calls on original and replayed runs. Missing
+and invalid project input reaches no provider. The project activity
 contract also checks an offline worker beside an available worker.
 Each workflow currently supports one step. No external service is used.
 The companion `tests/hub_connection_journey.py` checks one-use enrollment,

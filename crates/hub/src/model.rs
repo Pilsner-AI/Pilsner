@@ -307,19 +307,7 @@ impl Trigger {
                 return Err(format!("{source} cannot require invocation inputs"));
             }
         }
-        for (name, rule) in &t.inputs {
-            if !valid_slug(name) {
-                return Err("invalid input name".into());
-            }
-            if rule.default.as_ref().is_some_and(|v| !rule.valid(v))
-                || rule
-                    .choices
-                    .as_ref()
-                    .is_some_and(|v| v.is_empty() || v.iter().any(|x| !rule.matches_kind(x)))
-            {
-                return Err(format!("invalid default or choices for input {name}"));
-            }
-        }
+        validate_inputs(&t.inputs, false)?;
         Ok(t)
     }
 
@@ -403,7 +391,6 @@ impl Trigger {
             .as_ref()
             .map(Value::to_string)
             .unwrap_or_else(|| "null".into());
-        let template = &self.run.prompt;
         let header_inputs = if event.source == "manual.run" && event.inputs.is_empty() {
             manual::headers(&event.body, &self.inputs)?
         } else {
@@ -421,62 +408,121 @@ impl Trigger {
                 .or_else(|| event.inputs.get(name))
                 .or(rule.default.as_ref());
             if let Some(value) = value {
-                if header.is_none() && !rule.valid(value) {
+                if header.is_none() && !rule.valid(value, !event.inputs.contains_key(name)) {
                     return Err(format!("invalid input: {name}"));
                 }
-                values.insert(
-                    name.as_str(),
-                    value
-                        .as_str()
-                        .map(str::to_owned)
-                        .unwrap_or_else(|| value.to_string()),
-                );
+                values.insert(name.as_str(), prompt_value(value));
             } else if rule.required {
                 return Err(format!("missing input: {name}"));
             }
         }
-        let mut output = String::new();
-        let mut rest = template.as_str();
-        let mut emitted_prompt = false;
-        while let Some((before, expression)) = rest.split_once("${{") {
-            output.push_str(before);
-            let (expression, after) = expression
-                .split_once("}}")
-                .ok_or("unterminated prompt expression")?;
-            match expression.trim() {
-                "paseo.prompt" | "pilsner.prompt" => {
-                    output.push_str(&event_prompt);
-                    emitted_prompt = true;
-                }
-                "paseo.context" | "pilsner.context" => output.push_str(&context),
-                expr => {
-                    let key = expr
-                        .strip_prefix("paseo.inputs.")
-                        .or_else(|| expr.strip_prefix("pilsner.inputs."))
-                        .ok_or_else(|| format!("unsupported prompt expression: {expr}"))?;
-                    if !self.inputs.contains_key(key) {
-                        return Err(format!("unknown prompt input: {key}"));
-                    }
-                    if let Some(value) = values.get(key) {
-                        output.push_str(value);
-                    }
-                }
-            }
-            if output.len() > MAX_PROMPT_BYTES {
-                return Err("rendered prompt exceeds 64 KiB".into());
-            }
-            rest = after;
+        render_prompt(
+            &self.inputs,
+            &self.run.prompt,
+            &values,
+            &event_prompt,
+            &context,
+            event.source == "webhook.received",
+        )
+    }
+}
+
+fn validate_inputs(inputs: &BTreeMap<String, InputRule>, workflow: bool) -> Result<(), String> {
+    for (name, rule) in inputs {
+        if !valid_slug(name) {
+            return Err("invalid input name".into());
         }
-        output.push_str(rest);
-        if event.source == "webhook.received" && !emitted_prompt {
-            output.push_str("\n\n");
-            output.push_str(&event_prompt);
+        if workflow && rule.required && rule.default.is_some() {
+            return Err(format!("required input {name} cannot have a default"));
+        }
+        if rule
+            .default
+            .as_ref()
+            .is_some_and(|v| !rule.valid(v, workflow))
+            || rule
+                .choices
+                .as_ref()
+                .is_some_and(|v| v.is_empty() || v.iter().any(|x| !rule.matches_kind(x)))
+        {
+            return Err(format!("invalid default or choices for input {name}"));
+        }
+    }
+    Ok(())
+}
+
+fn prompt_value(value: &Value) -> String {
+    value
+        .as_str()
+        .map(str::to_owned)
+        .unwrap_or_else(|| value.to_string())
+}
+
+pub(crate) fn validate_workflow_prompt(
+    inputs: &BTreeMap<String, InputRule>,
+    template: &str,
+) -> Result<(), String> {
+    if template.is_empty() || template.len() > MAX_PROMPT_BYTES {
+        return Err("run.prompt is required and limited to 64 KiB".into());
+    }
+    validate_inputs(inputs, true)?;
+    let defaults = inputs
+        .iter()
+        .filter_map(|(name, rule)| Some((name.as_str(), prompt_value(rule.default.as_ref()?))))
+        .collect();
+    // Required values are supplied at dispatch; validate the static expansion
+    // against the same parser and byte limit used at runtime.
+    render_prompt(inputs, template, &defaults, "", "null", false).map(|_| ())
+}
+
+fn render_prompt(
+    inputs: &BTreeMap<String, InputRule>,
+    template: &str,
+    values: &BTreeMap<&str, String>,
+    event_prompt: &str,
+    context: &str,
+    append_webhook: bool,
+) -> Result<String, String> {
+    let mut output = String::new();
+    let mut rest = template;
+    let mut emitted_prompt = false;
+    while let Some((before, expression)) = rest.split_once("${{") {
+        output.push_str(before);
+        let (expression, after) = expression
+            .split_once("}}")
+            .ok_or("unterminated prompt expression")?;
+        match expression.trim() {
+            "paseo.prompt" | "pilsner.prompt" => {
+                output.push_str(event_prompt);
+                emitted_prompt = true;
+            }
+            "paseo.context" | "pilsner.context" => output.push_str(context),
+            expr => {
+                let key = expr
+                    .strip_prefix("paseo.inputs.")
+                    .or_else(|| expr.strip_prefix("pilsner.inputs."))
+                    .ok_or_else(|| format!("unsupported prompt expression: {expr}"))?;
+                if !inputs.contains_key(key) {
+                    return Err(format!("unknown prompt input: {key}"));
+                }
+                if let Some(value) = values.get(key) {
+                    output.push_str(value);
+                }
+            }
         }
         if output.len() > MAX_PROMPT_BYTES {
             return Err("rendered prompt exceeds 64 KiB".into());
         }
-        Ok(output)
+        rest = after;
     }
+    output.push_str(rest);
+    if append_webhook && !emitted_prompt {
+        output.push_str("\n\n");
+        output.push_str(event_prompt);
+    }
+    if output.len() > MAX_PROMPT_BYTES {
+        return Err("rendered prompt exceeds 64 KiB".into());
+    }
+    Ok(output)
 }
 
 impl InputRule {
@@ -487,8 +533,20 @@ impl InputRule {
             InputKind::Boolean => value.is_boolean(),
         }
     }
-    fn valid(&self, value: &Value) -> bool {
-        self.matches_kind(value) && self.choices.as_ref().is_none_or(|v| v.contains(value))
+    fn valid(&self, value: &Value, numeric_equivalence: bool) -> bool {
+        self.matches_kind(value)
+            && self.choices.as_ref().is_none_or(|choices| {
+                choices.iter().any(|choice| {
+                    choice == value || (numeric_equivalence && same_number(choice, value))
+                })
+            })
+    }
+}
+
+fn same_number(a: &Value, b: &Value) -> bool {
+    match (a.as_f64(), b.as_f64()) {
+        (Some(a), Some(b)) => a == b,
+        _ => false,
     }
 }
 
@@ -514,6 +572,93 @@ pub fn runtime_ms(value: &str) -> Result<i64, String> {
 #[cfg(test)]
 mod runtime_tests {
     use super::*;
+
+    #[test]
+    fn workflow_validation_checks_expressions_without_required_runtime_values() {
+        let mut inputs: BTreeMap<String, InputRule> = serde_json::from_value(serde_json::json!({
+            "stage": {"type": "string", "required": true, "choices": ["test","prod"]},
+            "attempt": {"type": "number", "default": 3, "choices": [1,3]},
+            "skip": {"type": "boolean", "default": false},
+        }))
+        .unwrap();
+        assert_eq!(
+            validate_workflow_prompt(
+                &inputs,
+                "${{paseo.inputs.stage}} ${{pilsner.inputs.attempt}} ${{paseo.inputs.skip}} ${{paseo.context}} ${{paseo.prompt}}"
+            ),
+            Ok(())
+        );
+        for (template, expected) in [
+            (
+                "${{paseo.inputs.undeclared}}",
+                "unknown prompt input: undeclared",
+            ),
+            (
+                "${{paseo.actor}}",
+                "unsupported prompt expression: paseo.actor",
+            ),
+            ("${{paseo.prompt", "unterminated prompt expression"),
+        ] {
+            assert_eq!(
+                validate_workflow_prompt(&inputs, template),
+                Err(expected.into())
+            );
+        }
+        inputs.get_mut("attempt").unwrap().default = Some(serde_json::json!(9));
+        assert_eq!(
+            validate_workflow_prompt(&inputs, "test"),
+            Err("invalid default or choices for input attempt".into())
+        );
+        inputs.get_mut("attempt").unwrap().default = None;
+        inputs.get_mut("skip").unwrap().choices = Some(vec![serde_json::json!("false")]);
+        assert_eq!(
+            validate_workflow_prompt(&inputs, "test"),
+            Err("invalid default or choices for input skip".into())
+        );
+    }
+
+    #[test]
+    fn workflow_defaults_match_numeric_choices_but_not_other_strings() {
+        let mut inputs: BTreeMap<String, InputRule> = serde_json::from_value(serde_json::json!({
+            "count": {"type": "number", "default": 2, "choices": [2.0]},
+            "stage": {"type": "string", "choices": ["prod"]},
+        }))
+        .unwrap();
+        assert_eq!(validate_workflow_prompt(&inputs, "Fixture"), Ok(()));
+        assert!(validate_inputs(&inputs, false).is_err());
+        inputs.get_mut("count").unwrap().required = true;
+        assert_eq!(
+            validate_workflow_prompt(&inputs, "Fixture"),
+            Err("required input count cannot have a default".into())
+        );
+        inputs.get_mut("count").unwrap().required = false;
+        inputs.get_mut("stage").unwrap().default = Some(Value::String("PROD".into()));
+        assert_eq!(
+            validate_workflow_prompt(&inputs, "Fixture"),
+            Err("invalid default or choices for input stage".into())
+        );
+    }
+
+    #[test]
+    fn workflow_validation_bounds_default_expansion() {
+        let mut inputs = BTreeMap::from([(
+            "value".to_owned(),
+            InputRule {
+                kind: InputKind::String,
+                required: false,
+                default: Some(Value::String("x".repeat(MAX_PROMPT_BYTES))),
+                choices: None,
+            },
+        )]);
+        let reference = "${{paseo.inputs.value}}";
+        assert_eq!(validate_workflow_prompt(&inputs, reference), Ok(()));
+        assert_eq!(
+            validate_workflow_prompt(&inputs, &format!("{reference}{reference}")),
+            Err("rendered prompt exceeds 64 KiB".into())
+        );
+        inputs.get_mut("value").unwrap().default = None;
+        assert_eq!(validate_workflow_prompt(&inputs, reference), Ok(()));
+    }
 
     #[test]
     fn idle_timeout_is_optional_and_cannot_exceed_total_runtime() {

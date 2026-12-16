@@ -31,10 +31,7 @@ pub(super) fn headers(
         if rule.choices.as_ref().is_some_and(|choices| {
             !choices
                 .iter()
-                .any(|choice| match (choice.as_f64(), value.as_f64()) {
-                    (Some(choice), Some(value)) => choice == value,
-                    _ => choice == &value,
-                })
+                .any(|choice| choice == &value || super::same_number(choice, &value))
         }) {
             return Err(format!("input {name} must be one of the declared choices"));
         }

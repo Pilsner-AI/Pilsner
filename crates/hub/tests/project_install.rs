@@ -596,6 +596,132 @@ async fn assert_project_install(open: impl Fn() -> Store, upgrade: impl FnOnce()
     assert_eq!(job.idle_timeout_ms, None);
 }
 
+const DELIVERY_COUNTS: &str = "SELECT
+    (SELECT COUNT(*) FROM receipts WHERE org=$1),
+    (SELECT COUNT(*) FROM runs WHERE org=$1)";
+
+async fn assert_project_inputs(open: impl Fn() -> Store, counts: impl Fn(&str) -> (i64, i64)) {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("inputs-grants.json");
+    let org = format!("project-inputs-{}", uuid::Uuid::new_v4().simple());
+    let store = open();
+    store.create_org(&org, &org).unwrap();
+    let installer = store
+        .issue_key(&org, vec!["configuration:install".into()])
+        .unwrap()
+        .token;
+    let dispatcher = store
+        .issue_key(&org, vec!["runs:dispatch".into()])
+        .unwrap()
+        .token;
+    let worker = store
+        .enroll(&org, "primary", [WORKSPACE.into()].into())
+        .unwrap();
+    let app = application(store.clone(), &path, &org, WORKSPACE);
+    let flow = r#"
+name: deploy
+on: manual.run
+inputs:
+  stage: {type: string, required: true, choices: [test, production]}
+  count: {type: number, default: 2, choices: [2, 4]}
+  dry: {type: boolean, required: true}
+steps:
+  - id: deploy
+    environment: runner
+    agent: default
+    prompt: 'stage=${{ paseo.inputs.stage }} count=${{ paseo.inputs.count }} dry=${{ paseo.inputs.dry }}'
+"#;
+    let installed = install_reply(
+        request(&app, INSTALL, &installer, Some(bundle(HUB, flow))).await,
+        1,
+    );
+    assert!(claim(&app, &worker).await.is_none());
+    let baseline = counts(&org);
+    let mut delivery = manual(&installed["versionId"], "corrected-typed-delivery");
+    for invalid in [
+        json!({"stage":"test","dry":true,"unknown":"value"}),
+        json!({"stage":"test","dry":"true"}),
+        json!({"stage":"test","count":"4","dry":true}),
+        json!({"stage":"unlisted","dry":true}),
+        json!({"stage":"test","count":3,"dry":true}),
+        json!({"dry":true}),
+    ] {
+        delivery["input"] = invalid;
+        expect_error(
+            request(&app, MANUAL, &dispatcher, Some(delivery.clone())).await,
+            StatusCode::BAD_REQUEST,
+            "invalid_input",
+        );
+        assert_eq!(counts(&org), baseline);
+    }
+    delivery["input"] = json!({"stage":"test","dry":true});
+    let accepted = request(&app, MANUAL, &dispatcher, Some(delivery.clone())).await;
+    assert_eq!(accepted.0, StatusCode::OK, "{:?}", accepted.1);
+    let once = (baseline.0 + 1, baseline.1 + 1);
+    assert_eq!(counts(&org), once);
+    drop(app);
+    drop(store);
+
+    let reopened = application(open(), &path, &org, WORKSPACE);
+    assert_eq!(
+        request(&reopened, MANUAL, &dispatcher, Some(delivery.clone())).await,
+        accepted
+    );
+    let job = claim(&reopened, &worker).await.unwrap();
+    assert_eq!(job.run_id, accepted.1["triggerRunId"]);
+    assert_eq!(job.prompt, "stage=test count=2 dry=true");
+    assert_eq!(
+        report(&reopened, &worker, &job, "succeeded").await,
+        StatusCode::NO_CONTENT
+    );
+
+    let replay = request(&reopened, MANUAL, &dispatcher, Some(delivery)).await;
+    let mut finished = accepted;
+    finished.1["workflowStatus"] = json!("succeeded");
+    assert_eq!(replay, finished);
+    assert!(claim(&reopened, &worker).await.is_none());
+    assert_eq!(counts(&org), once);
+}
+
+#[tokio::test]
+async fn sqlite_project_inputs_reject_without_creating_deliveries() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("project-inputs.sqlite");
+    assert_project_inputs(
+        || Store::open(&path, BOOTSTRAP).unwrap(),
+        |org| {
+            rusqlite::Connection::open(&path)
+                .unwrap()
+                .query_row(DELIVERY_COUNTS, [org], |row| Ok((row.get(0)?, row.get(1)?)))
+                .unwrap()
+        },
+    )
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL database and PILSNER_TEST_POSTGRES_URL"]
+async fn postgres_project_inputs_reject_without_creating_deliveries() {
+    let dsn =
+        std::env::var("PILSNER_TEST_POSTGRES_URL").expect("set an isolated test database URL");
+    assert_project_inputs(
+        || Store::open_postgres(&dsn, BOOTSTRAP).unwrap(),
+        |org| {
+            std::thread::scope(|scope| {
+                scope
+                    .spawn(|| {
+                        let mut db = postgres::Client::connect(&dsn, postgres::NoTls).unwrap();
+                        let row = db.query_one(DELIVERY_COUNTS, &[&org]).unwrap();
+                        (row.get(0), row.get(1))
+                    })
+                    .join()
+                    .unwrap()
+            })
+        },
+    )
+    .await;
+}
+
 #[tokio::test]
 async fn sqlite_project_install_and_manual_dispatch() {
     let temp = tempfile::tempdir().unwrap();

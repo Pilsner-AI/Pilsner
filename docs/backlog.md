@@ -46,7 +46,8 @@ support up to 32 named workflows with one manual step each and an
 operator-granted environment and provider,
 including optional model, mode and thinking settings. The CLI includes
 referenced prompt files and Hub resolves them at deployment.
-Finish typed workflow inputs, multi-step workflows, external
+Typed inputs are available for project prompts. Finish interactive project
+input discovery, input-based routing, multi-step workflows, external
 catalog synchronization, live daemon validation and the remaining project
 lifecycle. Integration metadata currently comes from the operator, not
 provider OAuth discovery. Qualify Hub login, logout and trigger export on

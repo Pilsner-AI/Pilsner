@@ -222,6 +222,56 @@ async fn assert_contract(open: impl Fn() -> Store, counts: impl Fn() -> [i64; 5]
         "Synthetic partial content",
     );
     assert_eq!(post(&app, &key, good.clone()).await, accepted);
+    let input_workflow = |rules: &str, partial: &str| {
+        let flow = flow_with_partial.replace("steps:", &format!("inputs:\n{rules}\nsteps:"));
+        with_partial(&flow, partial_path, partial)
+    };
+    let required = "  stage: {type: string, required: true, choices: [test, prod]}";
+    let reference = "Review ${{ paseo.inputs.stage }}";
+    assert_eq!(
+        post(&app, &key, input_workflow(required, reference)).await,
+        accepted
+    );
+    for bad in [
+        input_workflow(required, "Review ${{ paseo.inputs.unknown }}"),
+        input_workflow(required, "Review ${{ paseo.inputs.stage"),
+        input_workflow(&format!("{required}\n{required}"), reference),
+        input_workflow("  stage: {type: string, default: null}", reference),
+        input_workflow("  stage: {type: string, choices: null}", reference),
+        input_workflow("  stage: {type: string, choices: []}", reference),
+        input_workflow(
+            "  stage: {type: number, default: private-fixture}",
+            reference,
+        ),
+        input_workflow(
+            "  stage: {type: boolean, required: true, default: false}",
+            reference,
+        ),
+        input_workflow(
+            "  stage: {type: string, choices: [one, two], default: three}",
+            reference,
+        ),
+        input_workflow("  stage: {type: string, choices: [one, 2]}", reference),
+        input_workflow("  stage: {type: string, extra: value}", reference),
+    ] {
+        let result = post(&app, &key, bad).await;
+        assert_eq!(result.0, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(result.1["code"], "invalid_bundle");
+        assert!(!result.1.to_string().contains("private-fixture"));
+    }
+    let mut many = String::new();
+    for n in 0..128 {
+        many.push_str(&format!("  item-{n}: {{type: string}}\n"));
+    }
+    assert_eq!(
+        post(&app, &key, input_workflow(&many, "Bounded")).await,
+        accepted
+    );
+    many.push_str("  overflow: {type: string}");
+    assert_eq!(
+        post(&app, &key, input_workflow(&many, "Bounded")).await.0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
     let mut duplicate = good;
     duplicate["files"].as_array_mut().unwrap().push(json!({
         "path":partial_path,"content":"Duplicate partial"

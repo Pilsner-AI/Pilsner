@@ -298,6 +298,27 @@ The deployed version retains that text until you deploy a change. Use up
 to 100 different partial files per project and 1,024 blocks per prompt.
 The resolved prompt and final rendered message must each fit in 64 KiB.
 
+Declare input rules next to `steps` and use them in the prompt or an
+included file. For example:
+
+~~~yaml
+name: review
+on: manual.run
+inputs:
+  area: {type: string, required: true, choices: [search, maps]}
+  limit: {type: number, default: 3}
+steps:
+  - id: inspect
+    environment: local
+    agent: reviewer
+    prompt: 'Review ${{ paseo.inputs.area }}. Report up to ${{ paseo.inputs.limit }} findings.'
+~~~
+
+Run `pilsner hub run review --project atlas --input area=maps` with
+the matching project and grants. The CLI may warn that only standalone
+input definitions were listed. Hub still validates project input before
+creating a run. A required field cannot also specify a default.
+
 Named agents may set `model`, `mode` and `thinkingOptionId` alongside
 `provider`. Each queued job keeps the settings of its installed revision.
 For example, this agent requires a connector that allows Codex, the
