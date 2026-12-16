@@ -5,6 +5,20 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Fresh-home Hub setup passed 34 Rust CLI tests and five Linux journeys.
+The fixture started with a running daemon, a synthetic model and no
+workspace. Both the direct and resumed paths granted only the selected
+checkout. Each declined action left exactly the earlier approvals in
+place, with no provider launch or prompt. A scoped approval via the local
+decision API saved a login that worked on restart. This is a local HTTP
+fixture, not a remote identity-provider test. See hub-onboarding-integrated-01.log;
+after removing an unused import, the expanded sign-in fixture, strict
+Clippy and formatting passed in hub-onboarding-integrated-02.log.
+
+Community export 40 at 5ee7e42 passed 496 Rust tests (20 opt-in skips),
+64 offline journeys, 27 independent manifests and 6,713 source checksums.
+See community-40-5ee7e42.log.
+
 Interactive manual Hub runs passed 95 Rust tests, strict Clippy, formatting
 and four Linux CLI journeys. The first unit run had a single-quoted YAML
 escape instead of a control character. The first PTY check conflated

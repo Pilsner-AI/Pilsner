@@ -958,7 +958,9 @@
     "evidence": [
       "crates/cli/src/hub/init.rs",
       "crates/cli/src/hub/init/catalog.rs",
-      "tests/hub_init_journey.py"
+      "tests/hub_init_journey.py",
+      "crates/cli/src/hub/init/onboarding.rs",
+      "tests/hub_onboarding_journey.py"
     ]
   },
   {
@@ -1507,7 +1509,9 @@
     "evidence": [
       "crates/cli/src/hub/init.rs",
       "crates/cli/src/hub/init/catalog.rs",
-      "tests/hub_init_journey.py"
+      "tests/hub_init_journey.py",
+      "crates/cli/src/hub/init/onboarding.rs",
+      "tests/hub_onboarding_journey.py"
     ]
   },
   {

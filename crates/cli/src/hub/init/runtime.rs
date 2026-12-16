@@ -7,6 +7,7 @@ use std::{
 };
 
 const DEADLINE: Duration = Duration::from_secs(15);
+const MAX_WORKSPACES: usize = 4096;
 const MAX_PROVIDERS: usize = 128;
 const MAX_MODELS_PER_PROVIDER: usize = 2048;
 const MAX_CHOICES: usize = 128;
@@ -15,6 +16,105 @@ const MAX_CHOICES: usize = 128;
 pub(super) struct Runtime {
     pub provider: String,
     pub model: String,
+}
+
+pub(super) async fn local_workspaces(home: &Path, cwd: &Path) -> Result<Vec<String>> {
+    tokio::time::timeout(DEADLINE, async {
+        let cwd = canonical_directory(cwd.to_owned()).await?;
+        let mut client = local_client(home).await?;
+        matching_workspaces(&mut client, &cwd).await
+    })
+    .await
+    .context("Timed out checking local workspaces")?
+}
+
+pub(super) async fn create_workspace(home: &Path, cwd: &Path) -> Result<String> {
+    tokio::time::timeout(DEADLINE, async {
+        let cwd = canonical_directory(cwd.to_owned()).await?;
+        let mut client = local_client(home).await?;
+        match matching_workspaces(&mut client, &cwd).await?.as_slice() {
+            [existing] => return Ok(existing.clone()),
+            [] => {}
+            _ => anyhow::bail!("Several matching workspaces are now available. Select one and retry."),
+        }
+        let key = uuid::Uuid::new_v4().to_string();
+        let record = client
+            .request_keyed(
+                "workspace.create",
+                json!({"cwd":cwd,"background":false}),
+                &key,
+            )
+            .await
+            .map_err(|_| anyhow::anyhow!("Workspace creation could not be confirmed. Check local workspaces before retrying."))?;
+        let id = active_workspace(&record)
+            .filter(|_| record["background"] == false && matches!(
+                record["kind"].as_str(),
+                Some("directory" | "local_checkout")
+            ))
+            .context("The local daemon did not return an active local workspace")?;
+        check_directory(&record, &cwd).await?;
+        Ok(id.to_owned())
+    })
+    .await
+    .context("Workspace setup timed out. Check local workspaces before retrying.")?
+}
+
+async fn local_client(home: &Path) -> Result<crate::Client> {
+    crate::connect(home, None).await.map_err(|_| {
+        anyhow::anyhow!("Cannot connect to the local Pilsner daemon. Start it and retry.")
+    })
+}
+
+fn active_workspace(record: &Value) -> Option<&str> {
+    (record["archived"] == false)
+        .then(|| record["id"].as_str().filter(|id| safe_workspace(id)))
+        .flatten()
+}
+
+async fn matching_workspaces(client: &mut crate::Client, cwd: &Path) -> Result<Vec<String>> {
+    let records = client
+        .request("workspace.list", json!({"archived":false}))
+        .await
+        .map_err(|_| anyhow::anyhow!("Cannot list active local workspaces"))?;
+    let cwd = cwd.to_owned();
+    tokio::task::spawn_blocking(move || select_workspaces(&records, &cwd))
+        .await
+        .context("Cannot check local workspace directories")?
+}
+
+fn select_workspaces(records: &Value, cwd: &Path) -> Result<Vec<String>> {
+    let records = records
+        .as_array()
+        .context("The local daemon returned an invalid workspace list")?;
+    ensure!(
+        records.len() <= MAX_WORKSPACES,
+        "The local workspace list exceeds the setup limit"
+    );
+    let mut matches = BTreeSet::new();
+    for record in records {
+        let Some(id) = active_workspace(record) else {
+            continue;
+        };
+        let Some(path) = record["cwd"]
+            .as_str()
+            .filter(|path| path.len() <= 4096 && !path.chars().any(char::is_control))
+            .map(Path::new)
+            .filter(|path| path.is_absolute())
+        else {
+            continue;
+        };
+        if path
+            .canonicalize()
+            .is_ok_and(|path| path == cwd && path.is_dir())
+        {
+            matches.insert(id);
+        }
+    }
+    ensure!(
+        matches.len() <= MAX_CHOICES,
+        "Too many local workspaces match this directory"
+    );
+    Ok(matches.into_iter().map(str::to_owned).collect())
 }
 
 pub(super) async fn runtimes(home: &Path, cwd: &Path, workspace: &str) -> Result<Vec<Runtime>> {
@@ -26,9 +126,7 @@ pub(super) async fn runtimes(home: &Path, cwd: &Path, workspace: &str) -> Result
 
 async fn discover(home: &Path, cwd: &Path, workspace: &str) -> Result<Vec<Runtime>> {
     let cwd = canonical_directory(cwd.to_owned()).await?;
-    let mut client = crate::connect(home, None).await.map_err(|_| {
-        anyhow::anyhow!("Cannot connect to the local Pilsner daemon. Start it and retry.")
-    })?;
+    let mut client = local_client(home).await?;
     let record = client
         .request("workspace.inspect", json!({"workspaceId": workspace}))
         .await
@@ -162,6 +260,27 @@ fn select(snapshot: &Value) -> Result<Vec<Runtime>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workspace_choices_use_exact_active_directory_and_valid_ids() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let cwd = temp.path().canonicalize()?;
+        let child = cwd.join("child");
+        std::fs::create_dir(&child)?;
+        let records = json!([
+            {"id":"z","cwd":cwd,"archived":false},
+            {"id":"a","cwd":cwd,"archived":false},
+            {"id":"a","cwd":cwd,"archived":false},
+            {"id":"old","cwd":cwd,"archived":true},
+            {"id":"missing-archive","cwd":cwd},
+            {"id":"bad\nline","cwd":cwd,"archived":false},
+            {"id":"child","cwd":child,"archived":false},
+            {"id":"relative","cwd":"child","archived":false},
+        ]);
+        assert_eq!(select_workspaces(&records, &cwd)?, ["a", "z"]);
+        assert!(select_workspaces(&json!([]), &cwd)?.is_empty());
+        Ok(())
+    }
 
     #[test]
     fn select_keeps_only_ready_enabled_provider_models_and_deduplicates() {

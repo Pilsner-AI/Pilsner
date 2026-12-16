@@ -34,6 +34,10 @@ The same fixture checks authorized and unauthorized Slack and Discord
 actors using local normalized events. Run `python3 -B tests/hub_run_journey.py
 target/debug/pilsner` for the interactive manual trigger menu, missing inputs,
 cancellation, script output and deduplication against a disposable Hub.
+The separate `tests/hub_onboarding_journey.py` fixture begins with no saved
+worker and no active workspace. It exercises the CLI approval link against
+the local decision endpoint, presence-only enrollment, decline and resume,
+an exact workspace grant and optional deployment.
 
 Install the client with `npm --prefix apps/workspace ci`, then
 `npm --prefix apps/workspace run build:web`. From the repository root run:

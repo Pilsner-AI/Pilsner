@@ -38,7 +38,28 @@ pub(super) enum Permissions {
 }
 
 #[cfg(unix)]
-pub(super) use unix::{connect, disconnect_matching, manage, permissions, verify_worker};
+pub(super) use unix::{
+    connect, disconnect_matching, grant_initial, manage, permissions, register_identity,
+    verify_worker,
+};
+
+#[cfg(not(unix))]
+pub(super) async fn register_identity(
+    _: &Path,
+    _: &crate::hub::http::Hub,
+) -> Result<pilsner_hub_connector::Registration> {
+    anyhow::bail!("Private Hub worker storage is unavailable on this platform")
+}
+
+#[cfg(not(unix))]
+pub(super) async fn grant_initial(
+    _: &Path,
+    _: &crate::hub::http::Hub,
+    _: &pilsner_hub_connector::Registration,
+    _: &str,
+) -> Result<pilsner_hub_connector::Registration> {
+    anyhow::bail!("Private Hub worker storage is unavailable on this platform")
+}
 
 #[cfg(not(unix))]
 pub(super) async fn verify_worker(_: &pilsner_hub_connector::Registration) -> Result<()> {
@@ -161,9 +182,7 @@ mod unix {
             args.origin.is_none() || selected.is_none(),
             "specify one Hub origin"
         );
-        let name = args
-            .name
-            .unwrap_or_else(|| format!("daemon-{}", Uuid::new_v4().simple()));
+        let name = args.name.unwrap_or_else(generated_name);
         let count = args.workspaces.len();
         let workspaces: BTreeSet<_> = args.workspaces.into_iter().collect();
         ensure!(count == workspaces.len(), "duplicate workspace ID");
@@ -173,16 +192,41 @@ mod unix {
         );
         validate_grant(&name, &workspaces)?;
         let hub = Hub::new(home, args.origin.or(selected), key)?;
+        let (worker, status) = register(home, &hub, name, workspaces).await?;
+        Ok(row(
+            Some(&Record::Registered(worker)),
+            "registered",
+            status.last_seen_ms,
+            None,
+        ))
+    }
+
+    fn generated_name() -> String {
+        format!("daemon-{}", Uuid::new_v4().simple())
+    }
+
+    pub(in crate::hub) async fn register_identity(home: &Path, hub: &Hub) -> Result<Registration> {
+        register(home, hub, generated_name(), BTreeSet::new())
+            .await
+            .map(|(worker, _)| worker)
+    }
+
+    async fn register(
+        home: &Path,
+        hub: &Hub,
+        name: String,
+        workspaces: BTreeSet<String>,
+    ) -> Result<(Registration, Inspection)> {
         let storage = RegistrationGuard::acquire(home)?;
         ensure!(
             storage.current()?.is_none(),
             "A Hub registration already exists; check hub status before reconnecting"
         );
-        let exchange = Hub::worker(&hub.origin, grant_token(&hub).await?)?;
+        let exchange = Hub::worker(&hub.origin, grant_token(hub).await?)?;
         let draft = Pending {
             version: 1,
             name,
-            origin: hub.origin,
+            origin: hub.origin.clone(),
             workspaces,
         };
         storage.reserve(&draft)?;
@@ -215,12 +259,7 @@ mod unix {
         // server confirms the exact worker identity and requested grants.
         let status = verify(&worker).await.context(UNKNOWN)?;
         storage.save(&worker).context(UNKNOWN)?;
-        Ok(row(
-            Some(&Record::Registered(worker)),
-            "registered",
-            status.last_seen_ms,
-            None,
-        ))
+        Ok((worker, status))
     }
 
     fn now_ms() -> i64 {
@@ -243,7 +282,7 @@ mod unix {
     }
 
     mod permissions;
-    pub(in crate::hub) use permissions::permissions;
+    pub(in crate::hub) use permissions::{grant_initial, permissions};
 
     pub(in crate::hub) async fn verify_worker(worker: &Registration) -> Result<()> {
         verify(worker).await.map(|_| ())

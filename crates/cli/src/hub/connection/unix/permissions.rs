@@ -39,6 +39,56 @@ pub(in crate::hub) async fn permissions(
             BTreeSet::new()
         }
     };
+    let operator = if !desired.is_empty() {
+        Operator::Resolve(home, key)
+    } else {
+        Operator::None
+    };
+    let (worker, status) = update(&guard, current, desired, operator).await?;
+    Ok(row(
+        Some(&Record::Registered(worker)),
+        "registered",
+        status.last_seen_ms,
+        None,
+    ))
+}
+
+pub(in crate::hub) async fn grant_initial(
+    home: &Path,
+    hub: &Hub,
+    worker: &Registration,
+    workspace: &str,
+) -> Result<Registration> {
+    let guard = RegistrationGuard::acquire(home)?;
+    let Some(Record::Registered(current)) = guard.current()? else {
+        bail!("The worker registration changed during guided setup");
+    };
+    ensure!(
+        current == *worker
+            && current.origin == hub.origin
+            && current.pending_workspaces.is_none()
+            && current.workspaces.is_empty(),
+        "The worker registration or permissions changed during guided setup"
+    );
+    let desired = BTreeSet::from([workspace.to_owned()]);
+    validate_grant(&current.name, &desired)?;
+    update(&guard, current, desired, Operator::Verified(hub))
+        .await
+        .map(|(worker, _)| worker)
+}
+
+enum Operator<'a> {
+    Resolve(&'a Path, Option<String>),
+    Verified(&'a Hub),
+    None,
+}
+
+async fn update(
+    guard: &RegistrationGuard,
+    current: Registration,
+    desired: BTreeSet<String>,
+    operator: Operator<'_>,
+) -> Result<(Registration, Inspection)> {
     let remote = Hub::worker(&current.origin, current.token.clone())?;
     let mut next = current.clone();
     next.workspaces = desired.clone();
@@ -55,29 +105,26 @@ pub(in crate::hub) async fn permissions(
         let status: Inspection = remote.get(&format!("/v1/workers/{}", current.id)).await?;
         if matches_worker(&status, &next) {
             guard.update_grant(&current, &next)?;
-            return Ok(row(
-                Some(&Record::Registered(next)),
-                "registered",
-                status.last_seen_ms,
-                None,
-            ));
+            return Ok((next, status));
         }
         ensure!(matches_worker(&status, &current), "{UNCERTAIN}");
     } else {
         let status = verify(&current).await?;
         if desired == current.workspaces {
-            return Ok(row(
-                Some(&Record::Registered(current)),
-                "registered",
-                status.last_seen_ms,
-                None,
-            ));
+            return Ok((current, status));
         }
     }
     let mut body = json!({"expectedRevision": current.grant_revision, "workspaces": desired});
     if !desired.is_empty() {
-        let operator = Hub::new(home, Some(current.origin.clone()), key)?;
-        body["enrollmentToken"] = json!(grant_token(&operator).await?);
+        let token = match operator {
+            Operator::Resolve(home, key) => {
+                let hub = Hub::new(home, Some(current.origin.clone()), key)?;
+                grant_token(&hub).await?
+            }
+            Operator::Verified(hub) => grant_token(hub).await?,
+            Operator::None => bail!("A workspace grant requires an operator credential"),
+        };
+        body["enrollmentToken"] = json!(token);
     }
     let mut pending = current.clone();
     pending.pending_workspaces = Some(desired);
@@ -93,10 +140,5 @@ pub(in crate::hub) async fn permissions(
     };
     ensure!(matches_worker(&status, &next), "{UNCERTAIN}");
     guard.update_grant(&pending, &next).context(UNCERTAIN)?;
-    Ok(row(
-        Some(&Record::Registered(next)),
-        "registered",
-        status.last_seen_ms,
-        None,
-    ))
+    Ok((next, status))
 }

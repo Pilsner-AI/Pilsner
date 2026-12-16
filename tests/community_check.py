@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 JOURNEYS = (
     "host_journey", "hub_project_journey", "hub_export_journey", "hub_login_journey",
     "hub_connection_journey", "hub_init_journey", "hub_run_journey",
+    "hub_onboarding_journey",
     "daemon_status_cli_journey", "daemon_config_cli_journey",
     "daemon_reload_cli_journey", "daemon_lifecycle_cli_journey", "workspace_setup_cli_journey",
     "workspace_annotations", "mcp_workspace_journey",

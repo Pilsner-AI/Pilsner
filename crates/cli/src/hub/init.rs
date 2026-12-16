@@ -1,10 +1,10 @@
 //! Guided creation of a single actor-scoped trigger in the current workspace.
 mod catalog;
+mod onboarding;
 mod runtime;
 
 use super::{
     connection, export,
-    http::Hub,
     prompt::{Cancelled, ask, choose},
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -114,17 +114,14 @@ pub(super) async fn execute(
 
 async fn setup(home: &Path, origin: Option<String>, key: Option<String>) -> Result<()> {
     let cwd = std::env::current_dir()?;
-    let worker = load(home)?.context("Register this home with pilsner hub connect first")?;
-    let hub = Hub::new(home, origin, key)?;
-    ensure!(
-        worker.origin == hub.origin,
-        "Selected Hub differs from the registered worker"
-    );
-    ensure!(
-        !worker.workspaces.is_empty(),
-        "Grant a workspace with pilsner hub permissions grant hub.execute first"
-    );
-    verify(home, &worker).await?;
+    let saved = load(home)?;
+    println!("Set up Pilsner Hub. Enter q to cancel. Completed steps are saved.");
+    let Some(hub) = onboarding::operator(home, origin, key, saved.as_ref()).await? else {
+        return Ok(());
+    };
+    let Some(worker) = onboarding::registration(home, &hub, saved).await? else {
+        return Ok(());
+    };
     let resources: Value = hub.get("/api/v1/configuration-resources").await?;
     ensure!(
         resources["daemons"].as_array().is_some_and(|list| list
@@ -132,14 +129,21 @@ async fn setup(home: &Path, origin: Option<String>, key: Option<String>) -> Resu
             .any(|d| d["id"] == worker.id.to_string() && d["slug"] == worker.name)),
         "The selected Hub organization does not contain this worker"
     );
-    println!(
-        "Set up a trigger on {} for {}. Enter q to cancel.",
-        hub.origin, worker.name
-    );
-    let workspaces: Vec<_> = worker.workspaces.iter().collect();
-    let workspace = *choose(&workspaces, "Workspace", |id| {
-        id.escape_default().to_string()
-    })?;
+    println!("Set up a trigger on {} for {}.", hub.origin, worker.name);
+    let (worker, workspace) = if worker.workspaces.is_empty() {
+        let Some(granted) = onboarding::first_grant(home, &cwd, &hub, &worker).await? else {
+            return Ok(());
+        };
+        granted
+    } else {
+        let workspaces: Vec<_> = worker.workspaces.iter().collect();
+        let selected = *choose(&workspaces, "Workspace", |id| {
+            id.escape_default().to_string()
+        })?;
+        let id = selected.clone();
+        (worker, id)
+    };
+    let workspace = workspace.as_str();
     let connections = catalog::choices(&resources, &cwd).await?;
     ensure!(
         !connections.is_empty(),

@@ -48,9 +48,10 @@ catalog synchronization, live daemon validation and the remaining project
 lifecycle. Integration metadata currently comes from the operator, not
 provider OAuth discovery. Qualify Hub login, logout and trigger export on
 other platforms. Complete protected non-Unix credential storage, interactive
-legacy project input handling, remote daemon enrollment and guided setup from a fresh
-home. The existing setup flow requires a registered worker and an active
-local workspace. Local chat actor filters are covered; qualify Slack and
+legacy project input handling and remote daemon enrollment. Guided setup
+can enroll a fresh local home with a running daemon. Qualify simultaneous
+workspace creation from separate clients; the preflight recheck and
+ordinary create request are separate operations. Qualify Slack and
 Discord against external integrations,
 provider execution modes and non-Unix terminal input. The local Unix
 CLI can enroll, inspect and revoke a polling connector. The upstream daemon

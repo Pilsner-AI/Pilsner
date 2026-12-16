@@ -88,11 +88,23 @@ bound to another URL. Most Hub commands run without a local daemon.
 
 ### Guided trigger setup
 
-Run `pilsner hub init` in a terminal at the root of an active workspace.
-Have the local daemon running, a connector registered for this workspace
-and a login with `configuration:validate`. Select the workspace, a configured
-connection, a ready provider/model and one authorized user. The menu reads
-the workspace's existing provider catalog. It never sends a prompt.
+Start the local daemon, then run `pilsner hub init` from the checkout root
+in a terminal. On a fresh home, enter your self-hosted Hub URL and approve
+the printed sign-in link. You can also use a saved login or an explicit
+Hub URL and key. Setup needs `configuration:validate`; registration and
+new execution grants also need `daemons:enroll`.
+
+Registration creates a worker with no workspace access. To continue,
+choose an active workspace in this exact directory or confirm creation
+of a local workspace. Approve execution separately for that workspace.
+All confirmations default to no. Completed steps survive cancellation.
+Run the same command again to resume, or use `pilsner hub status` to
+inspect the saved worker. A worker with existing grants uses its current
+allowlist. Change it explicitly with `pilsner hub permissions`.
+
+Select a configured connection, a ready provider/model and one authorized
+user. The menu reads the existing provider catalog. Setup never sends an
+agent prompt or starts a connector.
 
 For GitHub, the checkout's local origin must match a repository in the
 integration catalog. Only a comment by the selected username containing

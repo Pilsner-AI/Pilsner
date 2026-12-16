@@ -33,7 +33,7 @@ DEPLOY = b"Deploy now? [y/N]: "
 MENU = ((WORKSPACE, b"1"), (CONNECTION, b"1"), (AGENT, b"1"), (AUTHORIZED_USER, b"octocat"))
 
 
-def terminal(argv, cwd, env, credentials, deadline, choices, *, allow_early_exit=False):
+def terminal(argv, cwd, env, credentials, deadline, choices, *, allow_early_exit=False, observe=None):
     master, slave = os.openpty()
     output = bytearray()
     try:
@@ -56,6 +56,8 @@ def terminal(argv, cwd, env, credentials, deadline, choices, *, allow_early_exit
                             chunk = b""
                         output.extend(chunk)
                         assert len(output) < 128 * 1024, "Wizard produced excessive output"
+                        if observe and chunk:
+                            observe(output)
                         return bool(chunk)
 
                     cursor = 0
