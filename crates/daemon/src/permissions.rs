@@ -164,6 +164,7 @@ impl Host {
             );
             snapshot["requiresAttention"] = json!(true);
             snapshot["attentionReason"] = json!("permission");
+            snapshot["attentionTimestamp"] = Value::Null;
         }
     }
 

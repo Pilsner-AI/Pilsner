@@ -1,6 +1,6 @@
 //! Durable read state; pending permissions remain owned by the live host.
 use super::{Result, Store};
-use anyhow::{Context, ensure};
+use anyhow::ensure;
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use std::collections::BTreeSet;
 
@@ -13,13 +13,13 @@ impl Store {
         &mut self,
         workspace: &str,
         protected: &[String],
-    ) -> Result<String> {
+    ) -> Result<Option<String>> {
         let protected = protect(protected)?;
         let tx = self
             .0
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         active_workspace(&tx, workspace)?;
-        let candidate: String = tx
+        let candidate: Option<String> = tx
             .query_row(
                 "SELECT a.id FROM agents a
              WHERE a.workspace_id=?1 AND a.archived=0 AND a.internal=0 AND a.background=0
@@ -33,8 +33,10 @@ impl Store {
                 params![workspace, protected],
                 |row| row.get(0),
             )
-            .optional()?
-            .context("workspace has no read agent to mark unread")?;
+            .optional()?;
+        let Some(candidate) = candidate else {
+            return Ok(None);
+        };
         tx.execute(
             "UPDATE agents SET
                  attention_reason=CASE status WHEN 'error' THEN 'error' ELSE 'finished' END,
@@ -43,7 +45,7 @@ impl Store {
             [&candidate],
         )?;
         tx.commit()?;
-        Ok(candidate)
+        Ok(Some(candidate))
     }
 
     pub fn clear_workspace_attention(
@@ -214,15 +216,21 @@ mod tests {
              UPDATE agents SET background=1 WHERE id='background';",
         )?;
         let protected = ["protected".to_owned()];
-        assert_eq!(store.mark_workspace_unread("workspace", &protected)?, "a");
-        assert_eq!(reason(&store, "a")?.as_deref(), Some("error"));
-        assert_eq!(store.mark_workspace_unread("workspace", &protected)?, "b");
-        assert_eq!(reason(&store, "b")?.as_deref(), Some("finished"));
-        assert!(
+        assert_eq!(
             store
-                .mark_workspace_unread("workspace", &protected)
-                .is_err()
+                .mark_workspace_unread("workspace", &protected)?
+                .as_deref(),
+            Some("a")
         );
+        assert_eq!(reason(&store, "a")?.as_deref(), Some("error"));
+        assert_eq!(
+            store
+                .mark_workspace_unread("workspace", &protected)?
+                .as_deref(),
+            Some("b")
+        );
+        assert_eq!(reason(&store, "b")?.as_deref(), Some("finished"));
+        assert_eq!(store.mark_workspace_unread("workspace", &protected)?, None);
         assert!(store.mark_workspace_unread("archived", &protected).is_err());
         assert_eq!(reason(&store, "protected")?, None);
         Ok(())
@@ -310,7 +318,7 @@ mod tests {
                 .collect::<Result<Vec<_>>>()
         })?;
         results.sort_unstable();
-        assert_eq!(results, ["a", "b"]);
+        assert_eq!(results, [Some("a".into()), Some("b".into())]);
         Ok(())
     }
 }

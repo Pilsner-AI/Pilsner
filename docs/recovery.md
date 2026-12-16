@@ -7,8 +7,8 @@ file in private storage. The host also saves an automatic snapshot in
 the copy cannot be written or verified. These snapshots include committed
 WAL data and do not require separate sidecars.
 
-For rollback from schema 19 to 18, use the previous binary and restore the
-automatic `before-v18-to-v19-*.db` snapshot into a new empty home. The
+For rollback, use the previous binary and restore the corresponding automatic
+snapshot into a new empty home (e.g. `before-v19-to-v20-*.db`). The
 snapshot predates the upgrade: edits made afterward are not part of it.
 Keep the newer home intact until you have checked the restored data.
 Rehearse the two versions with

@@ -32,6 +32,7 @@ Install the client with `npm --prefix apps/workspace ci`, then
     node apps/workspace/scripts/contract-projects.mjs target/debug/pilsner
     node apps/workspace/scripts/contract-project-config.mjs target/debug/pilsner
     node apps/workspace/scripts/contract-project-icons.mjs target/debug/pilsner
+    node apps/workspace/scripts/contract-workspace-attention.mjs target/debug/pilsner
     node apps/workspace/scripts/smoke-project-icons.mjs target/debug/pilsner
     node apps/workspace/scripts/contract-project-onboarding.mjs target/debug/pilsner
     node apps/workspace/scripts/smoke-project-settings.mjs target/debug/pilsner

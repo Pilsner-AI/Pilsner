@@ -7,7 +7,7 @@ are not a percent-complete estimate.
 
 | Milestone | Remaining work, in dependency order |
 | --- | --- |
-| M0 | Verify the integrated dependency updates on GitHub. Complete reference captures, attribution inventory and upstream baselines. |
+| M0 | Review the remaining dependency groups. Complete reference captures, attribution inventory and upstream baselines. |
 | M1 | Complete capability negotiation, migration and execution beyond the two releases' verified discovery and inspection paths. Validate physical-socket fairness under concurrent large transfers, relocated worktrees on restore and crash during initial resource reservation. |
 | M2 | Connect remaining provider-specific options, OpenCode variants, ACP extensions and account usage sources. Verify non-image uploads, Windows private previews, upload retention controls, cross-host senders, handoff tool summaries, additional switch adapters, non-Codex rewind, file restoration, child sessions, runtime resumption and permission coverage. Close graphical worktree/service and forge gaps. Qualify Codex rewind and other providers on separate test accounts. |
 | M3 | Complete native bindings, draft/cache recovery, Markdown, tabs, browser surfaces, source control review and remaining desktop/mobile interaction paths. Profile representative projects. |
@@ -53,10 +53,18 @@ The fixed version requires 0.10. The Linux
 GPUI renderer uses the GTK 3 family and GLib 0.18. Verify the parent
 upgrades, including platform tests, before changing these major versions.
 Rerun packaging and browser checks on the client lock changes.
-Vitest 5.1.2 and the shared graph passed. Dependabot #65 still mixes React
+Vitest 5.1.2 and the shared graph passed. Dependabot #66 replaced #65 and still mixes React
 Native 0.89.0 with a Metro runtime pinned to 0.86.3. Retest independent
 updates separately. Six Expo 58 patches require porting and native checks;
 do not bypass peer resolution or remove existing behavior to upgrade.
+
+The 22 remaining tar alerts require at least 8.0.2 across all three paths.
+The 2026-12-16 registry check found that app-builder-lib 26.18.1 still
+requires tar ^7.5.7. Even the builder 27 alpha uses @electron/rebuild
+4.2.1, whose node-gyp ^12.2.0 excludes the tar 8 migration in node-gyp
+13.2.0. EAS CLI 28.4.1 still pins tar 7.5.22. The installed 7.5.24 is the
+latest 7.x. Recheck stable builder, rebuild and EAS releases, then rerun
+desktop packaging and native build tests before accepting a new graph.
 
 CLI schedules: compare human-readable output and errors across versions;
 exercise real remote installations with legacy hosts. The synthetic SSH

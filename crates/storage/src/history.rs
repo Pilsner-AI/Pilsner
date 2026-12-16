@@ -2,7 +2,8 @@
 use super::*;
 use serde_json::json;
 
-const ATTENTION: &str = "EXISTS(SELECT 1 FROM json_each(?5) t WHERE t.value=a.id)";
+const ATTENTION: &str =
+    "(a.attention_reason IS NOT NULL OR EXISTS(SELECT 1 FROM json_each(?5) t WHERE t.value=a.id))";
 const PRIORITY: &str = "CASE a.status WHEN 'running' THEN 0 WHEN 'initializing' THEN 1 WHEN 'idle' THEN 2 WHEN 'error' THEN 3 WHEN 'closed' THEN 4 ELSE 999 END";
 const ACTIVITY: &str = "max(a.updated,a.created,coalesce(a.archived_at,''),coalesce((SELECT at FROM timeline t WHERE t.agent_id=a.id AND t.kind='user_message' AND t.retired_by IS NULL ORDER BY t.seq DESC LIMIT 1),''))";
 

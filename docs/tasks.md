@@ -7,13 +7,13 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
-| M0.09 Dependency remediation | Active | Coordinator | 40 alerts at 3592092 (0 critical, 22 high, 17 medium, 1 low). Verified remote pins and closed superseded #6, #35 and #36. Native Expo upgrades remain coupled. |
-| M3.18 Project icons | Active | Coordinator | Pinned RPC, Chromium, restart and upgrade passed. Verify the exported client and schema; automatic cache revision and full upstream format parity remain open. |
-| M9.10 Community export | Active | Coordinator | Export 29 passed locally. Verify the integrated commit in GitHub CI. |
+| M0.09 Dependency remediation | Active | Dependency worker / coordinator | Review replacement #66 independently. 40 alerts at e8ed679 (0 critical, 22 high, 17 medium, 1 low). The three tar paths still need parent updates. |
+| M3.04 Turn attention | Active | Storage and contract workers / coordinator | Compare completion, failure, interruption, new turns, live directory state and dismissal to the frozen behavior. |
+| M3.18 Project icons | Active | Coordinator | Pinned RPC, Chromium, restart, upgrade and export 30 passed. Automatic revision and full upstream format parity remain open. |
+| M9.10 Community export | Active | Coordinator | Verify the v20 database and read state in export 31. |
 | M2.01 Graphical project registration | Pending | Coordinator | Exact roots, concurrent registration, Git initialization and policy replay passed. Desktop folder dialog, other platforms and clone remain. |
 | M2.19, M3.18 Project settings | Pending | Coordinator | Linux Chromium and Rust checks passed. Verify mobile and other native platforms. |
 | M2.01 Project suggestions | Pending | Coordinator | Opt-in Unix Codex snapshot passed. Other providers, native catalogs and non-Unix hosts remain open. |
-| M0.09 Toolchains | Active | Coordinator | Rust 1.100.1 and Node 26.15.0 passed the packaged desktop and remote browser and core jobs at e8ed679. Check remaining jobs. |
 | M0.09 Expo 58 | Pending | Client worker | Full dependency resolution passed. Port six incompatible patches, verify Android and iOS behavior, and retest navigation and gestures before adoption. |
 | M4.13 Large host import | Pending | Coordinator | Forced-interruption fixture passed. Qualify supported native handles and additional source formats. |
 | M4.05 SSH command parity | Pending | Coordinator | Test the negotiated terminal extension and live log follow on a real remote account before claiming OpenSSH interoperability. |
@@ -38,10 +38,14 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | Operations: Hermes | Deferred | Owner | Provision bot access on a separate machine when requested. No agent or Send As grant is currently required. |
 | M8.09 Website | Ready for preview | Coordinator | Public export and embedded site checked. Use the private repo and a separate deployable static artifact. Production launch remains a release task. |
 | M2.13, M2.17 Permission options | Pending | Coordinator | Qualify live vendors and additional providers. Protect secret entries; Claude interactive permission support is separate. |
-| M0.08 GitHub Actions | Active | Coordinator | Monitor CI 49697529459 and graph submission 49697529443 for e8ed679. |
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
+
+- M3.04 Manual unread, mixed batch, same-directory isolation, pending permission preservation and two restarts passed. See evidence/workspace-attention-wire-01.log and evidence/workspace-attention-host-06.log.
+
+- M0.08, M0.09 `e8ed679`: [CI 49697529459](https://github.com/Pilsner-AI/Pilsner-Private/actions/runs/49697529459) passed 10/10 with Rust 1.100.1 and Node 26.15.0. [Dependency submission 49697529443](https://github.com/Pilsner-AI/Pilsner-Private/actions/runs/49697529443) passed 2/2.
+- M9.10 `20b0520`: export 30 passed 445 Rust tests, 58 offline journeys and 6,640 checksums. See evidence/community-30-20b0520.log.
 
 - M3.18 `308af2a`, `cfab1ac`: project icon discovery, upload, reset and live observer passed. See evidence/icon-browser-01.log and evidence/icon-live-updates-01.log.
 - M1.03, M4.14 `d084111`, `46db55b`: schema 18 upgraded to 19 and the previous Linux binary restored its backup. See evidence/upgrade-v18-v19-01.log.

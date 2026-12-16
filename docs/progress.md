@@ -5,6 +5,26 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Schema 20 adds durable agent read state. All 84 storage tests, workspace
+Clippy, the workspace build and six managed-host tests passed. The v18 and
+v19 Linux binaries each created a host that upgraded to v20; both restored
+their previous backups and replayed the original receipt. See evidence/
+workspace-attention-integrated-02.log (Rust steps), ws-state-managed-01.log
+and ws-state-upgrade-01.log.
+
+The frozen codec and live host verified workspace marks, scoped clears,
+mixed success, legacy batch atomicity, filtered updates and two restarts.
+The wider journey also verified pending permissions after both clear calls.
+Its Git setup took 17.7 seconds under contention, beyond the previous
+six-second fixture budget. Only the worktree request uses a 65-second wait;
+the synthetic provider start now polls by elapsed time. See evidence/
+workspace-attention-wire-01.log and workspace-attention-host-06.log.
+
+Community export 30 at 20b0520 passed 445 Rust tests, 58 offline journeys
+and 6,640 source checksums (12 opt-in tests ignored). CI 49697529459
+passed all ten jobs at e8ed679 and graph submission 49697529443 passed
+both jobs after the runner repair.
+
 At 308af2a, two loopback clients verified a revision-only update and a
 separate download of the same custom PNG. The legacy root request continued
 to use the repository image. The upload survived a restart; clearing it

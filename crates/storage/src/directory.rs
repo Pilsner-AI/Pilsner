@@ -214,7 +214,8 @@ const BASE: &str = "
                                 AND (w.background OR NOT a.background)),'')), '') AS activity,
            coalesce((SELECT min(CASE WHEN a.id IN (SELECT value FROM json_each(?7)) THEN 0 ELSE CASE a.status WHEN 'needs_input' THEN 0 WHEN 'error' THEN 1
                        WHEN 'failed' THEN 1 WHEN 'running' THEN 2 WHEN 'initializing' THEN 3
-                       WHEN 'waiting' THEN 3 WHEN 'attention' THEN 4 ELSE 5 END END)
+                       WHEN 'waiting' THEN 3 WHEN 'attention' THEN 4
+                       ELSE CASE WHEN a.attention_reason IS NOT NULL THEN 4 ELSE 5 END END END)
                      FROM agents a WHERE a.workspace_id=w.id AND a.archived=0 AND a.internal=0
                        AND (w.background OR NOT a.background)),5) AS status_priority,
            lower(w.name) AS name_sort, lower(w.project_id) AS project_sort,p.custom_name AS project_override,

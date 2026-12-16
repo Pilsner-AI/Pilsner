@@ -12949,9 +12949,14 @@
     "capability": "workspace.clear_attention.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "crates/daemon/src/wire/attention.rs",
+      "crates/storage/src/attention.rs",
+      "apps/workspace/scripts/contract-workspace-attention.mjs",
+      "apps/workspace/scripts/contract-host.mjs"
+    ]
   },
   {
     "id": "WIRE-78494DC8D294",
@@ -13614,9 +13619,14 @@
     "capability": "clear_agent_attention_response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "crates/daemon/src/wire/attention.rs",
+      "crates/storage/src/attention.rs",
+      "apps/workspace/scripts/contract-workspace-attention.mjs",
+      "apps/workspace/scripts/contract-host.mjs"
+    ]
   },
   {
     "id": "WIRE-95CC78AC0E59",
@@ -14546,9 +14556,13 @@
     "capability": "workspace.mark_unread.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "crates/daemon/src/wire/attention.rs",
+      "crates/storage/src/attention.rs",
+      "apps/workspace/scripts/contract-workspace-attention.mjs"
+    ]
   },
   {
     "id": "WIRE-BBB14DEAA262",
@@ -14875,9 +14889,14 @@
     "capability": "clear_agent_attention",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "crates/daemon/src/wire/attention.rs",
+      "crates/storage/src/attention.rs",
+      "apps/workspace/scripts/contract-workspace-attention.mjs",
+      "apps/workspace/scripts/contract-host.mjs"
+    ]
   },
   {
     "id": "WIRE-C8AB7439FBED",
@@ -15086,9 +15105,14 @@
     "capability": "workspace.clear_attention.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "crates/daemon/src/wire/attention.rs",
+      "crates/storage/src/attention.rs",
+      "apps/workspace/scripts/contract-workspace-attention.mjs",
+      "apps/workspace/scripts/contract-host.mjs"
+    ]
   },
   {
     "id": "WIRE-D29AA9D3B0B3",
@@ -15643,9 +15667,13 @@
     "capability": "workspace.mark_unread.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "crates/daemon/src/wire/attention.rs",
+      "crates/storage/src/attention.rs",
+      "apps/workspace/scripts/contract-workspace-attention.mjs"
+    ]
   },
   {
     "id": "WIRE-F1C9ADEECD2A",

@@ -1,0 +1,201 @@
+//! Manual workspace attention never resolves a provider permission.
+use super::{Host, directory, session_frame, timeline};
+use crate::access::Principal;
+use anyhow::{Result, ensure};
+use serde_json::{Value, json};
+use std::{collections::BTreeSet, sync::Arc};
+
+const MARK: &str = "workspace.mark_unread.request";
+const CLEAR: &str = "workspace.clear_attention.request";
+const LEGACY: &str = "clear_agent_attention";
+
+fn targets(input: &Value, batch: bool) -> Option<Vec<String>> {
+    let values = match input {
+        Value::String(_) => std::slice::from_ref(input),
+        Value::Array(a) if batch && a.len() <= 128 => a.as_slice(),
+        _ => return None,
+    };
+    values
+        .iter()
+        .map(|v| {
+            v.as_str()
+                .filter(|s| !s.is_empty() && s.len() <= 256 && !s.chars().any(char::is_control))
+                .map(str::to_owned)
+        })
+        .collect()
+}
+
+fn invalid(m: &Value) -> Value {
+    session_frame(
+        "rpc_error",
+        json!({
+            "requestId":m["requestId"].as_str().filter(|id|id.len()<=512).unwrap_or_default(),
+            "requestType":m["type"],"code":"invalid_request","error":"Invalid attention request"
+        }),
+    )
+}
+
+pub(super) async fn handle(
+    h: &Host,
+    principal: &Principal,
+    m: &Value,
+    bytes: usize,
+) -> Option<Value> {
+    let method = match m["type"].as_str() {
+        Some(MARK) => MARK,
+        Some(CLEAR) => CLEAR,
+        _ => LEGACY,
+    };
+    let legacy = method == LEGACY;
+    let request = &m["requestId"];
+    if bytes > 64 * 1024
+        || !(request
+            .as_str()
+            .is_some_and(|id| !id.is_empty() && id.len() <= 512)
+            || (legacy && m.get("requestId").is_none()))
+    {
+        return Some(invalid(m));
+    }
+    let field = if legacy { "agentId" } else { "workspaceId" };
+    let Some(ids) = targets(&m[field], method != MARK) else {
+        return Some(invalid(m));
+    };
+    let protected: Arc<[String]> = directory::attention(h).await.into();
+    if legacy {
+        // A missing agent invalidates the entire legacy batch without a reply.
+        return clear_agents(h, principal, m, ids, protected)
+            .await
+            .ok()
+            .flatten();
+    }
+
+    let mut results = Vec::new();
+    let mut errors = Vec::new();
+    let mut cleared = Vec::new();
+    for id in ids {
+        let result = change_workspace(h, principal, method, &id, protected.clone()).await;
+        let (agents, error) = match result {
+            Ok(ids) => (ids, None),
+            Err(error) => (Vec::new(), Some(error)),
+        };
+        if method == MARK {
+            return Some(session_frame(
+                "workspace.mark_unread.response",
+                json!({
+                    "requestId":request,"workspaceId":id,"markedAgentId":agents.first(),
+                    "success":error.is_none(),"error":error
+                }),
+            ));
+        }
+        results.push(json!({"workspaceId":id,"success":error.is_none(),"clearedAgentIds":agents,"error":error}));
+        if let Some(error) = error {
+            errors.push(error)
+        }
+        cleared.extend(agents);
+    }
+    Some(session_frame(
+        "workspace.clear_attention.response",
+        json!({
+            "requestId":request,"workspaceId":m[field],"results":results,"clearedAgentIds":cleared,
+            "success":errors.is_empty(),"error":(!errors.is_empty()).then(||errors.join("; "))
+        }),
+    ))
+}
+
+async fn change_workspace(
+    h: &Host,
+    principal: &Principal,
+    method: &'static str,
+    id: &str,
+    protected: Arc<[String]>,
+) -> Result<Vec<String>, String> {
+    let key = id.to_owned();
+    let policy = h.policy.clone();
+    let actor = principal.clone();
+    let events = h.events.clone();
+    let result =
+        h.db.call(move |db| {
+            let Ok(workspace) = db.workspace(&key) else {
+                return Ok(Err(format!("Workspace not found: {key}")));
+            };
+            if workspace.archived {
+                return Ok(Err(format!("Workspace not found: {key}")));
+            }
+            let scope =
+                json!({"workspaceId":key,"projectId":workspace.project_id,"cwd":workspace.cwd});
+            actor.check(policy.as_ref(), method, &scope)?;
+            actor.check(policy.as_ref(), "fetch_workspace_request", &scope)?;
+            let changes = if method == MARK {
+                let Some(agent) = db.mark_workspace_unread(&key, &protected)? else {
+                    return Ok(Err(format!(
+                        "Workspace has no read agent to mark unread: {key}"
+                    )));
+                };
+                vec![agent]
+            } else {
+                db.clear_workspace_attention(&key, &protected)?
+            };
+            if !changes.is_empty() {
+                let _ = events.send(json!({"attentionChanged":changes,"workspaceIds":[key]}));
+            }
+            Ok(Ok(changes))
+        })
+        .await;
+    result.unwrap_or_else(|_| Err("Workspace attention could not be changed".into()))
+}
+
+async fn clear_agents(
+    h: &Host,
+    who: &Principal,
+    m: &Value,
+    ids: Vec<String>,
+    protected: Arc<[String]>,
+) -> Result<Option<Value>> {
+    let policy = h.policy.clone();
+    let actor = who.clone();
+    let events = h.events.clone();
+    let ids =
+        h.db.call(move |db| {
+            let mut workspaces = BTreeSet::new();
+            for id in &ids {
+                let agent = db.agent(id)?;
+                let w = db.workspace(&agent.workspace_id)?;
+                ensure!(!w.archived && !agent.archived, "inactive agent");
+                let scope =
+                    json!({"agentId":id,"workspaceId":w.id,"projectId":w.project_id,"cwd":w.cwd});
+                actor.check(policy.as_ref(), LEGACY, &scope)?;
+                actor.check(policy.as_ref(), "fetch_agent_request", &scope)?;
+                workspaces.insert(w.id);
+            }
+            let changed = db.clear_agent_attention(&ids, &protected)?;
+            if !changed.is_empty() {
+                let _ = events.send(json!({"attentionChanged":changed,"workspaceIds":workspaces}));
+            }
+            Ok(ids)
+        })
+        .await?;
+    if m.get("requestId").is_none() {
+        return Ok(None);
+    }
+    let live: Vec<_> = {
+        let workers = h.workers.lock().await;
+        ids.into_iter()
+            .filter(|id| workers.contains_key(id))
+            .collect()
+    };
+    let mut agents = Vec::new();
+    for id in live {
+        who.check(
+            h.policy.as_ref(),
+            "fetch_agent_request",
+            &json!({"agentId":id}),
+        )?;
+        agents.push(timeline::snapshot_for(h, id).await?);
+    }
+    Ok(Some(session_frame(
+        "clear_agent_attention_response",
+        json!({
+            "requestId":m["requestId"],"agentId":m["agentId"],"agents":agents
+        }),
+    )))
+}

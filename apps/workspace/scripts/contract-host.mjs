@@ -66,7 +66,8 @@ async function rpc(type,params={},requestId=randomUUID(),expectedError=false){
         continue;
       }
       const expected=type==="create_agent_request" ? "status" : type==="subscribe_terminals_request"
-        ? "terminals_changed" : type.startsWith("schedule/") ? type+"/response" : type.replace(/request$/,"response");
+        ? "terminals_changed" : type==="clear_agent_attention" ? "clear_agent_attention_response"
+        : type.startsWith("schedule/") ? type+"/response" : type.replace(/request$/,"response");
       assert.equal(frame.message.type,expected,type);
       if(type==="usage.list_reports.request")return {...frame.message.payload,reports};
       return frame.message.payload;
@@ -338,6 +339,14 @@ try{
   assert.equal(request.provider,"review");
   const pending=(await rpc("fetch_agent_request",{agentId:review.id})).agent.pendingPermissions;
   assert.deepEqual(pending.map(p=>p.id),[request.id]);
+  const clearedAttention=await rpc("workspace.clear_attention.request",{workspaceId:workspace.id});
+  assert.equal(clearedAttention.success,true);
+  assert.ok(!clearedAttention.clearedAgentIds.includes(review.id));
+  await rpc("clear_agent_attention",{agentId:review.id});
+  const protectedAgent=(await rpc("fetch_agent_request",{agentId:review.id})).agent;
+  assert.equal(protectedAgent.attentionReason,"permission");
+  assert.deepEqual(protectedAgent.pendingPermissions.map(p=>p.id),[request.id]);
+  assert.equal((await rpc("fetch_workspace_request",{workspaceId:workspace.id})).workspace.status,"needs_input");
   const deny={type:"session",message:{type:"agent_permission_response",agentId:review.id,
       requestId:request.id,response:{behavior:"deny",selectedActionId:"deny"}}};
   WSInboundMessageSchema.parse(deny);

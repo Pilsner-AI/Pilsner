@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rehearse v18 -> v19 using two actual CLI builds, including restoration of the backup."""
+"""Rehearse a host upgrade with two CLI builds, including restoration of the backup."""
 from contextlib import closing
 import json
 import os
@@ -39,6 +39,10 @@ with tempfile.TemporaryDirectory(prefix="pilsner-upgrade-") as tmp:
             assert db.execute("SELECT id FROM workspaces").fetchall() == [(initial["id"],)]
             assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
 
+    def schema_version(path):
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+            return db.execute("PRAGMA user_version").fetchone()[0]
+
     create = ("--key", "confirm-upgrade", "workspace", "create", repo)
     start = ("daemon", "start", "--listen", "127.0.0.1:0")
     server = cli(previous, host, *start)["serverId"]
@@ -46,20 +50,24 @@ with tempfile.TemporaryDirectory(prefix="pilsner-upgrade-") as tmp:
         initial = cli(previous, host, *create)
     finally:
         stop(previous, host)
-    validate(host / "data/pilsner.db", 18)
+    database = host / "data/pilsner.db"
+    before = schema_version(database)
+    validate(database, before)
     assert cli(current, host, *start)["serverId"] == server
     try:
         assert cli(current, host, *create) == initial
-        validate(host / "data/pilsner.db", 19)
+        after = schema_version(database)
+        assert after > before, "Expected binaries with different storage schemas"
+        validate(database, after)
     finally:
         stop(current, host)
-    snapshot, = (host / "backups").glob("before-v18-to-v19-*.db")
-    validate(snapshot, 18)
+    snapshot, = (host / "backups").glob(f"before-v{before}-to-v{after}-*.db")
+    validate(snapshot, before)
     assert cli(previous, restored, "daemon", "restore", snapshot)["serverId"] == server
     assert cli(previous, restored, *start)["serverId"] == server
     try:
         assert cli(previous, restored, *create) == initial
     finally:
         stop(previous, restored)
-    validate(restored / "data/pilsner.db", 18)
-    print("PASS: v18 to v19, pre-upgrade restore with previous binary, stable host and creation receipt")
+    validate(restored / "data/pilsner.db", before)
+    print(f"PASS: v{before} to v{after}, pre-upgrade restore with previous binary, stable host and creation receipt")

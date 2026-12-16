@@ -77,6 +77,20 @@ KiB. Unsupported images include SVG, APNG, animated WebP and some ICO
 variants. Automatic discovery skips links, special files and invalid
 candidates. No request changes repository files.
 
+When the host advertises `workspaceMarkUnread`, send a correlated
+`workspace.mark_unread.request` with a single `workspaceId`. The host marks
+the most recently updated eligible read foreground root agent and returns
+`markedAgentId`. A workspace with no eligible agent returns an error.
+Manual marks survive restart. Starting another turn clears the previous mark.
+
+`workspace.clear_attention.request` accepts one workspace ID or a batch
+of up to 128. Inspect each entry in `results` on a partial failure. A clear
+affects only that workspace, even where several share the same checkout.
+The legacy `clear_agent_attention` accepts one `agentId` or an array. A
+missing agent invalidates the entire legacy batch without a reply. Omit
+`requestId` for fire-and-forget; otherwise the response includes live
+snapshots. Neither operation dismisses an outstanding provider permission.
+
 When the host advertises `projectSuggestions`, a local owner can request
 `project.suggestions.request` with a request ID, optional `providers`,
 RFC 3339 `since` (default: 30 days ago) and `limit` (1-100, default 20).

@@ -81,6 +81,10 @@ impl Store {
             if attention.contains(&a.id) {
                 item["requiresAttention"] = json!(true);
                 item["attentionReason"] = json!("permission");
+            } else if let Some(reason) = a.attention_reason {
+                item["requiresAttention"] = json!(true);
+                item["attentionReason"] = json!(reason);
+                item["attentionTimestamp"] = json!(a.attention_timestamp);
             }
             if a.background { item["background"] = json!(true); }
             if let Some(at) = a.archived_at { item["archivedAt"] = json!(at); }

@@ -2,6 +2,7 @@ use super::*;
 use crate::access::Origin;
 use crate::dispatch::Discovery;
 mod archive;
+mod attention;
 pub(super) mod directory;
 mod directory_live;
 pub(super) mod directory_sync;
@@ -76,6 +77,11 @@ fn snapshot(a: &Agent, w: &Workspace) -> Value {
        "availableModes":[],"pendingPermissions":[],"persistence":null,"labels":a.labels,"archivedAt":a.archived_at});
     if let Some(usage) = &a.last_usage {
         result["lastUsage"] = usage.clone();
+    }
+    if let Some(reason) = &a.attention_reason {
+        result["requiresAttention"] = json!(true);
+        result["attentionReason"] = json!(reason);
+        result["attentionTimestamp"] = json!(a.attention_timestamp);
     }
     result["metadata"] = json!(a.metadata);
     if let Some(labels) = result["labels"].as_object_mut() {
@@ -239,6 +245,7 @@ async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<Admission> {
         "workspaceLabels",
         "workspaceScriptManagement",
         "workspacePinning",
+        "workspaceMarkUnread",
         "timelineFreshnessCheck",
         "agentForkContext",
         "agentForkContextCursor",
@@ -958,6 +965,19 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                     if subs.label_change(&h,&principal,&mut ws,change).await.is_err() {break;}
                     continue;
                 }
+                if let Some(agents) = ev["attentionChanged"].as_array() {
+                    if subs.directories.watches(true) {
+                        for id in agents.iter().filter_map(Value::as_str) {
+                            if subs.directories.agent(&h,&principal,&mut ws,id,subs.owned).await.is_err(){return;}
+                        }
+                    }
+                    if subs.directories.watches(false) && let Some(workspaces) = ev["workspaceIds"].as_array() {
+                        for id in workspaces.iter().filter_map(Value::as_str) {
+                            if subs.directories.workspace(&h,&principal,&mut ws,id).await.is_err(){return;}
+                        }
+                    }
+                    continue;
+                }
                 if let Some(id) = ev["projectChanged"].as_str() {
                     let registered = ev["registered"]==true;
                     if subs.project_changed(&h,&principal,&mut ws,id,registered).await.is_err() ||
@@ -1059,6 +1079,11 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                                     None => protocol_error(req,"Desktop ticket unavailable"),
                                 };
                                 if send(&mut ws,reply).await.is_err(){break;}
+                                continue;
+                            }
+                            Some("workspace.clear_attention.request" | "workspace.mark_unread.request" | "clear_agent_attention") => {
+                                if let Some(reply)=attention::handle(&h,&principal,m,text.len()).await
+                                    && send(&mut ws,reply).await.is_err(){break;}
                                 continue;
                             }
                             Some("project_icon_request" | "project.icon.get.request" | "project.icon.set.request") => {
