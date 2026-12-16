@@ -18,6 +18,19 @@ pub(super) struct Worker {
 }
 
 impl Worker {
+    // The caller holds dispatch. Let the driver commit the final provider
+    // event without taking that lock before we release the runtime.
+    pub(super) async fn drain(&self) -> Result<()> {
+        self.replacing.store(false, Ordering::SeqCst);
+        self.closing.send_replace(true);
+        match self.runtime.shutdown().await {
+            Ok(()) | Err(pilsner_runtime::RuntimeError::Closed) => (),
+            Err(error) => return Err(error.into()),
+        }
+        self.finished.notified().await;
+        Ok(())
+    }
+
     pub(super) async fn stop_after_hold(&self) -> Result<bool, pilsner_runtime::RuntimeError> {
         self.replacing.store(false, Ordering::SeqCst);
         self.runtime.stop().await

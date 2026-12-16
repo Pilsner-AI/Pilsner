@@ -5,6 +5,32 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Agent reload on Linux passed the two CLI journeys, simultaneous WebSocket
+and CLI recovery, policy tests, the MCP lifecycle journey and the Chromium
+archive/restore flow. A stalled synthetic Codex read left its socket able
+to answer a ping and agent lookup. The clients shared one provider read,
+an external turn with a repeated prompt appeared once, a restart did not
+duplicate it and changed native identity left the original rows intact.
+See agent-reload-integrated-02.log. A prior Chromium run had timed out on
+the initial reply before refresh; agent-reload-browser-02.log and the final
+integrated run passed. The scoped lookup suite passed five tests, the
+reconciliation store three, Codex adapter seven and managed host six.
+See agent-reload-01.log (storage only; its later queue assertion was fixed),
+agent-reload-storage-01.log, agent-reload-clippy-02.log and
+agent-reload-managed-01.log. Strict Clippy and format checks passed.
+
+Export 49 at b5bfd06 passed 534 tests with 22 opt-in skips, 28 independent
+manifests and 6,734 source checksums. The first 49 journeys passed before
+a local command timeout on watch unsubscribe. All 17 remaining journeys
+including that case passed on the same export and binaries. See
+community-49-b5bfd06.log and community-49-b5bfd06-retry.log. GitHub's
+dependency submission 49847728359 passed both jobs. The next core run
+49852900911 failed at a tunnel fixture where a foreground sleep could
+delay TERM handling until the kill deadline. The helper now waits in the
+shell and writes to a descriptor opened before readiness. The original
+deadline and process-exit assertions remain. All three cases and 40 more
+shutdown runs passed in tunnel-term-race-02.log.
+
 Community export 48 at 73aadf8 passed 529 Rust tests with 22 opt-in skips,
 66 offline journeys (including the graphical clone wire), 28 independent
 manifests and 6,731 source checksums. See community-48-73aadf8.log.

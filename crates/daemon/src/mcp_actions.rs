@@ -2,7 +2,6 @@
 use super::*;
 use crate::access::{Origin, Principal};
 use pilsner_runtime::SendBehavior;
-use std::sync::atomic::Ordering;
 
 pub(super) fn handles(action: &str) -> bool {
     matches!(
@@ -365,20 +364,8 @@ impl Host {
                 .await?;
 
             if let Some((worker, _dispatch)) = &worker {
-                worker.replacing.store(false, Ordering::SeqCst);
-                worker.closing.send_replace(true);
                 drop(workers);
-                // Keep the dispatch lock until the provider has exited and the
-                // driver has committed all its events. No next turn can claim.
-                worker
-                    .runtime
-                    .shutdown()
-                    .await
-                    .or_else(|error| match error {
-                        pilsner_runtime::RuntimeError::Closed => Ok(()),
-                        error => Err(error),
-                    })?;
-                worker.finished.notified().await;
+                worker.drain().await?;
 
                 let target = id.to_owned();
                 let delivery = self.completion_delivery();

@@ -64,6 +64,13 @@ or `stop --all`. An inherited workspace still limits a bulk stop. Use
 `pilsner agent archive ID_OR_PREFIX` to archive an idle agent. Add `--force`
 to interrupt an active turn first; queued prompts stay on hold after restore.
 
+Use `pilsner agent reload ID_OR_PREFIX_OR_TITLE` to interrupt a turn and
+reload a saved conversation. This holds queued prompts, preserves the
+session and reports the visible timeline size. Reloading an archived agent
+leaves its workspace archived. A subsequent prompt resumes the provider.
+For eligible Codex threads, reload also looks for complete new text turns
+in the provider's saved history. See [history checks](docs/protocol.md).
+
 Use `pilsner agent update ID --name "Review" --label team=qa` to rename an
 agent and merge labels. Set `--thinking ID` in a separate update.
 `pilsner logs ID --tail 20 --follow` shows recent history and follows new

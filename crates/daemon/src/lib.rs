@@ -4,6 +4,7 @@ mod activity;
 mod agent_completion;
 mod agent_config;
 mod agent_lifecycle;
+mod agent_reload;
 mod agent_sender;
 mod agent_switch;
 mod attachments;
@@ -129,6 +130,7 @@ struct Host {
     events: broadcast::Sender<Value>,
     presence: attention::Presence,
     workers: Mutex<HashMap<String, execution::Worker>>,
+    agent_reloads: agent_reload::Reloads,
     terminals: pilsner_terminal_bridge::TerminalCatalog,
     terminal_activity: Arc<terminal_activity::Monitor>,
     script_ports: Arc<Mutex<scripts::Ports>>,
@@ -236,6 +238,7 @@ pub async fn serve_with_policy(
         events: broadcast::channel(1024).0,
         presence: Default::default(),
         workers: Mutex::new(HashMap::new()),
+        agent_reloads: Default::default(),
         terminals: Default::default(),
         terminal_activity: Default::default(),
         script_ports: Default::default(),

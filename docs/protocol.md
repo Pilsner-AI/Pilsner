@@ -342,9 +342,34 @@ Native recovery actions are `agent.rewind.status` and
 Use `fetch_agent_history_request` with `filter.workspaceId`, `archivedOnly`
 and `excludeSubagents` for the workspace archive. Pass `pageInfo.nextCursor`
 as `page.cursor` with the original filters and sort. Pages contain at most
-200 entries. `refresh_agent_request` makes an archived agent active again
-and returns `agent_refreshed`. The provider resumes on the next prompt.
-Archive and restore operate on agents in active workspaces.
+200 entries. Archive and the original `agent.restore` operate in active
+workspaces.
+
+`refresh_agent_request` takes an exact `agentId` and `requestId`. The
+correlated `status` reply includes `agent_refreshed`, the agent ID and
+`timelineSize` (visible rows, with adjacent deltas merged). Errors return
+`rpc_error` with `agent_refresh_failed`. With `pilsnerAgentReload`, the
+`agent.reload` RPC accepts `{"args":{"id":"ID, prefix or title"}}` and
+optional launch `agent` and `workspace` bindings. It returns `agentId`,
+`status: "reloaded"` and `timelineSize`. The caller must have read and
+resume permission plus any required stop and restore permissions.
+
+Concurrent requests share a reload. The host holds queued prompts, drains
+the old runtime, and reopens the conversation without restoring its
+workspace. No prompt is submitted. The next explicit prompt starts the
+runtime using the saved session. The host admits up to eight simultaneous
+agent reloads and four pending replies per connection. Heartbeats and
+other requests continue during provider reads.
+
+For a saved, idle Codex session with an empty queue and a verifiable local
+history, the host can read up to 256 completed text exchanges under one
+15-second deadline. Both legacy and paginated responses must preserve
+the original thread, turn IDs, prompts and response text. Only an exact
+extension can append. A mismatched prefix or stale comparison returns
+`historyDiverged: true` on the graphical reply. An unreadable, incomplete
+or unsupported history leaves local rows intact. This does not import
+tool-rich transcripts, create missing sessions or recover other providers'
+external activity.
 
 When `archiveHeads` is advertised, use `workspace.archive.sync.request`
 with empty args or `agent.archive.sync.request` with `args.workspaceId`.

@@ -100,6 +100,63 @@ fn identifiers_prefer_exact_ids_then_literal_prefixes_then_titles() -> anyhow::R
 }
 
 #[test]
+fn workspace_filters_every_agent_selector_before_reporting_ambiguity() -> anyhow::Result<()> {
+    let mut f = Fixture::new()?;
+    let mut outside = f.db.workspace(&f.workspace)?;
+    outside.id.clear();
+    outside.name = "outside".into();
+    let outside = f.db.create_workspace("outside-workspace", outside)?.id;
+    let local = "agt_12345000000000000000000000000000";
+    let external = "agt_12399000000000000000000000000000";
+    f.add(local, "Report", "idle", false, false)?;
+    f.raw.execute(
+        "INSERT INTO agents(id,workspace_id,provider,title,status,background)
+         VALUES (?1,?2,'codex','Report','idle',0)",
+        params![external, outside],
+    )?;
+    f.add("named-like-id", external, "idle", false, false)?;
+
+    let scope = Some(f.workspace.as_str());
+    assert_eq!(f.db.resolve_scoped_agent_id("Report", scope)?, local);
+    assert_eq!(f.db.resolve_scoped_agent_id("agt_123", scope)?, local);
+    assert_eq!(f.db.resolve_scoped_agent_id(local, scope)?, local);
+    assert_eq!(
+        f.db.resolve_scoped_agent_id("Report", Some(&outside))?,
+        external
+    );
+    for missing in [
+        external,
+        "agt_12399",
+        "agt_00000000000000000000000000000000",
+    ] {
+        assert_eq!(
+            f.db.resolve_scoped_agent_id(missing, scope)
+                .unwrap_err()
+                .to_string(),
+            format!("Agent not found: {missing}"),
+        );
+    }
+
+    let local_duplicate = "agt_12346000000000000000000000000000";
+    f.add(local_duplicate, "Report", "idle", false, false)?;
+    for ambiguous in ["Report", "agt_123"] {
+        let error =
+            f.db.resolve_scoped_agent_id(ambiguous, scope)
+                .unwrap_err()
+                .to_string();
+        assert!(error.contains("ambiguous"));
+        assert!(!error.contains("agt_1239"));
+    }
+    assert!(
+        f.db.resolve_agent_id("Report")
+            .unwrap_err()
+            .to_string()
+            .contains("agt_1239")
+    );
+    Ok(())
+}
+
+#[test]
 fn reads_streamed_completion_and_failure_without_reusing_an_earlier_reply() -> anyhow::Result<()> {
     let mut f = Fixture::new()?;
     f.add("finish", "Finish", "running", false, false)?;

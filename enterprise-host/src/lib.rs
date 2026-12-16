@@ -216,7 +216,9 @@ impl Deployment {
             }
         };
         let config = match method {
-            "agent.create" | "agent.turn" | "agent.configure.effective" => Some(args),
+            "agent.create" | "agent.turn" | "agent.configure.effective" | "agent.history.read" => {
+                Some(args)
+            }
             "agent.create.request" | "create_agent_request" => Some(&args["config"]),
             "workspace.create.request" if args["agent"].is_object() => {
                 Some(&args["agent"]["config"])
@@ -422,6 +424,8 @@ fn classify(method: &str) -> Option<Action> {
         | "agent.archive"
         | "archive_agent_request" => Action::WorkspaceArchive,
         "agent.restore"
+        | "agent.reload"
+        | "agent.history.read"
         | "refresh_agent_request"
         | "workspace.restore"
         | "workspace.archive.undo.request"

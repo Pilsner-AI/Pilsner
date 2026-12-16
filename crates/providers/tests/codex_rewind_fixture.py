@@ -8,6 +8,28 @@ source = "fixture-original"
 fork_id = "fixture-fork"
 turns = [{"id": f"turn-{i}", "status": "completed"} for i in range(1, 4)]
 threads = {source: turns}
+history_mode = mode.startswith("history-")
+paged_history = mode in ("history-pages", "history-cursor", "history-missing-item",
+                         "history-open-item", "history-undated-item")
+if history_mode:
+    turns = [
+        {
+            "id": f"turn-{i}",
+            "status": "completed",
+            "items": [
+                {"id": f"user-{i}", "type": "userMessage", "content": [{"type": "text", "text": f" Prompt {i}\n"}]},
+                {"id": f"reply-{i}", "type": "agentMessage", "text": f"Reply {i}\r\n"},
+            ],
+        }
+        for i in range(1, 3)
+    ]
+    threads[source] = turns
+    if mode == "history-incomplete":
+        turns[1]["status"] = "inProgress"
+    if mode == "history-tool":
+        turns[1]["items"][1]["type"] = "commandExecution"
+    if mode == "history-text-limit":
+        turns[1]["items"][1]["text"] = "x" * (64 * 1024 + 1)
 
 with open(os.environ["CODEX_REWIND_FIXTURE_LOG"], "a", encoding="utf-8") as journal:
     for line in sys.stdin:
@@ -27,6 +49,16 @@ with open(os.environ["CODEX_REWIND_FIXTURE_LOG"], "a", encoding="utf-8") as jour
                 "historyMode": "paginated" if mode == "paginated" else "legacy",
                 "status": {"type": "active" if mode == "active" else "idle"},
             }
+            if history_mode:
+                assert tid == source
+                if paged_history:
+                    thread["historyMode"] = "paginated"
+                    assert not p["includeTurns"]
+                else:
+                    # Older app servers do not advertise a history mode.
+                    del thread["historyMode"]
+                if mode == "history-other-thread":
+                    thread["id"] = "fixture-found-a-different-thread"
             if tid == fork_id:
                 thread["forkedFromId"] = source
             if p["includeTurns"]:
@@ -37,6 +69,24 @@ with open(os.environ["CODEX_REWIND_FIXTURE_LOG"], "a", encoding="utf-8") as jour
             offset = int(p.get("cursor", "0"))
             items = threads[p["threadId"]]
             reply = {"data": items[offset : offset + 1], "nextCursor": str(offset + 1) if offset + 1 < len(items) else None}
+        elif method == "thread/items/list":
+            assert paged_history
+            assert p["threadId"] == source and p["sortDirection"] == "asc"
+            offset = int(p.get("cursor", "0"))
+            items = [
+                {"turnId": turn["id"], "item": item, "completedAtMs": 42}
+                for turn in turns for item in turn["items"]
+            ]
+            if mode == "history-missing-item":
+                items.pop()
+            elif mode == "history-open-item":
+                items[-1]["completedAtMs"] = None
+            elif mode == "history-undated-item":
+                del items[-1]["completedAtMs"]
+            cursor = str(offset + 1) if offset + 1 < len(items) else None
+            if mode == "history-cursor":
+                cursor = "1"
+            reply = {"data": items[offset : offset + 1], "nextCursor": cursor}
         elif method == "config/read":
             assert mode in ("custom", "custom-config-error")
             assert p == {"cwd": os.getcwd()}
@@ -72,4 +122,7 @@ with open(os.environ["CODEX_REWIND_FIXTURE_LOG"], "a", encoding="utf-8") as jour
             reply = {"thread": {"id": fork_id}}
         else:
             raise AssertionError(f"Unexpected request: {method}")
+        if mode == "history-truncated" and method == "thread/read" and p["includeTurns"]:
+            print(json.dumps({"id": frame["id"], "result": reply}), end="", flush=True)
+            sys.exit(0)
         print(json.dumps({"id": frame["id"], "result": reply}), flush=True)

@@ -871,6 +871,40 @@ impl Store {
         Ok(terminal)
     }
 
+    /// Restoring the conversation does not restore or start its workspace.
+    /// The caller has drained the worker and held its old queue. A newer
+    /// submission must win rather than being reset to idle.
+    pub fn finish_agent_reload(&mut self, agent: &str) -> Result<Agent> {
+        self.0.query_row(
+            "UPDATE agents SET status='idle',archived=0,archived_at=NULL,deferred_finish_at=NULL
+             WHERE id=?1 AND internal=0 AND status NOT IN ('running','initializing')
+               AND NOT EXISTS(SELECT 1 FROM queue WHERE agent_id=?1
+                   AND (dispatch NOT IN ('pending','imported') OR held=0))
+               AND NOT EXISTS(SELECT 1 FROM rewinds WHERE agent_id=?1 AND status IN ('pending','unknown'))
+             RETURNING *",
+            [agent], records::agent
+        ).optional()?.context("agent changed during reload")
+    }
+
+    /// Read only active event kinds in sequence order. A long transcript
+    /// must not be deserialized just to report its visible length.
+    pub fn visit_timeline_kinds(
+        &self,
+        agent: &str,
+        mut visit: impl FnMut(i64, &str, bool),
+    ) -> Result<()> {
+        let mut statement = self.0.prepare_cached(
+            "SELECT seq,kind,CASE WHEN kind IN ('assistant_message','text_delta','reasoning_delta')
+             THEN json_type(data,'$.text') IS 'text' ELSE 0 END
+             FROM timeline WHERE agent_id=?1 AND retired_by IS NULL ORDER BY seq",
+        )?;
+        let mut rows = statement.query([agent])?;
+        while let Some(row) = rows.next()? {
+            visit(row.get(0)?, row.get_ref(1)?.as_str()?, row.get(2)?);
+        }
+        Ok(())
+    }
+
     pub fn archive_agent(&mut self, agent: &str, archived: bool) -> Result<Agent> {
         self.0
             .query_row(

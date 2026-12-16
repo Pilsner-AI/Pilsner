@@ -835,6 +835,7 @@ impl Host {
                         .await?
                 ))
             }
+            "agent.reload" => self.reload_agent(&principal, args, false).await,
             method if agent_lifecycle::handles(method) => {
                 self.agent_lifecycle(&principal, method, args).await
             }

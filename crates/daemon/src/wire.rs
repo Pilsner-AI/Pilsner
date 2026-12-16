@@ -236,6 +236,7 @@ async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<Admission> {
         "pilsnerPermissionOptions",
         "pilsnerPermissionQuestionInspect",
         "pilsnerAgentLifecycle",
+        "pilsnerAgentReload",
         "daemonConfigReload",
         "pilsnerReloadReport",
         "agentDetach",
@@ -596,21 +597,31 @@ async fn handle(
             }
             Ok(frame(&kind.replace("request", "response"), payload))
         }
-        "archive_agent_request" | "refresh_agent_request" => {
-            let id = super::dispatch::string(m, "agentId")?;
-            let archive = kind == "archive_agent_request";
-            let method = if archive {
-                "agent.archive"
-            } else {
-                "agent.restore"
-            };
-            let result = h.dispatch(principal, method, json!({"id":id}), key).await;
+        "refresh_agent_request" => {
+            let result = h
+                .reload_agent(principal, json!({"args":{"id":m["agentId"]}}), true)
+                .await;
             Ok(match result {
-                Ok(receipt) if archive => frame(
+                Ok(mut receipt) => {
+                    receipt["status"] = json!("agent_refreshed");
+                    frame("status", receipt)
+                }
+                Err(e) => frame(
+                    "rpc_error",
+                    json!({"requestType":kind,"code":"agent_refresh_failed","error":e.to_string()}),
+                ),
+            })
+        }
+        "archive_agent_request" => {
+            let id = super::dispatch::string(m, "agentId")?;
+            let result = h
+                .dispatch(principal, "agent.archive", json!({"id":id}), key)
+                .await;
+            Ok(match result {
+                Ok(receipt) => frame(
                     "agent_archived",
                     json!({"agentId":id, "archivedAt":receipt["archivedAt"]}),
                 ),
-                Ok(_) => frame("status", json!({"status":"agent_refreshed", "agentId":id})),
                 Err(e) => frame(
                     "rpc_error",
                     json!({"requestType":kind,"error":e.to_string()}),
@@ -867,6 +878,7 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
     let mut speech = tokio::task::JoinSet::<Value>::new();
     let mut probes = tokio::task::JoinSet::<Value>::new();
     let mut project_requests = tokio::task::JoinSet::<Value>::new();
+    let mut reloads = tokio::task::JoinSet::<Value>::new();
     let mut project_list = tokio::task::JoinSet::<Value>::new();
     let icon_snapshots = project_icons::Snapshots::default();
     let mut status_requests = tokio::task::JoinSet::<(Value, Value)>::new();
@@ -937,6 +949,10 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                 if authorized("project.list.request",&Value::Null).is_err() || send(&mut ws,frame).await.is_err(){break;}
             },
             result=project_requests.join_next(),if !project_requests.is_empty()=>{
+                let Some(Ok(frame))=result else{break};
+                if authorized("connect", &Value::Null).is_err() || send(&mut ws,frame).await.is_err(){break;}
+            },
+            result=reloads.join_next(),if !reloads.is_empty()=>{
                 let Some(Ok(frame))=result else{break};
                 if authorized("connect", &Value::Null).is_err() || send(&mut ws,frame).await.is_err(){break;}
             },
@@ -1251,19 +1267,38 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                         }
                         // These RPCs authorize the resolved resource in dispatch.
                         let rpc = m["type"] == "pilsner.request";
-                        let resolves_resource = rpc && (agent_lifecycle::handles(method) || matches!(method, "agent.status" | "agent.update" | "agent.activity" | "agent.logs.resolve" | "agent.send.scoped")
+                        let resolves_resource = rpc && (agent_lifecycle::handles(method) || matches!(method, "agent.status" | "agent.update" | "agent.activity" | "agent.logs.resolve" | "agent.send.scoped" | "agent.reload")
                             || terminals::handles(method) || mcp_create::handles(method)
                             || mcp_actions::handles(method) || mcp_permissions::handles(method)
                             || change_request_watches::handles(method)
                             || workspace_actions::handles(method) || schedules::mcp_resolves_resource(method));
                         // MCP schedule aliases use the same checks as graphical requests.
                         let policy_method = if rpc { schedules::mcp_kind(method).unwrap_or(method) } else { method };
-                        let resolved_on_wire = !rpc && matches!(method, "agent.detach.request" | "workspace.setup.run.request");
+                        let resolved_on_wire = !rpc && matches!(method, "agent.detach.request" | "workspace.setup.run.request" | "refresh_agent_request");
                         if !resolves_resource && !resolved_on_wire && let Err(e)=authorized(policy_method,input){
                             if send(&mut ws,protocol_error(&m["requestId"],&e.to_string())).await.is_err(){break;}
                             continue;
                         }
                         let kind=m["type"].as_str().unwrap_or("");
+                        // A provider history read must not block this socket's
+                        // subscriptions, control replies or heartbeat.
+                        if kind=="refresh_agent_request" || (rpc && method=="agent.reload") {
+                            let id = &m["requestId"];
+                            if !id.as_str().is_some_and(|id| !id.is_empty() && id.len()<=256) || text.len()>8192 {
+                                if send(&mut ws,protocol_error(&Value::Null,"Invalid agent reload request")).await.is_err(){break;}
+                            } else if reloads.len()>=4 {
+                                if send(&mut ws,protocol_error(id,"Agent reloads are busy")).await.is_err(){break;}
+                            } else {
+                                let h = h.clone();
+                                let principal = principal.clone();
+                                let request = m.clone();
+                                reloads.spawn(async move {
+                                    handle(&h,&principal,&request,&mut HashSet::new(),false,false).await
+                                        .unwrap_or_else(|e|protocol_error(&request["requestId"], &e.to_string()))
+                                });
+                            }
+                            continue;
+                        }
                         if kind=="wait_for_finish_request" {
                             if waits.register(&h,&principal,&mut ws,m).await.is_err(){break;}
                             continue;

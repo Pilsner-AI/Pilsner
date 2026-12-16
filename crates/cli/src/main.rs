@@ -6,6 +6,7 @@ mod agent_list;
 mod agent_logs;
 mod agent_mode;
 mod agent_open;
+mod agent_reload;
 mod agent_send;
 mod agent_update;
 mod daemon_config;
@@ -361,6 +362,12 @@ enum Agent {
     Open(agent_open::Open),
     Stop(agent_lifecycle::Stop),
     Archive(agent_lifecycle::Archive),
+    /// Reload an agent by restarting its underlying process.
+    Reload {
+        /// Agent ID, unique prefix, or name.
+        #[arg(value_name = "ID-OR-NAME")]
+        id: String,
+    },
     Restore {
         id: String,
     },
@@ -572,6 +579,7 @@ async fn execute(mut cli: Cli) -> Result<()> {
                         | Agent::Update(_)
                         | Agent::Stop(_)
                         | Agent::Archive(_)
+                        | Agent::Reload { .. }
                         | Agent::Logs(_)
                         | Agent::Send(_)
                         | Agent::Wait(_)
@@ -676,6 +684,16 @@ async fn execute(mut cli: Cli) -> Result<()> {
                 &home,
                 cli.host.as_deref(),
                 agent_lifecycle::Command::Archive(op),
+                lifecycle_format,
+                cli.key.as_deref(),
+            )
+            .await;
+        }
+        Command::Agent(Agent::Reload { id }) => {
+            return agent_reload::execute(
+                &home,
+                cli.host.as_deref(),
+                &id,
                 lifecycle_format,
                 cli.key.as_deref(),
             )
@@ -1025,7 +1043,7 @@ async fn connected(
                 ensure!(config != json!({}), "specify at least one provider setting");
                 ("agent.configure", json!({"agentId":id,"config":config}))
             }
-            Agent::Stop(_) | Agent::Archive(_) => unreachable!(),
+            Agent::Stop(_) | Agent::Archive(_) | Agent::Reload { .. } => unreachable!(),
             Agent::Restore { id } => ("agent.restore", json!({"id":id})),
             Agent::Logs(_) => unreachable!(),
             Agent::Rewind(command) => match command {

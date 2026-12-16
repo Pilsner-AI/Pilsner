@@ -8,6 +8,8 @@ mod automation_directory;
 pub use annotations::{agent_labels, entity_metadata, normalized_title};
 pub use archive::ArchiveHead;
 mod backup;
+mod codex_history;
+pub use codex_history::{CodexHistoryCursor, SavedCodexTurn};
 mod diagnostics;
 mod directory;
 mod project_clone;

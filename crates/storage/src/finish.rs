@@ -14,12 +14,23 @@ const MAX_ERROR_BYTES: usize = 8192;
 
 impl Store {
     pub fn resolve_agent_id(&self, identifier: &str) -> Result<String> {
+        self.resolve_scoped_agent_id(identifier, None)
+    }
+
+    pub fn resolve_scoped_agent_id(
+        &self,
+        identifier: &str,
+        workspace: Option<&str>,
+    ) -> Result<String> {
         let value = identifier.trim();
         ensure!(!value.is_empty(), "Agent identifier cannot be empty");
         if let Some(id) = self
             .0
-            .prepare_cached("SELECT id FROM agents WHERE id=?1 AND internal=0")?
-            .query_row([value], |row| row.get(0))
+            .prepare_cached(
+                "SELECT id FROM agents WHERE id=?1 AND internal=0
+                 AND (?2 IS NULL OR workspace_id=?2)",
+            )?
+            .query_row(params![value, workspace], |row| row.get(0))
             .optional()?
         {
             return Ok(id);
@@ -33,15 +44,19 @@ impl Store {
         let upper = prefix_end(value);
         let prefixes: Vec<String> = if let Some(upper) = upper.as_ref() {
             self.0
-                .prepare_cached("SELECT id FROM agents WHERE id>=?1 AND id<?2 AND internal=0 ORDER BY id LIMIT 6")?
-                .query_map(params![value, upper], |row| row.get(0))?
+                .prepare_cached(
+                    "SELECT id FROM agents WHERE id>=?1 AND id<?2 AND internal=0
+                     AND (?3 IS NULL OR workspace_id=?3) ORDER BY id LIMIT 6",
+                )?
+                .query_map(params![value, upper, workspace], |row| row.get(0))?
                 .collect::<rusqlite::Result<_>>()?
         } else {
             self.0
                 .prepare_cached(
-                    "SELECT id FROM agents WHERE id>=?1 AND internal=0 ORDER BY id LIMIT 6",
+                    "SELECT id FROM agents WHERE id>=?1 AND internal=0
+                     AND (?2 IS NULL OR workspace_id=?2) ORDER BY id LIMIT 6",
                 )?
-                .query_map([value], |row| row.get(0))?
+                .query_map(params![value, workspace], |row| row.get(0))?
                 .collect::<rusqlite::Result<_>>()?
         };
         if let Some(id) = unique(value, "identifier", prefixes)? {
@@ -51,9 +66,10 @@ impl Store {
         let titles = self
             .0
             .prepare_cached(
-                "SELECT id FROM agents WHERE title=?1 AND internal=0 ORDER BY id LIMIT 6",
+                "SELECT id FROM agents WHERE title=?1 AND internal=0
+                 AND (?2 IS NULL OR workspace_id=?2) ORDER BY id LIMIT 6",
             )?
-            .query_map([value], |row| row.get(0))?
+            .query_map(params![value, workspace], |row| row.get(0))?
             .collect::<rusqlite::Result<_>>()?;
         unique(value, "title", titles)?.ok_or_else(|| anyhow::anyhow!("Agent not found: {value}"))
     }

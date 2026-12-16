@@ -264,6 +264,8 @@ try {
     ).requestId
   );
   assert.equal(restored.type, "status", JSON.stringify(restored));
+  assert.equal(restored.payload.timelineSize, 2, JSON.stringify(restored));
+  assert.notEqual(restored.payload.historyDiverged, true);
   assert.equal(
     restored.payload.status,
     "agent_refreshed",
@@ -328,6 +330,13 @@ try {
     )
   );
   console.error("Native fixture:", nativeLog());
+  console.error(
+    "Timeline frames:",
+    replies
+      .filter(({ type }) => /timeline|agent_stream|agent_update/.test(type))
+      .slice(-24)
+      .map(({ type, payload }) => [type, payload?.seq, payload?.event?.type, payload?.entries?.length])
+  );
   if (page && !page.isClosed())
     console.error((await page.locator("body").innerText()).slice(0, 2500));
   const log = join(home, "logs/daemon.log");

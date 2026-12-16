@@ -10,17 +10,19 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M5.05 Manual project inputs | Pending | Coordinator | Project discovery, revision-pinned answers, standalone shadowing, dispatch-only fallback, cancellation and replay passed locally. Dynamic routing and live qualification remain. |
 | M2.01, M2.17 Project clone | Pending | Coordinator | Linux CLI, wire, Chromium, policy denial, disconnect, graceful shutdown and replay passed using local Git. Verify live GitHub, more remotes and native platforms. |
 | M2.01, M2.20 Repository picker | Pending | Coordinator | Recent repositories, search, SSH selection, private ranking and denial passed on Linux with synthetic gh. Qualify a live test account and native clients. |
-| M2.05, M2.17 Agent reload | Active | Coordinator, CLI and journey workers | Interrupt once, hold queued work and recover the session and timeline through CLI and graphical refresh. Test scoped selection, concurrent requests and restart. |
-| M0.08 Clone CI routing | Active | Coordinator | Run 49847728216 used a Rust-only image without Node. The corrected route and clone journey passed locally in clone-ci-routing-01.log; verify the next main run. |
+| M2.05, M2.17 Agent reload | Pending | Coordinator | Scoped CLI, interruption, held queue, concurrent graphical recovery and plain text Codex suffix passed. Qualify native accounts, tool-rich and other provider histories. |
+| M2.17 Agent run | Active | Coordinator, CLI and journey workers | Add scoped launch, explicit output, title, label and wait deadline support with raw receipt compatibility; verify denial and keyed replay. |
+| M2.20 Watch storage | Active | Coordinator | Move checkpoint disk waits off async workers. Verify ordering, cancellation, restart and unsubscribe. |
+| M0.08 CI | Active | Coordinator | Clone moved to Node job in 1a48970. Run 49852900911 hit the tunnel TERM fixture race. Fix 831eefc passed all three cases and 40 repeats. Verify the next main run. |
 | M5.16 Hub CLI | Pending | Coordinator | Local sign-in, interactive runs, guided mode selection, exact connector grants and restart passed. Qualify native providers, legacy workflows and live services. |
 | M5.03, M5.04 Hub enrollment | Pending | Coordinator | One-use tokens, permission revisions, job interruption, stale connector exit and lost replies passed on Linux. Qualify remote targets, upstream daemon socket and other OS credential stores. |
 | M5.05 Public API | Pending | Coordinator | Project model, mode and thinking choices passed across revisions, restart and dispatch on SQLite and PostgreSQL. Provider-backed resource discovery remains open. |
 | M3.11, M9.02 Terminal response | Pending | Coordinator | Loaded browser DOM p95 33.9 ms and instrumented repeat 33.1 ms; all 2,020 deltas preserved on each. Qualify installed desktop presentation. |
 | M9.12 App branding | Pending | Coordinator | Approved glass assets passed 27 client checks and deterministic regeneration. Check native Windows/macOS packaging and Xcode compilation. |
 | M3.11 Terminal attention | Pending | Coordinator | Linux controlled PTYs and surviving worker passed. Verify installed provider hooks, other native platforms and OS notifications. |
-| M0.09 Dependency remediation | Active | Coordinator | At 62bcd51, 40 alerts remain, 22 high from tar. Keep #67 and #40/#41 unmerged pending compatible parent and client upgrades. |
+| M0.09 Dependency remediation | Active | Coordinator | At 73aadf8, 40 alerts remain. Of 22 high, 21 are tar and one is decode-uri-component. Keep #67 and #40/#41 unmerged pending compatible parent and client upgrades. |
 | M3.18 Project icons | Pending | Coordinator | Automatic revision, cached absence, paired bytes, custom priority and restart passed. Verify larger trees, mobile UI and remaining formats. |
-| M9.10 Community export | Active | Coordinator | Export 48 at 73aadf8 passed: 529 tests, 66 journeys and 6,731 source checksums. Repeat with the repository picker. |
+| M9.10 Community export | Active | Coordinator | Export 49 at b5bfd06 passed 534 tests and 66 journeys with one retry; 6,734 source checksums. Repeat with reload. |
 | M2.01 Graphical project registration | Pending | Coordinator | Exact roots, concurrent registration, Git initialization, pasted GitHub URL and policy replay passed. Desktop folder dialog, other platforms and live qualification remain. |
 | M2.19, M3.18 Project settings | Pending | Coordinator | Linux Chromium and Rust checks passed. Verify mobile and other native platforms. |
 | M2.01 Project suggestions | Pending | Coordinator | Opt-in Unix Codex snapshot passed. Other providers, native catalogs and non-Unix hosts remain open. |

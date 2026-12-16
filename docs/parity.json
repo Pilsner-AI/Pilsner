@@ -1635,9 +1635,17 @@
     "capability": "agent/reload.ts",
     "source": "paseo/packages/cli/src/commands/agent/reload.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/agent_reload.rs",
+      "crates/daemon/src/agent_reload.rs",
+      "crates/daemon/tests/agent_reload.rs",
+      "crates/providers/src/codex_history.rs",
+      "crates/storage/src/codex_history.rs",
+      "tests/agent_reload_history_journey.py",
+      "tests/agent_reload_cli_journey.py"
+    ]
   },
   {
     "id": "CLI-C1092B9D795B",
@@ -12090,7 +12098,13 @@
     "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
-      "apps/workspace/scripts/smoke-agent-archive.mjs"
+      "apps/workspace/scripts/smoke-agent-archive.mjs",
+      "crates/daemon/src/agent_reload.rs",
+      "crates/daemon/tests/agent_reload.rs",
+      "crates/providers/src/codex_history.rs",
+      "crates/storage/src/codex_history.rs",
+      "tests/agent_reload_history_journey.py",
+      "tests/agent_reload_cli_journey.py"
     ]
   },
   {

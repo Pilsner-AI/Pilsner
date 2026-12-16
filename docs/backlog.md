@@ -18,6 +18,11 @@ are not a percent-complete estimate.
 | M8 | Connect independent automatic fulfillment, customer onboarding/recovery and invoice workflows. Verify paid revisions and machine replacement across offline installations, Stripe test mode and end-to-end renewal/cancellation. No live purchases. |
 | M9 | Run all performance and durability gates, native OS/device qualification and signed update rehearsal. Close remaining parity and licensing evidence; verify the chosen glass branding, confirm pricing, seller and distribution before publishing. |
 
+Agent reload: qualify the native history reads with dedicated test accounts.
+Extend the verified prefix comparison beyond short, plain text Codex turns.
+Tool calls, steered turns, older imports without an acknowledged ID, native
+child sessions and other providers require separate mapping and tests.
+
 Terminal response: distinguish keydown to incoming binary echo, xterm DOM
 mutation and actual desktop presentation under load. Confirm on the installed
 client, including accelerated rendering and a slow consumer. The Linux DOM

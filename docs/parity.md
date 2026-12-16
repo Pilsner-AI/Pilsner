@@ -13,6 +13,14 @@ are out of scope; stock capabilities remain required.
 
 ## Running contract checks
 
+`tests/agent_reload_cli_journey.py` covers selectors, active interruption,
+preserved queue IDs and continuation after a restart. The companion
+`tests/agent_reload_history_journey.py` blocks a synthetic Codex read,
+uses another socket to reload and inspect the same agent, and compares
+raw history after replay and native divergence. Pass the CLI binary
+as the sole argument. The Chromium archive fixture checks the visible
+timeline count and same-thread continuation in a fresh browser profile.
+
 `python3 -B tests/project_clone_journey.py target/debug/pilsner` checks
 the CLI and graphical GitHub clone contracts against a disposable Git
 repository. `apps/workspace/scripts/smoke-project-onboarding.mjs` uses the

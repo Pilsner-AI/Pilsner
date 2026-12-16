@@ -1,6 +1,6 @@
 use pilsner_providers::{
-    CodexRewindEvidence, CodexRewindOutcome, LaunchRequest, Provider, rewind_codex,
-    verify_codex_source,
+    CodexHistoryTurn, CodexRewindEvidence, CodexRewindOutcome, LaunchRequest, Provider,
+    read_codex_history, rewind_codex, verify_codex_source,
 };
 use serde_json::Value;
 use std::{path::Path, time::Duration};
@@ -175,4 +175,76 @@ async fn resolves_custom_instructions_before_fork_and_does_not_write_on_config_e
             );
         }
     }
+}
+
+#[tokio::test]
+async fn reads_complete_text_turns_from_legacy_and_paginated_history_without_a_prompt() {
+    for mode in ["history-legacy", "history-pages"] {
+        let dir = tempfile::tempdir().unwrap();
+        let actual = read_codex_history(fixture(mode, dir.path())).await.unwrap();
+        let expected = (1..=2)
+            .map(|i| CodexHistoryTurn {
+                id: format!("turn-{i}"),
+                prompt: format!(" Prompt {i}\n"),
+                response: format!("Reply {i}\r\n"),
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(actual, expected);
+        let requests = requests(dir.path());
+        assert_history_only(&requests);
+        assert_eq!(
+            requests
+                .iter()
+                .filter(|v| v["method"] == "thread/read" && v["params"]["includeTurns"] == true)
+                .count(),
+            usize::from(mode == "history-legacy")
+        );
+        assert_eq!(
+            requests
+                .iter()
+                .filter(|v| v["method"] == "thread/items/list")
+                .count(),
+            if mode == "history-pages" { 4 } else { 0 }
+        );
+    }
+}
+
+#[tokio::test]
+async fn refuses_incomplete_ambiguous_or_oversized_history_without_writes() {
+    for mode in [
+        "history-other-thread",
+        "history-incomplete",
+        "history-tool",
+        "history-text-limit",
+        "history-cursor",
+        "history-missing-item",
+        "history-open-item",
+        "history-undated-item",
+        "history-truncated",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(
+            read_codex_history(fixture(mode, dir.path())).await.is_err(),
+            "{mode}"
+        );
+        assert_history_only(&requests(dir.path()));
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mut request = fixture("history-legacy", dir.path());
+    request.session_id = None;
+    assert!(read_codex_history(request).await.is_err());
+    assert!(!dir.path().join("requests.jsonl").exists());
+}
+
+fn assert_history_only(requests: &[Value]) {
+    assert!(requests.iter().all(|v| matches!(
+        v["method"].as_str(),
+        Some(
+            "initialize"
+                | "initialized"
+                | "thread/read"
+                | "thread/turns/list"
+                | "thread/items/list"
+        )
+    )));
 }

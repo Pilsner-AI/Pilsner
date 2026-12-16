@@ -1,3 +1,7 @@
+#[path = "codex_history.rs"]
+mod history_read;
+pub use history_read::{CodexHistoryTurn, read_codex_history};
+
 use crate::{LaunchRequest, Provider, ProviderError, codex_instructions, process};
 use serde_json::{Value, json};
 use std::{collections::HashSet, process::Stdio, time::Duration};
@@ -124,6 +128,7 @@ fn connect(request: &LaunchRequest) -> std::result::Result<(Child, Rpc), Provide
         output: BufReader::new(child.stdout.take().expect("provider spawn pipes stdout")),
         next_id: 1,
         write_started: false,
+        history_budget: None,
     };
     Ok((child, rpc))
 }
@@ -168,6 +173,7 @@ struct Rpc {
     output: BufReader<ChildStdout>,
     next_id: u64,
     write_started: bool,
+    history_budget: Option<usize>,
 }
 
 impl Rpc {
@@ -192,6 +198,14 @@ impl Rpc {
                 .map_err(|_| Failure::new("Codex app-server response could not be read"))?;
             if line.is_empty() {
                 return Err(Failure::new("Codex app-server disconnected"));
+            }
+            if let Some(remaining) = &mut self.history_budget {
+                *remaining = remaining.checked_sub(line.len()).ok_or_else(|| {
+                    Failure::new("Codex history exceeded the response byte limit")
+                })?;
+                if !line.ends_with(b"\n") {
+                    return Err(Failure::new("Codex history response was truncated"));
+                }
             }
             let frame: Value = serde_json::from_slice(&line)
                 .map_err(|_| Failure::new("Codex app-server returned invalid JSON"))?;

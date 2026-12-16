@@ -32,9 +32,16 @@ for line in sys.stdin:
         result = {"thread": {"id": thread}}
     elif method == "thread/read":
         assert params["threadId"] == thread
-        turns = [e["turn"] for e in map(json.loads, events.read_text().splitlines()) if e["method"] == "turn/start"]
-        result = {"thread": {"id": thread, "historyMode": "legacy", "status": {"type": "idle"},
-                             "turns": [{"id": turn, "status": "completed"} for turn in turns]}}
+        saved = {"id": thread, "historyMode": "legacy", "status": {"type": "idle"}}
+        if params["includeTurns"]:
+            turns = [e for e in map(json.loads, events.read_text().splitlines()) if e["method"] == "turn/start"]
+            saved["turns"] = [{"id": row["turn"], "status": "completed", "items": [
+                {"type": "userMessage", "id": "user-" + row["turn"],
+                 "content": [{"type": "text", "text": row["prompt"]}]},
+                {"type": "agentMessage", "id": "reply-" + row["turn"],
+                 "text": "Fixture received: " + row["prompt"]},
+            ]} for row in turns]
+        result = {"thread": saved}
     elif method == "turn/start":
         prompt = params["input"][0]["text"]
         assert params["threadId"] == thread

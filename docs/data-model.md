@@ -75,6 +75,15 @@ out of the agent directory and history. The history cursor contains the last
 row's ordering values and a digest of the filter, search and sort. A later
 restore does not move the boundary or invalidate unrelated pages.
 
+Agent reload counts active timeline rows from a read snapshot using
+event kinds and sequence adjacency, without transferring the transcript.
+Codex comparison is limited to the current provider segment. A native
+`turn/started` row ties each local turn to the saved thread and turn ID.
+Before appending an external suffix an immediate transaction rechecks
+the session, epoch, segment, head, workspace, queue revision and absence
+of active rewinds. Imported turns use the timeline append primitive so
+they do not settle live sends, raise attention or schedule the next turn.
+
 Each native usage update commits the latest public counters alongside its
 timeline row. Missing counters stay absent. A turn without a new sample keeps
 the previous agent snapshot, but never reports that sample as new turn usage.
