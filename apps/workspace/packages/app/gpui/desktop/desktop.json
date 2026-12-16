@@ -1,8 +1,8 @@
 {
-  "identifier": "sh.paseo.gpui",
+  "identifier": "app.pilsner.gpui",
   "icon": "../../../desktop/assets/icon.png",
   "window": {
-    "title": "Paseo",
+    "title": "Pilsner",
     "width": 1200,
     "height": 800,
     "titleBar": "hidden",

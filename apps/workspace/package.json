@@ -17,6 +17,8 @@
   ],
   "scripts": {
     "postinstall": "node scripts/postinstall-patches.mjs",
+    "test:gpui": "vitest run packages/app/gpui --maxWorkers=2 --testTimeout=30000",
+    "bundle:gpui": "node scripts/gpui-bundle.mjs",
     "build:app-deps": "concurrently --kill-others-on-fail --names client,highlight,audio --prefix-colors yellow,green,blue \"npm run build:client\" \"npm run build:highlight\" \"npm run build --workspace=@getpaseo/expo-two-way-audio\" && npm run build:plugin",
     "build:app-deps:clean": "concurrently --kill-others-on-fail --names protocol,relay,highlight,audio --prefix-colors cyan,magenta,green,blue \"npm run build:protocol:clean\" \"npm run build:relay:clean\" \"npm run build:highlight:clean\" \"npm run build --workspace=@getpaseo/expo-two-way-audio\" && npm run clean --workspace=@getpaseo/client && npm run build:only --workspace=@getpaseo/client && npm run build:plugin:clean",
     "build:client": "npm run build --workspace=@getpaseo/client",

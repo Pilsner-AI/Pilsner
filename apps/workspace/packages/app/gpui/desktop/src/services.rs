@@ -20,7 +20,7 @@ impl PaseoDesktop {
                     std::path::PathBuf::from(std::env::var("HOME").expect("HOME is set"))
                         .join(".local/share")
                 });
-            let dir = base.join("paseo-gpui");
+            let dir = base.join("pilsner-gpui");
             std::fs::create_dir_all(&dir).map_err(|e| ModuleError::new(e.to_string()))?;
             *guard = Some(
                 rusqlite::Connection::open(dir.join("replica.db"))

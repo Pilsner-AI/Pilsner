@@ -14,7 +14,7 @@ afterEach(() => {
 });
 
 test("File.write and writeAsStringAsync create missing cache parent directories on first write", async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "paseo-gpui-fs-"));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "pilsner-gpui-fs-"));
   tempDirs.push(root);
   const { Directory, File, Paths, writeAsStringAsync } = createFileSystem({
     fs,
@@ -22,19 +22,24 @@ test("File.write and writeAsStringAsync create missing cache parent directories 
     paths: { appCache: path.join(root, "cache"), appData: path.join(root, "data") },
   });
 
+  const legacy = path.join(root, "data/paseo-gpui/nested/note.txt");
+  fs.mkdirSync(path.dirname(legacy), { recursive: true });
+  fs.writeFileSync(legacy, "unrelated installation");
   const file = new File(new Directory(Paths.cache), "report.txt");
   expect(file.exists).toBe(false);
   file.write(new Uint8Array([65, 66, 67]));
   expect(file.exists).toBe(true);
   expect(await file.text()).toBe("ABC");
+  expect(fs.readFileSync(path.join(root, "cache/pilsner-gpui/report.txt"), "utf8")).toBe("ABC");
 
   const asyncUri = `${Paths.document}nested/note.txt`;
   await writeAsStringAsync(asyncUri, "hello");
   expect(fs.readFileSync(asyncUri.replace(/^file:\/\//, ""), "utf8")).toBe("hello");
+  expect(fs.readFileSync(legacy, "utf8")).toBe("unrelated installation");
 });
 
 test("overlapping createDownloadResumable transfers keep distinct targets and clean up failures", async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "paseo-gpui-dl-"));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "pilsner-gpui-dl-"));
   tempDirs.push(root);
   const { createDownloadResumable, Directory, File, Paths } = createFileSystem({
     fs,

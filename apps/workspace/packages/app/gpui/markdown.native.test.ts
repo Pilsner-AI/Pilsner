@@ -4,16 +4,16 @@ import path from "node:path";
 import { connectGpuiDriver, type GpuiDriver } from "./driver-client";
 import { decodeScreenshotPng, loadScreenshotPng, type ScreenshotPixels } from "./screenshot-png";
 
-const endpoint = process.env.PASEO_GPUI_TEST_URL;
-const token = process.env.PASEO_GPUI_TEST_TOKEN;
-const markdownFixture = process.env.PASEO_GPUI_TEST_SCENE === "markdown";
-const driverLogPath = process.env.PASEO_GPUI_DRIVER_LOG;
+const endpoint = process.env.PILSNER_GPUI_TEST_URL;
+const token = process.env.PILSNER_GPUI_TEST_TOKEN;
+const markdownFixture = process.env.PILSNER_GPUI_TEST_SCENE === "markdown";
+const driverLogPath = process.env.PILSNER_GPUI_DRIVER_LOG;
 
 let driver: GpuiDriver;
 
 beforeAll(async () => {
   if (!endpoint || !markdownFixture) return;
-  if (!token) throw new Error("PASEO_GPUI_TEST_TOKEN is required");
+  if (!token) throw new Error("PILSNER_GPUI_TEST_TOKEN is required");
   loadScreenshotPng();
   driver = await connectGpuiDriver({ endpoint, token, settleMs: 800 });
 });

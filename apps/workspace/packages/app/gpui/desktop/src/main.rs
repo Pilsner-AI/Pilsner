@@ -49,8 +49,8 @@ mod tests {
     use super::linux_window_icon;
 
     #[test]
-    fn linux_window_icon_decodes_canonical_paseo_png() {
-        let icon = linux_window_icon().expect("bundled Paseo Linux window icon should decode");
+    fn linux_window_icon_decodes_canonical_pilsner_png() {
+        let icon = linux_window_icon().expect("bundled Pilsner Linux window icon should decode");
         assert_eq!(icon.dimensions(), (128, 128));
     }
 }

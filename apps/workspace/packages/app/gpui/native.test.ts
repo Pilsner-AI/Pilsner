@@ -4,18 +4,18 @@ import path from "node:path";
 import { connectGpuiDriver, type DriverNode, type GpuiDriver } from "./driver-client";
 import { decodeScreenshotPng, loadScreenshotPng } from "./screenshot-png";
 
-// Runs against the actual Paseo bundle in the compiled GPUI app. Start with
+// Runs against the actual Pilsner bundle in the compiled GPUI app. Start with
 // RN_GPUI_TEST_DRIVER=1 and pass its loopback URL and token to this test.
-const endpoint = process.env.PASEO_GPUI_TEST_URL;
-const token = process.env.PASEO_GPUI_TEST_TOKEN;
-const appearanceFixture = process.env.PASEO_GPUI_TEST_SCENE === "appearance";
-const allowSend = process.env.PASEO_GPUI_TEST_ALLOW_SEND === "1";
+const endpoint = process.env.PILSNER_GPUI_TEST_URL;
+const token = process.env.PILSNER_GPUI_TEST_TOKEN;
+const appearanceFixture = process.env.PILSNER_GPUI_TEST_SCENE === "appearance";
+const allowSend = process.env.PILSNER_GPUI_TEST_ALLOW_SEND === "1";
 
 let driver: GpuiDriver;
 
 beforeAll(async () => {
   if (!endpoint) return;
-  if (!token) throw new Error("PASEO_GPUI_TEST_TOKEN is required");
+  if (!token) throw new Error("PILSNER_GPUI_TEST_TOKEN is required");
   if (appearanceFixture) loadScreenshotPng();
   driver = await connectGpuiDriver({ endpoint, token });
 });

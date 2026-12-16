@@ -239,10 +239,17 @@ const CASES = [
     label: "window layout",
     origin: path.join(APP_DIR, "src/utils/desktop-window.tsx"),
     specifier: "../window-layout",
-    gpui: path.join(APP_DIR, "src/window-layout/index.gpui.tsx"),
-    ios: path.join(APP_DIR, "src/window-layout/index.ios.tsx"),
+    gpui: path.join(APP_DIR, "src/window-layout/index.tsx"),
     native: path.join(APP_DIR, "src/window-layout/index.tsx"),
     web: path.join(APP_DIR, "src/window-layout/index.tsx"),
+  },
+  {
+    label: "window viewport provider",
+    origin: path.join(APP_DIR, "src/window-layout/index.tsx"),
+    specifier: "../shell-layout/viewport-provider",
+    gpui: path.join(APP_DIR, "src/shell-layout/viewport-provider.gpui.tsx"),
+    native: path.join(APP_DIR, "src/shell-layout/viewport-provider.native.tsx"),
+    web: path.join(APP_DIR, "src/shell-layout/viewport-provider.tsx"),
   },
 ];
 
@@ -265,7 +272,7 @@ describe("GPUI Metro platform rule", () => {
       ).toBe(item.gpui);
     }
 
-    // GPUI must resolve @/ alias specifiers for window chrome modules to .gpui.*.
+    // Window layout is shared. The viewport and chrome use platform adapters.
     for (const [alias, expected] of [
       [
         "@/desktop/window-chrome-host",
@@ -279,7 +286,11 @@ describe("GPUI Metro platform rule", () => {
         "@/components/desktop/caption-button",
         path.join(APP_DIR, "src/components/desktop/caption-button.gpui.tsx"),
       ],
-      ["@/window-layout", path.join(APP_DIR, "src/window-layout/index.gpui.tsx")],
+      ["@/window-layout", path.join(APP_DIR, "src/window-layout/index.tsx")],
+      [
+        "@/shell-layout/viewport-provider",
+        path.join(APP_DIR, "src/shell-layout/viewport-provider.gpui.tsx"),
+      ],
     ] as const) {
       const ctx = createResolutionContext(
         path.join(APP_DIR, "src/app/_layout.tsx"),
@@ -326,9 +337,7 @@ describe("GPUI Metro platform rule", () => {
           item.specifier,
           target.platform,
         ).filePath;
-        const expected =
-          target.platform === "ios" && "ios" in item && item.ios ? item.ios : item[target.expected];
-        expect(filePath, `${target.platform}: ${item.label}`).toBe(expected);
+        expect(filePath, `${target.platform}: ${item.label}`).toBe(item[target.expected]);
         expect(filePath).not.toContain(".gpui.");
       }
     }

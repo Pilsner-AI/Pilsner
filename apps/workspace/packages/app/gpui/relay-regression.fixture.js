@@ -4,7 +4,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { AppRegistry } from "react-native";
 import { HostRuntimeStore } from "../src/runtime/host-runtime";
 
-AppRegistry.registerComponent("Paseo", () => () => null);
+AppRegistry.registerComponent("Pilsner", () => () => null);
 
 // The native test supplies a pairing link and the hostname its daemon reports,
 // per daemon, before loading this bundle.
