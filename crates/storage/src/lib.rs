@@ -38,6 +38,7 @@ mod session_metadata;
 pub use search::{IndexCursor, IndexReplay, IndexText};
 pub use session_metadata::{CodexThreadMetadata, codex_thread_metadata};
 mod turns;
+mod upload_references;
 mod whole_turns;
 mod workspace_actions;
 mod workspace_labels;
