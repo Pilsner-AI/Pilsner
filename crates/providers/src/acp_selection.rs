@@ -204,23 +204,43 @@ pub fn acp_model_selector(options: &Value) -> Option<&Value> {
         .filter(|option| option["type"] == "select")
 }
 
+fn choices(option: &Value) -> impl Iterator<Item = &str> {
+    option["options"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|item| {
+            item["options"]
+                .as_array()
+                .map_or_else(|| std::slice::from_ref(item), Vec::as_slice)
+        })
+        .filter_map(|item| item["value"].as_str())
+}
+
+fn accepts(option: &Value, value: &str) -> bool {
+    option["currentValue"] == value || choices(option).any(|choice| choice == value)
+}
+
+/// Prefer effort levels in the catalog, while retaining stored toggles at launch.
+pub fn acp_thinking_selector<'a>(options: &'a Value, value: Option<&str>) -> Option<&'a Value> {
+    let mut candidates = options.as_array()?.iter().filter(|option| {
+        option["category"] == "thought_level"
+            && option["type"] == "select"
+            && value.is_none_or(|value| accepts(option, value))
+    });
+    // Some ACP peers publish a string toggle and richer effort choices separately.
+    candidates
+        .clone()
+        .find(|option| choices(option).any(|value| !matches!(value, "true" | "false")))
+        .or_else(|| candidates.next())
+}
+
 fn selector<'a>(options: &'a Value, category: &str, value: &str) -> Option<&'a Value> {
-    let matches = |choice: &Value| choice["value"] == value;
-    let accepts = |option: &Value| {
-        option["currentValue"] == value
-            || option["options"].as_array().is_some_and(|choices| {
-                choices.iter().any(|choice| {
-                    matches(choice)
-                        || choice["options"]
-                            .as_array()
-                            .is_some_and(|group| group.iter().any(matches))
-                })
-            })
-    };
-    if category == "model" {
-        return acp_model_selector(options).filter(|option| accepts(option));
+    match category {
+        "model" => acp_model_selector(options).filter(|option| accepts(option, value)),
+        "thought_level" => acp_thinking_selector(options, Some(value)),
+        _ => options.as_array()?.iter().find(|option| {
+            option["category"] == category && option["type"] == "select" && accepts(option, value)
+        }),
     }
-    options.as_array()?.iter().find(|option| {
-        option["category"] == category && option["type"] == "select" && accepts(option)
-    })
 }

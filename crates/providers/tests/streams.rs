@@ -653,6 +653,34 @@ async fn acp_model_selection_cannot_select_a_neighboring_fx_control() {
 }
 
 #[tokio::test]
+async fn acp_prefers_thinking_levels_and_still_routes_legacy_toggles() {
+    let cwd = TempDir::new().unwrap();
+    for value in ["high", "false", "true", "unlisted"] {
+        let mut req = request(Provider::Acp, cwd.path(), "hello");
+        req.thinking_option_id = Some(value.into());
+        req.env
+            .insert("ACP_THINKING_SELECTOR_FIXTURE".into(), value.into());
+        let mut run = launch(req).await.unwrap();
+        let terminal = timeout(Duration::from_secs(5), async {
+            loop {
+                let event = run.events.recv().await.unwrap();
+                if event.is_terminal() {
+                    break event;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        if value == "unlisted" {
+            assert!(matches!(terminal, ProviderEvent::Failed { message }
+                if message.contains("does not support ACP thinking")));
+        } else {
+            assert_eq!(terminal, ProviderEvent::Completed, "{value}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn shared_thinking_preference_reaches_native_transport_or_fails_without_prompt() {
     let cwd = TempDir::new().unwrap();
     for (provider, scenario) in [

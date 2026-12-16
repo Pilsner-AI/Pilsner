@@ -155,6 +155,36 @@ elif provider == "acp" and os.environ.get("ACP_FX_MODEL_FIXTURE"):
     req = read()
     assert req["method"] == "session/prompt"
     response(req, {"stopReason": "end_turn"})
+elif provider == "acp" and os.environ.get("ACP_THINKING_SELECTOR_FIXTURE"):
+    choice = os.environ["ACP_THINKING_SELECTOR_FIXTURE"]
+
+    def select(id, current, values):
+        return {"id": id, "category": "thought_level", "type": "select",
+                "currentValue": current, "options": values}
+
+    options = [
+        select("thinking", "false", [{"value": "false"}, {"value": "true"}]),
+        select("effort", "low", [{"name": "Levels", "options": [
+            {"value": "low"}, {"value": "high"}, {"value": "false"}]}]),
+    ]
+    req = read()
+    assert req["method"] == "initialize"
+    response(req, {"protocolVersion": 1})
+    req = read()
+    assert req["method"] == "session/new"
+    response(req, {"sessionId": "thinking-fixture", "configOptions": options})
+    if choice == "unlisted":
+        assert not sys.stdin.readline()
+        sys.exit(0)
+    req = read()
+    index = 0 if choice == "true" else 1
+    assert req["method"] == "session/set_config_option"
+    assert req["params"] == {"sessionId": "thinking-fixture", "configId": options[index]["id"], "value": choice}
+    options[index]["currentValue"] = choice
+    response(req, {"configOptions": options})
+    req = read()
+    assert req["method"] == "session/prompt"
+    response(req, {"stopReason": "end_turn"})
 elif provider == "acp" and os.environ.get("ACP_SELECTION_FIXTURE"):
     scenario = os.environ["ACP_SELECTION_FIXTURE"]
     req = read()

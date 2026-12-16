@@ -132,7 +132,7 @@ assert init["method"]=="initialize"
 print(json.dumps({"jsonrpc":"2.0","id":init["id"],"result":{"protocolVersion":1}}),flush=True)
 request=json.loads(sys.stdin.readline())
 assert request["method"]=="session/new" and request["params"]=={"cwd":os.getcwd(),"mcpServers":[]}
-print(json.dumps({"jsonrpc":"2.0","id":request["id"],"result":{"sessionId":"synthetic","configOptions":[{"type":"select","category":"model","currentValue":"fixture","options":[{"name":"Group","options":[{"value":"fixture","name":"Fixture ACP"}]}]},{"type":"select","category":"mode","currentValue":"plan","options":[{"value":"plan","name":"Plan"}]}]}}),flush=True)
+print(json.dumps({"jsonrpc":"2.0","id":request["id"],"result":{"sessionId":"synthetic","configOptions":[{"type":"select","category":"model","currentValue":"fixture","options":[{"name":"Group","options":[{"value":"fixture","name":"Fixture ACP"}]}]},{"type":"select","category":"mode","currentValue":"plan","options":[{"value":"plan","name":"Plan"}]},{"id":"toggle","type":"select","category":"thought_level","currentValue":"false","options":[{"value":"false"},{"value":"true"}]},{"id":"effort","type":"select","category":"thought_level","currentValue":"low","options":[{"name":"Effort","options":[{"value":"low","name":"Low"},{"value":"high","name":"High"}]}]}]}}),flush=True)
 assert not sys.stdin.readline()
 "#,
     );
@@ -165,6 +165,18 @@ assert not sys.stdin.readline()
     assert!(acp.models[0].is_default);
     assert_eq!(acp.modes[0].id, "plan");
     assert_eq!(acp.default_mode_id.as_deref(), Some("plan"));
+    assert_eq!(
+        acp.models[0]
+            .thinking_options
+            .iter()
+            .map(|option| option.id.as_str())
+            .collect::<Vec<_>>(),
+        ["low", "high"]
+    );
+    assert_eq!(
+        acp.models[0].default_thinking_option_id.as_deref(),
+        Some("low")
+    );
     let pi = data.entries.iter().find(|e| e.provider == "pi").unwrap();
     assert_eq!(pi.status, Status::Ready, "{:?}", pi.error);
     assert_eq!(pi.models[0].id, "fixture/llm");
