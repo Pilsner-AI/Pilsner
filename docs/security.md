@@ -8,6 +8,16 @@ creation and agent execution. Only grant it to users trusted with that host.
 Direct production connections need TLS at a reverse proxy or a private network.
 Do not expose the loopback endpoint directly to the Internet.
 
+The packaged desktop serves its own renderer and attaches to the selected
+local home. Only the main frame at that renderer's origin can ask for a
+one-use ticket, and only for the verified numeric endpoint. The reusable
+runtime credential stays outside the renderer. The host keeps ticket hashes
+in memory and checks local authority again at redemption. A successful
+connection has the owner's host privileges, so treat the packaged renderer
+as trusted code. Custom renderer URLs never receive the ticket bridge.
+On Unix, the helper marks inherited desktop descriptors close-on-exec
+before starting a daemon, so the host cannot retain desktop control sockets.
+
 Uploads are private to the host and authentication authority. Local-owner
 and shared-password connections are distinct authorities. Organization
 uploads also bind to the authenticated session; the receipt stores only

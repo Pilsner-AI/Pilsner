@@ -1,9 +1,43 @@
 # Integration evidence
 
-Development snapshot: 2026-12-15 UTC. The repository is a working development
+Development snapshot: 2026-12-16 UTC. The repository is a working development
 build. Do not describe it as release-qualified. See backlog.md for remaining gates.
 
 ## What has run
+
+At aab3a07 the Linux x64 unpacked desktop started a Rust host in a fresh
+home with providers disabled. The renderer authenticated without a password
+prompt, refused a different endpoint, showed workspaces created by the CLI
+after reload, and attached to the same PID and server ID after a full quit.
+All four packaged binaries matched the release build. A custom renderer
+received no local bridge. Electron 44.12.2 ran under Xvfb in the offline
+SSD sandbox, with Electron's OS sandbox disabled only for this test. This
+does not qualify an installed sandbox, Windows or macOS. See
+evidence/desktop-package-{web,linux,managed}-01.log. The first run exposed
+loopback address normalization; a later run exposed Chromium descriptors
+still held by the detached host. The scoped dial fix and the Unix inherited
+socket regression passed. See evidence/desktop-isolation-tests-01.log.
+
+The same run passed 38 Hub cases with org-scoped validation of configured
+native connections (b9526d0) and two Rust bridge journeys. Seven opt-in
+PostgreSQL tests were skipped. The earlier integrated workspace passed
+404 Rust tests, skipped nine, and verified sender handoff and ticket IPC in
+evidence/desktop-integrated-core-01.log. GitHub run 49668108117 passed the
+umask-sensitive lifecycle checks but failed the synthetic sender's outdated
+wrong-host diagnostic. The reproduced failure was fixed in 0ab0713.
+
+At e3b7850 the permission journey held a SQLite writer while the provider
+acknowledged a decision. The accepted decision disappeared from pending
+requests before the delayed write completed. See evidence/permission-delay-before-01.log
+and evidence/permission-delay-after-01.log. Community export 23 passed 399
+Rust tests, 56 journeys and 6,595 source checksums in evidence/community-23-e3b7850.log.
+
+Vitest 5.1.2 and its browser peers passed a clean install, 1,210 protocol
+tests, six benchmark cases and 19 Chrome checks. Five additional plugin-tab
+cases failed; the first also failed with Vitest 4.1.12. Compatible Glob and
+Minimatch patch upgrades passed lock regeneration, 16 Expo config cases
+and file matching through three dependency paths. The combined app build,
+typecheck, 24 MiB limit and native/Wasm comparison passed in the package run.
 
 Community export 22 at 1aa8d6b built from 27 independent manifests and
 passed 396 Rust tests, 56 offline journeys and 6,592 exact source checksums.

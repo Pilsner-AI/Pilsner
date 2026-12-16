@@ -8,7 +8,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
 | M0.09 Dependency remediation | Active | Coordinator | 40 alerts at 7f9044c (0 critical, 22 high, 17 medium, 1 low). Browser tooling from #63 passed. EAS still pins Diff 7; Expo Router retains decode-uri-component. |
-| M9.10 Community export | Pending | Coordinator | Export 22 passed at 1aa8d6b. Recheck the Hub schema and desktop build in the next clean export. |
+| M9.10 Community export | Active | Coordinator | Export 23 passed at e3b7850. Export 24 is checking the packaged-host sources and Hub connection validation at aab3a07. |
 | M4.13 Large host import | Pending | Coordinator | Forced-interruption fixture passed. Qualify supported native handles and additional source formats. |
 | M4.05 SSH command parity | Pending | Coordinator | Test the negotiated terminal extension and live log follow on a real remote account before claiming OpenSSH interoperability. |
 | M0.09 Private dependency scope | Pending | Coordinator | Monitor the remaining OpenID Connect parent for RSA 0.10 support and qualify on the management identity suite. |
@@ -26,17 +26,22 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M2.17 Agent lifecycle | Pending | Coordinator | Verify names and real provider interruption. Additional requests racing an archive must remain recoverable. |
 | M2.02, M2.17 Worktree commands | Pending | Coordinator | Live forge qualification and recovery after interrupted project setup. Archive keeps dirty files; forced removal is unavailable. |
 | M5.14 Hub calendars | Pending | Coordinator | Qualify additional calendar times and advanced preset authoring; existing YAML editing remains available. |
-| M5.05 Hub trigger API | Pending | Coordinator | Trigger lists, stable IDs and upgrades passed on both stores. Validate still supports only self-contained native YAML. |
-| M3.02, M3.12 Desktop | Active | Coordinator | Active Electron shell and engine passed. Qualify packaged startup and native sandbox on supported platforms. |
+| M5.05 Hub trigger API | Pending | Coordinator | Native provider connection checks passed. Qualify external resource catalogs, runtime validation and trigger lifecycle. |
+| M3.02, M3.12 Desktop | Active | Coordinator | Linux package startup, automatic login and reattachment passed. Verify new window storage, daemon replacement and sandboxed installations. |
 | M4.13 Client import | Blocked | Coordinator | Neither pinned release exposes a supported draft or layout export. Keep both stores intact and define a verified export path before import. |
 | Operations: Hermes | Deferred | Owner | Provision bot access on a separate machine when requested. No agent or Send As grant is currently required. |
 | M8.09 Website | Ready for preview | Coordinator | Public export and embedded site checked. Use the private repo and a separate deployable static artifact. Production launch remains a release task. |
 | M2.13, M2.17 Permission options | Pending | Coordinator | Qualify live vendors and additional providers. Protect secret entries; Claude interactive permission support is separate. |
 | M0.09 Cargo updates | Active | Coordinator | All five roots resolved on GitHub. After push, verify versions and close superseded Cargo PRs #51-62. |
-| M0.08 GitHub Actions | Active | Coordinator | Run 49654058326 was green. Verify the 9f41c22 status-home fix under umask 022 in run 49668108117. |
+| M0.08 GitHub Actions | Active | Coordinator | Run 49668108117 passed the status-home checks but failed the sender fixture. Reproduced and fixed in 0ab0713. Check the next main run. |
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
+
+- M1.05, M3.12 `aab3a07`: the unpacked Linux app started its bundled host, authenticated, synced live changes after reload and reopened the same host. See evidence/desktop-package-managed-01.log.
+- M5.05 `b9526d0`: 38 Hub and two desktop bridge tests passed in evidence/desktop-isolation-tests-01.log. Seven PostgreSQL cases are opt-in.
+- M0.09 `a360ab6`, `68db80a`: coordinated Vitest, Glob and Minimatch updates passed the clean web build and typecheck in evidence/desktop-package-web-01.log.
+- M9.10 `e3b7850`: export 23 passed 399 Rust tests, 56 journeys and 6,595 checksums in evidence/community-23-e3b7850.log.
 
 - M3.02 `2083201`: native/Wasm parity, Electron launch and reload, and the isolated IPC bridge passed on Linux. See evidence/desktop-build-main-01.log and evidence/desktop-electron-smoke-04.log.
 - M5.05 `6bb1b5f`, `2c62924`: all seven PostgreSQL cases passed. The v5 fixture checked 260 stable identities and 520 revisions. See evidence/hub-postgres-upgrade-02.log.

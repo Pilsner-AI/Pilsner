@@ -18,6 +18,20 @@ open-ended reasons only if evolvable_hello_rejection was advertised. A
 protocol mismatch never advertises password authentication as a remedy.
 See client-connection.md for the SDK contract.
 
+On a loopback listener, a CLI connection authenticated with the runtime
+credential can negotiate `pilsnerDesktopTickets`. A correlated Pilsner request
+with action `desktop.ticket` returns one ticket for a browser hello using
+`auth.kind = localCredential`. A ticket is single-use and expires after 15
+seconds. There are at most 32 outstanding per daemon. The host still applies
+connect policy and checks that the local authority has not changed. The
+browser session cannot issue tickets. Reloads and reconnects request new ones.
+
+Desktop main launches `pilsner daemon desktop-bridge` with piped stdin/stdout.
+The ready frame identifies the server, numeric listener, daemon PID and whether
+the helper started it. The only request is a JSON line with `type: "ticket"`
+and a positive safe-integer `id`. Replies echo that ID and have type `ticket`
+or `error`. Closing stdin stops the helper and leaves the verified host running.
+
 With `daemonConfigReload`, send `daemon.config.reload.request` with a
 request ID. The matching response lists `appliedPaths`, `restartRequiredPaths`
 and `overrideControlledPaths`. Policy or validation failures use a correlated

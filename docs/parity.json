@@ -2644,18 +2644,26 @@
     "capability": "daemon/package-paths.ts",
     "source": "paseo/packages/desktop/src/daemon/package-paths.ts",
     "target": "desktop",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Packaged desktop integration",
-    "evidence": []
+    "evidence": [
+      "apps/desktop/scripts/build-host.cjs",
+      "apps/desktop/electron-builder.yml",
+      "apps/workspace/scripts/smoke-desktop-host.mjs"
+    ]
   },
   {
     "id": "DESKTOP-235C3A4F715C",
     "capability": "daemon/daemon-manager.ts",
     "source": "paseo/packages/desktop/src/daemon/daemon-manager.ts",
     "target": "desktop",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Packaged desktop integration",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/daemon_lifecycle.rs",
+      "crates/cli/tests/desktop_bridge.rs",
+      "apps/workspace/scripts/smoke-desktop-host.mjs"
+    ]
   },
   {
     "id": "DESKTOP-285F6E1EC187",
@@ -2752,9 +2760,14 @@
     "capability": "daemon/local-transport.ts",
     "source": "paseo/packages/desktop/src/daemon/local-transport.ts",
     "target": "desktop",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Packaged desktop integration",
-    "evidence": []
+    "evidence": [
+      "crates/daemon/src/desktop_tickets.rs",
+      "crates/cli/tests/desktop_bridge.rs",
+      "apps/desktop/scripts/test-stdio-bridge.cjs",
+      "apps/workspace/scripts/smoke-desktop-host.mjs"
+    ]
   },
   {
     "id": "DESKTOP-343EA42EE908",
@@ -5575,7 +5588,8 @@
     "test": "API contract, auth and idempotency",
     "evidence": [
       "crates/hub/src/http/public_validate.rs",
-      "crates/hub/tests/hub.rs"
+      "crates/hub/tests/hub.rs",
+      "crates/hub/src/ingress.rs"
     ]
   },
   {

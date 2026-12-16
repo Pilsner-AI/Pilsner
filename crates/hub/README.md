@@ -69,8 +69,12 @@ save a trigger or enqueue a run. The JSON body is limited to 256 KiB and the
 YAML string to 128 KiB.
 
 This route validates the Pilsner trigger format shown here, including workspace
-targets, agent providers, and Pilsner's supported events and schedules. It
-does not resolve Paseo Hub projects, daemons, integrations, or prompt partials.
+targets, agent providers, and supported events and schedules. An explicit
+GitHub, Slack, Linear or Discord connection must match a native integration
+configured for that provider and organization. An unknown or out-of-scope
+connection returns the same 422 error at `on.<event>.connection`. Omitting the
+connection still permits normalized event intake. Validation does not contact
+providers or resolve external resource catalogs, daemons or prompt partials.
 Use the native organization API to save triggers.
 
 `GET /api/v1/triggers` exports the caller's active revisions with

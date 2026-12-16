@@ -21,15 +21,17 @@ are not a percent-complete estimate.
 Directory follow-up: measure large snapshots and concurrent reconnects on
 reference hardware. Verify native clients and very large paginated fallbacks.
 
-Daemon configuration: check non-Unix edits and the full desktop supervisor
-lifecycle. Dynamic listener replacement is not supported: reload reports a
+Daemon configuration: check non-Unix edits, daemon replacement while Electron
+is open and native installer sandboxing. Linux packaged automatic startup and
+reattachment passed. Dynamic listener replacement is not supported: reload reports a
 restart instead. Retain explicit scope checks and local identity validation.
 
 Worktree setup: qualify remote and non-Unix execution, change-request
 approval and archival during interruption. The trusted local worktree path
 never replays a failed or uncertain command. Explicit setup is unavailable
 over the SSH bridge. Hub trigger validation accepts Pilsner YAML only;
-resource resolution and lifecycle parity with the pinned Hub remain open.
+explicit provider names resolve against organization-scoped native connections.
+External resource catalogs, daemon validation and the full pinned lifecycle remain open.
 
 Dependency remediation: preserve the historical measurements and use the
 separate patched-transport-3 track for new runs. The benchmark alerts cleared

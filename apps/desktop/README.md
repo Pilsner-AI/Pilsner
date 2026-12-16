@@ -14,15 +14,26 @@ bridge and builds the Rust engine. The older Electron sources under
 `apps/workspace/packages/desktop` are a migration reference. They still
 import the upstream Node daemon and are not the Pilsner entry point.
 
-The package includes the renderer and a native addon built for the same OS and
-architecture as Electron. The launcher serves the packaged renderer on a
-loopback port and connects to a separately running Pilsner daemon through the
-workspace's existing login. It has no update feed. Linux x64 was used for local
-packaging verification; macOS and Windows builds have not been qualified.
+The package stages the Rust CLI, terminal worker, MCP and automation binaries
+next to the native addon and web export. Build on the target OS and architecture.
+By default the packaged app starts or attaches to the loopback daemon in
+`PILSNER_HOME` (normally `~/.pilsner`). Closing the desktop leaves it running.
+Use `pilsner daemon stop` with the same home to stop it. Set
+`PILSNER_DESKTOP_LOCAL=0` for a client-only window. The shell has no update
+feed. Native macOS and Windows builds have not been qualified.
+
+The bundled renderer requests a new one-use ticket for each connection.
+The desktop helper verifies the local owner, endpoint and running daemon.
+If an existing daemon predates ticket support, update and restart it first.
+See [host contracts](../../docs/protocol.md) for ticket and policy checks.
 
 For development, run `npm --prefix apps/workspace run serve:web` and
 `npm --prefix apps/desktop start`. `PILSNER_DESKTOP_RENDERER` overrides the
-renderer URL with another loopback HTTP endpoint. If Electron cannot load the
+renderer URL with another loopback HTTP endpoint. That mode never enables
+the host bridge. To try automatic startup from source, unset the override
+and set `PILSNER_DESKTOP_CLI` to an absolute CLI path and `PILSNER_HOME` to
+a fresh absolute directory. Development binds a dynamic port on 127.0.0.1.
+If Electron cannot load the
 native addon, the same renderer uses the browser Wasm engine. If projection is
 unavailable, the workspace continues to use its existing TypeScript and daemon
 fallbacks.
@@ -49,3 +60,12 @@ Set `PILSNER_ELECTRON_PATH` to an existing Electron executable when
 installation scripts are disabled. The check loads the renderer on a
 temporary loopback port and exercises native projections before and after
 reload. It does not start a daemon or use provider accounts.
+
+Run the local host journey with a separate profile and disabled providers:
+
+    xvfb-run -a node apps/workspace/scripts/smoke-desktop-host.mjs /absolute/path/to/pilsner
+
+Set `PILSNER_TEST_DESKTOP` to the packaged executable to test its bundled
+host. The check creates workspaces through the CLI before and after reload,
+closes the app, reopens it against the same process and verifies new live
+updates. It stops the fixture daemon on exit.
