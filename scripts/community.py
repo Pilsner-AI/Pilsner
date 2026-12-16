@@ -15,6 +15,7 @@ ALLOW = [
     "tests/host_journey.py", "tests/index_journey.py", "tests/ssh_journey.py",
     "tests/hub_project_journey.py", "tests/hub_export_journey.py",
     "tests/hub_login_journey.py",
+    "tests/hub_connection_journey.py",
     "tests/daemon_status_cli_journey.py",
     "tests/daemon_config_cli_journey.py",
     "tests/daemon_reload_cli_journey.py",

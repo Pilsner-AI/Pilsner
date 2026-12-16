@@ -1,5 +1,6 @@
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
+use pilsner_hub_connector::{Registration, load};
 use reqwest::{Client, Url};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -20,18 +21,21 @@ use uuid::Uuid;
 )]
 struct Options {
     #[arg(long, env = "PILSNER_HUB_URL")]
-    hub: Url,
+    hub: Option<String>,
     #[arg(long, env = "PILSNER_HUB_WORKER_ID")]
-    worker: Uuid,
+    worker: Option<String>,
+    /// Use the worker registration saved in the selected Pilsner home.
+    #[arg(long)]
+    saved: bool,
     #[arg(long, env = "PILSNER_HOME")]
     pilsner_home: PathBuf,
     #[arg(long)]
     state: PathBuf,
     #[arg(long, default_value = "pilsner")]
     pilsner: OsString,
-    #[arg(long = "allow-workspace", required = true)]
+    #[arg(long = "allow-workspace")]
     allow_workspaces: Vec<String>,
-    #[arg(long = "allow-provider", required = true)]
+    #[arg(long = "allow-provider")]
     allow_providers: Vec<String>,
     #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u64).range(1..=10))]
     poll_seconds: u64,
@@ -110,6 +114,10 @@ struct Connector {
     options: Options,
     http: Client,
     bearer: String,
+    hub: Url,
+    worker: Uuid,
+    registration: Option<Registration>,
+    execute_jobs: bool,
     workspaces: BTreeSet<String>,
     providers: BTreeSet<String>,
 }
@@ -119,6 +127,26 @@ const MAX_CLI_BYTES: usize = 2_097_152;
 
 #[derive(Debug)]
 struct Refused(&'static str);
+
+#[derive(Debug)]
+struct RegistrationChanged;
+
+impl std::fmt::Display for RegistrationChanged {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Saved Hub registration changed or is unavailable; connector stopped")
+    }
+}
+impl std::error::Error for RegistrationChanged {}
+
+async fn read_registration(home: &Path) -> Result<Registration> {
+    let home = home.to_owned();
+    tokio::task::spawn_blocking(move || load(&home))
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .flatten()
+        .ok_or_else(|| RegistrationChanged.into())
+}
 
 impl std::fmt::Display for Refused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -136,8 +164,60 @@ fn require(allowed: bool, reason: &'static str) -> Result<()> {
 }
 
 impl Connector {
-    fn new(options: Options, bearer: String) -> Result<Self> {
-        let hub = &options.hub;
+    async fn new(options: Options) -> Result<Self> {
+        let workspaces: BTreeSet<_> = options.allow_workspaces.iter().cloned().collect();
+        let providers: BTreeSet<_> = options.allow_providers.iter().cloned().collect();
+        let registration = if options.saved {
+            ensure!(
+                options.hub.is_none()
+                    && options.worker.is_none()
+                    && [
+                        "PILSNER_HUB_URL",
+                        "PILSNER_HUB_WORKER_ID",
+                        "PILSNER_HUB_WORKER_TOKEN"
+                    ]
+                    .iter()
+                    .all(|name| std::env::var_os(name).is_none()),
+                "--saved cannot be combined with explicit Hub credentials or worker settings"
+            );
+            Some(read_registration(&options.pilsner_home).await?)
+        } else {
+            None
+        };
+        let (origin, worker, bearer) = if let Some(saved) = &registration {
+            ensure!(
+                workspaces == saved.workspaces,
+                "--allow-workspace must match the saved workspace grant"
+            );
+            ensure!(
+                workspaces.is_empty() == providers.is_empty(),
+                "Provide --allow-provider with workspace grants; identity-only mode takes no allows"
+            );
+            (saved.origin.as_str(), saved.id, saved.token.clone())
+        } else {
+            ensure!(
+                !workspaces.is_empty() && !providers.is_empty(),
+                "Explicit mode requires --allow-workspace and --allow-provider"
+            );
+            let origin = options
+                .hub
+                .as_deref()
+                .context("set --hub or PILSNER_HUB_URL")?;
+            let worker = options
+                .worker
+                .as_deref()
+                .context("set --worker or PILSNER_HUB_WORKER_ID")?
+                .parse()
+                .map_err(|_| anyhow::anyhow!("invalid Hub worker ID"))?;
+            let bearer = std::env::var("PILSNER_HUB_WORKER_TOKEN")
+                .context("set PILSNER_HUB_WORKER_TOKEN")?;
+            (origin, worker, bearer)
+        };
+        ensure!(
+            providers.iter().all(|provider| !provider.trim().is_empty()),
+            "invalid provider allowlist"
+        );
+        let hub = Url::parse(origin).map_err(|_| anyhow::anyhow!("invalid Hub URL"))?;
         ensure!(
             hub.username().is_empty()
                 && hub.password().is_none()
@@ -169,24 +249,59 @@ impl Connector {
         Ok(Self {
             http,
             bearer,
-            workspaces: options.allow_workspaces.iter().cloned().collect(),
-            providers: options.allow_providers.iter().cloned().collect(),
+            hub,
+            worker,
+            registration,
+            execute_jobs: !workspaces.is_empty(),
+            workspaces,
+            providers,
             options,
         })
     }
 
     fn url(&self, suffix: &str) -> Result<Url> {
-        self.options
-            .hub
-            .join(&format!("v1/workers/{}{suffix}", self.options.worker))
+        self.hub
+            .join(&format!("v1/workers/{}{suffix}", self.worker))
             .context("invalid Hub worker endpoint")
     }
 
+    async fn check_registration(&self) -> Result<()> {
+        if let Some(expected) = &self.registration
+            && read_registration(&self.options.pilsner_home).await? != *expected
+        {
+            return Err(RegistrationChanged.into());
+        }
+        Ok(())
+    }
+
     async fn once(&self) -> Result<bool> {
-        let claim: Claim = self
-            .http
-            .post(self.url("/claim")?)
-            .header("x-pilsner-project-binding", "1")
+        self.check_registration().await?;
+        if self.registration.is_none() {
+            return self.poll().await;
+        }
+        // Dropping the poll future also kills an in-flight local CLI process.
+        // A request the daemon already accepted may still finish.
+        let watch = async {
+            loop {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                self.check_registration().await?;
+            }
+        };
+        tokio::select! {
+            biased;
+            result = watch => result,
+            result = self.poll() => result,
+        }
+    }
+
+    async fn poll(&self) -> Result<bool> {
+        let request = self.http.post(self.url("/claim")?);
+        let request = if self.execute_jobs {
+            request.header("x-pilsner-project-binding", "1")
+        } else {
+            request
+        };
+        let claim: Claim = request
             .bearer_auth(&self.bearer)
             .send()
             .await?
@@ -197,6 +312,9 @@ impl Connector {
         let Some(job) = claim.job else {
             return Ok(false);
         };
+        if !self.execute_jobs {
+            return Ok(false);
+        }
         // Renewal runs independently of local command and timeline latency. If Hub no
         // longer accepts the lease, stop submitting requests under it.
         let renewal = async {
@@ -405,6 +523,7 @@ impl Connector {
         session_available: bool,
         output: Option<Value>,
     ) -> Result<()> {
+        self.check_registration().await?;
         let endpoint = self.url(&format!("/runs/{}", job.run_id))?;
         let body = json!({"lease_token":job.lease_token,"status":status,
             "agent_id":agent_id,"session_available":session_available,"output":output});
@@ -431,6 +550,7 @@ impl Connector {
         }
         tokio::time::sleep(Duration::from_millis(125)).await;
         ensure!(now() < job.deadline_ms, "job deadline has passed");
+        self.check_registration().await?;
         send().await?.error_for_status()?;
         Ok(())
     }
@@ -454,6 +574,7 @@ impl Connector {
 
     async fn cli<T: DeserializeOwned>(&self, key: Option<Uuid>, args: &[&str]) -> Result<T> {
         use tokio::io::AsyncReadExt;
+        self.check_registration().await?;
         let mut command = tokio::process::Command::new(&self.options.pilsner);
         command
             .arg("--home")
@@ -465,6 +586,9 @@ impl Connector {
             .env_remove("PILSNER_HOST")
             .env_remove("PILSNER_PASSWORD")
             .env_remove("PILSNER_HUB_WORKER_TOKEN")
+            .env_remove("PILSNER_HUB_API_KEY")
+            .env_remove("PILSNER_HUB_WORKER_ID")
+            .env_remove("PILSNER_HUB_URL")
             .env_remove("PILSNER_HUB_BOOTSTRAP_TOKEN")
             .kill_on_drop(true);
         if let Some(key) = key {
@@ -530,9 +654,7 @@ fn now() -> i64 {
 #[tokio::main]
 async fn main() -> Result<()> {
     let options = Options::parse();
-    let bearer =
-        std::env::var("PILSNER_HUB_WORKER_TOKEN").context("set PILSNER_HUB_WORKER_TOKEN")?;
-    let connector = Connector::new(options, bearer)?;
+    let connector = Connector::new(options).await?;
     tokio::fs::create_dir_all(&connector.options.state)
         .await
         .context("create connector state directory")?;
@@ -550,7 +672,10 @@ async fn main() -> Result<()> {
     loop {
         tokio::select! {
           _=tokio::signal::ctrl_c()=>break,
-          result=connector.once()=>if result.is_err() {
+          result=connector.once()=>if let Err(error) = result {
+            if error.is::<RegistrationChanged>() {
+                return Err(error);
+            }
             eprintln!("Pilsner Hub connector could not complete its last poll or report; will retry.");
           }
         }

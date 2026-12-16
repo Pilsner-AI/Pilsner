@@ -522,6 +522,13 @@ expired and spent tokens return 401. Duplicate names return 409 without
 spending the token. The Pilsner connector polls for leases; this does not
 implement the upstream persistent daemon socket.
 
+An authenticated worker can inspect its own registration with
+`GET /v1/workers/{id}`. The response contains `id`, `name`, `workspaces`
+and nullable `lastSeenMs`. Reading does not refresh presence. A matching
+worker credential can repeat `DELETE /v1/workers/{id}` after a lost reply:
+it returns 204 without duplicating the audit event. Revocation interrupts
+pending or active jobs assigned to this worker without reassigning them.
+
 ## Project runs in Hub
 
 `POST /api/v1/configurations/validate` is read-only. The corresponding

@@ -74,6 +74,8 @@ with tempfile.TemporaryDirectory(prefix="pilsner-hub-binding-") as temp:
                           {"scopes": ["configure", "dispatch", "projects:read"]})["token"]
             dispatch_only = request(origin, "/v1/organizations/demo/keys", bootstrap,
                                     {"scopes": ["dispatch"]})["token"]
+            enrollment = request(origin, "/v1/organizations/demo/keys", bootstrap,
+                                 {"scopes": ["daemons:enroll"]})["token"]
 
             def hub_cli(*args, settings=None, expected_success=True):
                 result = subprocess.run(
@@ -83,22 +85,32 @@ with tempfile.TemporaryDirectory(prefix="pilsner-hub-binding-") as temp:
                     })},
                     cwd=cwd, timeout=45, capture_output=True, text=True,
                 )
-                for credential in (key, dispatch_only, bootstrap):
+                for credential in (key, dispatch_only, bootstrap, enrollment):
                     assert credential not in result.stdout and credential not in result.stderr
                 assert (result.returncode == 0) == expected_success, result.stderr
                 if expected_success:
                     return json.loads(result.stdout)
                 assert result.stderr.strip() or result.stdout.strip(), "Missing CLI failure diagnostic"
 
-            worker = request(origin, "/v1/organizations/demo/workers", bootstrap,
-                             {"name": "worker", "workspaces": [workspace]})
+            enroll = {"PILSNER_HUB_API_KEY": enrollment}
+            connect = ("connect", origin, "--name", "worker")
+            for invalid in [
+                ("--allow-workspace", workspace),
+                ("--permission", "hub.execute"),
+                ("--permission", "hub.execute", "--allow-workspace", workspace, "--allow-workspace", workspace),
+            ]:
+                hub_cli(*connect, *invalid, settings=enroll, expected_success=False)
+            worker, = hub_cli(*connect, "--permission", "hub.execute", "--allow-workspace", workspace,
+                              settings=enroll)
+            assert worker["permissions"] == "hub.execute" and worker["workspaces"] == [workspace]
+            assert worker["lastSeenMs"] is None
 
             def poll():
                 subprocess.run(
-                    [connector, "--hub", origin, "--once", "--worker", worker["id"],
+                    [connector, "--saved", "--once",
                      "--state", root / "connector", "--pilsner", binary, "--pilsner-home", home,
                      "--allow-workspace", workspace, "--allow-provider", "codex"],
-                    env={**env, "PILSNER_HUB_WORKER_TOKEN": worker["token"]}, cwd=root,
+                    env=env, cwd=root,
                     timeout=75, check=True,
                 )
 
@@ -159,6 +171,7 @@ with tempfile.TemporaryDirectory(prefix="pilsner-hub-binding-") as temp:
             host.start()
 
             poll()
+            assert hub_cli("status", settings={})[0]["lastSeenMs"] is not None
             job = {"projectSlug": "atlas", "trigger": "check", "deliveryKey": "one",
                    "expectedVersionId": installed["versionId"], "input": None, "actor": "fixture"}
             run_args = ("run", "check", "--project", "atlas", "--actor", "fixture", "--delivery-key",
@@ -200,7 +213,8 @@ with tempfile.TemporaryDirectory(prefix="pilsner-hub-binding-") as temp:
             assert [row["data"]["text"] for row in events if row["kind"] == "user_message"] == [
                 "test|2.5|true|stage=test count=2.5 dry=true Review both steps"
             ]
-            print("PASS: Hub CLI project listing, validation, standalone and project deploy, scoped denial, and replay")
+            assert hub_cli("disconnect", settings={})[0]["state"] == "disconnected"
+            print("PASS: Hub saved connection, project listing, validation, standalone and project deploy, scoped denial, and replay")
         finally:
             if server.poll() is None:
                 server.terminate()

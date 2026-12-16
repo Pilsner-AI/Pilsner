@@ -29,25 +29,14 @@ pub(super) fn logout(home: &Path) -> Result<Option<String>> {
 mod private {
     use super::super::http::origin;
     use super::{Path, Result};
-    use anyhow::{Context, bail, ensure};
-    use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
-    use cap_std::{
-        ambient_authority,
-        fs::{
-            Dir, DirBuilder, DirBuilderExt, File, Metadata, MetadataExt, OpenOptions,
-            OpenOptionsExt,
-        },
-    };
+    use anyhow::{Context, ensure};
+    use cap_std::fs::Dir;
+    use pilsner_hub_connector::private::{self, directory};
     use serde::{Deserialize, Serialize};
-    use std::{
-        collections::BTreeSet,
-        io::{self, Read, Write},
-        path::{Component, PathBuf},
-    };
+    use std::{collections::BTreeSet, io};
 
     const NAME: &str = "hub-credentials.json";
     const LOCK: &str = ".hub-credentials.lock";
-    const LIMIT: usize = 128 * 1024;
     const RECORD_LIMIT: usize = 64;
     const INVALID: &str = "Stored Hub login data is invalid";
     const ACCESS: &str = "Cannot access the private Hub credential store under PILSNER_HOME";
@@ -99,7 +88,7 @@ mod private {
         let origin = origin(raw)?;
         ensure!(valid_credential(credential), "Invalid Hub credential");
         let dir = directory(home, true)?.context(ACCESS)?;
-        let _guard = lock(&dir)?;
+        let _guard = private::lock(&dir, LOCK)?;
         let mut store = read(&dir)?;
         store.credentials.retain(|entry| entry.origin != origin);
         ensure!(
@@ -111,7 +100,7 @@ mod private {
             origin,
             credential: credential.into(),
         });
-        write(&dir, &store)
+        private::write(&dir, NAME, &store)
     }
 
     pub(in crate::hub) fn logout(home: &Path) -> Result<Option<String>> {
@@ -121,13 +110,13 @@ mod private {
         if matches!(dir.symlink_metadata(NAME), Err(err) if err.kind() == io::ErrorKind::NotFound) {
             return Ok(None);
         }
-        let _guard = lock(&dir)?;
+        let _guard = private::lock(&dir, LOCK)?;
         let mut store = read(&dir)?;
         let Some(origin) = store.active_origin.take() else {
             return Ok(None);
         };
         store.credentials.retain(|entry| entry.origin != origin);
-        write(&dir, &store)?;
+        private::write(&dir, NAME, &store)?;
         Ok(Some(origin))
     }
 
@@ -135,98 +124,10 @@ mod private {
         !value.is_empty() && value.len() <= 1024 && value.bytes().all(|b| b.is_ascii_graphic())
     }
 
-    fn directory(home: &Path, create: bool) -> Result<Option<Dir>> {
-        let full = std::path::absolute(home).context(ACCESS)?;
-        let mut anchor = PathBuf::new();
-        let mut dir = None;
-        for (i, part) in full.components().enumerate() {
-            ensure!(i < 256, "{ACCESS}");
-            match part {
-                Component::Prefix(_) | Component::RootDir if dir.is_none() => anchor.push(part),
-                Component::Normal(name) => {
-                    let parent = match dir.take() {
-                        Some(dir) => dir,
-                        None => {
-                            Dir::open_ambient_dir(&anchor, ambient_authority()).context(ACCESS)?
-                        }
-                    };
-                    dir = Some(match parent.open_dir_nofollow(name) {
-                        Ok(dir) => dir,
-                        Err(err) if err.kind() == io::ErrorKind::NotFound => {
-                            if !create {
-                                return Ok(None);
-                            }
-                            let mut builder = DirBuilder::new();
-                            builder.mode(0o700);
-                            match parent.create_dir_with(name, &builder) {
-                                Ok(()) => (),
-                                Err(err) if err.kind() == io::ErrorKind::AlreadyExists => (),
-                                Err(err) => return Err(err).context(ACCESS),
-                            }
-                            parent.open_dir_nofollow(name).context(ACCESS)?
-                        }
-                        Err(err) => return Err(err).context(ACCESS),
-                    });
-                }
-                Component::CurDir => (),
-                _ => bail!("{ACCESS}"),
-            }
-        }
-        let dir = dir.context(ACCESS)?;
-        let meta = dir.dir_metadata().context(ACCESS)?;
-        ensure!(
-            private(&meta, 0o700),
-            "Pilsner home must be owned by this user and private for Hub credential storage"
-        );
-        Ok(Some(dir))
-    }
-
-    fn private(meta: &Metadata, permitted: u32) -> bool {
-        // SAFETY: geteuid has no arguments and does not mutate process state.
-        meta.uid() == unsafe { libc::geteuid() } && meta.mode() & 0o777 & !permitted == 0
-    }
-
-    fn regular(file: &File) -> Result<Metadata> {
-        let meta = file.metadata().context(ACCESS)?;
-        ensure!(
-            meta.is_file() && meta.nlink() == 1 && private(&meta, 0o600),
-            "{ACCESS}"
-        );
-        Ok(meta)
-    }
-
-    fn options() -> OpenOptions {
-        let mut options = OpenOptions::new();
-        options
-            .read(true)
-            .follow(FollowSymlinks::No)
-            .custom_flags(libc::O_NONBLOCK)
-            .mode(0o600);
-        options
-    }
-
-    fn lock(dir: &Dir) -> Result<std::fs::File> {
-        let file = dir
-            .open_with(LOCK, options().write(true).create(true))
-            .context(ACCESS)?;
-        regular(&file)?;
-        let file = file.into_std();
-        fs2::FileExt::lock_exclusive(&file).context(ACCESS)?;
-        Ok(file)
-    }
-
     fn read(dir: &Dir) -> Result<Store> {
-        let file = match dir.open_with(NAME, &options()) {
-            Ok(file) => file,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Store::default()),
-            Err(err) => return Err(err).context(ACCESS),
+        let Some(bytes) = private::read(dir, NAME).context(INVALID)? else {
+            return Ok(Store::default());
         };
-        ensure!(regular(&file)?.len() <= LIMIT as u64, "{INVALID}");
-        let mut bytes = Vec::new();
-        file.take(LIMIT as u64 + 1)
-            .read_to_end(&mut bytes)
-            .context(ACCESS)?;
-        ensure!(bytes.len() <= LIMIT, "{INVALID}");
         let store: Store =
             serde_json::from_slice(&bytes).map_err(|_| anyhow::anyhow!("{INVALID}"))?;
         ensure!(
@@ -250,29 +151,6 @@ mod private {
             "{INVALID}"
         );
         Ok(store)
-    }
-
-    fn write(dir: &Dir, store: &Store) -> Result<()> {
-        let bytes = serde_json::to_vec(store).map_err(|_| anyhow::anyhow!("{INVALID}"))?;
-        ensure!(
-            bytes.len() < LIMIT,
-            "Stored Hub logins exceed the size limit"
-        );
-        let name = format!(".hub-credentials-{}.tmp", uuid::Uuid::new_v4().simple());
-        let mut file = dir
-            .open_with(&name, options().write(true).create_new(true))
-            .context(ACCESS)?;
-        let write = (|| -> Result<()> {
-            file.write_all(&bytes).context(ACCESS)?;
-            file.write_all(b"\n").context(ACCESS)?;
-            file.sync_all().context(ACCESS)?;
-            dir.rename(&name, dir, NAME).context(ACCESS)?;
-            dir.open(".").context(ACCESS)?.sync_all().context(ACCESS)
-        })();
-        if write.is_err() {
-            let _ = dir.remove_file(&name);
-        }
-        write
     }
 }
 

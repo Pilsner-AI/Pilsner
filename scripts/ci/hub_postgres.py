@@ -13,6 +13,7 @@ from check_storage import check
 
 IMAGE = "postgres:16.16-alpine"
 CASES = {
+    "worker_control": ("worker_control", "postgres_worker_self_control"),
     "enrollment": ("pilsner_hub", "store::enrollment::tests::postgres_enrollment"),
     "cli_login": ("pilsner_hub", "store::cli_login::tests::postgres_login_is_single_use_and_revocable"),
     "reply": ("pilsner_hub", "replies::tests::postgres_reply_claim_is_durable_and_exclusive"),

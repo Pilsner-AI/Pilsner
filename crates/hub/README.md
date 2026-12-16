@@ -318,6 +318,36 @@ provider apps, subscribe to Discord Gateway mentions, or send run results.
 
 ## Worker enrollment
 
+On Unix, use a private Pilsner home. Sign in with `pilsner hub login`
+and approve the **Enroll Hub workers** permission, or provide an organization
+key with `daemons:enroll` through `PILSNER_HUB_API_KEY`. Register the local
+home independently of the CLI login:
+
+~~~sh
+pilsner hub connect https://hub.example --name build-server \
+  --permission hub.execute --allow-workspace ws_example
+pilsner hub status
+pilsner-hub-connector --saved --pilsner-home /path/to/pilsner-home \
+  --state /path/to/connector-state --allow-workspace ws_example --allow-provider codex
+~~~
+
+Use the same home in both commands. Omit both execution options to register
+for presence only, then omit both allowlists when starting the connector.
+In saved mode, leave `PILSNER_HUB_URL`, `PILSNER_HUB_WORKER_ID` and
+`PILSNER_HUB_WORKER_TOKEN` unset. For execution, the workspace set must
+match the registration and at least one local provider must be allowed.
+Registration does not start the daemon or connector. Status verifies
+identity and workspace grants; the last poll time is not a live connection.
+The CLI manages a local home only. It rejects remote `--host` selection.
+
+`pilsner hub disconnect` asks the Hub to revoke this worker before removing
+the local registration. Retry after an outage. `--force` only clears the local
+state. Stop the connector before planned maintenance; if a registration
+changes during a run, the connector stops, but an already accepted agent
+turn may finish. If status reports `unknown`, inspect the recorded name in
+the Hub directory before clearing the local reservation. A revoked name
+remains reserved; choose a new name when registering again.
+
 An organization key or explicitly approved CLI login with `daemons:enroll`
 can call `POST /api/v1/daemons/enrollment-tokens` without a request body.
 The 201 response contains `token` and `expiresAt` (UTC, ten minutes after

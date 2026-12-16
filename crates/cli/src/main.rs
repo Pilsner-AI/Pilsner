@@ -584,6 +584,10 @@ async fn execute(mut cli: Cli) -> Result<()> {
     match command {
         Command::Hub(options) => {
             ensure!(cli.key.is_none(), "use --delivery-key for a Hub run");
+            ensure!(
+                !remote || !options.uses_local_worker(),
+                "Hub worker registration uses a local --home; remote --host is not supported"
+            );
             return hub::execute(&home, options, cli.output(), cli.quiet).await;
         }
         Command::Daemon(Daemon::DesktopBridge(options)) => {

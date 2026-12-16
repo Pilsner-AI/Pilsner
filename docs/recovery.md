@@ -58,7 +58,8 @@ project copy for each external checkout:
 umask 077
 pilsner --home "$home" daemon stop
 # Wait until "$home/runtime/endpoint.json" is gone. Confirm other writers are stopped.
-tar --exclude=./runtime --exclude=./hub-credentials.json --exclude='./.hub-credentials*' -C "$home" -cpf "$backup/host.tar" .
+tar --exclude=./runtime --exclude=./hub-credentials.json --exclude='./.hub-credentials*' \
+  --exclude=./hub-worker.json --exclude=./.hub-worker.lock -C "$home" -cpf "$backup/host.tar" .
 tar -C "$project" -cpf "$backup/project.tar" .
 ```
 
@@ -69,9 +70,13 @@ and worker records, locks, and sockets. The replacement daemon creates its own
 endpoint and local credential. Terminal sessions and in-flight processes
 cannot be recovered from the archive.
 
-The example also excludes the local Hub CLI login, temporary files and
-lock. Use `pilsner hub login <origin>` after restoration. Revoking the
-original approval key in Hub invalidates delegated logins on all hosts.
+The example also excludes the local Hub CLI login, worker registration,
+temporary files and locks. Use `pilsner hub login <origin>` after restoration.
+Revoking the original approval key invalidates delegated logins on all hosts.
+Revoke abandoned worker registrations separately before enrolling a replacement.
+If `pilsner hub status` reports an unknown registration outcome, inspect the
+Hub directory for the recorded worker name. Revoke any abandoned registration
+before using `pilsner hub disconnect --force` to release the local reservation.
 
 Back up provider session stores, external configuration and credential files,
 and any client-side host registries separately when needed. A preserved native

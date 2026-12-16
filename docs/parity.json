@@ -881,9 +881,13 @@
     "capability": "hub/disconnect.ts",
     "source": "paseo/packages/cli/src/commands/hub/disconnect.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/hub/connection.rs",
+      "crates/hub-connector/src/lib.rs",
+      "tests/hub_connection_journey.py"
+    ]
   },
   {
     "id": "CLI-4E89EF99A3AC",
@@ -997,9 +1001,13 @@
     "capability": "hub/status-output.ts",
     "source": "paseo/packages/cli/src/commands/hub/status-output.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/hub/connection.rs",
+      "crates/hub-connector/src/lib.rs",
+      "tests/hub_connection_journey.py"
+    ]
   },
   {
     "id": "CLI-62EED48901B7",
@@ -1108,9 +1116,13 @@
     "capability": "hub/connect.ts",
     "source": "paseo/packages/cli/src/commands/hub/connect.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/hub/connection.rs",
+      "crates/hub-connector/src/lib.rs",
+      "tests/hub_connection_journey.py"
+    ]
   },
   {
     "id": "CLI-6F493055E86C",
@@ -3642,9 +3654,13 @@
     "capability": "hub/connect.ts: --api-key <secret>",
     "source": "paseo/packages/cli/src/commands/hub/connect.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/hub/connection.rs",
+      "crates/hub-connector/src/lib.rs",
+      "tests/hub_connection_journey.py"
+    ]
   },
   {
     "id": "FLAG-038F0B805668",
@@ -4141,9 +4157,14 @@
     "capability": "hub/connect.ts: --permission <permission...>",
     "source": "paseo/packages/cli/src/commands/hub/connect.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/hub/connection.rs",
+      "crates/hub-connector/src/lib.rs",
+      "tests/hub_connection_journey.py",
+      "tests/hub_project_journey.py"
+    ]
   },
   {
     "id": "FLAG-4F00BCB3A028",
@@ -4244,9 +4265,13 @@
     "capability": "hub/disconnect.ts: --force",
     "source": "paseo/packages/cli/src/commands/hub/disconnect.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/hub/connection.rs",
+      "crates/hub-connector/src/lib.rs",
+      "tests/hub_connection_journey.py"
+    ]
   },
   {
     "id": "FLAG-5B817C214924",

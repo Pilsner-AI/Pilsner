@@ -10,6 +10,24 @@ const MAX_TRIGGER_PAGE: usize = 8 * 1024 * 1024;
 #[derive(Debug)]
 pub(super) struct InsufficientScope;
 
+#[cfg(unix)]
+#[derive(Debug)]
+pub(super) struct EnrollmentRejected(pub StatusCode);
+
+#[cfg(unix)]
+impl std::fmt::Display for EnrollmentRejected {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let detail = if self.0 == StatusCode::CONFLICT {
+            "worker name already registered"
+        } else {
+            "worker registration rejected"
+        };
+        write!(f, "Hub HTTP {}: {detail}", self.0.as_u16())
+    }
+}
+#[cfg(unix)]
+impl std::error::Error for EnrollmentRejected {}
+
 impl std::fmt::Display for InsufficientScope {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("Hub HTTP 403: the API key lacks the required scope")
@@ -24,25 +42,44 @@ pub(super) struct Hub {
     key: String,
 }
 
-pub(super) fn origin(raw: &str) -> Result<String> {
-    let url = Url::parse(raw).ok().context("invalid Hub origin")?;
-    let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-    ensure!(
-        (url.scheme() == "https" || (url.scheme() == "http" && local))
-            && url.host().is_some()
-            && url.username().is_empty()
-            && url.password().is_none()
-            && url.path() == "/"
-            && url.query().is_none()
-            && url.fragment().is_none()
-            && !raw.contains('\\')
-            && !raw.chars().any(char::is_control),
-        "use an HTTPS Hub origin without credentials, path, query or fragment; HTTP requires loopback"
-    );
-    Ok(url.origin().ascii_serialization())
-}
+pub(super) use pilsner_hub_connector::origin;
 
 impl Hub {
+    #[cfg(unix)]
+    pub(super) fn worker(origin: &str, key: String) -> Result<Self> {
+        Ok(Self {
+            origin: origin.to_owned(),
+            key,
+            client: Self::transport()?,
+        })
+    }
+
+    #[cfg(unix)]
+    pub(super) async fn enrollment<T: DeserializeOwned>(&self) -> Result<T> {
+        let url = format!("{}/api/v1/daemons/enrollment-tokens", self.origin);
+        self.request(self.client.post(url), StatusCode::CREATED, 4096)
+            .await
+            .map(|(body, _)| body)
+    }
+
+    #[cfg(unix)]
+    pub(super) async fn revoke(&self, id: uuid::Uuid) -> Result<()> {
+        let status = self
+            .client
+            .delete(format!("{}/v1/workers/{id}", self.origin))
+            .bearer_auth(&self.key)
+            .send()
+            .await
+            .map_err(|_| anyhow::anyhow!("Hub unreachable; local registration retained"))?
+            .status();
+        ensure!(
+            status == StatusCode::NO_CONTENT,
+            "Hub did not confirm revocation (HTTP {}); local registration retained",
+            status.as_u16()
+        );
+        Ok(())
+    }
+
     pub fn new(
         home: &std::path::Path,
         selected: Option<String>,
@@ -146,6 +183,19 @@ impl Hub {
             .await
             .map_err(|_| anyhow::anyhow!("Hub request failed; check connectivity and TLS"))?;
         let status = response.status();
+        #[cfg(unix)]
+        if response.url().path() == "/v1/workers/enroll"
+            && matches!(
+                status,
+                StatusCode::BAD_REQUEST
+                    | StatusCode::UNAUTHORIZED
+                    | StatusCode::FORBIDDEN
+                    | StatusCode::CONFLICT
+                    | StatusCode::PAYLOAD_TOO_LARGE
+            )
+        {
+            return Err(EnrollmentRejected(status).into());
+        }
         ensure!(!status.is_redirection(), "Hub redirects are not supported");
         ensure!(
             response

@@ -1,4 +1,5 @@
 //! Direct Hub commands do not start or require a local execution host.
+mod connection;
 mod credentials;
 mod deploy;
 mod discover;
@@ -28,12 +29,31 @@ pub(super) struct Options {
     command: Command,
 }
 
+impl Options {
+    pub(super) fn uses_local_worker(&self) -> bool {
+        matches!(
+            self.command,
+            Command::Connect(_) | Command::Status | Command::Disconnect { .. }
+        )
+    }
+}
+
 #[derive(Subcommand)]
 enum Command {
     /// Authorize this CLI through a self-hosted Hub's browser approval page.
     Login { origin: Option<String> },
     /// Remove the active saved CLI login from this home.
     Logout,
+    /// Register this home with Hub; execution requires explicit workspace grants.
+    Connect(connection::Connect),
+    /// Verify this home's worker registration without claiming work.
+    Status,
+    /// Revoke the worker and forget its local registration.
+    Disconnect {
+        /// Only remove local authority. The registration will remain on the Hub.
+        #[arg(long)]
+        force: bool,
+    },
     /// List the organization's active projects.
     Projects,
     /// Write active trigger definitions as YAML, preserving authored bytes.
@@ -126,6 +146,20 @@ impl Rows {
 
 async fn request(home: &std::path::Path, options: Options) -> Result<Rows> {
     match options.command {
+        Command::Connect(args) => {
+            return connection::connect(home, args, options.hub, options.api_key).await;
+        }
+        Command::Status | Command::Disconnect { .. } => {
+            ensure!(
+                options.api_key.is_none() && options.hub.is_none(),
+                "worker management uses only the registration saved under --home"
+            );
+            let disconnect = match options.command {
+                Command::Disconnect { force } => Some(force),
+                _ => None,
+            };
+            return connection::manage(home, disconnect).await;
+        }
         Command::Login { origin } => {
             ensure!(
                 options.api_key.is_none(),
@@ -162,7 +196,11 @@ async fn request(home: &std::path::Path, options: Options) -> Result<Rows> {
     }
     let hub = Hub::new(home, options.hub, options.api_key)?;
     match options.command {
-        Command::Login { .. } | Command::Logout => unreachable!(),
+        Command::Login { .. }
+        | Command::Logout
+        | Command::Connect(_)
+        | Command::Status
+        | Command::Disconnect { .. } => unreachable!(),
         Command::Projects => {
             let listing: Directory = hub.get("/api/v1/projects").await?;
             ensure!(

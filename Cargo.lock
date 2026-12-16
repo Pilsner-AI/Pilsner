@@ -2261,6 +2261,7 @@ dependencies = [
  "pilsner-client",
  "pilsner-daemon",
  "pilsner-host-links",
+ "pilsner-hub-connector",
  "pilsner-migration",
  "reqwest",
  "serde",
@@ -2430,7 +2431,10 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
+ "cap-fs-ext",
+ "cap-std",
  "clap",
+ "libc",
  "pilsner-hub",
  "reqwest",
  "rusqlite",

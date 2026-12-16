@@ -22,6 +22,10 @@ Run `python3 -B tests/hub_project_journey.py target/debug/pilsner` with the
 Hub and connector binaries alongside the CLI. This fixture checks one
 manual project workflow through the local daemon, including a restart
 and duplicate delivery. It does not exercise an external service.
+The companion `tests/hub_connection_journey.py` checks one-use enrollment,
+private storage, identity-only polling, login isolation, an interrupted
+exchange, and online and local-only disconnects. Both use the native
+connector polling protocol and a local home on Linux.
 
 Install the client with `npm --prefix apps/workspace ci`, then
 `npm --prefix apps/workspace run build:web`. From the repository root run:

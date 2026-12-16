@@ -35,12 +35,9 @@ async fn call(app: &Router, method: Method, id: &str, token: &str) -> (StatusCod
     (parts.status, payload)
 }
 
-#[tokio::test]
-async fn worker_self_control_requires_its_credential_and_does_not_renew_presence() {
-    let temp = tempfile::tempdir().unwrap();
-    let db = temp.path().join("workers.sqlite");
-    let bootstrap = "synthetic-worker-control-bootstrap";
-    let store = Store::open(&db, bootstrap).unwrap();
+const BOOTSTRAP: &str = "synthetic-worker-control-bootstrap";
+
+async fn exercise(store: Store) -> String {
     store.create_org("demo", "Demo").unwrap();
     let org_key = store.issue_key("demo", vec!["workers".into()]).unwrap();
     let worker = store
@@ -53,7 +50,7 @@ async fn worker_self_control_requires_its_credential_and_does_not_renew_presence
         store: store.clone(),
         integration: None,
     });
-    for credential in [bootstrap, &org_key.token, &peer.token] {
+    for credential in [BOOTSTRAP, &org_key.token, &peer.token] {
         for method in [Method::GET, Method::DELETE] {
             assert_eq!(
                 call(&app, method, &worker.id, credential).await.0,
@@ -101,12 +98,36 @@ async fn worker_self_control_requires_its_credential_and_does_not_renew_presence
         StatusCode::UNAUTHORIZED
     );
     assert!(store.claim(&peer.id, &peer.token, now).unwrap().is_none());
+    receipt.run_ids[0].clone()
+}
 
+#[tokio::test]
+async fn worker_self_control_requires_its_credential_and_does_not_renew_presence() {
+    let temp = tempfile::tempdir().unwrap();
+    let db = temp.path().join("workers.sqlite");
+    let run = exercise(Store::open(&db, BOOTSTRAP).unwrap()).await;
     let sqlite = rusqlite::Connection::open(&db).unwrap();
     let (state, audits): (String, i64) = sqlite.query_row(
         "SELECT state,(SELECT count(*) FROM audit WHERE action='revoke_worker') FROM runs WHERE id=?1",
-        [&receipt.run_ids[0]], |row| Ok((row.get(0)?, row.get(1)?)),
+        [&run], |row| Ok((row.get(0)?, row.get(1)?)),
     ).unwrap();
     assert_eq!(state, "interrupted");
     assert_eq!(audits, 1);
+}
+
+#[test]
+#[ignore = "requires an isolated PostgreSQL database and PILSNER_TEST_POSTGRES_URL"]
+fn postgres_worker_self_control() {
+    let dsn = std::env::var("PILSNER_TEST_POSTGRES_URL").unwrap();
+    let store = Store::open_postgres(&dsn, BOOTSTRAP).unwrap();
+    let run = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(exercise(store));
+    let mut db = postgres::Client::connect(&dsn, postgres::NoTls).unwrap();
+    let row = db.query_one(
+        "SELECT state,(SELECT count(*) FROM audit WHERE action='revoke_worker') FROM runs WHERE id=$1",
+        &[&run],
+    ).unwrap();
+    assert_eq!(row.get::<_, String>(0), "interrupted");
+    assert_eq!(row.get::<_, i64>(1), 1);
 }

@@ -55,5 +55,13 @@ revoking other workers. A worker credential is independent of the issuing
 login after registration. A lost reply requires checking registration and
 revoking the abandoned worker; another request cannot reveal its token.
 
+The Unix connector and CLI share a private `hub-worker.json` under the
+selected home, separate from `hub-credentials.json`. Before redemption it
+contains a reservation without a token. Only after checking the worker's
+identity and workspace set with Hub does the CLI publish the worker token.
+The connector rechecks the local record before polling, invoking the CLI
+and reporting results. A registration permits presence by default; running
+jobs requires both a saved workspace grant and explicit local allowlists.
+
 Use a new empty home for import and inspect the dry-run exclusions first. Do not
 put source homes, runtime data, logs, pairing links or installation credentials in Git.

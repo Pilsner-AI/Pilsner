@@ -1,0 +1,252 @@
+//! Manage a local connector identity independently of a human Hub login.
+use super::Rows;
+use anyhow::Result;
+use clap::Args;
+use std::path::Path;
+
+#[derive(Args)]
+pub(super) struct Connect {
+    /// Hub origin; omit to use the selected login or PILSNER_HUB_URL.
+    pub origin: Option<String>,
+    /// Unique worker slug. Defaults to a generated name.
+    #[arg(long)]
+    pub name: Option<String>,
+    /// Explicitly enable execution. Omit to register for presence only.
+    #[arg(long, value_parser = ["hub.execute"])]
+    pub permission: Option<String>,
+    /// Workspace ID allowed to receive jobs. Repeat for multiple workspaces.
+    #[arg(long = "allow-workspace")]
+    pub workspaces: Vec<String>,
+}
+
+#[cfg(unix)]
+pub(super) use unix::{connect, manage};
+
+#[cfg(not(unix))]
+pub(super) async fn connect(
+    _: &Path,
+    _: Connect,
+    _: Option<String>,
+    _: Option<String>,
+) -> Result<Rows> {
+    anyhow::bail!("Private Hub worker storage is unavailable on this platform")
+}
+
+#[cfg(not(unix))]
+pub(super) async fn manage(_: &Path, _: Option<bool>) -> Result<Rows> {
+    anyhow::bail!("Private Hub worker storage is unavailable on this platform")
+}
+
+#[cfg(unix)]
+mod unix {
+    use super::*;
+    use crate::hub::http::{EnrollmentRejected, Hub};
+    use anyhow::{Context, bail, ensure};
+    use pilsner_hub_connector::{
+        Pending, Record, Registration, RegistrationGuard, record, validate_grant,
+    };
+    use reqwest::StatusCode;
+    use serde::Deserialize;
+    use serde_json::json;
+    use std::collections::BTreeSet;
+    use uuid::Uuid;
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct Grant {
+        token: String,
+        expires_at: String,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Issued {
+        id: Uuid,
+        token: String,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Inspection {
+        id: Uuid,
+        name: String,
+        workspaces: BTreeSet<String>,
+        last_seen_ms: Option<i64>,
+    }
+
+    const UNKNOWN: &str = "Enrollment may have succeeded. Check the worker name on Hub and revoke any abandoned registration before clearing local state with hub disconnect --force.";
+    const LOCAL_ONLY: &str =
+        "Local registration removed without contacting Hub. Revoke the worker on Hub separately.";
+
+    fn row(
+        worker: Option<&Record>,
+        state: &str,
+        last_seen: Option<i64>,
+        warning: Option<&str>,
+    ) -> Rows {
+        let (origin, id, name, grants) = match worker {
+            Some(Record::Registered(w)) => (
+                Some(&w.origin),
+                Some(w.id),
+                Some(&w.name),
+                Some(&w.workspaces),
+            ),
+            Some(Record::Pending(d)) => (Some(&d.origin), None, Some(&d.name), Some(&d.workspaces)),
+            None => (None, None, None, None),
+        };
+        let permissions = if state == "registered" && grants.is_some_and(|s| !s.is_empty()) {
+            "hub.execute"
+        } else {
+            ""
+        };
+        Rows {
+            data: json!([{"state":state, "hub":origin, "daemonId":id, "name":name,
+                "permissions":permissions, "workspaces":grants, "lastSeenMs":last_seen,
+                "warning":warning}]),
+            id: "state",
+            columns: &[
+                ("STATE", "state"),
+                ("HUB", "hub"),
+                ("NAME", "name"),
+                ("DAEMON", "daemonId"),
+                ("PERMISSIONS", "permissions"),
+                ("WARNING", "warning"),
+            ],
+        }
+    }
+
+    pub(in crate::hub) async fn connect(
+        home: &Path,
+        args: Connect,
+        selected: Option<String>,
+        key: Option<String>,
+    ) -> Result<Rows> {
+        ensure!(
+            args.origin.is_none() || selected.is_none(),
+            "specify one Hub origin"
+        );
+        let name = args
+            .name
+            .unwrap_or_else(|| format!("daemon-{}", Uuid::new_v4().simple()));
+        let count = args.workspaces.len();
+        let workspaces: BTreeSet<_> = args.workspaces.into_iter().collect();
+        ensure!(count == workspaces.len(), "duplicate workspace ID");
+        ensure!(
+            args.permission.is_some() == (count > 0),
+            "execution requires both --permission hub.execute and at least one --allow-workspace"
+        );
+        validate_grant(&name, &workspaces)?;
+        let hub = Hub::new(home, args.origin.or(selected), key)?;
+        let storage = RegistrationGuard::acquire(home)?;
+        ensure!(
+            storage.current()?.is_none(),
+            "A Hub registration already exists; check hub status before reconnecting"
+        );
+        let grant: Grant = hub.enrollment().await?;
+        ensure!(
+            chrono::DateTime::parse_from_rfc3339(&grant.expires_at)
+                .is_ok_and(|ts| ts.timestamp_millis() > now_ms())
+                && (32..=1024).contains(&grant.token.len())
+                && grant.token.bytes().all(|b| b.is_ascii_graphic()),
+            "Invalid or expired Hub enrollment grant"
+        );
+        let exchange = Hub::worker(&hub.origin, grant.token)?;
+        let draft = Pending {
+            version: 1,
+            name,
+            origin: hub.origin,
+            workspaces,
+        };
+        storage.reserve(&draft)?;
+        let issued: Issued = match exchange
+            .post(
+                "/v1/workers/enroll",
+                &json!({"name":draft.name,"workspaces":draft.workspaces}),
+                StatusCode::CREATED,
+            )
+            .await
+        {
+            Ok(issued) => issued,
+            Err(error) if error.is::<EnrollmentRejected>() => {
+                storage.remove(&Record::Pending(draft))?;
+                return Err(error);
+            }
+            Err(error) => return Err(error.context(UNKNOWN)),
+        };
+        let worker = Registration {
+            version: 1,
+            id: issued.id,
+            token: issued.token,
+            name: draft.name,
+            origin: draft.origin,
+            workspaces: draft.workspaces,
+        };
+        // A connector may already be polling this home. Publish only after the
+        // server confirms the exact worker identity and requested grants.
+        let status = verify(&worker).await.context(UNKNOWN)?;
+        storage.save(&worker).context(UNKNOWN)?;
+        Ok(row(
+            Some(&Record::Registered(worker)),
+            "registered",
+            status.last_seen_ms,
+            None,
+        ))
+    }
+
+    fn now_ms() -> i64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as i64
+    }
+
+    async fn verify(worker: &Registration) -> Result<Inspection> {
+        worker.validate()?;
+        let hub = Hub::worker(&worker.origin, worker.token.clone())?;
+        let status: Inspection = hub
+            .get(&format!("/v1/workers/{}", worker.id))
+            .await
+            .context("Could not verify worker on Hub")?;
+        ensure!(
+            status.id == worker.id
+                && status.name == worker.name
+                && status.workspaces == worker.workspaces,
+            "Hub returned a different worker identity or workspace grant"
+        );
+        Ok(status)
+    }
+
+    pub(in crate::hub) async fn manage(home: &Path, disconnect: Option<bool>) -> Result<Rows> {
+        let Some(force) = disconnect else {
+            return match record(home)? {
+                None => Ok(row(None, "disconnected", None, None)),
+                Some(saved) => match &saved {
+                    Record::Registered(worker) => {
+                        let status = verify(worker).await?;
+                        Ok(row(Some(&saved), "registered", status.last_seen_ms, None))
+                    }
+                    Record::Pending(_) => Ok(row(Some(&saved), "unknown", None, Some(UNKNOWN))),
+                },
+            };
+        };
+        let storage = RegistrationGuard::acquire(home)?;
+        let Some(saved) = storage.current()? else {
+            return Ok(row(None, "disconnected", None, None));
+        };
+        if !force {
+            let Record::Registered(worker) = &saved else {
+                bail!("{UNKNOWN}")
+            };
+            Hub::worker(&worker.origin, worker.token.clone())?
+                .revoke(worker.id)
+                .await?;
+        }
+        storage.remove(&saved)?;
+        Ok(row(
+            Some(&saved),
+            "disconnected",
+            None,
+            force.then_some(LOCAL_ONLY),
+        ))
+    }
+}
