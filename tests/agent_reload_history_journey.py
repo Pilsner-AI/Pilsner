@@ -155,7 +155,7 @@ def exercise(binary, root):
         }))["id"]
         call("send", agent, PROMPT)
         assert call("wait", agent)["sessionId"] == THREAD
-        assert visible_text(agent) == [PROMPT, LOCAL_REPLY]
+        assert visible_text(agent) == [PROMPT, LOCAL_SUMMARY, LOCAL_REPLY]
         original = raw_logs(agent)
         before = calls()
         assert [entry["method"] for entry in before] == ["initialize", "thread/start", "turn/start"]
@@ -205,7 +205,8 @@ def exercise(binary, root):
         assert recovered["turnId"] == EXTERNAL_TURN
         assert recovered["item"] == {"type": "reasoning", "id": f"{EXTERNAL_TURN}-summary",
                                      "summary": [EXTERNAL_SUMMARY], "content": []}
-        assert visible_text(agent) == [PROMPT, LOCAL_REPLY, PROMPT, EXTERNAL_REPLY]
+        assert visible_text(agent) == [PROMPT, LOCAL_SUMMARY, LOCAL_REPLY,
+                                       PROMPT, EXTERNAL_SUMMARY, EXTERNAL_REPLY]
 
         endpoint = host.restart()
         assert call("agent", "reload", agent) == receipt
