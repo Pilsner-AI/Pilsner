@@ -331,6 +331,48 @@ async fn bundled_responses_preserve_quota_units_windows_and_balances() {
 }
 
 #[tokio::test]
+async fn kimi_reports_only_periods_supported_by_the_payload() {
+    let home = TempDir::new().unwrap();
+    configure(
+        &home,
+        json!([{
+            "source":"kimi","key":"coding","fixture":{
+                "usage":{"limit":"400","remaining":"300","duration":"1","timeUnit":"TIME_UNIT_WEEK"},
+                "limits":[
+                    {"window":{"duration":"300","timeUnit":"TIME_UNIT_MINUTE"},"detail":{"limit":100,"used":50}},
+                    {"title":"Named bucket","detail":{"limit":200,"used":0,"duration":"300","timeUnit":"TIME_UNIT_MINUTE",
+                        "resetTime":"2026-12-20T00:00:00Z"}},
+                    {"limit":200,"remaining":100,"duration":0,"timeUnit":"TIME_UNIT_HOUR"},
+                    {"limit":100,"used":25,"duration":3,"timeUnit":"TIME_UNIT_UNKNOWN"}
+                ]
+            }
+        }]),
+    );
+    let service = UsageService::new(home.path(), true);
+    let result = list(&service, json!({}), None).await;
+    assert_eq!(entry(&result, 0)["id"], "kimi:coding");
+    let windows = entry(&result, 0)["report"]["windows"].as_array().unwrap();
+    assert_eq!(
+        windows
+            .iter()
+            .map(|w| (
+                w["id"].as_str().unwrap(),
+                w["label"].as_str().unwrap(),
+                w["usedPct"].as_f64().unwrap()
+            ))
+            .collect::<Vec<_>>(),
+        [
+            ("coding_usage", "1-week limit", 25.),
+            ("coding_limit_300_time_unit_minute", "5-hour limit", 50.),
+            ("coding_limit_300_time_unit_minute_2", "Named bucket", 0.),
+            ("coding_limit_3", "Limit 3", 50.),
+            ("coding_limit_3_time_unit_unknown", "Limit 4", 25.),
+        ]
+    );
+    assert_eq!(windows[2]["resetsAt"], "2026-12-20T00:00:00.000Z");
+}
+
+#[tokio::test]
 async fn zai_native_requires_an_explicit_account_and_dedicated_token_variable() {
     let home = TempDir::new().unwrap();
     let service = UsageService::new(home.path(), true);

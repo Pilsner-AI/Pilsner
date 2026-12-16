@@ -703,10 +703,27 @@ fn kimi(raw: &Value, out: &mut Output) {
             total,
         )
     }
+    fn duration(value: &Value) -> Option<f64> {
+        number(&value["duration"]).filter(|duration| *duration > 0.)
+    }
+    fn duration_label(duration: f64, unit: &str) -> Option<String> {
+        let unit = unit.to_ascii_lowercase();
+        let unit = unit.strip_prefix("time_unit_").unwrap_or(&unit);
+        let (duration, unit) = match unit {
+            "minute" if duration % 60. == 0. => (duration / 60., "hour"),
+            "minute" | "hour" | "day" | "week" | "second" => (duration, unit),
+            _ => return None,
+        };
+        Some(format!("{duration}-{unit} limit"))
+    }
+
     let v = &raw["usage"];
+    let name = label(v)
+        .or_else(|| duration_label(duration(v)?, &text(&v["timeUnit"])?))
+        .unwrap_or_else(|| "Usage limit".into());
     out.window(
         "coding_usage",
-        &label(v).unwrap_or_else(|| "Usage limit".into()),
+        &name,
         Window {
             used: usage(v),
             resets: reset(v),
@@ -721,17 +738,14 @@ fn kimi(raw: &Value, out: &mut Output) {
             limit
         };
         let w = &limit["window"];
-        let unit = text(&w["timeUnit"]).or_else(|| text(&limit["timeUnit"]));
-        let count = number(&w["duration"]).or_else(|| number(&limit["duration"]));
-        let mut name = label(limit).or_else(|| label(fields));
-        let id = if let Some((count, unit)) = count.zip(unit) {
-            if name.is_none() {
-                name = Some(format!(
-                    "{count} {}",
-                    unit.trim_start_matches("TIME_UNIT_").to_ascii_lowercase()
-                ));
-            }
-            format!("coding_limit_{}_{}", slug(&count.to_string()), slug(&unit))
+        let unit = [w, limit, fields]
+            .into_iter()
+            .find_map(|value| text(&value["timeUnit"]));
+        let count = [w, limit, fields].into_iter().find_map(duration);
+        let period = count.zip(unit.as_deref());
+        let name = label(limit).or_else(|| label(fields));
+        let id = if let Some((count, unit)) = period {
+            format!("coding_limit_{}_{}", slug(&count.to_string()), slug(unit))
         } else {
             format!(
                 "coding_limit_{}",
@@ -740,6 +754,10 @@ fn kimi(raw: &Value, out: &mut Output) {
                     .unwrap_or_else(|| (index + 1).to_string())
             )
         };
+        let name = name.or_else(|| {
+            let (count, unit) = period?;
+            duration_label(count, unit)
+        });
         out.window(
             &id,
             &name.unwrap_or_else(|| format!("Limit {}", index + 1)),
