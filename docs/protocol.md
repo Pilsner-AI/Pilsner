@@ -29,8 +29,21 @@ browser session cannot issue tickets. Reloads and reconnects request new ones.
 Desktop main launches `pilsner daemon desktop-bridge` with piped stdin/stdout.
 The ready frame identifies the server, numeric listener, daemon PID and whether
 the helper started it. The only request is a JSON line with `type: "ticket"`
-and a positive safe-integer `id`. Replies echo that ID and have type `ticket`
-or `error`. Closing stdin stops the helper and leaves the verified host running.
+and a positive safe-integer `id`. Replies echo that ID. A `ticket` admits one
+connection and `error` means no grant was issued. An `endpoint` reply with
+`serverId`, `listen` and `pid` reports a verified move of the original host.
+It contains no grant. Discard requests for the old address and obtain a new
+ticket only after selecting the new listener. Reattachment does not start a
+stopped host. Closing stdin stops the helper and leaves a running host alone.
+
+When the host advertises `projectSuggestions`, a local owner can request
+`project.suggestions.request` with a request ID, optional `providers`,
+RFC 3339 `since` (default: 30 days ago) and `limit` (1-100, default 20).
+The response lists unregistered roots by last activity. The Unix source is
+an operator-supplied checkpointed Codex thread index. Only indexed metadata
+from at most 500 recent rows is considered, so session counts describe the
+sample. There is no implicit provider scan. Project policy is checked before
+collection and again before publishing results.
 
 With `daemonConfigReload`, send `daemon.config.reload.request` with a
 request ID. The matching response lists `appliedPaths`, `restartRequiredPaths`

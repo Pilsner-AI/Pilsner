@@ -10740,9 +10740,13 @@
     "capability": "project.suggestions.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "crates/daemon/src/wire/project_suggestions.rs",
+      "crates/daemon/tests/project_suggestions_policy.rs",
+      "tests/project_suggestions_journey.py"
+    ]
   },
   {
     "id": "WIRE-080E2625E10D",
@@ -14897,9 +14901,13 @@
     "capability": "project.suggestions.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "crates/daemon/src/wire/project_suggestions.rs",
+      "crates/daemon/tests/project_suggestions_policy.rs",
+      "tests/project_suggestions_journey.py"
+    ]
   },
   {
     "id": "WIRE-CC4824C9FCC4",

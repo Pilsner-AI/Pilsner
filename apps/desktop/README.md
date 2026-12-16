@@ -31,6 +31,9 @@ or `pilsner project open ID_OR_PATH` to open a registered target.
 
 The desktop helper verifies the local owner, endpoint and running daemon.
 If an existing daemon predates ticket support, update and restart it first.
+If the running daemon restarts on a different loopback port, Desktop verifies
+the original identity and reconnects. Stopping the daemon explicitly leaves it
+stopped; start it again with `pilsner daemon start` or reopen the desktop.
 See [host contracts](../../docs/protocol.md) for ticket and policy checks.
 
 For development, run `npm --prefix apps/workspace run serve:web` and

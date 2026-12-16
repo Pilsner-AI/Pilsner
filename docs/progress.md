@@ -5,6 +5,24 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+GitHub run 49682996641 at 997f5c9 passed all ten jobs, including the
+previously failing sender contract. No checkout or temporary storage error
+recurred. The five-workspace dependency submission passed in 49682996679.
+
+At 86c4cf9 the running Linux desktop followed a verified Rust daemon restart,
+received a newly registered workspace, retained an unsent message and reloaded
+at the new endpoint. Rust tests covered a stopped daemon, same-address
+restart, changed address and substituted identity. Concurrent old-address
+ticket requests were rejected. See evidence/desktop-restart-host-01.log,
+evidence/desktop-restart-renderer-01.log and evidence/desktop-restart-package-01.log.
+The test used the same Linux Xvfb sandbox arrangement as aab3a07.
+
+At 95c3f65 synthetic Codex snapshots, a local owner and a denied policy
+covered the opt-in suggestions path. See evidence/project-suggestions-integrated-01.log.
+No real provider profile was read. Community export 25 at 3f089d1 passed
+407 Rust tests, skipped 11 opt-in tests and passed 57 offline journeys and
+6,609 exact file checksums. See evidence/community-25-3f089d1.log.
+
 Desktop package 07334eb on Linux x64 passed the CLI-to-running-window
 journeys for agent prefixes and registered workspace and project paths. A
 typed draft survived a full quit, a fresh window and a same-profile launch;

@@ -89,6 +89,13 @@ Use `pilsner project rename PROJECT_ID "Release"` to change a project label
 across its workspaces, or `pilsner project rename PROJECT_ID --reset` to
 restore the original display name. Neither operation moves files.
 
+To suggest recent unregistered projects on Unix, put
+`{"version":1,"codexThreadsDb":"/absolute/path/to/checkpointed-copy.sqlite"}`
+in `data/project-suggestion-sources.json` under the host home. Use an offline
+copy of the Codex thread index, not a live database. The host reads directory,
+source and timestamp metadata from up to 500 recent indexed rows. It does
+not open transcripts. Only a local owner can request these suggestions.
+
 From the root of a registered Git repository, run:
 
     pilsner worktree create --mode branch-off --new-branch feature/review --base main

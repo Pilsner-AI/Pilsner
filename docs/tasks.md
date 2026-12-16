@@ -8,8 +8,11 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
 | M0.09 Dependency remediation | Active | Coordinator | 40 alerts at 997f5c9 (0 critical, 22 high, 17 medium, 1 low). Six bot PRs remain. Recheck parent versions and the scroll regression before taking further parts of #63. |
-| M9.10 Community export | Active | Coordinator | Export 24 passed at aab3a07. Next export must exercise packaged CLI dispatch and standalone Hub runs. |
-| M2.01 Project suggestions | Active | Client worker | Test a bounded opt-in native session metadata reader with synthetic fixtures. Exclude registered roots and preserve owner scope. |
+| M9.10 Community export | Active | Coordinator | Export 25 passed at 3f089d1. Confirm the new suggestions journey in CI. |
+| M2.01 Project suggestions | Pending | Coordinator | Opt-in Unix Codex snapshot passed. Other providers, native catalogs and non-Unix hosts remain open. |
+| M0.09 Rust toolchain | Active | Coordinator | Qualify #6 and #36 as a unit, including all five workspaces, Wasm, CI, desktop and container checks. |
+| M0.09 Expo 58 | Pending | Client worker | Full dependency resolution passed. Port six incompatible patches, verify Android and iOS behavior, and retest navigation and gestures before adoption. |
+| M1.04 Host logging | Active | Runtime worker | Initialize a scoped subscriber in standalone binaries and demonstrate that private event fields are excluded. |
 | M4.13 Large host import | Pending | Coordinator | Forced-interruption fixture passed. Qualify supported native handles and additional source formats. |
 | M4.05 SSH command parity | Pending | Coordinator | Test the negotiated terminal extension and live log follow on a real remote account before claiming OpenSSH interoperability. |
 | M0.09 Private dependency scope | Pending | Coordinator | Monitor the remaining OpenID Connect parent for RSA 0.10 support and qualify on the management identity suite. |
@@ -28,15 +31,20 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M2.02, M2.17 Worktree commands | Pending | Coordinator | Live forge qualification and recovery after interrupted project setup. Archive keeps dirty files; forced removal is unavailable. |
 | M5.14 Hub calendars | Pending | Coordinator | Qualify additional calendar times and advanced preset authoring; existing YAML editing remains available. |
 | M5.05, M5.06 Hub trigger API | Pending | Coordinator | Standalone install and manual runs passed SQLite and PostgreSQL. Qualify project-backed configuration, provider catalogs and runtime validation. |
-| M3.02, M3.12 Desktop | Active | Coordinator | Linux launch, reattachment, drafts and running-profile open passed. Test daemon replacement during a live session and sandboxed native installations. |
+| M3.02, M3.12 Desktop | Pending | Coordinator | Linux launch, draft recovery and live daemon restart passed. Qualify native sandboxed installers and fault recovery on other platforms. |
 | M4.13 Client import | Blocked | Coordinator | Neither pinned release exposes a supported draft or layout export. Keep both stores intact and define a verified export path before import. |
 | Operations: Hermes | Deferred | Owner | Provision bot access on a separate machine when requested. No agent or Send As grant is currently required. |
 | M8.09 Website | Ready for preview | Coordinator | Public export and embedded site checked. Use the private repo and a separate deployable static artifact. Production launch remains a release task. |
 | M2.13, M2.17 Permission options | Pending | Coordinator | Qualify live vendors and additional providers. Protect secret entries; Claude interactive permission support is separate. |
-| M0.08 GitHub Actions | Active | Coordinator | The sender contract passed on 997f5c9. Track run 49682996641 through its final gate. |
+| M0.08 GitHub Actions | Active | Coordinator | All ten jobs passed on 997f5c9. Monitor the next push including desktop and Hub changes. |
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
+
+- M0.08 `997f5c9`: [CI 49682996641](https://github.com/Pilsner-AI/Pilsner-Private/actions/runs/49682996641) passed 10/10 after the runner repair and sender check fix.
+- M1.05, M3.03 `f1a7731`, `86c4cf9`: packaged Electron followed a verified live restart, preserved the draft and reloaded against the new endpoint. See evidence/desktop-restart-package-01.log.
+- M2.01 `95c3f65`: owner policy and Git grouping passed with synthetic metadata. See evidence/project-suggestions-integrated-01.log.
+- M9.10 `3f089d1`: export 25 passed 407 Rust tests, 57 journeys and 6,609 checksums in evidence/community-25-3f089d1.log.
 
 - M2.17, M3.08, M3.12 `1983196`, `07334eb`: the packaged Linux CLI selected the right agent, project and workspace. The draft survived a full quit without a submission. See evidence/desktop-workspace-package-01.log.
 - M5.05, M5.06 `ead5e64`, `b88cced`: 40 Hub tests and nine isolated PostgreSQL cases passed. See evidence/hub-manual-postgres-01.log.

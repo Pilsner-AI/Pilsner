@@ -21,9 +21,9 @@ are not a percent-complete estimate.
 Directory follow-up: measure large snapshots and concurrent reconnects on
 reference hardware. Verify native clients and very large paginated fallbacks.
 
-Daemon configuration: check non-Unix edits, daemon replacement while Electron
-is open and native installer sandboxing. Linux packaged automatic startup and
-reattachment passed. Dynamic listener replacement is not supported: reload reports a
+Daemon configuration: check non-Unix edits and native installer sandboxing.
+Linux packaged startup, reattachment and a changed port on restart passed.
+Dynamic listener replacement without restart is not supported: reload reports a
 restart instead. Retain explicit scope checks and local identity validation.
 
 Worktree setup: qualify remote and non-Unix execution, change-request
