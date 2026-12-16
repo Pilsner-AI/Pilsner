@@ -8,6 +8,7 @@ pub mod creation;
 mod files;
 mod git;
 pub mod project_directory;
+pub mod project_icons;
 mod scripts;
 pub mod setup_status;
 
