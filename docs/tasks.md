@@ -7,6 +7,8 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
+| M2.12 Upload retention | Verified locally | Coordinator | Stopped-home lock, live and backup references, aggregate dry runs, explicit pruning, malformed snapshots and repeat verified. See upload-retention-27-02.log. |
+| M2.11, M2.16 Muse Code | In progress | Coordinator and provider, catalog and usage workers | Replace the ACP assumption with native MSP. Verify opt-in probing, fresh and resumed sessions, typed effort and synthetic usage. |
 | M1.06, M2.17 Daemon password | Verified locally | Coordinator | Hidden PTY, rotation, restart, file replacement, cancellation and competing edits passed. Unix only. See password-conflict-usage-23-01.log. |
 | M2.08 ACP effort selector | Verified locally | Coordinator | Discover and set the advertised level while preserving older toggle requests. See daemon-password-integration-23-02.log. |
 | M2.16 MiniMax quota | Verified locally | Coordinator | Consumed counters, missing plan and output redaction passed synthetic native fixtures and CLI checks. |
@@ -15,8 +17,8 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M2.17 Local onboarding | Verified locally | Coordinator | Fresh private home, dynamic loopback listener, reuse, preserved settings and refusal of unsafe starts. Unix implementation, Linux fixtures. |
 | M2.16 OpenCode Go and OpenRouter | Verified locally | Coordinator | Fractional usage, fallback and separate credit and key projections passed with synthetic responses. |
 | M4.01 Manual Git schedules | Verified locally | Coordinator | Late receipt and restart replay retained a single invocation. See onboarding-schedule-25-01.log. |
-| M9.10 Community export | Verified locally | Coordinator | Export 57 at 955054c passed 609 Rust tests, 79 offline journeys and 6,784 source checksums. |
-| M0.08 GitHub Actions | In progress | Coordinator | Core and Community passed in 49922656392 after the failures in 49918164745; package and billing checks outstanding. |
+| M9.10 Community export | Verified locally | Coordinator | Export 58 at 7125846 passed 616 Rust tests, 80 offline journeys and 6,790 source checksums. |
+| M0.08 GitHub Actions | In progress | Coordinator | All ten jobs passed in 49922656392 at 955054c. Follow 49927340018 for the deletion changes at 7125846. |
 | M2.17 Single-agent deletion | Verified locally | Coordinator | Local owner grants, live and replayed removal, heartbeat references, queued/active work and operation keys. See delete-receipts-26-01.log. |
 | M2.14 Codex history | Verified locally | Coordinator | Up to six public summaries with ordered IDs and part boundaries. Concurrent import and divergent reload passed, history-journeys-24-01.log. |
 | M2.14, M3.07 Shared checkout selection | Verified locally | Coordinator | A third session attached to the selected one of two workspaces with matching directories in Chrome. See workspace-scope-chrome-24-01.log. |
@@ -47,7 +49,6 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M2.05, M2.17 Agent reload | Pending | Coordinator | Scoped CLI, interruption, held queue, concurrent graphical recovery and plain text Codex suffix passed. Qualify native accounts, tool-rich and other provider histories. |
 | M2.17 Agent run | Pending | Coordinator | Scoped placement, output formats, labels, isolated workspace recipes, structured responses, per-agent environment and keyed replay passed locally. Verify real providers and native platforms. |
 | M2.20 Watch storage | Verified locally | Coordinator | Durable writes retain the guard after caller cancellation. Linux journey, restart, unsubscribe, cancellation test and strict Clippy passed. |
-| M0.08 CI | Active | Coordinator | Main 4fc4589 passed all ten jobs in run 49903434460, including browser and private workspaces. Check the next integrated revision. |
 | M5.16 Hub CLI | Pending | Coordinator | Local sign-in, interactive runs, guided mode selection, exact connector grants and restart passed. Qualify native providers, legacy workflows and live services. |
 | M5.03, M5.04 Hub enrollment | Pending | Coordinator | One-use tokens, permission revisions, job interruption, stale connector exit and lost replies passed on Linux. Qualify remote targets, upstream daemon socket and other OS credential stores. |
 | M5.05 Public API | Pending | Coordinator | Project model, mode and thinking choices passed across revisions, restart and dispatch on SQLite and PostgreSQL. Provider-backed resource discovery remains open. |
@@ -56,7 +57,6 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M3.11 Terminal attention | Pending | Coordinator | Linux controlled PTYs and surviving worker passed. Verify installed provider hooks, other native platforms and OS notifications. |
 | M0.09 Dependency remediation | Active | Coordinator | GitHub at 86cef36: 32 alerts, none critical, 21 high (tar), ten medium, one low. GPUI CSS alerts closed. Keep #67 and #40/#41 unmerged pending compatible parent and client upgrades. |
 | M3.18 Project icons | Pending | Coordinator | Automatic revision, cached absence, paired bytes, custom priority and restart passed. Verify larger trees, mobile UI and remaining formats. |
-| M9.10 Community export | Active | Coordinator | Export 54 at 4fc4589 passed 576 tests and 75 journeys; 6,766 checksums matched. Recheck the session picker and v24 migration in a new export. |
 | M2.01 Graphical project registration | Pending | Coordinator | Exact roots, concurrent registration, Git initialization, pasted GitHub URL and policy replay passed. Desktop folder dialog, other platforms and live qualification remain. |
 | M2.19, M3.18 Project settings | Pending | Coordinator | Linux Chromium and Rust checks passed. Verify mobile and other native platforms. |
 | M2.01 Project suggestions | Pending | Coordinator | Opt-in Unix Codex snapshot passed. Other providers, native catalogs and non-Unix hosts remain open. |

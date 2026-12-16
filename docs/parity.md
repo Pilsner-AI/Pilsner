@@ -13,6 +13,10 @@ are out of scope; stock capabilities remain required.
 
 ## Running contract checks
 
+`tests/upload_retention_journey.py` takes the CLI binary and checks
+reference protection and pruning in a synthetic Linux home. The storage
+tests also check malformed databases and a committed, uncheckpointed WAL.
+
 `tests/agent_delete_journey.py` exercises local and graphical deletion,
 protected active work, heartbeat refusal, directory subscriptions,
 reconnect and restart replay. The Rust `agent_delete_policy` test denies

@@ -113,6 +113,77 @@ fn unscoped() -> bool {
     Scope::from_env().is_ok_and(|scope| !scope.is_bound())
 }
 
+pub(super) fn uploads(home: &Path, cli: &crate::Cli, days: u32, prune: bool) -> Result<()> {
+    let output = cli.output();
+    let result = if cli.host.is_some()
+        || cli.key.is_some()
+        || !unscoped()
+        || std::env::var_os("PILSNER_AGENT_SERVER_ID").is_some()
+    {
+        Err(anyhow!(
+            "Run upload maintenance locally outside an agent launch, without --host or --key."
+        ))
+    } else if !owns_home_paths(
+        home,
+        &[
+            "",
+            "data",
+            "data/pilsner.db",
+            "runtime",
+            "runtime/host.lock",
+            "backups",
+        ],
+    ) {
+        Err(anyhow!(
+            "Select an existing private Pilsner home owned by the current user."
+        ))
+    } else {
+        pilsner_daemon::maintain_uploads(home, days, prune)
+    };
+    // Only the operation-level message is public, not nested SQLite or file errors.
+    let data = result.map_err(|err| {
+        let message = err.to_string();
+        match output {
+            Output::Table => anyhow!(message),
+            _ => anyhow::Error::new(RenderedError(structured(
+                output,
+                &json!({
+                    "error":{"code":"UPLOAD_MAINTENANCE_FAILED","message":message}
+                }),
+            ))),
+        }
+    })?;
+    if cli.quiet {
+        println!(
+            "{}",
+            data[if prune {
+                "removedCount"
+            } else {
+                "eligibleCount"
+            }]
+        );
+    } else if matches!(output, Output::Table) {
+        println!(
+            "Uploads: {} ({} bytes), protected: {}, local backups checked: {}",
+            data["totalCount"], data["totalBytes"], data["protectedCount"], data["backupsChecked"]
+        );
+        if prune {
+            println!(
+                "Removed {} unreferenced uploads ({} bytes).",
+                data["removedCount"], data["removedBytes"]
+            );
+        } else {
+            println!(
+                "Dry run: {} unreferenced uploads older than {days} days ({} bytes). Check drafts on other devices before using --prune.",
+                data["eligibleCount"], data["eligibleBytes"]
+            );
+        }
+    } else {
+        println!("{}", structured(output, &data));
+    }
+    Ok(())
+}
+
 pub(super) async fn execute(
     home: &Path,
     host: Option<&str>,
@@ -236,6 +307,19 @@ pub(super) async fn desktop_reattach(home: &Path, server: &str) -> Option<Ready>
 }
 
 fn desktop_owner(home: &Path) -> bool {
+    owns_home_paths(
+        home,
+        &[
+            "",
+            "runtime",
+            "runtime/host.lock",
+            "runtime/endpoint.json",
+            "runtime/local-credential",
+        ],
+    )
+}
+
+fn owns_home_paths(home: &Path, paths: &[&str]) -> bool {
     if !matches!(check_home(home), Ok(true)) {
         return false;
     }
@@ -244,18 +328,14 @@ fn desktop_owner(home: &Path) -> bool {
         use std::os::unix::fs::MetadataExt;
         // SAFETY: geteuid has no arguments and cannot modify process state.
         let uid = unsafe { libc::geteuid() };
-        for relative in [
-            "",
-            "runtime",
-            "runtime/host.lock",
-            "runtime/endpoint.json",
-            "runtime/local-credential",
-        ] {
+        for relative in paths {
             if !matches!(metadata(&home.join(relative)), Ok(Some(meta)) if meta.uid() == uid) {
                 return false;
             }
         }
     }
+    #[cfg(not(unix))]
+    let _ = paths;
     true
 }
 

@@ -5,6 +5,25 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Independent Community export 58 at 7125846 passed 616 Rust tests
+(23 ignored), all 80 offline journeys and the exact 6,790-file checksum
+inventory (community-58-7125846.log). It includes single-agent deletion,
+but predates upload maintenance. The final owner CLI for upload maintenance
+passed strict Clippy, the locked build and the original retention journey
+(upload-owner-cli-27-03.log).
+
+GitHub run 49922656392 at 955054c passed all ten jobs, including both
+jobs that timed out in the previous run, the browser and package tests.
+
+Offline upload inspection and pruning passed 277 Rust tests, strict
+Clippy and five journeys (upload-retention-27-02.log). The fixture
+published seven images on a real loopback connection and protected
+active, archived, queued and backup-only references. Dry runs, missing
+state, locked homes, invalid settings, damaged and linked snapshots,
+age selection, repeated pruning and unchanged database digests passed.
+The earlier lint pass caught a redundant borrow in a fixture, corrected
+before these checks. No operator upload store was accessed.
+
 At f1632db the locked graphical protocol accepted `delete_agent_request`,
 the correlated `agent_deleted` reply and a sequenced directory removal.
 The second client received no unsolicited updates. Reconnection returned

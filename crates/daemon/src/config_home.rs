@@ -23,6 +23,21 @@ const DIRECTORY: OFlags = READ.union(OFlags::DIRECTORY);
 pub struct Home(OwnedFd);
 
 impl Home {
+    /// An offline maintenance pass must not create a new host or a second lock inode.
+    pub(super) fn maintenance_lock(&self) -> Result<File> {
+        ensure_private(&self.0)?;
+        let runtime = self.runtime()?.context("missing host runtime")?;
+        let lock = regular_file(&runtime.0, "host.lock", false)?.context("missing host lock")?;
+        let meta = lock.metadata()?;
+        ensure!(
+            meta.nlink() == 1 && meta.uid() == fs::fstat(&self.0)?.st_uid,
+            "invalid host lock"
+        );
+        lock.try_lock()
+            .context("stop the daemon before inspecting uploads")?;
+        Ok(lock)
+    }
+
     pub fn open(path: &Path) -> Result<Option<Self>> {
         ensure!(
             path.parent().is_some() && !path.ends_with(".paseo"),

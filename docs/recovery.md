@@ -25,6 +25,29 @@ excludes worktrees, original upload files, runtime credentials, identities, conf
 pairings and the separate automation database. Restore those from a complete
 backup as applicable.
 
+## Reclaiming upload space
+
+On Unix, stop the selected daemon. Run `pilsner daemon uploads` as the
+owner to inspect aggregate counts and payload bytes. The default is a
+dry run, with a 30-day cutoff. Use `--older-than-days 90` to choose
+a longer retention period. The host checks the live database, held
+and pending prompts, retired and archived timeline records, and each
+local database snapshot in `backups/`. It holds the host lock through
+verification and removal. The command refuses a missing or running home.
+
+Check unsent drafts and attachments kept only by your clients before
+pruning. The host cannot see these or snapshots stored elsewhere.
+To remove eligible files after reviewing a dry run, repeat the command
+with the same age and `--prune`. Both the receipt and the payload must
+be older than the cutoff. The command never prunes automatically.
+
+An unreadable database, unexpected backup entry, invalid receipt or
+interrupted staging directory stops maintenance. An interrupted prune
+may have removed a subset. Keep the daemon stopped and preserve a cold
+copy before inspecting `upload-prune/` or `uploads/.*.pending`. Restore
+from a known complete backup when the files cannot be verified. Do not
+merge partial directories into a published upload.
+
 ## Full home backup
 
 Keep the private `uploads/` tree, including each hidden receipt, with the

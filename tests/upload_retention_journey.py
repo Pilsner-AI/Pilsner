@@ -196,6 +196,17 @@ def exercise(binary, root):
     report(retention("--older-than-days", "1"), dry=True, total=7, protected=4, eligible=2, removed=0)
     assert inventory() == original
 
+    # A damaged or redirected local snapshot must not silently lose its protection.
+    invalid = backup.with_name("unreadable-snapshot.db")
+    invalid.write_bytes(b"not a host database")
+    retention("--prune", fail=True)
+    assert inventory() == original and invalid.read_bytes() == b"not a host database"
+    invalid.unlink()
+    invalid.symlink_to(backup)
+    retention("--prune", fail=True)
+    assert inventory() == original and invalid.is_symlink()
+    invalid.unlink()
+
     report(retention("--prune"), dry=False, total=7, protected=4, eligible=1, removed=1)
     assert stored() == set(labels) - {"old"}, "Default pruning removed protected or recent content"
     report(retention("--prune"), dry=False, total=6, protected=4, eligible=0, removed=0)

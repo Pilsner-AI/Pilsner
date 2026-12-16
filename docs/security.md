@@ -52,6 +52,9 @@ Keep the Unix upload store private (0700 directories, 0600 files). It stops
 accepting new receipts at 1,024 uploads or 256 MiB of payloads, including
 staging directories left by interrupted publication. There is no automatic
 eviction. Existing image reads and queued work remain available at the limit.
+The offline owner command in [recovery](recovery.md) checks local database
+references and validates the complete upload inventory before removal.
+It does not expose paths, upload IDs, owners or content in the report.
 
 A worktree isolates Git state; it does not isolate processes, files outside the
 checkout or the network. The daemon controls workspace tool trust using its own

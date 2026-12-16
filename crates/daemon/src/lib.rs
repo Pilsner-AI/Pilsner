@@ -58,6 +58,8 @@ extern crate self as pilsner_daemon;
 #[path = "../tests/support/daemon_fixture.rs"]
 mod daemon_fixture;
 mod upload_frames;
+mod upload_maintenance;
+pub use upload_maintenance::maintain_uploads;
 mod upload_store;
 mod uploads;
 mod usage;

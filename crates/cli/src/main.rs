@@ -216,6 +216,15 @@ enum Daemon {
     Status,
     /// Show aggregate queue, recovery, storage and process statistics.
     Diagnostics,
+    /// Inspect local uploads while stopped. Client-only drafts are outside this scan.
+    Uploads {
+        /// Only include unreferenced files older than this many days.
+        #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(u32).range(1..=36500))]
+        older_than_days: u32,
+        /// Permanently remove eligible uploads after checking history and local backups.
+        #[arg(long)]
+        prune: bool,
+    },
     /// Print a one-time Pilsner invitation; add it on the other device with host add - --name DEVICE.
     Pair(daemon_pair::Options),
     /// Set the local daemon password using a hidden terminal prompt.
@@ -562,6 +571,7 @@ async fn execute(mut cli: Cli) -> Result<()> {
                         | Daemon::Config(_)
                         | Daemon::Pair(_)
                         | Daemon::SetPassword { .. }
+                        | Daemon::Uploads { .. }
                         | Daemon::Reload
                         | Daemon::Start(_)
                         | Daemon::Stop(_)
@@ -644,6 +654,12 @@ async fn execute(mut cli: Cli) -> Result<()> {
         }
         Command::Daemon(Daemon::SetPassword { remove }) => {
             return daemon_password::execute(&home, &cli, remove).await;
+        }
+        Command::Daemon(Daemon::Uploads {
+            older_than_days,
+            prune,
+        }) => {
+            return daemon_lifecycle::uploads(&home, &cli, older_than_days, prune);
         }
         Command::Daemon(Daemon::Config(op)) => {
             return daemon_config::execute(&home, remote, op, cli.output(), cli.quiet).await;
