@@ -2250,6 +2250,8 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
+ "cap-fs-ext",
+ "cap-std",
  "clap",
  "fs2",
  "futures-util",
@@ -2259,6 +2261,7 @@ dependencies = [
  "pilsner-daemon",
  "pilsner-host-links",
  "pilsner-migration",
+ "reqwest",
  "serde",
  "serde_json",
  "tempfile",

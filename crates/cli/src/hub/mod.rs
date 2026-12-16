@@ -1,0 +1,152 @@
+//! Direct Hub commands do not start or require a local execution host.
+mod deploy;
+mod discover;
+mod http;
+mod run;
+
+use crate::output::{Output, RenderedError, structured};
+use anyhow::{Result, ensure};
+use clap::{Args, Subcommand};
+use http::Hub;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+#[derive(Args)]
+pub(super) struct Options {
+    /// Self-hosted Hub origin. Defaults to PILSNER_HUB_URL.
+    #[arg(long, global = true)]
+    hub: Option<String>,
+    /// Organization API key. Prefer PILSNER_HUB_API_KEY for unattended use.
+    #[arg(long, global = true, hide_env_values = true)]
+    api_key: Option<String>,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// List the organization's active projects.
+    Projects,
+    /// Validate or install local triggers, or a project workflow with --project.
+    Deploy(deploy::Options),
+    /// Dispatch a manual trigger. Reuse --delivery-key for retries.
+    Run(run::Options),
+}
+
+#[derive(Deserialize, Serialize)]
+struct Project {
+    id: Uuid,
+    name: String,
+    slug: String,
+}
+
+#[derive(Deserialize)]
+struct Directory {
+    projects: Vec<Project>,
+}
+
+fn cell(field: &str) -> String {
+    field
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
+}
+
+struct Rows {
+    data: Value,
+    columns: &'static [(&'static str, &'static str)],
+    id: &'static str,
+}
+
+impl Rows {
+    fn render(self, output: Output, quiet: bool) {
+        if !quiet && !matches!(output, Output::Table) {
+            println!("{}", structured(output, &self.data));
+            return;
+        }
+        let items = self.data.get("projects").unwrap_or(&self.data);
+        let rows = items
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_else(|| std::slice::from_ref(items));
+        if !quiet {
+            println!(
+                "{}",
+                self.columns
+                    .iter()
+                    .map(|(header, _)| *header)
+                    .collect::<Vec<_>>()
+                    .join("\t")
+            );
+        }
+        for row in rows {
+            let field = |key: &str| match &row[key] {
+                Value::String(s) => cell(s),
+                Value::Null => String::new(),
+                other => other.to_string(),
+            };
+            if quiet {
+                println!("{}", field(self.id));
+            } else {
+                println!(
+                    "{}",
+                    self.columns
+                        .iter()
+                        .map(|(_, key)| {
+                            if *key == "origin" && row.get("origin").is_none() {
+                                cell(self.data["origin"].as_str().unwrap_or_default())
+                            } else {
+                                field(key)
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\t")
+                );
+            }
+        }
+    }
+}
+
+async fn request(options: Options) -> Result<Rows> {
+    let hub = Hub::new(options.hub, options.api_key)?;
+    match options.command {
+        Command::Projects => {
+            let listing: Directory = hub.get("/api/v1/projects").await?;
+            ensure!(
+                listing
+                    .projects
+                    .iter()
+                    .all(|p| !p.slug.is_empty() && !p.name.is_empty()),
+                "Hub returned an incomplete project listing"
+            );
+            Ok(Rows {
+                data: json!({"origin":hub.origin,"projects":listing.projects}),
+                id: "id",
+                columns: &[
+                    ("SLUG", "slug"),
+                    ("NAME", "name"),
+                    ("ID", "id"),
+                    ("HUB", "origin"),
+                ],
+            })
+        }
+        Command::Deploy(options) => deploy::execute(&hub, options).await,
+        Command::Run(options) => run::execute(&hub, options).await,
+    }
+}
+
+pub(super) async fn execute(options: Options, output: Output, quiet: bool) -> Result<()> {
+    match request(options).await {
+        Ok(result) => {
+            result.render(output, quiet);
+            Ok(())
+        }
+        Err(error) if !matches!(output, Output::Table) => Err(RenderedError(structured(
+            output,
+            &json!({"error":{"code":"HUB_REQUEST_FAILED", "message":format!("{error:#}")}}),
+        ))
+        .into()),
+        Err(error) => Err(error),
+    }
+}

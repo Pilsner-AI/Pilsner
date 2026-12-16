@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import urllib.request
+import uuid
 
 from mcp_fixture import FixtureHost
 
@@ -70,7 +71,25 @@ with tempfile.TemporaryDirectory(prefix="pilsner-hub-binding-") as temp:
             origin = "http://" + message.split()[-1]
             request(origin, "/v1/organizations", bootstrap, {"id": "demo", "title": "Demo"})
             key = request(origin, "/v1/organizations/demo/keys", bootstrap,
-                          {"scopes": ["configure", "dispatch"]})["token"]
+                          {"scopes": ["configure", "dispatch", "projects:read"]})["token"]
+            dispatch_only = request(origin, "/v1/organizations/demo/keys", bootstrap,
+                                    {"scopes": ["dispatch"]})["token"]
+
+            def hub_cli(*args, settings=None, expected_success=True):
+                result = subprocess.run(
+                    [binary, "--home", home, "--json", "hub", *args],
+                    env={**env, **(settings if settings is not None else {
+                        "PILSNER_HUB_URL": origin, "PILSNER_HUB_API_KEY": key,
+                    })},
+                    cwd=cwd, timeout=45, capture_output=True, text=True,
+                )
+                for credential in (key, dispatch_only, bootstrap):
+                    assert credential not in result.stdout and credential not in result.stderr
+                assert (result.returncode == 0) == expected_success, result.stderr
+                if expected_success:
+                    return json.loads(result.stdout)
+                assert result.stderr.strip() or result.stdout.strip(), "Missing CLI failure diagnostic"
+
             worker = request(origin, "/v1/organizations/demo/workers", bootstrap,
                              {"name": "worker", "workspaces": [workspace]})
 
@@ -91,18 +110,70 @@ with tempfile.TemporaryDirectory(prefix="pilsner-hub-binding-") as temp:
             }]}
             bundle = {"files": [{"path": ".paseo/hub.yml", "content": json.dumps(config)},
                                 {"path": ".paseo/workflows/check.yml", "content": json.dumps(workflow)}]}
-            installed = request(origin, "/api/v1/configurations/install", key, bundle)
-            assert installed["version"] == 1 and installed["active"]
+            for entry in bundle["files"]:
+                target = cwd / entry["path"]
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(entry["content"], encoding="utf-8")
+
+            host.stop()
+            assert not host.endpoint.exists()
+            listing = hub_cli("projects")
+            assert listing["origin"] == origin
+            assert len(listing["projects"]) == 1
+            listed = listing["projects"][0]
+            assert listed["slug"] == "atlas" and listed["name"]
+            uuid.UUID(listed["id"])
+            assert hub_cli("projects", "--hub", origin, "--api-key", key, settings={}) == listing
+
+            hub_cli("deploy", "--project", "atlas", "--hub", origin, "--api-key", dispatch_only,
+                    settings={}, expected_success=False)
+            dry_run = hub_cli("deploy", "--project", "atlas", "--dry-run")
+            assert dry_run == {"origin": origin, "workflows": 1, "projectSlug": "atlas", "valid": True}
+            deployed = hub_cli("deploy", "--project", "atlas")
+            assert deployed.pop("origin") == origin
+            assert deployed.pop("workflows") == 1
+            installed = deployed
+            assert installed["version"] == 1 and installed["active"] is True
+            assert installed["projectSlug"] == "atlas"
+            uuid.UUID(installed["versionId"])
+            assert request(origin, "/api/v1/configurations/install", key,
+                           {**bundle, "projectSlug": "atlas"}) == installed
+
+            standalone = cwd / ".paseo/triggers/standalone.yml"
+            standalone.parent.mkdir()
+            standalone.write_text(
+                "name: standalone\non:\n  manual.run: {}\ninputs:\n"
+                "  stage: {type: string, required: true, choices: [test, prod]}\n"
+                "  count: {type: number, default: 1}\n  dry: {type: boolean, default: false}\nrun:\n"
+                f"  target: {{ workspace: {workspace} }}\n"
+                "  agent: { provider: codex }\n"
+                "  prompt: '${{paseo.inputs.stage}}|${{paseo.inputs.count}}|${{paseo.inputs.dry}}|${{paseo.prompt}}'\n"
+                "  max_runtime: 2m\n",
+                encoding="utf-8",
+            )
+            legacy = hub_cli("deploy", "--hub", origin, "--api-key", key, settings={})
+            assert isinstance(legacy, list) and len(legacy) == 1
+            assert legacy[0]["origin"] == origin
+            assert Path(legacy[0]["path"]).as_posix().endswith(".paseo/triggers/standalone.yml")
+            assert not host.endpoint.exists()
+            host.start()
+
             poll()
             job = {"projectSlug": "atlas", "trigger": "check", "deliveryKey": "one",
                    "expectedVersionId": installed["versionId"], "input": None, "actor": "fixture"}
-            first = request(origin, "/api/v1/manual-runs", key, job)
+            run_args = ("run", "check", "--project", "atlas", "--actor", "fixture", "--delivery-key",
+                        "one", "--expected-version-id", installed["versionId"])
+            submitted = hub_cli(*run_args)
+            assert submitted.pop("origin") == origin
+            first = submitted
             assert first["workflowStatus"] == "running"
+            assert request(origin, "/api/v1/manual-runs", key, job) == first
             poll()
             host.restart()
-            assert request(origin, "/api/v1/configurations/install", key, bundle) == installed
-            replay = request(origin, "/api/v1/manual-runs", key, job)
-            assert replay == {**first, "workflowStatus": "succeeded"}, replay["workflowStatus"]
+            assert request(origin, "/api/v1/configurations/install", key,
+                           {**bundle, "projectSlug": "atlas"}) == installed
+            replay = hub_cli(*run_args, "--hub", origin, "--api-key", key, settings={})
+            assert replay == {"origin": origin, **first, "workflowStatus": "succeeded"}
             poll()
             journal = root / "connector" / (first["triggerRunId"] + ".json")
             agent = json.loads(journal.read_text())["agent_id"]
@@ -111,7 +182,23 @@ with tempfile.TemporaryDirectory(prefix="pilsner-hub-binding-") as temp:
                 "Review the project binding"
             ]
             assert sum(row["kind"] == "completed" for row in entries) == 1
-            print("PASS: Hub install, live connector claim, one local turn, restart and idempotent replay")
+            prompt_path = cwd / "review.txt"
+            prompt_path.write_text("Review both steps\n", encoding="utf-8")
+            typed = ("run", "standalone", "-i", "stage=test", "--input", "count=2.5",
+                     "-i", "dry=true", "--prompt-file", str(prompt_path), "--delivery-key", "typed")
+            hub_cli("run", "standalone", "-i", "stage=unknown", expected_success=False)
+            hub_cli("run", "standalone", "-i", "stage=prod", "-i", "stage=test", expected_success=False)
+            accepted = hub_cli(*typed)
+            poll()
+            completed = hub_cli(*typed)
+            assert completed == {**accepted, "workflowStatus": "succeeded"}
+            second_journal = root / "connector" / (accepted["triggerRunId"] + ".json")
+            second_agent = json.loads(second_journal.read_text())["agent_id"]
+            events = cli("logs", second_agent, "--after", "0")
+            assert [row["data"]["text"] for row in events if row["kind"] == "user_message"] == [
+                "test|2.5|true|stage=test count=2.5 dry=true Review both steps"
+            ]
+            print("PASS: Hub CLI project listing, validation, standalone and project deploy, scoped denial, and replay")
         finally:
             if server.poll() is None:
                 server.terminate()

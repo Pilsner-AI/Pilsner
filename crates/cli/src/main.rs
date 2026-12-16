@@ -14,6 +14,7 @@ mod daemon_reload;
 mod daemon_status;
 mod desktop_bridge;
 mod directory;
+mod hub;
 mod launch_scope;
 mod links;
 mod output;
@@ -86,6 +87,8 @@ enum Command {
     SshStdio,
     #[command(subcommand)]
     Host(links::HostCommand),
+    /// List projects, deploy workflows, and start runs on a self-hosted Hub.
+    Hub(hub::Options),
     /// Inspect or import a Paseo snapshot without invoking a provider.
     Import {
         #[arg(value_parser=["paseo"])]
@@ -533,6 +536,7 @@ async fn execute(mut cli: Cli) -> Result<()> {
         matches!(
             &command,
             Command::Project(_)
+                | Command::Hub(_)
                 | Command::Worktree(_)
                 | Command::Workspace(
                     Workspace::Ls { .. }
@@ -578,6 +582,10 @@ async fn execute(mut cli: Cli) -> Result<()> {
         raw_json: cli.json && cli.output_format.is_none(),
     };
     match command {
+        Command::Hub(options) => {
+            ensure!(cli.key.is_none(), "use --delivery-key for a Hub run");
+            return hub::execute(options, cli.output(), cli.quiet).await;
+        }
         Command::Daemon(Daemon::DesktopBridge(options)) => {
             ensure!(
                 !cli.json && cli.key.is_none(),
