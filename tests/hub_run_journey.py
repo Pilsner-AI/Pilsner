@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Exercise Hub run prompts and dispatch receipts through a real Linux PTY."""
+from http.server import BaseHTTPRequestHandler
 import json
 import os
 from pathlib import Path
 import re
 import secrets
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -12,6 +14,7 @@ import tempfile
 import time
 import urllib.request
 
+from hub_connection_journey import redirect_server
 from hub_init_journey import terminal
 from hub_login_journey import (
     ORGANIZATION, NoRedirect, await_stderr_line, check_no_secrets, child,
@@ -90,16 +93,16 @@ def main(binary, root):
                 assert TRIGGER not in output and STAGE not in output, "Unexpected terminal prompt"
             return output
 
-        def pipe(*args, success=True, key=combined, prefix=("--json",)):
+        def pipe(*args, success=True, key=combined, prefix=("--json",), endpoint=origin):
             result = subprocess.run(
-                [*argv, *prefix, "hub", "run", *args], cwd=root, env=settings(key),
+                [*argv, *prefix, "hub", "run", *args], cwd=root, env={**settings(key), "PILSNER_HUB_URL": endpoint},
                 stdin=subprocess.DEVNULL, capture_output=True, timeout=remaining(deadline, 15),
             )
             output = result.stdout + result.stderr
             check_no_secrets(output, credentials)
             assert (result.returncode == 0) == success, "Unexpected noninteractive Hub run result"
             assert TRIGGER not in output and STAGE not in output, "Piped Hub run asked a question"
-            return json_payload(result.stdout) if success else None
+            return json_payload(result.stdout) if success else result.stderr
 
         def dispatch_rows():
             with sqlite3.connect(database) as db:
@@ -110,7 +113,7 @@ def main(binary, root):
                 ).fetchall()
 
         assert dispatch_rows() == []
-        pipe(success=False)
+        failure(pipe(success=False), "HUB_TRIGGER_REQUIRED")
         pipe(prefix=(), success=False)
         for flag in ("--quiet", "--json"):
             tty(prefix=(flag,), success=False, promptless=True)
@@ -150,8 +153,17 @@ def main(binary, root):
 
         # Submitted invalid inputs have durable rejections. Cancellation above
         # must not submit anything at all, including a rejected attempt.
+        rejected = failure(pipe("alpha", "--delivery-key", "missing", success=False), "HUB_INVALID_INPUT")
+        assert "new --delivery-key" in json.dumps(rejected["details"])
         pipe("alpha", "--delivery-key", "missing", success=False)
-        pipe("alpha", "--delivery-key", "missing", success=False)
+        unknown = failure(pipe("no-such-trigger", success=False), "HUB_TRIGGER_NOT_FOUND")
+        assert unknown["details"] == "Manual triggers: alpha, zulu"
+        disabled = failure(pipe("disabled", success=False), "HUB_TRIGGER_NOT_FOUND")
+        assert "disabled" in disabled["message"] and "Enable" in disabled["details"]
+        event_only = failure(pipe("hook-only", success=False), "HUB_TRIGGER_NOT_FOUND")
+        assert "no manual.run" in event_only["message"]
+        failure(pipe("no-such-trigger", "--project", "missing", success=False), "HUB_NOT_FOUND")
+        failure(pipe("alpha", "--input", "typo=prod", success=False), "HUB_RUN_INPUT")
         pipe("alpha", "--input", "stage=unknown", success=False)
         tty("alpha", prefix=("--quiet",), success=False, promptless=True)
         with sqlite3.connect(database) as db:
@@ -160,9 +172,82 @@ def main(binary, root):
             ))
         assert totals == {"queued": 2, "rejected": 3}, "Invalid inputs must never queue a job"
         assert not (home / "runtime/endpoint.json").exists(), "Hub run started a local daemon"
+        uncertain_dispatch(pipe, dispatch)
+
+
+def failure(stderr, expected):
+    error = json_payload(stderr)["error"]
+    assert error["name"] == "HubCommandError" and error["code"] == expected
+    assert isinstance(error["message"], str) and error["message"]
+    return error
+
+
+def uncertain_dispatch(pipe, key):
+    posts, accepted = [], {}
+    private = "SYNTHETIC_PRIVATE_ERROR_DETAILS"
+    receipt = {
+        "triggerRunId": "4404a75b-82e4-4f12-a70c-6865207e55f3",
+        "configuredTriggerName": "alpha",
+        "workflowStatus": "running",
+        "providerEventReceiptId": "fc25d809-6442-4c69-b79e-9bd8e9db1334",
+    }
+
+    class Hub(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def do_GET(self):
+            self.send_error(403)
+
+        def do_POST(self):
+            if self.path != "/api/v1/manual-runs" or self.headers.get("Authorization") != f"Bearer {key}":
+                self.send_error(403)
+                return
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            delivery = body["deliveryKey"]
+            posts.append(body)
+            if delivery == "unavailable":
+                status, result = 503, {"detail": private, "code": private, "message": private}
+            elif delivery == "wrong-receipt":
+                status, result = 200, {**receipt, "deliveryKey": "different"}
+            else:
+                if delivery not in accepted:
+                    accepted[delivery] = (body, {**receipt, "deliveryKey": delivery})
+                    # Simulate a committed dispatch whose acknowledgement never reached the CLI.
+                    self.close_connection = True
+                    self.connection.shutdown(socket.SHUT_RDWR)
+                    return
+                previous, result = accepted[delivery]
+                status = 200 if previous == body else 409
+            payload = json.dumps(result).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+    args = ("alpha", "review this")
+    with redirect_server(Hub) as endpoint:
+        lost = pipe(*args, success=False, key=key, endpoint=endpoint)
+        error = failure(lost, "HUB_NETWORK_ERROR")
+        assert len(posts) == len(accepted) == 1, "CLI retried an uncertain POST"
+        (delivery,) = accepted
+        assert f"--delivery-key {delivery}" in json.dumps(error["details"])
+        recovered = pipe(*args, "--delivery-key", delivery, key=key, endpoint=endpoint)
+        assert recovered == {"origin": endpoint, **receipt, "deliveryKey": delivery}
+        assert len(posts) == 2 and posts[0] == posts[1] and len(accepted) == 1
+        for delivery, expected in [
+            ("wrong-receipt", "HUB_INVALID_RESPONSE"), ("unavailable", "HUB_REQUEST_FAILED"),
+        ]:
+            before = len(posts)
+            stderr = pipe(*args, "--delivery-key", delivery, success=False, key=key, endpoint=endpoint)
+            error = failure(stderr, expected)
+            assert f"--delivery-key {delivery}" in json.dumps(error["details"])
+            check_no_secrets(stderr, [private])
+            assert len(posts) == before + 1 and len(accepted) == 1
 
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="pilsner-hub-run-") as temp:
         main(Path(sys.argv[1]).resolve(strict=True), Path(temp).resolve())
-    print("PASS: Hub run terminal selection, inputs, cancellation, and receipt replay")
+    print("PASS: Hub run prompts, revision checks, recovery advice, lost reply and receipt replay")

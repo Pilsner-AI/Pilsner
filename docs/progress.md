@@ -5,6 +5,17 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+CI 49739943090 at 5ee7e42 passed 10/10. The subsequent retry-guidance
+change passed 34 CLI tests, strict Clippy, formatting and five journeys.
+The lost-reply fixture accepted one POST, closed before replying and
+recovered the same receipt when the user supplied the original key.
+Rejected inputs got different correction advice. A mismatched receipt,
+an HTTP 503 containing private fixture text, disabled and nonmanual
+triggers and a missing explicit project produced distinct diagnostics
+without printing the remote body. See hub-run-retry-01.log and
+hub-run-retry-02.log. Parity: 428 verified, 127 implemented,
+983 inventoried and 85 excluded.
+
 Fresh-home Hub setup passed 34 Rust CLI tests and five Linux journeys.
 The fixture started with a running daemon, a synthetic model and no
 workspace. Both the direct and resumed paths granted only the selected

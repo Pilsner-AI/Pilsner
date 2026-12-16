@@ -41,6 +41,50 @@ fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
 }
 
 impl Manual {
+    pub(super) fn non_manual(yaml: &str, format: &str) -> bool {
+        if yaml.len() > MAX_YAML {
+            return false;
+        }
+        let Ok(mut document) = serde_yaml::from_str::<Value>(yaml) else {
+            return false;
+        };
+        if document.apply_merge().is_err() {
+            return false;
+        }
+        match format {
+            "single_run" => document["on"]
+                .as_mapping()
+                .is_some_and(|events| !events.contains_key("manual.run")),
+            "legacy_multistep" => document["legacy_multistep"]["trigger"]["on"]
+                .as_str()
+                .is_some_and(|event| event != "manual.run"),
+            _ => false,
+        }
+    }
+
+    pub(super) fn describe(&self) -> String {
+        if self.inputs.is_empty() {
+            return "This trigger has no named inputs. Put free text in the prompt.".into();
+        }
+        let mut lines = vec!["Declared inputs:".to_owned()];
+        for (name, rule) in &self.inputs {
+            let state = if rule.default.is_some() {
+                "default available"
+            } else if rule.required {
+                "required"
+            } else {
+                "optional"
+            };
+            let kind = match rule.kind {
+                Kind::Number => "number",
+                Kind::String => "text",
+                Kind::Boolean => "true|false",
+            };
+            lines.push(format!("  -i {name}=<{kind}> ({state})"));
+        }
+        lines.join("\n")
+    }
+
     pub(super) fn parse(yaml: &str, format: &str) -> Option<Self> {
         if yaml.len() > MAX_YAML {
             return None;

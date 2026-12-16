@@ -148,8 +148,12 @@ Older Hub servers without revision metadata cannot perform this check.
 For a manual run, use `--expected-version-id` to pin the UUID returned
 by deploy. The default actor is `pilsner-cli`; set `--actor` for a named
 caller. A retry must use the original delivery key, actor and input.
-The CLI prints an automatically generated delivery key when submission
-is uncertain. Named inputs precede the prompt and cannot contain spaces.
+If the connection drops, the receipt does not match, or Hub reports an
+outage, the CLI prints the original delivery key. Retry the same request
+with that key. The CLI never repeats the submission automatically. If Hub
+rejects invalid inputs, use a new key after correcting them: Hub remembers
+the rejection under the original key. Structured errors go to stderr.
+Named inputs precede the prompt and cannot contain spaces.
 The Hub parses leading declared names and keeps the full text in the prompt.
 The first unrecognized name ends parsing. When the CLI can inspect the
 trigger, it rejects undeclared input flags before sending. A dispatch-only

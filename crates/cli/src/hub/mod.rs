@@ -309,11 +309,15 @@ pub(super) async fn execute(
             result.render(output, quiet);
             Ok(())
         }
-        Err(error) if !matches!(output, Output::Table) => Err(RenderedError(structured(
-            output,
-            &json!({"error":{"code":"HUB_REQUEST_FAILED", "message":format!("{error:#}")}}),
-        ))
-        .into()),
+        Err(error) if !matches!(output, Output::Table) => {
+            let body = match error.downcast_ref::<run::Failure>() {
+                Some(failure) => json!({"error":failure}),
+                None => {
+                    json!({"error":{"code":"HUB_REQUEST_FAILED", "message":format!("{error:#}")}})
+                }
+            };
+            Err(RenderedError(structured(output, &body)).into())
+        }
         Err(error) => Err(error),
     }
 }

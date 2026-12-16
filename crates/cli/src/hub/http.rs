@@ -1,4 +1,4 @@
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use reqwest::{Client, StatusCode, Url, header::HeaderMap, redirect::Policy};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -6,6 +6,30 @@ use std::time::Duration;
 
 const MAX_RESPONSE: usize = 2 * 1024 * 1024;
 const MAX_TRIGGER_PAGE: usize = 8 * 1024 * 1024;
+
+#[derive(Debug)]
+pub(super) struct NetworkFailure;
+
+impl std::fmt::Display for NetworkFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Hub request failed; check connectivity and TLS")
+    }
+}
+impl std::error::Error for NetworkFailure {}
+
+#[derive(Debug)]
+pub(super) struct Problem {
+    pub status: StatusCode,
+    pub code: String,
+    reason: &'static str,
+}
+
+impl std::fmt::Display for Problem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Hub HTTP {}: {}", self.status.as_u16(), self.reason)
+    }
+}
+impl std::error::Error for Problem {}
 
 #[derive(Debug)]
 pub(super) struct InsufficientScope;
@@ -214,7 +238,7 @@ impl Hub {
             .bearer_auth(&self.key)
             .send()
             .await
-            .map_err(|_| anyhow::anyhow!("Hub request failed; check connectivity and TLS"))?;
+            .map_err(|_| NetworkFailure)?;
         let status = response.status();
         #[cfg(unix)]
         if (response.url().path() == "/v1/workers/enroll"
@@ -238,7 +262,7 @@ impl Hub {
             "Hub response too large"
         );
         let mut bytes = Vec::new();
-        while let Some(chunk) = response.chunk().await.context("reading Hub response")? {
+        while let Some(chunk) = response.chunk().await.map_err(|_| NetworkFailure)? {
             ensure!(
                 bytes.len() + chunk.len() <= max_bytes,
                 "Hub response too large"
@@ -251,6 +275,9 @@ impl Hub {
             let code = problem
                 .as_ref()
                 .and_then(|p| p["code"].as_str())
+                .filter(|code| {
+                    code.len() <= 64 && code.bytes().all(|c| c.is_ascii_lowercase() || c == b'_')
+                })
                 .unwrap_or_default();
             let reason = match code {
                 "unauthorized" => "check the Hub API key",
@@ -275,7 +302,12 @@ impl Hub {
                 }
                 _ => "unexpected response",
             };
-            bail!("Hub HTTP {}: {reason}", status.as_u16());
+            return Err(Problem {
+                status,
+                code: code.to_owned(),
+                reason,
+            }
+            .into());
         }
         let body =
             serde_json::from_slice(&bytes).map_err(|_| anyhow::anyhow!("invalid Hub response"))?;

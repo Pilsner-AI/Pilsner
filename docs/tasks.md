@@ -7,7 +7,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
-| M5.16 Hub CLI | Active | Coordinator | Fresh-home setup, interactive runs, revision checks and local chat actor filters passed. Finish actionable run errors, mode selection and live service qualification. |
+| M5.16 Hub CLI | Active | Coordinator | Fresh-home setup, manual dispatch recovery, revision checks and local chat actor filters passed. Finish provider mode selection and live service qualification. |
 | M5.03, M5.04 Hub enrollment | Pending | Coordinator | One-use tokens, permission revisions, job interruption, stale connector exit and lost replies passed on Linux. Qualify remote targets, upstream daemon socket and other OS credential stores. |
 | M5.05 Public API | Pending | Coordinator | Add provider-backed resource discovery and wider configuration support. Keep grants independent from catalog labels. |
 | M3.11, M9.02 Terminal response | Pending | Coordinator | Loaded browser DOM p95 33.9 ms and instrumented repeat 33.1 ms; all 2,020 deltas preserved on each. Qualify installed desktop presentation. |
@@ -47,6 +47,8 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 ## Recently verified
 
+- M5.16: a dropped response left exactly one POST. Explicit retry recovered the original receipt. See evidence/hub-run-retry-01.log and evidence/hub-run-retry-02.log.
+- M0.08: CI 49739943090 passed 10/10 at 5ee7e42, including the cross-browser-capable website test in its default Chromium configuration.
 - M5.16: guided Hub sign-in and setup passed 34 CLI tests, five Linux journeys and strict Clippy. See evidence/hub-onboarding-integrated-01.log and evidence/hub-onboarding-integrated-02.log.
 - M9.10: export 40 at 5ee7e42 passed independently in evidence/community-40-5ee7e42.log.
 - M5.16: the local Hub and CLI passed 95 Rust tests and four journeys, including cancelling a run and replacing a trigger during input. See evidence/hub-run-integrated-02.log and evidence/hub-run-integrated-03.log.

@@ -790,9 +790,12 @@
     "capability": "hub/run/internal/failures.ts",
     "source": "paseo/packages/cli/src/commands/hub/run/internal/failures.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/hub/run/failures.rs",
+      "tests/hub_run_journey.py"
+    ]
   },
   {
     "id": "CLI-3736450F4F2F",
@@ -1601,7 +1604,8 @@
       "crates/cli/src/hub/run.rs",
       "tests/hub_project_journey.py",
       "crates/cli/src/hub/run/inputs.rs",
-      "tests/hub_run_journey.py"
+      "tests/hub_run_journey.py",
+      "crates/cli/src/hub/run/failures.rs"
     ]
   },
   {

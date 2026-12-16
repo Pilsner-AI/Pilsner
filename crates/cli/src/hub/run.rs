@@ -1,3 +1,4 @@
+mod failures;
 mod inputs;
 use super::{
     Rows,
@@ -6,6 +7,7 @@ use super::{
     triggers,
 };
 use anyhow::{Context, Result, ensure};
+pub(super) use failures::Failure;
 use inputs::Manual;
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
@@ -28,8 +30,8 @@ pub(super) struct Options {
     actor: String,
     #[arg(long)]
     delivery_key: Option<String>,
-    #[arg(long, short, default_value = "default")]
-    project: String,
+    #[arg(long, short)]
+    project: Option<String>,
     /// Require a particular project version or standalone trigger revision.
     #[arg(long)]
     expected_version_id: Option<Uuid>,
@@ -47,14 +49,13 @@ struct Receipt {
 
 pub(super) async fn execute(hub: &Hub, options: Options, interactive: bool) -> Result<Rows> {
     let requested = options.trigger.as_deref().map(str::trim);
-    ensure!(
-        requested.is_none_or(|s| !s.is_empty()),
-        "Empty trigger name"
-    );
-    ensure!(
-        interactive || requested.is_some(),
-        "Name the trigger to run: pilsner hub run <trigger>"
-    );
+    if requested.is_some_and(str::is_empty) || (!interactive && requested.is_none()) {
+        return Err(Failure::new(
+            "HUB_TRIGGER_REQUIRED",
+            "Name the trigger to run: pilsner hub run <trigger>",
+        )
+        .into());
+    }
     let prompt = if let Some(path) = options.prompt_file {
         let file = std::fs::File::open(path).context("cannot open Hub prompt file")?;
         ensure!(file.metadata()?.is_file(), "use a regular prompt file");
@@ -67,6 +68,7 @@ pub(super) async fn execute(hub: &Hub, options: Options, interactive: bool) -> R
     } else {
         options.prompt.unwrap_or_default()
     };
+    let explicit_key = options.delivery_key.is_some();
     let delivery = options
         .delivery_key
         .unwrap_or_else(|| Uuid::new_v4().to_string());
@@ -79,12 +81,13 @@ pub(super) async fn execute(hub: &Hub, options: Options, interactive: bool) -> R
     );
     let prompt = prompt.trim();
     let mut flags = options.input;
-    let names = validate_flags(&flags)?;
-    let candidates = if interactive || !names.is_empty() {
-        available(hub, requested).await?
+    let names = validate_flags(&flags).map_err(Failure::input)?;
+    let listed = if interactive || !names.is_empty() {
+        Some(list(hub, requested).await?)
     } else {
-        Vec::new()
+        None
     };
+    let candidates = available(listed.as_deref().unwrap_or_default(), requested);
     let (trigger, selected) = if let Some(name) = requested {
         (name, candidates.first())
     } else {
@@ -93,12 +96,16 @@ pub(super) async fn execute(hub: &Hub, options: Options, interactive: bool) -> R
             "No enabled manual triggers are available on this Hub"
         );
         println!("Run a trigger on {}. Enter q to cancel.", hub.origin);
-        let picked = choose(&candidates, "Trigger", |item| item.name.clone())?;
+        let picked =
+            choose(&candidates, "Trigger", |item| item.name.clone()).map_err(Failure::input)?;
         (picked.name.as_str(), Some(picked))
     };
     let mut expected_revision = options.expected_version_id;
     if let Some(selected) = selected {
-        let answers = selected.manual.complete(&names, prompt, interactive)?;
+        let answers = selected
+            .manual
+            .complete(&names, prompt, interactive)
+            .map_err(Failure::input)?;
         // A definition can change while the terminal is waiting for an answer.
         if (requested.is_none() || !answers.is_empty())
             && let Some(revision) = selected.revision
@@ -113,21 +120,33 @@ pub(super) async fn execute(hub: &Hub, options: Options, interactive: bool) -> R
     }
     let checked = names.is_empty() || selected.is_some();
     let input = invocation(flags, prompt)?;
-    let mut body = json!({"trigger":trigger,"projectSlug":options.project,"actor":options.actor,
+    let mut body = json!({"trigger":trigger,"projectSlug":options.project.as_deref().unwrap_or("default"),"actor":options.actor,
         "deliveryKey":delivery,"input":input});
     if let Some(revision) = expected_revision {
         body["expectedVersionId"] = json!(revision);
     }
-    let result: Receipt = hub
-        .post("/api/v1/manual-runs", &body, StatusCode::OK)
+    let result = match hub
+        .post::<Receipt>("/api/v1/manual-runs", &body, StatusCode::OK)
         .await
-        .with_context(|| {
-            format!("Hub run not confirmed; reuse --delivery-key {delivery} when retrying")
-        })?;
-    ensure!(
-        result.delivery_key == delivery && result.configured_trigger_name == trigger,
-        "Hub receipt did not match the request; reuse --delivery-key {delivery} when retrying"
-    );
+    {
+        Ok(result)
+            if result.delivery_key == delivery && result.configured_trigger_name == trigger =>
+        {
+            result
+        }
+        Ok(_) => return Err(Failure::invalid_receipt(delivery).into()),
+        Err(error) => {
+            let attempt = failures::Attempt {
+                hub,
+                trigger,
+                explicit_project: options.project.is_some(),
+                delivery,
+                explicit_key,
+                listed: listed.as_deref(),
+            };
+            return Err(attempt.explain(error).await.into());
+        }
+    };
     if !checked {
         eprintln!(
             "Hub accepted this delivery, but the CLI could not verify its named inputs against a readable standalone trigger."
@@ -154,18 +173,21 @@ struct Candidate {
     revision: Option<Uuid>,
 }
 
-async fn available(hub: &Hub, requested: Option<&str>) -> Result<Vec<Candidate>> {
-    let listing = match triggers::list(hub).await {
-        Ok(list) => list,
+async fn list(hub: &Hub, requested: Option<&str>) -> Result<Vec<triggers::Trigger>> {
+    match triggers::list(hub).await {
+        Ok(list) => Ok(list),
         Err(error) if error.is::<InsufficientScope>() => {
             ensure!(
                 requested.is_some(),
                 "Name the trigger with pilsner hub run <trigger>; listing requires configuration:validate"
             );
-            return Ok(Vec::new());
+            Ok(Vec::new())
         }
-        Err(error) => return Err(error),
-    };
+        Err(error) => Err(error),
+    }
+}
+
+fn available(listing: &[triggers::Trigger], requested: Option<&str>) -> Vec<Candidate> {
     let mut candidates = Vec::new();
     for row in listing {
         if row.enabled
@@ -174,14 +196,14 @@ async fn available(hub: &Hub, requested: Option<&str>) -> Result<Vec<Candidate>>
             && let Some(manual) = Manual::parse(&row.yaml, &row.format)
         {
             candidates.push(Candidate {
-                name: row.name,
+                name: row.name.clone(),
                 manual,
                 revision: row.revision,
             });
         }
     }
     candidates.sort_by(|a, b| a.name.cmp(&b.name));
-    Ok(candidates)
+    candidates
 }
 
 fn validate_flags(flags: &[String]) -> Result<BTreeSet<String>> {
