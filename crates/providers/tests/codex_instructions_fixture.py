@@ -25,7 +25,7 @@ for line in sys.stdin:
     if method == "initialize":
         emit(id=frame["id"], result={})
     elif method == "config/read":
-        assert mode not in ("ordinary", "blank")
+        assert mode not in ("ordinary", "blank", "schema")
         assert not config_seen
         config_seen = True
         assert params == {"cwd": os.getcwd()}
@@ -40,7 +40,7 @@ for line in sys.stdin:
             }})
     elif method in ("thread/start", "thread/resume"):
         assert mode not in ("lookup-error", "malformed")
-        assert config_seen == (mode not in ("ordinary", "blank"))
+        assert config_seen == (mode not in ("ordinary", "blank", "schema"))
         assert method == ("thread/resume" if mode == "resume" else "thread/start")
         if mode == "resume":
             assert params["threadId"] == "session"
@@ -49,7 +49,7 @@ for line in sys.stdin:
         assert params["approvalPolicy"] == "never"
         assert params["model"] == "model"
         assert params["serviceTier"] == "priority"
-        if mode in ("ordinary", "blank"):
+        if mode in ("ordinary", "blank", "schema"):
             assert "developerInstructions" not in params
         else:
             assert params["developerInstructions"] == "configured text\n\nextra text"
@@ -61,6 +61,20 @@ for line in sys.stdin:
     elif method == "turn/start":
         assert params["input"] == [{"type": "text", "text": "ordinary user prompt"}]
         assert "developerInstructions" not in params
+        if mode == "schema":
+            assert params["outputSchema"] == {
+                "type": "object", "description": "schema is private",
+                "properties": {
+                    "items": {"type": "array", "items": {
+                        "type": "object", "properties": {"name": {"type": "string"}},
+                        "required": ["name"], "additionalProperties": False,
+                    }},
+                    "ok": {"type": "boolean"},
+                },
+                "required": ["ok", "items"], "additionalProperties": False,
+            }
+        else:
+            assert "outputSchema" not in params
         assert params["collaborationMode"]["settings"]["developer_instructions"] is None
         emit(id=frame["id"], result={"turn": {"id": "turn"}})
         turn = {"id": "turn", "status": "completed"}

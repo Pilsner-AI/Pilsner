@@ -32,6 +32,13 @@ The host and migration crates share the following numbered schema transitions:
 | 19 | Small custom icon revisions on projects, with separate bounded image blobs. Minimum reader 19. |
 | 20 | Durable manual attention reason and timestamp. Starting a turn clears these fields. Minimum reader 20. |
 | 21 | Optional deferred finish timestamp while the next queued turn is ready. Claim, close and crash recovery discard it. Withdrawal or hold of the last ready continuation restores the original completion timestamp. Minimum reader 21. |
+| 22 | Private optional queue output schema and latest structured turn boundaries. Existing and imported queue rows have no schema. Minimum reader 22. |
+
+The schema contributes to the request digest and queue byte budget.
+Claim stores the user event sequence in `run_output_turn` and terminal
+publication sets the end sequence. Later ordinary messages leave this
+boundary intact. A repeated structured run can read its original answer
+without a second copy of the response or exposing a retired turn.
 
 The send outcome stores only the message ID, agent ID and state. It changes
 in the queue transaction at admission, claim, accepted steering, withdrawal

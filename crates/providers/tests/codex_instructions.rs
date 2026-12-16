@@ -22,7 +22,7 @@ fn request(cwd: &Path, mode: &str) -> LaunchRequest {
     request.codex_service_tier = Some("priority".into());
     request.timeout = Some(Duration::from_secs(5));
     request.system_prompt = match mode {
-        "ordinary" => None,
+        "ordinary" | "schema" => None,
         "blank" => Some("  \n  ".into()),
         _ => Some("  extra text \n".into()),
     };
@@ -122,4 +122,65 @@ async fn rejects_unsupported_adapters_and_invalid_instruction_text_before_spawn(
             matches!(launch(request).await, Err(ProviderError::Protocol(ref reason)) if reason == "Invalid custom system instructions")
         );
     }
+}
+
+#[tokio::test]
+async fn forwards_native_schema_without_polluting_ordinary_turns() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    for mode in ["schema", "ordinary"] {
+        let mut request = request(dir.path(), mode);
+        if mode == "schema" {
+            request.output_schema = Some(json!({
+                "type":"object",
+                "description":"schema is private",
+                "properties":{
+                    "items":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"}}}},
+                    "ok":{"type":"boolean"}
+                },
+                "required":["ok"]
+            }));
+            assert!(!format!("{request:?}").contains("schema is private"));
+        }
+        let mut run = launch(request).await.unwrap();
+        loop {
+            let event = run
+                .events
+                .recv()
+                .await
+                .expect("provider ended without a terminal event");
+            if event.is_terminal() {
+                assert_eq!(event, ProviderEvent::Completed, "{mode}");
+                break;
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn rejects_invalid_native_schemas_before_spawn() {
+    use serde_json::json;
+    for schema in [
+        json!([]),
+        json!({"type":"array","items":{"type":"object"}}),
+        json!({"type":"object","additionalProperties":true}),
+        json!({"type":"object","properties":{"broken":12}}),
+        json!({"type":"object","properties":{"remote":{"$ref":"https://example.invalid/schema"}}}),
+        json!({"type":"object","description":"x".repeat(64 * 1024)}),
+    ] {
+        let mut request = LaunchRequest::new(Provider::Codex, ".", "unused");
+        request.command = Some("must-not-spawn".into());
+        request.output_schema = Some(schema);
+        assert!(matches!(
+            launch(request).await,
+            Err(ProviderError::Protocol(_))
+        ));
+    }
+    let mut request = LaunchRequest::new(Provider::Claude, ".", "unused");
+    request.command = Some("must-not-spawn".into());
+    request.output_schema = Some(json!({"type":"object"}));
+    assert!(matches!(
+        launch(request).await,
+        Err(ProviderError::Unsupported("native output schemas"))
+    ));
 }

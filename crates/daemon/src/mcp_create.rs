@@ -205,6 +205,7 @@ impl Host {
                     | "providerOptions"
                     | "workspaceId"
                     | "newWorkspace"
+                    | "outputSchema"
                     | "cwd"
                     | "title"
                     | "prompt"

@@ -5,6 +5,24 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+The structured run journey covered inline and file schemas, local references,
+rejection before launch, the Codex turn payload, ordinary follow-ups, bounded
+corrections, timeout and permission handling. Replaying a successful key after
+an unrelated question and restart returned the original answer and kept the
+later message intact. See run-schema-followup-01.log and run-schema-replay-01.log.
+The latter passed 124 Rust client, storage and migration tests with two large
+fixtures ignored, six CLI journeys and strict Clippy. The CLI, runtime and
+providers passed 87 tests in run-schema-integrated-01.log; the managed host
+passed six in run-schema-managed-01.log. These are synthetic providers.
+
+The decoder change in 2838f0b passed a clean Expo 57 install, TypeScript,
+160 navigation tests, a production web export and Chromium. The scoped
+query-string bridge uses the ESM default from decode-uri-component 0.5.1.
+33771d2 updated only Vite to 7.3.8. It passed a clean install with all 15
+patches, TypeScript, 1,210 protocol and 160 navigation tests. The repository
+marked alert 382 fixed following the push. The open count on the default
+branch was 38, with no critical alerts. Native qualification remains open.
+
 The isolated run journey uses a disposable Git origin and synthetic Codex.
 It passed a new branch from a local base, a custom slug, shorthand,
 existing branch, detached pull request and separate local workspace.

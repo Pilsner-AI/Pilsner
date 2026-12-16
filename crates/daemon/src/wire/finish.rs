@@ -10,6 +10,7 @@ struct Wait {
     agent: String,
     deadline: Option<Instant>,
     record: bool,
+    run_output: bool,
     message: Option<String>,
 }
 
@@ -80,6 +81,11 @@ impl Waits {
                 .call(move |db| db.resolve_agent_id(&identifier))
                 .await?;
             let record = m["pilsnerRecord"] == true;
+            let run_output = m["pilsnerRunOutput"] == true;
+            ensure!(
+                !run_output || (!record && m.get("pilsnerMessageId").is_none()),
+                "cannot combine run output with other wait projections"
+            );
             let message = m
                 .get("pilsnerMessageId")
                 .map(|v| {
@@ -89,7 +95,7 @@ impl Waits {
                         .context("invalid send wait")
                 })
                 .transpose()?;
-            if record {
+            if record || run_output {
                 actor.check(host.policy.as_ref(), "agent.get", &json!({"id":agent}))?;
             }
             actor.check(
@@ -103,6 +109,7 @@ impl Waits {
                     agent: agent.clone(),
                     deadline,
                     record,
+                    run_output,
                     message,
                 },
             );
@@ -128,6 +135,7 @@ impl Waits {
         // Event delivery and registration share this socket loop. Check current
         // durable state, not the event: another queued turn can already own it.
         let target = id.to_owned();
+        let needs_output = self.0.values().any(|w| w.agent == id && w.run_output);
         let messages: HashSet<_> = self
             .0
             .values()
@@ -157,10 +165,11 @@ impl Waits {
                         outcomes.insert(msg, outcome);
                     }
                 }
-                Ok((state, w, outcomes))
+                let prior = needs_output.then(|| db.prior_run_output(&target));
+                Ok((state, w, outcomes, prior))
             })
             .await;
-        let (state, workspace, outcomes) = match result {
+        let (state, workspace, outcomes, prior) = match result {
             Ok(v) => v,
             Err(e) => {
                 let keys: Vec<_> = self
@@ -193,7 +202,11 @@ impl Waits {
             .iter()
             .filter(|(_, w)| w.agent == id)
             .filter_map(|(key, w)| {
-                let (status, error) = if let Some(message) = w.message.as_ref() {
+                let (status, error) = if w.run_output && matches!(prior, Some(Err(_))) {
+                    (Some("error"), Some("structured turn unavailable"))
+                } else if w.run_output && matches!(prior, Some(Ok(Some(_)))) {
+                    (Some("idle"), None)
+                } else if let Some(message) = w.message.as_ref() {
                     let outcome = outcomes.get(message).map(String::as_str);
                     match outcome {
                         Some("completed") => (status.map(|_| "idle"), None),
@@ -217,18 +230,33 @@ impl Waits {
             let Some(wait) = self.0.remove(&key) else {
                 continue;
             };
-            let mut agent = if wait.message.is_some() {
+            let mut agent = if wait.message.is_some() || wait.run_output {
                 json!({"id":id})
             } else {
                 final_state.clone()
             };
-            if wait.record {
+            if wait.record || wait.run_output {
                 if let Err(e) = actor.check(host.policy.as_ref(), "agent.get", &json!({"id":id})) {
                     send(ws, error(&json!(key), &e.to_string())).await?;
                     continue;
                 }
-                agent["pilsnerRecord"] = json!(state.agent);
+                if wait.record {
+                    agent["pilsnerRecord"] = json!(state.agent);
+                }
             }
+            let output = if wait.run_output
+                && let Some(Ok(Some(text))) = &prior
+            {
+                agent["pilsnerEarlierTurn"] = json!(true);
+                Some(text)
+            } else if status.is_some()
+                && wait.message.is_none()
+                && (!wait.run_output || status != Some("error"))
+            {
+                state.last_message.as_ref()
+            } else {
+                None
+            };
             let request = json!({"agentId":id,"requestId":key});
             let reply = match actor.check(host.policy.as_ref(), "wait_for_finish_request", &request)
             {
@@ -236,7 +264,7 @@ impl Waits {
                     "wait_for_finish_response",
                     json!({"requestId":key,
                     "status":status.unwrap_or("timeout"),"final":agent,"error":reason,
-                    "lastMessage":if status.is_some() && wait.message.is_none(){state.last_message.as_ref()}else{None}}),
+                    "lastMessage":output}),
                 ),
                 Err(e) => error(&json!(key), &e.to_string()),
             };

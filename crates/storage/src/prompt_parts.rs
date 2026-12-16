@@ -9,6 +9,7 @@ pub struct PromptParts {
     pub images: Vec<Value>,
     pub sender: Option<Value>,
     pub provider_switch: Option<Value>,
+    pub output_schema: Option<Value>,
 }
 
 pub struct ClaimedPrompt {
@@ -26,6 +27,15 @@ impl PromptParts {
     }
 
     pub(super) fn bind(&self, body: &mut Value) -> Result<()> {
+        if let Some(schema) = &self.output_schema {
+            ensure!(
+                schema.is_object() && serde_json::to_vec(schema)?.len() <= 64 * 1024,
+                "invalid turn output schema"
+            );
+            body.as_array_mut()
+                .context("invalid receipt payload")?
+                .push(json!({"outputSchema":schema}));
+        }
         if let Some(target) = &self.provider_switch {
             body.as_array_mut()
                 .context("invalid receipt payload")?
@@ -66,7 +76,7 @@ impl PromptParts {
             "prompt is empty"
         );
         tx.execute(
-            "INSERT INTO queue(id,agent_id,prompt,client_id,attachments,sender,provider_switch) VALUES(?1,?2,?3,?4,?5,?6,?7)",
+            "INSERT INTO queue(id,agent_id,prompt,client_id,attachments,sender,provider_switch,output_schema) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
             params![
                 id,
                 agent,
@@ -74,7 +84,8 @@ impl PromptParts {
                 client_id,
                 serde_json::to_string(&self.attachments)?,
                 self.sender.as_ref().map(serde_json::to_string).transpose()?,
-                self.provider_switch.as_ref().map(serde_json::to_string).transpose()?
+                self.provider_switch.as_ref().map(serde_json::to_string).transpose()?,
+                self.output_schema.as_ref().map(serde_json::to_string).transpose()?
             ],
         )?;
         if !self.images.is_empty() {
@@ -96,7 +107,8 @@ impl PromptParts {
 pub(super) fn check_budget(tx: &Transaction<'_>, agent: &str) -> Result<()> {
     let bytes: i64 = tx.query_row(
         "SELECT coalesce(sum(octet_length(json_quote(q.prompt)) + octet_length(q.attachments) + coalesce(octet_length(q.sender),0)
-            + coalesce(octet_length(i.images),0) + coalesce(octet_length(q.provider_switch),0)),0)
+            + coalesce(octet_length(i.images),0) + coalesce(octet_length(q.provider_switch),0)
+            + coalesce(octet_length(q.output_schema),0)),0)
          FROM queue q LEFT JOIN queue_images i ON i.message_id=q.id
          WHERE q.agent_id=?1 AND q.dispatch!='imported'",
         [agent],

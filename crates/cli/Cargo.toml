@@ -24,6 +24,7 @@ tokio.workspace = true
 pilsner-automation = {path="../automation"}
 uuid.workspace = true
 futures-util.workspace = true
+jsonschema = { version = "=0.66.1", default-features = false }
 pilsner-daemon = {path="../daemon"}
 pilsner-client = {path="../client"}
 tokio-tungstenite = {version="0.30.0", features=["rustls-tls-webpki-roots"]}

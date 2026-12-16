@@ -177,6 +177,7 @@ fn migrate_with(
     tx.execute_batch(include_str!("../../storage/src/019-project-icons.sql"))?;
     tx.execute_batch(include_str!("../../storage/src/020-agent-attention.sql"))?;
     tx.execute_batch(include_str!("../../storage/src/021-deferred-attention.sql"))?;
+    tx.execute_batch(include_str!("../../storage/src/022-turn-output.sql"))?;
     ensure!(
         !tx.prepare("PRAGMA foreign_key_check")?.exists([])?,
         "foreign key verification failed"

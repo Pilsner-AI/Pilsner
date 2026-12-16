@@ -431,6 +431,21 @@ destination. A separate receipt binds the run input to a single workspace
 operation before checkout. After successful creation, a replay resolves
 the agent's workspace without running the Git preparation again.
 
+With `features.pilsnerTurnOutputSchema`, `agent.run` and a queued
+`agent.send.scoped` accept an optional `outputSchema` object. The host
+keeps it on that turn only. It appends the JSON requirement for the
+provider at dispatch and sets native `turn/start.outputSchema` for Codex.
+The CLI uses a bounded Draft 7 validator with URL and file resolution
+disabled. Corrections use stable per-agent keys; the CLI never retries
+a timeout, permission request, failure, missing answer or unknown send.
+
+Use `pilsnerRunOutput: true` on a finish wait to recover that turn after
+a follow-up. It cannot be combined with `pilsnerRecord` or a message
+wait. It requires both the agent read grant and finish permission. The
+host sets `final.pilsnerEarlierTurn` if it reconstructed a prior result
+and returns only its ID and marker in the final snapshot. An earlier
+response cannot trigger a new correction in the current conversation.
+
 With `features.pilsnerScopedAgentSend`, `agent.send.scoped` takes the launch
 envelope `{agent?, workspace?, args}`. The host resolves an ID or unique
 prefix in that workspace and checks `agent.send` on the canonical resource.

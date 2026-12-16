@@ -32,6 +32,7 @@ JOURNEYS = (
     "workspace_cli_journey", "agent_lifecycle_cli_journey",
     "agent_reload_cli_journey", "agent_reload_history_journey",
     "agent_run_cli_journey", "agent_run_isolation_journey",
+    "agent_run_schema_journey",
     "agent_update_cli_journey", "agent_logs_cli_journey",
     "provider_logs_cli_journey",
     "mcp_watches_journey", "mcp_voice_journey", "mcp_notify_journey", "dictation_journey",

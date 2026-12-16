@@ -26,6 +26,7 @@ mod project_clone;
 mod prompt_input;
 mod provider_views;
 mod rpc_input;
+mod run_schema;
 mod schedule;
 mod script;
 mod usage;

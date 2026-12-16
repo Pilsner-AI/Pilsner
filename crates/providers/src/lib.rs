@@ -3,6 +3,7 @@ mod acp_selection;
 mod codex_controls;
 mod codex_instructions;
 mod codex_rewind;
+mod codex_schema;
 mod images;
 pub mod opencode;
 pub use images::PromptImage;
@@ -96,6 +97,8 @@ pub struct LaunchRequest {
     pub prompt: String,
     /// Additional developer instructions for the Codex app-server.
     pub system_prompt: Option<String>,
+    /// Native output schema for this Codex turn only.
+    pub output_schema: Option<Value>,
     pub images: Vec<PromptImage>,
     pub model: Option<String>,
     /// Native preferences used only by the ACP adapter.
@@ -126,6 +129,7 @@ impl LaunchRequest {
             cwd: cwd.into(),
             prompt: prompt.into(),
             system_prompt: None,
+            output_schema: None,
             images: Vec::new(),
             model: None,
             acp_mode: None,

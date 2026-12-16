@@ -11,16 +11,16 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M2.01, M2.17 Project clone | Pending | Coordinator | Linux CLI, wire, Chromium, policy denial, disconnect, graceful shutdown and replay passed using local Git. Verify live GitHub, more remotes and native platforms. |
 | M2.01, M2.20 Repository picker | Pending | Coordinator | Recent repositories, search, SSH selection, private ranking and denial passed on Linux with synthetic gh. Qualify a live test account and native clients. |
 | M2.05, M2.17 Agent reload | Pending | Coordinator | Scoped CLI, interruption, held queue, concurrent graphical recovery and plain text Codex suffix passed. Qualify native accounts, tool-rich and other provider histories. |
-| M2.17 Agent run | Active | Coordinator | Scoped placement, formatted and raw receipts, labels, timeout, aliases and keyed replay passed locally. Add explicit workspace creation and structured output. |
+| M2.17 Agent run | Active | Coordinator | Scoped placement, formatted and raw receipts, labels, isolated workspace recipes, structured responses and keyed replay passed. Environment overrides, live providers and native qualification remain. |
 | M2.20 Watch storage | Verified locally | Coordinator | Durable writes retain the guard after caller cancellation. Linux journey, restart, unsubscribe, cancellation test and strict Clippy passed. |
-| M0.08 CI | Active | Coordinator | Main e5487c9 passed all ten jobs in run 49857256448 after the tunnel fixture fix. Verify subsequent pushes. |
+| M0.08 CI | Active | Coordinator | Main e8257b9 passed all ten jobs in run 49870316804. Verify subsequent pushes. |
 | M5.16 Hub CLI | Pending | Coordinator | Local sign-in, interactive runs, guided mode selection, exact connector grants and restart passed. Qualify native providers, legacy workflows and live services. |
 | M5.03, M5.04 Hub enrollment | Pending | Coordinator | One-use tokens, permission revisions, job interruption, stale connector exit and lost replies passed on Linux. Qualify remote targets, upstream daemon socket and other OS credential stores. |
 | M5.05 Public API | Pending | Coordinator | Project model, mode and thinking choices passed across revisions, restart and dispatch on SQLite and PostgreSQL. Provider-backed resource discovery remains open. |
 | M3.11, M9.02 Terminal response | Pending | Coordinator | Loaded browser DOM p95 33.9 ms and instrumented repeat 33.1 ms; all 2,020 deltas preserved on each. Qualify installed desktop presentation. |
 | M9.12 App branding | Pending | Coordinator | Approved glass assets passed 27 client checks and deterministic regeneration. Check native Windows/macOS packaging and Xcode compilation. |
 | M3.11 Terminal attention | Pending | Coordinator | Linux controlled PTYs and surviving worker passed. Verify installed provider hooks, other native platforms and OS notifications. |
-| M0.09 Dependency remediation | Active | Coordinator | At 73aadf8, 40 alerts remain. Of 22 high, 21 are tar and one is decode-uri-component. Keep #67 and #40/#41 unmerged pending compatible parent and client upgrades. |
+| M0.09 Dependency remediation | Active | Coordinator | GitHub at 33771d2: 38 alerts, none critical, 21 high (tar), 16 medium, one low. Check css-what compatibility and keep #67 and #40/#41 unmerged pending compatible parent and client upgrades. |
 | M3.18 Project icons | Pending | Coordinator | Automatic revision, cached absence, paired bytes, custom priority and restart passed. Verify larger trees, mobile UI and remaining formats. |
 | M9.10 Community export | Active | Coordinator | Export 49 at b5bfd06 passed 534 tests and 66 journeys with one retry; 6,734 source checksums. Repeat with reload. |
 | M2.01 Graphical project registration | Pending | Coordinator | Exact roots, concurrent registration, Git initialization, pasted GitHub URL and policy replay passed. Desktop folder dialog, other platforms and live qualification remain. |
@@ -52,7 +52,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M8.09 Operations guides | Verified | Coordinator | Four guides, linked breadcrumbs, mobile column switching, prompt copy/fallback and the branded social preview shipped in production 05. |
 | M5.14 Calendar presets | Verified locally | Coordinator | Minute and hour previews, DST gaps and folds, interval phase and saved schedule review passed 18 Rust tests and Chromium. |
 | M2.16 Grok and Kimi usage | Pending | Coordinator | Native Grok transport and Kimi fixture durations passed offline. Dedicated account verification and Kimi native support remain. |
-| M2.17 Run isolation and output | Active | Coordinator and CLI workers | Local and isolated run recipes, side-effect-free conflict handling and retry across restart passed. Add bounded structured responses and native per-turn schema delivery. |
+| M2.17 Run isolation and output | Verified locally | Coordinator | Native Codex schema forwarding, private queue migration, bounded retries, interrupted waiting and replay after unrelated messages passed locally. Verify vendor-specific schema support on dedicated accounts. |
 | M2.13, M2.17 Permission options | Pending | Coordinator | Qualify live vendors and additional providers. Protect secret entries; Claude interactive permission support is separate. |
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 

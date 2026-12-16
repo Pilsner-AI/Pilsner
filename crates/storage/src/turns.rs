@@ -557,7 +557,7 @@ impl Store {
     }
     pub fn pending_has_parts(&self, agent: &str, msg: &str) -> Result<bool> {
         Ok(self.0.query_row(
-            "SELECT provider_switch IS NOT NULL OR attachments!='[]' OR EXISTS(SELECT 1 FROM queue_images WHERE message_id=q.id)
+            "SELECT output_schema IS NOT NULL OR provider_switch IS NOT NULL OR attachments!='[]' OR EXISTS(SELECT 1 FROM queue_images WHERE message_id=q.id)
             FROM queue q WHERE agent_id=?1 AND id=?2 AND dispatch='pending'",
             params![agent, msg],
             |r| r.get(0),
@@ -591,9 +591,9 @@ impl Store {
         {
             return Ok(None);
         }
-        let Some((msg, text, client_id, attachments, images, sender, provider_switch)) = tx
+        let Some((msg, text, client_id, attachments, images, sender, provider_switch, output_schema)) = tx
             .query_row(
-                "SELECT id,prompt,COALESCE(client_id,id),attachments,coalesce(i.images,'[]'),sender,provider_switch
+                "SELECT id,prompt,COALESCE(client_id,id),attachments,coalesce(i.images,'[]'),sender,provider_switch,output_schema
              FROM queue q LEFT JOIN queue_images i ON i.message_id=q.id
              WHERE agent_id=?1 AND held=0 AND dispatch='pending' ORDER BY ordinal LIMIT 1",
                 [agent],
@@ -606,6 +606,7 @@ impl Store {
                         r.get::<_, String>(4)?,
                         optional_json(r, 5)?,
                         optional_json(r, 6)?,
+                        optional_json(r, 7)?,
                     ))
                 },
             )
@@ -622,10 +623,14 @@ impl Store {
             images: serde_json::from_str(&images)?,
             sender,
             provider_switch,
+            output_schema,
         };
         ensure!(
             accept_parts
-                || (parts.is_empty() && parts.sender.is_none() && parts.provider_switch.is_none()),
+                || (parts.is_empty()
+                    && parts.sender.is_none()
+                    && parts.provider_switch.is_none()
+                    && parts.output_schema.is_none()),
             "rich prompt requires attachment-aware dispatch"
         );
         let (switch_marker, handoff) = if let Some(target) = &parts.provider_switch {
@@ -664,6 +669,13 @@ impl Store {
             data["imageCount"] = json!(parts.images.len());
         }
         let event = append(&tx, agent, "user_message", &data)?;
+        if parts.output_schema.is_some() {
+            tx.execute(
+                "INSERT INTO run_output_turn(agent_id,start_seq) VALUES(?1,?2)
+                 ON CONFLICT(agent_id) DO UPDATE SET start_seq=excluded.start_seq,end_seq=NULL",
+                params![agent, event.seq],
+            )?;
+        }
         tx.commit()?;
         Ok(Some(ClaimedPrompt {
             id: msg,
@@ -697,7 +709,7 @@ impl Store {
         let tx = self.0.transaction()?;
         let (text,client,sender):(String,String,Option<String>)=tx.query_row(
             "UPDATE queue SET dispatch='steering' WHERE agent_id=?1 AND id=?2 AND dispatch='pending' AND held=0
-            AND (?3 OR sender IS NULL) AND provider_switch IS NULL AND attachments='[]' AND NOT EXISTS(SELECT 1 FROM queue_images WHERE message_id=?2)
+            AND (?3 OR sender IS NULL) AND provider_switch IS NULL AND output_schema IS NULL AND attachments='[]' AND NOT EXISTS(SELECT 1 FROM queue_images WHERE message_id=?2)
             AND EXISTS(SELECT 1 FROM queue WHERE agent_id=?1 AND dispatch='started') RETURNING prompt,coalesce(client_id,id),sender",
             params![agent,msg,attributed], |row|Ok((row.get(0)?,row.get(1)?,row.get(2)?)))?;
         let sender = sender.map(|s| serde_json::from_str(&s)).transpose()?;
@@ -776,6 +788,10 @@ impl Store {
                 )?;
             }
             "completed" | "cancelled" | "failed" | "interrupted" => {
+                tx.execute(
+                    "UPDATE run_output_turn SET end_seq=?2 WHERE agent_id=?1 AND end_seq IS NULL",
+                    params![agent, ev.seq],
+                )?;
                 tx.execute(
                     "UPDATE send_outcomes SET state=?2 WHERE agent_id=?1 AND state='running'",
                     params![agent, kind],

@@ -249,7 +249,15 @@ fn imports_actual_records_and_live_committed_wal_without_source_changes_or_repla
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
         .unwrap();
-    assert_eq!(ready, (21, 21, 0, 0));
+    assert_eq!(ready, (22, 22, 0, 0));
+    let structured: i64 = target
+        .query_row(
+            "SELECT count(*) FROM queue WHERE output_schema IS NOT NULL",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(structured, 0);
     let host: String = target
         .query_row("SELECT id FROM host", [], |r| r.get(0))
         .unwrap();

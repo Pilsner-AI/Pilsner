@@ -76,7 +76,7 @@ impl Store {
 
     pub fn finish_state(&self, id: &str) -> Result<FinishState> {
         let agent = self.agent(id)?;
-        let mut state = FinishState {
+        let state = FinishState {
             agent,
             last_message: None,
             error: None,
@@ -85,7 +85,6 @@ impl Store {
             // Polling pending work must not read its history.
             return Ok(state);
         }
-        let wants_error = state.agent.status == "error";
         let last_user = self
             .0
             .prepare_cached(
@@ -94,6 +93,54 @@ impl Store {
             )?
             .query_row([id], |r| r.get::<_, i64>(0))
             .optional()?;
+        self.finish_tail(state, last_user.unwrap_or(i64::MIN), i64::MAX)
+    }
+
+    /// A later, unrelated prompt must not become the answer to a retried run.
+    /// Preserve only live history: an interrupted or retired turn has no result.
+    pub fn prior_run_output(&self, id: &str) -> Result<Option<String>> {
+        let row = self
+            .0
+            .query_row(
+                "SELECT r.start_seq,r.end_seq,first.retired_by IS NULL AND last.retired_by IS NULL
+                 AND first.kind='user_message' AND last.kind='completed'
+             FROM run_output_turn r
+             LEFT JOIN timeline first ON first.agent_id=r.agent_id AND first.seq=r.start_seq
+             LEFT JOIN timeline last ON last.agent_id=r.agent_id AND last.seq=r.end_seq
+             WHERE r.agent_id=?1 AND r.end_seq IS NOT NULL
+               AND (first.retired_by IS NOT NULL OR last.retired_by IS NOT NULL OR EXISTS(
+                    SELECT 1 FROM timeline t WHERE t.agent_id=r.agent_id AND t.seq>r.end_seq
+                    AND t.kind='user_message' AND t.retired_by IS NULL))",
+                [id],
+                |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, i64>(1)?,
+                        row.get::<_, Option<bool>>(2)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let Some((start, end, valid)) = row else {
+            return Ok(None);
+        };
+        ensure!(valid == Some(true), "structured turn no longer available");
+        let mut agent = self.agent(id)?;
+        agent.status = "idle".into();
+        let state = self.finish_tail(
+            FinishState {
+                agent,
+                last_message: None,
+                error: None,
+            },
+            start,
+            end,
+        )?;
+        Ok(Some(state.last_message.unwrap_or_default()))
+    }
+
+    fn finish_tail(&self, mut state: FinishState, start: i64, end: i64) -> Result<FinishState> {
+        let wants_error = state.agent.status == "error";
         // Limit the indexed suffix before extracting JSON. Ignored events still
         // count towards the window so very long tool streams stay bounded.
         let mut tail = self.0.prepare_cached(
@@ -113,16 +160,17 @@ impl Store {
                          END, 1, ?5)
                     END
              FROM timeline INDEXED BY active_timeline
-             WHERE agent_id=?1 AND seq>?2 AND retired_by IS NULL
+             WHERE agent_id=?1 AND seq>?2 AND seq<=?7 AND retired_by IS NULL
              ORDER BY seq DESC LIMIT ?6",
         )?;
         let mut rows = tail.query(params![
-            id,
-            last_user.unwrap_or(i64::MIN),
+            state.agent.id,
+            start,
             MAX_MESSAGE_BYTES as i64,
             wants_error,
             MAX_ERROR_BYTES as i64,
-            MAX_TAIL_ROWS
+            MAX_TAIL_ROWS,
+            end
         ])?;
         let mut error_open = wants_error;
         let mut reading = true;

@@ -48,6 +48,9 @@ pub(super) struct Run {
     /// Maximum time to wait, e.g. 30s or 5m. Does not cancel the agent.
     #[arg(long, value_parser = crate::wait::parse_duration)]
     wait_timeout: Option<Duration>,
+    /// Validate the final JSON response against an inline schema or local JSON file.
+    #[arg(long)]
+    output_schema: Option<String>,
     #[command(flatten)]
     input: PromptInput,
 }
@@ -149,6 +152,26 @@ impl Run {
         let stream = wait && !raw && !cli.quiet && cli.output_format.is_none();
         let scope = Scope::from_env()?;
         scope.verify_host(&client.info, cli.host.is_some())?;
+        let schema = if let Some(input) = self.output_schema {
+            if !wait || cli.quiet {
+                return Err(failure(
+                    "INVALID_OPTIONS",
+                    "--output-schema requires a foreground run with output",
+                ));
+            }
+            ensure!(
+                client.info["features"]["pilsnerTurnOutputSchema"] == true
+                    && client.info["features"]["pilsnerScopedAgentRun"] == true
+                    && client.info["features"]["pilsnerScopedAgentSend"] == true,
+                "update the host to run with an output schema"
+            );
+            Some(
+                crate::run_schema::Contract::compile(&input)
+                    .map_err(|e| failure("INVALID_OUTPUT_SCHEMA", e.to_string()))?,
+            )
+        } else {
+            None
+        };
         ensure!(
             self.cwd.is_none() || (!scope.is_bound() && self.workspace.is_none()),
             "--cwd cannot be combined with --workspace or a launch workspace"
@@ -205,6 +228,9 @@ impl Run {
         if let Some(placement) = placement {
             args["newWorkspace"] = placement;
         }
+        if let Some(contract) = &schema {
+            args["outputSchema"] = contract.schema.clone();
+        }
         if let Some(cwd) = &cwd {
             args["cwd"] = json!(cwd);
         } else if !scoped {
@@ -233,6 +259,18 @@ impl Run {
             .as_str()
             .filter(|id| valid_id(id, 256))
             .context("invalid created agent ID")?;
+        if let Some(contract) = schema {
+            let value = contract
+                .finish(client, &scope, id, self.wait_timeout)
+                .await
+                .map_err(|e| failure("OUTPUT_SCHEMA_FAILED", e.to_string()))?;
+            let format = match cli.output() {
+                Output::Table => Output::Json,
+                output => output,
+            };
+            println!("{}", structured(format, &value));
+            return Ok(());
+        }
         if stream {
             eprintln!("agent: {id}");
             let follow = crate::stream::follow(client, home, cli.host.as_deref(), id, false);

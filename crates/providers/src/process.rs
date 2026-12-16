@@ -148,6 +148,7 @@ pub async fn launch(
 ) -> Result<ProviderRun, ProviderError> {
     crate::codex_controls::validate(&request)?;
     codex_instructions::validate(&request)?;
+    crate::codex_schema::prepare(&mut request)?;
     request.provider.validate_prompt_images(&request.images)?;
     crate::thinking::prepare(&mut request)?;
     if request.provider == Provider::OpenCode && request.thinking_option_id.is_some() {

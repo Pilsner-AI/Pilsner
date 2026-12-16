@@ -51,6 +51,15 @@ to check out a change request. `--new-workspace local` keeps the same
 files and creates a separate workspace record. These options require
 an unbound local launch. A retry must use the same key and inputs.
 
+Ask for validated JSON with an inline schema or the path to a local file:
+
+    pilsner --format json run --workspace WORKSPACE_ID --output-schema report.schema.json "List the changed modules"
+
+Use a Draft 7 object schema no larger than 64 KiB with local references.
+The CLI prints the validated value. It can request up to two corrections
+on the same agent. A timeout or permission request stops the wait without
+starting a correction. Structured output requires a foreground run.
+
 Use `pilsner daemon status --format json` to check the selected home without
 starting the host. `localDaemon` differentiates a stopped instance, a locked
 instance that is not ready, and a published endpoint. `connectedDaemon`

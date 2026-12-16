@@ -1812,7 +1812,8 @@
       "tests/agent_run_cli_journey.py",
       "crates/daemon/src/mcp_create.rs",
       "tests/prompt_journey.py",
-      "tests/agent_run_isolation_journey.py"
+      "tests/agent_run_isolation_journey.py",
+      "tests/agent_run_schema_journey.py"
     ]
   },
   {
@@ -4154,9 +4155,14 @@
     "capability": "agent/run.ts: --output-schema <schema>",
     "source": "paseo/packages/cli/src/commands/agent/run.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/agent_run_schema_journey.py",
+      "crates/cli/src/run_schema.rs",
+      "crates/providers/tests/codex_instructions.rs",
+      "crates/storage/tests/host.rs"
+    ]
   },
   {
     "id": "FLAG-3D7BA7C791B4",

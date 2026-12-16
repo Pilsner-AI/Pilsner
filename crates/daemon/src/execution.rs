@@ -380,9 +380,22 @@ impl Host {
                 .into_iter()
                 .map(serde_json::from_value)
                 .collect::<serde_json::Result<_>>()?;
+            let (prompt, schema) = match claim.parts.output_schema {
+                Some(schema) => {
+                    let prompt =
+                        format!("{prompt}\n\nReturn only JSON matching this schema:\n{schema}");
+                    let native = self.config.read().await.catalog.enabled_adapter(
+                        scope["provider"]
+                            .as_str()
+                            .context("missing launch provider")?,
+                    ) == Some(pilsner_catalog::Adapter::Codex);
+                    (prompt, native.then_some(schema))
+                }
+                None => (prompt, None),
+            };
             let runtime_id = worker
                 .runtime
-                .send_with_images(prompt, images, SendBehavior::Queue)
+                .send_turn(prompt, images, schema, SendBehavior::Queue)
                 .await?;
             self.completion.activate(id, &claim.id);
             drop(dispatch);

@@ -32,6 +32,7 @@ struct QueuedPrompt {
     id: u64,
     prompt: String,
     images: Vec<PromptImage>,
+    output_schema: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -76,6 +77,7 @@ enum Command {
     Send {
         prompt: String,
         images: Vec<PromptImage>,
+        output_schema: Option<serde_json::Value>,
         behavior: SendBehavior,
         reply: oneshot::Sender<Result<u64, RuntimeError>>,
     },
@@ -158,6 +160,7 @@ impl AgentRuntime {
         let (commands, command_rx) = mpsc::channel(64);
         let (events, _) = broadcast::channel(512);
         template.images.clear();
+        template.output_schema = None;
         let actor = Actor {
             template,
             active: None,
@@ -187,11 +190,22 @@ impl AgentRuntime {
         images: Vec<PromptImage>,
         behavior: SendBehavior,
     ) -> Result<u64, RuntimeError> {
+        self.send_turn(prompt, images, None, behavior).await
+    }
+
+    pub async fn send_turn(
+        &self,
+        prompt: String,
+        images: Vec<PromptImage>,
+        output_schema: Option<serde_json::Value>,
+        behavior: SendBehavior,
+    ) -> Result<u64, RuntimeError> {
         let (reply, result) = oneshot::channel();
         self.commands
             .send(Command::Send {
                 prompt,
                 images,
+                output_schema,
                 behavior,
                 reply,
             })
@@ -307,6 +321,7 @@ impl Actor {
         }
         request.prompt = String::new();
         request.images = Vec::new();
+        request.output_schema = None;
         self.template = request;
         Ok(())
     }
@@ -331,6 +346,7 @@ impl Actor {
         let mut request = self.template.clone();
         request.prompt = item.prompt;
         request.images = item.images;
+        request.output_schema = item.output_schema;
         let started = if let Some(listener) = &self.permissions {
             launch_with_permissions(request, listener.clone()).await
         } else {
@@ -382,7 +398,7 @@ impl Actor {
             }
             tokio::select! {
                 command = commands.recv() => match command {
-                    Some(Command::Send { prompt, images, behavior, reply }) => self.send(prompt, images, behavior, reply, &done).await,
+                    Some(Command::Send { prompt, images, output_schema, behavior, reply }) => self.send(prompt, images, output_schema, behavior, reply, &done).await,
                     Some(Command::SteerActive(prompt,reply)) => {
                         if let Some(turn)=self.active.as_mut().filter(|t|t.action.is_none() && t.terminal.is_none()){
                             let control=turn.control.clone();
@@ -434,6 +450,7 @@ impl Actor {
         &mut self,
         prompt: String,
         images: Vec<PromptImage>,
+        output_schema: Option<serde_json::Value>,
         behavior: SendBehavior,
         reply: oneshot::Sender<Result<u64, RuntimeError>>,
         done: &mpsc::Sender<(u64, Result<(), ProviderError>)>,
@@ -444,9 +461,15 @@ impl Actor {
         }
         let id = self.next_id;
         self.next_id += 1;
-        let item = QueuedPrompt { id, prompt, images };
+        let item = QueuedPrompt {
+            id,
+            prompt,
+            images,
+            output_schema,
+        };
         if behavior == SendBehavior::Queue
-            || (behavior == SendBehavior::Steer && !item.images.is_empty())
+            || (behavior == SendBehavior::Steer
+                && (!item.images.is_empty() || item.output_schema.is_some()))
         {
             let result = self.enqueue(item).await;
             if result.is_ok() {

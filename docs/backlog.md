@@ -18,6 +18,11 @@ are not a percent-complete estimate.
 | M8 | Connect independent automatic fulfillment, customer onboarding/recovery and invoice workflows. Verify paid revisions and machine replacement across offline installations, Stripe test mode and end-to-end renewal/cancellation. No live purchases. |
 | M9 | Run all performance and durability gates, native OS/device qualification and signed update rehearsal. Close remaining parity and licensing evidence; verify the chosen glass branding, confirm pricing, seller and distribution before publishing. |
 
+Agent run: qualify structured responses on dedicated vendor accounts,
+including providers without native schema support, and verify remote hosts,
+provider environment overrides and real forge checkout recipes. The native
+Codex contract is stricter than the general CLI validator.
+
 Agent reload: qualify the native history reads with dedicated test accounts.
 Extend the verified prefix comparison beyond short, plain text Codex turns.
 Tool calls, steered turns, older imports without an acknowledged ID, native

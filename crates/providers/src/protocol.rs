@@ -566,6 +566,9 @@ impl Session {
                     params["effort"] = json!(effort);
                 }
                 crate::codex_controls::add_turn_controls(&mut params, &self.request, r)?;
+                if let Some(schema) = self.request.output_schema.take() {
+                    params["outputSchema"] = schema;
+                }
                 self.codex_setup = None;
                 self.update_session(thread, next);
                 next.writes.push(rpc(3, "turn/start", params));

@@ -24,6 +24,18 @@ struct ScopedSend {
 pub(super) static DECODERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
 pub(super) async fn prepare(host: &Host, actor: &Principal, args: &Value) -> Result<PromptParts> {
+    if let Some(schema) = args.get("outputSchema") {
+        ensure!(
+            schema.is_object() && serde_json::to_vec(schema)?.len() <= 64 * 1024,
+            "invalid turn output schema"
+        );
+        ensure!(
+            args["activeTurnBehavior"]
+                .as_str()
+                .is_none_or(|s| s == "queue"),
+            "a structured response requires its own queued turn"
+        );
+    }
     let text = match &args["prompt"] {
         Value::Null => None,
         Value::String(s) => Some(s),
@@ -62,6 +74,7 @@ pub(super) async fn prepare(host: &Host, actor: &Principal, args: &Value) -> Res
     Ok(PromptParts {
         attachments,
         images,
+        output_schema: args.get("outputSchema").cloned(),
         sender: None,
         provider_switch: None,
     })
@@ -101,6 +114,7 @@ impl Host {
                 k.as_str(),
                 "id" | "prompt"
                     | "images"
+                    | "outputSchema"
                     | "activeTurnBehavior"
                     | "sourceAgentId"
                     | "sourceAgentServerId"

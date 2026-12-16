@@ -34,7 +34,20 @@ impl Client {
         agent: &str,
         timeout: Option<Duration>,
     ) -> Result<FinishReply> {
-        self.finish_request(agent, None, timeout).await
+        self.finish_request(agent, None, timeout, false).await
+    }
+
+    /// Recover a structured run even after the conversation has moved on.
+    pub async fn wait_for_run_output(
+        &mut self,
+        agent: &str,
+        timeout: Option<Duration>,
+    ) -> Result<FinishReply> {
+        ensure!(
+            self.info["features"]["pilsnerTurnOutputSchema"] == true,
+            "host does not support structured run output"
+        );
+        self.finish_request(agent, None, timeout, true).await
     }
 
     /// Observe the accepted message, including holds and withdrawals, without
@@ -53,7 +66,7 @@ impl Client {
             !message.is_empty() && message.len() <= 256,
             "invalid message ID"
         );
-        self.finish_request(agent, Some(message), Some(timeout))
+        self.finish_request(agent, Some(message), Some(timeout), false)
             .await
     }
 
@@ -62,6 +75,7 @@ impl Client {
         agent: &str,
         message: Option<&str>,
         timeout: Option<Duration>,
+        run_output: bool,
     ) -> Result<FinishReply> {
         ensure!(
             valid_agent_identifier(agent),
@@ -69,7 +83,9 @@ impl Client {
         );
         let id = Uuid::new_v4().to_string();
         let mut request = json!({"type":"wait_for_finish_request","requestId":id,"agentId":agent});
-        if let Some(message) = message {
+        if run_output {
+            request["pilsnerRunOutput"] = json!(true);
+        } else if let Some(message) = message {
             request["pilsnerMessageId"] = json!(message);
         } else if self.info["features"]["pilsnerFinishRecord"] == true {
             request["pilsnerRecord"] = json!(true);

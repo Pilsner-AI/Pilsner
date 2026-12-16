@@ -225,6 +225,61 @@ fn switched_claim_commits_one_segment_and_survives_lost_acknowledgement() -> any
 }
 
 #[test]
+fn schema_upgrade_keeps_queued_work_and_limits_new_schemas_to_their_turn() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("host.db");
+    let mut db = Store::open(&path)?;
+    let first = prepare(&mut db)?;
+    drop(db);
+    let conn = rusqlite::Connection::open(&path)?;
+    conn.execute_batch(
+        "DROP TABLE run_output_turn; ALTER TABLE queue DROP COLUMN output_schema;
+         UPDATE host SET min_reader=21; PRAGMA user_version=21;",
+    )?;
+    drop(conn);
+    let mut db = Store::open(&path)?;
+    let existing = db.claim_with_parts(&first.id)?.unwrap();
+    assert_eq!(existing.text, "review");
+    assert!(existing.parts.output_schema.is_none());
+    let schema = json!({"type":"object","description":"private-output-contract"});
+    let parts = PromptParts {
+        output_schema: Some(schema.clone()),
+        ..Default::default()
+    };
+    let mut draft = first;
+    draft.id.clear();
+    let (agent, _) =
+        db.create_agent_with_parts("schema", draft.clone(), Some("report"), None, &parts)?;
+    assert!(
+        db.create_agent_with_parts(
+            "schema",
+            draft,
+            Some("report"),
+            None,
+            &PromptParts::default()
+        )
+        .is_err()
+    );
+    let pending = db.pending(&agent.id)?;
+    assert!(!serde_json::to_string(&pending)?.contains("private-output-contract"));
+    let id = pending[0].id.clone();
+    drop(db);
+    let mut db = Store::open(&path)?;
+    assert!(db.pending_has_parts(&agent.id, &id)?);
+    assert!(db.begin_steer(&agent.id, &id).is_err());
+    let claim = db.claim_with_parts(&agent.id)?.unwrap();
+    assert_eq!(claim.parts.output_schema.as_ref(), Some(&schema));
+    assert!(
+        !claim
+            .event
+            .data
+            .to_string()
+            .contains("private-output-contract")
+    );
+    Ok(())
+}
+
+#[test]
 fn rich_queue_edit_recovery_receipt_and_cleanup() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("host.db");
@@ -234,6 +289,7 @@ fn rich_queue_edit_recovery_receipt_and_cleanup() -> anyhow::Result<()> {
     let mut parts = PromptParts {
         sender: None,
         provider_switch: None,
+        output_schema: None,
         attachments: vec![json!({"type":"text","text":"private context","mimeType":"text/plain"})],
         images: vec![json!({"mimeType":"image/png","data":"opaque-fixture"})],
     };
