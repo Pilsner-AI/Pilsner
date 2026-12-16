@@ -55,12 +55,13 @@ pub(super) fn check_worktrees(home: &Path, store: &Store) -> Result<Missing> {
     let home = home.canonicalize()?;
     let mut missing = Missing::default();
     store.visit_managed_worktrees(|worktree, project| {
-        ensure!(
-            wire::managed::is_managed(&home, &worktree),
-            "managed worktree {} is registered outside this home at {}; restore at the original paths (see docs/recovery.md)",
-            worktree.id,
-            worktree.cwd,
-        );
+        if !wire::managed::is_managed(&home, &worktree) {
+            return Err(anyhow::Error::new(crate::operational_log::RecoveryFault::OutsideHome))
+                .with_context(|| format!(
+                    "managed worktree {} is registered outside this home at {}; restore at the original paths (see docs/recovery.md)",
+                    worktree.id, worktree.cwd,
+                ));
+        }
         match check_checkout(&home, Path::new(&worktree.cwd), Path::new(&project)) {
             Ok(Checkout::Present) => {}
             Ok(Checkout::Missing) => {
@@ -70,7 +71,7 @@ pub(super) fn check_worktrees(home: &Path, store: &Store) -> Result<Missing> {
                 }
             }
             Err(error) => {
-                return Err(error.context(format!(
+                return Err(error.context(crate::operational_log::RecoveryFault::ConflictingIdentity).context(format!(
                     "managed worktree {} has conflicting Git identity at {}; check the restored paths (see docs/recovery.md)",
                     worktree.id, worktree.cwd,
                 )));

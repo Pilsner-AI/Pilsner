@@ -156,7 +156,8 @@ def exercise(binary, root):
         # The source still exists at its original location. Neither restore may use it.
         original_git_link = (tree / ".git").read_bytes()
         relocated = cli("daemon", "run", at=restored, fail=True)
-        assert wtree["id"] in relocated and "registered outside this home" in relocated, relocated
+        assert "registered outside this home" in relocated, relocated
+        assert wtree["id"] not in relocated and str(tree) not in relocated, relocated
         assert not (restored / "runtime/endpoint.json").exists()
         assert not (restored / "runtime/local-credential").exists()
         db_destination = root / "relocated-database"
@@ -201,7 +202,8 @@ def exercise(binary, root):
         restored_git_link.write_bytes(wrong_link)
         try:
             conflict = cli("daemon", "run", fail=True)
-            assert wtree["id"] in conflict and "conflicting Git identity" in conflict, conflict
+            assert "conflicting Git identity" in conflict, conflict
+            assert wtree["id"] not in conflict and str(tree) not in conflict, conflict
             assert not (home / "runtime/endpoint.json").exists()
             assert restored_git_link.read_bytes() == wrong_link
             assert provider_calls.read_bytes() == before

@@ -138,7 +138,15 @@ def exercise(binary, root):
             assert report("stop", flags=("--json",)) == {"stopping": False}
             print("PASS: stale endpoint ignored, raw and structured views, and confirmed local restart and stop")
 
+            rows = [json.loads(line) for line in log_path.read_text().splitlines()]
+            assert [row["event"] for row in rows] == ["ready", "shutdown", "stopped"] * 3
+            assert all(set(row) == {"event", "level", "message", "time"} for row in rows)
+            text = log_path.read_text()
+            for private in (str(home), str(password), SECRET, raw["serverId"], started["listen"]):
+                assert private not in text
+            log_path.chmod(0o644)
             remote_port = report("start")["listen"]
+            assert stat.S_IMODE(log_path.stat().st_mode) == 0o600
             result = report("stop", env={
                 "PILSNER_HOST": f"ws://{remote_port}/ws", "PILSNER_PASSWORD": SECRET,
             })

@@ -70,8 +70,13 @@ pub(super) async fn foreground(home: PathBuf, host: Option<&str>, launch: Launch
         host.is_none(),
         "Running a daemon requires a local Pilsner home."
     );
-    check_home(&home).context("The selected Pilsner home or a runtime path is unsafe.")?;
-    pilsner_daemon::serve(home, launch.listen, launch.web).await
+    check_home(&home).map_err(|_| anyhow!(
+        "The selected Pilsner home and its runtime directories must be private and must not use symlinks."
+    ))?;
+    pilsner_daemon::install_operational_tracing()?;
+    pilsner_daemon::serve(home, launch.listen, launch.web)
+        .await
+        .map_err(pilsner_daemon::operational_failure)
 }
 
 struct Failure(&'static str, &'static str);
@@ -730,7 +735,26 @@ fn open_log(home: &Path) -> Outcome<File> {
     let mut options = OpenOptions::new();
     options.create(true).append(true);
     private_file(&mut options);
-    options.open(path).map_err(|_| START_FAILED)
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options.open(path).map_err(|_| START_FAILED)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let info = file.metadata().map_err(|_| UNSAFE)?;
+        if !info.is_file() || info.nlink() != 1 {
+            return Err(UNSAFE);
+        }
+        // Older versions could leave a public log inside the private home.
+        if info.mode() & 0o777 != 0o600 {
+            file.set_permissions(std::fs::Permissions::from_mode(0o600))
+                .map_err(|_| UNSAFE)?;
+        }
+    }
+    Ok(file)
 }
 
 fn private_file(options: &mut OpenOptions) {

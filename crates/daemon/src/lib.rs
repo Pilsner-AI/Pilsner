@@ -25,6 +25,8 @@ mod mcp_actions;
 mod mcp_create;
 mod mcp_hosts;
 mod mcp_permissions;
+mod operational_log;
+pub use operational_log::{install_operational_tracing, operational_failure};
 mod permissions;
 mod profiles;
 mod prompts;
@@ -186,11 +188,7 @@ pub async fn serve_with_policy(
     let mut store = Store::open_with_backups(&home.join("data/pilsner.db"), &home.join("backups"))?;
     let missing = recovery::check_worktrees(&home, &store)?;
     if missing.count != 0 {
-        eprintln!(
-            "Warning: managed worktree or repository is missing for {} registration(s): {:?}; restore affected paths before use",
-            missing.count,
-            &missing.ids[..missing.ids.len().min(16)]
-        );
+        operational_log::checkout_missing(missing.count);
     }
     workspace_setup::recover(&home, &mut store).await?;
     let listener = tokio::net::TcpListener::bind(addr).await?;
@@ -198,7 +196,7 @@ pub async fn serve_with_policy(
     let server_id = store.server_id()?;
     let count = store.recover()?;
     if count > 0 {
-        tracing::warn!(count, "interrupted agents require review");
+        operational_log::agents_recovered(count);
     }
     let token = config::local_token(&runtime)?;
     let (stop, mut stopping) = watch::channel(false);
@@ -297,7 +295,7 @@ pub async fn serve_with_policy(
     let completion_monitor = tokio::spawn(host.clone().wake_completion_callers(completion_calls));
     let service_monitor = tokio::spawn(host.clone().watch_scripts());
     let forge_monitor = tokio::spawn(host.clone().poll_watches());
-    tracing::info!(listen=%ep.listen,"Pilsner ready");
+    operational_log::ready();
     let shutdown = host.clone();
     // Small terminal frames must not wait for the previous TCP segment's ACK.
     let listener = listener.tap_io(|stream| {
@@ -323,6 +321,7 @@ pub async fn serve_with_policy(
             shutdown.request_stop();
         })
         .await;
+    operational_log::shutdown();
     host.request_stop();
     host.setup_runs.shutdown().await;
     completion_monitor.await?;
@@ -340,5 +339,7 @@ pub async fn serve_with_policy(
     host.db.call(|db| db.checkpoint()).await?;
     let _ = fs::remove_file(runtime.join("endpoint.json"));
     drop(lock);
-    Ok(result?)
+    result?;
+    operational_log::stopped();
+    Ok(())
 }
