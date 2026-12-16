@@ -68,7 +68,8 @@ operator-granted environment and provider,
 including optional model, mode and thinking settings. The CLI includes
 referenced prompt files and Hub resolves them at deployment.
 Typed inputs and interactive discovery are available for project prompts.
-Finish input-based routing, multi-step workflows, external
+Direct references to finite choices can select a complete named agent
+or registered environment. Finish composed routing expressions, multi-step workflows, external
 catalog synchronization, live daemon validation and the remaining project
 lifecycle. Integration metadata currently comes from the operator, not
 provider OAuth discovery. Qualify Hub login, logout and trigger export on
@@ -107,7 +108,9 @@ cases. The 4f35f15 review found 22 high, 17 medium and one low alert. Expo
 localization PRs #41 and #40 require Expo 58. Six candidate patches need web and native qualification;
 do not bypass peer resolution or remove existing behavior to upgrade.
 
-The 22 remaining tar alerts require at least 8.0.2 across all three paths.
+At 86cef36 the 32 remaining alerts included no critical findings, 21 high,
+ten medium and one low. All six css-what alerts have closed. The 22
+remaining tar alerts require at least 8.0.2 across all three paths.
 The 2026-12-16 registry check found that app-builder-lib 26.18.1 still
 requires tar ^7.5.7. Even the builder 27 alpha uses @electron/rebuild
 4.2.1, whose node-gyp ^12.2.0 excludes the tar 8 migration in node-gyp

@@ -187,6 +187,15 @@ The migration copies existing single-workflow revisions and links their
 original run IDs without dispatching, renumbering or rewriting receipts.
 History and lease checks resolve the run's binding, not the latest version.
 
+Hub schema 13 stores finite environment and agent selectors in
+`project_workflow_routing`, keyed by project revision and workflow. The
+matching `project_run_routing` row records the aliases selected at admission.
+The two tables follow the schema 12 workflow backfill in the SQLite and
+PostgreSQL migration transaction. Static workflows use their existing
+binding and need no additional rows. A routed job with an incomplete
+binding fails closed; subsequent grant checks resolve the selected aliases
+against their original revision and current operator permissions.
+
 For graphical Git creation the operation row binds a workspace ID to the
 normalized request before touching Git. Its phase changes from reserved to
 created in the transaction publishing the workspace and its metadata. A

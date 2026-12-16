@@ -323,6 +323,32 @@ showed you. On older servers or with a dispatch-only key, name the workflow
 and supply the inputs directly. Hub validates the values before creating
 a run. A required field cannot also specify a default.
 
+A step can also choose an environment or a complete named agent using
+one string input with an explicit list of choices. For example, if
+`dev` and `reviewer` are defined in the project and both are allowed on
+`local`, deploy this workflow and use
+`pilsner hub run check --project atlas --input agent=reviewer`:
+
+~~~yaml
+name: check
+on: manual.run
+inputs:
+  agent: {type: string, default: dev, choices: [dev, reviewer]}
+steps:
+  - id: inspect
+    environment: local
+    agent: '${{ paseo.inputs.agent }}'
+    prompt: 'Review the test results and list any cases worth repeating.'
+~~~
+
+Use a required input or provide a default. Each selected environment must
+have a granted workspace ID. Hub validates every reachable environment
+and provider pair before installing the revision. When the same input
+selects both fields, only matching pairs can occur. If the operator revokes
+access, discovery hides the affected workflow and a run cannot use a
+revoked route. A retry keeps the original selection. Concatenation,
+computed expressions and prior step outputs are not supported.
+
 Named agents may set `model`, `mode` and `thinkingOptionId` alongside
 `provider`. Each queued job keeps the settings of its installed revision.
 For example, this agent requires a connector that allows Codex, the

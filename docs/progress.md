@@ -5,6 +5,25 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+At 5d38c67 the integrated Hub, project bundle and usage suites passed
+95 tests; all 20 PostgreSQL cases ran separately. The CLI journey sent a
+selected named agent through the connector, checked model and thinking
+options, and observed a single provider invocation on replay. The changes
+include migration 13 and Claude legacy/scoped quota reconciliation. See
+hub-routing-integrated-01.log and hub-routing-pg-01.log.
+
+CI 49880321178 timed out after a Hub approval. A synthetic clock discrepancy
+reproduced the 20-second timeout; this does not prove the cause on that
+runner. At 124c0e3 a poll up to 100 ms early defers without compounding
+backoff or releasing a grant. Normal and skewed runs passed with the original
+limit. The integrated CLI journey, SQLite unit checks and PostgreSQL suite
+passed (hub-login-retry-19.log and hub-login-pg-19.log).
+
+Community export 52 at cec4b47 passed 565 Rust tests, 22 ignored, and
+all 72 offline journeys. Its 6,754 source checksums matched before and
+after (community-52-cec4b47.log). GitHub Actions runs 49884628055 and
+49884628058 passed at 86cef36, including resolved dependency submission.
+
 At cec4b47 the combined provider, runtime and usage suites passed 54
 tests plus format and strict Clippy (providers-kimi-acp-01.log). Synthetic
 ACP peers exercised load, resume-only, rejected replies and history during
