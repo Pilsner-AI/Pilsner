@@ -16,6 +16,12 @@ const patchedPackages = [
     nodeModulesPath: "node_modules/expo-router",
     patchPrefix: "expo-router+",
   },
+  // Expo Router 57 uses query-string 7. Its CommonJS import needs the default
+  // export of the patched ESM decoder. Remove with the scoped decoder override.
+  {
+    nodeModulesPath: "node_modules/query-string",
+    patchPrefix: "query-string+",
+  },
   // Backport for expo-modules-core 57.0.23: https://github.com/expo/expo/pull/49634.
   // Also retain in-flight picker callbacks across same-process Activity recreation (#7557).
   // Remove when the installed Expo SDK includes both Activity recreation fixes.
