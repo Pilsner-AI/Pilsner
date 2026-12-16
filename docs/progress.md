@@ -5,6 +5,23 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Optional idle deadlines passed 71 local Hub and connector tests plus
+the real project and standalone connector journey. The tests covered
+first claim, active periods without output, repeated idle observations,
+an advancing cursor, restart, lease recovery, exact expiry and stale
+completion. The final activity queries passed the focused Rust suite
+and Chromium run-detail checks. Browser label fixtures used controlled
+detail responses; both database suites checked the real response shape.
+All 19 PostgreSQL cases passed, including migration, timer cleanup and
+project compatibility. Clippy and formatting passed; the temporary engine
+was stopped. See hub-idle-cleanup-01.log, hub-idle-details-01.log and
+hub-idle-postgres-02.log. The focused Rust tests overlap the local suite.
+
+At 746352c, Community export 42 passed 501 Rust tests (20 opt-in
+skips), 65 offline journeys, 27 independent manifests and 6,716 source
+checksums. See community-42-746352c.log. The preceding e99881b push
+passed all ten CI jobs in run 49742786676.
+
 Project workflows retained model, mode and thinking settings through
 installation, dispatch and restart. A queued job kept its older revision's
 settings when a new revision was installed. Three SQLite contracts, the

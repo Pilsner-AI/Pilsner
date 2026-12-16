@@ -389,6 +389,10 @@ pub(crate) struct RunDetail {
     source: String,
     created_ms: i64,
     deadline_ms: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    timeout_kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    idle_deadline_ms: Option<i64>,
     status_changed_ms: i64,
     duration_ms: Option<i64>,
     attempts: i64,
@@ -406,8 +410,12 @@ impl Store {
             .to_string();
         conn.query_row(
             &format!("SELECT r.id,{DISPLAY_TRIGGER},r.trigger_revision,r.workspace,r.state,e.source,
-                    r.created_ms,r.deadline_ms,r.status_changed_ms,r.attempts,w.name,o.state,o.attempts,{},p.project
+                    r.created_ms,r.deadline_ms,r.status_changed_ms,r.attempts,w.name,o.state,o.attempts,{},p.project,
+                    CASE WHEN r.state='timed_out' THEN
+                        CASE WHEN r.details='agent idle deadline reached' THEN 'idle' ELSE 'runtime' END
+                    END, i.idle_until_ms
              FROM runs r {PROJECT_REVISION} JOIN receipts e ON e.id=r.receipt AND e.org=r.org
+             LEFT JOIN run_idle i ON i.run_id=r.id
              LEFT JOIN workers w ON w.id=r.worker AND w.org=r.org
              LEFT JOIN reply_outbox o ON o.run_id=r.id AND o.org=r.org
              WHERE r.org=?1 AND r.id=?2", duration_sql(3)),
@@ -428,6 +436,8 @@ impl Store {
                 reply_attempts: row.get(12)?,
                 duration_ms: row.get(13)?,
                 project_slug: row.get(14)?,
+                timeout_kind: row.get(15)?,
+                idle_deadline_ms: row.get(16)?,
             }),
         ).optional()?.ok_or(Fault::NotFound)
     }

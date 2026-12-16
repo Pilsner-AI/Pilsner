@@ -143,6 +143,24 @@ pub struct RunSpec {
     pub continuation: Continuation,
     #[serde(default = "default_runtime")]
     pub max_runtime: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idle_timeout: Option<String>,
+}
+
+impl RunSpec {
+    pub(crate) fn idle_ms(&self) -> Result<Option<i64>, String> {
+        let Some(value) = self.idle_timeout.as_deref() else {
+            return Ok(None);
+        };
+        let idle = runtime_ms(value).map_err(|_| {
+            "run.idle_timeout must be a positive integral duration up to 24h (s, m, or h)"
+                .to_owned()
+        })?;
+        if idle > runtime_ms(&self.max_runtime)? {
+            return Err("run.idle_timeout must not exceed run.max_runtime".into());
+        }
+        Ok(Some(idle))
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -245,6 +263,7 @@ impl Trigger {
             return Err("run.prompt is required and limited to 64 KiB".into());
         }
         runtime_ms(&t.run.max_runtime)?;
+        t.run.idle_ms()?;
         for (source, rule) in &t.on {
             if !SOURCES.contains(&source.as_str()) {
                 return Err(format!("unknown event: {source}"));
@@ -490,4 +509,40 @@ pub fn runtime_ms(value: &str) -> Result<i64, String> {
         .and_then(|n| n.checked_mul(scale))
         .filter(|n| (1..=MAX_RUNTIME_MS).contains(n))
         .ok_or_else(|| bound.into())
+}
+
+#[cfg(test)]
+mod runtime_tests {
+    use super::*;
+
+    #[test]
+    fn idle_timeout_is_optional_and_cannot_exceed_total_runtime() {
+        const YAML: &str = "name: fixture\non:\n  manual.run: {}\nrun:\n  target: {workspace: fixture}\n  agent: {provider: codex}\n  prompt: Fixture\n  max_runtime: 10m\n";
+        let legacy = Trigger::parse("fixture", YAML).unwrap();
+        assert_eq!(legacy.run.idle_ms(), Ok(None));
+        assert!(
+            serde_json::to_value(&legacy.run)
+                .unwrap()
+                .get("idle_timeout")
+                .is_none()
+        );
+
+        for (authored, expected) in [("5m", 300_000), ("10m", 600_000)] {
+            let yaml = format!("{YAML}  idle_timeout: {authored}\n");
+            let trigger = Trigger::parse("fixture", &yaml).unwrap();
+            assert_eq!(trigger.run.idle_ms(), Ok(Some(expected)));
+            assert_eq!(
+                serde_json::to_value(&trigger.run).unwrap()["idle_timeout"],
+                authored
+            );
+        }
+        for invalid in ["601s", "0s", "-1m", "1ms", "25h"] {
+            let yaml = format!("{YAML}  idle_timeout: {invalid}\n");
+            assert!(
+                Trigger::parse("fixture", &yaml)
+                    .unwrap_err()
+                    .contains("run.idle_timeout")
+            );
+        }
+    }
 }

@@ -13,6 +13,7 @@ pub(crate) struct Install {
     pub agent: Agent,
     pub prompt: String,
     pub max_runtime: String,
+    pub idle_timeout: Option<String>,
     pub authored: String,
 }
 
@@ -220,6 +221,7 @@ impl Store {
             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,'queued',?9,?10,?9,?11,FALSE,
                 (SELECT COALESCE(MAX(run_order),0)+1 FROM runs))",
             params![run,org,receipt,name,version,bound.workspace,serde_json::to_string(&trigger.run.agent)?,prompt,now,deadline,worker])?;
+        idle::register(tx, &run, &trigger.run)?;
         audit(tx, org, "project_dispatch", &run, now)?;
         public_manual::outcome(receipt, run, "queued")
     }
@@ -266,6 +268,7 @@ impl Store {
                 agent: source.agent,
                 prompt: source.prompt,
                 max_runtime: source.max_runtime,
+                idle_timeout: source.idle_timeout,
                 reply: false,
                 continuation: model::Continuation::New,
             },

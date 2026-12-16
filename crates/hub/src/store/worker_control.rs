@@ -70,6 +70,7 @@ impl Store {
                    lease_verifier=NULL,lease_until_ms=NULL
                  WHERE worker=?1 AND workspace NOT IN (SELECT value FROM json_each(?2))
                    AND state IN ('queued','leased','running')", params![id,encoded,now])?;
+            idle::prune(&tx)?;
             audit(&tx, &org, "worker_permissions_changed", id, now)?;
             worker.grant_revision = revision;
             worker.workspaces = workspaces;
@@ -151,6 +152,7 @@ pub(super) fn revoke(tx: &Transaction<'_>, org: &str, worker: &str, now: i64) ->
          WHERE worker=?1 AND state IN ('queued','leased','running')",
         params![worker, now],
     )?;
+    idle::prune(tx)?;
     audit(tx, org, "revoke_worker", worker, now)?;
     Ok(true)
 }

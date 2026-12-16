@@ -295,8 +295,9 @@ Other workflow shapes are rejected. The dry run creates no project, revision,
 workflow, or run. It is unavailable without a registry.
 
 Send the same bundle to `POST /api/v1/configurations/install` to activate
-it. Installation also requires a granted `workspaceId` from the daemon
-and does not support `idle_timeout`. HTTP 201 returns `projectSlug`,
+it. Installation also requires a granted `workspaceId` from the daemon.
+An optional step-level `idle_timeout` cannot exceed the step's runtime.
+HTTP 201 returns `projectSlug`,
 `versionId`, `version` and `active`. Resubmitting the same files with
 the same binding keeps the active revision. An edit creates a new revision;
 replaying historical files returns 409. Keep the grants file with the
@@ -467,6 +468,15 @@ incremented attempt and a different lease token. The daemon must use the stable
 run ID to recover the local process and avoid repeating prompts whose delivery
 status is uncertain. A worker never gets another daemon's previously claimed
 work. The hard deadline bounds the offline queue and active runs.
+
+Use `run.idle_timeout: 5m` on a single trigger or `idle_timeout: 5m` on a
+project step to bound startup and idle periods. The first claim starts
+the timer. An active agent can be silent without timing out. While the
+agent is idle, only new activity on the current turn refreshes the timer.
+Lease renewals, repeating an observation and restarting the connector do
+not reset it. The maximum runtime always applies. This requires a current
+connector: older workers skip jobs with idle limits. If no compatible
+worker is available, the queued job can reach its maximum runtime.
 
 Launch the standalone connector alongside an existing local daemon:
 

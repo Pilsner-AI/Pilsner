@@ -126,7 +126,7 @@ with tempfile.TemporaryDirectory(prefix="pilsner-hub-binding-") as temp:
                       "environments": {"local": {"kind": "daemon", "daemon": "worker", "cwd": str(cwd)}}}
             workflow = {"name": "check", "on": "manual.run", "steps": [{
                 "id": "build", "environment": "local", "agent": "dev",
-                "prompt": "Review the project binding", "max_runtime": "2m",
+                "prompt": "Review the project binding", "max_runtime": "2m", "idle_timeout": "1m",
             }]}
             bundle = {"files": [{"path": ".paseo/hub.yml", "content": json.dumps(config)},
                                 {"path": ".paseo/workflows/check.yml", "content": json.dumps(workflow)}]}
@@ -168,7 +168,8 @@ with tempfile.TemporaryDirectory(prefix="pilsner-hub-binding-") as temp:
                 f"  target: {{ workspace: {workspace} }}\n"
                 "  agent: { provider: codex }\n"
                 "  prompt: '${{paseo.inputs.stage}}|${{paseo.inputs.count}}|${{paseo.inputs.dry}}|${{paseo.prompt}}'\n"
-                "  max_runtime: 2m\n",
+                "  max_runtime: 2m\n"
+                "  idle_timeout: 1m\n",
                 encoding="utf-8",
             )
             legacy = hub_cli("deploy", "--hub", origin, "--api-key", key, settings={})

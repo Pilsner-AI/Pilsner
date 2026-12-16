@@ -313,6 +313,9 @@ function showRunDetail(run) {
     ["Source", run.source], ["Workspace", run.workspace], ["Worker", run.worker ?? "Unassigned"],
     ["Status", run.status], ["Duration", formatRunDuration(run.duration_ms)], ["Attempts", run.attempts], ["Created", stamp(run.created_ms)],
     ["Updated", stamp(run.status_changed_ms)], ["Deadline", stamp(run.deadline_ms)],
+    ...(run.idle_deadline_ms != null ? [["Idle deadline", stamp(run.idle_deadline_ms)]] : []),
+    ...(run.timeout_kind === "idle" ? [["Timed out", "Agent was idle"]] : []),
+    ...(run.timeout_kind === "runtime" ? [["Timed out", "Maximum runtime reached"]] : []),
     ["Completion reply", completionReply(run)],
   ];
   const fields = field("run-detail-fields");

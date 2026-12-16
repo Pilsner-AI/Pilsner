@@ -110,16 +110,22 @@ fn manual(version: &Value, delivery: &str) -> Value {
         "actor":"fixture-user","deliveryKey":delivery,"input":null})
 }
 
+const PROJECT_BINDING: &str = "x-pilsner-project-binding";
+const AGENT_IDLE: &str = "x-pilsner-agent-idle";
+
 async fn claim(app: &Router, worker: &NewCredential) -> Option<Job> {
+    claim_with(app, worker, &[PROJECT_BINDING]).await
+}
+
+async fn claim_with(app: &Router, worker: &NewCredential, capabilities: &[&str]) -> Option<Job> {
+    let mut request = Request::post(format!("/v1/workers/{}/claim", worker.id))
+        .header(header::AUTHORIZATION, format!("Bearer {}", worker.token));
+    for &capability in capabilities {
+        request = request.header(capability, "1");
+    }
     let result = app
         .clone()
-        .oneshot(
-            Request::post(format!("/v1/workers/{}/claim", worker.id))
-                .header(header::AUTHORIZATION, format!("Bearer {}", worker.token))
-                .header("x-pilsner-project-binding", "1")
-                .body(Body::empty())
-                .unwrap(),
-        )
+        .oneshot(request.body(Body::empty()).unwrap())
         .await
         .unwrap();
     assert_eq!(result.status(), StatusCode::OK);
@@ -279,7 +285,11 @@ async fn assert_project_install(open: impl Fn() -> Store) {
 
     let controlled =
         format!("{HUB}    model: vendor/review\n    mode: review\n    thinkingOptionId: high\n");
-    let revised = bundle(&controlled, &FLOW.replace("Revision one", "Revision two"));
+    let revised_flow = FLOW.replace("Revision one", "Revision two").replace(
+        "    max_runtime: 30m\n",
+        "    max_runtime: 30m\n    idle_timeout: 10m\n",
+    );
+    let revised = bundle(&controlled, &revised_flow);
     let second = install_reply(
         request(&peer, INSTALL, &configure, Some(revised.clone())).await,
         2,
@@ -338,12 +348,26 @@ async fn assert_project_install(open: impl Fn() -> Store) {
         (&outcome, "Revision one fixture"),
         (&second_run.1, "Revision two fixture"),
     ] {
-        let job = claim(&reopened, &correct).await.unwrap();
+        let updated = payload == &second_run.1;
+        let job = if updated {
+            // Each header is required for this project job; neither legacy form can take it.
+            for capabilities in [&[][..], &[PROJECT_BINDING][..], &[AGENT_IDLE][..]] {
+                assert!(
+                    claim_with(&reopened, &correct, capabilities)
+                        .await
+                        .is_none()
+                );
+            }
+            claim_with(&reopened, &correct, &[PROJECT_BINDING, AGENT_IDLE]).await
+        } else {
+            claim(&reopened, &correct).await
+        }
+        .unwrap();
+        assert_eq!(job.idle_timeout_ms, updated.then_some(600_000));
         assert_eq!(job.expected_cwd.as_deref(), Some("/workspace/payments"));
         assert_eq!(job.run_id, payload["triggerRunId"]);
         assert_eq!(job.workspace, WORKSPACE);
         assert_eq!(job.agent.provider, "codex");
-        let updated = payload == &second_run.1;
         assert_eq!(
             job.agent.model.as_deref(),
             updated.then_some("vendor/review")
@@ -404,8 +428,17 @@ async fn assert_project_install(open: impl Fn() -> Store) {
     )
     .await;
     assert_eq!(queued.0, StatusCode::OK);
-    assert!(claim(&changed_grants, &correct).await.is_none());
-    assert!(claim(&reopened, &correct).await.is_none());
+    let capabilities = &[PROJECT_BINDING, AGENT_IDLE];
+    assert!(
+        claim_with(&changed_grants, &correct, capabilities)
+            .await
+            .is_none()
+    );
+    assert!(
+        claim_with(&reopened, &correct, capabilities)
+            .await
+            .is_none()
+    );
     let interrupted = request(
         &reopened,
         MANUAL,
@@ -424,7 +457,7 @@ async fn assert_project_install(open: impl Fn() -> Store) {
         let input = manual(&second["versionId"], delivery);
         let dispatched = request(&reopened, MANUAL, &dispatch, Some(input.clone())).await;
         assert_eq!(dispatched.0, StatusCode::OK);
-        let job = claim(&reopened, &correct).await.unwrap();
+        let job = claim_with(&reopened, &correct, capabilities).await.unwrap();
         assert_eq!(job.run_id, dispatched.1["triggerRunId"]);
         assert_eq!(
             report(&reopened, &correct, &job, "running").await,
@@ -554,6 +587,7 @@ async fn assert_project_install(open: impl Fn() -> Store) {
         .unwrap();
     assert_eq!(job.run_id, standalone_run.1["triggerRunId"]);
     assert!(job.prompt.contains("Standalone fixture"));
+    assert_eq!(job.idle_timeout_ms, None);
 }
 
 #[tokio::test]

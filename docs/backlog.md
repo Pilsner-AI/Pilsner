@@ -44,7 +44,7 @@ ICO, GIF and WebP layouts.
 Hub standalone triggers use Pilsner YAML. Project installation and dispatch
 support one manual step with an operator-granted environment and provider,
 including optional model, mode and thinking settings.
-Finish multi-step workflows, multiple files, idle deadlines, external
+Finish multi-step workflows, multiple files, external
 catalog synchronization, live daemon validation and the remaining project
 lifecycle. Integration metadata currently comes from the operator, not
 provider OAuth discovery. Qualify Hub login, logout and trigger export on
@@ -59,6 +59,9 @@ CLI can enroll, inspect and revoke a polling connector. The upstream daemon
 socket and cross-platform private storage remain open. The current approval
 page uses a scoped organization key; browser membership sessions remain open.
 CLI deployment is sequential after validation and is not a batch transaction.
+Explicit idle limits use the polling connector's current-turn observations.
+Qualify native daemon event timing, very short windows and slow remote
+connections against the frozen upstream service.
 
 Dependency remediation: preserve the historical measurements and use the
 separate patched-transport-3 track for new runs. The benchmark alerts cleared

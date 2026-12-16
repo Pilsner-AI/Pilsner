@@ -536,6 +536,21 @@ an empty set. A stale revision returns 409 before consuming the token.
 Success returns the updated worker. Only actual changes increment the
 revision. The saved connector pauses while a change is unconfirmed.
 
+## Worker idle observations
+
+A worker sends `x-pilsner-agent-idle: 1` on a claim to receive jobs with
+an `idle_timeout_ms` value. The project binding header is still required
+for a project job. Jobs without idle limits omit the field. On a verified
+running report, the connector may include both `x-pilsner-agent-state`
+(`active` or `idle`) and `x-pilsner-agent-sequence` (nonnegative integer).
+It must identify the same local agent and omit output. An ordinary lease
+heartbeat has neither header. Repeated state at the same cursor does
+not extend the deadline, and a cursor moving backwards is rejected.
+The Hub clock determines expiry, including during connector downtime.
+The run detail response can include `idle_deadline_ms` while an idle
+timer is armed. Once a run is timed out, `timeout_kind` reports `idle`
+or `runtime`; neither field exposes raw worker output.
+
 ## Manual trigger selection
 
 `GET /api/v1/triggers` accepts the optional header

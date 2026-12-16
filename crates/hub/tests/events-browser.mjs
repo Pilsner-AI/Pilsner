@@ -213,6 +213,23 @@ run:
     await runDetail.getByText("synthetic-worker", { exact: true }).waitFor();
     await runDetail.getByRole("button", { name: "Close", exact: true }).click();
     await runDetail.waitFor({ state: "hidden" });
+    for (const [patch, label] of [
+      [{ status: "running", idle_deadline_ms: job.deadline_ms }, "Idle deadline"],
+      [{ status: "timed_out", timeout_kind: "idle" }, "Agent was idle"],
+      [{ status: "timed_out", timeout_kind: "runtime" }, "Maximum runtime reached"],
+    ]) {
+      await page.route(unavailable, async route => {
+        const response = await route.fetch();
+        const summary = await response.json();
+        assert.ok(!Object.hasOwn(summary, "details"));
+        await route.fulfill({ response, json: { ...summary, ...patch } });
+      }, { times: 1 });
+      await runReview.click();
+      await runDetail.getByText(label, { exact: true }).waitFor();
+      assert.ok(!(await runDetail.innerText()).includes("PRIVATE-REPLY"));
+      await runDetail.getByRole("button", { name: "Close", exact: true }).click();
+      await runDetail.waitFor({ state: "hidden" });
+    }
     const workerFilter = page.getByLabel("Worker name");
     await workerFilter.fill("synthetic-worker");
     await workerFilter.press("Tab");

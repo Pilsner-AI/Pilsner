@@ -306,12 +306,6 @@ fn install_spec(
     project: &Project,
 ) -> Result<Install, Issue> {
     let step = &workflow.steps[0];
-    if step.idle_timeout.is_some() {
-        return Err(issue(
-            json!(["steps", 0, "idle_timeout"]),
-            "Installation does not yet support idle_timeout.",
-        ));
-    }
     let grant = &project.environments[&step.environment];
     let workspace = grant.workspace_id.clone().ok_or_else(|| {
         issue(
@@ -341,6 +335,7 @@ fn install_spec(
             .as_ref()
             .or(workflow.max_runtime.as_ref())
             .map_or_else(|| DEFAULT_RUNTIME.to_owned(), Clone::clone),
+        idle_timeout: step.idle_timeout.clone(),
         authored,
     })
 }

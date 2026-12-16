@@ -18,6 +18,7 @@ pub(crate) mod activity;
 pub(crate) mod cli_login;
 mod enrollment;
 mod events;
+pub(crate) mod idle;
 pub(crate) mod projects;
 pub(crate) mod public_manual;
 pub(crate) mod worker_control;
@@ -35,7 +36,7 @@ type ExistingLease = (
     bool,
 );
 pub const LEASE_MS: i64 = 30_000;
-const VERSION: i64 = 10;
+const VERSION: i64 = 11;
 const WEBHOOK_LIMIT: i64 = 60;
 const SCOPES: &[&str] = &[
     "configure",
@@ -202,6 +203,8 @@ pub struct Job {
     pub agent: Agent,
     pub prompt: String,
     pub deadline_ms: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idle_timeout_ms: Option<i64>,
     pub attempt: i64,
     pub agent_id: Option<String>,
 }
@@ -215,6 +218,12 @@ pub struct Report {
     pub agent_id: Option<String>,
     #[serde(default)]
     pub session_available: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct ReportContext<'a> {
+    pub grants: Option<&'a crate::project_grants::ProjectGrants>,
+    pub observation: Option<idle::Observation>,
 }
 
 #[derive(Debug, Serialize)]
@@ -321,7 +330,10 @@ impl Store {
             }
             if version < 10 {
                 migration.batch(include_str!("worker_grants.sql"))?;
-                migration.batch("PRAGMA user_version = 10")?;
+            }
+            if version < 11 {
+                migration.batch(include_str!("run_idle.sql"))?;
+                migration.batch("PRAGMA user_version = 11")?;
             }
         } else {
             // Schema installation can flush many new relations. Keep the
@@ -367,6 +379,9 @@ impl Store {
             }
             if version < 10 {
                 migration.batch(include_str!("worker_grants.sql"))?;
+            }
+            if version < 11 {
+                migration.batch(include_str!("run_idle.sql"))?;
                 migration.execute(
                     "UPDATE pilsner_hub_schema_version SET version=?1 WHERE singleton=TRUE",
                     params![VERSION],
@@ -909,7 +924,7 @@ impl Store {
     }
 
     pub fn claim(&self, worker: &str, auth: &str, now: i64) -> Result<Option<Job>> {
-        self.claim_with_projects(worker, auth, now, None)
+        self.claim_with_projects(worker, auth, now, None, false)
     }
 
     pub(crate) fn claim_with_projects(
@@ -918,6 +933,7 @@ impl Store {
         auth: &str,
         now: i64,
         grants: Option<&crate::project_grants::ProjectGrants>,
+        idle_capable: bool,
     ) -> Result<Option<Job>> {
         let mut conn = self.lock()?;
         let tx = conn.transaction()?;
@@ -945,25 +961,27 @@ impl Store {
             "SELECT r.id,r.workspace,r.agent,r.prompt,r.deadline_ms,r.attempts,
                  CASE WHEN r.state='queued' AND p.state='succeeded' AND pw.id IS NOT NULL
                       AND p.session_available=TRUE THEN p.local_agent_id ELSE r.resume_agent_id END,
-                 r.trigger_name LIKE 'project:%'
+                 r.trigger_name LIKE 'project:%', i.timeout_ms
              FROM runs r
+             LEFT JOIN run_idle i ON i.run_id=r.id
              LEFT JOIN runs p ON r.continue_session=TRUE AND p.run_order=(
                SELECT q.run_order FROM runs q WHERE q.org=r.org AND q.trigger_name=r.trigger_name
                AND q.trigger_revision=r.trigger_revision AND q.run_order<r.run_order ORDER BY q.run_order DESC LIMIT 1
              )
              LEFT JOIN workers pw ON pw.id=p.worker AND pw.revoked_ms IS NULL
              WHERE r.org=?1 AND r.workspace IN (SELECT value FROM json_each(?2))
+               AND (i.run_id IS NULL OR ?6)
                AND (r.trigger_name NOT LIKE 'project:%' OR (?5 AND r.worker=?3))
                AND ((r.state='queued'
                  AND (p.state IS NULL OR p.state NOT IN ('queued','leased','running'))
                  AND (p.state IS DISTINCT FROM 'succeeded' OR p.session_available=FALSE OR pw.id IS NULL OR pw.id=?3))
                  OR (r.state IN ('leased','running') AND r.worker=?3 AND r.lease_until_ms<=?4))
              ORDER BY CASE WHEN r.state='queued' THEN 1 ELSE 0 END,r.run_order LIMIT 1",
-            params![org,workspaces,worker,now,grants.is_some()], |r| Ok((
-              r.get::<String>(0)?,r.get::<String>(1)?,r.get::<String>(2)?,r.get::<String>(3)?,r.get::<i64>(4)?,r.get::<i64>(5)?,r.get::<Option<String>>(6)?,r.get::<bool>(7)?
+            params![org,workspaces,worker,now,grants.is_some(),idle_capable], |r| Ok((
+              r.get::<String>(0)?,r.get::<String>(1)?,r.get::<String>(2)?,r.get::<String>(3)?,r.get::<i64>(4)?,r.get::<i64>(5)?,r.get::<Option<String>>(6)?,r.get::<bool>(7)?,r.get::<Option<i64>>(8)?
             ))
-        ).optional()?.map(|(run_id,workspace,agent,prompt,deadline_ms,attempts,agent_id,project)| -> Result<_> {
-            Ok((Job{run_id,expected_cwd:None,workspace,agent:serde_json::from_str(&agent)?,prompt,deadline_ms,
+        ).optional()?.map(|(run_id,workspace,agent,prompt,deadline_ms,attempts,agent_id,project,idle_timeout_ms)| -> Result<_> {
+            Ok((Job{run_id,expected_cwd:None,workspace,agent:serde_json::from_str(&agent)?,prompt,deadline_ms,idle_timeout_ms,
                 lease_token:token(),attempt:attempts+1,agent_id},project))
         }).transpose()?;
         if let Some((job, project)) = result.as_mut() {
@@ -976,6 +994,7 @@ impl Store {
                 }
                 job.expected_cwd = Some(binding.cwd);
             }
+            idle::first_claim(&tx, job, now)?;
             tx.execute("UPDATE runs SET state='leased',worker=?2,lease_verifier=?3,lease_until_ms=?4,attempts=?5,status_changed_ms=?6,resume_agent_id=?7 WHERE id=?1",
                 params![job.run_id,worker,digest(&job.lease_token).as_slice(),(now+LEASE_MS).min(job.deadline_ms),job.attempt,now,job.agent_id])?;
         }
@@ -991,7 +1010,7 @@ impl Store {
         report: Report,
         now: i64,
     ) -> Result<()> {
-        self.report_with_projects(worker, run, auth, report, now, None)
+        self.report_with_projects(worker, run, auth, report, now, ReportContext::default())
     }
 
     pub(crate) fn report_with_projects(
@@ -1001,7 +1020,7 @@ impl Store {
         auth: &str,
         report: Report,
         now: i64,
-        grants: Option<&crate::project_grants::ProjectGrants>,
+        context: ReportContext<'_>,
     ) -> Result<()> {
         if !["running", "succeeded", "failed", "interrupted"].contains(&report.status.as_str()) {
             return Err(Fault::Invalid("invalid worker run status".into()));
@@ -1051,6 +1070,10 @@ impl Store {
             return Err(Fault::Conflict("run lease was replaced".into()));
         }
         if !matches!(state.as_str(), "leased" | "running") {
+            if state == "timed_out" {
+                tx.commit()?;
+                return Err(Fault::Conflict("run deadline reached".into()));
+            }
             if state == report.status
                 && details == previous
                 && report.session_available == session_available
@@ -1063,13 +1086,21 @@ impl Store {
             return Err(Fault::Conflict("run lease expired".into()));
         }
         if project {
-            let grants = grants.ok_or(Fault::Forbidden)?;
+            let grants = context.grants.ok_or(Fault::Forbidden)?;
             let binding = projects::for_run(&tx, &org, run)?.ok_or(Fault::Internal)?;
             if !binding.permits(grants, &org) {
                 interrupt_project(&tx, &org, run, now)?;
                 tx.commit()?;
                 return Err(Fault::Forbidden);
             }
+        }
+        if let Some(observation) = context.observation {
+            if report.status != "running" || report.agent_id.is_none() || report.output.is_some() {
+                return Err(Fault::Invalid(
+                    "agent observations require a running agent".into(),
+                ));
+            }
+            idle::observe(&tx, run, observation, now, deadline)?;
         }
         tx.execute(
             "UPDATE runs SET state=?2,details=?3,status_changed_ms=?4,lease_until_ms=?5,
@@ -1089,6 +1120,7 @@ impl Store {
             params![worker, now],
         )?;
         if report.status != "running" {
+            idle::finish(&tx, run)?;
             ready_reply(&tx, run, now)?;
         }
         tx.commit()?;
@@ -1262,6 +1294,7 @@ fn interrupt_project(tx: &Transaction<'_>, org: &str, run: &str, now: i64) -> Re
          lease_verifier=NULL,lease_until_ms=NULL WHERE id=?1 AND org=?3",
         params![run, now, org],
     )?;
+    idle::finish(tx, run)?;
     audit(tx, org, "project_grant_changed", run, now)
 }
 
@@ -1278,11 +1311,20 @@ fn expire(conn: &Connection, now: i64) -> Result<()> {
         "UPDATE reply_outbox SET state='uncertain',generation=NULL WHERE state='sending' AND due_ms<=?1",
         params![now],
     )?;
-    conn.execute(
+    let hard = conn.execute(
         "UPDATE runs SET state='timed_out',status_changed_ms=?1,details='run deadline reached'
         WHERE state IN ('queued','leased','running') AND deadline_ms<=?1",
         params![now],
     )?;
+    let idle = conn.execute(
+        "UPDATE runs SET state='timed_out',status_changed_ms=?1,details='agent idle deadline reached'
+         WHERE state IN ('leased','running') AND id IN
+            (SELECT run_id FROM run_idle WHERE idle_until_ms<=?1)",
+        params![now],
+    )?;
+    if hard > 0 || idle > 0 {
+        idle::prune(conn)?;
+    }
     conn.execute(
         "UPDATE reply_outbox SET state='ready',due_ms=?1 WHERE state='waiting' AND EXISTS
          (SELECT 1 FROM runs WHERE runs.id=reply_outbox.run_id AND runs.state='timed_out')",
@@ -1421,6 +1463,9 @@ fn admit_with_reply(
              (SELECT COALESCE(MAX(run_order), 0) + 1 FROM runs))",
             params![run_id,org,receipt_id,trigger.name,revision,trigger.run.target.workspace,
               serde_json::to_string(&trigger.run.agent)?,prompt,state,now,deadline,details,trigger.run.continuation == model::Continuation::SameRevision])?;
+        if state == "queued" {
+            idle::register(tx, &run_id, &trigger.run)?;
+        }
         if state == "queued"
             && trigger.run.reply
             && let Some(target) = target

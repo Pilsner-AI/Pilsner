@@ -62,6 +62,7 @@ struct Job {
     agent: AgentConfig,
     prompt: String,
     deadline_ms: i64,
+    idle_timeout_ms: Option<u64>,
     #[serde(default)]
     agent_id: Option<String>,
 }
@@ -313,7 +314,9 @@ impl Connector {
     async fn poll(&self) -> Result<bool> {
         let request = self.http.post(self.url("/claim")?);
         let request = if self.execute_jobs {
-            request.header("x-pilsner-project-binding", "1")
+            request
+                .header("x-pilsner-project-binding", "1")
+                .header("x-pilsner-agent-idle", "1")
         } else {
             request
         };
@@ -482,6 +485,8 @@ impl Connector {
         // A newly created agent belongs to this run alone. On an existing agent wait
         // for the exact queued message; earlier or later turns cannot settle this run.
         let mut matched = !saved.reuse;
+        let mut last_observation = None;
+        let delay = observation_delay(self.options.poll_seconds, job.idle_timeout_ms);
         loop {
             ensure!(now() < job.deadline_ms, "job deadline has passed");
             self.check_agent(agent, job).await?;
@@ -495,8 +500,7 @@ impl Connector {
                 );
                 cursor = event.seq;
                 if !matched {
-                    matched = event.kind == "user_message"
-                        && event.data["clientMessageId"].as_str() == saved.message_id.as_deref();
+                    matched = matches_continuation(&event, saved.message_id.as_deref());
                     continue;
                 }
                 match event.kind.as_str() {
@@ -512,7 +516,25 @@ impl Connector {
                 }
             }
             if !page_full {
-                tokio::time::sleep(Duration::from_secs(self.options.poll_seconds)).await;
+                if job.idle_timeout_ms.is_some() && matched && cursor > 0 {
+                    // Read status after reaching the live end of this run's timeline.
+                    let current = self.check_agent(agent, job).await?;
+                    if let Some(observation) =
+                        Observation::new(&current.status, cursor, last_observation)
+                    {
+                        self.report_with_observation(
+                            job,
+                            "running",
+                            Some(agent),
+                            false,
+                            None,
+                            Some(observation),
+                        )
+                        .await?;
+                        last_observation = Some(observation);
+                    }
+                }
+                tokio::time::sleep(delay).await;
             }
         }
     }
@@ -570,16 +592,36 @@ impl Connector {
         session_available: bool,
         output: Option<Value>,
     ) -> Result<()> {
+        self.report_with_observation(job, status, agent_id, session_available, output, None)
+            .await
+    }
+
+    async fn report_with_observation(
+        &self,
+        job: &Job,
+        status: &str,
+        agent_id: Option<&str>,
+        session_available: bool,
+        output: Option<Value>,
+        observation: Option<Observation>,
+    ) -> Result<()> {
         self.check_registration().await?;
         let endpoint = self.url(&format!("/runs/{}", job.run_id))?;
         let body = json!({"lease_token":job.lease_token,"status":status,
             "agent_id":agent_id,"session_available":session_available,"output":output});
         let send = || {
-            self.http
+            let request = self
+                .http
                 .post(endpoint.clone())
                 .bearer_auth(&self.bearer)
-                .json(&body)
-                .send()
+                .json(&body);
+            match observation {
+                Some(observation) => request
+                    .header("x-pilsner-agent-state", observation.state)
+                    .header("x-pilsner-agent-sequence", observation.sequence.to_string()),
+                None => request,
+            }
+            .send()
         };
         let Err(error) = send().await.and_then(reqwest::Response::error_for_status) else {
             return Ok(());
@@ -711,6 +753,39 @@ impl AllowedSettings {
     }
 }
 
+fn matches_continuation(event: &Event, message: Option<&str>) -> bool {
+    message.is_some_and(|id| {
+        event.kind == "user_message" && event.data["clientMessageId"].as_str() == Some(id)
+    })
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Observation {
+    state: &'static str,
+    sequence: i64,
+}
+
+impl Observation {
+    fn new(status: &str, sequence: i64, previous: Option<Self>) -> Option<Self> {
+        let state = match status {
+            "idle" => "idle",
+            "closed" | "error" => return None,
+            _ => "active",
+        };
+        let next = Self { state, sequence };
+        (sequence >= 0
+            && previous.is_none_or(|previous| next != previous && sequence >= previous.sequence))
+        .then_some(next)
+    }
+}
+
+fn observation_delay(poll_seconds: u64, idle_timeout_ms: Option<u64>) -> Duration {
+    let regular = Duration::from_secs(poll_seconds);
+    idle_timeout_ms.map_or(regular, |timeout| {
+        regular.min(Duration::from_millis((timeout / 4).max(100)))
+    })
+}
+
 fn daemon_id(value: &str, prefix: &str) -> bool {
     value
         .strip_prefix(prefix)
@@ -815,5 +890,48 @@ mod permission_tests {
         assert!(allowed.matches("codex", Some("read"), Some("read")));
         assert!(!allowed.matches("codex", Some("read"), Some("edit")));
         assert!(!allowed.matches("codex", Some("read"), None));
+    }
+}
+
+#[cfg(test)]
+mod idle_tests {
+    use super::*;
+
+    #[test]
+    fn stale_cursor_and_unchanged_idle_are_never_progress() {
+        let active = Observation::new("running", 4, None).unwrap();
+        assert_eq!(active.state, "active");
+        let idle = Observation::new("idle", 4, Some(active)).unwrap();
+        assert_eq!(idle.state, "idle");
+        assert!(Observation::new("idle", 4, Some(idle)).is_none());
+        assert!(Observation::new("idle", 3, Some(idle)).is_none());
+        assert!(Observation::new("idle", 5, Some(idle)).is_some());
+        assert!(Observation::new("error", 5, Some(idle)).is_none());
+        assert!(Observation::new("idle", -1, None).is_none());
+    }
+
+    #[test]
+    fn only_the_exact_continuation_prompt_opens_observation() {
+        let mut event = Event {
+            seq: 99,
+            kind: "user_message".into(),
+            agent_id: "fixture-agent".into(),
+            data: json!({"clientMessageId":"previous"}),
+        };
+        assert!(!matches_continuation(&event, Some("current")));
+        event.data = json!({});
+        assert!(!matches_continuation(&event, None));
+        event.data = json!({"clientMessageId":"current"});
+        assert!(matches_continuation(&event, Some("current")));
+        event.kind = "text_delta".into();
+        assert!(!matches_continuation(&event, Some("current")));
+    }
+
+    #[test]
+    fn short_idle_timeouts_use_bounded_polling_without_changing_legacy_jobs() {
+        assert_eq!(observation_delay(5, None), Duration::from_secs(5));
+        assert_eq!(observation_delay(5, Some(800)), Duration::from_millis(200));
+        assert_eq!(observation_delay(5, Some(1)), Duration::from_millis(100));
+        assert_eq!(observation_delay(1, Some(60_000)), Duration::from_secs(1));
     }
 }

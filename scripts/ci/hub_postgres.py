@@ -13,6 +13,7 @@ from check_storage import check
 
 IMAGE = "postgres:16.16-alpine"
 CASES = {
+    "idle": ("pilsner_hub", "store::idle::tests::postgres_idle_deadlines"),
     "worker_permissions": ("worker_permissions", "postgres_worker_permissions"),
     "worker_control": ("worker_control", "postgres_worker_self_control"),
     "enrollment": ("pilsner_hub", "store::enrollment::tests::postgres_enrollment"),

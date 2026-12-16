@@ -155,6 +155,13 @@ increments the revision, clears project presence and interrupts assigned
 jobs outside the new set. Those writes and one-time token consumption
 share a single transaction. A stale revision rolls them all back.
 
+Hub schema 11 adds `run_idle` for jobs with explicit idle limits. Existing
+jobs have no rows. The timeout, optional idle deadline and last observed
+turn cursor are persisted separately from the worker lease. The first
+claim starts the deadline and an active observation clears it. Terminal
+transitions remove timer rows while retaining run history. Both database
+engines install the table and index in the schema migration transaction.
+
 For graphical Git creation the operation row binds a workspace ID to the
 normalized request before touching Git. Its phase changes from reserved to
 created in the transaction publishing the workspace and its metadata. A

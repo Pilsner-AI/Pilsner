@@ -700,11 +700,37 @@ async fn worker_claim(
             bearer(&h)?,
             store::now_ms(),
             verified.then_some(&grants),
+            h.get("x-pilsner-agent-idle").is_some_and(|v| v == "1"),
         )?;
         Ok(Json(json!({"job":job})))
     })
     .await
 }
+fn observation(headers: &HeaderMap) -> Result<Option<store::idle::Observation>, Fault> {
+    let mut state = headers.get_all("x-pilsner-agent-state").iter();
+    let mut sequence = headers.get_all("x-pilsner-agent-sequence").iter();
+    let pair = (state.next(), sequence.next());
+    if pair == (None, None) {
+        return Ok(None);
+    }
+    let invalid = || Fault::Invalid("expected one agent state and sequence".into());
+    if state.next().is_some() || sequence.next().is_some() {
+        return Err(invalid());
+    }
+    let idle = match pair.0.map(HeaderValue::as_bytes) {
+        Some(b"idle") => true,
+        Some(b"active") => false,
+        _ => return Err(invalid()),
+    };
+    let sequence = pair
+        .1
+        .and_then(|s| s.to_str().ok())
+        .filter(|s| s.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|s| s.parse::<i64>().ok())
+        .ok_or_else(invalid)?;
+    Ok(Some(store::idle::Observation { idle, sequence }))
+}
+
 async fn worker_report(
     State(s): State<AppState>,
     Path((id, run)): Path<(String, String)>,
@@ -719,7 +745,10 @@ async fn worker_report(
             bearer(&h)?,
             report,
             store::now_ms(),
-            Some(&grants),
+            store::ReportContext {
+                grants: Some(&grants),
+                observation: observation(&h)?,
+            },
         )?;
         Ok(StatusCode::NO_CONTENT)
     })
