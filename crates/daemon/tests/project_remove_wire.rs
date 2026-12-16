@@ -24,6 +24,8 @@ use tokio::time::timeout;
 struct Policy {
     deny_exact_list: AtomicBool,
     deny_delete: AtomicBool,
+    deny_remove: AtomicBool,
+    deny_at_commit: AtomicUsize,
     delay: Mutex<Option<Delay>>,
     delayed_checks: AtomicUsize,
 }
@@ -46,6 +48,13 @@ impl AccessPolicy for Policy {
         }
         let denied = match action {
             "project.delete" => self.deny_delete.load(Ordering::SeqCst),
+            "project.remove.request" => {
+                self.deny_remove.load(Ordering::SeqCst)
+                    || self
+                        .deny_at_commit
+                        .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                        == Ok(1)
+            }
             "project.list.request" if args["projectId"].is_string() => {
                 self.deny_exact_list.load(Ordering::SeqCst)
             }
@@ -134,6 +143,24 @@ async fn removal_updates_live_subscriber_and_reconnect_cursor() -> Result<()> {
     assert_eq!(rejected["payload"]["error"], "project deletion denied");
     assert!(!rejected.to_string().contains("private policy"));
     policy.deny_delete.store(false, Ordering::SeqCst);
+    // The graphical action is separately revocable, including after admission.
+    for initially_denied in [true, false] {
+        policy.deny_remove.store(initially_denied, Ordering::SeqCst);
+        policy.deny_at_commit.store(2, Ordering::SeqCst);
+        send(
+            &mut writer,
+            "project.remove.request",
+            "delete",
+            json!({"projectId":id}),
+        )
+        .await?;
+        let denied = frame(&mut writer, "project.remove.response").await?;
+        assert_eq!(denied, rejected);
+        assert_eq!(
+            list(&mut watcher, json!({})).await?["projects"][0]["projectId"],
+            *id
+        );
+    }
     let (entered, paused) = tokio::sync::oneshot::channel();
     let (resume, wait) = std::sync::mpsc::channel();
     *policy.delay.lock().unwrap() = Some(Delay {

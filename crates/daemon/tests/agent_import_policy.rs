@@ -98,10 +98,15 @@ async fn import_requires_local_authority_and_resolved_history_access() -> Result
         .request("agent.sessions", json!({"providers":["codex"]}))
         .await?;
     assert_eq!(global, json!({"entries":[]}));
-    let fresh = json!({"provider":"codex","sessionId":"fresh-fixture","cwd":checkout,"newWorkspace":true});
+    let fresh =
+        json!({"provider":"codex","sessionId":"fresh-fixture","cwd":checkout,"newWorkspace":true});
     let denied = owner.request("agent.import", fresh).await.unwrap_err();
     assert!(denied.to_string().contains("Agent import denied"));
-    assert!(!denied.to_string().contains("private workspace policy details"));
+    assert!(
+        !denied
+            .to_string()
+            .contains("private workspace policy details")
+    );
     {
         let values = policy.0.lock().unwrap();
         assert_eq!(values.len(), 4);
@@ -118,7 +123,10 @@ async fn import_requires_local_authority_and_resolved_history_access() -> Result
         assert_ne!(values[3]["workspaceId"], workspace["id"]);
     }
     assert!(!marker.exists());
-    assert_eq!(owner.request("workspace.list", json!({})).await?, json!([workspace]));
+    assert_eq!(
+        owner.request("workspace.list", json!({})).await?,
+        json!([workspace])
+    );
     assert_eq!(owner.request("agent.list", json!({})).await?, json!([]));
     daemon.stop(&mut owner).await
 }

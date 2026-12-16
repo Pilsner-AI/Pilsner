@@ -31,18 +31,30 @@ use subtle::ConstantTimeEq;
 pub(super) fn session_frame(kind: &str, payload: Value) -> Value {
     json!({"type":"session","message":{"type":kind,"payload":payload}})
 }
-pub(super) async fn commit_project_deletion(h: &Host, id: &str, key: &str) -> Result<()> {
+pub(super) async fn commit_project_deletion(
+    h: &Host,
+    actor: &access::Principal,
+    id: &str,
+    key: &str,
+    graphical: bool,
+) -> Result<()> {
     let scope = directory_sync::Scope::Projects;
     let mut index = scope.lock(h).await;
-    let (owned, key) = (id.to_owned(), key.to_owned());
-    if h.db
-        .call(move |db| db.delete_empty_project(&key, &owned))
-        .await?
-        && let Some(seq) = index.replace(id, None)
-    {
-        let _ = h.events.send(json!({"projectRemoved":id,"seq":seq}));
-    }
-    Ok(())
+    let (id, key) = (id.to_owned(), key.to_owned());
+    let policy = h.policy.clone();
+    let actor = actor.clone();
+    let events = h.events.clone();
+    // The database job owns publication even if the caller disconnects.
+    h.db.call(move |db| {
+        project_delete::authorize(&actor, policy.as_ref(), &json!({"projectId":id}), graphical)?;
+        if db.delete_empty_project(&key, &id)?
+            && let Some(seq) = index.replace(&id, None)
+        {
+            let _ = events.send(json!({"projectRemoved":id,"seq":seq}));
+        }
+        Ok(())
+    })
+    .await
 }
 
 fn catalog_frame(
@@ -887,7 +899,7 @@ async fn handle(
                 && m.get("idempotencyKey")
                     .is_none_or(project_delete::valid_wire_id)
             {
-                h.delete_project(principal, &json!({"projectId":id}), &key)
+                h.delete_project(principal, &json!({"projectId":id}), &key, true)
                     .await
             } else {
                 return Ok(protocol_error(

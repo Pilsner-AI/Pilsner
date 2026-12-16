@@ -305,7 +305,7 @@ impl Host {
                     .await
             }
             "project.list" => Ok(json!(self.db.call(|db| db.projects()).await?)),
-            "project.delete" => self.delete_project(&principal, &args, &key).await,
+            "project.delete" => self.delete_project(&principal, &args, &key, false).await,
             "project.rename" => {
                 let name = self.rename_project(&args).await?;
                 Ok(json!({"projectId":args["projectId"],"name":name}))
