@@ -477,7 +477,7 @@ fn automatic_attention_survives_reopen_and_can_be_dismissed() -> anyhow::Result<
     assert_eq!(agent.attention_timestamp.as_deref(), Some(done.at.as_str()));
     assert_eq!(
         db.clear_agent_attention(std::slice::from_ref(&id), &[])?,
-        [id.clone()]
+        std::slice::from_ref(&id)
     );
     db.record(&id, "text_delta", json!({"text":"late log output"}))?;
     db.record(&id, "completed", json!({}))?;
