@@ -20,7 +20,7 @@ use uuid::Uuid;
 const MAX_LABELS: i64 = 1024;
 const MAX_TTL: Duration = Duration::from_secs(7 * 24 * 3600);
 const OBSERVATION_TTL_MS: i64 = 60_000;
-const REGISTRY_VERSION: u32 = 3;
+const REGISTRY_VERSION: u32 = 4;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Device {
@@ -38,6 +38,7 @@ pub struct RegisteredHost {
     pub device_id: String,
     pub scope: Scope,
     pub label: Option<String>,
+    pub enabled: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -60,6 +61,7 @@ pub struct Destination {
 pub enum Reachability {
     RecentlyReachable,
     RecentAttemptFailed,
+    Disabled,
 }
 
 impl Reachability {
@@ -79,6 +81,7 @@ impl Reachability {
         match self {
             Self::RecentlyReachable => 1,
             Self::RecentAttemptFailed => 2,
+            Self::Disabled => 3,
         }
     }
 }
@@ -113,13 +116,18 @@ impl Observation {
         }
     }
 
+    pub(crate) fn ensure_enabled(&self) -> Result<()> {
+        let db = lock(&self.db)?;
+        ensure_enabled(&db, &self.id)
+    }
+
     fn record_at(&self, status: Reachability, at: i64) -> Result<()> {
         let db = lock(&self.db)?;
         // A device ID identifies one grant. Requests using old credentials
         // must not update a removed or re-paired registration.
         db.execute(
             "UPDATE hosts SET observation=?1, observed_at=?2
-             WHERE id=?3 AND device_id=?4 AND (observed_at IS NULL OR observed_at<=?2)",
+             WHERE id=?3 AND device_id=?4 AND enabled=1 AND (observed_at IS NULL OR observed_at<=?2)",
             params![status.stored(), at, self.id, self.device_id],
         )?;
         Ok(())
@@ -457,10 +465,10 @@ impl Registry {
         let Some((db, version)) = read_registry(private_dir)? else {
             return Ok(Vec::new());
         };
-        let sql = if version == 1 {
-            "SELECT id,NULL,NULL,NULL FROM hosts ORDER BY id"
-        } else {
-            "SELECT id,label,observation,observed_at FROM hosts ORDER BY id"
+        let sql = match version {
+            1 => "SELECT id,NULL,NULL,NULL,1 FROM hosts ORDER BY id",
+            2 | 3 => "SELECT id,label,observation,observed_at,1 FROM hosts ORDER BY id",
+            _ => "SELECT id,label,observation,observed_at,enabled FROM hosts ORDER BY id",
         };
         let mut query = db.prepare(sql)?;
         let mut rows = query.query([])?;
@@ -472,11 +480,12 @@ impl Registry {
             let label: Option<String> = row.get(1)?;
             check_label(label.as_deref())?;
             let (status, at) = (row.get(2)?, row.get(3)?);
-            hosts.push(Destination {
-                id,
-                label,
-                status: now.and_then(|now| Reachability::recent(status, at, now)),
-            });
+            let status = if row.get::<_, bool>(4)? {
+                now.and_then(|now| Reachability::recent(status, at, now))
+            } else {
+                Some(Reachability::Disabled)
+            };
+            hosts.push(Destination { id, label, status });
             ensure!(
                 hosts.len() <= MAX_LABELS as usize,
                 "host registry limit exceeded"
@@ -488,6 +497,7 @@ impl Registry {
     pub fn destination_ids(private_dir: &Path) -> Result<Vec<String>> {
         Ok(Self::destinations(private_dir)?
             .into_iter()
+            .filter(|host| host.status != Some(Reachability::Disabled))
             .map(|host| host.id)
             .collect())
     }
@@ -515,6 +525,9 @@ impl Registry {
         }
         if version < 3 {
             tx.execute_batch("ALTER TABLE hosts ADD COLUMN metadata TEXT NOT NULL DEFAULT '{}';")?;
+        }
+        if version < 4 {
+            tx.execute_batch("ALTER TABLE hosts ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1));")?;
             tx.pragma_update(None, "user_version", REGISTRY_VERSION)?;
         }
         tx.commit()?;
@@ -586,6 +599,37 @@ impl Registry {
         Ok(db.execute("DELETE FROM hosts WHERE id=?1", [id])? != 0)
     }
 
+    pub fn set_enabled(&self, id: &str, enabled: bool) -> Result<Option<HostDetails>> {
+        valid_id(id)?;
+        let mut db = lock(&self.db)?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let Some(mut details) = read_details(&tx, REGISTRY_VERSION, id)? else {
+            return Ok(None);
+        };
+        if details.registration.enabled != enabled {
+            tx.execute(
+                "UPDATE hosts SET enabled=?1,observation=NULL,observed_at=NULL WHERE id=?2",
+                params![enabled, id],
+            )?;
+            details.registration.enabled = enabled;
+        }
+        tx.commit()?;
+        Ok(Some(details))
+    }
+
+    /// Remove the local registration and return its previous details.
+    pub fn remove_registration(&self, id: &str) -> Result<Option<HostDetails>> {
+        valid_id(id)?;
+        let mut db = lock(&self.db)?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let details = read_details(&tx, REGISTRY_VERSION, id)?;
+        if details.is_some() {
+            tx.execute("DELETE FROM hosts WHERE id=?1", [id])?;
+        }
+        tx.commit()?;
+        Ok(details)
+    }
+
     pub async fn pair(&self, token: &str, device_name: &str) -> Result<RegisteredHost> {
         self.pair_with_label(token, device_name, None).await
     }
@@ -635,17 +679,18 @@ impl Registry {
         let saved = {
             let db = lock(&self.db)?;
             let mut query = db.prepare(
-                "SELECT id,relay,device_id,scope,label,key,secret FROM hosts WHERE id=?1",
+                "SELECT id,relay,device_id,scope,label,enabled,key,secret FROM hosts WHERE id=?1",
             )?;
             let mut rows = query.query([id])?;
             let row = rows.next()?.context("unknown registered host")?;
+            ensure!(row.get::<_, bool>(5)?, "registered host is disabled");
             SavedHost {
                 info: host_info(row)?,
                 key: row
-                    .get::<_, Vec<u8>>(5)?
+                    .get::<_, Vec<u8>>(6)?
                     .try_into()
                     .map_err(|_| anyhow::anyhow!("invalid stored host key"))?,
-                secret: row.get(6)?,
+                secret: row.get(7)?,
             }
         };
         let observation = Observation {
@@ -659,10 +704,15 @@ impl Registry {
 
 fn read_details(db: &Connection, version: u32, id: &str) -> Result<Option<HostDetails>> {
     let sql = match version {
-        1 => "SELECT id,relay,device_id,scope,NULL,'{}' FROM hosts WHERE id=?1",
-        2 => "SELECT id,relay,device_id,scope,label,'{}' FROM hosts WHERE id=?1",
+        1 => "SELECT id,relay,device_id,scope,NULL,1,'{}' FROM hosts WHERE id=?1",
+        2 => "SELECT id,relay,device_id,scope,label,1,'{}' FROM hosts WHERE id=?1",
+        3 => {
+            "SELECT id,relay,device_id,scope,label,1,
+                 CASE WHEN length(CAST(metadata AS BLOB))<=?2 THEN metadata END
+              FROM hosts WHERE id=?1"
+        }
         _ => {
-            "SELECT id,relay,device_id,scope,label,
+            "SELECT id,relay,device_id,scope,label,enabled,
                  CASE WHEN length(CAST(metadata AS BLOB))<=?2 THEN metadata END
               FROM hosts WHERE id=?1"
         }
@@ -678,7 +728,7 @@ fn read_details(db: &Connection, version: u32, id: &str) -> Result<Option<HostDe
     };
     let registration = host_info(row)?;
     check_label(registration.label.as_deref())?;
-    let metadata = decode_metadata(row.get(5)?)?;
+    let metadata = decode_metadata(row.get(6)?)?;
     Ok(Some(HostDetails {
         registration,
         metadata,
@@ -686,10 +736,10 @@ fn read_details(db: &Connection, version: u32, id: &str) -> Result<Option<HostDe
 }
 
 fn read_hosts(db: &Connection, version: u32) -> Result<Vec<RegisteredHost>> {
-    let sql = if version == 1 {
-        "SELECT id,relay,device_id,scope,NULL FROM hosts ORDER BY id"
-    } else {
-        "SELECT id,relay,device_id,scope,label FROM hosts ORDER BY id"
+    let sql = match version {
+        1 => "SELECT id,relay,device_id,scope,NULL,1 FROM hosts ORDER BY id",
+        2 | 3 => "SELECT id,relay,device_id,scope,label,1 FROM hosts ORDER BY id",
+        _ => "SELECT id,relay,device_id,scope,label,enabled FROM hosts ORDER BY id",
     };
     let mut query = db.prepare(sql)?;
     let mut rows = query.query([])?;
@@ -707,21 +757,34 @@ fn host_info(row: &rusqlite::Row<'_>) -> Result<RegisteredHost> {
         device_id: row.get(2)?,
         scope: Scope::from_name(&row.get::<_, String>(3)?)?,
         label: row.get(4)?,
+        enabled: row.get(5)?,
     })
 }
 
+fn ensure_enabled(db: &Connection, id: &str) -> Result<()> {
+    let enabled: bool = db
+        .query_row("SELECT enabled FROM hosts WHERE id=?1", [id], |r| r.get(0))
+        .optional()?
+        .context("unknown registered host")?;
+    ensure!(enabled, "registered host is disabled");
+    Ok(())
+}
+
 fn check_pin(db: &Connection, invite: &Invitation) -> Result<()> {
-    let old: Option<Vec<u8>> = db
+    let saved = db
         .query_row(
-            "SELECT key FROM hosts WHERE id=?1",
+            "SELECT enabled,key FROM hosts WHERE id=?1",
             [&invite.host_id],
-            |r| r.get(0),
+            |r| Ok((r.get::<_, bool>(0)?, r.get::<_, Vec<u8>>(1)?)),
         )
         .optional()?;
-    ensure!(
-        old.is_none_or(|key| key == invite.key),
-        "host key changed; remove and verify the existing host before replacing its pin"
-    );
+    if let Some((enabled, key)) = saved {
+        ensure!(enabled, "registered host is disabled");
+        ensure!(
+            key == invite.key,
+            "host key changed; remove and verify the existing host before replacing its pin"
+        );
+    }
     Ok(())
 }
 
@@ -873,6 +936,89 @@ mod tests {
             Registry::list(&dir).unwrap()[0].label.as_deref(),
             Some("Build")
         );
+    }
+
+    #[tokio::test]
+    async fn v3_disabled_registration_does_not_dial_and_survives_reopen() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("links");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let relay = format!("ws://{}/ws", listener.local_addr().unwrap());
+        let db = database(&dir, "registry.db").unwrap();
+        db.execute_batch(
+            "CREATE TABLE hosts (id TEXT PRIMARY KEY, relay TEXT NOT NULL, key BLOB NOT NULL,
+                 device_id TEXT NOT NULL, scope TEXT NOT NULL, secret TEXT NOT NULL,
+                 label TEXT, observation INTEGER, observed_at INTEGER, metadata TEXT NOT NULL);
+             PRAGMA user_version=3;",
+        )
+        .unwrap();
+        db.execute(
+            r#"INSERT INTO hosts VALUES ('srv_fixture',?1,zeroblob(32),'dev_fixture','observe',
+                 'fixture-only','Build',1,1234,'{"region":"test"}')"#,
+            [&relay],
+        )
+        .unwrap();
+        drop(db);
+        let before = fs::read(dir.join("registry.db")).unwrap();
+        let enabled = Registry::inspect(&dir, "srv_fixture").unwrap().unwrap();
+        assert!(enabled.registration.enabled);
+        assert_eq!(Registry::destination_ids(&dir).unwrap(), ["srv_fixture"]);
+        assert_eq!(fs::read(dir.join("registry.db")).unwrap(), before);
+
+        let registry = Registry::open(&dir).unwrap();
+        let mut expected = enabled.clone();
+        expected.registration.enabled = false;
+        assert_eq!(
+            registry.set_enabled("srv_fixture", false).unwrap(),
+            Some(expected.clone())
+        );
+        assert_eq!(
+            Registry::list(&dir).unwrap(),
+            [expected.registration.clone()]
+        );
+        assert_eq!(
+            Registry::destinations(&dir).unwrap()[0].status,
+            Some(Reachability::Disabled)
+        );
+        assert!(Registry::destination_ids(&dir).unwrap().is_empty());
+        drop(registry);
+
+        let reopened = Registry::open(&dir).unwrap();
+        assert_eq!(
+            Registry::inspect(&dir, "srv_fixture").unwrap(),
+            Some(expected)
+        );
+        for target in ["srv_fixture", "Build"] {
+            let rejected = tokio::select! {
+                attempt = reopened.connect(target) => attempt.err().unwrap(),
+                _ = listener.accept() => panic!("disabled host made a connection"),
+            };
+            assert!(rejected.to_string().contains(if target == "srv_fixture" {
+                "registered host is disabled"
+            } else {
+                "unknown registered host"
+            }));
+        }
+        // Also ensure a dial did not queue a TCP connection and return an error.
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), listener.accept())
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            reopened.set_enabled("srv_fixture", true).unwrap(),
+            Some(enabled.clone())
+        );
+        assert_eq!(
+            reopened.set_enabled("srv_fixture", true).unwrap(),
+            Some(enabled.clone())
+        );
+        assert_eq!(Registry::destination_ids(&dir).unwrap(), ["srv_fixture"]);
+        assert_eq!(
+            reopened.remove_registration("srv_fixture").unwrap(),
+            Some(enabled)
+        );
+        assert!(Registry::inspect(&dir, "srv_fixture").unwrap().is_none());
     }
 
     #[test]

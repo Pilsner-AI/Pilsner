@@ -273,7 +273,8 @@ async fn destination_label_and_recent_evidence_follow_the_active_registration() 
     let owner = Owner::open(&root.path().join("owner"), "srv_fixture").unwrap();
     let path = root.path().join("registry");
     let registry = Registry::open(&path).unwrap();
-    let service = Running::start(owner.clone(), endpoint.clone(), Arc::default());
+    let dispatched = Arc::new(AtomicUsize::new(0));
+    let service = Running::start(owner.clone(), endpoint.clone(), dispatched.clone());
     let invite = || {
         owner
             .invite(&endpoint, Scope::Observe, Duration::from_secs(600))
@@ -303,8 +304,23 @@ async fn destination_label_and_recent_evidence_follow_the_active_registration() 
     assert!(denied.to_string().contains("host_operation_failed"));
     assert_eq!(registration().status, Some(Reachability::RecentlyReachable));
 
+    let deferred_invite = invite();
+    registry.set_enabled("srv_fixture", false).unwrap().unwrap();
+    let no_send = stale.request(Operation::Status).await.unwrap_err();
+    assert!(no_send.to_string().contains("registered host is disabled"));
+    let no_pair = registry
+        .pair(&deferred_invite, "replacement device")
+        .await
+        .unwrap_err();
+    assert!(no_pair.to_string().contains("registered host is disabled"));
+    assert_eq!(owner.devices().unwrap().len(), 1);
+    assert_eq!(dispatched.load(Ordering::SeqCst), 1);
+    assert_eq!(registration().status, Some(Reachability::Disabled));
+    registry.set_enabled("srv_fixture", true).unwrap().unwrap();
+    assert_eq!(registration().status, None);
+
     let new = registry
-        .pair(&invite(), "replacement device")
+        .pair(&deferred_invite, "replacement device")
         .await
         .unwrap();
     assert_ne!(new.device_id, pair.device_id);

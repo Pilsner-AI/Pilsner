@@ -76,3 +76,9 @@ host. To edit the local registration, use
 Repeat either metadata flag for more keys. An empty label clears it; an empty
 metadata value stores an empty string. These changes leave pairing and grants
 in place. Metadata is local text, not a place to store passwords or tokens.
+
+`pilsner host disable HOST` keeps the local registration visible and blocks new
+outbound attempts. `pilsner host enable HOST` reuses its existing grant and
+settings. These commands affect this local registry; they do not revoke grants
+on the other host or cancel work already admitted. `pilsner host rm HOST`
+removes the local registration and prints the removed details.

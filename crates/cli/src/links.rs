@@ -37,6 +37,18 @@ pub enum HostCommand {
     Remove {
         host: String,
     },
+    /// Remove the local registration and show what was removed.
+    Rm {
+        host: String,
+    },
+    /// Enable outbound use of a saved host.
+    Enable {
+        host: String,
+    },
+    /// Stop outbound use of a saved host without removing its registration.
+    Disable {
+        host: String,
+    },
     Status {
         host: String,
     },
@@ -123,6 +135,21 @@ pub async fn execute(home: &Path, cmd: HostCommand) -> Result<Value> {
             return Ok(json!({"id":host,"label":label}));
         }
         HostCommand::Remove { host } => return Ok(json!({"removed":registry()?.remove(&host)?})),
+        HostCommand::Rm { host } => {
+            return Ok(json!(
+                registry()?
+                    .remove_registration(&host)?
+                    .context("unknown registered host")?
+            ));
+        }
+        HostCommand::Enable { ref host } | HostCommand::Disable { ref host } => {
+            let enabled = matches!(cmd, HostCommand::Enable { .. });
+            return Ok(json!(
+                registry()?
+                    .set_enabled(host, enabled)?
+                    .context("unknown registered host")?
+            ));
+        }
         HostCommand::Status { host } => (host, Operation::Status),
         HostCommand::Workspaces { host } => (host, Operation::Workspaces),
         HostCommand::Projects { host } => (host, Operation::Projects),

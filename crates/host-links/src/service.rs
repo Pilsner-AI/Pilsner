@@ -62,6 +62,7 @@ impl LinkClient {
             "device scope does not permit this operation"
         );
         ensure!(!self.socket.closed, "protected host link closed");
+        self.observation.ensure_enabled()?;
         let id = Uuid::new_v4();
         let attempt = timeout(DEADLINE, async {
             self.socket.send(&Request { id, op }).await?;
@@ -128,6 +129,7 @@ impl LinkClient {
                     device_id: id,
                     scope,
                     label: None,
+                    enabled: true,
                 },
                 key: invite.key,
                 secret,
@@ -139,7 +141,9 @@ impl LinkClient {
 
     pub(crate) async fn authenticate(saved: SavedHost, observation: Observation) -> Result<Self> {
         let attempt = timeout(DEADLINE, async {
+            observation.ensure_enabled()?;
             let mut socket = initiate(&saved.info.relay, &saved.info.id, &saved.key).await?;
+            observation.ensure_enabled()?;
             socket
                 .send(&Credentials::Device {
                     id: saved.info.device_id.clone(),
@@ -153,6 +157,7 @@ impl LinkClient {
                 host_id == saved.info.id && scope == saved.info.scope,
                 "unexpected host or grant scope"
             );
+            observation.ensure_enabled()?;
             Ok(socket)
         })
         .await

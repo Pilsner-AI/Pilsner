@@ -20,6 +20,7 @@ with tempfile.TemporaryDirectory(prefix="pilsner-links-") as temp:
         assert r.returncode==0, (args,r.stderr[:200])
         return json.loads(r.stdout)
     active=False
+    viewer_active=False
     try:
         address=relay.stderr.readline().strip().split()[-1]
         (host/"config.json").write_text(json.dumps({"listen":"127.0.0.1:0","relayUrl":"ws://"+address}))
@@ -48,8 +49,27 @@ with tempfile.TemporaryDirectory(prefix="pilsner-links-") as temp:
         error=invoke(device,"host","inspect",host_id,"agt_missing",fails=True)
         assert "host_operation_failed" in error
         invoke(device,"host","send",host_id,"unknown","denied",fails=True)
+        disabled={**updated,"enabled":False}
+        assert invoke(device,"host","disable",host_id)==disabled
+        assert invoke(device,"host","disable",host_id)==disabled
+        assert invoke(device,"host","inspect",host_id)==disabled
+        assert invoke(device,"host","ls")==[{**link,"label":"Build host","enabled":False}]
+        for action in [("status",host_id), ("inspect",host_id,"agt_missing"),
+                       ("status","Build host"), ("send",host_id,"unknown","denied")]:
+            error=invoke(device,"host",*action,fails=True)
+            assert ("registered host is disabled" if action[1]==host_id else
+                    "invalid link identifier" if " " in action[1] else "unknown registered host") in error
+        (device/"config.json").write_text('{"listen":"127.0.0.1:0"}')
+        invoke(device,"daemon","start")
+        viewer_active=True
         invoke(host,"daemon","restart")
-        assert invoke(device,"host","status",link["id"])["serverId"]==status["serverId"]
+        invoke(device,"daemon","restart")
+        directory=invoke(device,"rpc","host.directory","{}")
+        assert directory["hosts"]==[{"registrationId":host_id,"serverId":host_id,
+                                      "label":"Build host","status":"disabled"}]
+        assert invoke(device,"host","inspect",host_id)==disabled
+        assert invoke(device,"host","enable",host_id)==updated
+        assert invoke(device,"host","status",host_id)["serverId"]==status["serverId"]
         assert invoke(host,"host","revoke",link["device_id"])["revoked"]
         invoke(device,"host","status",link["id"],fails=True)
         assert invoke(device,"host","inspect",host_id)==updated
@@ -57,8 +77,15 @@ with tempfile.TemporaryDirectory(prefix="pilsner-links-") as temp:
                        "--meta","comment=")
         assert cleared=={**link,"metadata":{"detail":"a=b","comment":""}}
         assert invoke(device,"host","inspect",host_id)==cleared
-        print("PASS: pairing, local metadata, scope denial, restart and revocation")
+        assert invoke(device,"host","rm",host_id)==cleared
+        invoke(device,"host","rm",host_id,fails=True)
+        invoke(device,"host","enable",host_id,fails=True)
+        invoke(device,"host","disable",host_id,fails=True)
+        assert invoke(device,"host","remove",host_id)=={"removed":False}
+        assert invoke(device,"host","ls")==[]
+        print("PASS: pairing, durable disable/enable, scope denial, restart, revocation and rm")
     finally:
+        if viewer_active:invoke(device,"daemon","stop")
         if active:invoke(host,"daemon","stop")
         relay.terminate()
         relay.wait(timeout=5)
