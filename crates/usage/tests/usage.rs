@@ -617,3 +617,37 @@ async fn cursor_native_is_explicit_and_has_no_meter_or_url_override() {
         assert!(result[0]["payload"]["error"].is_string());
     }
 }
+
+#[tokio::test]
+async fn copilot_native_requires_an_explicit_usage_variable() {
+    let home = TempDir::new().unwrap();
+    let service = UsageService::new(home.path(), true);
+    let variable = "PILSNER_USAGE_TEST_COPILOT_UNSET_D417";
+    let set = |native| {
+        configure(
+            &home,
+            json!([{"source":"copilot","key":"team","manual":true,"native":native}]),
+        );
+    };
+    set(json!({"tokenEnv":variable}));
+    let result = list(&service, json!({}), None).await;
+    assert_eq!(entry(&result, 0)["id"], "copilot:team");
+    assert_eq!(entry(&result, 0)["report"]["status"], "not_fetched");
+    let result = list(&service, json!({"forceRefresh":true}), None).await;
+    assert_eq!(
+        entry(&result, 0)["report"],
+        json!({"status":"error","error":"Usage credential or HTTPS client is unavailable."})
+    );
+    assert!(!result[0].to_string().contains(variable));
+
+    for native in [
+        json!({"tokenEnv":"GITHUB_TOKEN"}),
+        json!({"tokenEnv":variable,"meter":"key"}),
+        json!({"tokenEnv":variable,"url":"https://example.invalid"}),
+    ] {
+        set(native);
+        let result = list(&service, json!({"forceRefresh":true}), None).await;
+        assert_eq!(result.len(), 1);
+        assert!(result[0]["payload"]["error"].is_string());
+    }
+}

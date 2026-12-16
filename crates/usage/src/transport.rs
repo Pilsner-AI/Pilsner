@@ -14,6 +14,7 @@ pub(crate) fn endpoint(source: Source, meter: Option<Meter>) -> Option<&'static 
             "https://api.minimax.io/v1/token_plan/remains"
         }
         (Source::Minimax, Some(Meter::China)) => "https://api.minimaxi.com/v1/token_plan/remains",
+        (Source::Copilot, None) => "https://api.github.com/copilot_internal/user",
         (Source::Cursor, None) => {
             "https://api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage"
         }
@@ -75,13 +76,22 @@ fn request(client: &Client, source: Source, url: &str, token: &str) -> reqwest::
             .body("{}"),
         _ => client.get(url),
     };
-    let request = request
-        .bearer_auth(token)
-        .header(header::ACCEPT, "application/json");
-    if source == Source::Grok {
-        request.header("x-xai-token-auth", "xai-grok-cli")
-    } else {
-        request
+    let request = request.header(header::ACCEPT, "application/json");
+    if source == Source::Copilot {
+        let mut auth = header::HeaderValue::from_str(&format!("token {token}"))
+            .expect("usage token is validated as printable ASCII");
+        auth.set_sensitive(true);
+        return request
+            .header(header::AUTHORIZATION, auth)
+            .header("editor-version", "vscode/1.96.2")
+            .header("editor-plugin-version", "copilot-chat/0.26.7")
+            .header(header::USER_AGENT, "GitHubCopilotChat/0.26.7")
+            .header("x-github-api-version", "2025-04-01");
+    }
+    let request = request.bearer_auth(token);
+    match source {
+        Source::Grok => request.header("x-xai-token-auth", "xai-grok-cli"),
+        _ => request,
     }
 }
 
@@ -128,7 +138,9 @@ async fn read(source: Source, mut response: reqwest::Response, token: &str) -> V
                 return error("Usage API returned an unsafe response.");
             }
             let report = normalize::normalize(source, &body);
-            if source == Source::Zai && echoes_zai_credential(&report, token) {
+            if matches!(source, Source::Copilot | Source::Zai)
+                && echoes_report_credential(&report, token)
+            {
                 return error("Usage API returned an unsafe response.");
             }
             report
@@ -137,8 +149,8 @@ async fn read(source: Source, mut response: reqwest::Response, token: &str) -> V
     }
 }
 
-fn echoes_zai_credential(report: &Value, token: &str) -> bool {
-    // The Z.ai subscription API provides free text for the plan and its details.
+fn echoes_report_credential(report: &Value, token: &str) -> bool {
+    // Copilot and Z.ai accept provider text in the plan and report details.
     let contains_token = |value: &Value| value.as_str().is_some_and(|s| s.contains(token));
     contains_token(&report["planLabel"])
         || report["details"].as_array().is_some_and(|details| {
@@ -197,7 +209,15 @@ mod tests {
             } else {
                 assert!(request.starts_with("get / http/1.1\r\n"));
             }
-            assert!(request.contains("\r\nauthorization: bearer fixture-secret\r\n"));
+            if source == Source::Copilot {
+                assert!(request.contains("\r\nauthorization: token fixture-secret\r\n"));
+                assert!(request.contains("\r\neditor-version: vscode/1.96.2\r\n"));
+                assert!(request.contains("\r\neditor-plugin-version: copilot-chat/0.26.7\r\n"));
+                assert!(request.contains("\r\nuser-agent: githubcopilotchat/0.26.7\r\n"));
+                assert!(request.contains("\r\nx-github-api-version: 2025-04-01\r\n"));
+            } else {
+                assert!(request.contains("\r\nauthorization: bearer fixture-secret\r\n"));
+            }
             assert!(request.contains("\r\naccept: application/json\r\n"));
             assert_eq!(
                 request.contains("\r\nx-xai-token-auth: xai-grok-cli\r\n"),
@@ -237,6 +257,79 @@ mod tests {
         .await;
         assert_eq!(oversized["error"], "Usage response exceeds the size limit.");
     }
+    #[test]
+    fn copilot_request_uses_the_fixed_github_endpoint_and_sensitive_token_auth() {
+        for meter in [Meter::Key, Meter::Credits, Meter::Global, Meter::China] {
+            assert!(endpoint(Source::Copilot, Some(meter)).is_none());
+        }
+        let url = endpoint(Source::Copilot, None).unwrap();
+        assert_eq!(url, "https://api.github.com/copilot_internal/user");
+        let req = request(&client().unwrap(), Source::Copilot, url, FIXTURE_TOKEN)
+            .build()
+            .unwrap();
+        assert_eq!(req.method(), reqwest::Method::GET);
+        assert_eq!(req.url().as_str(), url);
+        assert!(req.body().is_none());
+        let auth = &req.headers()[header::AUTHORIZATION];
+        assert_eq!(auth, "token fixture-secret");
+        assert!(auth.is_sensitive());
+        assert!(!format!("{req:?}").contains(FIXTURE_TOKEN));
+    }
+
+    #[tokio::test]
+    async fn copilot_native_sanitizes_quota_responses_rejections_and_redirects() {
+        async fn report(body: &str) -> Value {
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            synthetic_response(Source::Copilot, response.as_bytes()).await
+        }
+        let available = report(r#"{"copilot_plan":"pro","quota_reset_date":"2027-01-02",
+          "quota_reset_date_utc":"2027-01-02T12:30:00Z",
+          "quota_snapshots":{"premium_interactions":{"entitlement":300,"remaining":0,"percent_remaining":0}},
+          "private":"fixture-secret"}"#).await;
+        assert_eq!(
+            available,
+            json!({"status":"available","planLabel":"pro","windows":[
+                {"id":"premium_interactions","label":"Premium requests","usedPct":100.0,"remainingPct":0.0,
+                 "resetsAt":"2027-01-02T12:30:00.000Z","tone":"danger","summary":true}
+            ],"details":[
+                {"id":"premium_remaining","label":"Premium requests remaining","value":"0 / 300"},
+                {"id":"reset","label":"Quota reset","value":"2027-01-02"}
+            ]})
+        );
+        let unlimited = report(r#"{"copilot_plan":"enterprise","quota_snapshots":{
+          "premium_interactions":{"unlimited":true,"percent_remaining":100,"remaining":200,"entitlement":200}}}"#).await;
+        assert_eq!(
+            unlimited,
+            json!({"status":"available","planLabel":"enterprise","windows":[]})
+        );
+        for body in [
+            r#"{"copilot_plan":"Plan: fixture-secret"}"#,
+            r#"{"quota_reset_date":"fixture-secret"}"#,
+        ] {
+            assert_eq!(
+                report(body).await,
+                error("Usage API returned an unsafe response.")
+            );
+        }
+        for (code, status) in [(401, "401 Unauthorized"), (403, "403 Forbidden")] {
+            let response =
+                format!("HTTP/1.1 {status}\r\nContent-Length: 14\r\n\r\n{FIXTURE_TOKEN}");
+            assert_eq!(
+                synthetic_response(Source::Copilot, response.as_bytes()).await,
+                json!({"status":"unavailable","problem":{"kind":"rejected","status":code}})
+            );
+        }
+        let redirect = synthetic_response(
+            Source::Copilot,
+            b"HTTP/1.1 302 Found\r\nLocation: /do-not-forward\r\nContent-Length: 0\r\n\r\n",
+        )
+        .await;
+        assert_eq!(redirect, error("Usage API returned HTTP 302."));
+    }
+
     #[test]
     fn cursor_request_matches_the_pinned_dashboard_rpc() {
         for meter in [Meter::Key, Meter::Credits, Meter::Global, Meter::China] {
