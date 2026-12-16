@@ -5,6 +5,21 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+The 21st schema and foreground turn changes passed 197 local Rust tests
+across storage, importer and daemon (two opt-in tests skipped), and strict
+workspace Clippy. The v20 binary restored its pre-v21 backup and replayed
+the same operation. Four physical clients checked modern, legacy and
+selective delivery, shared identity, explicit release, visible focus,
+manual changes without alerts, failure dismissal and restart. A separate
+permission journey confirmed the live request remains actionable after a
+clear. Evidence: attention-rust-integrated-01.log, attention-routing-wire-01.log
+and attention-routing-wire-02.log. OS push delivery remains unqualified.
+
+Export 31 at e7364b5 passed 448 Rust tests, 58 offline journeys, 27 independent
+manifests and 6,644 source checksums (12 opt-in tests skipped). The app now
+shares the existing esbuild 0.28.2 binary; a TypeScript transform and an
+offline npm dry run passed. See community-31-e7364b5.log and esbuild-pin-01.log.
+
 Schema 20 adds durable agent read state. All 84 storage tests, workspace
 Clippy, the workspace build and six managed-host tests passed. The v18 and
 v19 Linux binaries each created a host that upgraded to v20; both restored

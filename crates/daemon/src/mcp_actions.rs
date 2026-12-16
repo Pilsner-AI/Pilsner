@@ -350,7 +350,7 @@ impl Host {
                         actor.check(policy.as_ref(), "agent.stop", &scope)?;
                     }
                     let terminal = if live {
-                        db.hold(&target)?;
+                        db.hold_for_close(&target)?;
                         None
                     } else {
                         db.close_agent(&target)?
@@ -446,6 +446,7 @@ impl Host {
     ) -> Result<()> {
         let target = id.to_owned();
         let check = check.map(|(actor, method)| (actor.clone(), method));
+        let updates = self.attention_updates();
         let policy = self.policy.clone();
         let grants = self.grants.clone();
         let completion = self.completion.clone();
@@ -465,7 +466,9 @@ impl Host {
                         }
                     }
                 }
-                db.hold(&target)?;
+                if db.hold(&target)? {
+                    updates.settled(db, &target);
+                }
                 grants.clear(&target);
                 completion.stop(&target);
                 Ok(())

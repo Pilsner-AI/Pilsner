@@ -659,6 +659,7 @@ impl Host {
         let watch = watch.clone();
         let agent = watch.scope.agent.clone();
         let grants = self.grants.clone();
+        let updates = self.attention_updates();
         let changed = self
             .db
             .call(move |db| {
@@ -671,7 +672,9 @@ impl Host {
                             .iter()
                             .any(|item| item.id == id && !item.dispatching)
                     {
-                        db.update_pending(&watch.scope.agent, &id, "remove", None)?;
+                        if db.update_pending(&watch.scope.agent, &id, "remove", None)? {
+                            updates.settled(db, &watch.scope.agent);
+                        }
                         grants.take(&watch.scope.agent, &id);
                         changed = true;
                     }

@@ -243,6 +243,7 @@ impl Host {
         let method = action.to_owned();
         let policy = self.policy.clone();
         let launch = worker.map(Worker::scope);
+        let updates = self.attention_updates();
         let (record, mut receipt, behavior) = self
             .db
             .call(move |db| {
@@ -377,7 +378,9 @@ impl Host {
                     let change = method
                         .strip_prefix("queue.")
                         .context("unknown queue method")?;
-                    db.update_pending(&id, &msg, change, payload["prompt"].as_str())?;
+                    if db.update_pending(&id, &msg, change, payload["prompt"].as_str())? {
+                        updates.settled(db, &id);
+                    }
                     if change == "remove" {
                         grants.take(&id, &msg);
                         completion.withdraw(&msg);

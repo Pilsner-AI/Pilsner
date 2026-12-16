@@ -1,5 +1,9 @@
 //! Manual workspace attention never resolves a provider permission.
-use super::{Host, directory, session_frame, timeline};
+use super::{
+    Host, WebSocket, directory, session_frame,
+    subscriptions::{Subscriptions, deliver},
+    timeline,
+};
 use crate::access::Principal;
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
@@ -8,6 +12,69 @@ use std::{collections::BTreeSet, sync::Arc};
 const MARK: &str = "workspace.mark_unread.request";
 const CLEAR: &str = "workspace.clear_attention.request";
 const LEGACY: &str = "clear_agent_attention";
+const ALERT: &str = "agent_attention_required";
+
+impl Subscriptions {
+    pub(super) fn wants_alerts(&self) -> bool {
+        self.listeners(ALERT)
+            .any(|id| self.notification_owners.contains(id))
+    }
+
+    pub(super) async fn attention(
+        &self,
+        host: &Host,
+        principal: &Principal,
+        ws: &mut WebSocket,
+        socket: &crate::attention::Socket,
+        id: &str,
+        event: &Value,
+    ) -> Result<()> {
+        let watching = self
+            .timelines
+            .values()
+            .any(|agents| agents.contains_key(id));
+        let standalone = self.owned || self.selective;
+        let subscribed = self.listeners(ALERT).next().is_some();
+        if !(if self.owned {
+            subscribed
+        } else {
+            watching && (!self.selective || subscribed || !self.explicit_events)
+        }) {
+            return Ok(());
+        }
+        let scope = json!({"agentId":id,"workspaceId":event["workspaceId"]});
+        if principal
+            .check(host.policy.as_ref(), "fetch_agent_request", &scope)
+            .is_err()
+            || event["reason"] == "permission"
+                && principal
+                    .check(host.policy.as_ref(), "permission.list", &scope)
+                    .is_err()
+        {
+            return Ok(());
+        }
+        let mut should_notify = socket.selected(event);
+        let mut payload = json!({"agentId":id,"timestamp":event["timestamp"],"reason":event["reason"],"shouldNotify":false});
+        if self.owned {
+            for sub in self.listeners(ALERT) {
+                let notify = should_notify && self.notification_owners.contains(sub);
+                should_notify &= !notify;
+                payload["shouldNotify"] = json!(notify);
+                deliver(ws, session_frame(ALERT, payload.clone()), sub).await?;
+            }
+        } else if standalone {
+            payload["shouldNotify"] = json!(should_notify);
+            deliver(ws, session_frame(ALERT, payload), "").await?;
+        } else {
+            let frame = json!({"agentId":id,"timestamp":event["timestamp"],"event":{
+                "type":"attention_required","provider":event["provider"],"reason":event["reason"],
+                "timestamp":event["timestamp"],"shouldNotify":should_notify
+            }});
+            deliver(ws, session_frame("agent_stream", frame), "").await?;
+        }
+        Ok(())
+    }
+}
 
 fn targets(input: &Value, batch: bool) -> Option<Vec<String>> {
     let values = match input {

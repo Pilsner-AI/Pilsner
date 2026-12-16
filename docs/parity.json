@@ -14366,9 +14366,15 @@
     "capability": "agent_attention_required",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/test-support/attention-lifecycle.mjs",
+      "apps/workspace/scripts/contract-workspace-attention.mjs",
+      "crates/daemon/src/attention.rs",
+      "crates/daemon/src/wire/attention.rs",
+      "apps/workspace/scripts/contract-host.mjs"
+    ]
   },
   {
     "id": "WIRE-B36F6D41F44B",
@@ -14508,9 +14514,14 @@
     "capability": "client_heartbeat",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/test-support/attention-lifecycle.mjs",
+      "apps/workspace/scripts/contract-workspace-attention.mjs",
+      "crates/daemon/src/attention.rs",
+      "crates/daemon/src/wire/attention.rs"
+    ]
   },
   {
     "id": "WIRE-B74C2DC9566F",
@@ -15274,9 +15285,14 @@
     "capability": "attention_required",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/test-support/attention-lifecycle.mjs",
+      "apps/workspace/scripts/contract-workspace-attention.mjs",
+      "crates/daemon/src/attention.rs",
+      "crates/daemon/src/wire/attention.rs"
+    ]
   },
   {
     "id": "WIRE-DA3827B50F9E",

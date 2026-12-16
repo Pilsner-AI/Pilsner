@@ -869,8 +869,11 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
     let catalog_caps = Capabilities::from_client(&capabilities);
     let mut usage = tokio::task::JoinSet::<Vec<Value>>::new();
     let mut watches = HashSet::new();
+    let presence = h.presence.connect();
     let mut subs = subscriptions::Subscriptions {
         owned: capabilities["owned_subscriptions"] == true,
+        selective: capabilities["selective_agent_timeline"] == true,
+        explicit_events: capabilities["explicit_event_subscriptions"] == true,
         rewind: capabilities["timeline_rewind_operations"] == true,
         provider_switches: capabilities["timeline_provider_switches"] == true,
         setup_observation: capabilities["workspace_setup_observation"] == true,
@@ -965,6 +968,10 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                     if subs.label_change(&h,&principal,&mut ws,change).await.is_err() {break;}
                     continue;
                 }
+                if let Some(id) = ev["attentionRaised"].as_str() {
+                    if subs.attention(&h, &principal, &mut ws, &presence, id, &ev).await.is_err(){break;}
+                    continue;
+                }
                 if let Some(agents) = ev["attentionChanged"].as_array() {
                     if subs.directories.watches(true) {
                         for id in agents.iter().filter_map(Value::as_str) {
@@ -1043,7 +1050,7 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                         }
                         if v["type"]!="session"{continue;}
                         let m=&v["message"];
-                        if m["type"]=="client_heartbeat"{continue;}
+                        if m["type"]=="client_heartbeat"{presence.heartbeat(m);continue;}
                         if m["type"]=="ping" {
                             // Unpaced mobile senders wait for a correlated pong before
                             // sending their next window of file chunks.
@@ -1310,7 +1317,10 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                             continue;
                         }
                         if let Some(id)=m["subscriptionId"].as_str(){
-                            if kind=="subscription.release.request"{subs.release(id);}
+                            if kind=="subscription.release.request"{
+                                subs.release(id);
+                                presence.enable(subs.wants_alerts());
+                            }
                             if kind=="subscription.release.request"{queues.release(id);}
                             if kind=="subscription.release.request"{archives.release(id);}
                             if matches!(kind,"subscription.release.request"|"fs.file.unsubscribe.request"|"diff.unsubscribe.request"|"unsubscribe_checkout_diff_request"){
@@ -1395,6 +1405,9 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                         if !subs.rewind && kind=="fetch_agent_timeline_request" && let Some(payload)=reply["message"]["payload"].as_object_mut(){payload.remove("retirements");}
                         if !matches!(reply["message"]["type"].as_str(),Some("error"|"rpc_error"))
                             && subs.register(m,&mut reply).is_err(){break;}
+                        if kind=="session.events.set_subscription.request" {
+                            presence.enable(subs.wants_alerts());
+                        }
                         let terminate=m["type"]=="pilsner.request"&&m["action"]=="daemon.stop";
                         let ok=send(&mut ws,reply).await.is_ok();
                         if terminate{h.request_stop();break}

@@ -7,6 +7,7 @@ mod agent_lifecycle;
 mod agent_sender;
 mod agent_switch;
 mod attachments;
+mod attention;
 mod change_request_watches;
 mod config;
 #[cfg(unix)]
@@ -123,6 +124,7 @@ struct Host {
     remote_listener: bool,
     stop: watch::Sender<bool>,
     events: broadcast::Sender<Value>,
+    presence: attention::Presence,
     workers: Mutex<HashMap<String, execution::Worker>>,
     terminals: pilsner_terminal_bridge::TerminalCatalog,
     script_ports: Arc<Mutex<scripts::Ports>>,
@@ -227,6 +229,7 @@ pub async fn serve_with_policy(
         remote_listener: !addr.ip().is_loopback(),
         stop,
         events: broadcast::channel(1024).0,
+        presence: Default::default(),
         workers: Mutex::new(HashMap::new()),
         terminals: Default::default(),
         script_ports: Default::default(),

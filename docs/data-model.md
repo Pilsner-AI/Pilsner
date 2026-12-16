@@ -31,6 +31,7 @@ The host and migration crates share the following numbered schema transitions:
 | 18 | Indexed outcomes for individual sends with a recorded turn behavior. Minimum reader 18. |
 | 19 | Small custom icon revisions on projects, with separate bounded image blobs. Minimum reader 19. |
 | 20 | Durable manual attention reason and timestamp. Starting a turn clears these fields. Minimum reader 20. |
+| 21 | Optional deferred finish timestamp while the next queued turn is ready. Claim, close and crash recovery discard it. Withdrawal or hold of the last ready continuation restores the original completion timestamp. Minimum reader 21. |
 
 The send outcome stores only the message ID, agent ID and state. It changes
 in the queue transaction at admission, claim, accepted steering, withdrawal

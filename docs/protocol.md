@@ -91,6 +91,20 @@ missing agent invalidates the entire legacy batch without a reply. Omit
 `requestId` for fire-and-forget; otherwise the response includes live
 snapshots. Neither operation dismisses an outstanding provider permission.
 
+Finished and explicitly stopped foreground turns mark the agent unread;
+errors report reason `error`. Dismissing an error clears the workspace badge
+but retains the agent's error status. A ready follow-up suppresses an interim
+finish; withdrawing the final follow-up restores that completion.
+
+Subscribe to `agent_attention_required` via `session.events.set_subscription.request`.
+Only subscriptions with `notifications: true` participate in alert selection.
+Send `client_heartbeat` with an RFC 3339 `lastActivityAt`, `appVisible` and
+`focusedAgentId`. Within the three-minute presence window a visible focused
+subscriber suppresses the alert. Otherwise at most one subscription on the
+most recently active eligible socket receives `shouldNotify: true`.
+Older timeline clients receive `attention_required` in the agent stream.
+Manual unread changes update directories without sending alerts.
+
 When the host advertises `projectSuggestions`, a local owner can request
 `project.suggestions.request` with a request ID, optional `providers`,
 RFC 3339 `since` (default: 30 days ago) and `limit` (1-100, default 20).

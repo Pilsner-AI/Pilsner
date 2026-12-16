@@ -246,6 +246,14 @@ async function attentionRouting({ connect, actor, observer, agentId }) {
   let dataSub = await subscribeModern(false);
   const notificationSub = await subscribeModern(true);
   assert.notEqual(dataSub, notificationSub);
+  const beat = async (peer, focusedAgentId) => {
+    peer.send(session({ type: "client_heartbeat", deviceType: "web", focusedAgentId,
+      focusedTerminalId: null, lastActivityAt: new Date().toISOString(), appVisible: true }));
+    await peer.rpc("fetch_agent_request", { agentId });
+  };
+  // A focused socket that did not request notifications cannot suppress another socket.
+  await beat(actor, agentId);
+  await beat(observer, null);
 
   const takeAttention = async (wire, reason, subscriptionId) => {
     const { payload } = await wire.take(
@@ -290,7 +298,7 @@ async function attentionRouting({ connect, actor, observer, agentId }) {
   return {
     finished: async () => {
       assert.equal((await takeAttention(observer, "finished", dataSub)).shouldNotify, false);
-      await takeAttention(observer, "finished", notificationSub);
+      assert.equal((await takeAttention(observer, "finished", notificationSub)).shouldNotify, true);
       await legacyStream("finished");
       await takeAttention(selective, "finished");
       await selectiveStream("turn_completed");
@@ -307,7 +315,10 @@ async function attentionRouting({ connect, actor, observer, agentId }) {
       await selectiveStream("turn_canceled");
       await quiet();
     },
-    watch: async () => { dataSub = await subscribeModern(false); },
+    watch: async () => {
+      dataSub = await subscribeModern(true);
+      await beat(observer, agentId);
+    },
     quiet,
     failed: async () => {
       assert.equal((await takeAttention(observer, "error", dataSub)).shouldNotify, false);

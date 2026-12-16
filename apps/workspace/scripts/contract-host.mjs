@@ -315,6 +315,9 @@ try{
   assert.ok(read.clearedAgentIds.includes(agent.id));
   const {agent:review}=await rpc("agent.create.request",{config:{cwd,provider:"review"},workspaceId:workspace.id});
   const attention=await connection(listen,hello);
+  const {subscriptionId:permissionAlerts}=await attention.rpc("session.events.set_subscription.request",{
+    events:["agent_attention_required"],notifications:false,
+  });
   const workspaceWatch=await attention.rpc("fetch_workspaces_request",{filter:{cwd},subscribe:{}});
   const needsInput=()=>attention.take(({message})=>message?.type==="workspace_update" &&
     message.payload.subscriptionId===workspaceWatch.subscriptionId &&
@@ -336,6 +339,11 @@ try{
     }
   }
   const {request}=await permissionMessage("agent_permission_request");
+  const alert=await attention.take(({message})=>message?.type==="agent_attention_required" &&
+    message.payload.subscriptionId===permissionAlerts && message.payload.agentId===review.id);
+  assert.equal(alert.payload.reason,"permission");
+  assert.equal(alert.payload.shouldNotify,false);
+  assert.ok(Number.isFinite(Date.parse(alert.payload.timestamp)));
   assert.equal((await attentionChange("upsert")).payload.agent.id,review.id);
   assert.equal((await needsInput()).payload.workspace.id,workspace.id);
   assert.equal((await rpc("fetch_workspace_request",{workspaceId:workspace.id})).workspace.status,"needs_input");

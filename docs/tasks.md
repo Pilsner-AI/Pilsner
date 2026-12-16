@@ -8,12 +8,10 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
 | M0.08 GitHub Actions | Active | Coordinator | Monitor CI 49704108822 at e7364b5; verify packaging, Community export, client and Rust checks. |
-| M3.17 Agent attention events | Active | Coordinator / contract worker | Verify subscription ownership, release and legacy delivery against the pinned codec. |
-| M3.04 Deferred finish | Active | Storage worker / coordinator | Verify last follow-up withdrawal and hold, claim, restart and close for schema 21. |
-| M0.09 Dependency remediation | Active | Dependency worker / coordinator | Review replacement #66 independently. 40 alerts at e8ed679 (0 critical, 22 high, 17 medium, 1 low). The three tar paths still need parent updates. |
-| M3.04 Turn attention | Active | Storage and contract workers / coordinator | Compare completion, failure, interruption, new turns, live directory state and dismissal to the frozen behavior. |
+| M3.11 Terminal attention | Active | Terminal, bridge and contract workers / coordinator | Implement reported activity, scoped badge changes, focus, legacy subscriptions, input requests and restart. |
+| M0.09 Dependency remediation | Active | Coordinator | #66 esbuild deduplication landed. Other updates need compatible native and protocol graphs. 40 alerts at e8ed679, including 22 tar findings across three packaging paths. |
 | M3.18 Project icons | Active | Coordinator | Pinned RPC, Chromium, restart, upgrade and export 30 passed. Automatic revision and full upstream format parity remain open. |
-| M9.10 Community export | Active | Coordinator | Verify the v20 database and read state in export 31. |
+| M9.10 Community export | Active | Coordinator | Recheck schema 21, automatic attention and terminal changes in export 32. |
 | M2.01 Graphical project registration | Pending | Coordinator | Exact roots, concurrent registration, Git initialization and policy replay passed. Desktop folder dialog, other platforms and clone remain. |
 | M2.19, M3.18 Project settings | Pending | Coordinator | Linux Chromium and Rust checks passed. Verify mobile and other native platforms. |
 | M2.01 Project suggestions | Pending | Coordinator | Opt-in Unix Codex snapshot passed. Other providers, native catalogs and non-Unix hosts remain open. |
@@ -44,6 +42,9 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
+
+- M3.04, M3.17 Automatic completion, stop, failure, permission, focus, same-client socket isolation, opt-in and dismissal passed. Deferred completion storage and v20 to v21 recovery passed. See evidence/attention-routing-wire-02.log and evidence/attention-rust-integrated-01.log.
+- M9.10 `e7364b5`: export 31 passed 448 Rust tests, 58 offline journeys and 6,644 checksums. See evidence/community-31-e7364b5.log.
 
 - M3.04 Manual unread, mixed batch, same-directory isolation, pending permission preservation and two restarts passed. See evidence/workspace-attention-wire-01.log and evidence/workspace-attention-host-06.log.
 

@@ -5,6 +5,9 @@ use pilsner_storage::TimelineHead;
 #[derive(Default)]
 pub(super) struct Subscriptions {
     pub owned: bool,
+    pub selective: bool,
+    pub explicit_events: bool,
+    pub(super) notification_owners: HashSet<String>,
     pub rewind: bool,
     pub provider_switches: bool,
     pub setup_observation: bool,
@@ -437,6 +440,7 @@ impl Subscriptions {
     }
 
     pub fn release(&mut self, id: &str) {
+        self.notification_owners.remove(id);
         self.labels.remove(id);
         self.provider_updates.remove(id);
         self.timelines.remove(id);
@@ -462,8 +466,12 @@ impl Subscriptions {
             "session.events.set_subscription.request" => {
                 if !self.owned {
                     self.events.clear();
+                    self.notification_owners.clear();
                 }
                 if let Some(id) = payload["subscriptionId"].as_str() {
+                    if m["notifications"] == true {
+                        self.notification_owners.insert(id.to_owned());
+                    }
                     let events = m["events"]
                         .as_array()
                         .into_iter()

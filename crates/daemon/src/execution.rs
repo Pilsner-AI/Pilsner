@@ -167,10 +167,12 @@ impl Host {
                 let aid = a.id.clone();
                 let message = e.to_string();
                 let delivery = self.completion_delivery();
+                let alerts = self.attention_updates();
                 let event = self
                     .db
                     .call(move |db| {
                         let event = db.record(&aid, "failed", json!({"message":message}))?;
+                        alerts.terminal(db, &event);
                         delivery.settle(db, &aid, "failed", false);
                         Ok(event)
                     })
@@ -200,6 +202,7 @@ impl Host {
         workers.insert(a.id.clone(), worker.clone());
         let host = self.clone();
         let permission_events = self.events.clone();
+        let permission_alerts = self.attention_updates();
         let permission_db = self.db.clone();
         let pending = worker.pending.clone();
         let aid = a.id.clone();
@@ -208,14 +211,21 @@ impl Host {
             while let Some(event) = permissions.recv().await {
                 let (kind, data) = permissions::log_activity(&event);
                 let agent = aid.clone();
+                let alerts = permission_alerts.clone();
+                pending.update(&event);
                 if permission_db
-                    .call(move |db| db.record(&agent, kind, data))
+                    .call(move |db| {
+                        let row = db.record(&agent, kind, data)?;
+                        if kind == "permission_requested" {
+                            alerts.permission(db, &agent, &row.at);
+                        }
+                        Ok(())
+                    })
                     .await
                     .is_err()
                 {
                     tracing::warn!(agent_id=%aid, "could not record permission activity");
                 }
-                pending.update(&event);
                 let _ = permission_events.send(json!({"agentId":aid,"permission":event}));
                 let _ = permission_events.send(json!({"workspaceChanged":workspace}));
             }
@@ -227,11 +237,13 @@ impl Host {
                 tracing::error!(%error,agent_id=%a.id,"agent execution failed");
                 let id = a.id.clone();
                 let delivery = host.completion_delivery();
+                let alerts = host.attention_updates();
                 if let Ok(event) = host
                     .db
                     .call(move |db| {
                         let event =
                             db.record(&id, "failed", json!({"message":error.to_string()}))?;
+                        alerts.terminal(db, &event);
                         delivery.settle(db, &id, "failed", false);
                         Ok(event)
                     })
@@ -277,11 +289,13 @@ impl Host {
                 Err(error) => {
                     let agent = id.to_owned();
                     let delivery = self.completion_delivery();
+                    let alerts = self.attention_updates();
                     let row = self
                         .db
                         .call(move |db| {
                             let event =
                                 db.record(&agent, "failed", json!({"message":error.to_string()}))?;
+                            alerts.terminal(db, &event);
                             delivery.settle(db, &agent, "failed", false);
                             Ok(event)
                         })
@@ -424,6 +438,7 @@ impl Host {
                     data["usage"] = sample;
                 }
                 let delivery = terminal.then(|| self.completion_delivery());
+                let alerts = terminal.then(|| self.attention_updates());
                 let initial = terminal.then(|| {
                     (
                         scope["workspaceId"].as_str().unwrap_or_default().to_owned(),
@@ -434,6 +449,9 @@ impl Host {
                     .db
                     .call(move |db| {
                         let row = db.record_turn(&agent, kind, data, replacing)?;
+                        if let Some(alerts) = alerts {
+                            alerts.terminal(db, &row);
+                        }
                         if let Some(delivery) = delivery {
                             delivery.settle(db, &agent, kind, replacing);
                         }
