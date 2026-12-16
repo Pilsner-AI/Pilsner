@@ -180,6 +180,7 @@ fn launch(home: &Path, server: &str, agent: &str) -> Outcome<()> {
         "PILSNER_AGENT_SERVER_ID",
         "PASEO_DESKTOP_CLI",
         "PILSNER_DESKTOP_CLI",
+        "PILSNER_DESKTOP_RENDERER",
     ] {
         child.env_remove(name);
     }

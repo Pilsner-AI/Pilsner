@@ -22,6 +22,7 @@ JOURNEYS = (
     "agent_mode_cli_journey", "usage_cli_journey", "terminal_cli_journey",
     "agent_list_cli_journey", "project_cli_journey",
     "agent_inspect_cli_journey",
+    "agent_open_cli_journey",
     "worktree_cli_journey",
     "workspace_cli_journey", "agent_lifecycle_cli_journey",
     "agent_update_cli_journey", "agent_logs_cli_journey",
