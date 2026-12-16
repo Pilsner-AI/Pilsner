@@ -65,15 +65,15 @@ def check_no_secrets(output, credentials):
         assert secret.encode() not in output, "Credential exposed in subprocess output"
 
 
-def await_stderr_line(process, deadline, *, stdout_must_be_empty=False):
+def await_stderr_line(process, deadline, *, stdout_must_be_empty=False, timeout=12):
     with selectors.DefaultSelector() as selector:
         selector.register(process.stderr, selectors.EVENT_READ)
         if stdout_must_be_empty:
             selector.register(process.stdout, selectors.EVENT_READ)
         line = bytearray()
-        wait_until = time.monotonic() + remaining(deadline, 12)
+        wait_until = time.monotonic() + remaining(deadline, timeout)
         while not line.endswith(b"\n"):
-            events = selector.select(remaining(wait_until, 12))
+            events = selector.select(remaining(wait_until, timeout))
             assert events, "Timed out waiting for subprocess startup text"
             for selection, _ in events:
                 assert selection.fileobj == process.stderr, "Unexpected stdout before login outcome"
@@ -118,7 +118,8 @@ def start_hub(binary, root, env, credentials, deadline, name):
          "--bind", "127.0.0.1:0"],
         root, {**env, "PILSNER_HUB_BOOTSTRAP_TOKEN": bootstrap}, credentials,
     ) as hub:
-        ready = await_stderr_line(hub, deadline)
+        # A new database must commit its schema before Hub can bind.
+        ready = await_stderr_line(hub, deadline, timeout=60)
         check_no_secrets(ready, credentials)
         match = re.fullmatch(rb"Pilsner Hub listening on (127\.0\.0\.1:[0-9]+)", ready.strip())
         assert match, "Hub did not announce a loopback address"

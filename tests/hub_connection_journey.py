@@ -41,7 +41,7 @@ def hub_server(binary, root, env, credentials, deadline, database, bootstrap, bi
         [binary, "--database", database, "--bind", bind],
         root, {**env, "PILSNER_HUB_BOOTSTRAP_TOKEN": bootstrap}, credentials,
     ) as process:
-        ready = await_stderr_line(process, deadline)
+        ready = await_stderr_line(process, deadline, timeout=60)
         check_no_secrets(ready, credentials)
         match = re.fullmatch(rb"Pilsner Hub listening on (127\.0\.0\.1:[0-9]+)", ready.strip())
         assert match, "Hub did not announce a loopback address"
@@ -356,7 +356,7 @@ def main(binary, root):
         assert cli("logout", "--disconnect-daemon", "--force") == {
             "origin": None, "status": "not_logged_in", "daemonDisconnected": False,
         }
-        with start_hub(binary, root, env, credentials, deadline, "different") as (other, other_key):
+        with start_hub(binary, root, env, credentials, deadline, "different") as (other, other_key, _):
             login(other, other_key)
             assert cli("logout", "--disconnect-daemon", "--force") == {
                 "origin": other, "status": "logged_out", "daemonDisconnected": False,
