@@ -5,6 +5,26 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+At 95234dc Hub schema 9 passed all 60 local tests, Clippy, formatting,
+all 16 isolated PostgreSQL cases and the Chrome approval-to-registration
+journey. Concurrent redeemers produced one worker. Expiry, rollback on
+name conflict, issuer revocation and an identity-only worker unable to
+claim a queued job all passed. The private engine was stopped.
+Evidence: hub-enrollment-local-01.log, hub-enrollment-postgres-01.log,
+hub-enrollment-browser-01.log. The endpoint is marked implemented pending
+upstream interoperability. The ledger now counts 427 verified, 112
+implemented, 999 inventoried and 85 excluded.
+
+The browser benchmark in 680e554 exercised the optimized a116c13 host,
+worker, WASM and fresh Expo production export. All 300 measured key echoes
+and 2,020 synthetic agent deltas matched. See [performance](performance.md)
+for raw result identity, methodology and the remaining presentation gate.
+
+At a116c13 CI 49724846620 passed 10/10 and dependency submission
+49724846594 passed 2/2. Export 35 passed 481 Rust tests with 17 opt-in
+cases skipped, 61 offline journeys, 27 independent manifests and 6,688
+source checksums. See community-35-a116c13.log.
+
 Hub schema 8 and browser-approved CLI login at 70e7752 and 03336eb passed
 80 local CLI and Hub tests, all 15 opt-in PostgreSQL cases and strict
 Clippy. Two concurrent transactions produced exactly one credential.

@@ -18,6 +18,11 @@ are not a percent-complete estimate.
 | M8 | Connect independent automatic fulfillment, customer onboarding/recovery and invoice workflows. Verify paid revisions and machine replacement across offline installations, Stripe test mode and end-to-end renewal/cancellation. No live purchases. |
 | M9 | Run all performance and durability gates, native OS/device qualification and signed update rehearsal. Close remaining parity and licensing evidence; verify the chosen glass branding, confirm pricing, seller and distribution before publishing. |
 
+Terminal response: distinguish keydown to incoming binary echo, xterm DOM
+mutation and actual desktop presentation under load. Confirm on the installed
+client, including accelerated rendering and a slow consumer. The Linux DOM
+benchmark exercises one visible terminal and twenty active host streams.
+
 Directory follow-up: measure large snapshots and concurrent reconnects on
 reference hardware. Verify native clients and very large paginated fallbacks.
 
@@ -43,7 +48,9 @@ catalog synchronization, live daemon validation and the remaining project
 lifecycle. Integration metadata currently comes from the operator, not
 provider OAuth discovery. Qualify Hub login, logout and trigger export on
 other platforms. Complete protected non-Unix credential storage, interactive
-trigger selection, remote enrollment and guided setup. The current approval
+trigger selection, connector enrollment from the CLI and guided setup.
+Hub issues one-time tokens and accepts native connector registration;
+the upstream daemon socket remains a separate qualification. The current approval
 page uses a scoped organization key; browser membership sessions remain open.
 CLI deployment is sequential after validation and is not a batch transaction.
 
