@@ -1,5 +1,6 @@
 //! Pilsner host supervisor and command line client.
 mod agent_attach;
+mod agent_delete;
 mod agent_import;
 mod agent_inspect;
 mod agent_lifecycle;
@@ -343,6 +344,11 @@ enum Agent {
     Open(agent_open::Open),
     Stop(agent_lifecycle::Stop),
     Archive(agent_lifecycle::Archive),
+    /// Permanently delete one inactive agent from the local daemon.
+    Delete {
+        #[arg(value_name = "ID_OR_PREFIX")]
+        id: String,
+    },
     /// Reload an agent by restarting its underlying process.
     Reload {
         /// Agent ID, unique prefix, or name.
@@ -462,6 +468,10 @@ async fn connect(home: &Path, host: Option<&str>) -> Result<Client> {
             .context("remote connection requires PILSNER_PASSWORD")?;
         return Client::connect(&url, Auth::Password(pass)).await;
     }
+    connect_local(home, false).await
+}
+
+async fn connect_local(home: &Path, loopback_only: bool) -> Result<Client> {
     let ep = read_endpoint(home)?;
     let mut addr: std::net::SocketAddr = ep.listen.parse()?;
     if addr.ip().is_unspecified() {
@@ -471,6 +481,10 @@ async fn connect(home: &Path, host: Option<&str>) -> Result<Client> {
             addr.set_ip(std::net::Ipv6Addr::LOCALHOST.into());
         }
     }
+    ensure!(
+        !loopback_only || addr.ip().is_loopback(),
+        "agent deletion requires a loopback daemon endpoint"
+    );
     let token = fs::read_to_string(home.join("runtime/local-credential"))?;
     let client = Client::connect(&format!("ws://{addr}/ws"), Auth::Local(token)).await?;
     ensure!(
@@ -571,6 +585,7 @@ async fn execute(mut cli: Cli) -> Result<()> {
                         | Agent::Update(_)
                         | Agent::Stop(_)
                         | Agent::Archive(_)
+                        | Agent::Delete { .. }
                         | Agent::Reload { .. }
                         | Agent::Logs(_)
                         | Agent::Send(_)
@@ -698,6 +713,9 @@ async fn execute(mut cli: Cli) -> Result<()> {
                 cli.key.as_deref(),
             )
             .await;
+        }
+        Command::Agent(Agent::Delete { id }) => {
+            return agent_delete::execute(&home, &cli, &id).await;
         }
         Command::Agent(Agent::Reload { id }) => {
             return agent_reload::execute(
@@ -944,6 +962,18 @@ async fn execute(mut cli: Cli) -> Result<()> {
         cmd => cmd,
     };
     match &command {
+        Command::Rpc { action, params } if action == "agent.delete" => {
+            ensure!(
+                params != "-",
+                "Agent delete does not read arguments from stdin"
+            );
+            let args: Value = serde_json::from_str(params)?;
+            let id = agent_delete::rpc_selector(&args)?;
+            return agent_delete::execute(&home, &cli, id).await;
+        }
+        Command::Exec { action, .. } if action == "agent.delete" => {
+            anyhow::bail!("Use agent delete directly as the local owner");
+        }
         Command::Rpc { action, .. } if action == "project.delete" => {
             project::require_delete_owner(remote)?;
         }
@@ -1086,7 +1116,9 @@ async fn connected(
                 ensure!(config != json!({}), "specify at least one provider setting");
                 ("agent.configure", json!({"agentId":id,"config":config}))
             }
-            Agent::Stop(_) | Agent::Archive(_) | Agent::Reload { .. } => unreachable!(),
+            Agent::Stop(_) | Agent::Archive(_) | Agent::Delete { .. } | Agent::Reload { .. } => {
+                unreachable!()
+            }
             Agent::Restore { id } => ("agent.restore", json!({"id":id})),
             Agent::Logs(_) => unreachable!(),
             Agent::Rewind(command) => match command {
