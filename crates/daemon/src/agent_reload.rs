@@ -331,7 +331,7 @@ impl Host {
 
 // Match the graphical timeline projection without allocating any message
 // bodies. A hidden event or a retired sequence breaks adjacency.
-fn projected_len(db: &Store, id: &str) -> Result<usize> {
+pub(super) fn projected_len(db: &Store, id: &str) -> Result<usize> {
     let mut count = 0;
     let mut merge = None;
     db.visit_timeline_kinds(id, |seq, kind, text| {

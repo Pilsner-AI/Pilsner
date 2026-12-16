@@ -1,0 +1,217 @@
+//! Attach an existing provider thread without starting a turn or replaying its effects.
+use super::*;
+use crate::access::{AccessPolicy, Origin, Principal};
+use pilsner_storage::{Agent, SavedCodexTurn, Workspace};
+use serde::Deserialize;
+use std::path::Path;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Request {
+    #[serde(alias = "providerId")]
+    provider: String,
+    #[serde(alias = "providerHandleId")]
+    session_id: String,
+    cwd: String,
+    workspace_id: Option<String>,
+    #[serde(default)]
+    labels: Value,
+    #[serde(default)]
+    new_workspace: bool,
+}
+
+fn target(db: &Store, cwd: &str, workspace_id: Option<&str>) -> Result<Workspace> {
+    if let Some(id) = workspace_id {
+        let workspace = db.workspace(id)?;
+        ensure!(
+            !workspace.archived && workspace.cwd == cwd,
+            "Import workspace does not match"
+        );
+        return Ok(workspace);
+    }
+    let mut matching = db.index_scopes(Some(cwd), 2)?;
+    ensure!(
+        !matching.is_empty(),
+        "Register the checkout as a workspace before importing"
+    );
+    ensure!(
+        matching.len() == 1,
+        "Multiple open workspaces use this directory; select a workspace"
+    );
+    Ok(matching.remove(0))
+}
+
+fn authorize(
+    actor: &Principal,
+    policy: &dyn AccessPolicy,
+    scope: &Value,
+    graphical: bool,
+) -> Result<()> {
+    if graphical {
+        actor
+            .check(policy, "import_agent_request", scope)
+            .context("Agent import denied")?;
+    }
+    for method in ["agent.import", "agent.create", "agent.history.read"] {
+        actor
+            .check(policy, method, scope)
+            .context("Agent import denied")?;
+    }
+    Ok(())
+}
+
+impl Host {
+    pub(super) async fn import_agent(
+        &self,
+        actor: &Principal,
+        input: Value,
+        key: String,
+        graphical: bool,
+    ) -> Result<Agent> {
+        ensure!(
+            actor.origin == Origin::Local && !self.remote_listener,
+            "Native session import requires a local owner on a loopback host"
+        );
+        let _permit = self
+            .agent_imports
+            .try_acquire()
+            .context("Agent imports are busy")?;
+        let request: Request =
+            serde_json::from_value(input).context("Invalid session import request")?;
+        ensure!(
+            request.provider == "codex",
+            "Only Codex history import is supported"
+        );
+        ensure!(
+            !request.new_workspace,
+            "Select an existing workspace to import a session"
+        );
+        ensure!(
+            Path::new(&request.cwd).is_absolute() && request.cwd.len() <= 8192,
+            "Invalid import directory"
+        );
+        let cwd = tokio::fs::canonicalize(&request.cwd)
+            .await
+            .context("Import directory is unavailable")?;
+        ensure!(
+            !cwd.starts_with(&self.home),
+            "Cannot import into private host state"
+        );
+        let cwd = cwd
+            .into_os_string()
+            .into_string()
+            .map_err(|_| anyhow::anyhow!("Invalid import directory"))?;
+        let selection = request.workspace_id;
+        let labels = pilsner_storage::agent_labels(&request.labels)?;
+        let lookup = key.clone();
+        let find = cwd.clone();
+        let selected = selection.clone();
+        let (candidate, existing) = self
+            .db
+            .call(move |db| {
+                let workspace = target(db, &find, selected.as_deref())?;
+                let candidate = Agent {
+                    id: String::new(),
+                    workspace_id: workspace.id,
+                    provider: request.provider,
+                    session_id: Some(request.session_id),
+                    model: None,
+                    mode_id: None,
+                    thinking_option_id: None,
+                    provider_options: Default::default(),
+                    last_usage: None,
+                    attention_reason: None,
+                    attention_timestamp: None,
+                    archived_at: None,
+                    labels,
+                    metadata: Default::default(),
+                    title: String::new(),
+                    status: "idle".into(),
+                    parent_id: None,
+                    background: false,
+                    archived: false,
+                    created: String::new(),
+                    updated: String::new(),
+                };
+                let receipt = db.codex_import_receipt(&lookup, &candidate)?;
+                Ok((candidate, receipt))
+            })
+            .await?;
+        let mut scope = json!({"provider":"codex","workspaceId":candidate.workspace_id,"cwd":cwd});
+        if let Some(agent) = existing {
+            scope["model"] = json!(agent.model);
+            authorize(actor, self.policy.as_ref(), &scope, graphical)?;
+            actor
+                .check(
+                    self.policy.as_ref(),
+                    "agent.get",
+                    &json!({"id":agent.id,"workspaceId":agent.workspace_id}),
+                )
+                .context("Agent import denied")?;
+            return Ok(agent);
+        }
+        let (launch, revision) = {
+            let config = self.config.read().await;
+            let timeout = config
+                .providers
+                .get("codex")
+                .and_then(|config| config.timeout_seconds)
+                .map(Duration::from_secs)
+                .unwrap_or(Duration::from_secs(15))
+                .min(Duration::from_secs(15));
+            let launch = config.catalog.launch(
+                "codex",
+                cwd.clone(),
+                "",
+                &pilsner_catalog::LaunchOptions {
+                    model: None,
+                    mode_id: None,
+                    session_id: candidate.session_id.clone(),
+                    timeout: Some(timeout),
+                },
+            )?;
+            (launch, config.launch_revision.clone())
+        };
+        scope["model"] = json!(launch.model);
+        authorize(actor, self.policy.as_ref(), &scope, graphical)?;
+        let mut stop = self.stop.subscribe();
+        let history = tokio::select! {
+            biased;
+            _ = stop.wait_for(|stopping| *stopping) => anyhow::bail!("Host is shutting down"),
+            result = pilsner_providers::read_codex_import(launch) => result
+                .map_err(|_| anyhow::anyhow!("Could not verify the saved Codex thread and workspace"))?,
+        };
+        let saved: Vec<_> = history
+            .into_iter()
+            .map(|turn| SavedCodexTurn {
+                id: turn.id,
+                prompt: turn.prompt,
+                response: turn.response,
+                summary: turn.summary,
+            })
+            .collect();
+        let settings = self.config.read().await;
+        ensure!(
+            Arc::ptr_eq(&settings.launch_revision, &revision),
+            "Provider configuration changed"
+        );
+        let actor = actor.clone();
+        let policy = self.policy.clone();
+        let events = self.events.clone();
+        self.db
+            .call(move |db| {
+                let workspace = target(db, &cwd, selection.as_deref())?;
+                ensure!(
+                    workspace.id == candidate.workspace_id,
+                    "Import workspace changed"
+                );
+                authorize(&actor, policy.as_ref(), &scope, graphical)?;
+                let (agent, created) = db.import_codex_history(&key, candidate, &saved)?;
+                if created {
+                    let _ = events.send(json!({"agentId":agent.id,"kind":"agent_created"}));
+                }
+                Ok(agent)
+            })
+            .await
+    }
+}

@@ -601,6 +601,28 @@ async fn handle(
             }
             Ok(frame(&kind.replace("request", "response"), payload))
         }
+        "import_agent_request" => {
+            let result: Result<Value> = async {
+                let mut fields = m.as_object().context("Invalid import request")?.clone();
+                for name in ["requestId", "idempotencyKey", "type"] {
+                    fields.remove(name);
+                }
+                let agent = h.import_agent(principal, Value::Object(fields), key, true).await?;
+                let id = agent.id.clone();
+                let count = h.db.call(move |db| agent_reload::projected_len(db, &id)).await?;
+                let agent = timeline::snapshot_for(h, agent.id).await?;
+                Ok(json!({"status":"agent_resumed","agentId":agent["id"],"agent":agent,"timelineSize":count}))
+            }.await;
+            Ok(match result {
+                Ok(body) => frame("status", body),
+                Err(_) => frame(
+                    "status",
+                    json!({"status":"agent_create_failed",
+                    "errorCode":"AGENT_IMPORT_FAILED",
+                    "error":"Could not confirm the import. Check that the session belongs to this workspace and is not already attached."}),
+                ),
+            })
+        }
         "refresh_agent_request" => {
             let result = h
                 .reload_agent(principal, json!({"args":{"id":m["agentId"]}}), true)
@@ -1272,13 +1294,13 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                         // These RPCs authorize the resolved resource in dispatch.
                         let rpc = m["type"] == "pilsner.request";
                         let resolves_resource = rpc && (agent_lifecycle::handles(method) || matches!(method, "agent.status" | "agent.update" | "agent.activity" | "agent.logs.resolve" | "agent.send.scoped" | "agent.reload")
-                            || method == "agent.run" || terminals::handles(method) || mcp_create::handles(method)
+                            || matches!(method, "agent.run" | "agent.import") || terminals::handles(method) || mcp_create::handles(method)
                             || mcp_actions::handles(method) || mcp_permissions::handles(method)
                             || change_request_watches::handles(method)
                             || workspace_actions::handles(method) || schedules::mcp_resolves_resource(method));
                         // MCP schedule aliases use the same checks as graphical requests.
                         let policy_method = if rpc { schedules::mcp_kind(method).unwrap_or(method) } else { method };
-                        let resolved_on_wire = !rpc && matches!(method, "agent.detach.request" | "workspace.setup.run.request" | "refresh_agent_request");
+                        let resolved_on_wire = !rpc && matches!(method, "agent.detach.request" | "workspace.setup.run.request" | "refresh_agent_request" | "import_agent_request");
                         if !resolves_resource && !resolved_on_wire && let Err(e)=authorized(policy_method,input){
                             if send(&mut ws,protocol_error(&m["requestId"],&e.to_string())).await.is_err(){break;}
                             continue;
@@ -1286,12 +1308,14 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                         let kind=m["type"].as_str().unwrap_or("");
                         // A provider history read must not block this socket's
                         // subscriptions, control replies or heartbeat.
-                        if kind=="refresh_agent_request" || (rpc && method=="agent.reload") {
+                        let importing = kind=="import_agent_request" || (rpc && method=="agent.import");
+                        if importing || kind=="refresh_agent_request" || (rpc && method=="agent.reload") {
                             let id = &m["requestId"];
-                            if !id.as_str().is_some_and(|id| !id.is_empty() && id.len()<=256) || text.len()>8192 {
-                                if send(&mut ws,protocol_error(&Value::Null,"Invalid agent reload request")).await.is_err(){break;}
+                            let limit = if importing { 80 * 1024 } else { 8192 };
+                            if !id.as_str().is_some_and(|id| !id.is_empty() && id.len()<=256) || text.len()>limit {
+                                if send(&mut ws,protocol_error(&Value::Null,"Invalid agent history request")).await.is_err(){break;}
                             } else if reloads.len()>=4 {
-                                if send(&mut ws,protocol_error(id,"Agent reloads are busy")).await.is_err(){break;}
+                                if send(&mut ws,protocol_error(id,"Agent history requests are busy")).await.is_err(){break;}
                             } else {
                                 let h = h.clone();
                                 let principal = principal.clone();

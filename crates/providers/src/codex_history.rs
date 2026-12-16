@@ -3,7 +3,7 @@ use super::{
     deadline, initialize, valid_id,
 };
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::{collections::HashSet, path::Path};
 use tokio::time::{Instant, timeout_at};
 
 const TURN_LIMIT: usize = 256;
@@ -29,6 +29,21 @@ pub struct CodexHistoryTurn {
 pub async fn read_codex_history(
     request: LaunchRequest,
 ) -> std::result::Result<Vec<CodexHistoryTurn>, ProviderError> {
+    read_thread(request, false).await
+}
+
+/// First attachment requires positive evidence of the workspace on every
+/// thread read. Reloads of already-bound sessions can use older servers.
+pub async fn read_codex_import(
+    request: LaunchRequest,
+) -> std::result::Result<Vec<CodexHistoryTurn>, ProviderError> {
+    read_thread(request, true).await
+}
+
+async fn read_thread(
+    request: LaunchRequest,
+    importing: bool,
+) -> std::result::Result<Vec<CodexHistoryTurn>, ProviderError> {
     if request.provider != Provider::Codex {
         return Err(ProviderError::Unsupported("Codex history"));
     }
@@ -42,7 +57,8 @@ pub async fn read_codex_history(
     let expires = Instant::now() + deadline(&request);
     let (mut child, mut rpc) = connect(&request)?;
     rpc.history_budget = Some(RESPONSE_LIMIT);
-    let result = timeout_at(expires, read(&mut rpc, id)).await;
+    let expected = importing.then_some(request.cwd.as_path());
+    let result = timeout_at(expires, read(&mut rpc, id, expected)).await;
     drop(rpc);
     let _ = child.start_kill();
     let _ = timeout_at(expires, child.wait()).await;
@@ -51,9 +67,9 @@ pub async fn read_codex_history(
         .map_err(|error| ProviderError::Protocol(error.reason.into()))
 }
 
-async fn read(rpc: &mut Rpc, id: &str) -> Result<Vec<CodexHistoryTurn>> {
+async fn read(rpc: &mut Rpc, id: &str, cwd: Option<&Path>) -> Result<Vec<CodexHistoryTurn>> {
     initialize(rpc).await?;
-    let mode = metadata(rpc, id).await?;
+    let mode = metadata(rpc, id, cwd).await?;
     let mut collector = Collector::default();
     if mode == History::Legacy {
         let result = rpc
@@ -64,7 +80,7 @@ async fn read(rpc: &mut Rpc, id: &str) -> Result<Vec<CodexHistoryTurn>> {
             )
             .await?;
         let thread = &result["thread"];
-        if thread_mode(thread, id)? != mode {
+        if thread_mode(thread, id, cwd)? != mode {
             return Err(Failure::new("Codex history mode changed while reading"));
         }
         let turns = entries(&thread["turns"], TURN_LIMIT)?;
@@ -99,13 +115,13 @@ async fn read(rpc: &mut Rpc, id: &str) -> Result<Vec<CodexHistoryTurn>> {
             return Err(Failure::new("Codex history has unmatched turn items"));
         }
     }
-    if metadata(rpc, id).await? != mode {
+    if metadata(rpc, id, cwd).await? != mode {
         return Err(Failure::new("Codex history mode changed while reading"));
     }
     Ok(collector.turns)
 }
 
-async fn metadata(rpc: &mut Rpc, id: &str) -> Result<History> {
+async fn metadata(rpc: &mut Rpc, id: &str, cwd: Option<&Path>) -> Result<History> {
     let result = rpc
         .request(
             "thread/read",
@@ -113,11 +129,18 @@ async fn metadata(rpc: &mut Rpc, id: &str) -> Result<History> {
             false,
         )
         .await?;
-    thread_mode(&result["thread"], id)
+    thread_mode(&result["thread"], id, cwd)
 }
 
-fn thread_mode(thread: &Value, id: &str) -> Result<History> {
+fn thread_mode(thread: &Value, id: &str, cwd: Option<&Path>) -> Result<History> {
     check_id(thread, id)?;
+    if let Some(expected) = cwd
+        && (!expected.is_absolute() || thread["cwd"].as_str().map(Path::new) != Some(expected))
+    {
+        return Err(Failure::new(
+            "Codex thread workspace does not match the import target",
+        ));
+    }
     if !thread["status"].is_null()
         && !matches!(
             thread["status"]["type"].as_str(),

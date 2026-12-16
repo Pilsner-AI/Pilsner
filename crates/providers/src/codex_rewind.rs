@@ -1,6 +1,6 @@
 #[path = "codex_history.rs"]
 mod history_read;
-pub use history_read::{CodexHistoryTurn, read_codex_history};
+pub use history_read::{CodexHistoryTurn, read_codex_history, read_codex_import};
 
 use crate::{LaunchRequest, Provider, ProviderError, codex_instructions, process};
 use serde_json::{Value, json};

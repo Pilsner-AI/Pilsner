@@ -60,6 +60,7 @@ case "$mode" in
         python3 tests/host_journey.py target/debug/pilsner
         python3 -B tests/hub_project_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/hub_export_journey.py "$PWD/target/debug/pilsner"
+        python3 -B tests/hub_help_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/hub_login_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/hub_connection_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/hub_init_journey.py "$PWD/target/debug/pilsner"
@@ -106,6 +107,8 @@ case "$mode" in
         python3 -B tests/agent_run_schema_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/agent_run_env_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/agent_reload_history_journey.py "$PWD/target/debug/pilsner"
+        python3 -B tests/agent_import_cli_journey.py "$PWD/target/debug/pilsner"
+        python3 -B tests/agent_import_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/agent_update_cli_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/agent_logs_cli_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/provider_logs_cli_journey.py "$PWD/target/debug/pilsner"
