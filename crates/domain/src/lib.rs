@@ -13,6 +13,8 @@ pub struct Project {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub custom_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_icon_revision: Option<String>,
     pub root: String,
     pub kind: String,
 }

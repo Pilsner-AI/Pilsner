@@ -217,7 +217,8 @@ const BASE: &str = "
                        WHEN 'waiting' THEN 3 WHEN 'attention' THEN 4 ELSE 5 END END)
                      FROM agents a WHERE a.workspace_id=w.id AND a.archived=0 AND a.internal=0
                        AND (w.background OR NOT a.background)),5) AS status_priority,
-           lower(w.name) AS name_sort, lower(w.project_id) AS project_sort,p.custom_name AS project_override
+           lower(w.name) AS name_sort, lower(w.project_id) AS project_sort,p.custom_name AS project_override,
+           p.custom_icon_revision
     FROM workspaces w JOIN projects p ON p.id=w.project_id
     WHERE w.archived=0 AND (?1 OR w.background=0 OR w.id=?2)
        AND (?3 IS NULL OR w.project_id=?3)
@@ -259,6 +260,7 @@ fn row(row: &Row<'_>) -> Result<WorkspaceRow> {
         id: workspace.project_id.clone(),
         name: row.get(7)?,
         custom_name: row.get("project_override")?,
+        custom_icon_revision: row.get("custom_icon_revision")?,
         root: row.get(8)?,
         kind: row.get(9)?,
     };

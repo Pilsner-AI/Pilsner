@@ -10,6 +10,7 @@ mod backup;
 mod diagnostics;
 mod directory;
 mod project_directory;
+mod project_icons;
 pub use project_directory::DirectoryClaim;
 mod finish;
 mod fork_context;
@@ -67,7 +68,7 @@ pub fn update_json_digest(
 }
 
 pub struct Store(Connection);
-const SCHEMA_VERSION: i64 = 18;
+const SCHEMA_VERSION: i64 = 19;
 
 /// A caller supplies the same key and body when retrying a lost response.
 fn receipt(
@@ -219,6 +220,9 @@ impl Store {
             }
             if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 17 {
                 tx.execute_batch(include_str!("018-send-outcomes.sql"))?;
+            }
+            if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 18 {
+                tx.execute_batch(include_str!("019-project-icons.sql"))?;
             }
             ensure!(
                 tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?

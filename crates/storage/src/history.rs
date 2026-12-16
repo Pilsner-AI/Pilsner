@@ -21,7 +21,7 @@ const DIRECTORY_COLUMNS: &str = "a.*,
     w.project_id AS project_id, w.name AS workspace_name, w.cwd AS cwd,
     w.kind AS workspace_kind, w.background AS workspace_background,
     coalesce(p.custom_name,p.name) AS project_name, p.custom_name AS project_override,
-    p.root AS project_root, p.kind AS project_kind,
+    p.root AS project_root, p.kind AS project_kind, p.custom_icon_revision,
     json_extract(w.metadata,'$.branch') AS branch";
 const DIRECTORY_FROM: &str = "FROM agents a JOIN workspaces w ON w.id=a.workspace_id
     JOIN projects p ON p.id=w.project_id";
@@ -32,6 +32,7 @@ fn history_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<HistoryRow> {
         id: row.get("project_id")?,
         name: row.get("project_name")?,
         custom_name: row.get("project_override")?,
+        custom_icon_revision: row.get("custom_icon_revision")?,
         root: row.get("project_root")?,
         kind: row.get("project_kind")?,
     };

@@ -6,6 +6,7 @@ pub(crate) fn project(r: &Row<'_>) -> Result<Project> {
         id: r.get(0)?,
         name: custom_name.clone().unwrap_or(r.get(1)?),
         custom_name,
+        custom_icon_revision: r.get("custom_icon_revision")?,
         root: r.get(2)?,
         kind: r.get(3)?,
     })
