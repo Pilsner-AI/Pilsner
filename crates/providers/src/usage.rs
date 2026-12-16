@@ -283,3 +283,85 @@ pub(crate) fn claude(
         total_cost_usd,
     })
 }
+
+pub(crate) struct MuseUsage {
+    snapshot: ProviderUsage,
+}
+
+impl MuseUsage {
+    pub(crate) fn new(session: &str, turn: &str) -> Self {
+        Self {
+            snapshot: ProviderUsage {
+                provider: Provider::Muse,
+                session_id: Some(session.into()),
+                turn_id: Some(turn.into()),
+                total_scope: UsageScope::Thread,
+                last: None,
+                total: None,
+                context_window_max_tokens: None,
+                context_window_used_tokens: None,
+                total_cost_usd: None,
+            },
+        }
+    }
+
+    pub(crate) fn update(&mut self, method: &str, params: &Value) -> Option<ProviderEvent> {
+        let mut sample = self.snapshot.clone();
+        match method {
+            "session/tokenUsage" => {
+                let cumulative = &params["cumulative"];
+                let total = muse_tokens(cumulative, cumulative)?;
+                if let Some(previous) = sample.total.as_ref()
+                    && (total.input_tokens < previous.input_tokens
+                        || total.output_tokens < previous.output_tokens
+                        || total.total_tokens < previous.total_tokens)
+                {
+                    return None;
+                }
+                sample.total = Some(total);
+                sample.last = muse_tokens(params, &params["usage"]);
+                let cumulative_cost = &cumulative["cost"];
+                sample.total_cost_usd = (cumulative_cost["partial"] == false)
+                    .then(|| cost(&cumulative_cost["usd"]))
+                    .flatten();
+            }
+            "session/contextUsage" => {
+                let used = count(params, &["usedTokens"])?;
+                let max = match params.get("windowTokens") {
+                    Some(_) => Some(count(params, &["windowTokens"]).filter(|n| *n > 0)?),
+                    None => None,
+                };
+                sample.context_window_used_tokens = Some(used);
+                sample.context_window_max_tokens = max;
+            }
+            _ => return None,
+        }
+        if sample == self.snapshot {
+            return None;
+        }
+        self.snapshot = sample;
+        Some(ProviderEvent::Native {
+            kind: PROVIDER_USAGE_EVENT.into(),
+            payload: serde_json::json!(self.snapshot),
+        })
+    }
+}
+
+// Raw input and cache counters follow provider-specific conventions. The
+// counted-once prompt and total values already reflect the server's convention.
+fn muse_tokens(counted: &Value, raw: &Value) -> Option<TokenUsage> {
+    let input = count(counted, &["promptTokens"])?;
+    let output = count(raw, &["outputTokens"])?;
+    let total = match counted.get("totalTokens") {
+        Some(_) => count(counted, &["totalTokens"])?,
+        None => (input + output <= MAX_SAFE_TOKENS).then_some(input + output)?,
+    };
+    Some(TokenUsage {
+        input_tokens: Some(input),
+        cached_input_tokens: count(raw, &["cacheReadTokens", "cachedTokens"]),
+        cache_write_input_tokens: count(raw, &["cacheWriteTokens"]),
+        output_tokens: Some(output),
+        reasoning_output_tokens: count(raw, &["reasoningTokens"]),
+        total_tokens: Some(total),
+    })
+}

@@ -92,6 +92,52 @@ elif mode == "approval":
     assert not sys.stdin.readline()
 elif mode == "timeout":
     sys.stdin.readline()
+
+elif mode == "events":
+    def usage(input_count=30, output_count=7, total=37, cost=None, **overrides):
+        cumulative = {"promptTokens": input_count, "outputTokens": output_count,
+                      "totalTokens": total, "cacheReadTokens": 14}
+        if cost is not None:
+            cumulative["cost"] = cost
+        event("session/tokenUsage", **{
+            "turnId": turn, "promptTokens": 10, "totalTokens": 12, "cumulative": cumulative,
+            "usage": {"inputTokens": 100, "outputTokens": 2, "cachedTokens": 4,
+                      "reasoningTokens": 1, "cacheWriteTokens": 3}, **overrides,
+        })
+
+    def tool(method, item_id, revision, status, **overrides):
+        event(method, item={
+            "itemId": item_id, "turnId": turn, "revision": revision, "kind": "toolCall",
+            "status": status, "tool": "file_reader", "callId": "call-1",
+            "argsJson": "fixture-private-args", "visibleOutput": "fixture-private-result",
+            "failureReason": "fixture-private-error", **overrides,
+        })
+
+    event("session/contextUsage", usedTokens=12, windowTokens=200, sessionId="foreign")
+    event("session/contextUsage", usedTokens=12, windowTokens=200, turnId="old-turn")
+    event("session/contextUsage", usedTokens=12, windowTokens=200)
+    event("session/contextUsage", usedTokens=12, windowTokens=200)
+    usage(turnId="old-turn")
+    usage(sessionId="foreign")
+    usage(input_count=-1)
+    usage(cost={"usd": 0.021, "partial": False})
+    usage(cost={"usd": 0.021, "partial": False})
+    usage(input_count=29, output_count=6, total=35)
+    usage(input_count=40, output_count=9, total=49, cost={"usd": 0.025, "partial": True})
+    event("session/contextUsage", usedTokens=8)
+    event("session/contextUsage", usedTokens=-5, windowTokens=200)
+
+    tool("item/started", "foreign-item", 1, "inProgress", turnId="old-turn")
+    tool("item/started", "tool-a", 1, "inProgress")
+    tool("item/updated", "tool-a", 2, "inProgress")
+    tool("item/completed", "tool-a", 2, "failed")
+    tool("item/completed", "tool-a", 3, "completed", tool="changed", callId="changed")
+    tool("item/updated", "tool-a", 4, "inProgress")
+    tool("item/completed", "tool-b", 2, "failed")
+    tool("item/completed", "tool-c", 2, "cancelled", callId="bad\nid", tool="bad\nname")
+    event("item/delta", itemId="tool-a", field="output", delta="fixture-private-delta")
+    event("turn/completed", turnId=turn, terminal="completed")
+    ack(prompt, turnId=turn, disposition="started")
 else:
     event("item/started", item={"itemId": "reply", "kind": "agentMessage", "turnId": turn, "revision": 1})
     event("item/delta", itemId="reply", field="text", delta="Hello")

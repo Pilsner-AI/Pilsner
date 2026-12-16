@@ -1,5 +1,7 @@
 //! Bounded single-turn MSP runtime for the opt-in Muse provider.
-use crate::{LaunchRequest, Provider, ProviderError, ProviderEvent, protocol::Step};
+use crate::{
+    LaunchRequest, Provider, ProviderError, ProviderEvent, protocol::Step, usage::MuseUsage,
+};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -103,6 +105,8 @@ pub(crate) struct State {
     terminal: Option<ProviderEvent>,
     interrupt: Option<(String, bool)>,
     items: HashMap<String, Item>,
+    tools: HashMap<String, Tool>,
+    usage: Option<MuseUsage>,
     bytes: usize,
 }
 
@@ -111,6 +115,13 @@ struct Item {
     text: String,
     revision: u64,
     completed: bool,
+}
+
+struct Tool {
+    call_id: String,
+    name: String,
+    revision: u64,
+    terminal: bool,
 }
 
 impl State {
@@ -126,6 +137,8 @@ impl State {
             terminal: None,
             interrupt: None,
             items: HashMap::new(),
+            tools: HashMap::new(),
+            usage: None,
             bytes: 0,
         }
     }
@@ -395,9 +408,28 @@ impl State {
                 });
                 self.finish(next);
             }
+            "session/tokenUsage" | "session/contextUsage" => {
+                let matching_turn = match (method, p.get("turnId")) {
+                    (_, Some(id)) => id.as_str() == Some(turn),
+                    ("session/contextUsage", None) => true,
+                    _ => false,
+                };
+                if matching_turn {
+                    let usage = self
+                        .usage
+                        .get_or_insert_with(|| MuseUsage::new(&self.session, turn));
+                    if let Some(event) = usage.update(method, p) {
+                        next.events.push(event);
+                    }
+                }
+            }
             "item/started" | "item/updated" | "item/completed" => {
                 let item = &p["item"];
-                if item["turnId"] == turn && item["kind"] == "agentMessage" {
+                if item["turnId"] == turn && item["kind"] == "toolCall" {
+                    if let Some(event) = self.tool(item) {
+                        next.events.push(event);
+                    }
+                } else if item["turnId"] == turn && item["kind"] == "agentMessage" {
                     let id = field(item, "itemId")?;
                     let revision = item["revision"]
                         .as_u64()
@@ -431,6 +463,63 @@ impl State {
         }
         Ok(())
     }
+    fn tool(&mut self, item: &Value) -> Option<ProviderEvent> {
+        let id = tool_identifier(&item["itemId"], 128)?;
+        let revision = item["revision"].as_u64().filter(|n| *n > 0)?;
+        let status = match item["status"].as_str().filter(|s| valid(s))? {
+            "inProgress" => "running",
+            "completed" => "completed",
+            "cancelled" => "canceled",
+            _ => "failed",
+        };
+        let terminal = status != "running";
+        let entry = if let Some(entry) = self.tools.get_mut(id) {
+            if entry.terminal || revision <= entry.revision {
+                return None;
+            }
+            entry.revision = revision;
+            if !terminal {
+                return None;
+            }
+            entry.terminal = true;
+            entry
+        } else {
+            if self.tools.len() >= ITEM_LIMIT {
+                return None;
+            }
+            let native = tool_identifier(&item["callId"], 128).unwrap_or(id);
+            // Provider call IDs may collide; fall back to the MSP item identity.
+            let exists = |candidate| self.tools.values().any(|tool| tool.call_id == candidate);
+            let call_id = if !exists(native) {
+                native
+            } else if !exists(id) {
+                id
+            } else {
+                return None;
+            };
+            let name = tool_identifier(&item["tool"], 128).unwrap_or("Tool");
+            self.tools.entry(id.into()).or_insert_with(|| Tool {
+                call_id: call_id.into(),
+                name: name.into(),
+                revision,
+                terminal,
+            })
+        };
+        Some(ProviderEvent::Native {
+            kind: "muse_tool_call".into(),
+            payload: json!({"callId": entry.call_id, "name": entry.name, "status": status}),
+        })
+    }
+}
+
+fn tool_identifier(value: &Value, max: usize) -> Option<&str> {
+    value.as_str().filter(|value| {
+        !value.is_empty()
+            && value.len() <= max
+            && value
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"_.:-".contains(&byte))
+    })
 }
 
 fn append(
