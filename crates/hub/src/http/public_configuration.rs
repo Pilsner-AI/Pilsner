@@ -99,6 +99,28 @@ fn parse_yaml<T: DeserializeOwned>(file: &File, message: &'static str) -> Result
     serde_yaml::from_str(&file.content).map_err(|_| issue(json!(["files", file.path]), message))
 }
 
+pub(super) async fn projects(
+    State(state): State<AppState>,
+    Extension(grants): Extension<ProjectGrants>,
+    request: Request<Body>,
+) -> Response {
+    if request.method() != axum::http::Method::GET {
+        return common::list_method_not_allowed(request.headers().clone()).await;
+    }
+    let id = common::correlation(request.headers());
+    let key = match bearer(request.headers()) {
+        Ok(key) => key.to_owned(),
+        Err(fault) => return common::authorization_problem_for(id, fault, "projects:read"),
+    };
+    match background(move || state.store.public_projects_org(&key)).await {
+        Ok(org) => common::correlated(
+            id,
+            Json(json!({"projects":grants.summaries(&org)})).into_response(),
+        ),
+        Err(fault) => common::authorization_problem_for(id, fault, "projects:read"),
+    }
+}
+
 pub(super) async fn validate(
     State(state): State<AppState>,
     Extension(grants): Extension<ProjectGrants>,

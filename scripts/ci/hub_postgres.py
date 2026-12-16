@@ -25,6 +25,7 @@ CASES = {
     "project_configuration": ("project_configuration", "postgres_project_bundle_validation_is_scoped_and_read_only"),
     "project_install": ("project_install", "postgres_project_install_and_manual_dispatch"),
     "project_activity": ("project_activity", "postgres_project_activity"),
+    "public_webhook": ("public_webhook", "postgres_public_webhook_rotation_checks_scope_and_replaces_secret"),
 }
 
 

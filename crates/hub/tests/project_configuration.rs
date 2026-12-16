@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 
 const URL: &str = "/api/v1/configurations/validate";
+const PROJECTS: &str = "/api/v1/projects";
 const HUB: &str = "name: payments\nenvironments:\n  runner:\n    kind: daemon\n    daemon: primary\n    cwd: /workspace/payments\nagents:\n  default:\n    provider: codex\n";
 const FLOW: &str = "name: deploy\non: manual.run\nmax_runtime: 1h\nsteps:\n  - id: deploy\n    environment: runner\n    max_runtime: 30m\n    idle_timeout: 5m\n    agent: default\n    prompt: Review the fixture\n";
 
@@ -24,18 +25,34 @@ fn bundle(hub: &str, flow: &str) -> Value {
 }
 
 async fn post(app: &Router, key: &str, body: Value) -> (StatusCode, Value) {
-    let response = app
-        .clone()
-        .oneshot(
-            Request::post(URL)
-                .header(header::AUTHORIZATION, format!("Bearer {key}"))
-                .header(header::CONTENT_TYPE, "application/json")
-                .header("x-request-id", "project-fixture")
-                .body(Body::from(body.to_string()))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
+    call(
+        app,
+        key,
+        Request::post(URL)
+            .body(Body::from(body.to_string()))
+            .unwrap(),
+    )
+    .await
+}
+
+async fn projects(app: &Router, key: &str) -> (StatusCode, Value) {
+    call(
+        app,
+        key,
+        Request::get(PROJECTS).body(Body::empty()).unwrap(),
+    )
+    .await
+}
+
+async fn call(app: &Router, key: &str, mut request: Request<Body>) -> (StatusCode, Value) {
+    let headers = request.headers_mut();
+    headers.insert(
+        header::AUTHORIZATION,
+        format!("Bearer {key}").parse().unwrap(),
+    );
+    headers.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
+    headers.insert("x-request-id", "project-fixture".parse().unwrap());
+    let response = app.clone().oneshot(request).await.unwrap();
     assert_eq!(response.headers()["x-request-id"], "project-fixture");
     assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
     let (parts, body) = response.into_parts();
@@ -70,6 +87,15 @@ async fn assert_contract(open: impl Fn() -> Store, counts: impl Fn() -> [i64; 5]
     let key = configure(&primary);
     let foreign = configure(&other);
     let no_project = configure(&empty);
+    let list_key = |org: &str| {
+        store
+            .issue_key(org, vec!["projects:read".into()])
+            .unwrap()
+            .token
+    };
+    let reader = list_key(&primary);
+    let other_reader = list_key(&other);
+    let empty_reader = list_key(&empty);
     let read_only = store
         .issue_key(&primary, vec!["activity".into()])
         .unwrap()
@@ -84,8 +110,10 @@ async fn assert_contract(open: impl Fn() -> Store, counts: impl Fn() -> [i64; 5]
     std::fs::write(
         &config,
         json!({"version":1,"projects":[
-            {"organization":primary,"projectSlug":"payments","environments":{
+            {"organization":primary,"projectSlug":"payments","name":"Accounts","environments":{
                 "runner":{"daemon":"primary","cwd":"/workspace/payments","providers":["codex"]}}},
+            {"organization":primary,"projectSlug":"archive-tools","environments":{
+                "runner":{"daemon":"primary","cwd":"/workspace/archive","providers":["codex"]}}},
             {"organization":other,"projectSlug":"payments","environments":{
                 "runner":{"daemon":"foreign","cwd":"/hidden/foreign","providers":["fixture"]}}}
         ]})
@@ -116,6 +144,54 @@ async fn assert_contract(open: impl Fn() -> Store, counts: impl Fn() -> [i64; 5]
 
     let baseline = counts();
     let content = bundle(HUB, FLOW);
+    let (status, directory) = projects(&app, &reader).await;
+    assert_eq!(status, StatusCode::OK);
+    let ids = [0, 1]
+        .map(|i| uuid::Uuid::parse_str(directory["projects"][i]["id"].as_str().unwrap()).unwrap());
+    assert_ne!(ids[0], ids[1]);
+    assert_eq!(
+        directory,
+        json!({"projects":[
+            {"id":ids[0],"name":"Accounts","slug":"payments"},
+            {"id":ids[1],"name":"archive-tools","slug":"archive-tools"},
+        ]})
+    );
+    assert_eq!(projects(&peer, &reader).await.1, directory);
+    let foreign_list = projects(&app, &other_reader).await.1;
+    assert_eq!(foreign_list["projects"].as_array().unwrap().len(), 1);
+    assert_eq!(foreign_list["projects"][0]["name"], "payments");
+    assert_ne!(
+        foreign_list["projects"][0]["id"],
+        directory["projects"][0]["id"]
+    );
+    for (router, token) in [(&app, &empty_reader), (&unconfigured, &reader)] {
+        assert_eq!(
+            projects(router, token).await,
+            (StatusCode::OK, json!({"projects":[]}))
+        );
+    }
+    for unauthorized in [&key, &read_only] {
+        assert_eq!(projects(&app, unauthorized).await.0, StatusCode::FORBIDDEN);
+    }
+    assert_eq!(
+        projects(&app, &revoked.token).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        post(&app, &reader, content.clone()).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        call(
+            &app,
+            &reader,
+            Request::post(PROJECTS).body(Body::empty()).unwrap()
+        )
+        .await
+        .0,
+        StatusCode::METHOD_NOT_ALLOWED
+    );
+    assert_eq!(counts(), baseline);
     let accepted = (
         StatusCode::OK,
         json!({"projectSlug":"payments","valid":true}),

@@ -34,7 +34,13 @@ type ExistingLease = (
 pub const LEASE_MS: i64 = 30_000;
 const VERSION: i64 = 7;
 const WEBHOOK_LIMIT: i64 = 60;
-const SCOPES: [&str; 4] = ["configure", "dispatch", "workers", "activity"];
+const SCOPES: [&str; 5] = [
+    "configure",
+    "dispatch",
+    "workers",
+    "activity",
+    "projects:read",
+];
 
 #[derive(thiserror::Error, Debug)]
 pub enum Fault {
@@ -334,6 +340,11 @@ impl Store {
         Self::public_org_from(&conn, auth, "configure")
     }
 
+    pub(crate) fn public_projects_org(&self, auth: &str) -> Result<String> {
+        let conn = self.lock()?;
+        Self::public_org_from(&conn, auth, "projects:read")
+    }
+
     fn public_org_from(conn: &Connection, auth: &str, required: &str) -> Result<String> {
         if auth.len() != 64 {
             return Err(Fault::Unauthorized);
@@ -403,7 +414,7 @@ impl Store {
     pub fn issue_key(&self, org: &str, scopes: Vec<String>) -> Result<NewCredential> {
         if scopes.is_empty() || scopes.iter().any(|x| !SCOPES.contains(&x.as_str())) {
             return Err(Fault::Invalid(
-                "scopes must contain configure, dispatch, workers, or activity".into(),
+                "expected configure, dispatch, workers, activity or projects:read".into(),
             ));
         }
         let mut conn = self.lock()?;

@@ -55,6 +55,10 @@ pub fn router_with_project_grants(
         .route("/hub.js", get(script))
         .route("/healthz", get(|| async { Json(json!({"status":"ok"})) }))
         .route(
+            "/api/v1/projects",
+            get(public_configuration::projects).fallback(public_validate::list_method_not_allowed),
+        )
+        .route(
             "/api/v1/triggers",
             get(public_validate::list).fallback(public_validate::list_method_not_allowed),
         )

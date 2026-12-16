@@ -2,9 +2,10 @@
 use crate::model::{valid_slug, valid_workspace};
 use anyhow::{Context, Result, ensure};
 use serde::{
-    Deserialize, Deserializer,
+    Deserialize, Deserializer, Serialize,
     de::{self, MapAccess, Visitor},
 };
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::File,
@@ -13,6 +14,7 @@ use std::{
     path::Path,
     sync::Arc,
 };
+use uuid::Uuid;
 
 const MAX_FILE: u64 = 256 * 1024;
 const MAX_PROJECTS: usize = 128;
@@ -33,8 +35,16 @@ struct Manifest {
 pub(crate) struct Project {
     organization: String,
     project_slug: String,
+    name: Option<String>,
     #[serde(deserialize_with = "bounded_aliases")]
     pub(crate) environments: BTreeMap<String, Environment>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct ProjectSummary<'a> {
+    id: Uuid,
+    name: &'a str,
+    slug: &'a str,
 }
 
 #[derive(Deserialize)]
@@ -77,6 +87,15 @@ impl ProjectGrants {
                 valid_slug(&p.organization) && valid_slug(&p.project_slug),
                 "Invalid organization or project slug in project grants"
             );
+            if let Some(name) = &p.name {
+                ensure!(
+                    !name.is_empty()
+                        && name.len() <= 200
+                        && name.trim() == name
+                        && !name.chars().any(char::is_control),
+                    "Invalid project name in project grants"
+                );
+            }
             ensure!(
                 (1..=MAX_ENVIRONMENTS).contains(&p.environments.len())
                     && p.environments.iter().all(|(name, e)| {
@@ -99,6 +118,31 @@ impl ProjectGrants {
 
     pub(crate) fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    pub(crate) fn summaries(&self, org: &str) -> Vec<ProjectSummary<'_>> {
+        let mut projects: Vec<_> = self
+            .0
+            .values()
+            .filter(|p| p.organization == org)
+            .map(|p| {
+                // Operators can change the display name or a binding without changing identity.
+                let mut digest = Sha256::new();
+                digest.update(b"pilsner.hub.project.v1\0");
+                digest.update(org.as_bytes());
+                digest.update(b"\0");
+                digest.update(p.project_slug.as_bytes());
+                let mut bytes = [0; 16];
+                bytes.copy_from_slice(&digest.finalize()[..16]);
+                ProjectSummary {
+                    id: uuid::Builder::from_custom_bytes(bytes).into_uuid(),
+                    name: p.name.as_deref().unwrap_or(&p.project_slug),
+                    slug: &p.project_slug,
+                }
+            })
+            .collect();
+        projects.sort_unstable_by_key(|p| (p.name, p.id));
+        projects
     }
 
     pub(crate) fn get(&self, org: &str, project: &str) -> Option<&Project> {
