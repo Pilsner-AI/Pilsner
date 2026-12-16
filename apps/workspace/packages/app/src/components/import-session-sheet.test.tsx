@@ -620,6 +620,12 @@ describe("ImportSessionSheet", () => {
 
     const row = await screen.findByTestId("import-session-session-claude-provider-thread-1");
     expect(events).toEqual(["fetch"]);
+    // Older servers support import targeting but not workspace-scoped listing.
+    expect(fetchRecentProviderSessions).toHaveBeenCalledWith({
+      cwd: "/repo/paseo",
+      providers: ["claude"],
+      limit: 15,
+    });
     fireEvent.click(row);
 
     await screen.findByText("Importing...");

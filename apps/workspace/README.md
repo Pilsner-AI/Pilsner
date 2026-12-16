@@ -6,7 +6,8 @@ Inherited source and applicable licenses remain available here. See
 [LICENSE](LICENSE) and individual package licenses. Third-party components
 retain their original licenses. Pilsner modifications are identified in this
 notice and the Git history: product assets and identity, separate app storage,
-direct daemon defaults, launcher/build glue, and removal of upstream update
+direct daemon defaults, workspace-scoped session discovery in the protocol,
+client and import sheet, launcher/build glue, and removal of upstream update
 and plugin execution paths.
 
 With the Node.js version in the repository's `.node-version` and its bundled npm, from the repository root:

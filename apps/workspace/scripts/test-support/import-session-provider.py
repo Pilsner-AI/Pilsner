@@ -9,6 +9,7 @@ import time
 root = Path(sys.argv[1])
 primary = "fixture-import-primary"
 secondary = "fixture-import-secondary"
+shared = "fixture-import-shared"
 cwd = str(root / "checkout")
 
 for line in sys.stdin:
@@ -30,6 +31,7 @@ for line in sys.stdin:
         result = {"data": [
             {"id": primary, "cwd": cwd, "name": "Scoped import fixture", "updatedAt": now},
             {"id": secondary, "cwd": cwd, "name": "Another local session", "updatedAt": now - 1},
+            {"id": shared, "cwd": cwd, "name": "Shared directory session", "updatedAt": now - 2},
             {"id": "fixture-other-directory", "cwd": str(root / "other"),
              "name": "Other checkout session", "updatedAt": now + 1},
             {"id": "fixture-private", "cwd": str(root / "unregistered"),
@@ -37,12 +39,14 @@ for line in sys.stdin:
         ], "nextCursor": None}
     elif method == "thread/read":
         thread_id = params["threadId"]
-        assert thread_id in {primary, secondary} and os.getcwd() == cwd, params
+        assert thread_id in {primary, secondary, shared} and os.getcwd() == cwd, params
         thread = {"id": thread_id, "cwd": cwd, "status": {"type": "idle"}}
         user, assistant = (
             ("Find the saved browser fixture", "The imported browser fixture is here.")
             if thread_id == primary else
             ("Find the new workspace fixture", "This transcript belongs to the new workspace.")
+            if thread_id == secondary else
+            ("Find the shared directory fixture", "This transcript is in the selected workspace.")
         )
         if params["includeTurns"]:
             thread["turns"] = [{

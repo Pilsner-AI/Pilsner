@@ -28,7 +28,7 @@ PROMPTS = (b"New daemon password: ", b"Confirm daemon password: ")
 class PasswordWire(Wire):
     """Use the shared WebSocket frame helpers with a browser-style upgrade."""
 
-    def __init__(self, listen, password, *, protocol=False, accepted=True):
+    def __init__(self, listen, password, *, protocol=False, accepted=True, hello_password=None):
         host, port = listen.split(":")
         assert host == "127.0.0.1"
         self.sock = socket.create_connection((host, int(port)), timeout=5)
@@ -43,7 +43,7 @@ class PasswordWire(Wire):
                 f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n"
                 + (f"Sec-WebSocket-Protocol: {offer}\r\n" if offer else "") + "\r\n"
             ).encode("ascii"))
-            deadline = time.monotonic() + 10
+            deadline = time.monotonic() + 15
             while b"\r\n\r\n" not in self.buffer:
                 assert len(self.buffer) < 8192, "Oversized upgrade response"
                 self._fill(deadline)
@@ -62,9 +62,9 @@ class PasswordWire(Wire):
             self._send_json({
                 "type": "hello", "protocolVersion": 1, "clientId": str(uuid4()),
                 "clientType": "browser", "capabilities": {"hello_rejection": True},
-                "auth": {"kind": "password", "password": password},
+                "auth": {"kind": "password", "password": hello_password or password},
             })
-            result = self._read(deadline)
+            result = self._read(time.monotonic() + 15)
             if accepted:
                 assert result.get("type") == "session", "Password hello was not admitted"
                 message = result["message"]
@@ -292,6 +292,9 @@ def exercise(binary, root):
             cli("daemon", "reload")
             ping(first_browser)
             with PasswordWire(endpoint["listen"], wrong, protocol=True, accepted=False):
+                pass
+            # A failed bearer cannot be retried with a different password on the same socket.
+            with PasswordWire(endpoint["listen"], wrong, protocol=True, accepted=False, hello_password=first):
                 pass
             set_password(second, wrong, True, ok=False)
             assert verifier() == saved

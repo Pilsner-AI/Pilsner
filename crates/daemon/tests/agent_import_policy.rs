@@ -68,6 +68,12 @@ async fn import_requires_local_authority_and_resolved_history_access() -> Result
     )
     .await?;
     let mut visitor = Client::connect(&url, Auth::Password(password.into())).await?;
+    assert_eq!(owner.info["features"]["importSessionWorkspaceScope"], true);
+    assert!(
+        visitor.info["features"]
+            .get("importSessionWorkspaceScope")
+            .is_none()
+    );
     let workspace = owner
         .request("workspace.create", json!({"cwd":checkout}))
         .await?;

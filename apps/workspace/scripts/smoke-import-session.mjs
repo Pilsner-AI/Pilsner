@@ -23,6 +23,7 @@ const cwd = join(root, "checkout");
 const endpointFile = join(home, "runtime/endpoint.json");
 const primary = "fixture-import-primary";
 const secondary = "fixture-import-secondary";
+const shared = "fixture-import-shared";
 for (const path of [home, cwd, join(root, "other")]) mkdirSync(path, { mode: 0o700 });
 const provider = fileURLToPath(new URL("./test-support/import-session-provider.py", import.meta.url));
 writeFileSync(join(home, "config.json"), JSON.stringify({
@@ -138,6 +139,7 @@ try {
     message.type === "fetch_recent_provider_sessions_request" && message.cwd === cwd &&
     message.providers?.includes("codex"));
   assert.ok(discovery, "Picker did not send a Codex request scoped to the checkout");
+  assert.equal(discovery.workspaceId, workspace.id);
   await expect.poll(() => received.some(message =>
     message.type === "fetch_recent_provider_sessions_response" &&
     message.payload.requestId === discovery.requestId)).toBe(true);
@@ -172,7 +174,7 @@ try {
   await sheet.getByTestId("import-session-show-all").click();
   await expect(row("fixture-other-directory")).toBeVisible();
   assert.ok(sent.slice(before).some(message =>
-    message.type === "fetch_recent_provider_sessions_request" && !message.cwd &&
+    message.type === "fetch_recent_provider_sessions_request" && !message.cwd && !message.workspaceId &&
     message.providers?.includes("codex")), "Show all did not request host-wide Codex sessions");
   await expect(row("fixture-private")).toHaveCount(0);
   await expect(row(primary)).toHaveCount(0);
@@ -220,13 +222,33 @@ try {
   await expect(user).toContainText("Find the new workspace fixture");
   await expect(assistant).toContainText("This transcript belongs to the new workspace.");
 
+  // Both workspaces now have the same canonical directory. A directory alone
+  // would be ambiguous; a cached listing must not silently choose the first one.
+  const sharedStart = sent.length;
+  await openPicker();
+  await expect(row(shared)).toBeVisible();
+  await expect(row(primary)).toHaveCount(0);
+  await expect(row(secondary)).toHaveCount(0);
+  assert.ok(sent.slice(sharedStart).some(message =>
+    message.type === "fetch_recent_provider_sessions_request" &&
+    message.cwd === cwd && message.workspaceId === fresh));
+  await row(shared).click();
+  await expect(sheet).toHaveCount(0, { timeout: 30_000 });
+  const sharedRestore = sent.slice(sharedStart).find(message => message.type === "import_agent_request");
+  assert.equal(sharedRestore?.workspaceId, fresh);
+  assert.equal(sharedRestore.providerHandleId, shared);
+  await expect.poll(() => received.find(message =>
+    message.payload.requestId === sharedRestore.requestId && message.payload.status === "agent_resumed"
+  )?.payload.agent.workspaceId).toBe(fresh);
+  await expect(assistant).toContainText("This transcript is in the selected workspace.");
+
   const calls = readFileSync(join(root, "provider-calls"), "utf8").trim().split("\n").map(line => JSON.parse(line));
   assert.ok(calls.some(call => call.method === "thread/list" && call.params.cwd === cwd));
   assert.ok(calls.some(call => call.method === "thread/list" && !("cwd" in call.params)));
   assert.deepEqual(calls.filter(call => call.method === "thread/read" && call.params.includeTurns)
-    .map(call => call.params.threadId), [primary, secondary]);
+    .map(call => call.params.threadId), [primary, secondary, shared]);
   assert.ok(calls.every(call => ["initialize", "initialized", "thread/list", "thread/read"].includes(call.method)));
-  console.log("PASS: scoped Codex picker, one-use owner ticket, imported transcript, reload, attached-session filtering, and new-workspace placement; no new turn.");
+  console.log("PASS: scoped Codex picker, owner ticket, restored history, reload, filtering, new workspace, and shared-checkout placement; no new turn.");
 } finally {
   try {
     if (browser) await browser.close();

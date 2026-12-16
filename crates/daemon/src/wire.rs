@@ -185,7 +185,7 @@ struct Admission {
 async fn authenticate(
     ws: &mut WebSocket,
     host: &Host,
-    upgrade: Option<password::Lease>,
+    upgrade: password::Upgrade,
 ) -> Result<Admission> {
     let hello = hello::receive(ws).await?;
     let auth = &hello["auth"];
@@ -209,15 +209,18 @@ async fn authenticate(
     let password_lease = if auth["kind"] == "password"
         && let Some(input) = auth["password"].as_str()
     {
-        if let Some(lease) = upgrade {
-            let matches = ws
-                .protocol()
-                .and_then(|p| p.to_str().ok())
-                .and_then(|p| p.strip_prefix("paseo.bearer."))
-                .is_some_and(|p| bool::from(p.as_bytes().ct_eq(input.as_bytes())));
-            (matches && matches!(lease.has_changed(), Ok(false))).then_some(lease)
-        } else {
-            host.password_login(input).await
+        match upgrade {
+            password::Upgrade::Verified(lease) => {
+                let matches = ws
+                    .protocol()
+                    .and_then(|p| p.to_str().ok())
+                    .and_then(|p| p.strip_prefix("paseo.bearer."))
+                    .is_some_and(|p| bool::from(p.as_bytes().ct_eq(input.as_bytes())));
+                (matches && matches!(lease.has_changed(), Ok(false))).then_some(lease)
+            }
+            // A rejected bearer is final for password auth on this socket.
+            password::Upgrade::Refused => None,
+            password::Upgrade::HelloOnly => host.password_login(input).await,
         }
     } else {
         None
@@ -341,6 +344,7 @@ async fn authenticate(
     }
     if origin == Origin::Local && !host.remote_listener {
         features["importSessionWorkspaceTarget"] = Value::Bool(true);
+        features["importSessionWorkspaceScope"] = Value::Bool(true);
         features["importSessionSearch"] = Value::Bool(true);
     }
     if crate::project_clone::SUPPORTED {
@@ -959,7 +963,7 @@ async fn handle(
     }
 }
 
-pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>, upgrade: Option<password::Lease>) {
+pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>, upgrade: password::Upgrade) {
     let mut stop = h.stop.subscribe();
     if *stop.borrow() {
         return;

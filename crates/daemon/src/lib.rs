@@ -168,17 +168,20 @@ async fn upgrade(State(host): State<Arc<Host>>, ws: WebSocketUpgrade) -> impl In
                 .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_|~".contains(&b))
         })
         .map(str::to_owned);
-    let lease = match offered.as_deref() {
-        Some(candidate) => host.password_login(candidate).await,
-        None => None,
+    let upgrade = match offered.as_deref() {
+        Some(candidate) => match host.password_login(candidate).await {
+            Some(lease) => password::Upgrade::Verified(lease),
+            None => password::Upgrade::Refused,
+        },
+        None => password::Upgrade::HelloOnly,
     };
     let protocol = offered
-        .filter(|_| lease.is_some())
+        .filter(|_| matches!(upgrade, password::Upgrade::Verified(_)))
         .map(|pw| format!("paseo.bearer.{pw}"));
     ws.protocols(protocol)
         .max_message_size(100 * 1024 * 1024)
         .max_frame_size(100 * 1024 * 1024)
-        .on_upgrade(move |socket| wire::session(socket, host, lease))
+        .on_upgrade(move |socket| wire::session(socket, host, upgrade))
 }
 
 pub async fn serve(home: PathBuf, listen: Option<String>, web: Option<PathBuf>) -> Result<()> {

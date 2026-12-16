@@ -94,12 +94,14 @@ function buildSessionsQueryRoot(serverId: string | null, cwd: string | null) {
 function buildSessionsQueryKey(input: {
   serverId: string | null;
   cwd: string | null;
+  workspaceId: string | null;
   query: string;
   limit: number;
   provider?: string;
 }): SessionsQueryKey {
   return [
     ...buildSessionsQueryRoot(input.serverId, input.cwd),
+    input.workspaceId,
     input.query,
     input.limit,
     ...(input.provider === undefined ? [] : [input.provider]),
@@ -113,18 +115,19 @@ function buildSessionsQueriesConfig(args: {
   client: RecentProviderSessionsClient | null;
   serverId: string | null;
   cwd: string | null;
+  workspaceId: string | null;
   query: string;
   limit: number;
   hostDisconnectedMessage?: string;
 }) {
   const { queryClient, providersToFetch, visible, client, serverId, cwd, query, limit } = args;
-  const { hostDisconnectedMessage } = args;
+  const { hostDisconnectedMessage, workspaceId } = args;
   if (providersToFetch === null) return [];
   const enabled = visible && Boolean(client);
   const previousLimit = previousPageLimit(limit);
   const defaultStaleTime = queryClient.getDefaultOptions().queries?.staleTime;
   return providersToFetch.map((provider) => {
-    const queryKey = buildSessionsQueryKey({ serverId, cwd, query, limit, provider });
+    const queryKey = buildSessionsQueryKey({ serverId, cwd, workspaceId, query, limit, provider });
     return queryOptions({
       queryKey,
       enabled,
@@ -138,7 +141,7 @@ function buildSessionsQueriesConfig(args: {
       placeholderData: () => {
         if (previousLimit === null) return undefined;
         const previous = queryClient.getQueryData<SessionsListing>(
-          buildSessionsQueryKey({ serverId, cwd, query, limit: previousLimit, provider }),
+          buildSessionsQueryKey({ serverId, cwd, workspaceId, query, limit: previousLimit, provider }),
         );
         return previous?.response ? { response: previous.response, requestError: null } : undefined;
       },
@@ -158,6 +161,7 @@ function buildSessionsQueriesConfig(args: {
           }
           const response = await client.fetchRecentProviderSessions({
             ...(cwd ? { cwd } : {}),
+            ...(workspaceId ? { workspaceId } : {}),
             providers: [provider],
             limit,
             ...(query ? { query } : {}),
@@ -529,6 +533,8 @@ export function ImportSessionSheet({
   const [selectedProvider, setSelectedProvider] = useState<string>(ALL_FILTER_VALUE);
 
   const scopeCwd = isShowingAllDirectories ? null : (cwd ?? null);
+  const supportsScope = useHostFeature(serverId, "importSessionWorkspaceScope");
+  const scopeId = scopeCwd && supportsScope ? (workspaceId ?? null) : null;
   const supportsSearch = useHostFeature(serverId, "importSessionSearch");
   const query = useDebouncedValue(supportsSearch ? searchInput : "", SEARCH_DEBOUNCE_MS).trim();
 
@@ -538,14 +544,14 @@ export function ImportSessionSheet({
     setSearchInput("");
   }, [visible]);
 
-  const [page, setPage] = useState({ cwd: scopeCwd, query, limit: PER_PROVIDER_LIMIT });
+  const [page, setPage] = useState({ cwd: scopeCwd, scopeId, query, limit: PER_PROVIDER_LIMIT });
   let pageLimit = page.limit;
-  const pageScopeChanged = page.cwd !== scopeCwd || page.query !== query;
+  const pageScopeChanged = page.cwd !== scopeCwd || page.scopeId !== scopeId || page.query !== query;
   // Reset before React Query observes the new scope. An effect starts a request
   // at the previous scope's larger limit before resetting it to page one.
   if (pageScopeChanged) {
     pageLimit = PER_PROVIDER_LIMIT;
-    setPage({ cwd: scopeCwd, query, limit: PER_PROVIDER_LIMIT });
+    setPage({ cwd: scopeCwd, scopeId, query, limit: PER_PROVIDER_LIMIT });
   }
 
   const { entries: snapshotEntries, supportsSnapshot } = useProvidersSnapshot(serverId, {
@@ -583,11 +589,12 @@ export function ImportSessionSheet({
         client,
         serverId,
         cwd: scopeCwd,
+        workspaceId: scopeId,
         query,
         limit: pageLimit,
         hostDisconnectedMessage: t("workspace.terminal.hostDisconnected"),
       }),
-    [queryClient, providersToFetch, visible, client, serverId, scopeCwd, query, pageLimit, t],
+    [queryClient, providersToFetch, visible, client, serverId, scopeCwd, scopeId, query, pageLimit, t],
   );
 
   const queries = useQueries({ queries: queriesConfig });
@@ -729,8 +736,9 @@ export function ImportSessionSheet({
         ...(target.newWorkspace ? { newWorkspace: true } : {}),
       });
       // A pending import keeps the listing and navigation from the host it was sent to.
+      // Attached sessions disappear from all workspaces and the host-wide listing.
       void queryClient.invalidateQueries({
-        queryKey: sessionsQueryRoot,
+        queryKey: ["recent-provider-sessions", serverId],
         refetchType: "none",
       });
       onClose();
@@ -772,13 +780,14 @@ export function ImportSessionSheet({
         queryKey: buildSessionsQueryKey({
           serverId,
           cwd: scopeCwd,
+          workspaceId: scopeId,
           query,
           limit: pageLimit,
           provider,
         }),
       });
     },
-    [pageLimit, query, queryClient, scopeCwd, serverId],
+    [pageLimit, query, queryClient, scopeCwd, scopeId, serverId],
   );
 
   const handleShowAll = useCallback(() => setIsShowingAllDirectories(true), []);

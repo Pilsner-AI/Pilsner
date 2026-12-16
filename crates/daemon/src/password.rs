@@ -75,6 +75,12 @@ impl Verifier {
 pub(super) type FileRevision = Option<Zeroizing<[u8; 32]>>;
 pub(super) type Lease = watch::Receiver<FileRevision>;
 
+pub(super) enum Upgrade {
+    HelloOnly,
+    Refused,
+    Verified(Lease),
+}
+
 // This in-memory change marker is never accepted as a login credential.
 pub(super) fn revision(secret: &str) -> Zeroizing<[u8; 32]> {
     use sha2::{Digest, Sha256};
