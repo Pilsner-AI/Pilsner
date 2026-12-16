@@ -34,7 +34,14 @@ pub(crate) fn normalize(source: Source, raw: &Value) -> Value {
             }
             zai(raw, &mut out);
         }
-        Source::OpenrouterHost => router(raw, &mut out),
+        Source::OpenrouterHost => router(
+            raw,
+            &mut out,
+            raw["data"].get("total_credits").is_some() && raw["data"].get("total_usage").is_some(),
+        ),
+        Source::OpencodeGo if raw.get("product").is_some() || raw.get("access").is_some() => {
+            return go_console(raw);
+        }
         Source::OpencodeGo => go(raw, &mut out),
     }
     out.finish()
@@ -941,9 +948,30 @@ fn zai(raw: &Value, out: &mut Output) {
     }
 }
 
-fn router(raw: &Value, out: &mut Output) {
+pub(crate) fn router_native(raw: &Value, credits: bool) -> Value {
+    let fields: &[&str] = if credits {
+        &["total_credits", "total_usage"]
+    } else {
+        &["usage_daily", "usage_weekly", "usage_monthly"]
+    };
+    if fields
+        .iter()
+        .any(|key| raw["data"][*key].as_f64().is_none())
+    {
+        return json!({"status":"error","error":"OpenRouter returned invalid usage data."});
+    }
+    let mut output = Output::default();
+    router(raw, &mut output, credits);
+    output.finish()
+}
+
+fn router(raw: &Value, out: &mut Output, credits: bool) {
     let data = &raw["data"];
-    if let Some((limit, used)) = number(&data["total_credits"]).zip(number(&data["total_usage"])) {
+    if credits {
+        let Some((limit, used)) = number(&data["total_credits"]).zip(number(&data["total_usage"]))
+        else {
+            return;
+        };
         let left = limit - used;
         out.balance(
             "credits",
@@ -984,6 +1012,67 @@ fn router(raw: &Value, out: &mut Output) {
             );
         }
     }
+}
+
+pub(crate) fn go_no_subscription() -> Value {
+    json!({"status":"unavailable","problem":{
+        "kind":"no_quota","detail":"No active OpenCode Go subscription"
+    }})
+}
+
+pub(crate) fn go_console(raw: &Value) -> Value {
+    if !raw.is_object() {
+        return json!({"status":"error","error":"OpenCode Go Console returned invalid usage data."});
+    }
+    if !matches!(raw["product"].as_str(), Some("go" | "go-plus" | "go-teams"))
+        || raw["access"].is_null()
+    {
+        return go_no_subscription();
+    }
+    let mut out = Output::default();
+    for (field, id, label, short) in [
+        ("fiveHour", "rolling", "Rolling", ""),
+        ("week", "weekly", "Weekly", "wk"),
+        ("month", "monthly", "Monthly", "mo"),
+    ] {
+        let meter = &raw["access"]["meters"][field];
+        let (Some(used), Some(total), Some(reset)) = (
+            number(&meter["usedMicroCents"]).filter(|value| *value >= 0.),
+            number(&meter["limitMicroCents"]).filter(|value| *value > 0.),
+            stamp(&meter["resetsAt"]),
+        ) else {
+            continue;
+        };
+        out.window(
+            id,
+            label,
+            Window {
+                used: Some((used / total * 100.).min(100.)),
+                resets: Some(reset),
+                short: Some(short.into()),
+                ..Window::default()
+            },
+        );
+    }
+    if out.windows.is_empty() {
+        return json!({"status":"error","error":"OpenCode Go Console returned no readable meters."});
+    }
+    out.plan = Some("Go".into());
+    out.finish()
+}
+
+pub(crate) fn go_usage_native(raw: &Value) -> Value {
+    if ["rolling", "weekly", "monthly"].iter().any(|id| {
+        let value = &raw["usage"][*id];
+        !matches!(value["status"].as_str(), Some("ok" | "rate-limited"))
+            || value["percent"].as_f64().is_none()
+            || stamp(&value["resetsAt"]).is_none()
+    }) {
+        return json!({"status":"error","error":"OpenCode Go returned invalid usage data."});
+    }
+    let mut out = Output::default();
+    go(raw, &mut out);
+    out.finish()
 }
 
 fn go(raw: &Value, out: &mut Output) {

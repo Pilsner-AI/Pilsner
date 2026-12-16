@@ -791,3 +791,41 @@ async fn omp_and_amp_snapshots_handle_balance_only_and_missing_summary_cases() {
     assert_eq!(omp[2]["id"], "third");
     assert!(omp[2].get("summary").is_none());
 }
+
+#[tokio::test]
+async fn go_and_router_accounts_keep_their_models_and_quota_units_separate() {
+    let home = TempDir::new().unwrap();
+    configure(
+        &home,
+        json!([
+            {"source":"opencode-go","key":"workspace","provider":"opencode","models":["opencode-go/example"],
+             "fixture":{"product":"go","access":{"meters":{"week":{
+                "usedMicroCents":1290,"limitMicroCents":10000,"resetsAt":"2027-01-02T00:00:00Z"
+             }}}}},
+            {"source":"openrouter-host","key":"credits","provider":"opencode","models":["openrouter/example"],
+             "fixture":{"data":{"total_credits":20,"total_usage":5}}}
+        ]),
+    );
+    let service = UsageService::new(home.path(), true);
+    let targets =
+        ["openrouter/example", "opencode-go/example", "other/example"].map(|model| ProfileTarget {
+            provider: "opencode".into(),
+            model: Some(model.into()),
+        });
+    let reports = service.for_profiles(&targets).await;
+    assert_eq!(reports.len(), 2);
+    let go = reports
+        .iter()
+        .find(|r| r.id == "opencode-go:workspace")
+        .unwrap();
+    assert_eq!(go.targets, [1]);
+    assert!((go.report["windows"][0]["usedPct"].as_f64().unwrap() - 12.9).abs() < 1e-9);
+    assert!(go.report["balances"].as_array().is_none_or(Vec::is_empty));
+    let router = reports
+        .iter()
+        .find(|r| r.id == "openrouter-host:credits")
+        .unwrap();
+    assert_eq!(router.targets, [0]);
+    assert_eq!(router.report["balances"][0]["unit"], "usd");
+    assert_eq!(router.report["balances"][0]["remaining"], 15.0);
+}

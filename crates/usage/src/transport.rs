@@ -5,6 +5,39 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 const BODY_LIMIT: usize = 512 * 1024;
+const GO_CONSOLE: &str = "https://opencode.ai/console/api/go/status";
+
+#[derive(Clone, Copy)]
+enum Payload {
+    Provider(Source, Option<Meter>),
+    GoConsole,
+}
+
+impl From<Source> for Payload {
+    fn from(source: Source) -> Self {
+        Self::Provider(source, None)
+    }
+}
+
+impl Payload {
+    fn source(self) -> Source {
+        match self {
+            Self::Provider(source, _) => source,
+            Self::GoConsole => Source::OpencodeGo,
+        }
+    }
+
+    fn parse(self, data: &Value) -> Value {
+        match self {
+            Self::Provider(Source::OpenrouterHost, meter) => {
+                normalize::router_native(data, matches!(meter, Some(Meter::Credits)))
+            }
+            Self::Provider(Source::OpencodeGo, _) => normalize::go_usage_native(data),
+            Self::GoConsole => normalize::go_console(data),
+            Self::Provider(source, _) => normalize::normalize(source, data),
+        }
+    }
+}
 
 pub(crate) fn endpoint(source: Source, meter: Option<Meter>) -> Option<&'static str> {
     Some(match (source, meter) {
@@ -57,14 +90,32 @@ pub(crate) async fn fetch(
     let Some(url) = endpoint(source, native.meter) else {
         return error("Native usage is unsupported for this source.");
     };
-    fetch_at(client, source, url, &token).await
+    if source == Source::OpencodeGo {
+        return fetch_go(client, GO_CONSOLE, url, &token).await;
+    }
+    fetch_at(client, Payload::Provider(source, native.meter), url, &token).await
 }
 
-async fn fetch_at(client: &Client, source: Source, url: &str, token: &str) -> Value {
-    let Ok(response) = request(client, source, url, token).send().await else {
+async fn fetch_go(client: &Client, console: &str, usage: &str, token: &str) -> Value {
+    let console = tokio::time::timeout(
+        Duration::from_secs(3),
+        fetch_at(client, Payload::GoConsole, console, token),
+    )
+    .await;
+    if let Ok(report) = console
+        && report["status"] == "available"
+    {
+        return report;
+    }
+    fetch_at(client, Source::OpencodeGo, usage, token).await
+}
+
+async fn fetch_at(client: &Client, payload: impl Into<Payload>, url: &str, token: &str) -> Value {
+    let payload = payload.into();
+    let Ok(response) = request(client, payload.source(), url, token).send().await else {
         return error("Usage HTTPS request failed or timed out.");
     };
-    read(source, response, token).await
+    read(payload, response, token).await
 }
 
 fn request(client: &Client, source: Source, url: &str, token: &str) -> reqwest::RequestBuilder {
@@ -95,8 +146,14 @@ fn request(client: &Client, source: Source, url: &str, token: &str) -> reqwest::
     }
 }
 
-async fn read(source: Source, mut response: reqwest::Response, token: &str) -> Value {
+async fn read(payload: Payload, mut response: reqwest::Response, token: &str) -> Value {
+    let source = payload.source();
     let status = response.status();
+    if matches!(payload, Payload::Provider(Source::OpencodeGo, _))
+        && status == StatusCode::FORBIDDEN
+    {
+        return normalize::go_no_subscription();
+    }
     if matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
         return json!({"status":"unavailable","problem":{"kind":"rejected","status":status.as_u16()}});
     }
@@ -137,7 +194,7 @@ async fn read(source: Source, mut response: reqwest::Response, token: &str) -> V
             if source == Source::Kimi && normalize::kimi_echoes_credential(&body, token) {
                 return error("Usage API returned an unsafe response.");
             }
-            let report = normalize::normalize(source, &body);
+            let report = payload.parse(&body);
             let echoed = match source {
                 Source::Copilot | Source::Zai => echoes_report_credential(&report, token),
                 // MiniMax uses model_name verbatim in both the window ID and label.
@@ -267,6 +324,124 @@ mod tests {
         .await;
         assert_eq!(oversized["error"], "Usage response exceeds the size limit.");
     }
+    #[test]
+    fn router_selected_meter_controls_native_projection_and_units() {
+        let body = json!({"data":{
+            "usage_daily":0.125,"usage_weekly":2,"usage_monthly":3,
+            "total_credits":10,"total_usage":12
+        }});
+        let key = Payload::Provider(Source::OpenrouterHost, None).parse(&body);
+        assert_eq!(key["balances"][0]["used"], 0.125);
+        assert_eq!(key["balances"][0]["unit"], "usd");
+        assert_eq!(key["balances"].as_array().unwrap().len(), 3);
+        let credits = Payload::Provider(Source::OpenrouterHost, Some(Meter::Credits)).parse(&body);
+        assert_eq!(credits["balances"][0]["remaining"], -2.0);
+        assert_eq!(credits["balances"][0]["tone"], "danger");
+        assert_eq!(credits["balances"][0]["unit"], "usd");
+        assert!(credits["balances"][0].get("used").is_none());
+        let wrong = json!({"data":{"usage_daily":0.1,"usage_weekly":2,"usage_monthly":3}});
+        assert_eq!(
+            Payload::Provider(Source::OpenrouterHost, Some(Meter::Credits)).parse(&wrong),
+            error("OpenRouter returned invalid usage data.")
+        );
+        let missing = json!({"data":{"usage_daily":0.1,"usage_weekly":2}});
+        assert_eq!(
+            Payload::Provider(Source::OpenrouterHost, Some(Meter::Key)).parse(&missing),
+            error("OpenRouter returned invalid usage data.")
+        );
+    }
+
+    async fn scripted_go(steps: &[(&'static str, &'static str, &'static str)]) -> Value {
+        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let addr = listener.local_addr().unwrap();
+        let steps = steps.to_vec();
+        let server = tokio::spawn(async move {
+            for (path, status, body) in steps {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut received = Vec::new();
+                while !received.ends_with(b"\r\n\r\n") {
+                    assert!(received.len() < 4096);
+                    received.push(socket.read_u8().await.unwrap());
+                }
+                let text = String::from_utf8(received).unwrap().to_ascii_lowercase();
+                assert!(text.starts_with(&format!("get {path} http/1.1\r\n")));
+                assert!(text.contains("\r\nauthorization: bearer fixture-secret\r\n"));
+                assert!(!text.contains("x-org-id"));
+                socket.write_all(format!(
+                    "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}", body.len()
+                ).as_bytes()).await.unwrap();
+                socket.shutdown().await.unwrap();
+            }
+        });
+        let report = fetch_go(
+            &client_builder().build().unwrap(),
+            &format!("http://{addr}/console"),
+            &format!("http://{addr}/usage"),
+            FIXTURE_TOKEN,
+        )
+        .await;
+        server.await.unwrap();
+        report
+    }
+
+    #[tokio::test]
+    async fn opencode_go_console_precision_and_fallback_match_workspace_key() {
+        assert_eq!(GO_CONSOLE, "https://opencode.ai/console/api/go/status");
+        assert_eq!(
+            endpoint(Source::OpencodeGo, None),
+            Some("https://opencode.ai/zen/go/v1/usage")
+        );
+        let result = scripted_go(&[("/console", "200 OK", r#"{
+            "product":"go-teams","access":{"meters":{
+                "fiveHour":{"limitMicroCents":"10000","usedMicroCents":"1234","resetsAt":"2027-01-02T00:00:00Z"},
+                "week":{"limitMicroCents":0,"usedMicroCents":5,"resetsAt":"2027-01-02T00:00:00Z"},
+                "month":{"limitMicroCents":100,"usedMicroCents":900,"resetsAt":"2027-01-31T00:00:00Z"}
+            }},"private":"fixture-secret"
+        }"#)]).await;
+        assert_eq!(result["planLabel"], "Go");
+        assert_eq!(result["windows"][0]["id"], "rolling");
+        assert!((result["windows"][0]["usedPct"].as_f64().unwrap() - 12.34).abs() < 1e-9);
+        assert_eq!(result["windows"][1]["id"], "monthly");
+        assert_eq!(result["windows"][1]["usedPct"], 100.0);
+        assert!(!result.to_string().contains(FIXTURE_TOKEN));
+        let fallback = scripted_go(&[
+            (
+                "/console",
+                "200 OK",
+                r#"{"product":"go","access":{"meters":{"week":{"limitMicroCents":0}}}}"#,
+            ),
+            (
+                "/usage",
+                "200 OK",
+                r#"{"usage":{
+                "rolling":{"status":"ok","percent":12,"resetsAt":"2027-01-03T00:00:00Z"},
+                "weekly":{"status":"ok","percent":2,"resetsAt":"2027-01-04T00:00:00Z"},
+                "monthly":{"status":"ok","percent":1,"resetsAt":"2027-01-31T00:00:00Z"}
+            }}"#,
+            ),
+        ])
+        .await;
+        assert_eq!(fallback["windows"].as_array().unwrap().len(), 3);
+        assert_eq!(fallback["windows"][0]["usedPct"], 12.0);
+        let inactive = scripted_go(&[
+            ("/console", "401 Unauthorized", FIXTURE_TOKEN),
+            ("/usage", "403 Forbidden", FIXTURE_TOKEN),
+        ])
+        .await;
+        assert_eq!(inactive, normalize::go_no_subscription());
+        let rejected = scripted_go(&[
+            ("/console", "503 Service Unavailable", FIXTURE_TOKEN),
+            ("/usage", "401 Unauthorized", FIXTURE_TOKEN),
+        ])
+        .await;
+        assert_eq!(
+            rejected,
+            json!({"status":"unavailable","problem":{"kind":"rejected","status":401}})
+        );
+    }
+
     #[test]
     fn minimax_native_pins_the_two_coding_plan_regions() {
         for (meter, url) in [
