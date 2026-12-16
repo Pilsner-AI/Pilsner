@@ -12,7 +12,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M2.01, M2.20 Repository picker | Pending | Coordinator | Recent repositories, search, SSH selection, private ranking and denial passed on Linux with synthetic gh. Qualify a live test account and native clients. |
 | M2.05, M2.17 Agent reload | Pending | Coordinator | Scoped CLI, interruption, held queue, concurrent graphical recovery and plain text Codex suffix passed. Qualify native accounts, tool-rich and other provider histories. |
 | M2.17 Agent run | Active | Coordinator, CLI and journey workers | Add scoped launch, explicit output, title, label and wait deadline support with raw receipt compatibility; verify denial and keyed replay. |
-| M2.20 Watch storage | Active | Coordinator | Move checkpoint disk waits off async workers. Verify ordering, cancellation, restart and unsubscribe. |
+| M2.20 Watch storage | Verified locally | Coordinator | Durable writes retain the guard after caller cancellation. Linux journey, restart, unsubscribe, cancellation test and strict Clippy passed. |
 | M0.08 CI | Active | Coordinator | Main e5487c9 passed all ten jobs in run 49857256448 after the tunnel fixture fix. Verify subsequent pushes. |
 | M5.16 Hub CLI | Pending | Coordinator | Local sign-in, interactive runs, guided mode selection, exact connector grants and restart passed. Qualify native providers, legacy workflows and live services. |
 | M5.03, M5.04 Hub enrollment | Pending | Coordinator | One-use tokens, permission revisions, job interruption, stale connector exit and lost replies passed on Linux. Qualify remote targets, upstream daemon socket and other OS credential stores. |

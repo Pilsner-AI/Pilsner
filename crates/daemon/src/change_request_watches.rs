@@ -9,7 +9,7 @@ use std::{
     io::{Read, Write},
     path::Path,
 };
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedMutexGuard, Semaphore};
 
 const SUBSCRIBE: &str = "mcp.change_request.subscribe";
 const UNSUBSCRIBE: &str = "mcp.change_request.unsubscribe";
@@ -133,9 +133,12 @@ struct Watch {
     sample: u64,
 }
 
+type WatchRows = Result<Vec<Watch>>;
+type WatchGuard = OwnedMutexGuard<WatchRows>;
+
 pub(super) struct Watches {
     path: PathBuf,
-    rows: Mutex<Result<Vec<Watch>>>,
+    rows: Arc<Mutex<WatchRows>>,
     samples: std::sync::atomic::AtomicU64,
     reads: Semaphore,
 }
@@ -154,7 +157,7 @@ impl Watches {
             .unwrap_or(0);
         Self {
             path,
-            rows: Mutex::new(rows),
+            rows: Arc::new(Mutex::new(rows)),
             samples: std::sync::atomic::AtomicU64::new(count.saturating_add(1)),
             reads: Semaphore::new(4),
         }
@@ -185,15 +188,41 @@ impl Watches {
         Ok(rows)
     }
 
-    fn save(&self, rows: &mut Vec<Watch>, next: Vec<Watch>) -> Result<()> {
+    async fn save(
+        &self,
+        mut state: WatchGuard,
+        next: Vec<Watch>,
+        source: Option<(&Arc<Host>, &ForgeBridge)>,
+    ) -> Result<WatchGuard> {
+        let path = self.path.clone();
+        let source = source.map(|(host, bridge)| (Arc::clone(host), bridge.clone()));
+        // The blocking task owns the lock until publication, even if its waiter is cancelled.
+        tokio::task::spawn_blocking(move || {
+            // Keep configuration changes ordered with publication, including on cancellation.
+            let _settings = if let Some((host, bridge)) = &source {
+                let settings = host.config.blocking_read();
+                ensure!(
+                    settings.forge.same_configuration(bridge),
+                    "forge configuration changed; retry the watch"
+                );
+                Some(settings)
+            } else {
+                None
+            };
+            Self::write(&path, available(&mut state)?, next)?;
+            Ok(state)
+        })
+        .await
+        .context("watch checkpoint writer stopped")?
+    }
+
+    fn write(path: &Path, rows: &mut Vec<Watch>, next: Vec<Watch>) -> Result<()> {
         let bytes = serde_json::to_vec(&next)?;
         ensure!(
             bytes.len() as u64 <= MAX_FILE,
             "watch state exceeds its size limit"
         );
-        let tmp = self
-            .path
-            .with_extension(uuid::Uuid::new_v4().simple().to_string());
+        let tmp = path.with_extension(uuid::Uuid::new_v4().simple().to_string());
         let result = (|| {
             let mut opts = fs::OpenOptions::new();
             opts.write(true).create_new(true);
@@ -206,7 +235,7 @@ impl Watches {
             f.write_all(&bytes)?;
             f.sync_all()?;
             drop(f);
-            fs::rename(&tmp, &self.path)?;
+            fs::rename(&tmp, path)?;
             Ok::<_, anyhow::Error>(())
         })();
         if result.is_err() {
@@ -217,7 +246,7 @@ impl Watches {
         // directory sync reports an error.
         *rows = next;
         #[cfg(unix)]
-        fs::File::open(self.path.parent().context("missing data directory")?)?.sync_all()?;
+        fs::File::open(path.parent().context("missing data directory")?)?.sync_all()?;
         Ok(())
     }
 }
@@ -325,7 +354,7 @@ impl Host {
         let address = WatchAddress::parse(&args.url)?;
         let cwd = self.watch_workspace(actor, &scope, method).await?;
         if method == UNSUBSCRIBE {
-            let mut state = self.watches.rows.lock().await;
+            let mut state = self.watches.rows.clone().lock_owned().await;
             let rows = available(&mut state)?;
             if let Some(watch) = rows
                 .iter()
@@ -335,7 +364,7 @@ impl Host {
                 self.withdraw_watch(&watch).await?;
                 let mut next = rows.clone();
                 next.retain(|entry| entry.id != watch.id);
-                self.watches.save(rows, next)?;
+                drop(self.watches.save(state, next, None).await?);
                 return Ok(json!({"url":watch.url,"removed":true}));
             }
             drop(state);
@@ -366,7 +395,7 @@ impl Host {
             bridge.watch_snapshot(&repo, &cwd, address.number),
         )
         .await;
-        let mut state = self.watches.rows.lock().await;
+        let mut state = self.watches.rows.clone().lock_owned().await;
         let rows = available(&mut state)?;
         self.watch_workspace(actor, &scope, method).await?;
         self.authorize_watch_read(actor, &scope, &url, address.number)?;
@@ -375,6 +404,7 @@ impl Host {
             settings.forge.same_configuration(&bridge),
             "forge configuration changed; retry the watch"
         );
+        drop(settings);
         let existing = rows
             .iter()
             .position(|watch| watch.scope == scope && watch.url == url);
@@ -405,7 +435,11 @@ impl Host {
                         observe(watch, snapshot);
                     }
                     watch.sample = sample;
-                    self.watches.save(rows, next)?;
+                    drop(
+                        self.watches
+                            .save(state, next, Some((self, &bridge)))
+                            .await?,
+                    );
                 } else if result["subscribed"] == true {
                     ensure!(
                         rows.len() < MAX_WATCHES,
@@ -428,7 +462,11 @@ impl Host {
                     };
                     let mut next = rows.clone();
                     next.push(watch);
-                    self.watches.save(rows, next)?;
+                    drop(
+                        self.watches
+                            .save(state, next, Some((self, &bridge)))
+                            .await?,
+                    );
                 }
                 Ok(result)
             }
@@ -515,7 +553,7 @@ impl Host {
             None
         };
 
-        let mut state = self.watches.rows.lock().await;
+        let mut state = self.watches.rows.clone().lock_owned().await;
         let rows = available(&mut state)?;
         let Some(index) = rows.iter().position(|watch| watch.id == baseline.id) else {
             return Ok(());
@@ -527,6 +565,7 @@ impl Host {
             settings.forge.same_configuration(&bridge),
             "forge configuration changed; retry the watch"
         );
+        drop(settings);
         // An overlapping subscribe can already have committed a newer observation.
         if rows[index].sample < sample
             && let Some(fresh) = fresh
@@ -534,13 +573,15 @@ impl Host {
             let mut next = rows.clone();
             next[index].sample = sample;
             if observe(&mut next[index], fresh) {
-                self.watches.save(rows, next)?;
+                state = self
+                    .watches
+                    .save(state, next, Some((self, &bridge)))
+                    .await?;
             } else {
                 rows[index].sample = sample;
             }
         }
-        drop(settings);
-        let mut next = rows.clone();
+        let mut next = available(&mut state)?.clone();
         let mut wake = None;
         let mut dirty = false;
         let now = timestamp();
@@ -589,11 +630,11 @@ impl Host {
             dirty = true;
         }
         let saved = if dirty {
-            self.watches.save(rows, next)
+            self.watches.save(state, next, None).await.map(drop)
         } else {
+            drop(state);
             Ok(())
         };
-        drop(state);
         if let Some(agent) = wake {
             self.queue_changed(&agent.id);
             if let Err(error) = self.kick(agent).await {
@@ -778,4 +819,39 @@ fn observe(watch: &mut Watch, snapshot: WatchSnapshot) -> bool {
     }
     watch.status = next;
     changed
+}
+
+#[test]
+fn abandoned_checkpoint_still_owns_publication_until_the_write_finishes() -> Result<()> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .max_blocking_threads(1)
+        .enable_time()
+        .build()?;
+    runtime.block_on(async {
+        let home = tempfile::tempdir()?;
+        fs::create_dir(home.path().join("data"))?;
+        let watches = Watches::open(home.path());
+        let guard = watches.rows.clone().lock_owned().await;
+        let (started, ready) = tokio::sync::oneshot::channel();
+        let (release, hold) = std::sync::mpsc::channel();
+        // Keep the only blocking thread busy until after the initiating
+        // future has been dropped, as when a client disconnects.
+        let blocker = tokio::task::spawn_blocking(move || {
+            let _ = started.send(());
+            hold.recv_timeout(Duration::from_secs(10))
+        });
+        ready.await?;
+        {
+            let save = watches.save(guard, Vec::new(), None);
+            tokio::pin!(save);
+            assert!(futures_util::poll!(&mut save).is_pending());
+        }
+        assert!(watches.rows.try_lock().is_err());
+        assert!(!watches.path.exists());
+        release.send(())?;
+        blocker.await??;
+        let _guard = tokio::time::timeout(Duration::from_secs(20), watches.rows.lock()).await?;
+        assert_eq!(fs::read(&watches.path)?, b"[]");
+        Ok(())
+    })
 }

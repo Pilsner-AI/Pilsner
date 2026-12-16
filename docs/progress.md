@@ -5,6 +5,13 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+The Linux forge watch journey passed admission, deduplication, checks,
+restart and unsubscribe (watch-storage-01.log). A single-thread test
+delayed disk publication, cancelled the initiating future and proved
+that a second reader could acquire the lock only after the file was
+published (watch-cancellation-01.log). Strict daemon Clippy passed in
+watch-strict-02.log. Live forge and native OS qualification remain open.
+
 The static site at https://pilsner.app grew from nine pages in production
 03 (5140363b-f26d-40cd-9eb5-2164f905e7d7) to 45 in production 04
 (67477f34-cd8c-4cd3-a844-cfd7e535fe03). The comparison finder covers
