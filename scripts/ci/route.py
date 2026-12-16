@@ -33,6 +33,7 @@ def select(paths):
             enable("core", "export")
             if path in {
                 "tests/index_journey.py", "tests/project_suggestions_journey.py",
+                "tests/project_clone_journey.py",
                 "tests/cli_deadlines.py", "tests/rewind_provider.py",
                 "tests/mcp_voice_journey.py", "tests/dictation_journey.py",
                 "tests/live_voice_journey.py", "tests/mcp_fixture.py",

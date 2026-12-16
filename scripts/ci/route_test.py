@@ -22,9 +22,14 @@ class Routing(unittest.TestCase):
         self.assertEqual(result["private"], ["issuer", "billing"])
         self.assertFalse(result["billing_web"])
 
-    def test_index_journey_requires_the_node_enabled_job(self):
-        self.assertTrue(select(["tests/index_journey.py"])["web"])
-        self.assertTrue(select(["tests/project_suggestions_journey.py"])["web"])
+    def test_node_journeys_run_in_the_node_enabled_job(self):
+        scripts = Path(__file__).resolve().parent
+        for name in ("index", "project_suggestions", "project_clone"):
+            path = f"tests/{name}_journey.py"
+            with self.subTest(path=path):
+                self.assertTrue(select([path])["web"])
+                self.assertIn(path, (scripts / "web.sh").read_text())
+                self.assertNotIn(path, (scripts / "rust.sh").read_text())
 
     def test_rust_compiler_matches_build_and_deployment_images(self):
         root = Path(__file__).resolve().parents[2]
