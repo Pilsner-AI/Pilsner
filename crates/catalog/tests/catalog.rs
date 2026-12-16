@@ -118,7 +118,7 @@ with Path('muse-requests').open('a') as log: log.write('eof\n')
             .iter()
             .map(|m| m.id.as_str())
             .collect::<Vec<_>>(),
-        ["onRequest", "promptUnmatched", "denyUnmatched", "allowAll"]
+        ["onRequest", "promptUnmatched", "denyUnmatched"]
     );
     assert_eq!(found.models[0].provider, "team-muse");
     assert_eq!(found.models[0].id, "meta/fixture");
@@ -206,6 +206,7 @@ fn muse_launch_maps_known_approval_modes_without_inserting_trust_or_sandbox_flag
     assert_eq!(ask.muse_mode.as_deref(), Some("promptUnmatched"));
     assert_eq!(ask.args, ["--owner-wrapper", "--owner-mode-arg"]);
     assert!(launch(Some("invented".into())).is_err());
+    assert!(launch(Some("allowAll".into())).is_err());
 }
 
 #[test]

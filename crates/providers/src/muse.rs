@@ -32,9 +32,6 @@ pub(crate) fn validate(request: &LaunchRequest) -> Result<(), ProviderError> {
         }
         return Ok(());
     }
-    if !request.images.is_empty() {
-        return Err(ProviderError::Unsupported("Muse image prompts"));
-    }
     if request.acp_mode.is_some() {
         return Err(ProviderError::Unsupported("ACP mode for Muse"));
     }

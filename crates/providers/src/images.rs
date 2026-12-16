@@ -24,7 +24,7 @@ impl Provider {
         if images.is_empty() {
             return Ok(());
         }
-        if self == Self::OpenCode {
+        if matches!(self, Self::OpenCode | Self::Muse) {
             return Err(ProviderError::Unsupported("image prompts"));
         }
         let invalid = || ProviderError::Protocol("Invalid prompt image".into());

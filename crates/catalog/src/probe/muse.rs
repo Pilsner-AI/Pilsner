@@ -1,11 +1,10 @@
 //! Catalog-only Muse MSP exchange; it never creates a session.
 use super::{Discovered, MAX_ENTRIES, Model, Rpc, ThinkingOption, text};
 use anyhow::{Context, Result, ensure};
+use pilsner_providers::MUSE_MSP_FINGERPRINT;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
-// Pinned MSP schema used by the Muse provider transport.
-const FINGERPRINT: &str = "sha256:e0e163db6ccf00dbe68402ce55d6319b3edc33c421f31e9583b587b2de8a118f";
 const EFFORTS: &[&str] = &[
     "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
 ];
@@ -20,7 +19,7 @@ pub(super) async fn catalog(provider: &str, rpc: &mut Rpc) -> Result<Discovered>
         )
         .await?;
     ensure!(
-        response["schema"]["fingerprint"] == FINGERPRINT,
+        response["schema"]["fingerprint"] == MUSE_MSP_FINGERPRINT,
         "Muse MSP schema is unsupported"
     );
     rpc.send(json!({"jsonrpc":"2.0","method":"initialized","params":{}}))

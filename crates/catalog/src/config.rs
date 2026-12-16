@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, ensure};
-use pilsner_providers::Provider;
+use pilsner_providers::{AcpDialect, Provider};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::PathBuf, time::Duration};
 
@@ -56,6 +56,8 @@ pub struct ModeConfig {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Profile {
     pub adapter: Adapter,
+    #[serde(skip)]
+    pub acp_dialect: AcpDialect,
     pub command: PathBuf,
     pub label: Option<String>,
     pub description: Option<String>,
@@ -85,6 +87,7 @@ impl Profile {
     pub fn new(adapter: Adapter, command: impl Into<PathBuf>) -> Self {
         Self {
             adapter,
+            acp_dialect: AcpDialect::Standard,
             command: command.into(),
             label: None,
             description: None,
@@ -108,6 +111,10 @@ impl Profile {
         );
         validate_args(&self.args)?;
         validate_args(&self.probe_args)?;
+        ensure!(
+            self.acp_dialect == AcpDialect::Standard || self.adapter == Adapter::Acp,
+            "ACP dialect requires an ACP profile"
+        );
         ensure!(
             self.acp_boolean_options.is_empty() || self.adapter == Adapter::Acp,
             "acpBooleanOptions requires an ACP provider"

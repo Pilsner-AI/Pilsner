@@ -98,6 +98,15 @@ impl std::str::FromStr for Provider {
     }
 }
 
+/// First-party protocol quirks selected by the configured adapter, never by model output.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AcpDialect {
+    #[default]
+    Standard,
+    Antigravity,
+    Hoplite,
+}
+
 #[derive(Clone)]
 pub struct LaunchRequest {
     pub provider: Provider,
@@ -110,7 +119,9 @@ pub struct LaunchRequest {
     pub images: Vec<PromptImage>,
     pub model: Option<String>,
     /// Native preferences used only by the ACP adapter.
+    pub acp_dialect: AcpDialect,
     pub acp_mode: Option<String>,
+    /// Native MSP mode. Never inferred from the model name.
     pub muse_mode: Option<String>,
     /// Explicitly authorized native boolean settings, keyed by their advertised ACP IDs.
     pub acp_boolean_options: BTreeMap<String, bool>,
@@ -143,6 +154,7 @@ impl LaunchRequest {
             output_schema: None,
             images: Vec::new(),
             model: None,
+            acp_dialect: AcpDialect::Standard,
             acp_mode: None,
             muse_mode: None,
             acp_boolean_options: BTreeMap::new(),

@@ -350,9 +350,8 @@ impl Config {
             let (native, command, args) = match adapter {
                 "antigravity" => (Adapter::Acp, "agy", vec!["acp"]),
                 "copilot" => (Adapter::Acp, "copilot", vec!["--acp"]),
-                "fx" | "hoplite" | "goose" | "hermes" | "muse" => {
-                    (Adapter::Acp, adapter, vec!["acp"])
-                }
+                "fx" | "hoplite" | "goose" | "hermes" => (Adapter::Acp, adapter, vec!["acp"]),
+                "muse" => (Adapter::Muse, "muse", vec![]),
                 "claude-code" => (Adapter::Claude, "claude", vec![]),
                 _ => (
                     serde_json::from_value(serde_json::json!(adapter))
@@ -369,6 +368,11 @@ impl Config {
                 native,
                 item.command.clone().unwrap_or_else(|| command.into()),
             );
+            profile.acp_dialect = match adapter {
+                "antigravity" => pilsner_providers::AcpDialect::Antigravity,
+                "hoplite" => pilsner_providers::AcpDialect::Hoplite,
+                _ => pilsner_providers::AcpDialect::Standard,
+            };
             profile.args = if item.args.is_empty() {
                 args.into_iter().map(str::to_owned).collect()
             } else {

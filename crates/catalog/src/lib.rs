@@ -485,6 +485,7 @@ impl Catalog {
             .profile;
         ensure!(profile.enabled, "provider is disabled");
         let mut request = LaunchRequest::new(profile.adapter.into(), cwd, prompt);
+        request.acp_dialect = profile.acp_dialect;
         request.command = Some(profile.command.clone());
         request.args.clone_from(&profile.args);
         request.env.clone_from(&profile.env);
@@ -690,7 +691,6 @@ const MUSE_MODES: &[(&str, &str)] = &[
     ("onRequest", "Default"),
     ("promptUnmatched", "Ask"),
     ("denyUnmatched", "Strict"),
-    ("allowAll", "Full access"),
 ];
 
 fn valid_muse_mode(mode: &str) -> bool {
