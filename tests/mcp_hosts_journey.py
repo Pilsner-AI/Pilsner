@@ -125,6 +125,10 @@ def exercise(binary, root):
             assert directory("2024-11-05") == expected("Build workstation", "recently_reachable")
             cli(local, "host", "status", dest_id, fails=True)
             assert directory() == expected("Build workstation", "recent_attempt_failed")
+            assert "disabled" in host_tool["outputSchema"]["properties"]["hosts"]["items"]["properties"]["status"]["enum"]
+            cli(local, "host", "disable", dest_id)
+            assert directory() == expected("Build workstation", "disabled")
+            cli(local, "host", "enable", dest_id)
             with sqlite3.connect(local / "identities/links/registry.db") as db:
                 db.execute("UPDATE hosts SET observed_at=0 WHERE id=?", (dest_id,))
             assert directory() == expected("Build workstation", None)
