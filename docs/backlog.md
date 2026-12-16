@@ -49,6 +49,10 @@ Project removal currently forgets empty registrations only. Upstream
 multi-workspace archival, live remote administration and recovery of
 interrupted project teardown require separate design and qualification.
 
+Agent deletion supports one inactive local target. Upstream bulk selection
+by directory or all agents, interruption before removal, managed authority,
+and installed desktop/mobile confirmation flows remain unqualified.
+
 Paired hosts: qualify live remote grants, upstream descriptor compatibility,
 explicit connection replacement and recovery after a lost remote grant reply.
 Local add uses only an authenticated invitation. Inspect, update, disable,

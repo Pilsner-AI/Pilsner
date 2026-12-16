@@ -13,6 +13,11 @@ are out of scope; stock capabilities remain required.
 
 ## Running contract checks
 
+`tests/agent_delete_journey.py` exercises local and graphical deletion,
+protected active work, heartbeat refusal, directory subscriptions,
+reconnect and restart replay. The Rust `agent_delete_policy` test denies
+an already selected target at commit and rechecks access on replay.
+
 Run `tests/onboard_cli_journey.py` and `tests/acp_owner_journey.py` with
 the built CLI to check new and existing homes and owner-only ACP settings.
 Pass `--delayed-receipt` after the binary to `tests/mcp_schedules_journey.py`

@@ -211,6 +211,17 @@ An explicit `forceRefresh` also requires refresh authority and probes only
 enabled profiles that opted in. Refusal is correlated and keeps the
 connection usable for authorized requests.
 
+With `pilsnerAgentDelete`, a local owner on a loopback daemon can use
+`agent.delete` with one `id` (exact or a unique literal ID prefix) and a
+required operation key. The result has `deletedCount: 1` and `agentIds`
+containing the canonical ID. The graphical `delete_agent_request` accepts
+only the full `agentId`, uses the request ID when no operation key is
+provided and returns `agent_deleted` or a correlated `rpc_error`.
+Permission checks bind the resolved agent and workspace at selection,
+commit and replay. A committed removal clears matching timeline and
+queue subscriptions and emits an agent directory removal to subscribers
+who had the item. Reconnecting clients can reconcile from the same sequence.
+
 With `workspaceSetupRun`, send `workspace.setup.run.request` with a request
 ID and workspace ID. The response's `started` field records acceptance,
 not completion. A non-null error indicates refusal. A duplicate can

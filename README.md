@@ -100,6 +100,14 @@ or `stop --all`. An inherited workspace still limits a bulk stop. Use
 `pilsner agent archive ID_OR_PREFIX` to archive an idle agent. Add `--force`
 to interrupt an active turn first; queued prompts stay on hold after restore.
 
+To permanently remove one inactive local conversation, use
+`pilsner --key cleanup-42 agent delete ID_OR_PREFIX`. This removes the
+agent and its local timeline, including archived history. It leaves the
+workspace, checkout files and provider's own history intact. The host
+refuses active, uncertain or queued work, parent agents with children,
+and agents retained by schedules. Reuse the original key and selector
+if a reply is lost. Use archive instead to keep a recoverable conversation.
+
 Use `pilsner agent reload ID_OR_PREFIX_OR_TITLE` to interrupt a turn and
 reload a saved conversation. This holds queued prompts, preserves the
 session and reports the visible timeline size. Reloading an archived agent

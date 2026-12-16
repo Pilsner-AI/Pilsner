@@ -1426,9 +1426,13 @@
     "capability": "agent/delete.ts",
     "source": "paseo/packages/cli/src/commands/agent/delete.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/agent_delete.rs",
+      "tests/agent_delete_journey.py",
+      "crates/storage/src/agent_deletion/tests.rs"
+    ]
   },
   {
     "id": "CLI-9804496BBD2C",
@@ -12016,9 +12020,13 @@
     "capability": "delete_agent_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "crates/daemon/src/agent_delete.rs",
+      "crates/daemon/tests/agent_delete_policy.rs",
+      "tests/agent_delete_journey.py"
+    ]
   },
   {
     "id": "WIRE-3860F0068FEB",
@@ -13681,9 +13689,12 @@
     "capability": "agent_deleted",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "crates/daemon/src/wire.rs",
+      "tests/agent_delete_journey.py"
+    ]
   },
   {
     "id": "WIRE-8559EDF1710E",

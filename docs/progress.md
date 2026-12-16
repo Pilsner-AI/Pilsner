@@ -5,6 +5,29 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+At f1632db the locked graphical protocol accepted `delete_agent_request`,
+the correlated `agent_deleted` reply and a sequenced directory removal.
+The second client received no unsolicited updates. Reconnection returned
+the identical removal and sequence (delete-graphical-codec-26-01.log).
+
+Single-agent deletion passed 293 tests across storage, automation, daemon
+and CLI plus the real CLI/graphical journey (idle-agent-delete-26-02.log).
+The first fixture had incorrectly treated the archived-only list as the
+full inventory; it now checks both. The expanded journey covered heartbeat
+refusal, same-ID retry after restart, a second observer and reconnect at
+the previous sequence. A separate policy test revoked permission at
+commit and on replay. Strict Clippy, malformed operation keys and five
+related journeys passed (delete-reconnect-26-01.log, delete-policy-26-01.log,
+delete-receipts-26-01.log). The independent managed-host workspace passed
+format, strict Clippy and all six tests (managed-delete-26-01.log).
+No live provider sessions were used.
+
+Independent Community export 57 at 955054c passed 609 Rust tests (23
+ignored), 79 offline journeys and the exact 6,784-file checksum inventory
+(community-57-955054c.log). This includes the password and MCP script
+checks, local onboarding, ACP owner settings and manual schedule replay.
+It predates the agent deletion changes.
+
 The host checks a browser's bearer offer only once. A failed bearer
 cannot be followed by a different password hello on that socket.
 The MCP script fixture now confirms the fixture HTTP service before

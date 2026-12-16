@@ -353,6 +353,26 @@ try {
   ]);
   assertNoLive(other);
 
+  const disposable = createAgent(keeper, "Delete only this agent");
+  const createdAgent = await live(
+    owner, "agent_update", initial.agents.subscriptionId, caught.agents,
+    (p) => p.kind === "upsert" && p.agent?.id === disposable
+  );
+  const checkpoint = await read(other, "agents", cursor(caught.agents));
+  assert.ok(checkpoint.ids.includes(disposable));
+  const deleted = await other.request(
+    "delete_agent_request", { agentId: disposable }, "agent_deleted"
+  );
+  assert.equal(deleted.agentId, disposable);
+  const deletion = await live(
+    owner, "agent_update", initial.agents.subscriptionId, checkpoint,
+    (p) => p.kind === "remove" && p.agentId === disposable
+  );
+  assert.ok(deletion.seq > createdAgent.seq);
+  const reconciled = await read(other, "agents", cursor(checkpoint));
+  assert.deepEqual(reconciled.sync.removals, [{ id: disposable, seq: deletion.seq }]);
+  assertNoLive(other);
+
   const nextRoot = join(root, "new-project");
   mkdirSync(nextRoot);
   const next = cli("project", "create", nextRoot);
@@ -398,7 +418,7 @@ try {
     }
   }
   console.log(
-    "PASS: pinned directory sync cursors, replay, archive and ownership"
+    "PASS: pinned directory sync cursors, replay, archive, deletion and ownership"
   );
 } finally {
   for (const ws of sockets) ws.terminate();

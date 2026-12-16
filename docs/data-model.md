@@ -114,6 +114,16 @@ boundaries. Private reasoning content is not imported. A single lookup
 checks as many as 200 candidate threads against current, switched and
 rewound references. The partial index excludes ordinary conversation rows.
 
+Single-agent deletion keeps a durable `agent_delete` receipt. The digest
+binds the original selector, canonical ID and workspace so a replay never
+reevaluates a prefix against a different agent. Old creation receipts
+remain consumed. The host checks direct automation targets under a write
+reservation in the schedule database and revalidates the target inside an
+immediate transaction in the host database. Queue entries, unresolved
+work, children and scheduled workspace records block removal. A successful
+delete removes the local timeline and rewind records and updates applicable
+archive revisions. It does not erase existing backups or native histories.
+
 Paired destinations live in a separate local registry. Version 3 added
 bounded string metadata and version 4 added the disabled flag. Older
 entries default to empty metadata and enabled. Disabling an entry preserves

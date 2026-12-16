@@ -15,7 +15,9 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M2.17 Local onboarding | Verified locally | Coordinator | Fresh private home, dynamic loopback listener, reuse, preserved settings and refusal of unsafe starts. Unix implementation, Linux fixtures. |
 | M2.16 OpenCode Go and OpenRouter | Verified locally | Coordinator | Fractional usage, fallback and separate credit and key projections passed with synthetic responses. |
 | M4.01 Manual Git schedules | Verified locally | Coordinator | Late receipt and restart replay retained a single invocation. See onboarding-schedule-25-01.log. |
-| M0.08, M9.10 CI and export | In progress | Coordinator | Requalify after the password and MCP timeouts in 49918164745 and incomplete export 56. |
+| M9.10 Community export | Verified locally | Coordinator | Export 57 at 955054c passed 609 Rust tests, 79 offline journeys and 6,784 source checksums. |
+| M0.08 GitHub Actions | In progress | Coordinator | Core and Community passed in 49922656392 after the failures in 49918164745; package and billing checks outstanding. |
+| M2.17 Single-agent deletion | Verified locally | Coordinator | Local owner grants, live and replayed removal, heartbeat references, queued/active work and operation keys. See delete-receipts-26-01.log. |
 | M2.14 Codex history | Verified locally | Coordinator | Up to six public summaries with ordered IDs and part boundaries. Concurrent import and divergent reload passed, history-journeys-24-01.log. |
 | M2.14, M3.07 Shared checkout selection | Verified locally | Coordinator | A third session attached to the selected one of two workspaces with matching directories in Chrome. See workspace-scope-chrome-24-01.log. |
 | M2.08, M2.11 fx model selection | Verified locally | Coordinator | Bundled fx discovery and launch select the same model control. Synthetic ACP only. |
