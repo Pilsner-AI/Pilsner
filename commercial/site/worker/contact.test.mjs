@@ -183,7 +183,7 @@ test("requires Turnstile success, the exact hostname and the contact action", as
   const { url, init } = f.calls.verify.at(-1);
   assert.equal(url, "https://challenges.cloudflare.com/turnstile/v0/siteverify");
   assert.equal(init.method, "POST");
-  assert.equal(init.redirect, "error");
+  assert.equal(init.redirect, "manual");
   assert.equal(init.body.get("response"), "fake-token");
   assert.equal(init.body.get("secret"), "fake-secret");
   assert.equal(init.body.get("remoteip"), null);

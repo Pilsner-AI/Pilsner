@@ -1,0 +1,28 @@
+{
+  "name": "pilsner-site",
+  "main": "contact.mjs",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [
+    { "pattern": "pilsner.app", "custom_domain": true },
+    { "pattern": "www.pilsner.app", "custom_domain": true }
+  ],
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "not_found_handling": "404-page",
+    "run_worker_first": ["/api/contact"]
+  },
+  "d1_databases": [
+    { "binding": "CONTACTS", "database_name": "pilsner-contact", "database_id": "50c94505-e313-4c81-bafb-56793a660343" }
+  ],
+  "send_email": [
+    { "name": "MAIL", "destination_address": "info@pilsner.app", "allowed_sender_addresses": ["contact@forms.pilsner.app"] }
+  ],
+  "vars": {
+    "CONTACT_FROM": "contact@forms.pilsner.app",
+    "CONTACT_TO": "info@pilsner.app"
+  },
+  "triggers": { "crons": ["*/10 * * * *"] }
+}

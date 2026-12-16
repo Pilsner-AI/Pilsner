@@ -196,6 +196,98 @@ if (counts.every(Boolean)) {
 }
 
 const menu = byId("nav-toggle");
+const contact = byId("contact-form");
+if (contact && !contact.closest("[hidden]")) {
+  const fields = contact.elements;
+  const status = byId("contact-status");
+  const submit = contact.querySelector('[type="submit"]');
+  const check = byId("contact-check");
+  const online = contact.dataset.contactMode === "public";
+  const feedback = (text, error = false) => {
+    status.textContent = text;
+    status.toggleAttribute("data-error", error);
+  };
+  const selectTopic = () => {
+    const value = location.hash.slice(1);
+    if ([...fields.topic.options].some((item) => item.value === value)) fields.topic.value = value;
+  };
+  selectTopic();
+  window.addEventListener("hashchange", selectTopic);
+  let proof = "", widget, saved, pending = false;
+  const preview = contact.dataset.contactMode === "preview";
+  const refresh = () => { submit.disabled = pending || preview || (online && !proof); };
+  if (preview) feedback("This preview is read-only. Visit pilsner.app/contact to send a message.");
+  if (online) {
+    check.hidden = false;
+    const script = document.createElement("script");
+    script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+    script.async = true;
+    const unavailable = () => {
+      proof = "";
+      refresh();
+      feedback("The spam check could not load. Check your connection and reload this page.", true);
+    };
+    script.onerror = unavailable;
+    script.onload = () => {
+      widget = window.turnstile.render(check, {
+        sitekey: contact.dataset.sitekey, action: "contact", theme: "light",
+        size: check.clientWidth < 300 ? "compact" : "flexible", "response-field": false,
+        callback(value) { proof = value; refresh(); if (!saved) feedback(""); },
+        "error-callback": unavailable,
+        "expired-callback"() { proof = ""; refresh(); },
+      });
+    };
+    document.head.appendChild(script);
+  }
+  refresh();
+  contact.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (pending || preview || (online && !proof)) return;
+    const data = Object.fromEntries(new FormData(contact));
+    if (!data.name.trim() || data.message.trim().length < 10) {
+      feedback("Enter a name and at least ten characters in your message.", true);
+      return;
+    }
+    const snapshot = JSON.stringify(data);
+    if (saved?.snapshot !== snapshot) saved = { snapshot, id: crypto.randomUUID() };
+    pending = true;
+    refresh();
+    for (const control of contact.querySelectorAll("input, select, textarea")) control.disabled = true;
+    feedback("Sending your message...");
+    try {
+      const response = await fetch("/api/contact", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        credentials: "omit", redirect: "error", signal: AbortSignal.timeout(20000),
+        body: JSON.stringify({ ...data, requestId: saved.id, ...(online ? {turnstileToken: proof} : {}) }),
+      });
+      if (response.ok && (await response.json()).ok === true) {
+        saved = null;
+        contact.reset();
+        contact.hidden = true;
+        const received = byId("contact-received");
+        received.hidden = false;
+        received.focus();
+        return;
+      }
+      const errors = {
+        400: "Please check your email address and message, then try again.",
+        403: "The spam check expired. Complete it again to send your message.",
+        429: "Too many attempts. Wait ten minutes before trying again.",
+      };
+      feedback(errors[response.status] || "Your message could not be confirmed. Please try again.", true);
+    } catch {
+      feedback("We couldn't confirm receipt. Check your connection and try again with the same message.", true);
+    } finally {
+      if (!contact.hidden) {
+        pending = false;
+        for (const control of contact.querySelectorAll("input, select, textarea")) control.disabled = false;
+        if (online) { proof = ""; window.turnstile.reset(widget); }
+        refresh();
+        status.focus();
+      }
+    }
+  });
+}
 const steps = Array.from(document.querySelectorAll(".tour-steps button"));
 const nextStep = document.querySelector(".tour-next");
 if (nextStep && !nextStep.closest("[hidden]")) {

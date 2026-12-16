@@ -1,6 +1,7 @@
 //! Assemble only the public, static part of the site. No database or account keys.
 use std::{env, fs, io, path::Path};
 
+mod analytics;
 mod guides;
 use guides::GUIDES;
 
@@ -68,8 +69,13 @@ fn page(route: &str, next: &str) -> String {
         result.find("<title>").unwrap(),
         &format!("<link rel=\"canonical\" href=\"{url}\">\n"),
     );
+    assert_eq!(
+        result.matches("<form").count(),
+        usize::from(route == "/contact")
+    );
     for private in [
-        "<form",
+        "mailto:",
+        "@pilsner.app",
         "href=\"/api/",
         "href=\"/account\"",
         "href=\"/sales\"",
@@ -160,6 +166,10 @@ fn main() -> io::Result<()> {
         let mut html = source.clone();
         let slug = if route == "/" { "index" } else { &route[1..] };
         if production {
+            html = analytics::tag(html).replace(
+                r#"data-contact-mode="embedded""#,
+                r#"data-contact-mode="public" data-sitekey="0x4AAAAAAGzIDRXJVptCdEHS""#,
+            );
             let title = html
                 .split_once("<title>")
                 .unwrap()
@@ -192,7 +202,10 @@ fn main() -> io::Result<()> {
             html.insert_str(html.find("<title>").unwrap(), &tags);
             html = html.replace("<div class=\"hero-copy shell\">", "<div class=\"hero-copy shell\"><p class=\"eyebrow\">Developer preview &middot; Public builds coming soon</p>");
         } else {
-            html = offline_links(&html, slug);
+            html = offline_links(&html, slug).replace(
+                r#"data-contact-mode="embedded""#,
+                r#"data-contact-mode="preview""#,
+            );
         }
         let file = out.join(format!("{slug}.html"));
         fs::create_dir_all(file.parent().unwrap())?;
@@ -225,27 +238,45 @@ fn main() -> io::Result<()> {
         out.join("site.css"),
         include_str!("site.css").replace("url(/", "url("),
     )?;
-    fs::write(out.join("_headers"),"/*
-  Content-Security-Policy: default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; font-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'
+    let policy = if production {
+        analytics::POLICY
+    } else {
+        "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; font-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'"
+    };
+    fs::write(
+        out.join("_headers"),
+        format!(
+            "/*
+  Content-Security-Policy: {policy}
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
-")?;
+"
+        ),
+    )?;
+    let missing = r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Page not found | Pilsner</title><link rel="stylesheet" href="/site.css"></head><body><main class="subpage shell"><h1>Page not found.</h1><p class="intro"><a href="/">Back to Pilsner</a></p></main></body></html>"#;
     fs::write(
         out.join("404.html"),
-        r#"<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Page not found | Pilsner</title><link rel="stylesheet" href="/site.css"><main class="subpage shell"><h1>Page not found.</h1><p class="intro"><a href="/">Back to Pilsner</a></p></main></html>"#,
+        if production {
+            analytics::tag(missing.into())
+        } else {
+            missing.into()
+        },
     )?;
-    let config = r#"{
+    let config = if production {
+        fs::write(
+            dir.join("contact.mjs"),
+            include_bytes!("worker/contact.mjs"),
+        )?;
+        include_str!("worker/wrangler.jsonc")
+    } else {
+        r#"{
   "name": "pilsner-site",
   "compatibility_date": "2026-12-01",
   "workers_dev": false,
   "preview_urls": false,
   "assets": { "directory": "./public", "not_found_handling": "404-page" }
 }
-"#;
-    let config = if production {
-        config.replace("  \"assets\":", "  \"routes\": [{\"pattern\": \"pilsner.app\", \"custom_domain\": true}, {\"pattern\": \"www.pilsner.app\", \"custom_domain\": true}],\n  \"assets\":")
-    } else {
-        config.to_owned()
+"#
     };
     fs::write(dir.join("wrangler.jsonc"), config)?;
     println!("Created {}", out.display());
@@ -265,9 +296,9 @@ mod tests {
         {
             assert_eq!(html.matches("data-page=").count(), 1);
             assert_eq!(html.matches("<h1").count(), 1);
-            for mailbox in ["info", "sales", "support", "security", "legal"] {
-                assert!(html.contains(&format!("href=\"mailto:{mailbox}@pilsner.app\"")));
-            }
+            assert!(html.contains("href=\"/contact\""));
+            assert!(!html.contains("mailto:"));
+            assert!(!html.contains("@pilsner.app"));
             assert!(!html.contains("href=\"/sales\""));
         }
     }

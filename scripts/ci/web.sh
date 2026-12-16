@@ -97,6 +97,11 @@ case "$mode" in
     if [[ "$CHECK_BILLING_WEB" == true ]]; then
         rustc +1.100.1 --edition 2024 -Dwarnings commercial/site/preview.rs -o /work/pilsner-site
         /work/pilsner-site /work/pilsner-static
+        /work/pilsner-site /work/pilsner-production --production
+        node commercial/site/analytics-test.cjs /work/pilsner-production/public
+        node --test commercial/site/worker/contact.test.mjs
+        PILSNER_MINIFLARE_MODULE=/work/apps/workspace/node_modules/miniflare \
+            node commercial/site/worker/runtime-test.cjs
         PILSNER_PLAYWRIGHT_MODULE=/work/apps/workspace/node_modules/playwright PILSNER_BROWSER_PATH=/usr/bin/chromium \
             node commercial/site/preview-test.cjs /work/pilsner-static/public
         cargo +1.100.1 build --locked --offline --manifest-path commercial/billing/Cargo.toml

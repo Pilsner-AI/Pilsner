@@ -1,0 +1,64 @@
+<section data-page="/contact" hidden class="subpage shell contact-page" aria-labelledby="contact-title">
+  <div class="contact-intro">
+    <p class="eyebrow">Contact Pilsner</p>
+    <h1 id="contact-title">Get in <em>touch.</em></h1>
+    <p class="intro">Have a question, found a bug, or planning a rollout? Send a note to the Pilsner team.</p>
+    <svg class="postcard" viewBox="0 0 420 216" fill="none" aria-hidden="true">
+      <defs><clipPath id="postcard-frame"><rect x="1" y="1" width="418" height="214" rx="20"/></clipPath></defs>
+      <g clip-path="url(#postcard-frame)">
+        <rect width="420" height="216" fill="#f7efd3"/>
+        <circle cx="334" cy="82" r="42" fill="#f5c254"/>
+        <path d="M234 80q20-8 33-5 15-22 42-8 9-5 20 8l59 5zM-24 48l45-5q14-15 25-6 28-24 44 4l46 7z" fill="#fffdf1"/>
+        <path d="M0 126Q80 65 164 121T315 114T430 82V216H0Z" fill="#c7d4ab"/>
+        <path d="M0 98q89 13 202 68Q299 103 420 96V220H0Z" fill="#89a67c"/>
+        <path d="M0 143q126-14 250 30 62-42 176-44v98H0Z" fill="#e4b954"/>
+        <path d="M0 151q107-13 253 34M0 165q132-18 241 31M0 181q130-14 213 22M287 166q35-20 141-27M321 169q40-16 107-17" stroke="#f6df90" stroke-width="2"/>
+        <path d="M0 171q110-5 192 38 115-63 228-48v59H0Z" fill="#436f50"/>
+        <path d="M0 186q45-22 102-1l86 31H0Zm235 31q96-44 185-29v29Z" fill="#20483b"/>
+        <path d="M28 125q54-17 71-4c34 26-6 34-3 7q0-35 75-45" stroke="#316649" stroke-dasharray="4 6" stroke-width="2" stroke-linecap="round"/>
+        <g transform="translate(160 43) rotate(-12 60 40)" stroke="#654116" stroke-width="2.5" stroke-linejoin="round">
+          <rect x="0" y="6" width="108" height="72" rx="6" fill="#f1af26"/>
+          <path d="M2 75 54 34l52 41" fill="#ffd675"/>
+          <path d="M2 9 49 47q5 4 10 0l47-38Q106 6 101 6H7Q3 6 2 9Z" fill="#fff9e1"/>
+          <circle cx="54" cy="46" r="8.5" fill="#f3ad17"/>
+        </g>
+        <path d="m20 174 10-43 9 43zm17 2 12-59 12 59zm318-21 9-43 8 43zm19 2 12-60 12 60z" fill="#2b543e"/>
+      </g>
+    </svg>
+    <p class="contact-guides">Need a quick answer? <a href="/docs">Check the docs</a> or <a href="/guides">browse the guides</a>.</p>
+  </div>
+  <div class="contact-paper">
+    <form id="contact-form" method="post" action="/api/contact" data-contact-mode="embedded">
+      <div class="contact-names">
+        <label>Your name<input name="name" autocomplete="name" required maxlength="100"></label>
+        <label>Email address<input name="email" type="email" autocomplete="email" required maxlength="254" pattern=".+@.+\..+"></label>
+      </div>
+      <label>Topic
+        <select name="topic">
+          <option value="general">General question</option>
+          <option value="support">Product support</option>
+          <option value="sales">Enterprise sales</option>
+          <option value="feedback">Feedback or correction</option>
+          <option value="security">Security report</option>
+          <option value="legal">Legal and privacy</option>
+        </select>
+      </label>
+      <label>Message<textarea name="message" rows="6" required minlength="10" maxlength="3000" aria-describedby="contact-hint" placeholder="What can we help you with?"></textarea></label>
+      <p id="contact-hint">Please leave out passwords, access keys, and private code.</p>
+      <label class="contact-trap" aria-hidden="true">Website<input name="website" autocomplete="off" tabindex="-1"></label>
+      <div id="contact-check" hidden></div>
+      <div class="contact-actions">
+        <button class="button primary" type="submit" disabled>Send message <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></button>
+        <a href="/privacy#messages">How we use your details</a>
+      </div>
+      <p id="contact-status" role="status" tabindex="-1"></p>
+      <noscript>Please enable JavaScript to submit this form.</noscript>
+    </form>
+    <div id="contact-received" hidden tabindex="-1">
+      <p class="eyebrow">Message received</p>
+      <h2>Thanks for writing.</h2>
+      <p>We have your message. Our team can follow up at the address you provided.</p>
+      <a href="/guides">Explore the field guides &#8594;</a>
+    </div>
+  </div>
+</section>

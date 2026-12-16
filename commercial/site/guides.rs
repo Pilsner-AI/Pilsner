@@ -34,6 +34,18 @@ impl Guide {
 
 pub const GUIDES: &[Guide] = &[
     Guide {
+        path: "/contact",
+        title: "Contact Pilsner",
+        description: "Ask a product question, discuss Enterprise, request support or send private feedback to the Pilsner team.",
+        body: include_str!("contact.html"),
+    },
+    Guide {
+        path: "/privacy",
+        title: "Website privacy",
+        description: "How Pilsner handles website analytics, protects the contact form and uses the information you send.",
+        body: include_str!("privacy.html"),
+    },
+    Guide {
         path: "/cli/isolated-runs",
         title: "Run in a separate Git worktree",
         description: "Pick an existing workspace or start an Atlas task on a separate branch from a known commit.",

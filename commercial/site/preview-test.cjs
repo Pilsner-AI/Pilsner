@@ -13,13 +13,14 @@ const publicRoutes = [
   ["/compare", "Compare coding agent tools"],
   ["/guides", "Pilsner field guides"],
   ["/use-cases", "Start with a real task"],
+  ["/contact", "Get in touch"], ["/privacy", "Website privacy"],
   ["/workflows"], ["/providers"], ["/self-hosting"], ["/hub"], ["/enterprise"],
   ...["compare", "guides", "providers", "use-cases", "operations", "cli"].flatMap((section) =>
     fs.readdirSync(path.join(__dirname, "articles", section))
       .filter((name) => name.endsWith(".html"))
       .map((name) => ["/" + section + "/" + name.slice(0, -5)])),
 ];
-const guideRoutes = new Set(publicRoutes.slice(7).map(([route]) => route));
+const guideRoutes = new Set(publicRoutes.slice(8).map(([route]) => route));
 
 async function checkPublicControls(page, route) {
   if (route === "/cli/structured-output") {
@@ -211,7 +212,11 @@ function checkExportLinks(root, seen) {
   for (const { links, url } of seen.values()) {
     for (const href of links) {
       const target = new URL(href, url);
-      if (target.protocol === "mailto:") continue;
+      if (["#sales", "#feedback", "#security", "#legal", "#support"].includes(target.hash)
+          && /\/contact\.html$/.test(target.pathname)) {
+        assert(seen.has(fileURLToPath(target)), href);
+        continue;
+      }
       if (target.protocol === "https:") {
         assert(!target.username && !target.password && !target.port && target.hostname !== "pilsner.app",
           "use relative links for the site and plain HTTPS for external sources");
@@ -248,14 +253,27 @@ async function run() {
       });
       const failures = [];
       page.on("pageerror", (error) => failures.push(error.message));
-      page.on("requestfailed", (request) => failures.push(request.url()));
+      page.on("requestfailed", (request) => {
+        const reason = request.failure()?.errorText;
+        // Chromium can cancel an in-flight favicon on the next navigation.
+        // Decode the linked icon explicitly below, including on nested routes.
+        if (reason === "net::ERR_ABORTED" && request.url().endsWith("/pilsner-icon.svg")) return;
+        failures.push([request.url(), reason]);
+      });
       const seen = new Map();
       for (const [route, heading] of publicRoutes) {
         const slug = route === "/" ? "index" : route.slice(1);
         const url = pathToFileURL(path.join(root, slug + ".html"));
+        if (route === "/contact") url.hash = "sales";
         await page.goto(url.href);
         await page.evaluate(() => document.fonts.ready);
-        assert.equal(await page.locator("form").count(), 0, slug);
+        await page.evaluate(async () => {
+          const icon = new Image();
+          icon.src = document.querySelector('link[rel="icon"]').href;
+          await icon.decode();
+        });
+        assert.equal(await page.locator("form").count(), route === "/contact" ? 1 : 0, slug);
+        assert.equal(await page.locator("#pilsner-analytics").count(), 0, slug);
         const section = await checkRoute(page, route, heading, width);
         await checkNarrowCode(section, route, width);
         await collectExportLinks(page, url, seen);

@@ -28,15 +28,15 @@ async function main() {
       for (const [path, heading] of [
         ...publicRoutes, ["/account", "Your billing desk"], ["/sales", "Tell us about your fleet"],
       ]) {
-        assert.equal((await page.goto(origin + path, {waitUntil:"networkidle"})).status(), 200);
+        const url = origin + path + (path === "/contact" ? "#sales" : "");
+        assert.equal((await page.goto(url, {waitUntil:"networkidle"})).status(), 200);
         await page.evaluate(() => document.fonts.ready);
         const section = await checkRoute(page, path, heading, viewport.width);
         await checkNarrowCode(section, path, viewport.width);
         await checkGuideAnchors(page, section, path);
         await checkContacts(page, path);
         await checkPublicControls(page, path);
-        assert.equal(await page.getByRole("navigation", { name: "Footer navigation" })
-          .getByRole("link", { name: "Contact sales" }).getAttribute("href"), "/sales");
+        assert.equal(await page.locator("#pilsner-analytics").count(), 0);
         if (path === "/") {
           await page.evaluate(() => document.fonts.ready);
           assert(await page.evaluate(() =>

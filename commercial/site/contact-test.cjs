@@ -1,36 +1,49 @@
 const assert = require("node:assert/strict");
 
-async function assertEmail(link, mailbox) {
-  assert(await link.isVisible(), mailbox);
-  assert.equal(await link.getAttribute("href"), "mailto:" + mailbox + "@pilsner.app");
-  await link.focus();
-  assert(await link.evaluate((element) => document.activeElement === element), mailbox);
-}
-
 async function checkContacts(page, route) {
-  const contact = page.getByRole("navigation", { name: "Contact", exact: true });
-  const links = {
-    "General questions": "info",
-    "Enterprise sales": "sales",
-    "Product support": "support",
-    "Report a vulnerability": "security",
-    "Legal inquiries": "legal",
-  };
-  assert.equal(await contact.getByRole("link").count(), Object.keys(links).length);
-  for (const [name, mailbox] of Object.entries(links)) {
-    await assertEmail(contact.getByRole("link", { name, exact: true }), mailbox);
+  assert.equal(await page.locator('a[href^="mailto:"]').count(), 0);
+  const company = page.getByRole("navigation", { name: "Company", exact: true });
+  const link = company.getByRole("link", { name: "Contact us", exact: true });
+  assert(await link.isVisible());
+  assert.match(await link.getAttribute("href"), /(?:^|\/)contact(?:\.html)?$/);
+  assert.equal(await company.getByRole("link").count(), 5);
+  if (route !== "/contact") return;
+  const form = page.locator("#contact-form");
+  const mode = await form.getAttribute("data-contact-mode");
+  const send = form.getByRole("button", {name:"Send message"});
+  assert(await form.isVisible());
+  assert.equal(await form.getAttribute("method"), "post");
+  assert.equal(await form.getAttribute("action"), "/api/contact");
+  const select = form.getByLabel("Topic");
+  assert.equal(await select.inputValue(), "sales");
+  assert.deepEqual(await select.locator("option").evaluateAll((options) => options.map((o) => o.value).sort()),
+    ["feedback", "general", "legal", "sales", "security", "support"]);
+  if (mode === "preview") {
+    assert(await send.isDisabled());
+    assert.match(await page.locator("#contact-status").textContent(), /read-only/);
+    return;
   }
-  if (route === "/docs") {
-    const help = page.locator("#help");
-    await assertEmail(help.getByRole("link", { name: "support@pilsner.app" }), "support");
-    await assertEmail(help.getByRole("link", { name: "security@pilsner.app" }), "security");
-  }
-  if (route === "/pricing") {
-    await assertEmail(page.getByRole("link", { name: "Email Enterprise sales" }), "sales");
-  }
-  if (route === "/account") {
-    await assertEmail(page.getByRole("link", { name: "Email support" }), "support");
-  }
+  // Only the private loopback service may accept synthetic browser submissions.
+  assert.equal(mode, "embedded");
+  assert.equal(new URL(page.url()).hostname, "127.0.0.1");
+  await form.getByLabel("Your name").fill("Test Visitor");
+  await form.getByLabel("Email address").fill("visitor@example.invalid");
+  await form.getByLabel("Message").fill("A local fixture for the Pilsner team.");
+  await form.getByLabel("Topic").selectOption("feedback");
+  const attempts = [];
+  await page.route("**/api/contact", async (route) => {
+    attempts.push(route.request().postDataJSON());
+    if (attempts.length === 1) return route.abort();
+    return route.continue();
+  });
+  await send.click();
+  await page.locator("#contact-status[data-error]").waitFor();
+  assert.equal(await form.getByLabel("Message").inputValue(), "A local fixture for the Pilsner team.");
+  await send.click();
+  await page.locator("#contact-received").waitFor();
+  assert.equal(attempts.length, 2);
+  assert.deepEqual(attempts[0], attempts[1]);
+  assert.equal(attempts[1].topic, "feedback");
+  assert.equal(new URL(page.url()).search, "");
 }
-
 module.exports = { checkContacts };

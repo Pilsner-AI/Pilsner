@@ -141,7 +141,9 @@ async function verifyChallenge(siteverifyFetch, secret, contact, hostname, diges
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({ secret, response: contact.token, idempotency_key: key }),
-    redirect: "error",
+    // Workers supports manual redirects without a compatibility flag.
+    // The status check below rejects a redirect without forwarding the proof.
+    redirect: "manual",
     signal: AbortSignal.timeout(5000),
   });
   if (!response.ok) throw new Error("Verification unavailable");

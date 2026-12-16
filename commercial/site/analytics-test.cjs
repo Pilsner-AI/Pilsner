@@ -10,12 +10,20 @@ assert.ok(publicDir, "Usage: node analytics-test.cjs PRODUCTION_PUBLIC_DIRECTORY
 const policy = readFileSync(join(publicDir, "_headers"), "utf8")
   .match(/^\s*Content-Security-Policy: (.+)$/m)[1];
 assert.doesNotMatch(policy, /'unsafe-inline'|'unsafe-eval'/);
+const files = readdirSync(publicDir, { recursive: true, withFileTypes: true }).filter((file) => file.isFile());
+for (const file of files) {
+  if (/\.(?:png|woff2)$/.test(file.name)) continue;
+  const content = readFileSync(join(file.parentPath, file.name), "utf8");
+  assert.doesNotMatch(content, /mailto:|[a-z0-9_.+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/i, file.name);
+  assert.doesNotMatch(content, /TURNSTILE_SECRET|CONTACT_TO|contact_receipts/, file.name);
+}
 const entries = readdirSync(publicDir, { recursive: true }).filter((name) => name.endsWith(".html"));
 assert.ok(entries.includes("404.html"));
 assert.ok(entries.includes("index.html"));
 let bootstrap;
 for (const entry of entries) {
   const html = readFileSync(join(publicDir, entry), "utf8");
+  assert.equal((html.match(/<form\b/g) || []).length, entry === "contact.html" ? 1 : 0, entry);
   const script = html.match(/<head>\s*<script id="pilsner-analytics">([\s\S]*?)<\/script>/);
   assert.ok(script, entry);
   assert.equal((html.match(/GTM-K257HMPM/g) || []).length, 1, entry);
