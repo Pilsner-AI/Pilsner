@@ -70,7 +70,11 @@ try {
   const endpoint = snapshot();
   assert.match(endpoint.listen, /^127\.0\.0\.1:[1-9][0-9]*$/);
   const base = "http://" + endpoint.listen;
+  const project = cli("project", "create", cwd);
+  assert.equal(project.root, cwd);
   const workspace = cli("workspace", "create", cwd, "--name", "Scoped import checkout");
+  assert.equal(workspace.projectId, project.id);
+  assert.equal(workspace.cwd, cwd);
   cli("workspace", "create", join(root, "other"), "--name", "Another checkout");
   const route = "/h/" + endpoint.serverId + "/workspace/" + workspace.id;
   browser = await chromium.launch({ channel: "chrome", headless: true });
@@ -167,6 +171,9 @@ try {
   await expect(row(primary)).toHaveCount(0);
   await sheet.getByTestId("import-session-show-all").click();
   await expect(row("fixture-other-directory")).toBeVisible();
+  assert.ok(sent.slice(before).some(message =>
+    message.type === "fetch_recent_provider_sessions_request" && !message.cwd &&
+    message.providers?.includes("codex")), "Show all did not request host-wide Codex sessions");
   await expect(row("fixture-private")).toHaveCount(0);
   await expect(row(primary)).toHaveCount(0);
   await sheet.getByTestId("import-session-search").fill("Another local");
@@ -174,12 +181,52 @@ try {
   await expect(row(secondary)).toBeVisible();
   assert.ok(sent.slice(before).some(message => message.type === "fetch_recent_provider_sessions_request" &&
     message.cwd === cwd && message.providers?.includes("codex")), "Reload did not refresh scoped discovery");
+  await sheet.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(sheet).toHaveCount(0);
+
+  await page.getByTestId("sidebar-global-new-workspace").filter({ visible: true }).first().click();
+  await expect(page).toHaveURL(/\/new(?:\?.*)?$/);
+  const globalImport = page.getByTestId("new-workspace-import-session").filter({ visible: true });
+  await expect(globalImport).toHaveAccessibleName("Import session");
+  const globalStart = sent.length;
+  await globalImport.click();
+  await expect(sheet).toBeVisible();
+  await expect(sheet.getByTestId("import-session-scope")).toContainText("Sessions on");
+  // The global composer can reuse the host-wide list from Show all.
+  await expect(row("fixture-other-directory")).toBeVisible();
+  await expect(row(secondary)).toBeVisible();
+  await row(secondary).click();
+  await expect(sheet).toHaveCount(0, { timeout: 30_000 });
+  const globalRestore = sent.slice(globalStart).find(message => message.type === "import_agent_request");
+  assert.ok(globalRestore, "Global composer did not submit the selected session");
+  assert.equal(globalRestore.providerId, "codex");
+  assert.equal(globalRestore.providerHandleId, secondary);
+  assert.equal(globalRestore.cwd, cwd);
+  assert.equal(globalRestore.newWorkspace, true);
+  assert.equal(globalRestore.workspaceId, undefined);
+  const imported = () => received.find(message =>
+    message.payload.requestId === globalRestore.requestId && message.payload.status === "agent_resumed"
+  )?.payload.agent;
+  await expect.poll(() => imported()?.workspaceId).toBeTruthy();
+  const fresh = imported().workspaceId;
+  assert.notEqual(fresh, workspace.id);
+  const saved = cli("rpc", "workspace.get", JSON.stringify({ id: fresh }));
+  assert.equal(saved.projectId, project.id);
+  assert.equal(saved.cwd, cwd);
+  await expect(page).toHaveURL(base + "/h/" + endpoint.serverId + "/workspace/" + fresh);
+  await expect(entry).toBeVisible();
+  await expect(page.getByTestId("sidebar-workspace-row-" + endpoint.serverId + ":" + fresh)
+    .filter({ visible: true })).toBeVisible();
+  await expect(user).toContainText("Find the new workspace fixture");
+  await expect(assistant).toContainText("This transcript belongs to the new workspace.");
+
   const calls = readFileSync(join(root, "provider-calls"), "utf8").trim().split("\n").map(line => JSON.parse(line));
   assert.ok(calls.some(call => call.method === "thread/list" && call.params.cwd === cwd));
   assert.ok(calls.some(call => call.method === "thread/list" && !("cwd" in call.params)));
-  assert.equal(calls.filter(call => call.method === "thread/read" && call.params.includeTurns).length, 1);
+  assert.deepEqual(calls.filter(call => call.method === "thread/read" && call.params.includeTurns)
+    .map(call => call.params.threadId), [primary, secondary]);
   assert.ok(calls.every(call => ["initialize", "initialized", "thread/list", "thread/read"].includes(call.method)));
-  console.log("PASS: scoped Codex picker, one-use owner ticket, imported transcript, reload and attached-session filtering; no new turn.");
+  console.log("PASS: scoped Codex picker, one-use owner ticket, imported transcript, reload, attached-session filtering, and new-workspace placement; no new turn.");
 } finally {
   try {
     if (browser) await browser.close();

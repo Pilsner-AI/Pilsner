@@ -36,17 +36,23 @@ for line in sys.stdin:
              "name": "Private fixture", "updatedAt": now + 2},
         ], "nextCursor": None}
     elif method == "thread/read":
-        assert params["threadId"] == primary and os.getcwd() == cwd, params
-        thread = {"id": primary, "cwd": cwd, "status": {"type": "idle"}}
+        thread_id = params["threadId"]
+        assert thread_id in {primary, secondary} and os.getcwd() == cwd, params
+        thread = {"id": thread_id, "cwd": cwd, "status": {"type": "idle"}}
+        user, assistant = (
+            ("Find the saved browser fixture", "The imported browser fixture is here.")
+            if thread_id == primary else
+            ("Find the new workspace fixture", "This transcript belongs to the new workspace.")
+        )
         if params["includeTurns"]:
             thread["turns"] = [{
                 "id": "fixture-turn",
                 "status": "completed",
                 "items": [
                     {"type": "userMessage", "id": "fixture-user",
-                     "content": [{"type": "text", "text": "Find the saved browser fixture"}]},
+                     "content": [{"type": "text", "text": user}]},
                     {"type": "agentMessage", "id": "fixture-assistant",
-                     "text": "The imported browser fixture is here."},
+                     "text": assistant},
                 ],
             }]
         result = {"thread": thread}
