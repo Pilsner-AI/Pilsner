@@ -279,3 +279,112 @@ async fn live_attach_skips_replay_and_natural_exit_is_reported() {
     worker.client.close(id).await.unwrap();
     worker.stop().await;
 }
+
+#[tokio::test]
+async fn terminal_inventory_tracks_activity_in_the_bound_workspace() {
+    use pilsner_terminal::TerminalActivityState;
+
+    let worker = Worker::start().await;
+    let root = worker.root.path();
+    let catalog = TerminalCatalog::default();
+    let mut bridge = TerminalBridge::new(worker.client.clone(), catalog.clone(), true);
+    let create = json!({
+        "type": "create_terminal_request",
+        "requestId": "create",
+        "cwd": root,
+        "workspaceId": "wks_primary",
+        "command": "/bin/sh",
+        "args": ["-c", "read line"],
+    });
+    let reply = bridge.handle_json(&create, Some(root)).await.unwrap();
+    let id = payload(&reply[0], "create_terminal_response")["terminal"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let subscribe = |workspace: &str| json!({"type":"subscribe_terminals_request","workspaceId":workspace,"requestId":"observe"});
+    let mut sibling = TerminalBridge::new(worker.client.clone(), catalog.clone(), true);
+    let sibling_reply = sibling
+        .handle_json(&subscribe("wks_sibling"), Some(root))
+        .await
+        .unwrap();
+    assert_eq!(
+        payload(&sibling_reply[0], "terminals_changed")["terminals"],
+        json!([])
+    );
+    assert!(!sibling.watches_terminal(&id));
+
+    let global = json!({"type":"subscribe_terminals_request","requestId":"global"});
+    let mut unscoped = TerminalBridge::new(worker.client.clone(), catalog.clone(), true);
+    let global_reply = unscoped.handle_json(&global, None).await.unwrap();
+    assert_eq!(
+        payload(&global_reply[0], "terminals_changed")["terminals"][0]["id"],
+        id
+    );
+    assert!(!unscoped.watches_terminal(&id));
+
+    let initial = bridge
+        .handle_json(&subscribe("wks_primary"), Some(root))
+        .await
+        .unwrap();
+    let initial = payload(&initial[0], "terminals_changed");
+    let subscription = initial["subscriptionId"].as_str().unwrap();
+    assert!(initial["terminals"][0]["activity"].is_null());
+    assert!(bridge.watches_terminal(&id));
+    let worker_info = worker.client.list().await.unwrap().pop().unwrap();
+    assert_eq!(
+        catalog.bound_workspace(&worker_info).as_deref(),
+        Some("wks_primary")
+    );
+
+    async fn activity(bridge: &mut TerminalBridge, state: &str, reason: Option<&str>) {
+        let frame = until(bridge, |frame| matches!(frame,Frame::Json(v)
+            if v["message"]["type"] == "terminals_changed"
+            && v["message"]["payload"]["terminals"][0]["activity"]["state"] == state
+            && v["message"]["payload"]["terminals"][0]["activity"]["attentionReason"].as_str() == reason))
+        .await;
+        let terminal = &payload(&frame, "terminals_changed")["terminals"][0];
+        assert_eq!(terminal["workspaceId"], "wks_primary");
+        assert!(terminal["activity"]["changedAt"].is_number());
+    }
+
+    worker
+        .client
+        .set_activity(&id, TerminalActivityState::Working)
+        .await
+        .unwrap();
+    activity(&mut bridge, "working", None).await;
+    worker
+        .client
+        .set_activity(&id, TerminalActivityState::Idle)
+        .await
+        .unwrap();
+    activity(&mut bridge, "idle", Some("finished")).await;
+    assert!(worker.client.clear_finished_attention(&id).await.unwrap());
+    activity(&mut bridge, "idle", None).await;
+    worker
+        .client
+        .set_activity(&id, TerminalActivityState::Attention)
+        .await
+        .unwrap();
+    activity(&mut bridge, "attention", Some("needs_input")).await;
+    assert!(!worker.client.clear_finished_attention(&id).await.unwrap());
+    assert!(
+        timeout(Duration::from_millis(50), sibling.recv())
+            .await
+            .is_err()
+    );
+
+    let list =
+        json!({"type":"list_terminals_request","workspaceId":"wks_primary","requestId":"list"});
+    let listed = bridge.handle_json(&list, Some(root)).await.unwrap();
+    assert_eq!(
+        payload(&listed[0], "list_terminals_response")["terminals"][0]["activity"]["attentionReason"],
+        "needs_input"
+    );
+
+    bridge.handle_json(&json!({"type":"subscription.release.request","subscriptionId":subscription,"requestId":"close"}),None).await.unwrap();
+    assert!(!bridge.watches_terminal(&id));
+    worker.client.close(&id).await.unwrap();
+    worker.stop().await;
+}

@@ -34,6 +34,14 @@ pub enum Access {
 pub struct TerminalCatalog(Arc<Mutex<HashMap<String, TerminalMeta>>>);
 
 impl TerminalCatalog {
+    /// An explicit workspace binding, without guessing from a shared cwd.
+    pub fn bound_workspace(&self, terminal: &TerminalInfo) -> Option<String> {
+        terminal
+            .workspace
+            .clone()
+            .or_else(|| self.metadata(&terminal.id).0)
+    }
+
     /// Live compatibility metadata for terminals created or renamed by the bridge.
     pub fn metadata(&self, id: &str) -> (Option<String>, Option<String>) {
         self.0
@@ -141,6 +149,14 @@ impl TerminalBridge {
     pub fn owns_subscription(&self, id: &str) -> bool {
         id.strip_prefix(SUBSCRIPTION_PREFIX)
             .is_some_and(|suffix| Uuid::parse_str(suffix).is_ok())
+    }
+
+    /// Whether the socket has been sent this terminal in a scoped inventory.
+    pub fn watches_terminal(&self, terminal_id: &str) -> bool {
+        self.collections.values().any(|collection| {
+            (collection.filter.workspace.is_some() || collection.filter.cwd.is_some())
+                && collection.last.iter().any(|item| item["id"] == terminal_id)
+        })
     }
 
     /// Handle an inner session message. Pass the registered absolute directory
@@ -708,9 +724,7 @@ fn filter_inventory(
         .filter(|t| t.exit_code.is_none())
         .filter_map(|term| {
             let meta = catalog.get(&term.id);
-            let workspace = meta
-                .and_then(|m| m.workspace.as_deref())
-                .or(term.workspace.as_deref());
+            let workspace = terminal_workspace(term, meta);
             let matches = match (&filter.workspace, workspace) {
                 (Some(wanted), Some(actual)) => wanted == actual,
                 _ => filter
@@ -741,18 +755,23 @@ fn info(
         .and_then(|m| m.name.as_deref())
         .or(term.name.as_deref())
         .unwrap_or(program);
-    let mut out = json!({"id":term.id,"name":name,"cwd":term.cwd});
+    let mut out = json!({"id":term.id,"name":name,"cwd":term.cwd,"activity":term.activity});
     if let Some(title) = meta.and_then(|m| m.title.as_deref()) {
         out["title"] = json!(title);
     }
-    if let Some(workspace) = meta
-        .and_then(|m| m.workspace.as_deref())
-        .or(term.workspace.as_deref())
-        .or(fallback_workspace)
-    {
+    if let Some(workspace) = terminal_workspace(term, meta).or(fallback_workspace) {
         out["workspaceId"] = json!(workspace);
     }
     out
+}
+
+fn terminal_workspace<'a>(
+    term: &'a TerminalInfo,
+    meta: Option<&'a TerminalMeta>,
+) -> Option<&'a str> {
+    term.workspace
+        .as_deref()
+        .or_else(|| meta.and_then(|m| m.workspace.as_deref()))
 }
 
 fn collection_frame(
