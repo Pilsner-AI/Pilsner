@@ -187,7 +187,7 @@ async fn reads_complete_text_turns_from_legacy_and_paginated_history_without_a_p
                 id: format!("turn-{i}"),
                 prompt: format!(" Prompt {i}\n"),
                 response: format!("Reply {i}\r\n"),
-                summary: None,
+                summaries: Vec::new(),
             })
             .collect::<Vec<_>>();
         assert_eq!(actual, expected);
@@ -211,18 +211,24 @@ async fn reads_complete_text_turns_from_legacy_and_paginated_history_without_a_p
 }
 
 #[tokio::test]
-async fn preserves_ordered_public_summary_parts_between_user_and_final_reply() {
+async fn preserves_ordered_public_summaries_and_their_parts_before_the_reply() {
     for mode in ["history-summary-legacy", "history-summary-pages"] {
         let dir = tempfile::tempdir().unwrap();
         let turns = read_codex_history(fixture(mode, dir.path())).await.unwrap();
         assert_eq!(turns.len(), 2);
-        assert_eq!(turns[0].summary, None);
+        assert!(turns[0].summaries.is_empty());
         assert_eq!(
-            turns[1].summary,
-            Some((
-                "summary-2".into(),
-                vec![" First part.\n".into(), "Second part. ".into()]
-            ))
+            turns[1].summaries,
+            [
+                (
+                    "summary-2".into(),
+                    vec![" First part.\n".into(), "Second part. ".into()]
+                ),
+                (
+                    "summary-2-next".into(),
+                    vec!["Later. ".into(), "Done.".into()]
+                ),
+            ]
         );
         assert_eq!(turns[1].response, "Reply 2\r\n");
         assert_history_only(&requests(dir.path()));
@@ -238,6 +244,8 @@ async fn refuses_incomplete_ambiguous_or_oversized_history_without_writes() {
         "history-raw-reasoning",
         "history-summary-order",
         "history-summary-count",
+        "history-summary-items-legacy",
+        "history-summary-items-paged",
         "history-summary-size",
         "history-summary-empty",
         "history-summary-wrong-type",

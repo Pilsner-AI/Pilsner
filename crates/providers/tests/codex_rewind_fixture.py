@@ -11,7 +11,7 @@ threads = {source: turns}
 history_mode = mode.startswith("history-")
 paged_history = mode in ("history-pages", "history-cursor", "history-missing-item",
                          "history-open-item", "history-undated-item", "history-summary-pages",
-                         "history-split-summary")
+                         "history-split-summary", "history-summary-items-paged")
 if history_mode:
     turns = [
         {
@@ -32,7 +32,8 @@ if history_mode:
     if mode in ("history-summary-legacy", "history-summary-pages", "history-raw-reasoning",
                 "history-summary-order", "history-summary-duplicate-id", "history-split-summary",
                 "history-summary-commentary", "history-summary-count", "history-summary-size",
-                "history-summary-empty", "history-summary-wrong-type"):
+                "history-summary-empty", "history-summary-wrong-type",
+                "history-summary-items-legacy", "history-summary-items-paged"):
         summary = {"type": "reasoning", "id": "summary-2", "summary": [" First part.\n", "Second part. "], "content": []}
         if mode == "history-summary-count":
             summary["summary"] = ["part"] * 17
@@ -42,12 +43,20 @@ if history_mode:
             summary["summary"] = []
         if mode == "history-summary-wrong-type":
             summary["summary"] = ["first", {"text": "second"}]
-        if mode == "history-raw-reasoning":
-            summary["content"] = ["Unsupported raw content"]
         if mode == "history-summary-duplicate-id":
             summary["id"] = "reply-2"
         turns[1]["items"][1]["phase"] = "commentary" if mode == "history-summary-commentary" else "final_answer"
         turns[1]["items"].insert(2 if mode == "history-summary-order" else 1, summary)
+        if mode in ("history-summary-legacy", "history-summary-pages", "history-split-summary"):
+            turns[1]["items"].insert(2, {
+                "type": "reasoning", "id": "summary-2-next",
+                "summary": ["Later. ", "Done."], "content": [],
+            })
+        if mode == "history-raw-reasoning":
+            turns[1]["items"].insert(2, dict(summary, id="private-reasoning",
+                                            content=["Unsupported raw content"]))
+        if mode.startswith("history-summary-items-"):
+            turns[1]["items"][1:1] = [dict(summary, id=f"extra-summary-{i}") for i in range(6)]
     if mode == "history-text-limit":
         turns[1]["items"][1]["text"] = "x" * (64 * 1024 + 1)
 

@@ -7,7 +7,9 @@ use std::{collections::HashSet, path::Path};
 use tokio::time::{Instant, timeout_at};
 
 const TURN_LIMIT: usize = 256;
-const ITEMS_PER_TURN: usize = 3;
+// Two messages plus six summaries fit the item page budget at TURN_LIMIT.
+const SUMMARY_LIMIT: usize = 6;
+const ITEMS_PER_TURN: usize = 2 + SUMMARY_LIMIT;
 const ITEM_LIMIT: usize = ITEMS_PER_TURN * TURN_LIMIT;
 const PAGE_SIZE: usize = 64;
 const PAGE_LIMIT: usize = 32;
@@ -21,8 +23,8 @@ pub struct CodexHistoryTurn {
     pub id: String,
     pub prompt: String,
     pub response: String,
-    /// Native item ID and ordered public summary parts before the reply.
-    pub summary: Option<(String, Vec<String>)>,
+    /// Public summaries in native item order, each with its ID and ordered parts.
+    pub summaries: Vec<(String, Vec<String>)>,
 }
 
 /// Read a saved Codex thread without resuming it or submitting a turn.
@@ -225,22 +227,25 @@ struct Collector {
 }
 
 impl Collector {
-    fn push<'a>(&mut self, id: &str, mut items: impl Iterator<Item = &'a Value>) -> Result<()> {
+    fn push<'a>(
+        &mut self,
+        id: &str,
+        mut items: impl DoubleEndedIterator<Item = &'a Value>,
+    ) -> Result<()> {
         let invalid = || Failure::new("Codex history has unmatched or unsupported turn items");
         let user = items.next().ok_or_else(invalid)?;
-        let second = items.next().ok_or_else(invalid)?;
-        let (summary, assistant) = match items.next() {
-            Some(assistant) if items.next().is_none() => (Some(second), assistant),
-            None => (None, second),
-            _ => return Err(invalid()),
-        };
+        let assistant = items.next_back().ok_or_else(invalid)?;
         if !self.turn_ids.insert(id.into())
             || !self.item_ids.insert(item_id(user)?.into())
             || !self.item_ids.insert(item_id(assistant)?.into())
         {
             return Err(Failure::new("Codex history repeated a native ID"));
         }
-        let summary = if let Some(item) = summary {
+        let mut summaries = Vec::new();
+        for item in items {
+            if summaries.len() == SUMMARY_LIMIT {
+                return Err(invalid());
+            }
             let item_id = item_id(item)?;
             if !self.item_ids.insert(item_id.into()) {
                 return Err(Failure::new("Codex history repeated a native ID"));
@@ -266,13 +271,11 @@ impl Collector {
                 summary.push(part.to_owned());
             }
             self.bytes += item_id.len() + summary_bytes;
-            Some((item_id.to_owned(), summary))
-        } else {
-            None
-        };
+            summaries.push((item_id.to_owned(), summary));
+        }
         if user["type"] != "userMessage"
             || assistant["type"] != "agentMessage"
-            || (summary.is_some()
+            || (!summaries.is_empty()
                 && !assistant["phase"].is_null()
                 && assistant["phase"] != "final_answer")
         {
@@ -294,7 +297,7 @@ impl Collector {
             id: id.into(),
             prompt: prompt.into(),
             response: response.into(),
-            summary,
+            summaries,
         });
         Ok(())
     }

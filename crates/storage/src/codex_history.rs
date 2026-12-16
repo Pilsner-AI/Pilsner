@@ -14,6 +14,8 @@ const MAX_ROWS: usize = 4096;
 const MAX_ROW_BYTES: usize = 512 * 1024;
 const MAX_TOTAL_BYTES: usize = 2 * 1024 * 1024;
 const MAX_TEXT_BYTES: usize = 64 * 1024;
+// Matches the native Codex reader's per-turn limit.
+const MAX_SUMMARIES: usize = 6;
 const MAX_SUMMARY_PARTS: usize = 16;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -21,8 +23,8 @@ pub struct SavedCodexTurn {
     pub id: String,
     pub prompt: String,
     pub response: String,
-    /// Native item ID and ordered public summary parts before the reply.
-    pub summary: Option<(String, Vec<String>)>,
+    /// Public summaries in native item order, each with its ID and ordered parts.
+    pub summaries: Vec<(String, Vec<String>)>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -402,7 +404,7 @@ fn project_turns(
                 "method":"turn/started","params":{"threadId":session,"turn":{"id":turn.id}}
             }}),
         )?;
-        if let Some((id, summary)) = &turn.summary {
+        for (id, summary) in &turn.summaries {
             // Existing reasoning deltas join without inserting separators. Retain
             // Codex's individual part boundaries in the native completion below.
             append(
@@ -470,10 +472,11 @@ fn valid_saved(saved: &[SavedCodexTurn]) -> bool {
             || !seen.insert(&turn.id)
             || !valid_text(&turn.prompt)
             || !valid_text(&turn.response)
+            || turn.summaries.len() > MAX_SUMMARIES
         {
             return false;
         }
-        if let Some((id, parts)) = &turn.summary {
+        for (id, parts) in &turn.summaries {
             let Some(summary_bytes) = summary_size(parts) else {
                 return false;
             };
@@ -519,6 +522,7 @@ fn active_turns(
     let mut complete = Vec::new();
     let mut current: Option<SavedCodexTurn> = None;
     let mut seen = BTreeSet::new();
+    let mut summary_ids = BTreeSet::new();
     let mut reasoning = LocalReasoning::default();
     while let Some(row) = rows.next()? {
         count += 1;
@@ -543,7 +547,7 @@ fn active_turns(
                     id: String::new(),
                     prompt: prompt.to_owned(),
                     response: String::new(),
-                    summary: None,
+                    summaries: Vec::new(),
                 });
                 reasoning = LocalReasoning {
                     before_reply: true,
@@ -565,6 +569,7 @@ fn active_turns(
                 if turn.response.len() + text.len() > MAX_TEXT_BYTES {
                     return Ok(None);
                 }
+                reasoning.before_reply = false;
                 turn.response.push_str(text);
             }
             "reasoning_delta" => {
@@ -575,8 +580,7 @@ fn active_turns(
                     if reasoning.text.len() + text.len() > MAX_TEXT_BYTES {
                         return Ok(None);
                     }
-                    reasoning.before_reply &=
-                        !turn.id.is_empty() && turn.response.is_empty() && turn.summary.is_none();
+                    reasoning.before_reply &= !turn.id.is_empty();
                     reasoning.text.push_str(text);
                 }
             }
@@ -587,10 +591,12 @@ fn active_turns(
                 if !valid_id(&turn.id)
                     || !seen.insert(turn.id.clone())
                     || !valid_text(&turn.response)
-                    || (reasoning.started.is_some() && turn.summary.is_none())
-                    || turn.summary.as_ref().is_some_and(|(_, parts)| {
-                        !reasoning.before_reply || !summary_matches_stream(parts, &reasoning.text)
-                    })
+                    || reasoning.started.is_some()
+                    || (!turn.summaries.is_empty() && !reasoning.text.is_empty())
+                    || turn
+                        .summaries
+                        .iter()
+                        .any(|(id, _)| !summary_ids.insert(id.clone()))
                 {
                     return Ok(None);
                 }
@@ -633,22 +639,25 @@ fn native(
             let Some(id) = args["turn"]["id"].as_str().filter(|id| valid_id(id)) else {
                 return false;
             };
-            if args["threadId"] != cursor.session || !plain_items(&args["turn"]["items"], None) {
+            if args["threadId"] != cursor.session || !plain_items(&args["turn"]["items"], &[]) {
                 return false;
             }
             turn.id = id.to_owned();
             true
         }
         Some("turn/completed") => current.is_some_and(|turn| {
+            reasoning.before_reply = false;
             !turn.id.is_empty()
                 && args["threadId"] == cursor.session
                 && args["turn"]["id"] == turn.id
                 && args["turn"]["status"] == "completed"
-                && plain_items(&args["turn"]["items"], turn.summary.as_ref())
+                && plain_items(&args["turn"]["items"], &turn.summaries)
         }),
         Some(kind @ ("item/started" | "item/completed")) if args["item"]["type"] == "reasoning" => {
             let Some(turn) = current.filter(|turn| {
-                !turn.id.is_empty() && turn.response.is_empty() && turn.summary.is_none()
+                !turn.id.is_empty()
+                    && reasoning.before_reply
+                    && turn.summaries.len() < MAX_SUMMARIES
             }) else {
                 return false;
             };
@@ -659,8 +668,12 @@ fn native(
             let Some(id) = reasoning_item_id(item) else {
                 return false;
             };
+            if turn.summaries.iter().any(|(seen, _)| seen == id) {
+                return false;
+            }
             if kind == "item/started" {
                 if reasoning.started.is_some()
+                    || !reasoning.text.is_empty()
                     || !item["summary"].as_array().is_some_and(Vec::is_empty)
                 {
                     return false;
@@ -674,14 +687,24 @@ fn native(
                     .started
                     .as_deref()
                     .is_some_and(|started| started != id)
+                    || !summary_matches_stream(&summary, &reasoning.text)
                 {
                     return false;
                 }
-                turn.summary = Some((id.to_owned(), summary));
+                // A completion supplies the boundary between deltas for different items.
+                turn.summaries.push((id.to_owned(), summary));
+                reasoning.started = None;
+                reasoning.text.clear();
             }
             true
         }
-        Some("item/started" | "item/completed") => plain_item(&args["item"]),
+        Some(kind @ ("item/started" | "item/completed")) => {
+            let item = &args["item"];
+            if kind == "item/completed" && item["type"] == "agentMessage" {
+                reasoning.before_reply = false;
+            }
+            plain_item(item)
+        }
         Some(kind) if kind.starts_with("item/") => matches!(
             kind,
             "item/agentMessage/delta"
@@ -734,22 +757,25 @@ fn reasoning_item_summary(item: &Value) -> Option<Vec<String>> {
     Some(parts.into_iter().map(str::to_owned).collect())
 }
 
-fn plain_items(items: &Value, summary: Option<&(String, Vec<String>)>) -> bool {
+fn plain_items(items: &Value, summaries: &[(String, Vec<String>)]) -> bool {
     items.is_null()
         || items.as_array().is_some_and(|items| {
-            let mut seen_summary = false;
+            if items.is_empty() {
+                return true;
+            }
+            let mut expected = summaries.iter();
+            let mut before_reply = true;
             items.iter().all(|item| {
                 if item["type"] != "reasoning" {
+                    before_reply &= item["type"] != "agentMessage";
                     return plain_item(item);
                 }
-                let found = !seen_summary
-                    && summary.is_some_and(|(id, text)| {
+                before_reply
+                    && expected.next().is_some_and(|(id, parts)| {
                         reasoning_item_id(item) == Some(id)
-                            && reasoning_item_summary(item).as_ref() == Some(text)
-                    });
-                seen_summary = true;
-                found
-            })
+                            && reasoning_item_summary(item).as_ref() == Some(parts)
+                    })
+            }) && expected.next().is_none()
         })
 }
 
@@ -806,7 +832,7 @@ mod tests {
             id: id.into(),
             prompt: "Same prompt".into(),
             response: "Same answer".into(),
-            summary: None,
+            summaries: Vec::new(),
         }
     }
 
@@ -843,7 +869,7 @@ mod tests {
         assert!(db.codex_import_receipt("attach", &candidate)?.is_none());
 
         let mut historic = turn("historic");
-        historic.summary = Some(("historic-summary".into(), vec!["Compare outcomes.".into()]));
+        historic.summaries = vec![("historic-summary".into(), vec!["Compare outcomes.".into()])];
         let initial = [historic];
         let (agent, created) = db.import_codex_history("attach", candidate.clone(), &initial)?;
         assert!(created);
@@ -1288,20 +1314,26 @@ mod tests {
     fn reconciles_multipart_summaries_only_on_the_exact_native_partition() -> Result<()> {
         let (_dir, mut db) = fixture()?;
         let mut local = turn("prefix");
-        local.summary = Some((
-            "prefix-summary".into(),
-            vec![" First.\n".into(), "Second. ".into()],
-        ));
+        local.summaries = vec![
+            (
+                "prefix-summary".into(),
+                vec![" First.\n".into(), "Second. ".into()],
+            ),
+            ("prefix-next".into(), vec!["Next.".into()]),
+        ];
         let (agent, _) = db.import_codex_history(
             "attach",
             candidate(&db, "multipart-thread")?,
             &[local.clone()],
         )?;
         let mut suffix = turn("suffix");
-        suffix.summary = Some((
-            "suffix-summary".into(),
-            vec!["Keep ".into(), "spacing.".into()],
-        ));
+        suffix.summaries = vec![
+            (
+                "suffix-summary".into(),
+                vec!["Keep ".into(), "spacing.".into()],
+            ),
+            ("suffix-next".into(), vec!["More".into(), " detail.".into()]),
+        ];
         let saved = [local, suffix];
         let cursor = db.codex_history_cursor(&agent.id)?.unwrap();
         let original = db.timeline_head(&agent.id)?.unwrap().seq;
@@ -1310,12 +1342,20 @@ mod tests {
             vec!["Second. ".into(), " First.\n".into()],
         ] {
             let mut mismatched = saved.clone();
-            mismatched[0].summary.as_mut().unwrap().1 = parts;
+            mismatched[0].summaries[0].1 = parts;
             assert!(db.reconcile_codex_history(&cursor, &mismatched)?.is_none());
         }
         let mut wrong_id = saved.clone();
-        wrong_id[0].summary.as_mut().unwrap().0 = "same-text-different-id".into();
-        assert!(db.reconcile_codex_history(&cursor, &wrong_id)?.is_none());
+        wrong_id[0].summaries[0].0 = "same-text-different-id".into();
+        let mut wrong_order = saved.clone();
+        wrong_order[0].summaries.swap(0, 1);
+        let mut duplicate_id = saved.clone();
+        duplicate_id[1].summaries[1].0 = "prefix-next".into();
+        let mut empty_summary = saved.clone();
+        empty_summary[1].summaries[1].1.clear();
+        for mismatched in [wrong_id, wrong_order, duplicate_id, empty_summary] {
+            assert!(db.reconcile_codex_history(&cursor, &mismatched)?.is_none());
+        }
         assert_eq!(db.timeline_head(&agent.id)?.unwrap().seq, original);
 
         let events = db.reconcile_codex_history(&cursor, &saved)?.unwrap();
@@ -1324,6 +1364,12 @@ mod tests {
         assert_eq!(native["id"], "suffix-summary");
         assert_eq!(native["summary"], json!(["Keep ", "spacing."]));
         assert_eq!(native["content"], json!([]));
+        assert_eq!(events[4].data["text"], "More detail.");
+        let native = &events[5].data["payload"]["params"]["item"];
+        assert_eq!(native["id"], "suffix-next");
+        assert_eq!(native["summary"], json!(["More", " detail."]));
+        assert_eq!(native["content"], json!([]));
+        assert_eq!(events[6].kind, "text_delta");
         let cursor = db.codex_history_cursor(&agent.id)?.unwrap();
         assert!(
             db.reconcile_codex_history(&cursor, &saved)?
@@ -1334,11 +1380,27 @@ mod tests {
     }
 
     #[test]
-    fn summary_must_have_one_matching_native_completion_before_reply() -> Result<()> {
-        for (stream, native, summary_turn, accepts) in [
-            ("Summary", ["Sum", "mary"], "local", true),
-            ("Changed", ["Sum", "mary"], "local", false),
-            ("Summary", ["Sum", "mary"], "other-turn", false),
+    fn local_summary_items_require_matching_streams_and_ordered_native_completions() -> Result<()> {
+        let first = json!({"type":"reasoning","id":"first","summary":["First", "."],"content":[]});
+        let second = json!({"type":"reasoning","id":"second","summary":["Second."],"content":[]});
+        for (case, accepts) in [
+            ("complete list", true),
+            ("omitted list", true),
+            ("empty list", true),
+            ("wrong order", false),
+            ("wrong start ID", false),
+            ("wrong listed ID", false),
+            ("wrong parts", false),
+            ("partial list", false),
+            ("wrong turn", false),
+            ("wrong stream", false),
+            ("private content", false),
+            ("empty summary", false),
+            ("duplicate ID", false),
+            ("overlapping starts", false),
+            ("uncompleted start", false),
+            ("after reply", false),
+            ("leftover stream", false),
         ] {
             let (_dir, mut db) = fixture()?;
             db.record(AGENT, "user_message", json!({"text":"Same prompt"}))?;
@@ -1349,18 +1411,109 @@ mod tests {
                     "threadId":SESSION,"turn":{"id":"local"}
                 }}}),
             )?;
-            db.record(AGENT, "reasoning_delta", json!({"text":stream}))?;
+
+            let item_event = |db: &mut Store, kind, turn, item: &Value| -> Result<()> {
+                db.record(
+                    AGENT,
+                    "native",
+                    json!({"kind":kind,"payload":{"params":{
+                        "threadId":SESSION,"turnId":turn,"item":item
+                    }}}),
+                )?;
+                Ok(())
+            };
+            let reply = |db: &mut Store| -> Result<()> {
+                db.record(AGENT, "text_delta", json!({"text":"Same answer"}))?;
+                Ok(())
+            };
+            let delta = |db: &mut Store, text| -> Result<()> {
+                db.record(AGENT, "reasoning_delta", json!({"text":text}))?;
+                Ok(())
+            };
+            let start = |db: &mut Store, id| {
+                item_event(
+                    db,
+                    "item/started",
+                    "local",
+                    &json!({"type":"reasoning","id":id,"summary":[],"content":[]}),
+                )
+            };
+
+            start(&mut db, "first")?;
+            if case == "overlapping starts" {
+                start(&mut db, "second")?;
+            }
+            delta(&mut db, "Fir")?;
+            delta(&mut db, "st.")?;
+            item_event(&mut db, "item/completed", "local", &first)?;
+
+            if case == "after reply" {
+                reply(&mut db)?;
+            }
+            if !matches!(case, "after reply" | "duplicate ID") {
+                start(&mut db, "second")?;
+            }
+            delta(
+                &mut db,
+                if case == "wrong stream" {
+                    "Different."
+                } else {
+                    "Second."
+                },
+            )?;
+            let mut completion = second.clone();
+            match case {
+                "wrong start ID" => completion["id"] = json!("different"),
+                "duplicate ID" => completion["id"] = json!("first"),
+                "private content" => completion["content"] = json!(["Private."]),
+                "empty summary" => completion["summary"] = json!([]),
+                _ => {}
+            }
+            if case != "uncompleted start" {
+                let turn_id = if case == "wrong turn" {
+                    "other"
+                } else {
+                    "local"
+                };
+                item_event(&mut db, "item/completed", turn_id, &completion)?;
+            }
+            if case == "leftover stream" {
+                delta(&mut db, "Unmatched.")?;
+            }
+            if case != "after reply" {
+                reply(&mut db)?;
+            }
+
+            let mut native_turn = json!({"id":"local","status":"completed"});
+            let items = match case {
+                "omitted list" | "uncompleted start" => None,
+                "empty list" => Some(json!([])),
+                "wrong order" => Some(json!([second, first])),
+                "wrong listed ID" => {
+                    let mut changed = second.clone();
+                    changed["id"] = json!("different");
+                    Some(json!([first, changed]))
+                }
+                "wrong parts" => {
+                    let mut changed = first.clone();
+                    changed["summary"] = json!(["Fir", "st."]);
+                    Some(json!([changed, second]))
+                }
+                "partial list" => Some(json!([first])),
+                _ => Some(json!([first, second, {"type":"agentMessage"}])),
+            };
+            if let Some(items) = items {
+                native_turn["items"] = items;
+            }
             db.record(
                 AGENT,
                 "native",
-                json!({"kind":"item/completed","payload":{"params":{
-                    "threadId":SESSION,"turnId":summary_turn,
-                    "item":{"type":"reasoning","id":"reason","summary":native,"content":[]}
+                json!({"kind":"turn/completed","payload":{"params":{
+                    "threadId":SESSION,"turn":native_turn
                 }}}),
             )?;
-            db.record(AGENT, "text_delta", json!({"text":"Same answer"}))?;
             db.record(AGENT, "completed", json!({}))?;
-            assert_eq!(db.codex_history_cursor(AGENT)?.is_some(), accepts);
+            assert_eq!(db.codex_history_cursor(AGENT)?.is_some(), accepts, "{case}");
         }
         Ok(())
     }
