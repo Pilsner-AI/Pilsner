@@ -160,6 +160,8 @@ async fn assert_project_install(open: impl Fn() -> Store) {
     }
     let key = |org: &str, scope: &str| store.issue_key(org, vec![scope.into()]).unwrap().token;
     let configure = key(&org, "configure");
+    let installer = key(&org, "configuration:install");
+    let validator = key(&org, "configuration:validate");
     let dispatch = key(&org, "dispatch");
     let foreign_configure = key(&other, "configure");
     let foreign_dispatch = key(&other, "dispatch");
@@ -167,6 +169,12 @@ async fn assert_project_install(open: impl Fn() -> Store) {
     let peer = application(open(), &path, &org, WORKSPACE);
 
     let content = bundle(HUB, FLOW);
+    assert_eq!(
+        request(&app, INSTALL, &validator, Some(content.clone()))
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
     assert_eq!(
         request(&app, INSTALL, &dispatch, Some(content.clone()))
             .await
@@ -195,7 +203,7 @@ async fn assert_project_install(open: impl Fn() -> Store) {
     );
     let (a, b) = tokio::join!(
         request(&app, INSTALL, &configure, Some(content.clone())),
-        request(&peer, INSTALL, &configure, Some(content))
+        request(&peer, INSTALL, &installer, Some(content))
     );
     let first = install_reply(a, 1);
     assert_eq!(install_reply(b, 1), first);

@@ -96,6 +96,14 @@ async fn assert_contract(open: impl Fn() -> Store, counts: impl Fn() -> [i64; 5]
     let reader = list_key(&primary);
     let other_reader = list_key(&other);
     let empty_reader = list_key(&empty);
+    let validator = store
+        .issue_key(&primary, vec!["configuration:validate".into()])
+        .unwrap()
+        .token;
+    let installer = store
+        .issue_key(&primary, vec!["configuration:install".into()])
+        .unwrap()
+        .token;
     let read_only = store
         .issue_key(&primary, vec!["activity".into()])
         .unwrap()
@@ -202,6 +210,11 @@ async fn assert_contract(open: impl Fn() -> Store, counts: impl Fn() -> [i64; 5]
     );
     assert_eq!(a, accepted);
     assert_eq!(b, accepted);
+    assert_eq!(post(&app, &validator, content.clone()).await, accepted);
+    assert_eq!(
+        post(&app, &installer, content.clone()).await.0,
+        StatusCode::FORBIDDEN
+    );
     let mut inferred = content.clone();
     inferred.as_object_mut().unwrap().remove("projectSlug");
     assert_eq!(post(&app, &key, inferred).await, accepted);

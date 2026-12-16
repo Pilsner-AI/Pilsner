@@ -1,5 +1,6 @@
 //! Validate and install a bounded, project-backed Hub bundle subset.
 use super::{AppState, background, bearer, public_validate as common};
+use crate::store::PublicScope;
 use crate::{
     model::{MAX_PROMPT_BYTES, runtime_ms, valid_slug},
     project_grants::{MAX_ENVIRONMENTS, Project, ProjectGrants, bounded_aliases, valid_cwd},
@@ -110,14 +111,16 @@ pub(super) async fn projects(
     let id = common::correlation(request.headers());
     let key = match bearer(request.headers()) {
         Ok(key) => key.to_owned(),
-        Err(fault) => return common::authorization_problem_for(id, fault, "projects:read"),
+        Err(fault) => {
+            return common::authorization_problem_for(id, fault, PublicScope::Projects.name());
+        }
     };
-    match background(move || state.store.public_projects_org(&key)).await {
+    match background(move || state.store.public_org(&key, PublicScope::Projects)).await {
         Ok(org) => common::correlated(
             id,
             Json(json!({"projects":grants.summaries(&org)})).into_response(),
         ),
-        Err(fault) => common::authorization_problem_for(id, fault, "projects:read"),
+        Err(fault) => common::authorization_problem_for(id, fault, PublicScope::Projects.name()),
     }
 }
 
@@ -143,17 +146,18 @@ async fn configure(
     request: Request<Body>,
     install: bool,
 ) -> Response {
+    let scope = PublicScope::configuration(install);
     let (parts, body) = request.into_parts();
     let id = common::correlation(&parts.headers);
     let key = match bearer(&parts.headers) {
         Ok(key) => key.to_owned(),
-        Err(fault) => return common::authorization_problem_for(id, fault, "configure"),
+        Err(fault) => return common::authorization_problem_for(id, fault, scope.name()),
     };
     let store = state.store.clone();
     let auth = key.clone();
-    let org = match background(move || store.public_configuration_org(&auth)).await {
+    let org = match background(move || store.public_org(&auth, scope)).await {
         Ok(org) => org,
-        Err(fault) => return common::authorization_problem_for(id, fault, "configure"),
+        Err(fault) => return common::authorization_problem_for(id, fault, scope.name()),
     };
     if grants.is_empty() {
         return common::problem(
@@ -251,7 +255,7 @@ async fn configure(
             common::correlated(id, (StatusCode::CREATED, Json(installed)).into_response())
         }
         Err(fault @ (Fault::Unauthorized | Fault::Forbidden)) => {
-            common::authorization_problem_for(id, fault, "configure")
+            common::authorization_problem_for(id, fault, scope.name())
         }
         Err(Fault::NotFound) => not_found(id),
         Err(Fault::Invalid(_)) => invalid(

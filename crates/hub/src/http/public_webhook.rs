@@ -3,6 +3,7 @@ use super::{
     public_validate::{authorization_problem_for, correlated, correlation, invalid_json, problem},
 };
 use crate::store::Fault;
+use crate::store::PublicScope;
 use axum::{
     Json,
     body::{Body, to_bytes},
@@ -25,12 +26,14 @@ pub(super) async fn rotate(State(state): State<AppState>, request: Request<Body>
     let id = correlation(&parts.headers);
     let auth = match bearer(&parts.headers) {
         Ok(auth) => auth.to_owned(),
-        Err(fault) => return authorization_problem_for(id, fault, "configure"),
+        Err(fault) => return authorization_problem_for(id, fault, PublicScope::Install.name()),
     };
     let store = state.store.clone();
     let credential = auth.clone();
-    if let Err(fault) = background(move || store.public_configuration_org(&credential)).await {
-        return authorization_problem_for(id, fault, "configure");
+    if let Err(fault) =
+        background(move || store.public_org(&credential, PublicScope::Install)).await
+    {
+        return authorization_problem_for(id, fault, PublicScope::Install.name());
     }
     if !parts
         .headers
@@ -70,7 +73,7 @@ pub(super) async fn rotate(State(state): State<AppState>, request: Request<Body>
             Json(json!({"path":path,"secret":secret})).into_response(),
         ),
         Err(fault @ (Fault::Unauthorized | Fault::Forbidden)) => {
-            authorization_problem_for(id, fault, "configure")
+            authorization_problem_for(id, fault, PublicScope::Install.name())
         }
         Err(Fault::NotFound) => problem(
             id,

@@ -34,13 +34,51 @@ type ExistingLease = (
 pub const LEASE_MS: i64 = 30_000;
 const VERSION: i64 = 7;
 const WEBHOOK_LIMIT: i64 = 60;
-const SCOPES: [&str; 5] = [
+const SCOPES: &[&str] = &[
     "configure",
     "dispatch",
     "workers",
     "activity",
     "projects:read",
+    "configuration:validate",
+    "configuration:install",
+    "runs:dispatch",
 ];
+
+#[derive(Clone, Copy)]
+pub(crate) enum PublicScope {
+    Projects,
+    Validate,
+    Install,
+    Dispatch,
+}
+
+impl PublicScope {
+    pub fn configuration(install: bool) -> Self {
+        if install {
+            Self::Install
+        } else {
+            Self::Validate
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Projects => "projects:read",
+            Self::Validate => "configuration:validate",
+            Self::Install => "configuration:install",
+            Self::Dispatch => "runs:dispatch",
+        }
+    }
+
+    fn accepts(self, scope: &str) -> bool {
+        scope == self.name()
+            || matches!(
+                (self, scope),
+                (Self::Validate | Self::Install, "configure") | (Self::Dispatch, "dispatch")
+            )
+    }
+}
 
 #[derive(thiserror::Error, Debug)]
 pub enum Fault {
@@ -335,17 +373,12 @@ impl Store {
         self.require_scopes(&conn, org, auth, &[scope])
     }
 
-    pub(crate) fn public_configuration_org(&self, auth: &str) -> Result<String> {
+    pub(crate) fn public_org(&self, auth: &str, scope: PublicScope) -> Result<String> {
         let conn = self.lock()?;
-        Self::public_org_from(&conn, auth, "configure")
+        Self::public_org_from(&conn, auth, scope)
     }
 
-    pub(crate) fn public_projects_org(&self, auth: &str) -> Result<String> {
-        let conn = self.lock()?;
-        Self::public_org_from(&conn, auth, "projects:read")
-    }
-
-    fn public_org_from(conn: &Connection, auth: &str, required: &str) -> Result<String> {
+    fn public_org_from(conn: &Connection, auth: &str, required: PublicScope) -> Result<String> {
         if auth.len() != 64 {
             return Err(Fault::Unauthorized);
         }
@@ -358,7 +391,7 @@ impl Store {
             .optional()?
             .ok_or(Fault::Unauthorized)?;
         let scopes: Vec<String> = serde_json::from_str(&scopes)?;
-        if !scopes.iter().any(|scope| scope == required) {
+        if !scopes.iter().any(|scope| required.accepts(scope)) {
             return Err(Fault::Forbidden);
         }
         Ok(org)
@@ -413,9 +446,10 @@ impl Store {
 
     pub fn issue_key(&self, org: &str, scopes: Vec<String>) -> Result<NewCredential> {
         if scopes.is_empty() || scopes.iter().any(|x| !SCOPES.contains(&x.as_str())) {
-            return Err(Fault::Invalid(
-                "expected configure, dispatch, workers, activity or projects:read".into(),
-            ));
+            return Err(Fault::Invalid(format!(
+                "provide one or more supported scopes: {}",
+                SCOPES.join(", ")
+            )));
         }
         let mut conn = self.lock()?;
         let tx = conn.transaction()?;
@@ -531,7 +565,7 @@ impl Store {
     ) -> Result<InstalledTrigger> {
         let mut conn = self.lock()?;
         let tx = conn.transaction()?;
-        if Self::public_org_from(&tx, auth, "configure")? != org {
+        if Self::public_org_from(&tx, auth, PublicScope::Install)? != org {
             return Err(Fault::Unauthorized);
         }
         let name = &trigger.name;
@@ -692,7 +726,7 @@ impl Store {
     pub(crate) fn rotate_public_webhook(&self, auth: &str, id: Uuid) -> Result<(String, String)> {
         let mut conn = self.lock()?;
         let tx = conn.transaction()?;
-        let org = Self::public_org_from(&tx, auth, "configure")?;
+        let org = Self::public_org_from(&tx, auth, PublicScope::Install)?;
         let name: String = tx
             .query_row(
                 "SELECT name FROM triggers WHERE org=?1 AND public_id=?2 AND name NOT LIKE 'project:%'",

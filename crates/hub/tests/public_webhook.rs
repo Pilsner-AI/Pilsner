@@ -86,6 +86,14 @@ async fn assert_rotation(open: impl Fn() -> Store) {
         .issue_key(&org, vec!["activity".into()])
         .unwrap()
         .token;
+    let validator = store
+        .issue_key(&org, vec!["configuration:validate".into()])
+        .unwrap()
+        .token;
+    let installer = store
+        .issue_key(&org, vec!["configuration:install".into()])
+        .unwrap()
+        .token;
     let revoked = store.issue_key(&org, vec!["configure".into()]).unwrap();
     store.revoke_key(&org, &revoked.id).unwrap();
 
@@ -97,7 +105,7 @@ async fn assert_rotation(open: impl Fn() -> Store) {
         &app,
         Method::GET,
         "/api/v1/triggers",
-        Some(&key),
+        Some(&validator),
         String::new(),
     )
     .await;
@@ -106,6 +114,11 @@ async fn assert_rotation(open: impl Fn() -> Store) {
     assert_eq!(list["triggers"][0]["name"], "alerts");
     assert_eq!(list["triggers"][1]["name"], "manual");
     for (credential, status, code) in [
+        (
+            Some(validator.as_str()),
+            StatusCode::FORBIDDEN,
+            "insufficient_scope",
+        ),
         (None, StatusCode::UNAUTHORIZED, "unauthorized"),
         (
             Some(revoked.token.as_str()),
@@ -187,7 +200,7 @@ async fn assert_rotation(open: impl Fn() -> Store) {
         first_delivery
     );
 
-    let (status, second) = rotate(&reopened, Some(&key), id).await;
+    let (status, second) = rotate(&reopened, Some(&installer), id).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(second["path"], path);
     let second_secret = second["secret"].as_str().unwrap();

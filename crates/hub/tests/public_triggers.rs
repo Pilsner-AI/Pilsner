@@ -360,7 +360,8 @@ async fn assert_install_contract(
     }
     let key = |org, scope: &str| store.issue_key(org, vec![scope.into()]).unwrap();
     let one = key(&org_one, "configure").token;
-    let two = key(&org_two, "configure").token;
+    let two = key(&org_two, "configuration:install").token;
+    let validation = key(&org_one, "configuration:validate").token;
     let unscoped = key(&org_one, "activity").token;
     let revoked = key(&org_one, "configure");
     store.revoke_key(&org_one, &revoked.id).unwrap();
@@ -395,6 +396,12 @@ async fn assert_install_contract(
     };
     let document = json!({"yaml":YAML});
     for (auth, guard, body, expected) in [
+        (
+            validation.as_str(),
+            None,
+            document.clone(),
+            StatusCode::FORBIDDEN,
+        ),
         (BOOTSTRAP, None, document.clone(), StatusCode::UNAUTHORIZED),
         (
             revoked.token.as_str(),
@@ -577,7 +584,7 @@ async fn assert_manual_contract(open: impl Fn() -> Store) {
         store.create_org(org, org).unwrap();
     }
     let key = |org: &str, scope: &str| store.issue_key(org, vec![scope.into()]).unwrap().token;
-    let dispatch_one = key(&one, "dispatch");
+    let dispatch_one = key(&one, "runs:dispatch");
     let dispatch_two = key(&two, "dispatch");
     let configure = key(&one, "configure");
     let app = app(store.clone());

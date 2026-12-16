@@ -30,15 +30,10 @@ pub(crate) struct Dispatch<'a> {
 }
 
 impl Store {
-    pub(crate) fn public_dispatch_org(&self, auth: &str) -> Result<String> {
-        let conn = self.lock()?;
-        Self::public_org_from(&conn, auth, "dispatch")
-    }
-
     pub(crate) fn public_manual_dispatch(&self, input: Dispatch<'_>) -> Result<Outcome> {
         let mut conn = self.lock()?;
         let tx = conn.transaction()?;
-        if Self::public_org_from(&tx, input.auth, "dispatch")? != input.org {
+        if Self::public_org_from(&tx, input.auth, PublicScope::Dispatch)? != input.org {
             return Err(Fault::Unauthorized);
         }
         // An existing delivery stays with its project revision even if an organization

@@ -1,4 +1,5 @@
 use super::{AppState, background, bearer};
+use crate::store::PublicScope;
 use crate::{
     ingress::NativeIngress,
     model::{Trigger, valid_slug},
@@ -63,10 +64,6 @@ pub(super) fn problem(
         headers.insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
     }
     response
-}
-
-fn authorization_problem(id: HeaderValue, fault: Fault) -> Response {
-    authorization_problem_for(id, fault, "configure")
 }
 
 pub(super) fn authorization_problem_for(id: HeaderValue, fault: Fault, scope: &str) -> Response {
@@ -157,15 +154,16 @@ pub(super) async fn list(State(s): State<AppState>, request: Request<Body>) -> R
     if request.method() != Method::GET {
         return wrong_method(request.headers(), "GET");
     }
+    let scope = PublicScope::Validate;
     let id = correlation(request.headers());
     let auth = match bearer(request.headers()) {
         Ok(auth) => auth.to_owned(),
-        Err(fault) => return authorization_problem(id, fault),
+        Err(fault) => return authorization_problem_for(id, fault, scope.name()),
     };
     let store = s.store.clone();
-    let org = match background(move || store.public_configuration_org(&auth)).await {
+    let org = match background(move || store.public_org(&auth, scope)).await {
         Ok(org) => org,
-        Err(fault) => return authorization_problem(id, fault),
+        Err(fault) => return authorization_problem_for(id, fault, scope.name()),
     };
     if request.uri().query().is_some_and(|value| value.len() > 256) {
         return list_query_problem(id);
@@ -248,19 +246,20 @@ async fn write_or_validate(
     request: Request<Body>,
     install: bool,
 ) -> Response {
+    let scope = PublicScope::configuration(install);
     let (parts, body) = request.into_parts();
     let id = correlation(&parts.headers);
     let auth = match bearer(&parts.headers) {
         Ok(auth) => auth.to_owned(),
-        Err(fault) => return authorization_problem(id, fault),
+        Err(fault) => return authorization_problem_for(id, fault, scope.name()),
     };
     // Unlike the original organization URL, this endpoint obtains scope only
     // from the organization key. Bootstrap and worker keys are not accepted.
     let store = s.store.clone();
     let credential = auth.clone();
-    let org = match background(move || store.public_configuration_org(&credential)).await {
+    let org = match background(move || store.public_org(&credential, scope)).await {
         Ok(org) => org,
-        Err(fault) => return authorization_problem(id, fault),
+        Err(fault) => return authorization_problem_for(id, fault, scope.name()),
     };
     let expected = if install {
         match install_precondition(&parts.headers) {
@@ -354,7 +353,9 @@ async fn write_or_validate(
             let message = reason.chars().take(512).collect::<String>();
             invalid_trigger(id, json!([{"path":[],"message":message}]), install)
         }
-        Err(fault @ (Fault::Unauthorized | Fault::Forbidden)) => authorization_problem(id, fault),
+        Err(fault @ (Fault::Unauthorized | Fault::Forbidden)) => {
+            authorization_problem_for(id, fault, scope.name())
+        }
         Err(Fault::Conflict(_)) if install => problem(
             id,
             StatusCode::CONFLICT,

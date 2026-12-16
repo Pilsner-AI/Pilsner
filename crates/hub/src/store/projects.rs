@@ -232,7 +232,7 @@ impl Store {
     ) -> Result<InstalledProject> {
         let mut db = self.lock()?;
         let tx = db.transaction()?;
-        if Self::public_org_from(&tx, auth, "configure")? != org {
+        if Self::public_org_from(&tx, auth, PublicScope::Install)? != org {
             return Err(Fault::Unauthorized);
         }
         let name = format!("project:{}", source.project);

@@ -4,6 +4,7 @@ use super::{
         authorization_problem_for, correlated, correlation, invalid_json, invalid_request, problem,
     },
 };
+use crate::store::PublicScope;
 use crate::{
     model::{Event, MAX_PROMPT_BYTES},
     store::{
@@ -46,13 +47,13 @@ pub(super) async fn dispatch(
     let id = correlation(&parts.headers);
     let auth = match bearer(&parts.headers) {
         Ok(auth) => auth.to_owned(),
-        Err(fault) => return authorization_problem_for(id, fault, "dispatch"),
+        Err(fault) => return authorization_problem_for(id, fault, PublicScope::Dispatch.name()),
     };
     let store = state.store.clone();
     let key = auth.clone();
-    let org = match background(move || store.public_dispatch_org(&key)).await {
+    let org = match background(move || store.public_org(&key, PublicScope::Dispatch)).await {
         Ok(org) => org,
-        Err(fault) => return authorization_problem_for(id, fault, "dispatch"),
+        Err(fault) => return authorization_problem_for(id, fault, PublicScope::Dispatch.name()),
     };
     if !parts
         .headers
@@ -224,7 +225,7 @@ pub(super) async fn dispatch(
             );
         }
         Err(fault @ (Fault::Unauthorized | Fault::Forbidden)) => {
-            return authorization_problem_for(id, fault, "dispatch");
+            return authorization_problem_for(id, fault, PublicScope::Dispatch.name());
         }
         Err(Fault::Sql(_) | Fault::Internal) => (
             StatusCode::SERVICE_UNAVAILABLE,
