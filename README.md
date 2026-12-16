@@ -49,6 +49,16 @@ Use `pilsner agent inspect ID_OR_PREFIX` for a readable summary, or
 `pilsner agent inspect ID_OR_PREFIX --format json` for the formatted fields.
 The original `--json` form still returns the raw agent record for scripts.
 
+With Pilsner Desktop installed, `pilsner agent open ID_OR_PREFIX` finds the
+agent on the selected host. Use `--server SERVER_ID` with an exact agent ID
+to skip lookup. The CLI launches the desktop or forwards the request to
+the running profile. The status reports launch, not successful navigation.
+
+Run `pilsner workspace open` in a registered checkout, or pass its exact
+workspace ID or local path. `pilsner project open` selects a project's root
+checkout. Multiple matches require an explicit workspace ID. Remote hosts
+require IDs. These commands do not register directories or grant trust.
+
 Use `pilsner stop ID_OR_PREFIX` or select active agents with `stop --cwd PATH`
 or `stop --all`. An inherited workspace still limits a bulk stop. Use
 `pilsner agent archive ID_OR_PREFIX` to archive an idle agent. Add `--force`

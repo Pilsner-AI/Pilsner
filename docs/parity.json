@@ -490,9 +490,13 @@
     "capability": "agent/open.ts",
     "source": "paseo/packages/cli/src/commands/agent/open.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/agent_open.rs",
+      "tests/agent_open_cli_journey.py",
+      "apps/workspace/scripts/smoke-desktop-host.mjs"
+    ]
   },
   {
     "id": "CLI-096FC95D89FE",
@@ -1744,9 +1748,12 @@
     "capability": "open.ts",
     "source": "paseo/packages/cli/src/commands/open.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/workspace_open.rs",
+      "tests/agent_open_cli_journey.py"
+    ]
   },
   {
     "id": "CLI-EC30576DD67B",
@@ -3053,9 +3060,13 @@
     "capability": "daemon/quit-lifecycle.ts",
     "source": "paseo/packages/desktop/src/daemon/quit-lifecycle.ts",
     "target": "desktop",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Packaged desktop integration",
-    "evidence": []
+    "evidence": [
+      "apps/desktop/launch.cjs",
+      "crates/cli/tests/desktop_bridge.rs",
+      "apps/workspace/scripts/smoke-desktop-host.mjs"
+    ]
   },
   {
     "id": "DESKTOP-85D20409CEDC",
@@ -3098,9 +3109,12 @@
     "capability": "window/desktop-window-owner.ts",
     "source": "paseo/packages/desktop/src/window/desktop-window-owner.ts",
     "target": "desktop",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Packaged desktop integration",
-    "evidence": []
+    "evidence": [
+      "apps/desktop/launch.cjs",
+      "apps/workspace/scripts/smoke-desktop-host.mjs"
+    ]
   },
   {
     "id": "DESKTOP-8CEF8766B5EF",
@@ -3161,9 +3175,12 @@
     "capability": "open-project-routing.ts",
     "source": "paseo/packages/desktop/src/open-project-routing.ts",
     "target": "desktop",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Packaged desktop integration",
-    "evidence": []
+    "evidence": [
+      "apps/desktop/renderer.cjs",
+      "apps/workspace/scripts/smoke-desktop-host.mjs"
+    ]
   },
   {
     "id": "DESKTOP-9D619A213DCA",
@@ -4068,9 +4085,12 @@
     "capability": "agent/open.ts: --server <server-id>",
     "source": "paseo/packages/cli/src/commands/agent/open.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/agent_open.rs",
+      "tests/agent_open_cli_journey.py"
+    ]
   },
   {
     "id": "FLAG-5112CB60FBD9",
@@ -5499,9 +5519,13 @@
     "capability": "/api/v1/manual-runs",
     "source": "hub/src/public-api/operation-manifest.ts",
     "target": "hub",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "API contract, auth and idempotency",
-    "evidence": []
+    "evidence": [
+      "crates/hub/src/http/public_manual.rs",
+      "crates/hub/src/store/public_manual.rs",
+      "crates/hub/tests/public_triggers.rs"
+    ]
   },
   {
     "id": "HUB-329E9AD07D8A",
@@ -5597,9 +5621,12 @@
     "capability": "/api/v1/triggers/install",
     "source": "hub/src/public-api/operation-manifest.ts",
     "target": "hub",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "API contract, auth and idempotency",
-    "evidence": []
+    "evidence": [
+      "crates/hub/src/http/public_validate.rs",
+      "crates/hub/tests/public_triggers.rs"
+    ]
   },
   {
     "id": "KEYS-0AF989702CEA",

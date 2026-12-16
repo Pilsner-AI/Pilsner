@@ -23,6 +23,12 @@ Use `pilsner daemon stop` with the same home to stop it. Set
 feed. Native macOS and Windows builds have not been qualified.
 
 The bundled renderer requests a new one-use ticket for each connection.
+Its stable `pilsner-app://workspace/` origin preserves browser storage across
+restarts. An explicit home uses its own desktop profile. Launching another
+copy for the same profile sends its target to the existing process.
+Use `pilsner agent open ID_OR_PREFIX`, `pilsner workspace open ID_OR_PATH`
+or `pilsner project open ID_OR_PATH` to open a registered target.
+
 The desktop helper verifies the local owner, endpoint and running daemon.
 If an existing daemon predates ticket support, update and restart it first.
 See [host contracts](../../docs/protocol.md) for ticket and policy checks.
@@ -61,11 +67,13 @@ installation scripts are disabled. The check loads the renderer on a
 temporary loopback port and exercises native projections before and after
 reload. It does not start a daemon or use provider accounts.
 
-Run the local host journey with a separate profile and disabled providers:
+Run the host journey with a disposable profile and a synthetic provider:
 
     xvfb-run -a node apps/workspace/scripts/smoke-desktop-host.mjs /absolute/path/to/pilsner
 
 Set `PILSNER_TEST_DESKTOP` to the packaged executable to test its bundled
 host. The check creates workspaces through the CLI before and after reload,
 closes the app, reopens it against the same process and verifies new live
-updates. It stops the fixture daemon on exit.
+updates. It checks unsent draft recovery, isolation between profiles and,
+when packaged, dispatch from the adjacent Rust CLI. It stops the fixture
+daemon on exit.

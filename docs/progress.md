@@ -5,6 +5,32 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Desktop package 07334eb on Linux x64 passed the CLI-to-running-window
+journeys for agent prefixes and registered workspace and project paths. A
+typed draft survived a full quit, a fresh window and a same-profile launch;
+the synthetic provider received no submission. A second profile started
+in client-only mode without access to the first profile. See
+evidence/desktop-workspace-package-01.log and evidence/workspace-open-release-01.log.
+The same Xvfb and OS sandbox limitations as aab3a07 apply. Files are served
+from a fixed application origin rather than a different HTTP port per launch.
+Opening an unregistered directory, native Apple and Windows installs, and
+automatic recovery after a live daemon restart are not covered.
+
+Standalone trigger installation (ead5e64) and manual dispatch (b88cced)
+passed 40 Hub tests and all nine isolated PostgreSQL cases. Independent
+connections submitted duplicate requests; receipt IDs, audit counts,
+versions and worker outcomes were checked after reopen. The private engine
+was stopped. See evidence/hub-manual-postgres-01.log. Selected native YAML
+and standalone triggers do not cover project-based Hub configuration.
+
+The pushed 997f5c9 lockfiles included the upgrades from #39 and #51-62.
+Those superseded PRs were closed. GitHub run 49682996679 resolved and
+submitted the five Cargo graphs. The 2a77b00 subset of #63 passed 350 app
+unit, 142 Chrome and eight plugin tests in a clean worker. Keep React
+Virtual at 3.13.21: 3.14.34 regressed scrolling in three tests. Community
+export 24 passed 405 Rust tests (nine opt-in skipped), 56 journeys and
+6,602 exact source checksums in evidence/community-24-aab3a07.log.
+
 At aab3a07 the Linux x64 unpacked desktop started a Rust host in a fresh
 home with providers disabled. The renderer authenticated without a password
 prompt, refused a different endpoint, showed workspaces created by the CLI

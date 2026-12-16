@@ -20,6 +20,7 @@ CASES = {
     "association": ("github_filters", "postgres_signed_association_filters_survive_restart"),
     "public_triggers": ("public_triggers", "postgres_trigger_exports_are_scoped_and_bounded"),
     "trigger_install": ("public_triggers", "postgres_public_install_is_scoped_idempotent_and_rejects_stale_replays"),
+    "manual_runs": ("public_triggers", "postgres_public_manual_runs_are_scoped_and_durable"),
     "trigger_upgrade": ("public_triggers", "postgres_v5_preserves_trigger_revisions_across_backfill_pages"),
 }
 

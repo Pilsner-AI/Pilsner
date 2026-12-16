@@ -75,7 +75,14 @@ configured for that provider and organization. An unknown or out-of-scope
 connection returns the same 422 error at `on.<event>.connection`. Omitting the
 connection still permits normalized event intake. Validation does not contact
 providers or resolve external resource catalogs, daemons or prompt partials.
-Use the native organization API to save triggers.
+Use `POST /api/v1/triggers/install` with the same authentication and JSON
+body to install the trigger. A successful install returns 201 with
+`triggerId`, `revisionId`, `name`, `version` and `active`. The revision ID is
+stable across restarts. A retry with identical active YAML returns the same
+revision without duplicating the audit record. Set `If-Match: "0"` for a
+new trigger, or supply the current numeric version to guard an edit. An
+unconditional replay of historical YAML returns 409. For a deliberate
+rollback, send the current version with the old document.
 
 `GET /api/v1/triggers` exports the caller's active revisions with
 `id`, `name`, `enabled`, `format`, and authored `yaml`. It requires the
@@ -94,6 +101,19 @@ active revisions at each request; they do not hold a database snapshot.
 
 Use `POST .../dispatch` with `{delivery_key,prompt,actor?,inputs?}` for a manual
 run. Use `POST .../webhook` to obtain the trigger's path and bearer secret.
+
+For the standalone trigger compatibility API, a trusted caller with a
+`dispatch` key can send `POST /api/v1/manual-runs` with JSON fields
+`projectSlug`, `trigger`, `actor`, `deliveryKey`, `input` and optionally
+`expectedVersionId` (the installation's revision UUID). The caller supplies
+the actor; the key grants dispatch authority. Use one stable delivery key
+per request. The same delivery returns the original receipt, run ID and
+current status even after an edit. Changed input with that key conflicts.
+The compatibility response reports queued or leased work as running.
+Only standalone triggers are supported: `projectSlug` is required for the
+wire format, while the key and trigger name select the organization and
+trigger. This endpoint does not install or select a project configuration.
+
 Webhook POSTs accept a 32 KiB UTF-8 body and an optional `Idempotency-Key`;
 its authentication is separate from the organization controls. A successful
 admission returns an original receipt and run IDs on redispatch of the same key.

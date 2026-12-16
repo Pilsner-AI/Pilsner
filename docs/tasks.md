@@ -7,13 +7,14 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
-| M0.09 Dependency remediation | Active | Coordinator | 40 alerts at 7f9044c (0 critical, 22 high, 17 medium, 1 low). Browser tooling from #63 passed. EAS still pins Diff 7; Expo Router retains decode-uri-component. |
-| M9.10 Community export | Active | Coordinator | Export 23 passed at e3b7850. Export 24 is checking the packaged-host sources and Hub connection validation at aab3a07. |
+| M0.09 Dependency remediation | Active | Coordinator | 40 alerts at 997f5c9 (0 critical, 22 high, 17 medium, 1 low). Six bot PRs remain. Recheck parent versions and the scroll regression before taking further parts of #63. |
+| M9.10 Community export | Active | Coordinator | Export 24 passed at aab3a07. Next export must exercise packaged CLI dispatch and standalone Hub runs. |
+| M2.01 Project suggestions | Active | Client worker | Test a bounded opt-in native session metadata reader with synthetic fixtures. Exclude registered roots and preserve owner scope. |
 | M4.13 Large host import | Pending | Coordinator | Forced-interruption fixture passed. Qualify supported native handles and additional source formats. |
 | M4.05 SSH command parity | Pending | Coordinator | Test the negotiated terminal extension and live log follow on a real remote account before claiming OpenSSH interoperability. |
 | M0.09 Private dependency scope | Pending | Coordinator | Monitor the remaining OpenID Connect parent for RSA 0.10 support and qualify on the management identity suite. |
 | M1.13, M4.14 Worktree recovery | Pending | Coordinator | Automatic relocation remains unsupported. Qualify explicit rebinding and moved repositories on native platforms before allowing it. |
-| M3.08 Draft recovery | Pending | Coordinator | Qualify platform storage faults and cross-window recovery in packaged native and mobile clients. |
+| M3.08 Draft recovery | Pending | Coordinator | Packaged Linux draft and separate profile checks passed. Qualify concurrent edits, storage faults, mobile and additional native platforms. |
 | M1.09, M4.10 Rust transport | Pending | Coordinator | Qualify desktop terminal rendering under concurrent agent streams. The SSH terminal extension requires peer negotiation. |
 | M2.17 Agent update and logs | Pending | Coordinator | Qualify native thinking changes and log projections on vendor accounts. |
 | M1.02, M1.05 Daemon configuration | Pending | Coordinator | Non-Unix config edits, dynamic listener replacement and alternate-interface lifecycle control require qualification. |
@@ -26,17 +27,21 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M2.17 Agent lifecycle | Pending | Coordinator | Verify names and real provider interruption. Additional requests racing an archive must remain recoverable. |
 | M2.02, M2.17 Worktree commands | Pending | Coordinator | Live forge qualification and recovery after interrupted project setup. Archive keeps dirty files; forced removal is unavailable. |
 | M5.14 Hub calendars | Pending | Coordinator | Qualify additional calendar times and advanced preset authoring; existing YAML editing remains available. |
-| M5.05 Hub trigger API | Pending | Coordinator | Native provider connection checks passed. Qualify external resource catalogs, runtime validation and trigger lifecycle. |
-| M3.02, M3.12 Desktop | Active | Coordinator | Linux package startup, automatic login and reattachment passed. Verify new window storage, daemon replacement and sandboxed installations. |
+| M5.05, M5.06 Hub trigger API | Pending | Coordinator | Standalone install and manual runs passed SQLite and PostgreSQL. Qualify project-backed configuration, provider catalogs and runtime validation. |
+| M3.02, M3.12 Desktop | Active | Coordinator | Linux launch, reattachment, drafts and running-profile open passed. Test daemon replacement during a live session and sandboxed native installations. |
 | M4.13 Client import | Blocked | Coordinator | Neither pinned release exposes a supported draft or layout export. Keep both stores intact and define a verified export path before import. |
 | Operations: Hermes | Deferred | Owner | Provision bot access on a separate machine when requested. No agent or Send As grant is currently required. |
 | M8.09 Website | Ready for preview | Coordinator | Public export and embedded site checked. Use the private repo and a separate deployable static artifact. Production launch remains a release task. |
 | M2.13, M2.17 Permission options | Pending | Coordinator | Qualify live vendors and additional providers. Protect secret entries; Claude interactive permission support is separate. |
-| M0.09 Cargo updates | Active | Coordinator | All five roots resolved on GitHub. After push, verify versions and close superseded Cargo PRs #51-62. |
-| M0.08 GitHub Actions | Active | Coordinator | Run 49668108117 passed the status-home checks but failed the sender fixture. Reproduced and fixed in 0ab0713. Check the next main run. |
+| M0.08 GitHub Actions | Active | Coordinator | The sender contract passed on 997f5c9. Track run 49682996641 through its final gate. |
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
+
+- M2.17, M3.08, M3.12 `1983196`, `07334eb`: the packaged Linux CLI selected the right agent, project and workspace. The draft survived a full quit without a submission. See evidence/desktop-workspace-package-01.log.
+- M5.05, M5.06 `ead5e64`, `b88cced`: 40 Hub tests and nine isolated PostgreSQL cases passed. See evidence/hub-manual-postgres-01.log.
+- M0.09, M0.10 `997f5c9`: verified the remote locks, closed superseded #39 and #51-62, and checked successful graph submission in run 49682996679.
+- M9.10 `aab3a07`: export 24 passed 405 Rust tests, 56 journeys and 6,602 checksums in evidence/community-24-aab3a07.log.
 
 - M1.05, M3.12 `aab3a07`: the unpacked Linux app started its bundled host, authenticated, synced live changes after reload and reopened the same host. See evidence/desktop-package-managed-01.log.
 - M5.05 `b9526d0`: 38 Hub and two desktop bridge tests passed in evidence/desktop-isolation-tests-01.log. Seven PostgreSQL cases are opt-in.
