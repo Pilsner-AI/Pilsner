@@ -49,6 +49,9 @@ pub(super) struct Options {
     /// Disambiguate multiple workspaces in the same checkout.
     #[arg(long)]
     workspace_id: Option<String>,
+    /// Create a new workspace at this registered project root.
+    #[arg(long, conflicts_with = "workspace_id")]
+    new_workspace: bool,
     /// Add a label in KEY=VALUE form. Repeat for multiple labels.
     #[arg(long = "label", value_name = "KEY=VALUE")]
     labels: Vec<String>,
@@ -68,6 +71,9 @@ pub(super) struct TopLevel {
     /// Disambiguate multiple workspaces in the same checkout.
     #[arg(long, requires = "provider")]
     workspace_id: Option<String>,
+    /// Create a new workspace at this registered project root.
+    #[arg(long, requires = "provider", conflicts_with = "workspace_id")]
+    new_workspace: bool,
     /// Add a label in KEY=VALUE form. Repeat for multiple labels.
     #[arg(long = "label", value_name = "KEY=VALUE", requires = "provider")]
     labels: Vec<String>,
@@ -113,6 +119,7 @@ impl TopLevel {
                 provider,
                 cwd: self.cwd,
                 workspace_id: self.workspace_id,
+                new_workspace: self.new_workspace,
                 labels: self.labels,
             })),
             (_, None) => Err(failure(
@@ -208,6 +215,9 @@ pub(super) async fn execute(home: &Path, options: Options, cli: &Cli) -> Result<
         json!({"provider": options.provider, "sessionId": session, "cwd": cwd, "labels": labels});
     if let Some(id) = options.workspace_id {
         args["workspaceId"] = json!(id);
+    }
+    if options.new_workspace {
+        args["newWorkspace"] = json!(true);
     }
     let result = client.request_keyed("agent.import", args, &key).await
         .map_err(|_| failure(output, "AGENT_IMPORT_FAILED",

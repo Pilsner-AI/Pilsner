@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Import synthetic idle threads through both local interfaces without sending a turn."""
 import json
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import subprocess
@@ -179,13 +180,44 @@ def run(binary, root):
                                                "providerHandleId": "wrong-directory"})
             refused = wire.receive("status", "bad-history", timeout=25)
             assert refused["status"] == "agent_create_failed" and refused["error"] == failed["error"]
+            assert len(call("rpc", "workspace.list", "{}")) == 1
+            duplicate = {"requestId": "fresh", "providerId": "codex", "providerHandleId": "unfinished",
+                         "cwd": str(checkout), "newWorkspace": True}
+            wire.send("import_agent_request", **duplicate)
+            assert wire.receive("status", "fresh", timeout=25)["status"] == "agent_create_failed"
+            assert len(call("rpc", "workspace.list", "{}")) == 1
+            assert len(call("rpc", "agent.list", "{}")) == 2
+            duplicate["providerHandleId"] = "older"
+            wire.send("import_agent_request", **duplicate)
+            fresh = wire.receive("status", "fresh", timeout=25)
+            assert fresh["status"] == "agent_resumed" and fresh["agent"]["workspaceId"] != wid
+            assert fresh["agent"]["cwd"] == str(checkout)
+            assert len(call("rpc", "workspace.list", "{}")) == 2
+            before = calls()
+            wire.send("import_agent_request", **duplicate)
+            assert wire.receive("status", "fresh", timeout=25)["agentId"] == fresh["agentId"]
+            assert attach("native-one", "first") == receipt
+            assert calls() == before
+
+            def create(_):
+                return call("--key", "race", "agent", "import", "native-race", "--provider", "codex",
+                            "--new-workspace")
+
+            with ThreadPoolExecutor(max_workers=2) as workers:
+                left, right = workers.map(create, range(2))
+            assert left == right
+            assert len(call("rpc", "workspace.list", "{}")) == 3
+            assert len(call("rpc", "agent.list", "{}")) == 4
             before = calls()
         config["providers"]["codex"] = {"disabled": True}
         (home / "config.json").write_text(json.dumps(config))
         host.restart()
         assert attach("native-one", "first") == receipt
+        assert call("--key", "race", "import", "native-race", "--provider", "codex", "--new-workspace") == left
+        call("--key", "race", "import", "native-race", "--provider", "codex", success=False)
         assert calls() == before
-        assert len(call("rpc", "agent.list", "{}")) == 2
+        assert len(call("rpc", "agent.list", "{}")) == 4
+        assert len(call("rpc", "workspace.list", "{}")) == 3
         rows = call("rpc", "agent.logs", json.dumps({"id": agent}))
         assert [row["data"]["text"] for row in rows if "text" in row["data"]] == [
             "Find the bug", "Checked the index", "An off-by-one in the index.",

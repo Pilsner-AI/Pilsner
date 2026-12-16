@@ -161,6 +161,8 @@ def exercise(binary, root):
             (("agent", "import", "x" * 257, "--provider", "codex"), None),
             (("agent", "import", "bad\nid", "--provider", "codex"), None),
             ((*agent, "--cwd", " "), None),
+            ((*agent, "--workspace-id", "ws_stub", "--new-workspace"), None),
+            (("import", "paseo", "--new-workspace"), None),
             ((*agent, "--label", "bad"), None),
             ((*agent, "--label", "Paseo.parent-agent-id=spoofed"), None),
             (("--host", remote, *agent), None),

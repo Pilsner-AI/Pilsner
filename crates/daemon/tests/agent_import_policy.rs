@@ -22,6 +22,10 @@ struct ImportPolicy(Mutex<Vec<Value>>);
 
 impl AccessPolicy for ImportPolicy {
     fn authorize(&self, _: Origin, _: Option<&str>, method: &str, input: &Value) -> Result<()> {
+        if method == "workspace.create" && input["newWorkspace"] == true {
+            self.0.lock().unwrap().push(input.clone());
+            anyhow::bail!("private workspace policy details");
+        }
         if method == "agent.history.read" {
             self.0.lock().unwrap().push(input.clone());
             anyhow::bail!("private policy details");
@@ -94,9 +98,13 @@ async fn import_requires_local_authority_and_resolved_history_access() -> Result
         .request("agent.sessions", json!({"providers":["codex"]}))
         .await?;
     assert_eq!(global, json!({"entries":[]}));
+    let fresh = json!({"provider":"codex","sessionId":"fresh-fixture","cwd":checkout,"newWorkspace":true});
+    let denied = owner.request("agent.import", fresh).await.unwrap_err();
+    assert!(denied.to_string().contains("Agent import denied"));
+    assert!(!denied.to_string().contains("private workspace policy details"));
     {
         let values = policy.0.lock().unwrap();
-        assert_eq!(values.len(), 3);
+        assert_eq!(values.len(), 4);
         assert_eq!(values[0], values[1]);
         assert_eq!(values[1], values[2]);
         assert!(values[1].get("query").is_none());
@@ -104,8 +112,13 @@ async fn import_requires_local_authority_and_resolved_history_access() -> Result
         assert_eq!(values[0]["provider"], "codex");
         assert_eq!(values[0]["cwd"], json!(checkout));
         assert!(values[0].get("sessionId").is_none());
+        assert_eq!(values[3]["projectId"], workspace["projectId"]);
+        assert!(values[3]["projectId"].is_string());
+        assert_eq!(values[3]["newWorkspace"], true);
+        assert_ne!(values[3]["workspaceId"], workspace["id"]);
     }
     assert!(!marker.exists());
+    assert_eq!(owner.request("workspace.list", json!({})).await?, json!([workspace]));
     assert_eq!(owner.request("agent.list", json!({})).await?, json!([]));
     daemon.stop(&mut owner).await
 }

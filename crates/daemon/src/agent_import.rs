@@ -52,6 +52,11 @@ fn authorize(
             .check(policy, "import_agent_request", scope)
             .context("Agent import denied")?;
     }
+    if scope["newWorkspace"] == true {
+        actor
+            .check(policy, "workspace.create", scope)
+            .context("Agent import denied")?;
+    }
     for method in ["agent.import", "agent.create", "agent.history.read"] {
         actor
             .check(policy, method, scope)
@@ -130,9 +135,10 @@ impl Host {
             request.provider == "codex",
             "Only Codex history import is supported"
         );
+        let fresh = request.new_workspace;
         ensure!(
-            !request.new_workspace,
-            "Select an existing workspace to import a session"
+            !fresh || request.workspace_id.is_none(),
+            "Select one workspace placement"
         );
         let cwd = self.import_directory(&request.cwd).await?;
         let selection = request.workspace_id;
@@ -140,13 +146,24 @@ impl Host {
         let lookup = key.clone();
         let find = cwd.clone();
         let selected = selection.clone();
-        let (candidate, existing) = self
+        let (candidate, existing, project) = self
             .db
             .call(move |db| {
-                let workspace = target(db, &find, selected.as_deref())?;
+                let (workspace_id, project) = if fresh {
+                    let project = db
+                        .settings_project(&find)?
+                        .context("Register the active project root before importing")?;
+                    (pilsner_domain::id("ws"), Some(project))
+                } else {
+                    let selected = match selected {
+                        Some(id) => Some(id),
+                        None => db.codex_import_workspace_id(&lookup)?,
+                    };
+                    (target(db, &find, selected.as_deref())?.id, None)
+                };
                 let candidate = Agent {
                     id: String::new(),
-                    workspace_id: workspace.id,
+                    workspace_id,
                     provider: request.provider,
                     session_id: Some(request.session_id),
                     model: None,
@@ -167,12 +184,30 @@ impl Host {
                     created: String::new(),
                     updated: String::new(),
                 };
-                let receipt = db.codex_import_receipt(&lookup, &candidate)?;
-                Ok((candidate, receipt))
+                let receipt = if let Some(project) = &project {
+                    db.codex_new_workspace_import_receipt(&lookup, &candidate, project, &find)?
+                } else {
+                    db.codex_import_receipt(&lookup, &candidate)?
+                };
+                if let Some(agent) = &receipt {
+                    let workspace = target(db, &find, Some(&agent.workspace_id))?;
+                    ensure!(
+                        project
+                            .as_ref()
+                            .is_none_or(|id| *id == workspace.project_id),
+                        "Import project changed"
+                    );
+                }
+                Ok((candidate, receipt, project))
             })
             .await?;
         let mut scope = json!({"provider":"codex","workspaceId":candidate.workspace_id,"cwd":cwd});
+        if let Some(project) = &project {
+            scope["projectId"] = json!(project);
+            scope["newWorkspace"] = json!(true);
+        }
         if let Some(agent) = existing {
+            scope["workspaceId"] = json!(agent.workspace_id);
             scope["model"] = json!(agent.model);
             authorize(actor, self.policy.as_ref(), &scope, graphical)?;
             actor
@@ -215,14 +250,33 @@ impl Host {
         let events = self.events.clone();
         self.db
             .call(move |db| {
-                let workspace = target(db, &cwd, selection.as_deref())?;
-                ensure!(
-                    workspace.id == candidate.workspace_id,
-                    "Import workspace changed"
-                );
                 authorize(&actor, policy.as_ref(), &scope, graphical)?;
-                let (agent, created) = db.import_codex_history(&key, candidate, &saved)?;
+                let (agent, created) = if let Some(project) = &project {
+                    db.import_codex_history_new_workspace(&key, candidate, project, &cwd, &saved)?
+                } else {
+                    let workspace = target(db, &cwd, selection.as_deref())?;
+                    ensure!(
+                        workspace.id == candidate.workspace_id,
+                        "Import workspace changed"
+                    );
+                    db.import_codex_history(&key, candidate, &saved)?
+                };
+                if !created {
+                    // A concurrent identical import can win with another provisional ID.
+                    scope["workspaceId"] = json!(agent.workspace_id);
+                    authorize(&actor, policy.as_ref(), &scope, graphical)?;
+                    actor
+                        .check(
+                            policy.as_ref(),
+                            "agent.get",
+                            &json!({"id":agent.id,"workspaceId":agent.workspace_id}),
+                        )
+                        .context("Agent import denied")?;
+                }
                 if created {
+                    if fresh {
+                        let _ = events.send(json!({"workspaceChanged":agent.workspace_id}));
+                    }
                     let _ = events.send(json!({"agentId":agent.id,"kind":"agent_created"}));
                 }
                 Ok(agent)
