@@ -13,7 +13,8 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M2.16 Antigravity usage | Verified locally | Usage worker and coordinator | Only one named manual refresh starts the configured executable. No discovery or inherited sign-in. Timeout, output, diagnostics and cache covered by native-provider-wire-30-01.log and Rust tests. |
 | M2.11, M2.16 Muse activity | Verified locally | Coordinator and provider worker | Merged token and context totals, redacted tools, graphical and CLI timeline across restart. See native-provider-wire-30-01.log. |
 | M2.11, M2.13 Muse approvals | In progress | Coordinator and runtime worker | Bind one-use decisions to the current session, turn and stage. Verify replay, stale and unknown outcomes. |
-| M2.11, M2.12 Muse images | In progress | Image worker and coordinator | Verify mixed and image-only submission and no accidental image echo. |
+| M2.11, M2.12 Muse images | Verified locally | Image worker and coordinator | Mixed image turn, image-only resume, early SVG rejection and private history passed. See native-images-31-01.log. |
+| M2.08, M2.11 Goose and Hermes | In progress | Coordinator and provider worker | Verify configured provider/model selection and model namespaces, plus legacy Hermes mode translation. |
 | M5.05 Composed Hub routes | In progress | Hub worker and coordinator | Validate every bounded choice combination before deployment, enforce current grants, preserve replay. |
 | M1.06, M2.17 Daemon password | Verified locally | Coordinator | Hidden PTY, rotation, restart, file replacement, cancellation and competing edits passed. Unix only. See password-conflict-usage-23-01.log. |
 | M2.08 ACP effort selector | Verified locally | Coordinator | Discover and set the advertised level while preserving older toggle requests. See daemon-password-integration-23-02.log. |

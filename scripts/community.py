@@ -46,6 +46,7 @@ ALLOW = [
     "tests/acp_owner_journey.py",
     "tests/acp_bundled_journey.py",
     "tests/muse_journey.py",
+    "tests/muse_images_journey.py",
     "tests/opencode_variant_journey.py", "tests/agent_mode_cli_journey.py",
     "tests/agent_list_cli_journey.py", "tests/project_cli_journey.py",
     "tests/project_clone_journey.py",

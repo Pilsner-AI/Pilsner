@@ -51,7 +51,8 @@
       "crates/providers/tests/muse.rs",
       "tests/muse_journey.py",
       "crates/providers/src/usage.rs",
-      "crates/daemon/src/wire/timeline/log_activity.rs"
+      "crates/daemon/src/wire/timeline/log_activity.rs",
+      "tests/muse_images_journey.py"
     ]
   },
   {
@@ -59,9 +60,13 @@
     "capability": "cloudflared-tunnel",
     "source": "paseo/packages/server/src/server/plugins/builtin/index.ts",
     "target": "providers/workspaces",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "First-party path with plugin loading disabled",
-    "evidence": []
+    "evidence": [
+      "crates/tunnels/src/process.rs",
+      "crates/tunnels/tests/lifecycle.rs",
+      "tests/tunnel_journey.py"
+    ]
   },
   {
     "id": "BUNDLE-4EA035E32769",
@@ -207,9 +212,12 @@
     "capability": "tailscale-funnel",
     "source": "paseo/packages/server/src/server/plugins/builtin/index.ts",
     "target": "providers/workspaces",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "First-party path with plugin loading disabled",
-    "evidence": []
+    "evidence": [
+      "crates/tunnels/src/process.rs",
+      "crates/tunnels/tests/lifecycle.rs"
+    ]
   },
   {
     "id": "BUNDLE-D4B0F55C8D9B",

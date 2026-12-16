@@ -5,6 +5,12 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Muse image support at 63c8947 passed the locked workspace build, six
+provider tests and four offline journeys (native-images-31-01.log).
+The native peer received the mixed and image-only inputs in order. The
+host refused SVG before creating an agent. The fixture confirmed no
+echoed image data in raw logs. This is not vendor qualification.
+
 Bundled ACP and Muse activity passed the locked workspace build, strict
 Clippy and 276 Rust tests (muse-and-acp-integration-30-01.log). Six journeys
 passed on that binary, including native quota refresh and both graphical

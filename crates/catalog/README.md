@@ -28,9 +28,9 @@ probed. Probes are subprocesses, not a security sandbox.
   `muse`; arguments precede `serve --sandbox-network proxy-only`. No
   workspace trust or sandbox disable flag is added. Discovery checks the
   pinned schema fingerprint and asks for models without starting a session.
-  The text runtime supports `onRequest` (default), `promptUnmatched` and
+  Text and image turns support `onRequest` (default), `promptUnmatched` and
   `denyUnmatched`. Interactive requests stop the turn without granting access.
-  Full access, images, steering and interactive approvals are unavailable.
+  Full access, steering and interactive approvals are unavailable.
 - OpenCode reads model-specific thinking variants from `models --verbose`.
   Plain `models` remains available when verbose inventory fails or times out.
   Only models with selectable variants offer a Default choice, which leaves

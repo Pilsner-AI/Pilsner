@@ -24,7 +24,7 @@ approval modes, subagent activities, delayed tool completion and manual
 quota refresh on a test account. Its native usage command is Unix only.
 
 Muse Code: qualify the native MSP transport on a separate test account.
-Interactive approvals and questions, full access, steering, image input,
+Interactive approvals and questions, full access, steering, native image qualification,
 skills, MCP configuration, child sessions, tool history and live quota
 collection are open. A session needing interaction currently stops without
 granting access. Resume uses Pilsner's own persisted history.

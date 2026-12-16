@@ -100,6 +100,7 @@ case "$mode" in
         python3 -B tests/acp_owner_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/acp_bundled_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/muse_journey.py "$PWD/target/debug/pilsner"
+        python3 -B tests/muse_images_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/opencode_variant_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/agent_mode_cli_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/agent_list_cli_journey.py "$PWD/target/debug/pilsner"
