@@ -7,6 +7,12 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
+| M8.09 Site usability | Active | Coordinator | Inspect desktop and phone layouts, improve documentation discovery across the expanded site, and recheck static and embedded routes. |
+| M3.12 GPUI isolation | Verified locally | Coordinator | 48 tests and the production bundle passed. 17 native driver checks skipped. Verify actual native windows and installed packages. |
+| M2.08 ACP reopening | Verified locally | Coordinator | Load and resume negotiation, invalid acknowledgments and setup replay passed with a synthetic peer. Late replay and vendor behavior remain. |
+| M2.16 Claude usage | Active | Usage worker | Verify normalization of legacy and scoped usage windows and extra usage against frozen data contracts. |
+| M8.09 CLI guides | Active | Content worker | Check structured output, isolated runs, per-agent variables and retry examples against the CLI. |
+| M5.05 Project routing | Active | Hub worker | Verify finite input-selected routes with revision-pinned grants, refusal and replay. |
 | M5.05 Manual project inputs | Pending | Coordinator | Project discovery, revision-pinned answers, standalone shadowing, dispatch-only fallback, cancellation and replay passed locally. Dynamic routing and live qualification remain. |
 | M2.01, M2.17 Project clone | Pending | Coordinator | Linux CLI, wire, Chromium, policy denial, disconnect, graceful shutdown and replay passed using local Git. Verify live GitHub, more remotes and native platforms. |
 | M2.01, M2.20 Repository picker | Pending | Coordinator | Recent repositories, search, SSH selection, private ranking and denial passed on Linux with synthetic gh. Qualify a live test account and native clients. |
@@ -22,7 +28,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M3.11 Terminal attention | Pending | Coordinator | Linux controlled PTYs and surviving worker passed. Verify installed provider hooks, other native platforms and OS notifications. |
 | M0.09 Dependency remediation | Active | Coordinator | GitHub at 93d3bb2: 35 alerts, none critical, 21 high (tar), 13 medium, one low. Verify the GPUI parser separately. Keep #67 and #40/#41 unmerged pending compatible parent and client upgrades. |
 | M3.18 Project icons | Pending | Coordinator | Automatic revision, cached absence, paired bytes, custom priority and restart passed. Verify larger trees, mobile UI and remaining formats. |
-| M9.10 Community export | Active | Coordinator | Export 51 at 2f6d872 passed 558 tests and 71 journeys; 6,749 source checksums. Repeat with environment settings and the latest client graph. |
+| M9.10 Community export | Active | Coordinator | Export 51 passed 558 tests and 71 journeys; export 52 at cec4b47 includes the GPUI lock and Rust ACP and Kimi changes. |
 | M2.01 Graphical project registration | Pending | Coordinator | Exact roots, concurrent registration, Git initialization, pasted GitHub URL and policy replay passed. Desktop folder dialog, other platforms and live qualification remain. |
 | M2.19, M3.18 Project settings | Pending | Coordinator | Linux Chromium and Rust checks passed. Verify mobile and other native platforms. |
 | M2.01 Project suggestions | Pending | Coordinator | Opt-in Unix Codex snapshot passed. Other providers, native catalogs and non-Unix hosts remain open. |
@@ -51,7 +57,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M8.09 Website | Live | Coordinator | Production 05: 49 pages and 13 assets matched on both domains. LAN preview 12 verified on port 47862. GA4 deferred by owner. |
 | M8.09 Operations guides | Verified | Coordinator | Four guides, linked breadcrumbs, mobile column switching, prompt copy/fallback and the branded social preview shipped in production 05. |
 | M5.14 Calendar presets | Verified locally | Coordinator | Minute and hour previews, DST gaps and folds, interval phase and saved schedule review passed 18 Rust tests and Chromium. |
-| M2.16 Grok and Kimi usage | Pending | Coordinator | Native Grok transport and Kimi fixture durations passed offline. Dedicated account verification and Kimi native support remain. |
+| M2.16 Grok and Kimi usage | Pending | Coordinator | Native Grok and Kimi transport passed offline. Qualify with separate accounts. Kimi CLI discovery and automatic renewal are not implemented. |
 | M2.17 Run isolation and output | Verified locally | Coordinator | Native Codex schema forwarding, private queue migration, bounded retries, interrupted waiting and replay after unrelated messages passed locally. Verify vendor-specific schema support on dedicated accounts. |
 | M2.13, M2.17 Permission options | Pending | Coordinator | Qualify live vendors and additional providers. Protect secret entries; Claude interactive permission support is separate. |
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |

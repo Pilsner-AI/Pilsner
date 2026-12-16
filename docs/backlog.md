@@ -18,6 +18,13 @@ are not a percent-complete estimate.
 | M8 | Connect independent automatic fulfillment, customer onboarding/recovery and invoice workflows. Verify paid revisions and machine replacement across offline installations, Stripe test mode and end-to-end renewal/cancellation. No live purchases. |
 | M9 | Run all performance and durability gates, native OS/device qualification and signed update rehearsal. Close remaining parity and licensing evidence; verify the chosen glass branding, confirm pricing, seller and distribution before publishing. |
 
+ACP: verify late history after a prompt on a live test peer. Both advertised
+load and resume-only paths now suppress replay before the prompt. Kimi
+usage still needs live regional endpoint checks; CLI credential discovery
+and renewal are outside the explicit environment configuration.
+GPUI: generate native autolink dependencies, qualify the pinned renderer
+and verify the 17 skipped driver tests with a disposable display/profile.
+
 Agent run: qualify structured responses on dedicated vendor accounts,
 including providers without native schema support, and verify remote hosts,
 native environment precedence and real forge checkout recipes. The native

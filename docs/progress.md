@@ -5,6 +5,21 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+At cec4b47 the combined provider, runtime and usage suites passed 54
+tests plus format and strict Clippy (providers-kimi-acp-01.log). Synthetic
+ACP peers exercised load, resume-only, rejected replies and history during
+setup. Kimi used fixed destinations, explicit environment selection and
+loopback fixtures for quota windows, denied redirects and redacted errors.
+Neither suite used vendor accounts.
+
+The independent GPUI lock now selects css-what 8.1.0 under css-select 5.2.2.
+The client has a separate app ID, storage, icons and launcher. The suite
+passed 48 tests and skipped 17 driver checks (gpui-platform-03.log). The
+25,560,900 byte production Metro bundle copied 27 assets; its indexed
+map listed 6,763 sources, the shared layout and the GPUI viewport, with
+no WebView. Metro fell back to file resolution for RN feature flags and
+Expo CoreModule. A bundle does not qualify a native binary or installer.
+
 Run environment settings passed five real-binary journeys using synthetic
 providers, 110 migration and storage tests with two ignored, and strict
 Clippy (run-env-01.log). The follow-up policy test confirmed that only

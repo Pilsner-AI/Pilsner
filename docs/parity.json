@@ -76,6 +76,7 @@
     "test": "First-party path with plugin loading disabled",
     "evidence": [
       "crates/usage/src/normalize.rs",
+      "crates/usage/src/transport.rs",
       "crates/usage/tests/usage.rs"
     ]
   },
