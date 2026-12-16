@@ -145,6 +145,7 @@ Install the client with `npm --prefix apps/workspace ci`, then
     python3 -B tests/mcp_provider_journey.py "$PWD/target/debug/pilsner"
     python3 -B tests/provider_cli_journey.py "$PWD/target/debug/pilsner"
     python3 -B tests/acp_bundled_journey.py "$PWD/target/debug/pilsner"
+    python3 -B tests/acp_models_journey.py "$PWD/target/debug/pilsner"
     python3 -B tests/muse_journey.py "$PWD/target/debug/pilsner"
     python3 -B tests/muse_images_journey.py "$PWD/target/debug/pilsner"
     python3 -B tests/permit_cli_journey.py "$PWD/target/debug/pilsner"

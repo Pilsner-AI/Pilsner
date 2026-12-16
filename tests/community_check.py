@@ -28,6 +28,7 @@ JOURNEYS = (
     "permit_cli_journey", "provider_cli_journey", "opencode_variant_journey",
     "acp_owner_journey",
     "acp_bundled_journey",
+    "acp_models_journey",
     "muse_journey",
     "muse_images_journey",
     "agent_mode_cli_journey", "usage_cli_journey", "terminal_cli_journey",

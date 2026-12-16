@@ -52,7 +52,9 @@
       "tests/muse_journey.py",
       "crates/providers/src/usage.rs",
       "crates/daemon/src/wire/timeline/log_activity.rs",
-      "tests/muse_images_journey.py"
+      "tests/muse_images_journey.py",
+      "crates/providers/src/muse_permission.rs",
+      "crates/providers/tests/muse_permissions.rs"
     ]
   },
   {
@@ -237,18 +239,28 @@
     "capability": "hermes-provider",
     "source": "paseo/packages/server/src/server/plugins/builtin/index.ts",
     "target": "providers/workspaces",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "First-party path with plugin loading disabled",
-    "evidence": []
+    "evidence": [
+      "crates/catalog/src/probe.rs",
+      "crates/providers/src/acp_selection.rs",
+      "crates/providers/src/acp_selection_tests.rs",
+      "tests/acp_models_journey.py"
+    ]
   },
   {
     "id": "BUNDLE-ED9E61038ACF",
     "capability": "goose-provider",
     "source": "paseo/packages/server/src/server/plugins/builtin/index.ts",
     "target": "providers/workspaces",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "First-party path with plugin loading disabled",
-    "evidence": []
+    "evidence": [
+      "crates/catalog/src/probe/goose.rs",
+      "crates/providers/src/acp_selection.rs",
+      "crates/catalog/tests/acp_dialects.rs",
+      "tests/acp_models_journey.py"
+    ]
   },
   {
     "id": "CAP-0DBBDFA73641",

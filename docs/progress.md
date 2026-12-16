@@ -5,6 +5,16 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+At e018947 the locked build, formatting, strict Clippy and 286 Rust tests
+passed (bundled-final-33-01.log). Eight integrated journeys exercised the
+Goose and Hermes model and policy selectors, Hoplite and Antigravity
+profiles, generic ACP, Muse permissions and images, Hub CLI deployment
+and enrollment, and MCP activity. The Goose fixture confirmed provider
+selection before setting a model with a slash in its ID, including on
+resume. Wrong or rejected settings sent no prompt. No vendor sign-ins
+were used. All 20 original bundled components now have implementation
+evidence; this does not certify full compatibility.
+
 The Hub CLI, login and enrollment journeys passed, together with 256
 Rust tests and strict Clippy (approvals-and-hub-32-01.log). All 21
 database cases, ignored by the offline suite, passed against PostgreSQL

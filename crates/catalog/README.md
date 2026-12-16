@@ -62,6 +62,13 @@ its base and mode arguments. An explicit or profile-default model is
 required to verify a variant, including on resume. Default and cleared
 choices send no variant flag and do not require the inventory check.
 
+Goose and Hermes use `goose acp` and `hermes acp` when configured by
+adapter name. With probing enabled, Goose lists configured providers as
+`provider/model`. Only the first slash selects the provider; the rest
+belongs to the model ID. A rejected provider choice stops the turn before
+submission. Hermes prefers the peer's edit policy and maps older saved
+modes only when the original mode is absent and its replacement exists.
+
 For a Hoplite profile, set `"adapter": "hoplite"` in the daemon's
 `providers` object. Its default command is `hoplite acp`. Even when
 `probe` is enabled, model and command discovery require an active

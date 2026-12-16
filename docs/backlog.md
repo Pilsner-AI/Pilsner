@@ -19,7 +19,10 @@ are not a percent-complete estimate.
 | M9 | Run all performance and durability gates, native OS/device qualification and signed update rehearsal. Close remaining parity and licensing evidence; verify the chosen glass branding, confirm pricing, seller and distribution before publishing. |
 
 Bundled ACP: qualify Hoplite installation and provisioning on a dedicated
-test workspace. Verify Antigravity version reporting, status, skill loading,
+test workspace. Qualify Goose configured inventory, switching and native
+model fallback on a vendor CLI. Verify Hermes legacy aliases, terminal
+activity and edit approvals with a dedicated development profile.
+Verify Antigravity version reporting, status, skill loading,
 approval modes, subagent activities, delayed tool completion and manual
 quota refresh on a test account. Its native usage command is Unix only.
 

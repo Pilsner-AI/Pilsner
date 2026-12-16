@@ -14,7 +14,8 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M2.11, M2.16 Muse activity | Verified locally | Coordinator and provider worker | Merged token and context totals, redacted tools, graphical and CLI timeline across restart. See native-provider-wire-30-01.log. |
 | M2.11, M2.13 Muse approvals | Verified locally | Coordinator and runtime worker | One-use actions, stage rollover, rejection, permission scope and history redaction. See muse-permit-host-32-01.log. |
 | M2.11, M2.12 Muse images | Verified locally | Image worker and coordinator | Mixed image turn, image-only resume, early SVG rejection and private history passed. See native-images-31-01.log. |
-| M2.08, M2.11 Goose and Hermes | In progress | Coordinator and provider worker | Verify configured provider/model selection and model namespaces, plus legacy Hermes mode translation. |
+| M2.08, M2.11 Goose and Hermes | Verified locally | Coordinator and provider workers | Opt-in model namespaces, provider-first selection, restart and legacy Hermes modes passed. See bundled-final-33-01.log. |
+| M3.09 Explorer folders | In progress | Coordinator and workspace workers | Verify copy naming and contents, nonempty deletion, protected descendants, collisions and cleanup across the graphical protocol. |
 | M5.05 Composed Hub routes | Verified locally | Hub worker and coordinator | SQLite and all 21 isolated PostgreSQL cases passed, including grants, exact pairs and replay. CLI and connector passed hub-compose-cli-32-01.log. |
 | M0.08, M9.10 Isolated fixture deadlines | In progress | Coordinator | GitHub 49931598726 hit the enrollment fixture deadline. Export 60 failed at stop confirmation. Both passed focused reruns; verify a fresh export and CI. |
 | M1.06, M2.17 Daemon password | Verified locally | Coordinator | Hidden PTY, rotation, restart, file replacement, cancellation and competing edits passed. Unix only. See password-conflict-usage-23-01.log. |
