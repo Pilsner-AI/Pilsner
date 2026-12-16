@@ -18,6 +18,11 @@ Build the CLI and worker together: `cargo build --locked --workspace`. Run
 home, a synthetic Codex app-server, real Git and a real shell. The native provider
 integration is not an authenticated vendor run.
 
+Run `python3 -B tests/hub_project_journey.py target/debug/pilsner` with the
+Hub and connector binaries alongside the CLI. This fixture checks one
+manual project workflow through the local daemon, including a restart
+and duplicate delivery. It does not exercise an external service.
+
 Install the client with `npm --prefix apps/workspace ci`, then
 `npm --prefix apps/workspace run build:web`. From the repository root run:
 

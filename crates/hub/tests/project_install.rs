@@ -7,7 +7,7 @@ use pilsner_hub::{
     http::{AppState, router_with_project_grants},
     ingress::NativeIngress,
     project_grants::ProjectGrants,
-    store::{Job, NewCredential, Report, Store, now_ms},
+    store::{Job, NewCredential, Store, now_ms},
 };
 use serde_json::{Value, json};
 use std::path::Path;
@@ -126,6 +126,26 @@ async fn claim(app: &Router, worker: &NewCredential) -> Option<Job> {
     let body: Value =
         serde_json::from_slice(&to_bytes(result.into_body(), 128 * 1024).await.unwrap()).unwrap();
     serde_json::from_value(body["job"].clone()).unwrap()
+}
+
+async fn report(app: &Router, worker: &NewCredential, job: &Job, status: &str) -> StatusCode {
+    app.clone()
+        .oneshot(
+            Request::post(format!("/v1/workers/{}/runs/{}", worker.id, job.run_id))
+                .header(header::AUTHORIZATION, format!("Bearer {}", worker.token))
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("x-pilsner-project-binding", "1")
+                .body(Body::from(
+                    json!({
+                        "lease_token":job.lease_token,"status":status,"session_available":false,
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+        .status()
 }
 
 async fn assert_project_install(open: impl Fn() -> Store) {
@@ -314,21 +334,10 @@ async fn assert_project_install(open: impl Fn() -> Store) {
         assert_eq!(job.workspace, WORKSPACE);
         assert_eq!(job.agent.provider, "codex");
         assert!(job.prompt.contains(prompt));
-        store
-            .report(
-                &correct.id,
-                &job.run_id,
-                &correct.token,
-                Report {
-                    lease_token: job.lease_token,
-                    status: "succeeded".into(),
-                    output: None,
-                    agent_id: None,
-                    session_available: false,
-                },
-                now_ms(),
-            )
-            .unwrap();
+        assert_eq!(
+            report(&reopened, &correct, &job, "succeeded").await,
+            StatusCode::NO_CONTENT
+        );
     }
     assert!(
         store
@@ -386,6 +395,34 @@ async fn assert_project_install(open: impl Fn() -> Store) {
     .await;
     assert_eq!(interrupted.1["triggerRunId"], queued.1["triggerRunId"]);
     assert_eq!(interrupted.1["workflowStatus"], "failed");
+
+    // A running lease cannot renew or complete after its installed authority changes.
+    for (delivery, denied_status) in [
+        ("revoked-during-renewal", "running"),
+        ("revoked-before-completion", "succeeded"),
+    ] {
+        let input = manual(&second["versionId"], delivery);
+        let dispatched = request(&reopened, MANUAL, &dispatch, Some(input.clone())).await;
+        assert_eq!(dispatched.0, StatusCode::OK);
+        let job = claim(&reopened, &correct).await.unwrap();
+        assert_eq!(job.run_id, dispatched.1["triggerRunId"]);
+        assert_eq!(
+            report(&reopened, &correct, &job, "running").await,
+            StatusCode::NO_CONTENT
+        );
+        assert_eq!(
+            report(&changed_grants, &correct, &job, denied_status).await,
+            StatusCode::FORBIDDEN
+        );
+        let replay = request(&reopened, MANUAL, &dispatch, Some(input)).await;
+        assert_eq!(replay.0, StatusCode::OK);
+        assert_eq!(replay.1["triggerRunId"], job.run_id);
+        assert_eq!(replay.1["workflowStatus"], "failed");
+        assert_eq!(
+            report(&reopened, &correct, &job, "succeeded").await,
+            StatusCode::CONFLICT
+        );
+    }
 
     // Internal execution keys must never be callable as standalone triggers.
     let direct = store.ingest(

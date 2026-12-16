@@ -23,11 +23,12 @@ pub(crate) use events::provider_source;
 pub type Result<T> = std::result::Result<T, Fault>;
 type ExistingLease = (
     String,
-    Vec<u8>,
-    i64,
+    Option<Vec<u8>>,
+    Option<i64>,
     i64,
     Option<String>,
     Option<String>,
+    bool,
     bool,
 );
 pub const LEASE_MS: i64 = 30_000;
@@ -850,8 +851,7 @@ impl Store {
             if *project {
                 let binding = projects::for_run(&tx, &org, &job.run_id)?.ok_or(Fault::Internal)?;
                 if !grants.is_some_and(|g| binding.permits_job(g, &org, job)) {
-                    tx.execute("UPDATE runs SET state='interrupted',status_changed_ms=?2,lease_verifier=NULL,lease_until_ms=NULL WHERE id=?1",params![job.run_id,now])?;
-                    audit(&tx, &org, "project_grant_changed", &job.run_id, now)?;
+                    interrupt_project(&tx, &org, &job.run_id, now)?;
                     tx.commit()?;
                     return Ok(None);
                 }
@@ -871,6 +871,18 @@ impl Store {
         auth: &str,
         report: Report,
         now: i64,
+    ) -> Result<()> {
+        self.report_with_projects(worker, run, auth, report, now, None)
+    }
+
+    pub(crate) fn report_with_projects(
+        &self,
+        worker: &str,
+        run: &str,
+        auth: &str,
+        report: Report,
+        now: i64,
+        grants: Option<&crate::project_grants::ProjectGrants>,
     ) -> Result<()> {
         if !["running", "succeeded", "failed", "interrupted"].contains(&report.status.as_str()) {
             return Err(Fault::Invalid("invalid worker run status".into()));
@@ -899,11 +911,15 @@ impl Store {
         let (org, _) = worker_grant(&tx, worker, auth)?;
         expire(&tx, now)?;
         let prior: Option<ExistingLease> = tx.query_row(
-            "SELECT state,lease_verifier,lease_until_ms,deadline_ms,details,local_agent_id,session_available FROM runs WHERE org=?1 AND worker=?2 AND id=?3",
-            params![org,worker,run], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?))
+            "SELECT state,lease_verifier,lease_until_ms,deadline_ms,details,local_agent_id,session_available,
+             trigger_name LIKE 'project:%' FROM runs WHERE org=?1 AND worker=?2 AND id=?3",
+            params![org,worker,run], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?))
         ).optional()?;
-        let (state, verifier, lease, deadline, previous, local_agent, session_available) =
+        let (state, verifier, lease, deadline, previous, local_agent, session_available, project) =
             prior.ok_or(Fault::NotFound)?;
+        let (Some(verifier), Some(lease)) = (verifier, lease) else {
+            return Err(Fault::Conflict("run has no active lease".into()));
+        };
         if report
             .agent_id
             .as_ref()
@@ -926,6 +942,15 @@ impl Store {
         }
         if now >= lease {
             return Err(Fault::Conflict("run lease expired".into()));
+        }
+        if project {
+            let grants = grants.ok_or(Fault::Forbidden)?;
+            let binding = projects::for_run(&tx, &org, run)?.ok_or(Fault::Internal)?;
+            if !binding.permits(grants, &org) {
+                interrupt_project(&tx, &org, run, now)?;
+                tx.commit()?;
+                return Err(Fault::Forbidden);
+            }
         }
         tx.execute(
             "UPDATE runs SET state=?2,details=?3,status_changed_ms=?4,lease_until_ms=?5,
@@ -1110,6 +1135,15 @@ fn worker_grant(conn: &Connection, worker: &str, auth: &str) -> Result<(String, 
         Some((org, spaces, proof)) if verify(&proof, auth) => Ok((org, spaces)),
         _ => Err(Fault::Unauthorized),
     }
+}
+
+fn interrupt_project(tx: &Transaction<'_>, org: &str, run: &str, now: i64) -> Result<()> {
+    tx.execute(
+        "UPDATE runs SET state='interrupted',status_changed_ms=?2,
+         lease_verifier=NULL,lease_until_ms=NULL WHERE id=?1 AND org=?3",
+        params![run, now, org],
+    )?;
+    audit(tx, org, "project_grant_changed", run, now)
 }
 
 fn ready_reply(conn: &Connection, run: &str, now: i64) -> Result<()> {

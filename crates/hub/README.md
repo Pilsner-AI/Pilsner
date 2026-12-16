@@ -144,7 +144,10 @@ deployment configuration and restart Hub to apply operator changes.
 Enroll a worker named `build-server` for the granted workspace in this
 example. Start a current connector with that workspace and provider allowed.
 It must have polled within the past 60 seconds before a new project run.
-Hub pins the job to this worker and rechecks the grant at pickup. The
+Hub pins the job to this worker and rechecks the grant at pickup, lease
+renewal and completion. A changed grant interrupts the Hub run and
+invalidates its lease. This does not stop a turn already accepted by the
+local daemon. Check its status before starting replacement work. The
 connector checks the local workspace directory against the pinned absolute
 path on each claim and immediately before submission. A mismatched or
 missing grant cannot silently redirect a queued job to another directory.

@@ -631,12 +631,19 @@ async fn worker_claim(
 async fn worker_report(
     State(s): State<AppState>,
     Path((id, run)): Path<(String, String)>,
+    Extension(grants): Extension<ProjectGrants>,
     h: HeaderMap,
     Json(report): Json<Report>,
 ) -> Result<StatusCode, Fault> {
     background(move || {
-        s.store
-            .report(&id, &run, bearer(&h)?, report, store::now_ms())?;
+        s.store.report_with_projects(
+            &id,
+            &run,
+            bearer(&h)?,
+            report,
+            store::now_ms(),
+            Some(&grants),
+        )?;
         Ok(StatusCode::NO_CONTENT)
     })
     .await
