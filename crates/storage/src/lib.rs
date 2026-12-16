@@ -48,7 +48,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{path::Path, time::Duration};
-pub use turns::{DispatchHead, SteerResult, TimelineHead, Window};
+pub use turns::{DispatchHead, LaunchSettings, SteerResult, TimelineHead, Window};
 
 /// Add the JSON bytes to a SHA-256 digest without buffering the whole value.
 pub fn update_json_digest(
@@ -72,7 +72,7 @@ pub fn update_json_digest(
 }
 
 pub struct Store(Connection);
-const SCHEMA_VERSION: i64 = 22;
+const SCHEMA_VERSION: i64 = 23;
 
 /// A caller supplies the same key and body when retrying a lost response.
 fn receipt(
@@ -236,6 +236,9 @@ impl Store {
             }
             if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 21 {
                 tx.execute_batch(include_str!("022-turn-output.sql"))?;
+            }
+            if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 22 {
+                tx.execute_batch(include_str!("023-agent-environment.sql"))?;
             }
             ensure!(
                 tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?

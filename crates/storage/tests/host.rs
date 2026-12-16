@@ -225,6 +225,49 @@ fn switched_claim_commits_one_segment_and_survives_lost_acknowledgement() -> any
 }
 
 #[test]
+fn launch_environment_is_bound_to_one_provider_and_one_receipt() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("host.db");
+    let mut db = Store::open(&path)?;
+    let mut draft = prepare(&mut db)?;
+    draft.id.clear();
+    let values =
+        std::collections::BTreeMap::from([("ATLAS_REGION".into(), "fixture-setting".into())]);
+    let (created, new) = db.create_agent_with_launch(
+        "environment",
+        draft.clone(),
+        Some("hello"),
+        None,
+        &PromptParts::default(),
+        LaunchSettings {
+            instructions: None,
+            environment: Some(&values),
+        },
+    )?;
+    assert!(new);
+    assert!(
+        db.create_agent("environment", draft, Some("hello"))
+            .is_err()
+    );
+    let backup = dir.path().join("backup.db");
+    db.backup(&backup)?;
+    drop(db);
+    for file in [path, backup] {
+        let db = Store::open(&file)?;
+        assert_eq!(
+            db.agent_environment(&created.id, &created.provider)?,
+            values
+        );
+        assert!(
+            db.agent_environment(&created.id, "other-profile")?
+                .is_empty()
+        );
+        assert!(!serde_json::to_string(&db.agent(&created.id)?)?.contains("fixture-setting"));
+    }
+    Ok(())
+}
+
+#[test]
 fn schema_upgrade_keeps_queued_work_and_limits_new_schemas_to_their_turn() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("host.db");
@@ -233,7 +276,7 @@ fn schema_upgrade_keeps_queued_work_and_limits_new_schemas_to_their_turn() -> an
     drop(db);
     let conn = rusqlite::Connection::open(&path)?;
     conn.execute_batch(
-        "DROP TABLE run_output_turn; ALTER TABLE queue DROP COLUMN output_schema;
+        "DROP TABLE agent_environment; DROP TABLE run_output_turn; ALTER TABLE queue DROP COLUMN output_schema;
          UPDATE host SET min_reader=21; PRAGMA user_version=21;",
     )?;
     drop(conn);

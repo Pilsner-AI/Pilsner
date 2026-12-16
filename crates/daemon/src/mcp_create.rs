@@ -2,6 +2,7 @@
 use super::{access::Origin, access::Principal, *};
 use crate::dispatch::discovery_context;
 use pilsner_storage::Agent;
+use std::collections::BTreeMap;
 
 pub(super) fn handles(action: &str) -> bool {
     action == "mcp.agent.create"
@@ -16,19 +17,96 @@ struct Request {
     args: Value,
 }
 
-/// Constructed only after resolving and authorizing a local launch.
+/// Values derived from a resolved launch, separate from public create arguments.
+#[derive(Default)]
 pub(super) struct Attribution {
-    parent: Agent,
-    notifying: bool,
+    pub(super) parent_id: Option<String>,
+    pub(super) notify: Option<agent_completion::Request>,
+    pub(super) environment: Option<BTreeMap<String, String>>,
 }
 
 impl Attribution {
-    pub(super) fn into_parts(self) -> (Option<String>, Option<agent_completion::Request>) {
-        let notify = self
-            .notifying
-            .then(|| agent_completion::Request::from_agent(&self.parent));
-        (Some(self.parent.id), notify)
+    fn child(parent: Agent, notifying: bool) -> Self {
+        Self {
+            notify: notifying.then(|| agent_completion::Request::from_agent(&parent)),
+            parent_id: Some(parent.id),
+            environment: None,
+        }
     }
+}
+
+// Only individual project settings can be supplied by a run. Executable lookup,
+// profile selection and host-generated launch bindings stay with the owner.
+fn run_environment(value: &Value) -> Result<BTreeMap<String, String>> {
+    let fields = value.as_object().context("invalid agent environment")?;
+    ensure!(
+        !fields.is_empty() && fields.len() <= 100 && serde_json::to_vec(value)?.len() <= 64 * 1024,
+        "invalid agent environment size"
+    );
+    let mut result = BTreeMap::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for (name, value) in fields {
+        let upper = name.to_ascii_uppercase();
+        ensure!(
+            name.len() <= 128
+                && name
+                    .as_bytes()
+                    .first()
+                    .is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_')
+                && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+                && seen.insert(upper.clone()),
+            "invalid or ambiguous environment name"
+        );
+        ensure!(
+            !matches!(
+                upper.as_str(),
+                "PATH"
+                    | "HOME"
+                    | "USERPROFILE"
+                    | "SYSTEMROOT"
+                    | "COMSPEC"
+                    | "APPDATA"
+                    | "LOCALAPPDATA"
+                    | "TEMP"
+                    | "TMP"
+                    | "TMPDIR"
+                    | "SHELL"
+                    | "BASH_ENV"
+                    | "ENV"
+                    | "IFS"
+                    | "NODE_OPTIONS"
+                    | "NODE_PATH"
+                    | "PYTHONPATH"
+                    | "PYTHONHOME"
+                    | "RUBYOPT"
+                    | "PERL5OPT"
+                    | "RUSTC_WRAPPER"
+                    | "CARGO_HOME"
+                    | "RUSTUP_HOME"
+            ) && ![
+                "PILSNER_",
+                "PASEO_",
+                "XDG_",
+                "LD_",
+                "DYLD_",
+                "GIT_",
+                "SSH_",
+                "CODEX_",
+                "CLAUDE_",
+                "ANTHROPIC_",
+                "OPENAI_"
+            ]
+            .iter()
+            .any(|prefix| upper.starts_with(prefix)),
+            "reserved agent environment name"
+        );
+        let value = value
+            .as_str()
+            .filter(|v| v.len() <= 16 * 1024 && !v.contains('\0'))
+            .context("invalid agent environment value")?;
+        result.insert(name.clone(), value.to_owned());
+    }
+    Ok(result)
 }
 
 fn choice(value: Option<&Value>, what: &str, limit: usize) -> Result<Option<String>> {
@@ -206,6 +284,7 @@ impl Host {
                     | "workspaceId"
                     | "newWorkspace"
                     | "outputSchema"
+                    | "env"
                     | "cwd"
                     | "title"
                     | "prompt"
@@ -230,6 +309,20 @@ impl Host {
         let mode = text("modeId", 512)?;
         let thinking = text("thinkingOptionId", 512)?;
         let explicit = text("workspaceId", 256)?;
+        let environment = if let Some(input) = fields.get("env") {
+            ensure!(
+                agent.is_none()
+                    && workspace.is_none()
+                    && matches!(
+                        actor.origin,
+                        Origin::Local | Origin::ManagedLocal | Origin::RecoveryLocal
+                    ),
+                "agent environment requires an unbound local launch"
+            );
+            Some(run_environment(input)?)
+        } else {
+            None
+        };
         let cwd = text("cwd", 8192)?;
         let recipe = fields.get("newWorkspace").cloned();
         if let Some(recipe) = &recipe {
@@ -332,6 +425,9 @@ impl Host {
         let mut scope = json!({"workspaceId":workspace,"cwd":path,"provider":provider,"model":launch.model,
             "modeId":mode,"thinkingOptionId":launch.thinking_option_id,"providerOptions":options,
             "background":args["background"], "parentId":parent.as_ref().map(|p|&p.id)});
+        if let Some(values) = &environment {
+            scope["environmentKeys"] = json!(values.keys().collect::<Vec<_>>());
+        }
         actor.check(self.policy.as_ref(), "agent.create", &scope)?;
         if workspace.is_none() {
             actor.check(self.policy.as_ref(), "workspace.create", &scope)?;
@@ -373,9 +469,11 @@ impl Host {
         } else {
             path
         };
-        let attribution = parent.map(|parent| Attribution {
-            parent,
-            notifying: false,
+        args.as_object_mut().unwrap().remove("env");
+        let attribution = Some(Attribution {
+            parent_id: parent.map(|p| p.id),
+            notify: None,
+            environment,
         });
         let agent =
             Box::pin(self.dispatch_with_attribution(actor, "agent.create", args, key, attribution))
@@ -554,7 +652,7 @@ impl Host {
                 "provider executable unavailable"
             );
         }
-        let attribution = parent.map(|parent| Attribution { parent, notifying });
+        let attribution = parent.map(|parent| Attribution::child(parent, notifying));
         let agent = Box::pin(self.dispatch_with_attribution(
             actor,
             "agent.create",
@@ -596,6 +694,14 @@ mod tests {
                 "unresolved creation alias reached policy"
             );
             if method == "agent.create" {
+                if args.get("environmentKeys").is_some() {
+                    ensure!(
+                        args["environmentKeys"] == json!(["ATLAS_REGION"])
+                            && !args.to_string().contains("fixture-setting"),
+                        "environment policy payload must contain names only"
+                    );
+                    anyhow::bail!("environment denied");
+                }
                 ensure!(
                     args["provider"] == "synthetic"
                         && args["model"] == "vendor/real"
@@ -674,10 +780,26 @@ mod tests {
             denied.to_string().contains("effective model denied"),
             "{denied}"
         );
+        let mut with_env = run.clone();
+        with_env["args"]["env"] = json!({"ATLAS_REGION":"fixture-setting"});
+        let denied = owner
+            .request("agent.run", with_env.clone())
+            .await
+            .unwrap_err();
+        assert!(
+            denied.to_string().contains("environment denied"),
+            "{denied}"
+        );
         assert_eq!(owner.request("workspace.list", json!({})).await?, json!([]));
         assert_eq!(owner.request("agent.list", json!({})).await?, json!([]));
 
         let mut remote = Client::connect(&url, Auth::Password(password.to_owned())).await?;
+        let denied = remote.request("agent.run", with_env).await.unwrap_err();
+        assert!(
+            denied.to_string().contains("unbound local launch"),
+            "{denied}"
+        );
+        assert!(!denied.to_string().contains("fixture-setting"));
         let mut attributed = run;
         attributed["agent"] = json!("someone-else");
         let denied = remote.request("agent.run", attributed).await.unwrap_err();

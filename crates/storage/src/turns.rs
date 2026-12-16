@@ -1,5 +1,13 @@
 use super::*;
 use serde_json::json;
+use std::collections::BTreeMap;
+
+/// Private provider inputs never appear in serialized agent records.
+#[derive(Default)]
+pub struct LaunchSettings<'a> {
+    pub instructions: Option<&'a str>,
+    pub environment: Option<&'a BTreeMap<String, String>>,
+}
 
 pub struct DispatchHead {
     pub id: String,
@@ -291,11 +299,60 @@ impl Store {
         parts: &PromptParts,
         instructions: Option<&str>,
     ) -> Result<(Agent, bool)> {
+        self.create_agent_with_launch(
+            key,
+            agent,
+            initial,
+            client_id,
+            parts,
+            LaunchSettings {
+                instructions,
+                environment: None,
+            },
+        )
+    }
+
+    pub fn agent_environment(&self, id: &str, provider: &str) -> Result<BTreeMap<String, String>> {
+        let encoded = self
+            .0
+            .query_row(
+                "SELECT settings FROM agent_environment WHERE agent_id=?1 AND provider=?2",
+                params![id, provider],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?;
+        Ok(encoded
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()?
+            .unwrap_or_default())
+    }
+
+    pub fn create_agent_with_launch(
+        &mut self,
+        key: &str,
+        agent: Agent,
+        initial: Option<&str>,
+        client_id: Option<&str>,
+        parts: &PromptParts,
+        launch: LaunchSettings<'_>,
+    ) -> Result<(Agent, bool)> {
+        let LaunchSettings {
+            instructions,
+            environment,
+        } = launch;
         ensure!(
             initial.is_some() || parts.is_empty(),
             "missing initial prompt"
         );
         let mut body = json!([agent, initial]);
+        if let Some(values) = environment {
+            let mut digest = Sha256::new();
+            update_json_digest(&mut digest, values)?;
+            body.as_array_mut().unwrap().push(json!({
+                "environmentSha256":base16ct::lower::encode_string(&digest.finalize())
+            }));
+        }
         if let Some(text) = instructions {
             ensure!(
                 !text.trim().is_empty() && text.len() <= 32 * 1024 && !text.contains('\0'),
@@ -335,6 +392,12 @@ impl Store {
                 tx.execute(
                     "INSERT INTO agent_instructions(agent_id,provider,instructions) VALUES(?1,?2,?3)",
                     params![id, agent.provider, text],
+                )?;
+            }
+            if let Some(values) = environment {
+                tx.execute(
+                    "INSERT INTO agent_environment(agent_id,provider,settings) VALUES(?1,?2,?3)",
+                    params![id, agent.provider, serde_json::to_string(values)?],
                 )?;
             }
             if let Some(text) = initial {

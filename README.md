@@ -60,6 +60,12 @@ The CLI prints the validated value. It can request up to two corrections
 on the same agent. A timeout or permission request stops the wait without
 starting a correction. Structured output requires a foreground run.
 
+For a local launch, use repeated `--env KEY=VALUE` flags for project
+settings, for example `--env ATLAS_REGION=west --env ATLAS_PREVIEW=1`.
+Overrides are saved for that agent and provider only. They take precedence
+over the provider profile on later turns. Host identity and executable
+search settings are reserved. Use provider-managed sign-in for credentials.
+
 Use `pilsner daemon status --format json` to check the selected home without
 starting the host. `localDaemon` differentiates a stopped instance, a locked
 instance that is not ready, and a published endpoint. `connectedDaemon`

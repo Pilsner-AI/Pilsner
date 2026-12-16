@@ -104,6 +104,7 @@ case "$mode" in
         python3 -B tests/agent_run_cli_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/agent_run_isolation_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/agent_run_schema_journey.py "$PWD/target/debug/pilsner"
+        python3 -B tests/agent_run_env_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/agent_reload_history_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/agent_update_cli_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/agent_logs_cli_journey.py "$PWD/target/debug/pilsner"

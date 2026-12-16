@@ -5,6 +5,22 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Run environment settings passed five real-binary journeys using synthetic
+providers, 110 migration and storage tests with two ignored, and strict
+Clippy (run-env-01.log). The follow-up policy test confirmed that only
+names reach policy and remote assignments fail before launch. The storage
+test confirmed matching-provider access after backup and restoration
+(run-env-scope-02.log). Values reside in the private host database and
+backups, not public agent rows.
+
+Community export 51 at 2f6d872 passed 558 Rust tests with 22 ignored and
+71 offline journeys. All 6,749 checksums matched before and after the
+run (community-51-2f6d872.log). The subsequent 93d3bb2 scoped css-what
+update passed a clean Expo 57 install, typecheck, selector checks, 49
+icon tests, Metro web build, Chromium and Android/iOS Hermes exports.
+These are bundle checks only. GitHub closed three primary client alerts;
+three others identified the independent GPUI lockfile.
+
 The structured run journey covered inline and file schemas, local references,
 rejection before launch, the Codex turn payload, ordinary follow-ups, bounded
 corrections, timeout and permission handling. Replaying a successful key after

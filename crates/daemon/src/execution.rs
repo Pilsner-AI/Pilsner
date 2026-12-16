@@ -53,9 +53,15 @@ impl Host {
         let wid = a.workspace_id.clone();
         let id = a.id.clone();
         let provider = a.provider.clone();
-        let (ws, instructions) = self
+        let (ws, instructions, environment) = self
             .db
-            .call(move |db| Ok((db.workspace(&wid)?, db.agent_instructions(&id, &provider)?)))
+            .call(move |db| {
+                Ok((
+                    db.workspace(&wid)?,
+                    db.agent_instructions(&id, &provider)?,
+                    db.agent_environment(&id, &provider)?,
+                ))
+            })
             .await?;
         ensure!(!ws.archived && !a.archived, "archived session");
         let config = self.config.read().await;
@@ -83,6 +89,7 @@ impl Host {
             request.system_prompt = instructions;
         }
         request.select_thinking(a.thinking_option_id.clone())?;
+        request.env.extend(environment);
         // CLI commands launched by a provider must address this exact host and
         // conversation, even if the daemon was started from another agent.
         request.env.insert(

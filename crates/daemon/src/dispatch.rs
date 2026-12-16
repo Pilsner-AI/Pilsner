@@ -572,8 +572,15 @@ impl Host {
                         .all(|key| args[*key].is_null()),
                     "agent parentage is assigned by the host"
                 );
-                let (parent_id, notify) =
-                    attribution.map_or((None, None), mcp_create::Attribution::into_parts);
+                ensure!(
+                    args.get("env").is_none(),
+                    "use a scoped run for environment settings"
+                );
+                let mcp_create::Attribution {
+                    parent_id,
+                    notify,
+                    environment,
+                } = attribution.unwrap_or_default();
                 let provider = string(&args, "provider")?;
                 let instructions = args
                     .get("systemPrompt")
@@ -666,7 +673,7 @@ impl Host {
                         } else {
                             None
                         };
-                        let (agent, created) = db.create_agent_with_instructions(
+                        let (agent, created) = db.create_agent_with_launch(
                             &key,
                             Agent {
                                 id: String::new(),
@@ -694,7 +701,10 @@ impl Host {
                             prompt.as_deref(),
                             client_id.as_deref(),
                             &parts,
-                            instructions.as_deref(),
+                            pilsner_storage::LaunchSettings {
+                                instructions: instructions.as_deref(),
+                                environment: environment.as_ref(),
+                            },
                         )?;
                         if start && created {
                             let msg = db

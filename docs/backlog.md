@@ -20,7 +20,7 @@ are not a percent-complete estimate.
 
 Agent run: qualify structured responses on dedicated vendor accounts,
 including providers without native schema support, and verify remote hosts,
-provider environment overrides and real forge checkout recipes. The native
+native environment precedence and real forge checkout recipes. The native
 Codex contract is stricter than the general CLI validator.
 
 Agent reload: qualify the native history reads with dedicated test accounts.

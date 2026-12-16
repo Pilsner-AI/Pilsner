@@ -39,6 +39,9 @@ pub(super) struct Run {
     /// Add a label as KEY=VALUE. May be repeated.
     #[arg(long = "label", value_name = "KEY=VALUE")]
     labels: Vec<String>,
+    /// Set a project variable for this agent and provider only. Repeat for additional values.
+    #[arg(long = "env", value_name = "KEY=VALUE")]
+    environment: Vec<String>,
     /// Return immediately without waiting for completion.
     #[arg(long, short = 'd', aliases = ["detach", "background"])]
     no_wait: bool,
@@ -188,6 +191,26 @@ impl Run {
         let title = checked_option(&self.title, 4096, "--title must contain text")?;
         let (provider, model) = resolve_model(&self.provider, self.model.as_deref())?;
         let labels = parse_labels(&self.labels)?;
+        let mut environment = BTreeMap::new();
+        if !self.environment.is_empty() {
+            ensure!(
+                scoped && client.info["features"]["pilsnerRunEnvironment"] == true,
+                "update the host to set agent environment variables"
+            );
+            ensure!(
+                !scope.is_bound(),
+                "cannot override the environment from a launch workspace"
+            );
+            for flag in &self.environment {
+                let (name, value) = flag
+                    .split_once('=')
+                    .filter(|(name, _)| !name.is_empty())
+                    .ok_or_else(|| {
+                        failure("INVALID_ENV", "Use --env KEY=VALUE with a nonempty key.")
+                    })?;
+                environment.insert(name, value);
+            }
+        }
         let cwd = if workspace.is_none() && !scope.is_bound() {
             Some(crate::path_arg(self.cwd, cli.host.is_some())?)
         } else {
@@ -224,6 +247,9 @@ impl Run {
         });
         if !labels.is_empty() {
             args["labels"] = json!(labels);
+        }
+        if !environment.is_empty() {
+            args["env"] = json!(environment);
         }
         if let Some(placement) = placement {
             args["newWorkspace"] = placement;

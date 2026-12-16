@@ -431,6 +431,14 @@ destination. A separate receipt binds the run input to a single workspace
 operation before checkout. After successful creation, a replay resolves
 the agent's workspace without running the Git preparation again.
 
+With `features.pilsnerRunEnvironment`, an unbound local `agent.run`
+may include `args.env`, a map of at most 100 portable environment names
+to strings (16 KiB per value, 64 KiB total encoded). Empty strings and
+embedded equals signs are supported. Invalid names, case collisions,
+reserved names, nested launches and remote requests are refused. The
+creation receipt binds the contents and policy sees only the key names.
+The environment is not part of the returned agent record or event stream.
+
 With `features.pilsnerTurnOutputSchema`, `agent.run` and a queued
 `agent.send.scoped` accept an optional `outputSchema` object. The host
 keeps it on that turn only. It appends the JSON requirement for the

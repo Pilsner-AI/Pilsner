@@ -11,7 +11,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M2.01, M2.17 Project clone | Pending | Coordinator | Linux CLI, wire, Chromium, policy denial, disconnect, graceful shutdown and replay passed using local Git. Verify live GitHub, more remotes and native platforms. |
 | M2.01, M2.20 Repository picker | Pending | Coordinator | Recent repositories, search, SSH selection, private ranking and denial passed on Linux with synthetic gh. Qualify a live test account and native clients. |
 | M2.05, M2.17 Agent reload | Pending | Coordinator | Scoped CLI, interruption, held queue, concurrent graphical recovery and plain text Codex suffix passed. Qualify native accounts, tool-rich and other provider histories. |
-| M2.17 Agent run | Active | Coordinator | Scoped placement, formatted and raw receipts, labels, isolated workspace recipes, structured responses and keyed replay passed. Environment overrides, live providers and native qualification remain. |
+| M2.17 Agent run | Pending | Coordinator | Scoped placement, output formats, labels, isolated workspace recipes, structured responses, per-agent environment and keyed replay passed locally. Verify real providers and native platforms. |
 | M2.20 Watch storage | Verified locally | Coordinator | Durable writes retain the guard after caller cancellation. Linux journey, restart, unsubscribe, cancellation test and strict Clippy passed. |
 | M0.08 CI | Active | Coordinator | Main e8257b9 passed all ten jobs in run 49870316804. Verify subsequent pushes. |
 | M5.16 Hub CLI | Pending | Coordinator | Local sign-in, interactive runs, guided mode selection, exact connector grants and restart passed. Qualify native providers, legacy workflows and live services. |
@@ -20,9 +20,9 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M3.11, M9.02 Terminal response | Pending | Coordinator | Loaded browser DOM p95 33.9 ms and instrumented repeat 33.1 ms; all 2,020 deltas preserved on each. Qualify installed desktop presentation. |
 | M9.12 App branding | Pending | Coordinator | Approved glass assets passed 27 client checks and deterministic regeneration. Check native Windows/macOS packaging and Xcode compilation. |
 | M3.11 Terminal attention | Pending | Coordinator | Linux controlled PTYs and surviving worker passed. Verify installed provider hooks, other native platforms and OS notifications. |
-| M0.09 Dependency remediation | Active | Coordinator | GitHub at 33771d2: 38 alerts, none critical, 21 high (tar), 16 medium, one low. Check css-what compatibility and keep #67 and #40/#41 unmerged pending compatible parent and client upgrades. |
+| M0.09 Dependency remediation | Active | Coordinator | GitHub at 93d3bb2: 35 alerts, none critical, 21 high (tar), 13 medium, one low. Verify the GPUI parser separately. Keep #67 and #40/#41 unmerged pending compatible parent and client upgrades. |
 | M3.18 Project icons | Pending | Coordinator | Automatic revision, cached absence, paired bytes, custom priority and restart passed. Verify larger trees, mobile UI and remaining formats. |
-| M9.10 Community export | Active | Coordinator | Export 49 at b5bfd06 passed 534 tests and 66 journeys with one retry; 6,734 source checksums. Repeat with reload. |
+| M9.10 Community export | Active | Coordinator | Export 51 at 2f6d872 passed 558 tests and 71 journeys; 6,749 source checksums. Repeat with environment settings and the latest client graph. |
 | M2.01 Graphical project registration | Pending | Coordinator | Exact roots, concurrent registration, Git initialization, pasted GitHub URL and policy replay passed. Desktop folder dialog, other platforms and live qualification remain. |
 | M2.19, M3.18 Project settings | Pending | Coordinator | Linux Chromium and Rust checks passed. Verify mobile and other native platforms. |
 | M2.01 Project suggestions | Pending | Coordinator | Opt-in Unix Codex snapshot passed. Other providers, native catalogs and non-Unix hosts remain open. |
