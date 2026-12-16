@@ -308,7 +308,8 @@ function formatRunDuration(ms) {
 function showRunDetail(run) {
   const stamp = (value) => new Date(value).toLocaleString();
   const pairs = [
-    ["Run", run.run_id], ["Trigger", run.trigger], ["Revision", run.revision],
+    ["Run", run.run_id], ...(run.project_slug ? [["Project", run.project_slug]] : []),
+    [run.project_slug ? "Workflow" : "Trigger", run.trigger], ["Revision", run.revision],
     ["Source", run.source], ["Workspace", run.workspace], ["Worker", run.worker ?? "Unassigned"],
     ["Status", run.status], ["Duration", formatRunDuration(run.duration_ms)], ["Attempts", run.attempts], ["Created", stamp(run.created_ms)],
     ["Updated", stamp(run.status_changed_ms)], ["Deadline", stamp(run.deadline_ms)],
@@ -385,6 +386,7 @@ function pageQuery(view, cursor) {
     filters.sort = field("activity-sort").value;
     filters.status = checkedValues("filter").join(",");
     filters.trigger = field("activity-trigger").value.trim();
+    filters.project = field("activity-project").value.trim();
     filters.worker = field("activity-worker").value.trim();
   } else {
     filters.reason = field("activity-reason").value;
@@ -416,7 +418,7 @@ async function loadActivityPage(view, position = activityPages[view].position) {
     page.loaded = true;
     const rows = activity[view];
     if (view === "runs") {
-      fillTable("runs", rows, ["trigger", "source", "workspace", row => row.worker ?? "Unassigned", "status", completionReply, row => formatRunDuration(row.duration_ms), "created_ms"], runReviewButton);
+      fillTable("runs", rows, [row => row.project_slug ? row.project_slug + " / " + row.trigger : row.trigger, "source", "workspace", row => row.worker ?? "Unassigned", "status", completionReply, row => formatRunDuration(row.duration_ms), "created_ms"], runReviewButton);
     } else {
       fillTable("unmatched", rows.map(row => ({ ...row, reason: explain(row.reason)[0] })),
         ["source", "reason", "received_ms"], reviewButton);
@@ -649,7 +651,7 @@ function restoreActivityLink(navigated = false) {
 }
 function clearPrivateActivityFilters() {
   activitySearch = "";
-  for (const id of ["activity-search", "activity-trigger", "activity-worker"]) field(id).value = "";
+  for (const id of ["activity-search", "activity-trigger", "activity-project", "activity-worker"]) field(id).value = "";
 }
 restoreActivityLink();
 clearActivityNavigation();
@@ -672,7 +674,7 @@ for (const [id, views] of [
   ["activity-view", ["runs", "unmatched"]], ["activity-direction", ["runs", "unmatched"]],
   ["activity-sort", ["runs"]],
   ["activity-range", ["runs", "unmatched"]],
-  ["activity-trigger", ["runs"]], ["activity-worker", ["runs"]],
+  ["activity-trigger", ["runs"]], ["activity-project", ["runs"]], ["activity-worker", ["runs"]],
   ["activity-reason", ["unmatched"]],
 ]) {
   field(id).addEventListener("change", () => changeActivityFilter(id, views));

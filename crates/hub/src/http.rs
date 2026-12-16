@@ -507,6 +507,7 @@ struct ActivityQuery {
     provider: Option<String>,
     range: Option<String>,
     trigger: Option<String>,
+    project: Option<String>,
     reason: Option<String>,
     daemon: Option<String>,
     worker: Option<String>,
@@ -543,6 +544,7 @@ async fn activity(
             let filters = store::activity::Filters {
                 statuses: store::activity::statuses(query.status.as_deref())?,
                 trigger: query.trigger.as_deref(),
+                project: query.project.as_deref(),
                 reason: query.reason.as_deref(),
                 daemon: query.daemon.as_deref(),
                 worker: query.worker.as_deref(),
@@ -550,6 +552,11 @@ async fn activity(
             return Ok(Json(serde_json::to_value(
                 s.store.activity_page(&org, view, window, filters)?,
             )?));
+        }
+        if query.project.is_some() {
+            return Err(Fault::Invalid(
+                "Project filtering requires view=runs.".into(),
+            ));
         }
         Ok(Json(
             s.store

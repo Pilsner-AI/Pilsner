@@ -33,6 +33,11 @@ pub(crate) struct Order(pub Sort, pub Direction);
 
 // PostgreSQL infers the cursor parameter type from its first comparison.
 // Keep both the seek expression and the selected rank aligned with Rust i64.
+const PROJECT_REVISION: &str = "LEFT JOIN project_revisions p ON p.org=r.org
+    AND p.runtime_name=r.trigger_name AND p.version=r.trigger_revision";
+const DISPLAY_TRIGGER: &str = "CASE WHEN p.workflow IS NOT NULL THEN p.workflow
+    WHEN r.trigger_name LIKE 'project:%' THEN '' ELSE r.trigger_name END";
+
 const STATUS_RANK: &str = "CAST(CASE r.state WHEN 'succeeded' THEN 0 WHEN 'rejected' THEN 1 WHEN 'interrupted' THEN 2 WHEN 'timed_out' THEN 3 WHEN 'failed' THEN 4 WHEN 'running' THEN 5 WHEN 'leased' THEN 6 WHEN 'queued' THEN 7 ELSE 8 END AS BIGINT)";
 
 // Terminal rows are immutable, so status_changed_ms is the completion time.
@@ -115,6 +120,7 @@ pub(crate) struct Window {
 pub(crate) struct Filters<'a> {
     pub statuses: Vec<&'a str>,
     pub trigger: Option<&'a str>,
+    pub project: Option<&'a str>,
     pub reason: Option<&'a str>,
     pub daemon: Option<&'a str>,
     pub worker: Option<&'a str>,
@@ -250,6 +256,7 @@ impl Window {
             self.paged,
             self.rank,
             self.as_of,
+            filters.project,
         ]
         .to_vec();
         let statuses = any_of(
@@ -260,23 +267,26 @@ impl Window {
         );
         let providers = self.provider_predicate("e.source", &mut params);
         Ok(conn.query(
-            &format!("SELECT r.id,r.trigger_name,r.trigger_revision,r.workspace,r.state,
+            &format!("SELECT r.id,{DISPLAY_TRIGGER},r.trigger_revision,r.workspace,r.state,
             r.created_ms,r.deadline_ms,r.status_changed_ms,r.attempts,
             CASE WHEN ?4 THEN NULL ELSE r.details END,e.source,o.state,o.attempts,w.name,
-            {STATUS_RANK},{duration} FROM runs r
-            JOIN receipts e ON r.receipt=e.id LEFT JOIN reply_outbox o ON o.run_id=r.id AND o.org=r.org
+            {STATUS_RANK},{duration},p.project FROM runs r
+            {PROJECT_REVISION}
+            JOIN receipts e ON r.receipt=e.id AND e.org=r.org LEFT JOIN reply_outbox o ON o.run_id=r.id AND o.org=r.org
             LEFT JOIN workers w ON ?12 AND w.id=r.worker AND w.org=r.org
             WHERE r.org=?1
                 AND (CAST(?5 AS BIGINT) IS NULL OR ({seek}))
                 AND (CAST(?13 AS BIGINT) IS NULL OR ?13 >= -1)
                 AND (CAST(?7 AS BIGINT) IS NULL OR r.created_ms>=?7)
-                AND (CAST(?8 AS TEXT) IS NULL OR r.trigger_name=?8)
+                AND (CAST(?8 AS TEXT) IS NULL OR {DISPLAY_TRIGGER}=?8)
+                AND (CAST(?15 AS TEXT) IS NULL OR p.project=?15)
                 AND (CAST(?9 AS TEXT) IS NULL OR w.id=?9)
                 AND (CAST(?10 AS TEXT) IS NULL OR w.name=?10)
                 AND (CAST(?11 AS TEXT) IS NULL OR
                     LOWER(r.id) LIKE LOWER(?11) ESCAPE '!' OR
                     LOWER(e.id) LIKE LOWER(?11) ESCAPE '!' OR
-                    LOWER(r.trigger_name) LIKE LOWER(?11) ESCAPE '!' OR
+                    LOWER({DISPLAY_TRIGGER}) LIKE LOWER(?11) ESCAPE '!' OR
+                    LOWER(p.project) LIKE LOWER(?11) ESCAPE '!' OR
                     LOWER(r.workspace) LIKE LOWER(?11) ESCAPE '!' OR
                     LOWER(r.state) LIKE LOWER(?11) ESCAPE '!' OR
                     LOWER(e.source) LIKE LOWER(?11) ESCAPE '!' OR
@@ -291,6 +301,9 @@ impl Window {
                     "attempts":row.get::<i64>(8)?,"source":row.get::<String>(10)?,
                     "reply_state":row.get::<Option<String>>(11)?,"reply_attempts":row.get::<Option<i64>>(12)?
                 });
+                if let Some(project) = row.get::<Option<String>>(16)? {
+                    run["project_slug"] = json!(project);
+                }
                 if !summary {
                     run["details"] = json!(row.get::<Option<String>>(9)?);
                 }
@@ -368,6 +381,8 @@ impl Window {
 pub(crate) struct RunDetail {
     run_id: String,
     trigger: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    project_slug: Option<String>,
     revision: i64,
     workspace: String,
     status: String,
@@ -390,9 +405,9 @@ impl Store {
             .map_err(|_| Fault::NotFound)?
             .to_string();
         conn.query_row(
-            &format!("SELECT r.id,r.trigger_name,r.trigger_revision,r.workspace,r.state,e.source,
-                    r.created_ms,r.deadline_ms,r.status_changed_ms,r.attempts,w.name,o.state,o.attempts,{}
-             FROM runs r JOIN receipts e ON e.id=r.receipt AND e.org=r.org
+            &format!("SELECT r.id,{DISPLAY_TRIGGER},r.trigger_revision,r.workspace,r.state,e.source,
+                    r.created_ms,r.deadline_ms,r.status_changed_ms,r.attempts,w.name,o.state,o.attempts,{},p.project
+             FROM runs r {PROJECT_REVISION} JOIN receipts e ON e.id=r.receipt AND e.org=r.org
              LEFT JOIN workers w ON w.id=r.worker AND w.org=r.org
              LEFT JOIN reply_outbox o ON o.run_id=r.id AND o.org=r.org
              WHERE r.org=?1 AND r.id=?2", duration_sql(3)),
@@ -412,6 +427,7 @@ impl Store {
                 reply_state: row.get(11)?,
                 reply_attempts: row.get(12)?,
                 duration_ms: row.get(13)?,
+                project_slug: row.get(14)?,
             }),
         ).optional()?.ok_or(Fault::NotFound)
     }
@@ -432,10 +448,12 @@ impl Store {
                         .is_none_or(|id| id.len() == 36 && Uuid::parse_str(id).is_ok())
                     && filters.worker.is_none_or(model::valid_slug)
                     && filters.trigger.is_none_or(model::valid_slug)
+                    && filters.project.is_none_or(model::valid_slug)
             }
             View::Unmatched => {
                 window.order.0 == Sort::ReceivedAt
                     && filters.trigger.is_none()
+                    && filters.project.is_none()
                     && filters.statuses.is_empty()
                     && filters.worker.is_none()
                     && filters.daemon.is_none()
