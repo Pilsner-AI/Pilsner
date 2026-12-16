@@ -23,12 +23,15 @@ export async function setupContract({ listen, hello, cli, git, repo, main, confi
     } }));
     git(repo, "add", "pilsner.json");
     git(repo, "commit", "-qm", "Blocked setup");
+    // A real worktree checkout can consume the host's 60-second Git deadline.
+    const started = performance.now();
     const created = await observer.rpc("workspace.create.request", {
       ...args, idempotencyKey: randomUUID(), source: {
         kind: "worktree", projectId: main.projectId, cwd: repo, action: "branch-off",
         refName: "main", branchName: "orchard/setup", worktreeSlug: "setup",
       },
-    });
+    }, 65000);
+    console.log(`Setup fixture worktree created in ${Math.round(performance.now() - started)} ms.`);
     assert.equal(created.error, null);
     tree = created.workspace.workspaceDirectory;
     assert.equal(created.workspace.setupStatus, "blocked");

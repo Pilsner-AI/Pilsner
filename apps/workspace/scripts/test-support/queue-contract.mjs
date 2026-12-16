@@ -11,21 +11,21 @@ export async function connection(listen, hello, capabilities = {}) {
   ws.on("message", data => inbox.push(JSON.parse(data)));
   await once(ws, "open");
   const send = frame => ws.send(JSON.stringify(WSInboundMessageSchema.parse(frame)));
-  const take = async predicate => {
-    const deadline = Date.now() + 6000;
-    while (Date.now() < deadline) {
+  const take = async (predicate, timeoutMs = 6000) => {
+    const deadline = performance.now() + timeoutMs;
+    while (performance.now() < deadline) {
       const index = inbox.findIndex(predicate);
       if (index >= 0) return WSOutboundMessageSchema.parse(inbox.splice(index, 1)[0]).message;
       await delay(5);
     }
-    throw new Error("Host fixture timed out: " + inbox.map(x => x.message?.type).join(", "));
+    throw new Error(`Host fixture timed out after ${timeoutMs} ms: ` + inbox.map(x => x.message?.type).join(", "));
   };
   send({ ...hello, capabilities: { owned_subscriptions: true, explicit_event_subscriptions: true, ...capabilities } });
   assert.equal((await take(x => x.message?.type === "status")).payload.features.agentMessageQueue, true);
-  const rpc = async (type, args) => {
+  const rpc = async (type, args, timeoutMs) => {
     const requestId = randomUUID();
     send({ type: "session", message: { type, requestId, ...args } });
-    const reply = await take(x => x.message?.payload?.requestId === requestId);
+    const reply = await take(x => x.message?.payload?.requestId === requestId, timeoutMs);
     assert.equal(reply.type, type.replace(/request$/, "response"), JSON.stringify(reply));
     return reply.payload;
   };
@@ -106,12 +106,17 @@ export async function queueContract({ listen, hello, cwd, workspaceId, cli }) {
     const history = () => other.rpc("fetch_agent_timeline_request", { agentId });
     const start = async () => {
       const active = await send("hold", "queue");
-      for (let attempt = 0; attempt < 100; attempt++) {
-        const last = (await history()).entries.at(-1)?.item;
-        if (last?.type === "assistant_message" && last.text === "hold") return active;
-        await delay(10);
+      const started = performance.now();
+      let last;
+      while (performance.now() - started < 15000) {
+        last = (await history()).entries.at(-1)?.item;
+        if (last?.type === "assistant_message" && last.text === "hold") {
+          console.log(`Held turn observed after ${Math.round(performance.now() - started)} ms.`);
+          return active;
+        }
+        await delay(50);
       }
-      throw new Error("Synthetic Codex failed to start a held turn");
+      throw new Error(`Synthetic Codex failed to start a held turn; last item: ${last?.type ?? "none"}`);
     };
     const active = await start();
     const streamed = await owner.take(belongsTo("agent_stream", timeline.subscriptionId));
