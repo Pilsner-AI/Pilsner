@@ -44,6 +44,8 @@ pub(crate) fn agent(r: &Row<'_>) -> Result<Agent> {
             },
         )?,
         archived_at: r.get("archived_at")?,
+        attention_reason: r.get("attention_reason")?,
+        attention_timestamp: r.get("attention_at")?,
         metadata: serde_json::from_str(&r.get::<_, String>(metadata_column)?).map_err(|e| {
             rusqlite::Error::FromSqlConversionFailure(
                 metadata_column,

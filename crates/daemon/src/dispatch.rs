@@ -664,6 +664,8 @@ impl Host {
                                 thinking_option_id,
                                 provider_options,
                                 last_usage: None,
+                                attention_reason: None,
+                                attention_timestamp: None,
                                 archived_at: None,
                                 labels,
                                 metadata,

@@ -25,6 +25,8 @@ fn prepare(db: &mut Store) -> anyhow::Result<Agent> {
         thinking_option_id: None,
         provider_options: Default::default(),
         last_usage: None,
+        attention_reason: None,
+        attention_timestamp: None,
         archived_at: None,
         labels: Default::default(),
         metadata: Default::default(),
