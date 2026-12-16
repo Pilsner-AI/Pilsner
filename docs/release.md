@@ -35,8 +35,9 @@ Release manifests, production signatures and software publication are gated.
 No development job publishes or charges customers.
 
 The public website has an independent release path. Follow
-[the static export procedure](../commercial/site/README.md). Record the
+[the website export procedure](../commercial/site/README.md). Record the
 Worker version and HTTPS checks in progress.md. To roll back, restore
-the preceding verified static version in Cloudflare and recheck its
-sitemap, assets and excluded paths. A website release does not authorize
+a verified version compatible with the contact bindings. Preserve the
+database and check receipt counts, Turnstile, mail configuration, sitemap,
+analytics, assets and excluded paths. A website release does not authorize
 publishing installers or connecting the billing service.

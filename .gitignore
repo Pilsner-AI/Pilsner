@@ -18,6 +18,7 @@ node_modules/
 __pycache__/
 *.pyc
 .expo/
+.wrangler/
 playwright-report/
 test-results/
 coverage/

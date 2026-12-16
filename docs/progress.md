@@ -5,6 +5,35 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Production website 08 (Worker a3b9eaa9-696b-4c03-9680-465beea664ed,
+source e961400) matched the export on both domains: 55 pages, 13 other
+assets and six excluded routes (site-live-08-01.log). The 55-page LAN
+preview on 47862 is read-only. The five-width Chromium, Firefox and
+WebKit passes are site-browser-16d.log and site-matrix-16.log. The
+separate Rust service passed 57 desktop and phone routes, including a
+dropped submission, retry with the original UUID, and durable storage
+(site-integrated-billing-16.log). The offline CLI guides and local article
+search share the public registry.
+
+The production HTML check verified one GTM-K257HMPM bootstrap and the
+CSP hash on every page including 404, with no published mailboxes.
+The published Google script generated one intercepted page view for
+G-H38C23M24D on each of three sample routes; the campaign slug survived
+and private sample fields were absent (site-analytics-browser-07.log).
+No test hit went to the Analytics reporting endpoint.
+
+The first live form test on deployment 07 returned 503 before storage.
+workerd rejected the redirect mode used for Siteverify even though Node
+accepted it. Deployment 08 uses manual redirect handling and refuses
+non-success responses. A deliberately invalid proof reached the expected
+403 in production. Nine offline Worker cases, a workerd/D1 round trip
+with fake verification and the analytics checks passed in
+site-workerd-ci-16.log. The recipient is verified and the apex MX remains
+Microsoft 365. On December 16 the owner submitted again and confirmed
+receipt in the shared inbox. A metadata-only D1 check showed exactly one
+saved inquiry, one sent, zero queued and zero uncertain. The original 503
+created no receipt. No message contents were read for this check.
+
 At 5d38c67 the integrated Hub, project bundle and usage suites passed
 95 tests; all 20 PostgreSQL cases ran separately. The CLI journey sent a
 selected named agent through the connector, checked model and thinking

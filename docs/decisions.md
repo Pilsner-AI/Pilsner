@@ -22,4 +22,7 @@
 - Use separate private billing and signing systems. No live charges or software
   publication during development. Dollar pricing and legal seller are not set.
   The owner authorized the public static website before general availability.
-  Keep checkout and account routes out of that export. Leave GA4 deferred.
+  Keep checkout and account routes out of that export. The public site now
+  has a single contact form, with private Cloudflare storage and delivery
+  to the verified shared inbox. Never publish mailbox addresses. Enable
+  GA4 only in production, using the existing GTM container once per page.

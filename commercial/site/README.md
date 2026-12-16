@@ -4,7 +4,8 @@ The [Rust server](../billing/README.md) embeds the product demo, edition compari
 
 An unconfigured instance is a preview: checkout and release downloads remain disabled. A billing access key is required for purchases and account management. The browser handoff goes to Stripe-hosted Checkout or Portal and never asks for payment details in the Pilsner interface. Sales submissions are available to the local operator.
 
-The public site at https://pilsner.app is a static export. The website and
+The public site at https://pilsner.app serves prebuilt pages and one
+contact endpoint from a Cloudflare Worker. The website and
 the developer preview can be published before application binaries are ready.
 For a local copy, compile the standalone Rust exporter.
 Use a fresh output directory on your build volume. Follow docs/workstation.md
@@ -18,8 +19,9 @@ on Meshify, including for Wrangler. Run from the repository root:
 Only the public directory contains deployable assets. Open public/index.html
 locally to review. The export includes a 404 page, restrictive response
 headers, and relative links for offline browsing. It excludes account and
-sales routes, API code and every form. Its configuration has no custom
-domain or service binding. No deployment or DNS change is part of a build.
+sales routes. The preview contact form is read-only. Search, code wrapping
+and copying work locally. No Google container or Turnstile runs in previews.
+The preview configuration has no custom domain or service binding.
 
 For production, pass `--production` after a fresh output directory. This
 selects the `pilsner-site` Worker with the apex and www custom domains,
@@ -30,6 +32,27 @@ compare every URL in sitemap.xml and every public asset to the export
 over HTTPS. Expect 404 for /account, /sales, /api/catalog, /_headers,
 /wrangler.jsonc and unregistered routes. Never point Wrangler at this
 source directory or the billing server.
+
+Production writes the Worker and config beside the public directory.
+Only the contents of public are site assets. Keep the D1 database,
+the destination binding, the verified sender and the Turnstile secret
+with the Worker. Run these checks before deploying:
+
+    node commercial/site/analytics-test.cjs BUILD/production/public
+    node --test commercial/site/worker/contact.test.mjs
+    PILSNER_MINIFLARE_MODULE=/absolute/path/to/apps/workspace/node_modules/miniflare node commercial/site/worker/runtime-test.cjs
+
+The first check validates a single production container, matching CSP
+hash and the absence of public mailbox addresses. The existing GTM
+container sends page views to GA4. Do not add a parallel Google tag.
+After changing the bootstrap, recompute its hash over the exact inline
+script bytes. The local runtime check invokes workerd and D1 with an
+intercepted verification service; it never contacts an external mailbox.
+
+The private embedded service uses the same form with its own SQLite store.
+Read records locally with `pilsner-billing --db PATH contacts --after ID`.
+The public form uses the independent workflow in
+[business mail](../../docs/business-mail.md).
 
 Nested articles use the shared Rust renderer for linked, structured
 breadcrumbs. Register new articles in guides.rs, add their parent link

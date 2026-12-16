@@ -7,11 +7,16 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
-| M8.09 Site usability | Active | Coordinator | Inspect desktop and phone layouts, improve documentation discovery across the expanded site, and recheck static and embedded routes. |
+| M8.09 Site usability | Verified | Coordinator | Search, nested navigation, responsive code controls, and contact navigation passed at five widths. See site-browser-16d.log, site-matrix-16.log and site-integrated-billing-16.log. |
+| M8.09 Contact delivery | Verified | Coordinator / owner | Production 08: owner confirmed a real submission arrived in the Microsoft 365 shared inbox. D1 showed one saved, one sent, zero queued and zero uncertain. |
+| M8.09 GA4 | Verified locally | Coordinator | Production container present exactly once on 56 HTML files. Real container generated a single intercepted page view per tested page, including the form. Owner-side Analytics reporting is separate. |
+| M4.04 Host metadata | Active | Host worker | Verify bounded key/value updates, removal, identity preservation, local registry inspection and restart. |
+| M2.14 Native history | Active | History worker | Extend safe Codex history reconciliation while continuing to reject incomplete or ambiguous histories. |
+| M5.16 CLI guidance | Active | CLI worker | Match Hub origin and credential precedence help to the Rust host resolution rules, without revealing keys. |
 | M3.12 GPUI isolation | Verified locally | Coordinator | 48 tests and the production bundle passed. 17 native driver checks skipped. Verify actual native windows and installed packages. |
 | M2.08 ACP reopening | Verified locally | Coordinator | Load and resume negotiation, invalid acknowledgments and setup replay passed with a synthetic peer. Late replay and vendor behavior remain. |
 | M2.16 Claude usage | Verified locally | Coordinator | Legacy and scoped windows, separate model and surface limits, zero and missing values, and extra spend passed fixture tests. Live refresh remains open. |
-| M8.09 CLI guides | Active | Content worker | Check structured output, isolated runs, per-agent variables and retry examples against the CLI. |
+| M8.09 CLI guides | Verified | Coordinator | Structured output, isolated runs, per-agent variables and keyed retry examples are searchable and live. |
 | M5.05 Project routing | Verified locally | Coordinator | Finite environment and named-agent choices passed on SQLite and PostgreSQL, including grant changes and replay. General expressions remain. |
 | M5.05 Manual project inputs | Pending | Coordinator | Project discovery, revision-pinned answers, standalone shadowing, dispatch-only fallback, cancellation and replay passed locally. Check live services. |
 | M2.01, M2.17 Project clone | Pending | Coordinator | Linux CLI, wire, Chromium, policy denial, disconnect, graceful shutdown and replay passed using local Git. Verify live GitHub, more remotes and native platforms. |
@@ -28,7 +33,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M3.11 Terminal attention | Pending | Coordinator | Linux controlled PTYs and surviving worker passed. Verify installed provider hooks, other native platforms and OS notifications. |
 | M0.09 Dependency remediation | Active | Coordinator | GitHub at 86cef36: 32 alerts, none critical, 21 high (tar), ten medium, one low. GPUI CSS alerts closed. Keep #67 and #40/#41 unmerged pending compatible parent and client upgrades. |
 | M3.18 Project icons | Pending | Coordinator | Automatic revision, cached absence, paired bytes, custom priority and restart passed. Verify larger trees, mobile UI and remaining formats. |
-| M9.10 Community export | Verified locally | Coordinator | Export 52 at cec4b47 passed 565 tests and 72 journeys; 6,754 checksums matched. Repeat with the Hub migration and login fix. |
+| M9.10 Community export | Active | Coordinator | Export 52 at cec4b47 passed 565 tests and 72 journeys; 6,754 checksums matched. Export 53 runs at e961400 with the Hub migration and login fix. |
 | M2.01 Graphical project registration | Pending | Coordinator | Exact roots, concurrent registration, Git initialization, pasted GitHub URL and policy replay passed. Desktop folder dialog, other platforms and live qualification remain. |
 | M2.19, M3.18 Project settings | Pending | Coordinator | Linux Chromium and Rust checks passed. Verify mobile and other native platforms. |
 | M2.01 Project suggestions | Pending | Coordinator | Opt-in Unix Codex snapshot passed. Other providers, native catalogs and non-Unix hosts remain open. |
@@ -54,7 +59,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M3.02, M3.12 Desktop | Pending | Coordinator | Linux launch, draft recovery and live daemon restart passed. Qualify native sandboxed installers and fault recovery on other platforms. |
 | M4.13 Client import | Blocked | Coordinator | Neither pinned release exposes a supported draft or layout export. Keep both stores intact and define a verified export path before import. |
 | Operations: Hermes | Deferred | Owner | Provision bot access on a separate machine when requested. No agent or Send As grant is currently required. |
-| M8.09 Website | Live | Coordinator | Production 05: 49 pages and 13 assets matched on both domains. LAN preview 12 verified on port 47862. GA4 deferred by owner. |
+| M8.09 Website | Live | Coordinator | Production 08: 55 pages and 13 assets matched on both domains. LAN preview 16 verified on port 47862. No public mailbox addresses or mail links. |
 | M8.09 Operations guides | Verified | Coordinator | Four guides, linked breadcrumbs, mobile column switching, prompt copy/fallback and the branded social preview shipped in production 05. |
 | M5.14 Calendar presets | Verified locally | Coordinator | Minute and hour previews, DST gaps and folds, interval phase and saved schedule review passed 18 Rust tests and Chromium. |
 | M2.16 Grok and Kimi usage | Pending | Coordinator | Native Grok and Kimi transport passed offline. Qualify with separate accounts. Kimi CLI discovery and automatic renewal are not implemented. |
