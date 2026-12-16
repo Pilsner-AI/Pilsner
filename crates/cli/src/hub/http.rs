@@ -24,7 +24,7 @@ pub(super) struct Hub {
     key: String,
 }
 
-fn origin(raw: &str) -> Result<String> {
+pub(super) fn origin(raw: &str) -> Result<String> {
     let url = Url::parse(raw).ok().context("invalid Hub origin")?;
     let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
     ensure!(
@@ -43,43 +43,54 @@ fn origin(raw: &str) -> Result<String> {
 }
 
 impl Hub {
-    pub fn new(selected: Option<String>, key: Option<String>) -> Result<Self> {
+    pub fn new(
+        home: &std::path::Path,
+        selected: Option<String>,
+        key: Option<String>,
+    ) -> Result<Self> {
         let configured = std::env::var("PILSNER_HUB_URL").ok();
-        let target = origin(
-            selected
-                .as_deref()
-                .or(configured.as_deref())
-                .context("specify --hub or PILSNER_HUB_URL")?,
-        )?;
-        let key = match key {
-            Some(explicit) => explicit,
-            None => {
-                if let Some(configured) = configured {
+        let target = selected
+            .as_deref()
+            .or(configured.as_deref())
+            .map(origin)
+            .transpose()?;
+        let provided = key.is_some();
+        let (target, key) =
+            if let Some(key) = key.or_else(|| std::env::var("PILSNER_HUB_API_KEY").ok()) {
+                let target =
+                    target.context("specify --hub or PILSNER_HUB_URL for the supplied API key")?;
+                if !provided && let Some(configured) = configured {
                     ensure!(
                         origin(&configured)? == target,
                         "provide a separate Hub API key when overriding PILSNER_HUB_URL"
                     );
                 }
-                std::env::var("PILSNER_HUB_API_KEY")
-                    .map_err(|_| anyhow::anyhow!("set PILSNER_HUB_API_KEY or pass --api-key"))?
-            }
-        };
+                (target, key)
+            } else {
+                super::credentials::lookup(home, target.as_deref())?.context(
+                "no matching saved Hub login; run pilsner hub login <origin> or supply an API key",
+            )?
+            };
         ensure!(
             !key.is_empty() && key.len() <= 1024 && key.bytes().all(|b| b.is_ascii_graphic()),
             "invalid Hub API key"
         );
-        let client = Client::builder()
-            .redirect(Policy::none())
-            .retry(reqwest::retry::never())
-            .connect_timeout(Duration::from_secs(8))
-            .timeout(Duration::from_secs(30))
-            .build()
-            .context("cannot initialize Hub transport")?;
+        let client = Self::transport()?;
         Ok(Self {
             origin: target,
             key,
             client,
         })
+    }
+
+    pub(super) fn transport() -> Result<Client> {
+        Client::builder()
+            .redirect(Policy::none())
+            .retry(reqwest::retry::never())
+            .connect_timeout(Duration::from_secs(8))
+            .timeout(Duration::from_secs(30))
+            .build()
+            .context("cannot initialize Hub transport")
     }
 
     pub async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T> {

@@ -584,7 +584,7 @@ async fn execute(mut cli: Cli) -> Result<()> {
     match command {
         Command::Hub(options) => {
             ensure!(cli.key.is_none(), "use --delivery-key for a Hub run");
-            return hub::execute(options, cli.output(), cli.quiet).await;
+            return hub::execute(&home, options, cli.output(), cli.quiet).await;
         }
         Command::Daemon(Daemon::DesktopBridge(options)) => {
             ensure!(

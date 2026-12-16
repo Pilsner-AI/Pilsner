@@ -1,8 +1,10 @@
 //! Direct Hub commands do not start or require a local execution host.
+mod credentials;
 mod deploy;
 mod discover;
 mod export;
 mod http;
+mod login;
 mod run;
 mod triggers;
 
@@ -28,6 +30,10 @@ pub(super) struct Options {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Authorize this CLI through a self-hosted Hub's browser approval page.
+    Login { origin: Option<String> },
+    /// Remove the active saved CLI login from this home.
+    Logout,
     /// List the organization's active projects.
     Projects,
     /// Write active trigger definitions as YAML, preserving authored bytes.
@@ -118,9 +124,45 @@ impl Rows {
     }
 }
 
-async fn request(options: Options) -> Result<Rows> {
-    let hub = Hub::new(options.hub, options.api_key)?;
+async fn request(home: &std::path::Path, options: Options) -> Result<Rows> {
     match options.command {
+        Command::Login { origin } => {
+            ensure!(
+                options.api_key.is_none(),
+                "login uses browser approval, omit --api-key"
+            );
+            ensure!(
+                origin.is_none() || options.hub.is_none(),
+                "specify one Hub origin"
+            );
+            return login::authorize(home, origin.or(options.hub)).await;
+        }
+        Command::Logout => {
+            ensure!(
+                options.hub.is_none() && options.api_key.is_none(),
+                "logout removes the active saved login"
+            );
+            let origin = credentials::logout(home)?;
+            let status = if origin.is_some() {
+                "logged_out"
+            } else {
+                "not_logged_in"
+            };
+            return Ok(Rows {
+                data: json!({"origin":origin,"status":status,"daemonDisconnected":false}),
+                id: "status",
+                columns: &[
+                    ("HUB", "origin"),
+                    ("STATUS", "status"),
+                    ("DAEMON DISCONNECTED", "daemonDisconnected"),
+                ],
+            });
+        }
+        _ => {}
+    }
+    let hub = Hub::new(home, options.hub, options.api_key)?;
+    match options.command {
+        Command::Login { .. } | Command::Logout => unreachable!(),
         Command::Projects => {
             let listing: Directory = hub.get("/api/v1/projects").await?;
             ensure!(
@@ -161,8 +203,13 @@ async fn request(options: Options) -> Result<Rows> {
     }
 }
 
-pub(super) async fn execute(options: Options, output: Output, quiet: bool) -> Result<()> {
-    match request(options).await {
+pub(super) async fn execute(
+    home: &std::path::Path,
+    options: Options,
+    output: Output,
+    quiet: bool,
+) -> Result<()> {
+    match request(home, options).await {
         Ok(result) => {
             result.render(output, quiet);
             Ok(())
