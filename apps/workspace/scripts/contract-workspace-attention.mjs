@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { attentionLifecycle, checkLifecycleCodec } from "./test-support/attention-lifecycle.mjs";
 
 const scripts = process.env.PILSNER_WORKSPACE_SCRIPTS ?? dirname(fileURLToPath(import.meta.url));
 const workspace = pathToFileURL(resolve(scripts, "../package.json"));
@@ -85,14 +86,17 @@ function checkCodec() {
 }
 
 checkCodec();
+checkLifecycleCodec(inbound, outbound);
 if (process.argv[2] === "--codec-only") {
   console.log("PASS: frozen workspace and agent attention codecs");
 } else {
   assert.ok(process.argv[2], "Pass the path to the Rust pilsner executable");
-  await run(resolve(process.argv[2]));
+  const binary = resolve(process.argv[2]);
+  if (process.argv[3] !== "--automatic-only") await run(binary);
+  await run(binary, true);
 }
 
-async function run(binary) {
+async function run(binary, automatic = false) {
   const fixture = mkdtempSync(join(tmpdir(), "pilsner-workspace-attention-"));
   const home = join(fixture, "home");
   const cwd = join(fixture, "project");
@@ -166,11 +170,32 @@ async function run(binary) {
     mkdirSync(cwd, { mode: 0o700 });
     writeFileSync(join(home, "config.json"), JSON.stringify({
       listen: "127.0.0.1:0",
-      providers: Object.fromEntries(
-        ["claude", "codex", "copilot", "omp", "opencode", "pi"].map((id) => [id, { disabled: true }])
-      ),
+      providers: {
+        ...Object.fromEntries(
+          ["claude", "codex", "copilot", "omp", "opencode", "pi"].map((id) => [id, { disabled: true }])
+        ),
+        ...(automatic ? {
+          codex: {
+            command: process.env.PILSNER_TEST_PYTHON ?? "/usr/bin/python3",
+            args: ["-B", fileURLToPath(new URL("./test-support/finish-provider.py", import.meta.url)), fixture],
+            probe: false,
+          },
+        } : {}),
+      },
     }), { mode: 0o600 });
     const { serverId } = cli("daemon", "start");
+    if (automatic) {
+      await attentionLifecycle({
+        connect, cli, cwd,
+        openGate: (name) => writeFileSync(join(fixture, name), ""),
+        restart: async () => {
+          await stop();
+          assert.equal(cli("daemon", "start").serverId, serverId);
+          return connect();
+        },
+      });
+      return;
+    }
     let actor = await connect();
     async function create(title) {
       const { workspace: row, error } = await actor.rpc("workspace.create.request", {
