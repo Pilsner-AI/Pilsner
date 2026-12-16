@@ -9,7 +9,13 @@ files:
   - launch.cjs
   - preload.cjs
   - projection.cjs
+  - stdio-bridge.cjs
 extraResources:
+  - from: resources/bin
+    to: bin
+    filter:
+      - "pilsner{,.exe}"
+      - "pilsner-{automation,mcp,terminal-worker}{,.exe}"
   - from: resources/pilsner-client-engine.node
     to: pilsner-client-engine.node
   - from: ../workspace/packages/app/dist

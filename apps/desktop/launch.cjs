@@ -1,6 +1,7 @@
 /* Pilsner's local renderer launcher. The inherited Electron integration remains in apps/workspace. */
 const { app, BrowserWindow, ipcMain } = require("electron");
 const { installProjection } = require("./projection.cjs");
+const { startDesktopBridge } = require("./stdio-bridge.cjs");
 const { join } = require("node:path");
 const { pathToFileURL } = require("node:url");
 
@@ -10,13 +11,18 @@ app.setAppUserModelId("app.pilsner.desktop");
 
 let renderer;
 let server;
+let bridge;
+const registered = new WeakSet();
+const bundledRenderer = !process.env.PILSNER_DESKTOP_RENDERER &&
+  (app.isPackaged || !!process.env.PILSNER_DESKTOP_CLI);
 async function selectRenderer() {
-  if (app.isPackaged && !process.env.PILSNER_DESKTOP_RENDERER) {
+  if (bundledRenderer) {
+    const root = app.isPackaged ? process.resourcesPath : join(__dirname, "../workspace");
     const { startWorkspaceServer } = await import(
-      pathToFileURL(join(process.resourcesPath, "serve-web.mjs"))
+      pathToFileURL(join(root, app.isPackaged ? "serve-web.mjs" : "scripts/serve-web.mjs"))
     );
     server = await startWorkspaceServer(
-      join(process.resourcesPath, "app-dist")
+      join(root, app.isPackaged ? "app-dist" : "packages/app/dist")
     );
     return new URL(`http://127.0.0.1:${server.address().port}`);
   }
@@ -36,6 +42,29 @@ async function selectRenderer() {
 
 const registerProjection = installProjection({ app, ipcMain });
 
+async function connectLocal() {
+  if (!bundledRenderer || process.env.PILSNER_DESKTOP_LOCAL === "0") return;
+  if (!app.isPackaged && !process.env.PILSNER_HOME) {
+    throw new Error("Desktop development requires an isolated PILSNER_HOME.");
+  }
+  const executable = process.platform === "win32" ? "pilsner.exe" : "pilsner";
+  bridge = await startDesktopBridge({
+    binary: app.isPackaged ? join(process.resourcesPath, "bin", executable) : process.env.PILSNER_DESKTOP_CLI,
+    home: process.env.PILSNER_HOME,
+    listen: app.isPackaged ? undefined : "127.0.0.1:0",
+  });
+  ipcMain.handle("pilsner:desktop:ticket", async ({ sender, senderFrame }, listen) => {
+    if (!bridge || listen !== bridge.listen || !registered.has(sender) ||
+        !senderFrame || senderFrame !== sender.mainFrame) return null;
+    try {
+      if (new URL(senderFrame.url).origin !== renderer.origin) return null;
+      return await bridge.ticket();
+    } catch {
+      return null;
+    }
+  });
+}
+
 function open() {
   const window = new BrowserWindow({
     title: "Pilsner",
@@ -51,11 +80,13 @@ function open() {
       contextIsolation: true,
       nodeIntegration: false,
       preload: join(__dirname, "preload.cjs"),
-      additionalArguments: registerProjection
-        ? ["--pilsner-native-projection"]
-        : [],
+      additionalArguments: [
+        ...(registerProjection ? ["--pilsner-native-projection"] : []),
+        ...(bridge ? ["--pilsner-listen=" + bridge.listen] : []),
+      ],
     },
   });
+  registered.add(window.webContents);
   registerProjection?.(window.webContents, renderer.origin);
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   window.webContents.on("will-navigate", (event, destination) => {
@@ -68,6 +99,7 @@ void app
   .whenReady()
   .then(async () => {
     renderer = await selectRenderer();
+    await connectLocal();
     open();
     app.on("activate", () => {
       if (BrowserWindow.getAllWindows().length === 0) open();
@@ -77,7 +109,14 @@ void app
     console.error(error.message);
     app.exit(1);
   });
-app.once("before-quit", () => server?.close());
+app.once("before-quit", (event) => {
+  server?.close();
+  if (!bridge) return;
+  event.preventDefault();
+  const current = bridge;
+  bridge = undefined;
+  void current.close().finally(() => app.quit());
+});
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
 });
