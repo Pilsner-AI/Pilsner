@@ -2,16 +2,20 @@ import { localListenOfHostTarget, parseHostTarget } from "@getpaseo/protocol/hos
 import { hostConnectionUri, type HostConnection } from "@/types/host-connection";
 import { getDesktopHost } from "@/desktop/host";
 
-type LocalHostBridge = { listen: string; ticket(target: string): Promise<unknown> };
+type LocalHostBridge = {
+  current(): string;
+  onMove(fn: (change: { previous: string; listen: string; serverId: string }) => void): void;
+  ticket(target: string): Promise<unknown>;
+};
 
-function localBridge(): LocalHostBridge | undefined {
+export function localBridge(): LocalHostBridge | undefined {
   return (globalThis as { pilsnerLocalHost?: LocalHostBridge }).pilsnerLocalHost;
 }
 
 // The registry canonicalizes both loopback families to localhost. Pin both the
 // dial and the ticket request to the numeric address verified by desktop main.
 export function pinDesktopLoopback(connection: HostConnection): HostConnection {
-  const listen = localBridge()?.listen;
+  const listen = localBridge()?.current();
   if (!listen || connection.type !== "directTcp" || connection.useTls) return connection;
   const endpoint = /^(?:127\.0\.0\.1|\[::1\]):([1-9][0-9]{0,4})$/.exec(listen);
   if (!endpoint || connection.endpoint !== `localhost:${endpoint[1]}`) return connection;
@@ -25,7 +29,12 @@ export async function readDesktopManagedLocalCredential(
   invoke: (listen: string) => Promise<unknown> = async (listen) => {
     const bridge = localBridge();
     if (bridge && host.connection.type === "directTcp" && !host.connection.useTls) {
-      return bridge.ticket(listen);
+      if (bridge.current() !== listen) return undefined;
+      const ticket = await bridge.ticket(listen);
+      if (typeof ticket !== "string" || listen !== bridge.current()) {
+        throw new Error("Local desktop host is unavailable");
+      }
+      return ticket;
     }
     return getDesktopHost()?.invoke?.("desktop_local_credential", { listen });
   },

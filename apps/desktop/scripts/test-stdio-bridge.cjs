@@ -44,6 +44,11 @@ input.on("line", (line) => {
   const id = message.id;
   assert.deepEqual(message,{type:"ticket",id});
   if (mode === "exit") process.exit(3);
+  if (["moved", "remote-move", "identity-move"].includes(mode) && id === 1) {
+    return write({ type: "endpoint", id, pid: 11,
+      serverId: mode === "identity-move" ? "different" : ready.serverId,
+      listen: mode === "remote-move" ? "192.0.2.1:43" : "127.0.0.1:43" });
+  }
   if (mode === "timeout") return;
   if (mode === "big") return process.stdout.write("x".repeat(3000));
   if (mode === "malformed") return process.stdout.write("{}\n");
@@ -114,6 +119,24 @@ test("stdio ticket bridge", { skip: process.platform === "win32" }, async (t) =>
       await stopped;
     });
 
+    await t.test("a verified move invalidates all jobs targeting the old port", async () => {
+      const changes = [];
+      const bridge = await startDesktopBridge({
+        binary: await fixture("moved"), onEndpoint: change => changes.push(change),
+      });
+      try {
+        await Promise.all([assert.rejects(bridge.ticket(), /moved/), assert.rejects(bridge.ticket(), /moved/)]);
+        assert.deepEqual(changes, [{
+          previous: "127.0.0.1:42", listen: "127.0.0.1:43", serverId: "fixture-server",
+        }]);
+        assert.equal(bridge.listen, "127.0.0.1:43");
+        assert.equal(bridge.pid, 11);
+        assert.match(await bridge.ticket(), /^pdt1_[a-f0-9]{64}$/);
+      } finally {
+        await bridge.close();
+      }
+    });
+
     await t.test("a correlated error leaves the bridge available", async () => {
       const bridge = await startDesktopBridge({binary:await fixture("error")});
       try {
@@ -127,6 +150,7 @@ test("stdio ticket bridge", { skip: process.platform === "win32" }, async (t) =>
     await t.test("malformed or unsolicited replies, exhaustion, exit and timeout close all pending tickets", async () => {
       const cases = [
         ["malformed",/invalid frame/],["wrong-id",/invalid frame/],
+        ["remote-move",/invalid frame/],["identity-move",/invalid frame/],
         ["wrong-token",/invalid frame/],["extra-reply",/invalid frame/],["big",/too large/],
         ["exit",/closed|exited|input failed/],["timeout",/reply timed out/],
       ];

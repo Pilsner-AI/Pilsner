@@ -154,6 +154,21 @@ try {
     assert.deepEqual(JSON.parse(readFileSync(endpoint, "utf8")), first);
     console.log("PASS: packaged workspace and project commands select the requested checkout.");
   }
+  cli("daemon", "restart", "--listen", "127.0.0.1:0");
+  const restarted = JSON.parse(readFileSync(endpoint, "utf8"));
+  assert.equal(restarted.serverId, first.serverId);
+  assert.notEqual(restarted.pid, first.pid);
+  const later = join(profile, "AfterRestart");
+  mkdirSync(later);
+  cli("workspace", "create", later, "--name", "Mandarin");
+  await page.waitForFunction(target => window.pilsnerLocalHost.current() === target,
+    restarted.listen, { timeout: 30000 });
+  await visible("Mandarin");
+  assert.equal(await composer().inputValue(), draft);
+  await page.reload();
+  await visible("Mandarin");
+  assert.equal(await page.evaluate(() => window.__PASEO_INITIAL_DAEMON_CONNECTION__.listen), restarted.listen);
+  console.log("PASS: a live window followed the verified host restart and retained its unsent draft.");
   await closeApp();
   const other = join(profile, "other");
   await launch({ env: { ...environment, PILSNER_HOME: other, PILSNER_DESKTOP_LOCAL: "0" }, clientOnly: true });

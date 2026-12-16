@@ -72,7 +72,11 @@ import {
   buildDesktopDaemonTransportUrl,
   createDesktopDaemonTransportFactory,
 } from "@/desktop/daemon/desktop-daemon-transport";
-import { pinDesktopLoopback, readDesktopManagedLocalCredential } from "@/desktop/daemon/local-credential";
+import {
+  localBridge,
+  pinDesktopLoopback,
+  readDesktopManagedLocalCredential,
+} from "@/desktop/daemon/local-credential";
 import { CLIENT_CAPS } from "@getpaseo/protocol/client-capabilities";
 import {
   useSessionStore,
@@ -2144,6 +2148,25 @@ export class HostRuntimeStore {
     if (shouldUseDesktopDaemon()) {
       return;
     }
+
+    // The local bridge verifies the same host before reporting a changed port.
+    // Replace only its old direct connection. Leave SSH, relay and TLS alone.
+    localBridge()?.onMove(({ previous, listen, serverId }) => {
+      const old = connectionFromListen(previous);
+      const next = connectionFromListen(listen);
+      if (old?.type !== "directTcp" || next?.type !== "directTcp" || old.id === next.id) return;
+      const host = this.hosts.find(host => host.serverId === serverId);
+      const matches = (connection: HostConnection) =>
+        connection.id === old.id && connection.type === "directTcp" && !connection.useTls;
+      if (!host?.connections.some(matches)) return;
+      if (host.connections.some(conn => conn.id === next.id && conn.type === "directTcp" && conn.useTls)) return;
+      void this.updateHost(serverId, current => ({
+        ...current,
+        preferredConnectionId: current.preferredConnectionId === old.id ? next.id : current.preferredConnectionId,
+        connections: current.connections.filter(conn => conn.id !== next.id)
+          .map(conn => matches(conn) ? { ...next, useTls: false } : conn),
+      })).catch(() => console.warn("[HostRuntime] Could not save the desktop listener change"));
+    });
 
     const initialHint = this.deps.readInitialConnectionHint
       ? this.deps.readInitialConnectionHint()

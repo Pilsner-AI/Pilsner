@@ -25,7 +25,7 @@ function fields(message, ...names) {
     names.every((name) => Object.hasOwn(message, name));
 }
 
-async function startDesktopBridge({ binary, home, listen }) {
+async function startDesktopBridge({ binary, home, listen, onEndpoint }) {
   if (!absolutePath(binary) || (home !== undefined && !absolutePath(home))) {
     throw new Error("Desktop bridge requires absolute executable and home paths.");
   }
@@ -52,7 +52,7 @@ async function startDesktopBridge({ binary, home, listen }) {
   const ready = Promise.withResolvers();
   const reaped = Promise.withResolvers();
   let failure;
-  let connected = false;
+  let endpoint;
   let exited = false;
   let length = 0;
   let sequence = 0;
@@ -101,7 +101,7 @@ async function startDesktopBridge({ binary, home, listen }) {
   child.stdout.on("end", () => stop("Desktop bridge output closed."));
 
   function receive(message) {
-    if (!connected) {
+    if (!endpoint) {
       if (!fields(message, "type", "serverId", "listen", "pid", "started") ||
           message.type !== "ready" ||
           typeof message.serverId !== "string" ||
@@ -111,11 +111,11 @@ async function startDesktopBridge({ binary, home, listen }) {
           !Number.isSafeInteger(message.pid) || message.pid < 1 ||
           typeof message.started !== "boolean") return false;
       clearTimeout(startTimer);
-      connected = true;
-      ready.resolve({
+      endpoint = {
         serverId: message.serverId, listen: message.listen,
         pid: message.pid, started: message.started,
-      });
+      };
+      ready.resolve(endpoint);
       return true;
     }
 
@@ -123,12 +123,23 @@ async function startDesktopBridge({ binary, home, listen }) {
         !Number.isSafeInteger(message.id)) return false;
     const job = pending.get(message.id);
     if (!job) return false;
-    if (message.type === "error" && fields(message, "type", "id")) {
+    if (message.type === "endpoint" && fields(message, "type", "id", "serverId", "listen", "pid")) {
+      if (message.serverId !== endpoint.serverId || !localAddress(message.listen, false) ||
+          message.listen === endpoint.listen || !Number.isSafeInteger(message.pid) || message.pid < 1) {
+        return false;
+      }
+      const previous = endpoint.listen;
+      endpoint = { serverId: message.serverId, listen: message.listen, pid: message.pid, started: false };
+      job.reject(new Error("Desktop host moved."));
+      onEndpoint?.({ serverId: endpoint.serverId, listen: endpoint.listen, previous });
+    } else if (message.type === "error" && fields(message, "type", "id")) {
       job.reject(new Error("Desktop bridge could not issue a ticket."));
     } else if (message.type === "ticket" && fields(message, "type", "id", "ticket") &&
         typeof message.ticket === "string" && message.ticket.length === 69 &&
         /^pdt1_[a-f0-9]{64}$/.test(message.ticket)) {
-      job.resolve(message.ticket);
+      // A concurrent request may have been issued for a previous listener.
+      if (job.target !== endpoint) job.reject(new Error("Desktop host moved."));
+      else job.resolve(message.ticket);
     } else {
       return false;
     }
@@ -171,20 +182,25 @@ async function startDesktopBridge({ binary, home, listen }) {
     const id = ++sequence;
     const result = Promise.withResolvers();
     const timer = setTimeout(() => stop("Desktop bridge reply timed out."), REPLY_TIMEOUT);
-    pending.set(id, { ...result, timer });
+    const target = endpoint;
+    pending.set(id, { ...result, timer, target });
     child.stdin.write(JSON.stringify({ type: "ticket", id }) + "\n", (error) => {
       if (error) stop("Desktop bridge input failed.");
     });
     const value = await result.promise;
     if (failure) throw failure;
+    if (target !== endpoint) throw new Error("Desktop host moved.");
     return value;
   }
 
   try {
-    const info = await ready.promise;
+    await ready.promise;
     if (failure) throw failure;
     return {
-      ...info,
+      get serverId() { return endpoint.serverId; },
+      get listen() { return endpoint.listen; },
+      get pid() { return endpoint.pid; },
+      get started() { return endpoint.started; },
       ticket,
       async close() {
         stop("Desktop bridge is closed.");

@@ -67,6 +67,11 @@ async function selectRenderer() {
 
 const registerProjection = installProjection({ app, ipcMain });
 
+function mayUseLocalHost({ sender, senderFrame }) {
+  return bridge && registered.has(sender) && senderFrame && senderFrame === sender.mainFrame &&
+    matchesRenderer(senderFrame.url, renderer);
+}
+
 async function connectLocal() {
   if (!bundledRenderer || process.env.PILSNER_DESKTOP_LOCAL === "0") return;
   if (!app.isPackaged && !process.env.PILSNER_HOME) {
@@ -77,13 +82,24 @@ async function connectLocal() {
     binary: app.isPackaged ? join(process.resourcesPath, "bin", executable) : process.env.PILSNER_DESKTOP_CLI,
     home: process.env.PILSNER_HOME,
     listen: app.isPackaged ? undefined : "127.0.0.1:0",
+    onEndpoint(change) {
+      if (!bridge || bridge.serverId !== change.serverId) return;
+      for (const window of BrowserWindow.getAllWindows()) {
+        const contents = window.webContents;
+        if (registered.has(contents) && matchesRenderer(contents.getURL(), renderer)) {
+          contents.send("pilsner:desktop:moved", change);
+        }
+      }
+    },
   });
-  ipcMain.handle("pilsner:desktop:ticket", async ({ sender, senderFrame }, listen) => {
-    if (!bridge || listen !== bridge.listen || !registered.has(sender) ||
-        !senderFrame || senderFrame !== sender.mainFrame) return null;
+  ipcMain.on("pilsner:desktop:listen", event => {
+    event.returnValue = mayUseLocalHost(event) ? bridge.listen : null;
+  });
+  ipcMain.handle("pilsner:desktop:ticket", async (event, listen) => {
+    if (!mayUseLocalHost(event) || listen !== bridge.listen) return null;
     try {
-      if (!matchesRenderer(senderFrame.url, renderer)) return null;
-      return await bridge.ticket();
+      const ticket = await bridge.ticket();
+      return mayUseLocalHost(event) && listen === bridge.listen ? ticket : null;
     } catch {
       return null;
     }
