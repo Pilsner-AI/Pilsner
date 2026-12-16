@@ -548,19 +548,26 @@ impl Session {
                 return Ok(None);
             }
         }
-        if !codex && id >= 10 {
+        if !codex {
             if let Some(selection) = self.acp_selection.as_mut()
                 && selection.expects(id)
             {
-                if error {
-                    return Err(ProviderError::Protocol(
-                        "ACP rejected a boolean option".into(),
-                    ));
+                if error
+                    && id < 10
+                    && !matches!(
+                        self.request.acp_dialect,
+                        AcpDialect::Goose | AcpDialect::Hermes
+                    )
+                {
+                    return Err(ProviderError::Protocol(message(frame, "request rejected")));
                 }
-                selection.accept(id, &frame["result"])?;
+                selection.accept(id, &frame["result"], error)?;
                 self.advance_acp_selection(next)?;
+                return Ok(None);
             }
-            return Ok(None);
+            if id >= 10 || matches!(id, 3 | 7 | 8) {
+                return Ok(None);
+            }
         }
         if id >= 10 {
             self.finish_control(
@@ -689,13 +696,6 @@ impl Session {
             3 if codex => {
                 if let Some(id) = str_at(r, &["/turn/id"]) {
                     self.turn_id = Some(id.to_owned());
-                }
-            }
-            3 | 7 | 8 if !codex => {
-                if let Some(selection) = &mut self.acp_selection
-                    && selection.accept(id, r)?
-                {
-                    self.advance_acp_selection(next)?;
                 }
             }
             4 if !codex => {

@@ -1,4 +1,4 @@
-use crate::{LaunchRequest, Provider, ProviderError};
+use crate::{AcpDialect, LaunchRequest, Provider, ProviderError};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
@@ -7,6 +7,7 @@ pub(crate) enum Control {
     Mode,
     Thinking,
     Boolean,
+    GooseProvider,
 }
 
 impl Control {
@@ -15,6 +16,7 @@ impl Control {
             Self::Model => "model",
             Self::Mode => "mode",
             Self::Thinking => "thought_level",
+            Self::GooseProvider => "model",
             Self::Boolean => unreachable!("boolean settings have explicit IDs"),
         }
     }
@@ -24,6 +26,7 @@ impl Control {
             Self::Mode => "ACP mode selection",
             Self::Thinking => "ACP thinking selection",
             Self::Boolean => "ACP boolean option",
+            Self::GooseProvider => "Goose provider selection",
         }
     }
 }
@@ -33,13 +36,40 @@ pub(crate) struct Selection {
     index: usize,
     pending: Option<Pending>,
     boolean_done: BTreeSet<String>,
+    goose: GooseSelection,
+    confirmed: Vec<(String, String)>,
 }
+
+#[derive(Default)]
+enum GooseSelection {
+    #[default]
+    Unchecked,
+    Inventory {
+        provider: String,
+        model: String,
+    },
+    Provider {
+        provider: String,
+        model: String,
+    },
+    Model {
+        model: String,
+    },
+    Done,
+    Native,
+}
+
+const GOOSE_INVENTORY_ID: u64 = 30;
+const GOOSE_PROVIDER_ID: u64 = 31;
+const GOOSE_MODEL_ID: u64 = 32;
+type Wire = (u64, &'static str, Value);
 
 struct Pending {
     id: u64,
     control: Control,
     value: Value,
     config_id: Option<String>,
+    strict: bool,
 }
 
 impl Selection {
@@ -49,6 +79,8 @@ impl Selection {
             index: 0,
             pending: None,
             boolean_done: BTreeSet::new(),
+            goose: GooseSelection::default(),
+            confirmed: Vec::new(),
         }
     }
 
@@ -58,6 +90,11 @@ impl Selection {
         session: &str,
     ) -> Result<Option<(u64, &'static str, Value)>, ProviderError> {
         if let Some(setting) = self.next_boolean(request, session)? {
+            return Ok(Some(setting));
+        }
+        if request.acp_dialect == AcpDialect::Goose
+            && let Some(setting) = self.next_goose(request.model.as_deref(), session)?
+        {
             return Ok(Some(setting));
         }
         while self.index < 3 {
@@ -78,6 +115,25 @@ impl Selection {
                 )));
             }
             let id = [3, 7, 8][index];
+            let hermes_mode =
+                request.acp_dialect == AcpDialect::Hermes && matches!(control, Control::Mode);
+            let value = if hermes_mode {
+                self.hermes_mode(value)
+            } else {
+                value.as_str()
+            };
+            if hermes_mode
+                && named_selector(&self.state["configOptions"], "edit_approval_policy")?
+                    .is_some_and(|option| accepts(option, value))
+            {
+                let value = value.to_owned();
+                if let Some(setting) =
+                    self.strict_config(id, control, "edit_approval_policy", &value, session)?
+                {
+                    return Ok(Some(setting));
+                }
+                continue;
+            }
             let wire = match &control {
                 Control::Model => legacy(
                     &self.state["models"],
@@ -108,7 +164,9 @@ impl Selection {
                     )
                 }),
                 Control::Thinking => None,
-                Control::Boolean => unreachable!("handled before standard controls"),
+                Control::Boolean | Control::GooseProvider => {
+                    unreachable!("handled before standard controls")
+                }
             };
             let (method, params, config_id, current) = if let Some((method, params, current)) = wire
             {
@@ -146,6 +204,7 @@ impl Selection {
                 control,
                 value: json!(value),
                 config_id,
+                strict: false,
             });
             return Ok(Some((id, method, params)));
         }
@@ -156,7 +215,138 @@ impl Selection {
                 ));
             }
         }
+        for (id, value) in &self.confirmed {
+            if named_selector(&self.state["configOptions"], id)?
+                .is_none_or(|option| option["currentValue"] != *value)
+            {
+                return Err(ProviderError::Protocol(
+                    "ACP changed a confirmed setting during setup".into(),
+                ));
+            }
+        }
         Ok(None)
+    }
+
+    fn next_goose(
+        &mut self,
+        requested: Option<&str>,
+        session: &str,
+    ) -> Result<Option<Wire>, ProviderError> {
+        loop {
+            match std::mem::take(&mut self.goose) {
+                GooseSelection::Unchecked => {
+                    let Some((provider, model)) = requested
+                        .and_then(|value| value.split_once('/'))
+                        .filter(|(provider, model)| !provider.is_empty() && !model.is_empty())
+                    else {
+                        self.goose = GooseSelection::Native;
+                        return Ok(None);
+                    };
+                    if !valid(provider)
+                        || !valid(model)
+                        || requested.is_some_and(|value| !valid(value))
+                        || provider.trim() != provider
+                        || model.trim() != model
+                    {
+                        return Err(ProviderError::Protocol("Invalid Goose model ID".into()));
+                    }
+                    self.goose = GooseSelection::Inventory {
+                        provider: provider.into(),
+                        model: model.into(),
+                    };
+                    return Ok(Some((
+                        GOOSE_INVENTORY_ID,
+                        "_goose/unstable/providers/list",
+                        json!({"providerIds": []}),
+                    )));
+                }
+                GooseSelection::Provider { provider, model } => {
+                    self.goose = GooseSelection::Model { model };
+                    if let Some(setting) = self.strict_config(
+                        GOOSE_PROVIDER_ID,
+                        Control::GooseProvider,
+                        "provider",
+                        &provider,
+                        session,
+                    )? {
+                        return Ok(Some(setting));
+                    }
+                }
+                GooseSelection::Model { model } => {
+                    self.goose = GooseSelection::Done;
+                    self.index = 1;
+                    return self.strict_config(
+                        GOOSE_MODEL_ID,
+                        Control::Model,
+                        "model",
+                        &model,
+                        session,
+                    );
+                }
+                state @ (GooseSelection::Native | GooseSelection::Done) => {
+                    self.goose = state;
+                    return Ok(None);
+                }
+                GooseSelection::Inventory { .. } => {
+                    unreachable!("inventory must settle before selection advances")
+                }
+            }
+        }
+    }
+
+    fn strict_config(
+        &mut self,
+        id: u64,
+        control: Control,
+        config_id: &str,
+        value: &str,
+        session: &str,
+    ) -> Result<Option<Wire>, ProviderError> {
+        let option = named_selector(&self.state["configOptions"], config_id)?
+            .filter(|option| accepts(option, value))
+            .ok_or(ProviderError::Unsupported(control.description()))?;
+        self.confirmed.push((config_id.into(), value.into()));
+        if option["currentValue"] == value {
+            return Ok(None);
+        }
+        self.pending = Some(Pending {
+            id,
+            control,
+            value: json!(value),
+            config_id: Some(config_id.into()),
+            strict: true,
+        });
+        Ok(Some((
+            id,
+            "session/set_config_option",
+            json!({"sessionId":session,"configId":config_id,"value":value}),
+        )))
+    }
+
+    fn hermes_mode<'a>(&self, requested: &'a str) -> &'a str {
+        let offered = |value| {
+            legacy(
+                &self.state["modes"],
+                "availableModes",
+                "id",
+                "currentModeId",
+                value,
+            )
+            .is_some()
+                || selector(&self.state["configOptions"], "mode", value).is_some()
+                || named_selector(&self.state["configOptions"], "edit_approval_policy")
+                    .is_ok_and(|option| option.is_some_and(|option| accepts(option, value)))
+        };
+        if offered(requested) {
+            return requested;
+        }
+        let policy = match requested {
+            "default" => "ask",
+            "accept_edits" => "workspace_session",
+            "dont_ask" => "session",
+            _ => return requested,
+        };
+        if offered(policy) { policy } else { requested }
     }
 
     // Apply explicitly authorized settings in the peer's advertised order,
@@ -192,6 +382,7 @@ impl Selection {
                 control: Control::Boolean,
                 value: json!(value),
                 config_id: Some(config_id.into()),
+                strict: false,
             });
             return Ok(Some((
                 id,
@@ -205,15 +396,46 @@ impl Selection {
     }
 
     pub(crate) fn expects(&self, id: u64) -> bool {
-        self.pending
-            .as_ref()
-            .is_some_and(|pending| pending.id == id)
+        id == GOOSE_INVENTORY_ID && matches!(self.goose, GooseSelection::Inventory { .. })
+            || self
+                .pending
+                .as_ref()
+                .is_some_and(|pending| pending.id == id)
     }
 
-    pub(crate) fn accept(&mut self, id: u64, response: &Value) -> Result<bool, ProviderError> {
-        let Some(pending) = self.pending.take_if(|pending| pending.id == id) else {
-            return Ok(false);
-        };
+    pub(crate) fn accept(
+        &mut self,
+        id: u64,
+        response: &Value,
+        rejected: bool,
+    ) -> Result<(), ProviderError> {
+        if id == GOOSE_INVENTORY_ID {
+            let GooseSelection::Inventory { provider, model } = std::mem::take(&mut self.goose)
+            else {
+                unreachable!("expected inventory response");
+            };
+            self.goose = if !rejected && goose_configured(response, &provider) {
+                GooseSelection::Provider { provider, model }
+            } else {
+                GooseSelection::Native
+            };
+            return Ok(());
+        }
+        let pending = self
+            .pending
+            .take_if(|pending| pending.id == id)
+            .expect("expected ACP setup response");
+        if rejected {
+            if matches!(pending.control, Control::Boolean) {
+                return Err(ProviderError::Protocol(
+                    "ACP rejected a boolean option".into(),
+                ));
+            }
+            return Err(ProviderError::Protocol(format!(
+                "Provider rejected {}",
+                pending.control.description()
+            )));
+        }
         if !response.is_object() && !(response.is_null() && pending.config_id.is_none()) {
             return Err(ProviderError::Protocol(format!(
                 "{} returned an invalid result",
@@ -228,6 +450,9 @@ impl Selection {
                 let applied = if matches!(pending.control, Control::Boolean) {
                     boolean_state(response.get("configOptions").expect("checked"), &id)
                         .is_ok_and(|value| Some(value) == pending.value.as_bool())
+                } else if pending.strict {
+                    named_selector(&response["configOptions"], &id)?
+                        .is_some_and(|option| option["currentValue"] == pending.value)
                 } else {
                     options
                         .iter()
@@ -247,7 +472,7 @@ impl Selection {
                 pending.control.description()
             )));
         }
-        Ok(true)
+        Ok(())
     }
 }
 
@@ -357,3 +582,40 @@ fn selector<'a>(options: &'a Value, category: &str, value: &str) -> Option<&'a V
         }),
     }
 }
+
+fn named_selector<'a>(options: &'a Value, id: &str) -> Result<Option<&'a Value>, ProviderError> {
+    let Some(options) = options.as_array() else {
+        return Ok(None);
+    };
+    let mut matches = options.iter().filter(|option| option["id"] == id);
+    let first = matches.next();
+    if options.len() > 256
+        || matches.next().is_some()
+        || first.is_some_and(|option| option["type"] != "select")
+    {
+        return Err(ProviderError::Protocol(
+            "Invalid ACP configuration selector".into(),
+        ));
+    }
+    Ok(first)
+}
+
+fn goose_configured(response: &Value, provider: &str) -> bool {
+    let Some(entries) = response["entries"]
+        .as_array()
+        .filter(|entries| entries.len() <= 256)
+    else {
+        return false;
+    };
+    let mut matching = entries
+        .iter()
+        .filter(|entry| entry["providerId"] == provider);
+    let configured = matching
+        .next()
+        .is_some_and(|entry| entry["configured"] == true);
+    configured && matching.next().is_none()
+}
+
+#[cfg(test)]
+#[path = "acp_selection_tests.rs"]
+mod tests;
