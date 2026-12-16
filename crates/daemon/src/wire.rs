@@ -297,6 +297,10 @@ async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<Admission> {
     if project_suggestions::available(host, origin).await {
         features["projectSuggestions"] = Value::Bool(true);
     }
+    if origin == Origin::Local && !host.remote_listener {
+        features["importSessionWorkspaceTarget"] = Value::Bool(true);
+        features["importSessionSearch"] = Value::Bool(true);
+    }
     if crate::project_clone::SUPPORTED {
         features["projectGithubClone"] = Value::Bool(true);
         if host.config.read().await.forge.repository_search_enabled()
@@ -600,6 +604,29 @@ async fn handle(
                 payload["accepted"] = json!(outcome.is_ok());
             }
             Ok(frame(&kind.replace("request", "response"), payload))
+        }
+        "fetch_recent_provider_sessions_request" => {
+            let mut fields = m
+                .as_object()
+                .context("Invalid session list request")?
+                .clone();
+            fields.remove("requestId");
+            fields.remove("type");
+            Ok(
+                match h
+                    .recent_sessions(principal, Value::Object(fields), true)
+                    .await
+                {
+                    Ok(result) => frame("fetch_recent_provider_sessions_response", result),
+                    Err(_) => frame(
+                        "rpc_error",
+                        json!({
+                            "requestType":kind,"code":"session_listing_failed",
+                            "error":"Could not list saved sessions. Open a registered workspace on the local host and retry."
+                        }),
+                    ),
+                },
+            )
         }
         "import_agent_request" => {
             let result: Result<Value> = async {
@@ -1294,13 +1321,13 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                         // These RPCs authorize the resolved resource in dispatch.
                         let rpc = m["type"] == "pilsner.request";
                         let resolves_resource = rpc && (agent_lifecycle::handles(method) || matches!(method, "agent.status" | "agent.update" | "agent.activity" | "agent.logs.resolve" | "agent.send.scoped" | "agent.reload")
-                            || matches!(method, "agent.run" | "agent.import") || terminals::handles(method) || mcp_create::handles(method)
+                            || matches!(method, "agent.run" | "agent.import" | "agent.sessions") || terminals::handles(method) || mcp_create::handles(method)
                             || mcp_actions::handles(method) || mcp_permissions::handles(method)
                             || change_request_watches::handles(method)
                             || workspace_actions::handles(method) || schedules::mcp_resolves_resource(method));
                         // MCP schedule aliases use the same checks as graphical requests.
                         let policy_method = if rpc { schedules::mcp_kind(method).unwrap_or(method) } else { method };
-                        let resolved_on_wire = !rpc && matches!(method, "agent.detach.request" | "workspace.setup.run.request" | "refresh_agent_request" | "import_agent_request");
+                        let resolved_on_wire = !rpc && matches!(method, "agent.detach.request" | "workspace.setup.run.request" | "refresh_agent_request" | "import_agent_request" | "fetch_recent_provider_sessions_request");
                         if !resolves_resource && !resolved_on_wire && let Err(e)=authorized(policy_method,input){
                             if send(&mut ws,protocol_error(&m["requestId"],&e.to_string())).await.is_err(){break;}
                             continue;
@@ -1309,9 +1336,10 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                         // A provider history read must not block this socket's
                         // subscriptions, control replies or heartbeat.
                         let importing = kind=="import_agent_request" || (rpc && method=="agent.import");
-                        if importing || kind=="refresh_agent_request" || (rpc && method=="agent.reload") {
+                        let listing = kind=="fetch_recent_provider_sessions_request" || (rpc && method=="agent.sessions");
+                        if importing || listing || kind=="refresh_agent_request" || (rpc && method=="agent.reload") {
                             let id = &m["requestId"];
-                            let limit = if importing { 80 * 1024 } else { 8192 };
+                            let limit = if importing { 80 * 1024 } else if listing { 20 * 1024 } else { 8192 };
                             if !id.as_str().is_some_and(|id| !id.is_empty() && id.len()<=256) || text.len()>limit {
                                 if send(&mut ws,protocol_error(&Value::Null,"Invalid agent history request")).await.is_err(){break;}
                             } else if reloads.len()>=4 {

@@ -21,6 +21,15 @@ def provider(root):
             continue
         if method == "initialize":
             result = {"userAgent": "codex/0.159.0"}
+        elif method == "thread/list":
+            assert request["params"]["cwd"] == os.getcwd()
+            result = {"data": [
+                {"id": "native-one", "name": "Attached", "cwd": os.getcwd(), "updatedAt": 1000},
+                {"id": "unrelated", "name": "Private title", "cwd": str(root / "other"), "updatedAt": 2000},
+                {"id": "older", "name": "Older thread", "cwd": os.getcwd(), "createdAt": 300},
+                {"id": "native-two", "name": "Review fix", "cwd": os.getcwd(), "updatedAt": 500,
+                 "preview": "Private prompt"},
+            ]}
         else:
             assert method == "thread/read", method
             params = request["params"]
@@ -80,10 +89,22 @@ def run(binary, root):
         attach("no-workspace", "first", success=False)
         assert not (root / "calls").exists()
         wid = call("workspace", "create", checkout)["id"]
+        page = call("agent", "sessions", "--workspace-id", wid, "--query", "review", "--limit", "1")
+        assert [row["providerHandleId"] for row in page["entries"]] == ["native-two"]
+        assert "Private" not in json.dumps(page) and "thread/read" not in calls()
+        call("agent", "sessions", "--workspace-id", "other", success=False)
+        assert call("agent", "sessions", "--since", "1970-01-01T00:16:41Z")["entries"] == []
+        for flag, expected in [("--quiet", "native-two"), ("--format=table", "Review fix")]:
+            listing = subprocess.run([binary, "--home", home, flag, "agent", "sessions", "--query", "review"],
+                                     cwd=checkout, env=env, text=True, capture_output=True, check=True, timeout=30)
+            assert expected in listing.stdout and "Private" not in listing.stdout
+            if flag == "--quiet":
+                assert listing.stdout.strip() == expected
         for name in ["wrong-directory", "missing-directory", "changed-directory", "unfinished"]:
             attach(name, name, success=False)
         assert call("rpc", "agent.list", "{}") == []
-        receipt = attach("native-one", "first")
+        receipt = call("--key", "first", "agent", "import", "native-one", "--provider", "codex",
+                       "--workspace-id", wid, "--label", "task=review")
         agent = receipt["agentId"]
         assert receipt["title"] == "Find the bug" and receipt["status"] == "created"
         assert receipt["cwd"] == str(checkout)
@@ -96,6 +117,33 @@ def run(binary, root):
         assert calls() == before
         attach("native-one", "duplicate", success=False)
         with Wire(endpoint["listen"], (home / "runtime/local-credential").read_text().strip(), "fixture-import") as wire:
+            assert wire.server_info["features"]["importSessionWorkspaceTarget"] is True
+            assert wire.server_info["features"]["importSessionSearch"] is True
+
+            def listing(rid, *, denied=False, **fields):
+                defaults = {"cwd": str(checkout), "providers": ["codex"]}
+                wire.send("fetch_recent_provider_sessions_request", requestId=rid, **(defaults | fields))
+                kind = "rpc_error" if denied else "fetch_recent_provider_sessions_response"
+                return wire.receive(kind, rid, timeout=25)
+
+            before = calls()
+            assert listing("no-other", providers=["claude"])["entries"] == []
+            for rid, fields in [("wide", {"limit": 201}), ("unregistered", {"cwd": str(root / "other")}),
+                                ("bad-since", {"since": "yesterday"})]:
+                assert listing(rid, denied=True, **fields)["code"] == "session_listing_failed"
+            assert calls() == before
+            found = listing("recent", limit=1)
+            assert found["filteredAlreadyImportedCount"] == 1 and len(found["entries"]) == 1
+            assert found["entries"][0] == {
+                "providerId": "codex", "providerLabel": "Codex", "providerHandleId": "native-two",
+                "title": "Review fix", "cwd": str(checkout), "lastActivityAt": "1970-01-01T00:08:20.000Z",
+                "firstPromptPreview": None, "lastPromptPreview": None,
+            }
+            assert listing("by-title", query="  ReVieW  ")["entries"] == found["entries"]
+            assert listing("by-id", query="NATIVE-TWO")["entries"] == found["entries"]
+            assert listing("by-date", since="1970-01-01T00:08:21Z")["entries"] == []
+            assert "Private" not in json.dumps(listing("all", limit=200))
+            assert "thread/read" not in calls()[len(before):]
             request = {"requestId": "second", "providerId": "codex", "providerHandleId": "native-two",
                        "cwd": str(checkout), "workspaceId": wid}
             wire.send("import_agent_request", **request)
@@ -103,6 +151,9 @@ def run(binary, root):
             assert result["status"] == "agent_resumed" and result["timelineSize"] == 3, result
             assert result["agent"]["id"] == result["agentId"] != agent
             assert result["agent"]["workspaceId"] == wid
+            remaining = listing("after-import")
+            assert remaining["filteredAlreadyImportedCount"] == 2
+            assert [row["providerHandleId"] for row in remaining["entries"]] == ["older"]
             before = calls()
             wire.send("import_agent_request", **request)
             assert wire.receive("status", "second", timeout=25)["agentId"] == result["agentId"]
@@ -126,8 +177,8 @@ def run(binary, root):
         assert [row["data"]["text"] for row in rows if "text" in row["data"]] == [
             "Find the bug", "Checked the index", "An off-by-one in the index.",
         ]
-        assert set(calls()) <= {"initialize", "initialized", "thread/read"}
-        print("PASS: Codex import through CLI and graphical wire, workspace checks, replay after restart, no turn submitted")
+        assert set(calls()) <= {"initialize", "initialized", "thread/list", "thread/read"}
+        print("PASS: scoped CLI and graphical discovery, private previews, attachment filtering, restart replay, no prompt sent")
 
 
 if __name__ == "__main__":

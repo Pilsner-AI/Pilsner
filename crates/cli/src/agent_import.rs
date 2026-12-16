@@ -14,6 +14,25 @@ use std::{
 };
 
 #[derive(Args)]
+pub(super) struct Sessions {
+    /// Registered checkout to search. Defaults to the current directory.
+    #[arg(long)]
+    cwd: Option<PathBuf>,
+    /// Disambiguate multiple workspaces in the same checkout.
+    #[arg(long)]
+    workspace_id: Option<String>,
+    /// Match text in the saved title or thread ID.
+    #[arg(long)]
+    query: Option<String>,
+    /// Earliest activity timestamp, in RFC 3339 format.
+    #[arg(long)]
+    since: Option<chrono::DateTime<chrono::FixedOffset>>,
+    /// Maximum number of results from the recent window.
+    #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u16).range(1..=200))]
+    limit: u16,
+}
+
+#[derive(Args)]
 pub(super) struct Options {
     /// Provider session or thread ID.
     #[arg(value_name = "SESSION")]
@@ -24,6 +43,9 @@ pub(super) struct Options {
     /// Directory for the imported agent. Defaults to the current directory.
     #[arg(long)]
     cwd: Option<PathBuf>,
+    /// Disambiguate multiple workspaces in the same checkout.
+    #[arg(long)]
+    workspace_id: Option<String>,
     /// Add a label in KEY=VALUE form. Repeat for multiple labels.
     #[arg(long = "label", value_name = "KEY=VALUE")]
     labels: Vec<String>,
@@ -40,6 +62,9 @@ pub(super) struct TopLevel {
     /// Directory for the imported agent. Defaults to the current directory.
     #[arg(long, requires = "provider")]
     cwd: Option<PathBuf>,
+    /// Disambiguate multiple workspaces in the same checkout.
+    #[arg(long, requires = "provider")]
+    workspace_id: Option<String>,
     /// Add a label in KEY=VALUE form. Repeat for multiple labels.
     #[arg(long = "label", value_name = "KEY=VALUE", requires = "provider")]
     labels: Vec<String>,
@@ -84,6 +109,7 @@ impl TopLevel {
                 session: self.target,
                 provider,
                 cwd: self.cwd,
+                workspace_id: self.workspace_id,
                 labels: self.labels,
             })),
             (_, None) => Err(failure(
@@ -100,7 +126,7 @@ pub(super) fn require_owner(cli: &Cli) -> Result<()> {
         cli.host.is_none()
             && !Scope::from_env()?.is_bound()
             && std::env::var_os("PILSNER_AGENT_SERVER_ID").is_none(),
-        "Agent import requires a direct local owner; remove --host and run outside an agent launch context."
+        "Native session commands require a direct local owner; remove --host and run outside an agent launch context."
     );
     Ok(())
 }
@@ -175,8 +201,11 @@ pub(super) async fn execute(home: &Path, options: Options, cli: &Cli) -> Result<
         .key
         .clone()
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-    let args =
+    let mut args =
         json!({"provider": options.provider, "sessionId": session, "cwd": cwd, "labels": labels});
+    if let Some(id) = options.workspace_id {
+        args["workspaceId"] = json!(id);
+    }
     let result = client.request_keyed("agent.import", args, &key).await
         .map_err(|_| failure(output, "AGENT_IMPORT_FAILED",
             "The host did not confirm the import. Check the provider session and directory, and inspect the host before retrying."))?;
@@ -206,12 +235,6 @@ pub(super) async fn execute(home: &Path, options: Options, cli: &Cli) -> Result<
     if cli.quiet {
         println!("{id}");
     } else if matches!(output, Output::Table) {
-        fn cell(value: &str) -> String {
-            value
-                .chars()
-                .map(|c| if c.is_control() { ' ' } else { c })
-                .collect()
-        }
         println!("AGENT ID  STATUS  PROVIDER  CWD  TITLE");
         println!(
             "{}  {status}  {}  {}  {}",
@@ -223,6 +246,102 @@ pub(super) async fn execute(home: &Path, options: Options, cli: &Cli) -> Result<
     } else {
         let receipt: Value = json!({"agentId":id,"status":status,"provider":options.provider,"cwd":cwd,"title":title});
         println!("{}", structured(output, &receipt));
+    }
+    Ok(())
+}
+
+fn cell(value: &str) -> String {
+    value
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
+}
+
+pub(super) async fn list(home: &Path, options: Sessions, cli: &Cli) -> Result<()> {
+    let output = cli.output();
+    require_owner(cli).map_err(|_| {
+        failure(
+            output,
+            "SESSION_LIST_LOCAL_OWNER_REQUIRED",
+            "Run agent sessions directly as the local owner without --host.",
+        )
+    })?;
+    let cwd = path_arg(options.cwd, false).map_err(|_| {
+        failure(
+            output,
+            "INVALID_CWD",
+            "Could not resolve the working directory.",
+        )
+    })?;
+    let args = json!({
+        "cwd":cwd, "providers":["codex"], "limit":options.limit, "query":options.query,
+        "workspaceId":options.workspace_id,"since":options.since.map(|date| date.to_rfc3339()),
+    });
+    let mut client = connect(home, None).await.map_err(|_| {
+        failure(
+            output,
+            "DAEMON_NOT_RUNNING",
+            "Could not connect to the local Pilsner daemon.",
+        )
+    })?;
+    let result = client.request("agent.sessions", args).await.map_err(|_| {
+        failure(
+            output,
+            "SESSION_LIST_FAILED",
+            "Could not list sessions. Check the registered workspace and Codex configuration.",
+        )
+    })?;
+    if result["providerErrors"]
+        .as_array()
+        .is_some_and(|errors| !errors.is_empty())
+    {
+        return Err(failure(
+            output,
+            "PROVIDER_UNAVAILABLE",
+            "Codex could not list saved sessions.",
+        ));
+    }
+    let invalid = || {
+        failure(
+            output,
+            "INVALID_SESSION_LIST",
+            "The host returned an invalid session list.",
+        )
+    };
+    let rows = result["entries"]
+        .as_array()
+        .filter(|rows| rows.len() <= options.limit as usize)
+        .ok_or_else(invalid)?;
+    let mut items = Vec::with_capacity(rows.len());
+    for row in rows {
+        let id = row["providerHandleId"]
+            .as_str()
+            .filter(|id| valid_id(id, 256))
+            .ok_or_else(invalid)?;
+        let at = row["lastActivityAt"]
+            .as_str()
+            .filter(|at| chrono::DateTime::parse_from_rfc3339(at).is_ok())
+            .ok_or_else(invalid)?;
+        if row["providerId"] != "codex" || !(row["title"].is_null() || row["title"].is_string()) {
+            return Err(invalid());
+        }
+        items.push((id, at, row["title"].as_str().unwrap_or("")));
+    }
+    if cli.quiet {
+        for (id, _, _) in items {
+            println!("{id}");
+        }
+    } else if matches!(output, Output::Table) {
+        if items.is_empty() {
+            println!("No matching saved Codex sessions.");
+        } else {
+            println!("SESSION ID  LAST ACTIVITY  TITLE");
+            for (id, at, title) in items {
+                println!("{id}  {at}  {}", cell(title));
+            }
+        }
+    } else {
+        println!("{}", structured(output, &result));
     }
     Ok(())
 }

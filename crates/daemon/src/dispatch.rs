@@ -561,6 +561,7 @@ impl Host {
                 let archive = bool_opt("archived");
                 Ok(json!(self.db.call(move |db| db.agents(archive)).await?))
             }
+            "agent.sessions" => self.recent_sessions(&principal, args, false).await,
             "agent.import" => Ok(json!(
                 self.import_agent(&principal, args, key, false).await?
             )),

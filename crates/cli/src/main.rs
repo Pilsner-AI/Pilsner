@@ -293,6 +293,8 @@ enum Agent {
     Run(Box<Run>),
     /// Import an existing provider session as a Pilsner agent.
     Import(agent_import::Options),
+    /// Find saved Codex sessions for the current or selected workspace.
+    Sessions(agent_import::Sessions),
     /// List or change an agent's mode.
     Mode(agent_mode::Mode),
     /// Update an agent's name, labels, or thinking option.
@@ -536,6 +538,7 @@ async fn execute(mut cli: Cli) -> Result<()> {
                     Agent::Ls(_)
                         | Agent::Run(_)
                         | Agent::Import(_)
+                        | Agent::Sessions(_)
                         | Agent::Inspect(_)
                         | Agent::Open(_)
                         | Agent::Update(_)
@@ -808,6 +811,9 @@ async fn execute(mut cli: Cli) -> Result<()> {
         Command::Agent(Agent::Import(options)) => {
             return agent_import::execute(&home, options, &cli).await;
         }
+        Command::Agent(Agent::Sessions(options)) => {
+            return agent_import::list(&home, options, &cli).await;
+        }
         Command::Import(options) => {
             let agent_import::Snapshot {
                 source,
@@ -894,15 +900,19 @@ async fn execute(mut cli: Cli) -> Result<()> {
         cmd => cmd,
     };
     match &command {
-        Command::Rpc { action, params } if action == "agent.import" => {
+        Command::Rpc { action, params }
+            if matches!(action.as_str(), "agent.import" | "agent.sessions") =>
+        {
             agent_import::require_owner(&cli)?;
             ensure!(
                 params != "-",
-                "Agent import does not read arguments from stdin"
+                "Native session commands do not read arguments from stdin"
             );
         }
-        Command::Exec { action, .. } if action == "agent.import" => {
-            anyhow::bail!("Use agent import directly as the local owner");
+        Command::Exec { action, .. }
+            if matches!(action.as_str(), "agent.import" | "agent.sessions") =>
+        {
+            anyhow::bail!("Use native session commands directly as the local owner");
         }
         _ => {}
     }
@@ -1044,7 +1054,7 @@ async fn connected(
             Agent::Attach { .. } | Agent::Detach { .. } => unreachable!(),
             Agent::Wait(_) => unreachable!(),
             Agent::Run(r) => return r.execute(client, home, &cli).await,
-            Agent::Import(_) => unreachable!(),
+            Agent::Import(_) | Agent::Sessions(_) => unreachable!(),
         },
         Command::Provider(Provider::Usage {
             agent,

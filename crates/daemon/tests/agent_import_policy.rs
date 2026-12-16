@@ -77,12 +77,24 @@ async fn import_requires_local_authority_and_resolved_history_access() -> Result
         "unexpected visitor error: {denied}"
     );
     assert!(policy.0.lock().unwrap().is_empty());
+    let listing = json!({"cwd":checkout,"providers":["codex"],"query":"fixture-title"});
+    let denied = visitor
+        .request("agent.sessions", listing.clone())
+        .await
+        .unwrap_err();
+    assert!(denied.to_string().contains("local owner"));
+    assert!(policy.0.lock().unwrap().is_empty());
     let denied = owner.request("agent.import", input).await.unwrap_err();
     assert!(denied.to_string().contains("Agent import denied"));
     assert!(!denied.to_string().contains("private policy details"));
+    let denied = owner.request("agent.sessions", listing).await.unwrap_err();
+    assert!(denied.to_string().contains("Session listing denied"));
+    assert!(!denied.to_string().contains("private policy details"));
     {
         let values = policy.0.lock().unwrap();
-        assert_eq!(values.len(), 1);
+        assert_eq!(values.len(), 2);
+        assert_eq!(values[0], values[1]);
+        assert!(values[1].get("query").is_none());
         assert_eq!(values[0]["workspaceId"], workspace["id"]);
         assert_eq!(values[0]["provider"], "codex");
         assert_eq!(values[0]["cwd"], json!(checkout));

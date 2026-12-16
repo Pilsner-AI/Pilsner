@@ -60,7 +60,55 @@ fn authorize(
     Ok(())
 }
 
+mod discovery;
+
 impl Host {
+    async fn import_directory(&self, path: &str) -> Result<String> {
+        ensure!(
+            Path::new(path).is_absolute() && path.len() <= 8192,
+            "Invalid import directory"
+        );
+        let cwd = tokio::fs::canonicalize(path)
+            .await
+            .context("Import directory is unavailable")?;
+        ensure!(
+            !cwd.starts_with(&self.home),
+            "Cannot import into private host state"
+        );
+        let cwd = cwd
+            .into_os_string()
+            .into_string()
+            .map_err(|_| anyhow::anyhow!("Invalid import directory"))?;
+        Ok(cwd)
+    }
+
+    async fn import_launch(
+        &self,
+        cwd: &str,
+        session_id: Option<String>,
+    ) -> Result<(pilsner_providers::LaunchRequest, Arc<()>)> {
+        let config = self.config.read().await;
+        let timeout = config
+            .providers
+            .get("codex")
+            .and_then(|config| config.timeout_seconds)
+            .map(Duration::from_secs)
+            .unwrap_or(Duration::from_secs(15))
+            .min(Duration::from_secs(15));
+        let launch = config.catalog.launch(
+            "codex",
+            cwd,
+            "",
+            &pilsner_catalog::LaunchOptions {
+                model: None,
+                mode_id: None,
+                session_id,
+                timeout: Some(timeout),
+            },
+        )?;
+        Ok((launch, config.launch_revision.clone()))
+    }
+
     pub(super) async fn import_agent(
         &self,
         actor: &Principal,
@@ -86,21 +134,7 @@ impl Host {
             !request.new_workspace,
             "Select an existing workspace to import a session"
         );
-        ensure!(
-            Path::new(&request.cwd).is_absolute() && request.cwd.len() <= 8192,
-            "Invalid import directory"
-        );
-        let cwd = tokio::fs::canonicalize(&request.cwd)
-            .await
-            .context("Import directory is unavailable")?;
-        ensure!(
-            !cwd.starts_with(&self.home),
-            "Cannot import into private host state"
-        );
-        let cwd = cwd
-            .into_os_string()
-            .into_string()
-            .map_err(|_| anyhow::anyhow!("Invalid import directory"))?;
+        let cwd = self.import_directory(&request.cwd).await?;
         let selection = request.workspace_id;
         let labels = pilsner_storage::agent_labels(&request.labels)?;
         let lookup = key.clone();
@@ -150,28 +184,9 @@ impl Host {
                 .context("Agent import denied")?;
             return Ok(agent);
         }
-        let (launch, revision) = {
-            let config = self.config.read().await;
-            let timeout = config
-                .providers
-                .get("codex")
-                .and_then(|config| config.timeout_seconds)
-                .map(Duration::from_secs)
-                .unwrap_or(Duration::from_secs(15))
-                .min(Duration::from_secs(15));
-            let launch = config.catalog.launch(
-                "codex",
-                cwd.clone(),
-                "",
-                &pilsner_catalog::LaunchOptions {
-                    model: None,
-                    mode_id: None,
-                    session_id: candidate.session_id.clone(),
-                    timeout: Some(timeout),
-                },
-            )?;
-            (launch, config.launch_revision.clone())
-        };
+        let (launch, revision) = self
+            .import_launch(&cwd, candidate.session_id.clone())
+            .await?;
         scope["model"] = json!(launch.model);
         authorize(actor, self.policy.as_ref(), &scope, graphical)?;
         let mut stop = self.stop.subscribe();
