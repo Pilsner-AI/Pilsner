@@ -21,6 +21,13 @@ boot filesystem read-only inside the command. A slot is a short identifier,
 such as core, application, engine, business or export02. Keep one slot per
 concurrent build tree.
 
+The launcher reads each checkout's `rust-toolchain.toml` and `.node-version`.
+It selects matching SSD installations from `build/pilsner/tools`.
+Current integration uses Rust 1.100.1 and Node 26.15.0 with npm 11.21.3.
+Verify `rustc --version` and `node --version` inside the slot before testing;
+older worktrees can target different releases. These are build tools, not
+additional host dependencies.
+
 Use a dedicated slot for each independent Cargo workspace or feature set.
 Start the launcher inside the intended checkout. Cargo targets go in
 `build/pilsner/cargo/SLOT` on main and
@@ -94,5 +101,5 @@ use their own runner configuration.
 
 The PostgreSQL fixture expects postgres:16.16-alpine in the private engine.
 It disables container networking, uses a private Unix socket, and creates a
-fresh database for each isolated test. Check for nine PASS lines and a zero
+fresh database for each isolated test. Check for ten PASS lines and a zero
 exit status, including cleanup, before recording qualification.
