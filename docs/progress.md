@@ -5,6 +5,23 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+At `293a5b0` the Unix CLI and connector passed 90 local Hub, CLI and
+connector tests, formatting and strict Clippy. All 17 isolated PostgreSQL
+tests passed, including authenticated self-revocation and job interruption.
+The temporary engine was stopped. Real-binary fixtures covered saved
+identity-only and workspace-bound registrations, a synthetic Codex dispatch,
+lost acknowledgment with restart, redirection refusal, CLI login isolation,
+normal revocation, failed offline disconnect and explicit local-only removal.
+Evidence: hub-worker-integrated-03.log, hub-worker-control-pg-01.log,
+hub-worker-journeys-02.log and hub-worker-authorization-03.log.
+An initial shared-file error changed the oversized login diagnostic;
+the original public error was restored and the check now passes.
+Parity: 427 verified, 118 implemented, 993 inventoried, 85 excluded.
+
+At 257262e CI 49728115734 passed all ten jobs. Export 36 at 95234dc passed
+488 Rust tests, 18 opt-in cases skipped, 61 offline journeys, 27 independent
+manifests and 6,696 checked source files. See community-36-95234dc.log.
+
 At 95234dc Hub schema 9 passed all 60 local tests, Clippy, formatting,
 all 16 isolated PostgreSQL cases and the Chrome approval-to-registration
 journey. Concurrent redeemers produced one worker. Expiry, rollback on

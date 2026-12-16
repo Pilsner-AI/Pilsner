@@ -48,9 +48,9 @@ catalog synchronization, live daemon validation and the remaining project
 lifecycle. Integration metadata currently comes from the operator, not
 provider OAuth discovery. Qualify Hub login, logout and trigger export on
 other platforms. Complete protected non-Unix credential storage, interactive
-trigger selection, connector enrollment from the CLI and guided setup.
-Hub issues one-time tokens and accepts native connector registration;
-the upstream daemon socket remains a separate qualification. The current approval
+trigger selection, remote daemon enrollment and guided setup. The local Unix
+CLI can enroll, inspect and revoke a polling connector. The upstream daemon
+socket and cross-platform private storage remain open. The current approval
 page uses a scoped organization key; browser membership sessions remain open.
 CLI deployment is sequential after validation and is not a batch transaction.
 
