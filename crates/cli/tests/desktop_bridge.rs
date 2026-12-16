@@ -118,6 +118,13 @@ async fn desktop_bridge_reuses_the_verified_daemon_without_stopping_it() -> Resu
     }
     let first = launch.args(["--listen", "127.0.0.1:0"]).output()?;
     drop(launch);
+    // A failed launch has no endpoint. Report the bridge failure before trying to read it.
+    ensure!(
+        first.status.success(),
+        "desktop bridge startup failed ({}): {}",
+        first.status,
+        String::from_utf8_lossy(&first.stderr).trim()
+    );
     let ep = read_endpoint(&home)?;
     let token = fs::read_to_string(home.join("runtime/local-credential"))?;
     let mut cleanup = Client::connect(
