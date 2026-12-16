@@ -2,6 +2,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod manual;
+
 pub const MAX_RUNTIME_MS: i64 = 86_400_000;
 pub const MAX_PROMPT_BYTES: usize = 65_536;
 pub const SOURCES: &[&str] = &[
@@ -383,6 +385,11 @@ impl Trigger {
             .map(Value::to_string)
             .unwrap_or_else(|| "null".into());
         let template = &self.run.prompt;
+        let header_inputs = if event.source == "manual.run" && event.inputs.is_empty() {
+            manual::headers(&event.body, &self.inputs)?
+        } else {
+            BTreeMap::new()
+        };
         let mut values = BTreeMap::new();
         for given in event.inputs.keys() {
             if !self.inputs.contains_key(given) {
@@ -390,9 +397,12 @@ impl Trigger {
             }
         }
         for (name, rule) in &self.inputs {
-            let value = event.inputs.get(name).or(rule.default.as_ref());
+            let header = header_inputs.get(name);
+            let value = header
+                .or_else(|| event.inputs.get(name))
+                .or(rule.default.as_ref());
             if let Some(value) = value {
-                if !rule.valid(value) {
+                if header.is_none() && !rule.valid(value) {
                     return Err(format!("invalid input: {name}"));
                 }
                 values.insert(
