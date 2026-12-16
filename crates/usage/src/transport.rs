@@ -14,6 +14,7 @@ pub(crate) fn endpoint(source: Source, meter: Option<Meter>) -> Option<&'static 
             "https://api.minimax.io/v1/token_plan/remains"
         }
         (Source::Minimax, Some(Meter::China)) => "https://api.minimaxi.com/v1/token_plan/remains",
+        (Source::Grok, None) => "https://cli-chat-proxy.grok.com/v1/billing?format=credits",
         (Source::Zai, None) => "https://api.z.ai/api/biz/subscription/list",
         (Source::OpencodeGo, None) => "https://opencode.ai/zen/go/v1/usage",
         _ => return None,
@@ -49,17 +50,22 @@ pub(crate) async fn fetch(
     let Some(url) = endpoint(source, native.meter) else {
         return error("Native usage is unsupported for this source.");
     };
-    let Ok(response) = request(client, url, &token).send().await else {
+    let Ok(response) = request(client, source, url, &token).send().await else {
         return error("Usage HTTPS request failed or timed out.");
     };
     read(source, response, &token).await
 }
 
-fn request(client: &Client, url: &str, token: &str) -> reqwest::RequestBuilder {
-    client
+fn request(client: &Client, source: Source, url: &str, token: &str) -> reqwest::RequestBuilder {
+    let request = client
         .get(url)
         .bearer_auth(token)
-        .header(header::ACCEPT, "application/json")
+        .header(header::ACCEPT, "application/json");
+    if source == Source::Grok {
+        request.header("x-xai-token-auth", "xai-grok-cli")
+    } else {
+        request
+    }
 }
 
 async fn read(source: Source, mut response: reqwest::Response, token: &str) -> Value {
@@ -163,6 +169,10 @@ mod tests {
             assert!(request.starts_with("get / http/1.1\r\n"));
             assert!(request.contains("\r\nauthorization: bearer fixture-secret\r\n"));
             assert!(request.contains("\r\naccept: application/json\r\n"));
+            assert_eq!(
+                request.contains("\r\nx-xai-token-auth: xai-grok-cli\r\n"),
+                source == Source::Grok
+            );
             socket.write_all(&response).await.unwrap();
             socket.shutdown().await.unwrap();
         });
@@ -171,7 +181,7 @@ mod tests {
             .timeout(Duration::from_secs(5))
             .build()
             .unwrap();
-        let response = request(&client, &format!("http://{address}"), FIXTURE_TOKEN)
+        let response = request(&client, source, &format!("http://{address}"), FIXTURE_TOKEN)
             .send()
             .await
             .unwrap();
@@ -206,13 +216,64 @@ mod tests {
         assert_eq!(oversized["error"], "Usage response exceeds the size limit.");
     }
     #[test]
+    fn grok_request_uses_the_cli_credits_endpoint_and_header() {
+        for meter in [Meter::Key, Meter::Credits, Meter::Global, Meter::China] {
+            assert!(endpoint(Source::Grok, Some(meter)).is_none());
+        }
+        let url = endpoint(Source::Grok, None).unwrap();
+        assert_eq!(
+            url,
+            "https://cli-chat-proxy.grok.com/v1/billing?format=credits"
+        );
+        let request = request(&client().unwrap(), Source::Grok, url, FIXTURE_TOKEN)
+            .build()
+            .unwrap();
+        assert_eq!(request.method(), reqwest::Method::GET);
+        assert_eq!(request.url().as_str(), url);
+        assert_eq!(request.headers()["x-xai-token-auth"], "xai-grok-cli");
+        assert!(request.headers()[header::AUTHORIZATION].is_sensitive());
+        assert!(!format!("{request:?}").contains(FIXTURE_TOKEN));
+    }
+
+    #[tokio::test]
+    async fn grok_credit_usage_handles_zero_and_rejects_without_exposing_the_body() {
+        let body = r#"{"config":{"used":{"val":"0"},"monthlyLimit":{"val":200},"creditUsagePercent":0,"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","end":"2026-12-20T00:00:00Z"}},"usage":{"creditUsage":15},"account":"fixture-secret"}"#;
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        let report = synthetic_response(Source::Grok, response.as_bytes()).await;
+        assert_eq!(report["status"], "available");
+        let window = &report["windows"][0];
+        assert_eq!(window["id"], "weekly");
+        assert_eq!(window["usedPct"], 0.0);
+        assert_eq!(window["resetsAt"], "2026-12-20T00:00:00.000Z");
+        let balance = &report["balances"][0];
+        assert_eq!(balance["id"], "monthly_credits");
+        assert_eq!(balance["used"], 0.0);
+        assert_eq!(balance["remaining"], 200.0);
+        assert_eq!(balance["limit"], 200.0);
+        assert!(!report.to_string().contains(FIXTURE_TOKEN));
+
+        let rejected = synthetic_response(
+            Source::Grok,
+            b"HTTP/1.1 403 Forbidden\r\nContent-Length: 14\r\n\r\nfixture-secret",
+        )
+        .await;
+        assert_eq!(
+            rejected,
+            json!({"status":"unavailable","problem":{"kind":"rejected","status":403}})
+        );
+    }
+
+    #[test]
     fn zai_request_uses_the_pinned_subscription_endpoint() {
         for meter in [Meter::Key, Meter::Credits, Meter::Global, Meter::China] {
             assert!(endpoint(Source::Zai, Some(meter)).is_none());
         }
         let url = endpoint(Source::Zai, None).unwrap();
         assert_eq!(url, "https://api.z.ai/api/biz/subscription/list");
-        let request = request(&client().unwrap(), url, FIXTURE_TOKEN)
+        let request = request(&client().unwrap(), Source::Zai, url, FIXTURE_TOKEN)
             .build()
             .unwrap();
         assert_eq!(request.method(), reqwest::Method::GET);
