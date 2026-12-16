@@ -1315,7 +1315,9 @@
     "evidence": [
       "crates/cli/src/hub/mod.rs",
       "crates/cli/src/hub/credentials.rs",
-      "tests/hub_login_journey.py"
+      "tests/hub_login_journey.py",
+      "crates/cli/src/hub/connection.rs",
+      "tests/hub_connection_journey.py"
     ]
   },
   {
@@ -4332,9 +4334,14 @@
     "capability": "hub/logout.ts: --disconnect-daemon",
     "source": "paseo/packages/cli/src/commands/hub/logout.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/hub/mod.rs",
+      "crates/cli/src/hub/credentials.rs",
+      "crates/cli/src/hub/connection.rs",
+      "tests/hub_connection_journey.py"
+    ]
   },
   {
     "id": "FLAG-6287F852E20B",
@@ -4874,9 +4881,14 @@
     "capability": "hub/logout.ts: --force",
     "source": "paseo/packages/cli/src/commands/hub/logout.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/hub/mod.rs",
+      "crates/cli/src/hub/credentials.rs",
+      "crates/cli/src/hub/connection.rs",
+      "tests/hub_connection_journey.py"
+    ]
   },
   {
     "id": "FLAG-B54DE78EF424",

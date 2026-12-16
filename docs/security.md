@@ -48,6 +48,9 @@ Login code pages suppress referrers; omit query strings and request bodies
 from proxy logs. Only the CLI's explicit Unix home stores the local bearer
 credential in `hub-credentials.json` (0600 under a private directory).
 `hub logout` removes a local login, not the corresponding server grant.
+With `--disconnect-daemon` the command also checks the saved worker origin
+under lock and revokes a matching worker before removing the login. Adding
+`--force` skips remote revocation and reports a local-only warning.
 
 The optional `daemons:enroll` scope permits registering a new worker for
 selected workspace IDs in the issuer's organization. It does not authorize

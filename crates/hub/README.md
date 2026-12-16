@@ -75,6 +75,12 @@ older one, disconnecting a worker or revoking a remote key. Revoking the
 approval key on Hub also revokes its delegated logins. When a login is
 interrupted after approval, start a new one; the first key is not reissued.
 
+Use `pilsner hub logout --disconnect-daemon` to revoke a worker on the
+same Hub before clearing the active login. A worker belonging to another
+origin is left alone. If revocation fails, both records are kept for retry.
+With `--disconnect-daemon --force` the command removes the matching worker
+locally without contacting Hub. Revoke that worker separately on the server.
+
 For unattended use and platforms without private login storage, set
 `PILSNER_HUB_URL` and `PILSNER_HUB_API_KEY`. Explicit keys take priority
 over saved logins. A different `--hub` cannot reuse an environment key

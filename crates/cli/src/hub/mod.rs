@@ -34,6 +34,10 @@ impl Options {
         matches!(
             self.command,
             Command::Connect(_)
+                | Command::Logout {
+                    disconnect_daemon: true,
+                    ..
+                }
                 | Command::Status
                 | Command::Disconnect { .. }
                 | Command::Permissions(_)
@@ -46,7 +50,14 @@ enum Command {
     /// Authorize this CLI through a self-hosted Hub's browser approval page.
     Login { origin: Option<String> },
     /// Remove the active saved CLI login from this home.
-    Logout,
+    Logout {
+        /// Also revoke the worker if it belongs to this login's Hub.
+        #[arg(long)]
+        disconnect_daemon: bool,
+        /// Forget the matching registration locally without contacting Hub.
+        #[arg(long, requires = "disconnect_daemon")]
+        force: bool,
+    },
     /// Register this home with Hub; execution requires explicit workspace grants.
     Connect(connection::Connect),
     /// Verify this home's worker registration without claiming work.
@@ -184,24 +195,34 @@ async fn request(home: &std::path::Path, options: Options) -> Result<Rows> {
             );
             return login::authorize(home, origin.or(options.hub)).await;
         }
-        Command::Logout => {
+        Command::Logout {
+            disconnect_daemon,
+            force,
+        } => {
             ensure!(
                 options.hub.is_none() && options.api_key.is_none(),
                 "logout removes the active saved login"
             );
-            let origin = credentials::logout(home)?;
+            let (origin, disconnected) =
+                credentials::logout(home, disconnect_daemon.then_some(force)).await?;
             let status = if origin.is_some() {
                 "logged_out"
             } else {
                 "not_logged_in"
             };
+            let mut data =
+                json!({"origin":origin,"status":status,"daemonDisconnected":disconnected});
+            if force && disconnected {
+                data["warning"] = json!(connection::LOCAL_ONLY);
+            }
             return Ok(Rows {
-                data: json!({"origin":origin,"status":status,"daemonDisconnected":false}),
+                data,
                 id: "status",
                 columns: &[
                     ("HUB", "origin"),
                     ("STATUS", "status"),
                     ("DAEMON DISCONNECTED", "daemonDisconnected"),
+                    ("WARNING", "warning"),
                 ],
             });
         }
@@ -210,7 +231,7 @@ async fn request(home: &std::path::Path, options: Options) -> Result<Rows> {
     let hub = Hub::new(home, options.hub, options.api_key)?;
     match options.command {
         Command::Login { .. }
-        | Command::Logout
+        | Command::Logout { .. }
         | Command::Connect(_)
         | Command::Permissions(_)
         | Command::Status

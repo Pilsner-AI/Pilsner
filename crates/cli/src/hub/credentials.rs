@@ -21,8 +21,8 @@ pub(super) fn save(_home: &Path, _origin: &str, _credential: &str) -> Result<()>
 }
 
 #[cfg(not(unix))]
-pub(super) fn logout(home: &Path) -> Result<Option<String>> {
-    lookup(home, None).map(|_| None)
+pub(super) async fn logout(home: &Path, _: Option<bool>) -> Result<(Option<String>, bool)> {
+    lookup(home, None).map(|_| (None, false))
 }
 
 #[cfg(unix)]
@@ -103,21 +103,32 @@ mod private {
         private::write(&dir, NAME, &store)
     }
 
-    pub(in crate::hub) fn logout(home: &Path) -> Result<Option<String>> {
+    pub(in crate::hub) async fn logout(
+        home: &Path,
+        disconnect: Option<bool>,
+    ) -> Result<(Option<String>, bool)> {
         let Some(dir) = directory(home, false)? else {
-            return Ok(None);
+            return Ok((None, false));
         };
         if matches!(dir.symlink_metadata(NAME), Err(err) if err.kind() == io::ErrorKind::NotFound) {
-            return Ok(None);
+            return Ok((None, false));
         }
+        // Keep the selected login stable through revocation. A failed disconnect
+        // must leave both the login and the worker available for retry.
         let _guard = private::lock(&dir, LOCK)?;
         let mut store = read(&dir)?;
         let Some(origin) = store.active_origin.take() else {
-            return Ok(None);
+            return Ok((None, false));
+        };
+        let disconnected = match disconnect {
+            Some(force) => {
+                super::super::connection::disconnect_matching(home, &origin, force).await?
+            }
+            None => false,
         };
         store.credentials.retain(|entry| entry.origin != origin);
         private::write(&dir, NAME, &store)?;
-        Ok(Some(origin))
+        Ok((Some(origin), disconnected))
     }
 
     fn valid_credential(value: &str) -> bool {
@@ -166,12 +177,12 @@ mod tests {
     const SECOND: &str = "https://two.example";
     const NAME: &str = "hub-credentials.json";
 
-    #[test]
-    fn origins_are_separate_and_logout_never_falls_back() -> Result<()> {
+    #[tokio::test]
+    async fn origins_are_separate_and_logout_never_falls_back() -> Result<()> {
         let temp = tempfile::tempdir()?;
         let home = temp.path().canonicalize()?.join("pilsner");
         assert!(lookup(&home, None)?.is_none());
-        assert!(logout(&home)?.is_none());
+        assert_eq!(logout(&home, Some(false)).await?, (None, false));
         assert!(!home.exists());
         save(&home, "https://ONE.example:443/", "first-key")?;
         save(&home, SECOND, "second-key")?;
@@ -179,7 +190,7 @@ mod tests {
             lookup(&home, None)?,
             Some((SECOND.into(), "second-key".into()))
         );
-        assert_eq!(logout(&home)?, Some(SECOND.into()));
+        assert_eq!(logout(&home, None).await?, (Some(SECOND.into()), false));
         assert!(lookup(&home, None)?.is_none());
         assert!(lookup(&home, Some(SECOND))?.is_none());
         assert_eq!(

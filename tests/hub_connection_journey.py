@@ -27,6 +27,7 @@ from hub_login_journey import (
     json_payload,
     remaining,
     request,
+    start_hub,
 )
 
 
@@ -75,7 +76,7 @@ def worker_status(origin, worker_id, token, deadline, expected):
 
 
 def main(binary, root):
-    deadline = time.monotonic() + 100
+    deadline = time.monotonic() + 125
     hub = binary.with_name("pilsner-hub")
     connector = binary.with_name("pilsner-hub-connector")
     assert hub.is_file() and connector.is_file(), "Missing sibling Hub/connector binaries"
@@ -352,6 +353,16 @@ def main(binary, root):
             enrollment_key=supplier, success=False)
         assert connection_row("status")["state"] == "disconnected"
         worker_id, worker_token = connect(origin, "identity-only", supplier)
+        assert cli("logout", "--disconnect-daemon", "--force") == {
+            "origin": None, "status": "not_logged_in", "daemonDisconnected": False,
+        }
+        with start_hub(binary, root, env, credentials, deadline, "different") as (other, other_key):
+            login(other, other_key)
+            assert cli("logout", "--disconnect-daemon", "--force") == {
+                "origin": other, "status": "logged_out", "daemonDisconnected": False,
+            }
+        assert saved() == worker_token
+        worker_status(origin, worker_id, worker_token, deadline, 200)
         cli("projects", success=False)
         cli("connect", origin, "--name", "conflicting", enrollment_key=supplier, success=False)
         assert connection_row("status")["daemonId"] == worker_id
@@ -377,12 +388,26 @@ def main(binary, root):
         assert not registration.exists(), "Ordinary disconnect kept local worker credentials"
         worker_status(origin, worker_id, worker_token, deadline, 401)
         assert cli("projects") == projects, "Disconnect removed browser login"
+        combined_id, combined_token = connect(origin, "logout-online", supplier)
+        cli("logout", "--force", success=False)
+        assert saved() == combined_token and cli("projects") == projects
+        assert cli("logout", "--disconnect-daemon") == {
+            "origin": origin, "status": "logged_out", "daemonDisconnected": True,
+        }
+        worker_status(origin, combined_id, combined_token, deadline, 401)
+        cli("projects", success=False)
+        assert not registration.exists()
+        login(origin, approval)
         cli("connect", origin, "--name", "identity-only", enrollment_key=supplier, success=False)
         assert not registration.exists(), "An explicit name conflict left a pending attempt"
         forced_id, forced_token = connect(origin, "force-offline", supplier)
 
     cli("disconnect", success=False)
     assert saved() == forced_token, "Failed remote disconnect removed the saved registration"
+    login_file = home / "hub-credentials.json"
+    before = login_file.read_bytes()
+    cli("logout", "--disconnect-daemon", success=False)
+    assert login_file.read_bytes() == before and saved() == forced_token
     gone = connection_row("disconnect", "--force")
     assert gone["state"] == "disconnected" and gone["daemonId"] == forced_id
     assert isinstance(gone["warning"], str) and gone["warning"].strip(), "Missing local-only warning"
@@ -396,6 +421,12 @@ def main(binary, root):
         worker_status(reopened, forced_id, forced_token, deadline, 200)
         worker_status(reopened, worker_id, worker_token, deadline, 401)
         assert cli("projects") == projects, "Forced disconnect removed browser login"
+        local_id, local_token = connect(reopened, "logout-local", supplier)
+        local = cli("logout", "--disconnect-daemon", "--force")
+        assert local["daemonDisconnected"] is True and local["warning"]
+        assert not registration.exists()
+        cli("projects", success=False)
+        worker_status(reopened, local_id, local_token, deadline, 200)
 
 
 if __name__ == "__main__":

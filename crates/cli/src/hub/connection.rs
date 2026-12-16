@@ -38,7 +38,10 @@ pub(super) enum Permissions {
 }
 
 #[cfg(unix)]
-pub(super) use unix::{connect, manage, permissions};
+pub(super) use unix::{connect, disconnect_matching, manage, permissions};
+
+pub(super) const LOCAL_ONLY: &str =
+    "Local registration removed without contacting Hub. Revoke the worker on Hub separately.";
 
 #[cfg(not(unix))]
 pub(super) async fn permissions(_: &Path, _: Permissions, _: Option<String>) -> Result<Rows> {
@@ -101,8 +104,6 @@ mod unix {
 
     const UNKNOWN: &str = "Enrollment may have succeeded. Check the worker name on Hub and revoke any abandoned registration before clearing local state with hub disconnect --force.";
     const UNCERTAIN: &str = "Worker polling is paused. Repeat the same permission command to reconcile with Hub, or disconnect this worker.";
-    const LOCAL_ONLY: &str =
-        "Local registration removed without contacting Hub. Revoke the worker on Hub separately.";
 
     fn row(
         worker: Option<&Record>,
@@ -260,8 +261,8 @@ mod unix {
             && status.workspaces == worker.workspaces
     }
 
-    pub(in crate::hub) async fn manage(home: &Path, disconnect: Option<bool>) -> Result<Rows> {
-        let Some(force) = disconnect else {
+    pub(in crate::hub) async fn manage(home: &Path, disconnect_mode: Option<bool>) -> Result<Rows> {
+        let Some(force) = disconnect_mode else {
             return match record(home)? {
                 None => Ok(row(None, "disconnected", None, None)),
                 Some(saved) => match &saved {
@@ -276,10 +277,39 @@ mod unix {
                 },
             };
         };
+        let saved = disconnect(home, None, force).await?;
+        Ok(row(
+            saved.as_ref(),
+            "disconnected",
+            None,
+            (force && saved.is_some()).then_some(LOCAL_ONLY),
+        ))
+    }
+
+    pub(in crate::hub) async fn disconnect_matching(
+        home: &Path,
+        origin: &str,
+        force: bool,
+    ) -> Result<bool> {
+        Ok(disconnect(home, Some(origin), force).await?.is_some())
+    }
+
+    async fn disconnect(
+        home: &Path,
+        expected: Option<&str>,
+        force: bool,
+    ) -> Result<Option<Record>> {
         let storage = RegistrationGuard::acquire(home)?;
         let Some(saved) = storage.current()? else {
-            return Ok(row(None, "disconnected", None, None));
+            return Ok(None);
         };
+        let actual = match &saved {
+            Record::Registered(worker) => &worker.origin,
+            Record::Pending(draft) => &draft.origin,
+        };
+        if expected.is_some_and(|origin| origin != actual) {
+            return Ok(None);
+        }
         if !force {
             let Record::Registered(worker) = &saved else {
                 bail!("{UNKNOWN}")
@@ -289,11 +319,6 @@ mod unix {
                 .await?;
         }
         storage.remove(&saved)?;
-        Ok(row(
-            Some(&saved),
-            "disconnected",
-            None,
-            force.then_some(LOCAL_ONLY),
-        ))
+        Ok(Some(saved))
     }
 }
