@@ -325,7 +325,7 @@ fn read_selected(dir: &Dir, expected: &Selected) -> Result<Value> {
     Ok(value)
 }
 
-fn validate(value: &Value) -> Result<()> {
+pub(crate) fn validate(value: &Value) -> Result<()> {
     let invalid = EditError::InvalidProjectConfig;
     let object = value.as_object().ok_or(invalid)?;
     if let Some(worktree) = object.get("worktree") {

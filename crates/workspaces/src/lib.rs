@@ -8,6 +8,7 @@ pub mod creation;
 mod files;
 mod git;
 mod scripts;
+pub mod setup_status;
 
 pub use git::{commit_checkout, suggestion_root};
 
