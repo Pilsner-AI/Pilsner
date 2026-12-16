@@ -10,6 +10,7 @@ mod finish;
 mod hello;
 mod labels;
 pub(super) mod managed;
+mod project_config;
 mod project_suggestions;
 mod queue;
 mod schedules;
@@ -848,6 +849,7 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
     let mut dictation = dictation::Session::default();
     let mut speech = tokio::task::JoinSet::<Value>::new();
     let mut probes = tokio::task::JoinSet::<Value>::new();
+    let mut project_requests = tokio::task::JoinSet::<Value>::new();
     let mut status_requests = tokio::task::JoinSet::<(Value, Value)>::new();
     let mut provider_queries = tokio::task::JoinSet::<(Value, Value)>::new();
     let catalog_caps = Capabilities::from_client(&capabilities);
@@ -907,6 +909,10 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                     frame=daemon_status::error(&request,"access_denied","Daemon status denied");
                 }
                 if send(&mut ws,frame).await.is_err(){break;}
+            },
+            result=project_requests.join_next(),if !project_requests.is_empty()=>{
+                let Some(Ok(frame))=result else{break};
+                if authorized("connect", &Value::Null).is_err() || send(&mut ws,frame).await.is_err(){break;}
             },
             result=probes.join_next(),if !probes.is_empty()=>{
                 let Some(Ok(frame))=result else{break};
@@ -1048,15 +1054,23 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                                 if send(&mut ws,reply).await.is_err(){break;}
                                 continue;
                             }
+                            Some("read_project_config_request" | "write_project_config_request") => {
+                                if let Some(reply) = project_config::reject(m, text.len(), project_requests.len()) {
+                                    if send(&mut ws,reply).await.is_err(){break;}
+                                } else {
+                                    project_requests.spawn(project_config::reply(h.clone(), principal.clone(), m.clone()));
+                                }
+                                continue;
+                            }
                             Some("project.suggestions.request") => {
-                                if text.len() > 16 * 1024 || probes.len() >= 4 {
+                                if text.len() > 16 * 1024 || project_requests.len() >= 4 {
                                     let reply = project_suggestions::error(m, "busy", "Project suggestions request limit reached");
                                     if send(&mut ws, reply).await.is_err() { break; }
                                 } else {
                                     let host = h.clone();
                                     let principal = principal.clone();
                                     let request = m.clone();
-                                    probes.spawn(async move {
+                                    project_requests.spawn(async move {
                                         project_suggestions::reply(&host, &principal, &request).await
                                     });
                                 }

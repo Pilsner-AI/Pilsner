@@ -465,6 +465,7 @@ fn classify(method: &str) -> Option<Action> {
         | "service.stop"
         | "workspace.script.start.request"
         | "workspace.script.stop.request"
+        | "write_project_config_request"
         | "start_workspace_script_request" => Action::WorkspaceSetup,
         "reload" => Action::PolicyChange,
         "file.upload.request"
@@ -528,6 +529,7 @@ fn classify(method: &str) -> Option<Action> {
         | "get_daemon_config_request"
         | "project_icon_request"
         | "project.list.request"
+        | "read_project_config_request"
         | "fetch_agents_request"
         | "fetch_agent_request"
         | "wait_for_finish_request"
@@ -610,6 +612,14 @@ mod tests {
             assert_eq!(classify(method), Some(Action::ToolRequest));
         }
         assert_eq!(classify("fetch_agent_request"), Some(Action::WorkspaceOpen));
+        assert_eq!(
+            classify("read_project_config_request"),
+            Some(Action::WorkspaceOpen)
+        );
+        assert_eq!(
+            classify("write_project_config_request"),
+            Some(Action::WorkspaceSetup)
+        );
         assert_eq!(
             classify("fs.entry.delete.request"),
             Some(Action::ToolRequest)

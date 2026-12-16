@@ -61,9 +61,9 @@ const cli = (...args) =>
       timeout: 20_000,
     })
   );
-const sent = [],
-  replies = [],
-  errors = [];
+const sent = [];
+const replies = [];
+const errors = [];
 let started = false,
   browser;
 
@@ -132,7 +132,6 @@ async function connect(server, workspace) {
   return { context, page };
 }
 
-
 const configPath = join(project, "pilsner.json");
 const legacyPath = join(project, "paseo.json");
 const marker = join(root, "executed");
@@ -164,12 +163,21 @@ try {
     timeout: 5000,
   });
   writeFileSync(legacyPath, oldConfig);
+  const git = (...args) => execFileSync("git", ["-C", project, "-c", "core.hooksPath=/dev/null",
+    "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", ...args], {
+    env: { PATH: "/usr/bin:/bin", HOME: home, GIT_CONFIG_NOSYSTEM: "1" },
+    timeout: 5000,
+  });
+  git("add", "paseo.json");
+  git("commit", "-qm", "Original project settings");
   const server = start();
   const workspace = cli("workspace", "create", project);
   browser = await chromium.launch({ channel: "chrome", headless: true });
   const author = await connect(server, workspace.id);
   const input = await openSettings(author.page);
   await expect(input).toHaveValue(startConfig.worktree.setup);
+  const warning = "Commit changes to the project config file";
+  await expect(author.page.getByText(warning, { exact: true })).toHaveCount(0);
   await input.fill(nextSetup);
   await author.page.getByTestId("save-button").click();
   await expect.poll(() => existsSync(configPath)).toBe(true);
@@ -186,8 +194,18 @@ try {
   await author.context.close();
 
   const reopened = await connect(server, workspace.id);
-  await expect(await openSettings(reopened.page)).toHaveValue(nextSetup);
+  const reopenedInput = await openSettings(reopened.page);
+  await expect(reopenedInput).toHaveValue(nextSetup);
+  await expect(reopened.page.getByText(warning, { exact: true })).toBeVisible();
   await expect(reopened.page.getByTestId("worktree-teardown-input")).toHaveValue(sentinel + "\n");
+  const external = JSON.stringify({ worktree: { setup: "echo externally edited" } });
+  writeFileSync(configPath, external);
+  await reopenedInput.fill("echo stale");
+  await reopened.page.getByTestId("save-button").click();
+  await expect(reopened.page.getByTestId("stale-callout")).toBeVisible();
+  assert.equal(readFileSync(configPath, "utf8"), external);
+  await reopened.page.getByTestId("stale-callout-action-0").click();
+  await expect(reopened.page.getByTestId("worktree-setup-input")).toHaveValue("echo externally edited");
   await reopened.context.close();
   writeFileSync(configPath, "{ invalid");
   const corrupt = await connect(server, workspace.id);

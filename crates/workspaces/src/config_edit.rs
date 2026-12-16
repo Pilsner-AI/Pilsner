@@ -119,6 +119,17 @@ pub fn read(root: &Path) -> Result<Snapshot> {
 
 /// Replace the native config only if the selected contents still match the supplied revision.
 pub fn write(root: &Path, config: Value, expected: Option<Revision>) -> Result<Snapshot> {
+    write_if(root, config, expected, || true)?.ok_or(EditError::WriteFailed)
+}
+
+/// Recheck a live grant after staging, before the final file check and publication.
+/// A withdrawn grant returns None and discards the staging file.
+pub fn write_if(
+    root: &Path,
+    config: Value,
+    expected: Option<Revision>,
+    may_publish: impl FnOnce() -> bool,
+) -> Result<Option<Snapshot>> {
     let content = encode(&config)?;
     let dir = open_root(root)?;
     let metadata = dir.dir_metadata().map_err(|_| EditError::ProjectNotFound)?;
@@ -178,6 +189,9 @@ pub fn write(root: &Path, config: Value, expected: Option<Revision>) -> Result<S
         }
     }
     staged.sync_all().map_err(|_| EditError::WriteFailed)?;
+    if !may_publish() {
+        return Ok(None);
+    }
     let current = selected(&dir)?;
     if current != before {
         return Err(stale(current.as_ref()));
@@ -199,10 +213,10 @@ pub fn write(root: &Path, config: Value, expected: Option<Revision>) -> Result<S
             Err(_) => return Err(EditError::WriteFailed),
         }
     }
-    Ok(Snapshot {
+    Ok(Some(Snapshot {
         config: Some(config),
         revision: Some(saved),
-    })
+    }))
 }
 
 fn staged_revision(file: &cap_std::fs::File) -> Result<Revision> {

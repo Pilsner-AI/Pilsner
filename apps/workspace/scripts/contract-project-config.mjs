@@ -168,6 +168,7 @@ async function run(binary) {
     const peer = await connect();
     const first = await read(ws, alias + "/");
     success(first, null);
+    assert.equal(first.hasUncommittedWorktreeSetupChanges, false);
     assert.equal(first.repoRoot, realpathSync(active));
     assert.ok(!existsSync(nativePath));
 
@@ -176,11 +177,17 @@ async function run(binary) {
     assert.ok(!existsSync(join(unknown, "pilsner.json")));
     const written = await write(ws, active + "/", initial, null);
     success(written, initial);
+    assert.equal(written.hasUncommittedWorktreeSetupChanges, true);
     assert.deepEqual(JSON.parse(readFileSync(nativePath, "utf8")), initial);
     assert.ok(!existsSync(join(active, "paseo.json")));
     const readAgain = await read(ws, alias);
     success(readAgain, initial);
     assert.deepEqual(readAgain.revision, written.revision);
+    assert.equal(readAgain.hasUncommittedWorktreeSetupChanges, true);
+    git(active, "add", "--", "pilsner.json");
+    git(active, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+      "-c", "core.hooksPath=/dev/null", "commit", "-qm", "Setup baseline");
+    assert.equal((await read(ws, active)).hasUncommittedWorktreeSetupChanges, false);
 
     const old = await read(ws, legacy);
     success(old, initial);
@@ -204,6 +211,7 @@ async function run(binary) {
     assert.equal(results.filter((reply) => reply.ok).length, 1);
     const winner = results.findIndex((reply) => reply.ok);
     success(results[winner], candidates[winner]);
+    assert.equal(results[winner].hasUncommittedWorktreeSetupChanges, false);
     const stale = results[1 - winner];
     deny(stale, "stale_project_config");
     assert.deepEqual(stale.error.currentRevision, results[winner].revision);

@@ -248,6 +248,20 @@ impl Store {
             .query_row("SELECT * FROM projects WHERE id=?1", [id], records::project)
             .context("project not found")
     }
+    /// A project with no checkout yet is active. Retiring every checkout hides its settings.
+    pub fn settings_project(&self, root: &str) -> Result<Option<String>> {
+        Ok(self
+            .0
+            .query_row(
+                "SELECT p.id FROM projects p WHERE p.root=?1 AND (
+                NOT EXISTS(SELECT 1 FROM workspaces w WHERE w.project_id=p.id)
+                OR EXISTS(SELECT 1 FROM workspaces w WHERE w.project_id=p.id AND w.archived=0)
+             )",
+                [root],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
     pub fn register(&mut self, root: &str, name: &str, git: bool) -> Result<Project> {
         self.register_project(root, name, git)
             .map(|(project, _)| project)
