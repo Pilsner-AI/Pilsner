@@ -85,9 +85,12 @@
     "capability": "copilot-usage-source",
     "source": "paseo/packages/server/src/server/plugins/builtin/index.ts",
     "target": "providers/workspaces",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "First-party path with plugin loading disabled",
-    "evidence": []
+    "evidence": [
+      "crates/usage/src/transport.rs",
+      "crates/usage/tests/usage.rs"
+    ]
   },
   {
     "id": "BUNDLE-9AB6EEEF6812",
@@ -116,9 +119,12 @@
     "capability": "cursor-usage-source",
     "source": "paseo/packages/server/src/server/plugins/builtin/index.ts",
     "target": "providers/workspaces",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "First-party path with plugin loading disabled",
-    "evidence": []
+    "evidence": [
+      "crates/usage/src/transport.rs",
+      "crates/usage/tests/usage.rs"
+    ]
   },
   {
     "id": "BUNDLE-A91A8D544C6F",
@@ -802,7 +808,9 @@
     "evidence": [
       "crates/host-links/src/metadata.rs",
       "crates/cli/src/links.rs",
-      "tests/pairing.py"
+      "tests/pairing.py",
+      "crates/host-links/src/state.rs",
+      "crates/host-links/tests/links.rs"
     ]
   },
   {
@@ -4182,7 +4190,9 @@
     "evidence": [
       "crates/host-links/src/metadata.rs",
       "crates/cli/src/links.rs",
-      "tests/pairing.py"
+      "tests/pairing.py",
+      "crates/host-links/src/state.rs",
+      "crates/host-links/tests/links.rs"
     ]
   },
   {
@@ -5330,7 +5340,9 @@
     "evidence": [
       "crates/host-links/src/metadata.rs",
       "crates/cli/src/links.rs",
-      "tests/pairing.py"
+      "tests/pairing.py",
+      "crates/host-links/src/state.rs",
+      "crates/host-links/tests/links.rs"
     ]
   },
   {
@@ -9789,9 +9801,14 @@
     "capability": "import-session-flow.spec.ts",
     "source": "paseo/packages/app/e2e/browser/import-session-flow.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "crates/daemon/src/agent_import/discovery.rs",
+      "crates/providers/src/codex_discovery.rs",
+      "tests/agent_import_journey.py",
+      "apps/workspace/scripts/smoke-import-session.mjs"
+    ]
   },
   {
     "id": "WEB-8A4E648AB650",
@@ -12635,9 +12652,14 @@
     "capability": "fetch_recent_provider_sessions_response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "crates/daemon/src/agent_import/discovery.rs",
+      "crates/providers/src/codex_discovery.rs",
+      "tests/agent_import_journey.py",
+      "apps/workspace/scripts/smoke-import-session.mjs"
+    ]
   },
   {
     "id": "WIRE-587EB5C248CC",
@@ -13737,9 +13759,14 @@
     "capability": "fetch_recent_provider_sessions_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "crates/daemon/src/agent_import/discovery.rs",
+      "crates/providers/src/codex_discovery.rs",
+      "tests/agent_import_journey.py",
+      "apps/workspace/scripts/smoke-import-session.mjs"
+    ]
   },
   {
     "id": "WIRE-89C62E84556E",
@@ -16083,7 +16110,8 @@
       "crates/daemon/src/agent_import.rs",
       "crates/daemon/src/wire.rs",
       "crates/daemon/tests/agent_import_policy.rs",
-      "tests/agent_import_journey.py"
+      "tests/agent_import_journey.py",
+      "apps/workspace/scripts/smoke-import-session.mjs"
     ]
   },
   {

@@ -35,6 +35,13 @@ both with the CLI binary as the only argument. The daemon's
 `agent_import_policy` test checks denied local owners and password visitors
 before any synthetic provider can be launched.
 
+Run `node apps/workspace/scripts/smoke-import-session.mjs target/debug/pilsner`
+after building the workspace web app. It uses disposable owner tickets,
+two registered directories and synthetic Codex responses. It checks
+scoped selection, restoration after reload, the host-wide picker and
+title search without a new turn. A Playwright preload implements the
+desktop ticket bridge for the test only.
+
 `python3 -B tests/project_clone_journey.py target/debug/pilsner` checks
 the CLI and graphical GitHub clone contracts against a disposable Git
 repository. `apps/workspace/scripts/smoke-project-onboarding.mjs` uses the

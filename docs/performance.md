@@ -8,6 +8,18 @@ disk activity and main-thread utilization. Check output completeness before
 interpreting latency. Use deterministic local streams to exclude model latency;
 report authenticated vendor runs separately.
 
+## Native session lookup
+
+An isolated SQLite 3.46.1 experiment on December 16 used an in-memory
+timeline with 100,000 events, 200 historical session references and 11
+warm samples per query. The same 200-ID query took a median 5.809 ms
+without the index and 0.193 ms with it. A missing ID took 9.162 ms and
+0.025 ms respectively. The planner moved from a timeline scan to an
+expression-index lookup. Each run checked the exact set of returned IDs.
+See picker-index-experiment-21-01.log for the harness and raw samples.
+This isolates one query. It does not measure startup, cold disk reads,
+provider latency or application performance against Paseo.
+
 ## Fresh and reused daemon homes
 
 The 2026-12-15 Linux diagnostic used the optimized CLI from Community export

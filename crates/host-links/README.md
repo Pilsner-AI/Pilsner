@@ -71,7 +71,16 @@ or provider.
 
 `pilsner host inspect HOST` reads the local registration without calling the
 host. `pilsner host inspect HOST AGENT` still inspects an agent on the connected
-host. To edit the local registration, use
+host. To add a new registration, use
+`pilsner host add - --name Laptop --label Build --meta region=west` and
+supply the one-time invitation on standard input. Raw addresses and
+passwords are not registration credentials. An existing registration is
+never replaced by `add`. Use `pair` explicitly to refresh a grant.
+Only one add or pair can redeem an invitation in this local registry
+at once. If another is in progress, retry with the unused invitation.
+If the redeeming process lost its reply, inspect both sides before retrying.
+
+To edit the local registration, use
 `pilsner host update HOST --label "Build host" --meta region=west --remove-meta old`.
 Repeat either metadata flag for more keys. An empty label clears it; an empty
 metadata value stores an empty string. These changes leave pairing and grants

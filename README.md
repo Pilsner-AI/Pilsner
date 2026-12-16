@@ -111,10 +111,14 @@ To attach an existing idle Codex thread, register the checkout as a
 workspace, then run this from the checkout as the local owner:
 
 ```sh
+pilsner agent sessions --query review --limit 10
 pilsner --key import-review-01 agent import THREAD_ID --provider codex --label task=review
 ```
 
-Replace `THREAD_ID` with the ID of your own thread. The provider must report
+The first command searches recent titles and thread IDs. Use
+`pilsner agent sessions --all` for registered checkouts, or add
+`--workspace-id ID` to both commands if multiple workspaces share the
+directory. Replace `THREAD_ID` with the selected ID. The provider must report
 the same working directory. Pilsner imports only complete text exchanges
 with at most one public summary per turn; unsupported histories are refused
 without creating an agent. Retry with the same key and options after a lost

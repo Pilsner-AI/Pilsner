@@ -5,6 +5,34 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+At 53ce186, the scoped and host-wide picker journeys passed against
+the freshly exported application and a synthetic Codex provider. The
+CLI and Chrome checks include an unregistered path, an archived path,
+two registered checkouts, search, and omission of already attached
+threads. See picker-hostwide-21-01.log for the individual commands.
+
+Community export 54 at 4fc4589 passed 576 Rust tests (22 ignored),
+75 offline journeys and 6,766 source checksums in an independent tree
+(community-54-4fc4589.log). This predates the picker and schema 24.
+The same revision passed all ten jobs in GitHub run 49903434460, including
+the browser, packaging, independent Community and private workspace checks.
+
+The combined picker and host check passed 326 Rust tests (one helper
+ignored), five journeys, build and strict Clippy for six crates
+(picker-integration-21-02.log). The registry guard was exercised using
+competing processes and a real encrypted loopback link. A fresh web build
+and Chrome passed selection, transcript restoration and filtering after
+reload using synthetic provider history and one-use desktop tickets
+(picker-web-clean-21-01.log). This is a browser check, not a native
+desktop or vendor account qualification.
+
+The schema 24 check used a preserved v23 CLI and its matching terminal
+worker from b0dc127. After upgrading, the prior CLI restored the backup
+with identical server ID and workspace creation receipt. The CLI, reload
+and Chrome import journeys passed with 154 storage, migration and provider
+tests (two ignored) and strict Clippy (session-upgrade-24-01.log). See
+performance.md for the historical session index measurement.
+
 Native Codex attachment: the daemon policy test rejected a password-only
 connection and a denied owner before provider execution (first test in
 codex-import-final-01.log). A new private-failure assertion initially ran

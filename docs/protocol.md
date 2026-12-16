@@ -366,8 +366,9 @@ history, the host can read up to 256 completed text exchanges under one
 15-second deadline. Both legacy and paginated responses must preserve
 the original thread, turn IDs, prompts and response text. A completed
 turn may also contain a single public reasoning summary before the final
-reply. The summary's native ID and text must agree with local history.
-Raw reasoning, multiple summaries, commentary and tool items are outside
+reply. The summary's native ID and up to 16 ordered text parts (64 KiB
+combined) must agree exactly with local history. Raw reasoning, multiple
+reasoning items, commentary and tool items are outside
 the supported shape. Only an exact extension can append. A mismatched
 prefix or stale comparison returns
 `historyDiverged: true` on the graphical reply. An unreadable, incomplete
@@ -388,6 +389,21 @@ on any full-thread response. Only the completed exchanges described above
 can be attached. A committed receipt is usable without the provider.
 The graphical reply is a correlated `status` carrying `agent_resumed`,
 the agent snapshot and visible timeline size, or `agent_create_failed`.
+
+The picker uses `fetch_recent_provider_sessions_request` or the owner's
+`agent.sessions` RPC. These accept an optional absolute `cwd`, `providers`,
+an RFC 3339 `since`, a case-insensitive title or ID `query`, and `limit`
+(1–200, default 20). Run `pilsner agent sessions` in a checkout or use
+`--all` to omit the directory. Within the last 256 unambiguous active
+workspace registrations, a host-wide request filters by access before
+starting one provider and again before publishing. A scoped RPC can specify
+`workspaceId` with its directory to resolve a shared checkout. The host
+never returns prompt previews or undated rows. One read scans up to eight
+64-row pages and 8 MiB of provider responses. Search covers at most 200
+matching-directory candidates. Older results may be absent. The response
+omits attached threads and includes the filtered count for matching rows.
+Only local-owner sockets on loopback hosts advertise workspace targeting
+and search. The listing does not guarantee a thread has a supported history.
 
 When `archiveHeads` is advertised, use `workspace.archive.sync.request`
 with empty args or `agent.archive.sync.request` with `args.workspaceId`.
@@ -851,6 +867,13 @@ assignments use the last value, followed by all `--remove-meta KEY`
 operations. A label and metadata change commits together. The registry
 allows up to 64 keys and 64 KiB of encoded metadata. Labels and metadata
 never change the pinned identity, connection, or scope.
+
+Use `pilsner host add - --name DEVICE --label Build --meta team=ci` with
+an invitation on standard input to add a new registration. The registry
+allows only one concurrent invitation redemption across local processes.
+It refuses an existing registration before contacting the peer; explicit
+re-pairing remains separate. A lost response after remote redemption
+may still require grant inspection and another invitation.
 
 `pilsner host disable ID` pauses new connections and outbound requests
 on existing links. Work previously accepted is not cancelled. Use

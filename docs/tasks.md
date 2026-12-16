@@ -11,11 +11,14 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M8.09 Contact delivery | Verified | Coordinator / owner | Production 08: owner confirmed a real submission arrived in the Microsoft 365 shared inbox. D1 showed one saved, one sent, zero queued and zero uncertain. |
 | M8.09 GA4 | Verified locally | Coordinator | Production container present exactly once on 56 HTML files. Real container generated a single intercepted page view per tested page, including the form. Owner-side Analytics reporting is separate. |
 | M4.04 Host metadata | Verified locally | Coordinator | Durable metadata, disable, enable, removal and MCP status passed on an encrypted loopback link. Remote and native host qualification remain. |
-| M4.04 Host registration | Active | Host worker | Accept one-use invitations with local metadata at registration; check duplicate ID and grant preservation. |
-| M2.14 Native history | Verified locally | Coordinator | Reload reconciles one public summary with its native ID, rejects divergence and does not duplicate a shared read. Tool-rich histories remain. |
+| M4.04 Host registration | Verified locally | Coordinator | One-time invitation, metadata, duplicate refusal, competing processes, and lock release on process exit passed. No automatic connection replacement. |
+| M2.14 Native history | Verified locally | Coordinator | Reload compares ordered public summary parts and rejects changed native IDs, content or part boundaries. Tool-rich histories remain. |
 | M2.14, M2.17 Session import | Verified locally | Coordinator | Codex attachment, restart replay, private failure handling, workspace matching and policy refusal passed. See codex-import-redaction-02.log and the policy test in codex-import-final-01.log. |
-| M2.14 Session discovery | Active | History worker / coordinator | List scoped native Codex threads; filter attached sessions and validate the graphical picker on an isolated host. |
-| M2.16 Cursor usage | Active | Usage worker | Compare native quota response with the pinned reader using synthetic accounts and transport only. |
+| M2.14 Session discovery | Verified locally | Coordinator | Scoped and host-wide Codex selection, search, exact checkout, no previews and reload passed in Chrome against an offline Linux host. Other providers and new-workspace placement remain. |
+| M2.14 New workspace import | Active | Storage worker / coordinator | Attach to a new workspace at an active project root in the same transaction. Test policy, rollback, concurrent retry and restart with two workspaces in one directory. |
+| M2.16 Cursor and Copilot usage | Verified locally | Coordinator | Explicit host token variables, quota and spend, refusal of redirects and rejected credentials passed with loopback fixtures. Live vendor accounts remain. |
+| M2.01 Project removal | Active | Host worker / coordinator | Remove only empty project registrations and retain files. Verify workspace refusal, keyed replay, directory events and reconnect. |
+| M1.03 Host database v24 | Verified locally | Coordinator | Indexed historical session lookup, imported database, backup and v23 rollback passed. See session-upgrade-24-01.log. |
 | M5.16 CLI guidance | Verified locally | Coordinator | Origin resolution, credential help, errors and progress passed the CLI fixture. No live account used. |
 | M3.12 GPUI isolation | Verified locally | Coordinator | 48 tests and the production bundle passed. 17 native driver checks skipped. Verify actual native windows and installed packages. |
 | M2.08 ACP reopening | Verified locally | Coordinator | Load and resume negotiation, invalid acknowledgments and setup replay passed with a synthetic peer. Late replay and vendor behavior remain. |
@@ -28,7 +31,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M2.05, M2.17 Agent reload | Pending | Coordinator | Scoped CLI, interruption, held queue, concurrent graphical recovery and plain text Codex suffix passed. Qualify native accounts, tool-rich and other provider histories. |
 | M2.17 Agent run | Pending | Coordinator | Scoped placement, output formats, labels, isolated workspace recipes, structured responses, per-agent environment and keyed replay passed locally. Verify real providers and native platforms. |
 | M2.20 Watch storage | Verified locally | Coordinator | Durable writes retain the guard after caller cancellation. Linux journey, restart, unsubscribe, cancellation test and strict Clippy passed. |
-| M0.08 CI | Active | Coordinator | Main d65a81e passed run 49896429841 after the Hub fixture correction. Verify subsequent pushes. |
+| M0.08 CI | Active | Coordinator | Main 4fc4589 passed all ten jobs in run 49903434460, including browser and private workspaces. Check the next integrated revision. |
 | M5.16 Hub CLI | Pending | Coordinator | Local sign-in, interactive runs, guided mode selection, exact connector grants and restart passed. Qualify native providers, legacy workflows and live services. |
 | M5.03, M5.04 Hub enrollment | Pending | Coordinator | One-use tokens, permission revisions, job interruption, stale connector exit and lost replies passed on Linux. Qualify remote targets, upstream daemon socket and other OS credential stores. |
 | M5.05 Public API | Pending | Coordinator | Project model, mode and thinking choices passed across revisions, restart and dispatch on SQLite and PostgreSQL. Provider-backed resource discovery remains open. |
@@ -37,7 +40,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M3.11 Terminal attention | Pending | Coordinator | Linux controlled PTYs and surviving worker passed. Verify installed provider hooks, other native platforms and OS notifications. |
 | M0.09 Dependency remediation | Active | Coordinator | GitHub at 86cef36: 32 alerts, none critical, 21 high (tar), ten medium, one low. GPUI CSS alerts closed. Keep #67 and #40/#41 unmerged pending compatible parent and client upgrades. |
 | M3.18 Project icons | Pending | Coordinator | Automatic revision, cached absence, paired bytes, custom priority and restart passed. Verify larger trees, mobile UI and remaining formats. |
-| M9.10 Community export | Active | Coordinator | Export 52 at cec4b47 passed 565 tests and 72 journeys; 6,754 checksums matched. Local 53 stopped during compilation. GitHub's independent Community job passed at d65a81e. Recheck the integrated session commands. |
+| M9.10 Community export | Active | Coordinator | Export 54 at 4fc4589 passed 576 tests and 75 journeys; 6,766 checksums matched. Recheck the session picker and v24 migration in a new export. |
 | M2.01 Graphical project registration | Pending | Coordinator | Exact roots, concurrent registration, Git initialization, pasted GitHub URL and policy replay passed. Desktop folder dialog, other platforms and live qualification remain. |
 | M2.19, M3.18 Project settings | Pending | Coordinator | Linux Chromium and Rust checks passed. Verify mobile and other native platforms. |
 | M2.01 Project suggestions | Pending | Coordinator | Opt-in Unix Codex snapshot passed. Other providers, native catalogs and non-Unix hosts remain open. |

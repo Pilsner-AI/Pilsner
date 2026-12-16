@@ -75,7 +75,16 @@ Each account specifies exactly one input:
   Set the token in the named variable for the corresponding deployment.
   Unlike Paseo, Pilsner does not discover Kimi environment variables or
   CLI login files. The Kimi CLI or account owner continues to manage the
-  credential; Pilsner never renews it. Z.ai accepts a coding plan API key
+  credential; Pilsner never renews it. Cursor accepts a bearer token
+  through an explicitly named variable such as `PILSNER_USAGE_CURSOR_DEV`.
+  Use `"source":"cursor"` without a meter. Its dashboard API reports
+  plan and model-group percentages or, for spend-only plans, a USD balance.
+  Pilsner does not read the Cursor profile or refresh the token.
+  Copilot uses a separate named variable such as `PILSNER_USAGE_COPILOT_DEV`
+  with `"source":"copilot"` and no meter. It reads the GitHub premium
+  request quota; an unlimited plan has no percentage window. It never
+  falls back to GitHub CLI credentials or general GitHub variables.
+  Z.ai accepts a coding plan API key
   and does not take a meter. Its subscription endpoint
   reports the plan, status, and validity information; it does not return
   usage percentages, balances, or reset windows. The client uses fixed

@@ -36,15 +36,20 @@ Codex summary before the final reply. Multiple summaries, tool calls,
 steered turns, older imports without an acknowledged ID, native
 child sessions and other providers require separate mapping and tests.
 
-Session import: finish native session listing and graphical qualification.
-The local owner can attach supported Codex threads to an existing workspace;
-new workspace placement, more provider formats, larger histories, and real
-provider tests are still open. A native attachment is separate from a
-whole-installation Paseo snapshot import.
+Session import: the local owner can list scoped or host-wide Codex metadata
+and attach supported threads to an existing workspace. New workspace
+placement, additional providers, older sessions beyond the bounded scan,
+native mobile/desktop builds and live provider tests remain. A native
+attachment is separate from a whole-installation Paseo snapshot import.
 
-Paired hosts: complete registration and connection replacement, and qualify
-live remote grants. Local inspect, update, disable, enable and removal do not
-imply support for every upstream connection descriptor.
+Paired hosts: qualify live remote grants, upstream descriptor compatibility,
+explicit connection replacement and recovery after a lost remote grant reply.
+Local add uses only an authenticated invitation. Inspect, update, disable,
+enable and removal operate on existing registrations.
+
+Usage: qualify the native Copilot and Cursor requests against dedicated
+vendor test accounts. These adapters accept explicit host token variables;
+profile discovery and token renewal are not implemented.
 
 Terminal response: distinguish keydown to incoming binary echo, xterm DOM
 mutation and actual desktop presentation under load. Confirm on the installed
