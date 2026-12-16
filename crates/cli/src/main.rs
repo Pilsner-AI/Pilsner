@@ -17,6 +17,7 @@ mod daemon_reload;
 mod daemon_status;
 mod desktop_bridge;
 mod directory;
+mod hooks;
 mod hub;
 mod launch_scope;
 mod links;
@@ -95,6 +96,13 @@ enum Command {
     Host(links::HostCommand),
     /// List projects, deploy workflows, and start runs on a self-hosted Hub.
     Hub(hub::Options),
+    /// Record a provider hook's activity in the current Pilsner terminal.
+    Hooks {
+        /// Hook source (Claude, Codex, or OpenCode).
+        agent: String,
+        /// Provider hook event name.
+        event: String,
+    },
     /// Import a provider session or inspect and import a Paseo snapshot.
     Import(agent_import::TopLevel),
     #[command(subcommand)]
@@ -493,6 +501,10 @@ impl Cli {
 }
 
 async fn execute(mut cli: Cli) -> Result<()> {
+    if let Some(Command::Hooks { agent, event }) = &cli.command {
+        hooks::execute(agent, event).await;
+        return Ok(());
+    }
     let home = std::path::absolute(
         cli.home
             .take()
