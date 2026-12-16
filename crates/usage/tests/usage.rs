@@ -580,3 +580,40 @@ async fn kimi_native_is_opt_in_and_keeps_credential_configuration_off_the_wire()
         assert_eq!(result[0]["payload"]["error"], expected);
     }
 }
+
+#[tokio::test]
+async fn cursor_native_is_explicit_and_has_no_meter_or_url_override() {
+    let home = TempDir::new().unwrap();
+    let service = UsageService::new(home.path(), true);
+    let variable = "PILSNER_USAGE_TEST_CURSOR_UNSET_21D4";
+    let configure_native = |native| {
+        configure(
+            &home,
+            json!([{"source":"cursor","key":"team","manual":true,"native":native}]),
+        );
+    };
+    let result = list(&service, json!({}), None).await;
+    assert_eq!(result.len(), 1);
+
+    configure_native(json!({"tokenEnv":variable}));
+    let result = list(&service, json!({}), None).await;
+    assert_eq!(entry(&result, 0)["id"], "cursor:team");
+    assert_eq!(entry(&result, 0)["report"]["status"], "not_fetched");
+    let result = list(&service, json!({"forceRefresh":true}), None).await;
+    assert_eq!(
+        entry(&result, 0)["report"],
+        json!({"status":"error","error":"Usage credential or HTTPS client is unavailable."})
+    );
+    assert!(!result[0].to_string().contains(variable));
+
+    for native in [
+        json!({"tokenEnv":"CURSOR_ACCESS_TOKEN"}),
+        json!({"tokenEnv":variable,"meter":"key"}),
+        json!({"tokenEnv":variable,"url":"https://example.invalid"}),
+    ] {
+        configure_native(native);
+        let result = list(&service, json!({"forceRefresh":true}), None).await;
+        assert_eq!(result.len(), 1);
+        assert!(result[0]["payload"]["error"].is_string());
+    }
+}

@@ -14,6 +14,9 @@ pub(crate) fn endpoint(source: Source, meter: Option<Meter>) -> Option<&'static 
             "https://api.minimax.io/v1/token_plan/remains"
         }
         (Source::Minimax, Some(Meter::China)) => "https://api.minimaxi.com/v1/token_plan/remains",
+        (Source::Cursor, None) => {
+            "https://api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage"
+        }
         (Source::Grok, None) => "https://cli-chat-proxy.grok.com/v1/billing?format=credits",
         (Source::Kimi, None) => "https://api.kimi.com/coding/v1/usages",
         (Source::Kimi, Some(Meter::Global)) => "https://api.kimi.ai/coding/v1/usages",
@@ -64,8 +67,15 @@ async fn fetch_at(client: &Client, source: Source, url: &str, token: &str) -> Va
 }
 
 fn request(client: &Client, source: Source, url: &str, token: &str) -> reqwest::RequestBuilder {
-    let request = client
-        .get(url)
+    let request = match source {
+        Source::Cursor => client
+            .post(url)
+            .header(header::CONTENT_TYPE, "application/json")
+            .header("connect-protocol-version", "1")
+            .body("{}"),
+        _ => client.get(url),
+    };
+    let request = request
         .bearer_auth(token)
         .header(header::ACCEPT, "application/json");
     if source == Source::Grok {
@@ -176,7 +186,17 @@ mod tests {
                 received.push(socket.read_u8().await.unwrap());
             }
             let request = String::from_utf8(received).unwrap().to_ascii_lowercase();
-            assert!(request.starts_with("get / http/1.1\r\n"));
+            if source == Source::Cursor {
+                assert!(request.starts_with("post / http/1.1\r\n"));
+                assert!(request.contains("\r\ncontent-type: application/json\r\n"));
+                assert!(request.contains("\r\nconnect-protocol-version: 1\r\n"));
+                assert!(request.contains("\r\ncontent-length: 2\r\n"));
+                let mut body = [0; 2];
+                socket.read_exact(&mut body).await.unwrap();
+                assert_eq!(&body, b"{}");
+            } else {
+                assert!(request.starts_with("get / http/1.1\r\n"));
+            }
             assert!(request.contains("\r\nauthorization: bearer fixture-secret\r\n"));
             assert!(request.contains("\r\naccept: application/json\r\n"));
             assert_eq!(
@@ -217,6 +237,85 @@ mod tests {
         .await;
         assert_eq!(oversized["error"], "Usage response exceeds the size limit.");
     }
+    #[test]
+    fn cursor_request_matches_the_pinned_dashboard_rpc() {
+        for meter in [Meter::Key, Meter::Credits, Meter::Global, Meter::China] {
+            assert!(endpoint(Source::Cursor, Some(meter)).is_none());
+        }
+        let url = endpoint(Source::Cursor, None).unwrap();
+        assert_eq!(
+            url,
+            "https://api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage"
+        );
+        let request = request(&client().unwrap(), Source::Cursor, url, FIXTURE_TOKEN)
+            .build()
+            .unwrap();
+        assert_eq!(request.method(), reqwest::Method::POST);
+        assert_eq!(request.url().as_str(), url);
+        assert_eq!(request.headers()["connect-protocol-version"], "1");
+        assert_eq!(request.headers()[header::CONTENT_TYPE], "application/json");
+        assert_eq!(request.body().unwrap().as_bytes().unwrap(), b"{}");
+        assert!(request.headers()[header::AUTHORIZATION].is_sensitive());
+        assert!(!format!("{request:?}").contains(FIXTURE_TOKEN));
+    }
+
+    #[tokio::test]
+    async fn cursor_native_preserves_plan_windows_and_spend_only_balances() {
+        async fn report(body: &str) -> Value {
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            synthetic_response(Source::Cursor, response.as_bytes()).await
+        }
+        let windows = report(
+            r#"{
+            "billingCycleEnd":1800000000,
+            "planUsage":{"totalPercentUsed":"0","autoPercentUsed":33,"apiPercentUsed":98,
+                         "totalSpend":14700,"limit":11000},
+            "private":"fixture-secret"
+        }"#,
+        )
+        .await;
+        assert_eq!(
+            windows,
+            json!({"status":"available","windows":[
+                {"id":"plan_usage","label":"Total","usedPct":0.0,"remainingPct":100.0,
+                 "resetsAt":"2027-01-15T08:00:00.000Z","summary":true,"tone":"ok"},
+                {"id":"cursor_usage","label":"Cursor","usedPct":33.0,"remainingPct":67.0,
+                 "resetsAt":"2027-01-15T08:00:00.000Z","tone":"ok"},
+                {"id":"third_party_usage","label":"Third Party","usedPct":98.0,"remainingPct":2.0,
+                 "resetsAt":"2027-01-15T08:00:00.000Z","tone":"danger"}
+            ]})
+        );
+        let spend = report(
+            r#"{
+            "billingCycleEnd":"1800000000000",
+            "planUsage":{"totalSpend":"751","remaining":1429,"limit":2180}
+        }"#,
+        )
+        .await;
+        assert_eq!(
+            spend,
+            json!({"status":"available","windows":[],"balances":[{
+                "id":"plan_usage","label":"Plan usage","unit":"usd","used":7.51,
+                "remaining":14.29,"limit":21.80,"resetsAt":"2027-01-15T08:00:00.000Z","shortLabel":"","tone":"ok"
+            }]})
+        );
+        for (code, head) in [(401, "401 Unauthorized"), (403, "403 Forbidden")] {
+            let response = format!("HTTP/1.1 {head}\r\nContent-Length: 14\r\n\r\n{FIXTURE_TOKEN}");
+            assert_eq!(
+                synthetic_response(Source::Cursor, response.as_bytes()).await,
+                json!({"status":"unavailable","problem":{"kind":"rejected","status":code}})
+            );
+        }
+        let redirect = synthetic_response(
+            Source::Cursor,
+            b"HTTP/1.1 307 Temporary Redirect\r\nLocation: /do-not-forward\r\nContent-Length: 0\r\n\r\n",
+        ).await;
+        assert_eq!(redirect, error("Usage API returned HTTP 307."));
+    }
+
     #[test]
     fn grok_request_uses_the_cli_credits_endpoint_and_header() {
         for meter in [Meter::Key, Meter::Credits, Meter::Global, Meter::China] {
