@@ -47,6 +47,7 @@ struct Output {
 struct Window {
     used: Option<f64>,
     resets: Option<String>,
+    keep_empty: bool,
     duration: Option<u64>,
     short: Option<String>,
     summary: bool,
@@ -55,7 +56,7 @@ struct Window {
 
 impl Output {
     fn window(&mut self, id: &str, label: &str, data: Window) {
-        if data.used.is_none() && data.resets.is_none() {
+        if data.used.is_none() && data.resets.is_none() && !data.keep_empty {
             return;
         }
         let used = data
@@ -369,6 +370,66 @@ fn codex(raw: &Value, out: &mut Output) {
     );
 }
 
+struct ClaudeScope {
+    dimension: &'static str,
+    id: Option<String>,
+    name: String,
+    used: Option<f64>,
+    resets: Option<String>,
+}
+
+impl ClaudeScope {
+    fn from_entry(entry: &Value) -> Option<Self> {
+        if entry["kind"] != "weekly_scoped" {
+            return None;
+        }
+        let used = number(&entry["percent"]);
+        if !entry["percent"].is_null() && used.is_none() {
+            return None;
+        }
+        let reset = &entry["resets_at"];
+        if !reset.is_null() && !reset.is_string() {
+            return None;
+        }
+        ["model", "surface"].into_iter().find_map(|dimension| {
+            let scope = &entry["scope"][dimension];
+            let id = text(&scope["id"]);
+            let name = text(&scope["display_name"]).or_else(|| id.clone())?;
+            Some(Self {
+                dimension,
+                id,
+                name,
+                used,
+                resets: stamp(reset),
+            })
+        })
+    }
+
+    fn same_limit(&self, other: &Self) -> bool {
+        self.dimension == other.dimension
+            && match (&self.id, &other.id) {
+                (Some(a), Some(b)) => a == b,
+                _ => slug(&self.name) == slug(&other.name),
+            }
+    }
+
+    fn render(self, out: &mut Output) {
+        let id = self.id.unwrap_or_else(|| slug(&self.name));
+        out.window(
+            &format!("weekly_{}_{id}", self.dimension),
+            &format!("Weekly \u{b7} {}", self.name),
+            Window {
+                used: self.used,
+                resets: self.resets,
+                keep_empty: true,
+                duration: Some(604800),
+                short: Some(format!("wk {}", self.name)),
+                ..Window::default()
+            },
+        );
+    }
+}
+
 fn claude(raw: &Value, out: &mut Output) {
     out.plan = text(&raw["planLabel"]);
     for (key, id, label, short, seconds) in [
@@ -388,60 +449,41 @@ fn claude(raw: &Value, out: &mut Output) {
             },
         );
     }
-    let mut covered = Vec::new();
-    for limit in items(&raw["limits"]) {
-        if limit["kind"] != "weekly_scoped" {
-            continue;
-        }
-        for dimension in ["model", "surface"] {
-            let scope = &limit["scope"][dimension];
-            let Some(label) = text(&scope["display_name"]).or_else(|| text(&scope["id"])) else {
-                continue;
-            };
-            let key = text(&scope["id"]).unwrap_or_else(|| slug(&label));
-            let used = number(&limit["percent"]);
-            let resets = stamp(&limit["resets_at"]);
-            if used.is_none() && resets.is_none() {
-                continue;
-            }
-            out.window(
-                &format!("weekly_{dimension}_{key}"),
-                &format!("Weekly \u{b7} {label}"),
-                Window {
-                    used,
-                    resets,
-                    duration: Some(604800),
-                    short: Some(format!("wk {label}")),
-                    ..Window::default()
-                },
-            );
-            if dimension == "model" {
-                covered.push(slug(&label));
-            }
-            break;
-        }
-    }
+
+    let mut scopes: Vec<ClaudeScope> = Vec::new();
     for (key, label) in [("opus", "Opus"), ("omelette", "Omelette")] {
-        if covered.iter().any(|name| name == key) {
-            continue;
+        let legacy = &raw[format!("seven_day_{key}")];
+        let used = number(&legacy["utilization"]);
+        let resets = stamp(&legacy["resets_at"]);
+        if used.is_some() || resets.is_some() {
+            scopes.push(ClaudeScope {
+                dimension: "model",
+                id: None,
+                name: label.into(),
+                used,
+                resets,
+            });
         }
-        let v = &raw[format!("seven_day_{key}")];
-        out.window(
-            &format!("weekly_model_{key}"),
-            &format!("Weekly \u{b7} {label}"),
-            Window {
-                used: number(&v["utilization"]),
-                resets: stamp(&v["resets_at"]),
-                duration: Some(604800),
-                short: Some(format!("wk {label}")),
-                ..Window::default()
-            },
-        );
     }
+    for mut scope in items(&raw["limits"]).filter_map(ClaudeScope::from_entry) {
+        if let Some(previous) = scopes.iter_mut().find(|old| old.same_limit(&scope)) {
+            // Keep the newer identity and fill in each measurement it omits.
+            scope.used = scope.used.or(previous.used);
+            scope.resets = scope.resets.or_else(|| previous.resets.take());
+            *previous = scope;
+        } else {
+            scopes.push(scope);
+        }
+    }
+    for scope in scopes {
+        scope.render(out);
+    }
+
     let extra = &raw["extra_usage"];
-    if extra.is_object() && extra["is_enabled"] != false {
-        let used = number(&extra["used_credits"]);
-        let limit = number(&extra["monthly_limit"]);
+    let enabled = extra["is_enabled"].as_bool();
+    let used = number(&extra["used_credits"]);
+    let limit = number(&extra["monthly_limit"]);
+    if out.windows.is_empty() && enabled != Some(false) {
         out.window(
             "extra_usage_monthly",
             "Monthly spend",
@@ -452,24 +494,29 @@ fn claude(raw: &Value, out: &mut Output) {
                 ..Window::default()
             },
         );
-        if extra["currency"]
-            .as_str()
-            .is_some_and(|c| c.eq_ignore_ascii_case("usd"))
-        {
-            out.balance(
-                "extra_usage_monthly",
-                "Extra usage",
-                "usd",
-                Counts {
-                    used: used.map(|x| x / 100.),
-                    limit: limit.map(|x| x / 100.),
-                    short: Some("extra"),
-                    left: limit.zip(used).map(|(total, n)| (total - n).max(0.) / 100.),
-                    ..Counts::default()
-                },
-            );
-        }
     }
+    if extra["currency"]
+        .as_str()
+        .is_some_and(|c| c.eq_ignore_ascii_case("usd"))
+    {
+        out.balance(
+            "extra_usage_monthly",
+            "Extra usage",
+            "usd",
+            Counts {
+                used: used.map(|x| x / 100.),
+                limit: limit.map(|x| x / 100.),
+                short: Some("extra"),
+                left: limit.zip(used).map(|(total, n)| (total - n).max(0.) / 100.),
+                ..Counts::default()
+            },
+        );
+    }
+    out.detail(
+        "extra_usage",
+        "Extra usage",
+        enabled.map(|enabled| if enabled { "Enabled" } else { "Disabled" }.into()),
+    );
 }
 
 fn copilot(raw: &Value, out: &mut Output) {

@@ -84,7 +84,10 @@ Each account specifies exactly one input:
   sources are `codex`, `claude`, `copilot`, `omp`, `amp`, `cursor`,
   `grok`, `kimi`, `minimax`, `zai`, `openrouter-host`, and
   `opencode-go`. Codex and Claude fixtures represent subscription quota
-  windows; Copilot fixtures include premium request quotas. OMP and Amp take
+  windows. Claude merges legacy and model or surface weekly quotas per
+  measurement. Extra usage adds a USD balance when reported, and provides a
+  monthly summary window only when the payload has no rolling quota windows.
+  Copilot fixtures include premium request quotas. OMP and Amp take
   individual report snapshots with a `limits` array, or an envelope with one
   applicable report. Amp also understands a `credits` balance with numeric
   `used`, `remaining`, or `limit`. Kimi fixtures derive labels from explicit

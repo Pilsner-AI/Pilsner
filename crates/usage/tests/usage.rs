@@ -331,6 +331,111 @@ async fn bundled_responses_preserve_quota_units_windows_and_balances() {
 }
 
 #[tokio::test]
+async fn claude_merges_sparse_weekly_limits_without_conflating_distinct_scopes() {
+    let home = TempDir::new().unwrap();
+    let service = UsageService::new(home.path(), true);
+    configure(
+        &home,
+        json!([{
+            "source":"claude","key":"weekly","fixture":{
+                "five_hour":{"utilization":"10"},
+                "seven_day":{"utilization":20},
+                "seven_day_opus":{"utilization":25,"resets_at":"2026-12-19T00:00:00Z"},
+                "seven_day_omelette":{"utilization":40,"resets_at":"2026-12-19T00:00:00Z"},
+                "limits":[
+                    {"kind":"session","percent":81,"scope":{"model":{"display_name":"Duplicate"}}},
+                    {"kind":"weekly_scoped","percent":0,"resets_at":null,
+                     "scope":{"model":{"id":"opus-latest","display_name":"Opus"}}},
+                    {"kind":"weekly_scoped","percent":null,"resets_at":"2026-12-20T00:00:00Z",
+                     "scope":{"model":{"display_name":"Omelette"}}},
+                    {"kind":"weekly_scoped","percent":30,"scope":{"surface":{"display_name":"Omelette"}}},
+                    {"kind":"weekly_scoped","percent":4,"scope":{"model":{"id":"fable-pro","display_name":"Fable Pro"}}},
+                    {"kind":"weekly_scoped","percent":9,"scope":{"model":{"id":"fable_pro","display_name":"Fable-Pro"}}},
+                    {"kind":"weekly_scoped","percent":null,"scope":{"model":{"id":"fable-pro","display_name":"Fable Pro New"}}},
+                    {"kind":"weekly_scoped","percent":null,"scope":{"model":{"id":"quartz","display_name":"Quartz"}}},
+                    {"kind":"weekly_scoped","percent":"bad","scope":{"model":{"id":"malformed"}}}
+                ]
+            }
+        }]),
+    );
+    let result = list(&service, json!({}), None).await;
+    let windows = entry(&result, 0)["report"]["windows"].as_array().unwrap();
+    let ids: Vec<_> = windows
+        .iter()
+        .map(|window| window["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            "five_hour",
+            "weekly",
+            "weekly_model_opus-latest",
+            "weekly_model_omelette",
+            "weekly_surface_omelette",
+            "weekly_model_fable-pro",
+            "weekly_model_fable_pro",
+            "weekly_model_quartz",
+        ]
+    );
+    assert_eq!(windows[2]["usedPct"], 0.0);
+    assert_eq!(windows[2]["resetsAt"], "2026-12-19T00:00:00.000Z");
+    assert_eq!(windows[2]["durationSeconds"], 604800);
+    assert!(windows[2].get("summary").is_none());
+    assert_eq!(windows[3]["usedPct"], 40.0);
+    assert_eq!(windows[3]["resetsAt"], "2026-12-20T00:00:00.000Z");
+    assert_eq!(windows[4]["usedPct"], 30.0);
+    assert_eq!(windows[5]["shortLabel"], "wk Fable Pro New");
+    assert_eq!(windows[5]["usedPct"], 4.0);
+    assert_eq!(windows[6]["usedPct"], 9.0);
+    assert!(windows[7]["usedPct"].is_null());
+    assert!(windows[7]["resetsAt"].is_null());
+}
+
+#[tokio::test]
+async fn claude_reports_extra_spend_without_replacing_rolling_quota_windows() {
+    let home = TempDir::new().unwrap();
+    let service = UsageService::new(home.path(), true);
+    configure(
+        &home,
+        json!([
+            {"source":"claude","key":"disabled","fixture":{"extra_usage":{
+                "is_enabled":false,"monthly_limit":5000,"used_credits":null,"currency":"USD"
+            }}},
+            {"source":"claude","key":"non-usd","fixture":{"extra_usage":{
+                "is_enabled":true,"monthly_limit":5000,"used_credits":1250,"currency":"EUR"
+            }}},
+            {"source":"claude","key":"rolling","fixture":{
+                "seven_day":{"utilization":12},
+                "extra_usage":{"is_enabled":true,"monthly_limit":5000,"used_credits":1250,"currency":"usd"}
+            }}
+        ]),
+    );
+    let result = list(&service, json!({}), None).await;
+    let disabled = &entry(&result, 0)["report"];
+    assert_eq!(disabled["status"], "available");
+    assert_eq!(disabled["windows"], json!([]));
+    assert_eq!(disabled["details"][0]["value"], "Disabled");
+    assert_eq!(disabled["balances"][0]["limit"], 50.0);
+    assert!(disabled["balances"][0].get("used").is_none());
+
+    let non_usd = &entry(&result, 1)["report"];
+    assert_eq!(
+        non_usd["windows"],
+        json!([{"id":"extra_usage_monthly","label":"Monthly spend","shortLabel":"mo",
+            "usedPct":25.0,"remainingPct":75.0,"resetsAt":null,"summary":true,"tone":"ok"}])
+    );
+    assert!(non_usd.get("balances").is_none());
+    assert_eq!(non_usd["details"][0]["value"], "Enabled");
+
+    let rolling = &entry(&result, 2)["report"];
+    assert_eq!(rolling["windows"].as_array().unwrap().len(), 1);
+    assert_eq!(rolling["windows"][0]["id"], "weekly");
+    assert_eq!(rolling["balances"][0]["used"], 12.5);
+    assert_eq!(rolling["balances"][0]["remaining"], 37.5);
+    assert_eq!(rolling["balances"][0]["limit"], 50.0);
+}
+
+#[tokio::test]
 async fn kimi_reports_only_periods_supported_by_the_payload() {
     let home = TempDir::new().unwrap();
     configure(
