@@ -392,6 +392,9 @@ fn classify(method: &str) -> Option<Action> {
         | "queue.remove"
         | "agent.queue.withdraw.request" => Action::AgentCancel,
         "project.create"
+        | "project.add.request"
+        | "project.create_directory.request"
+        | "open_project_request"
         | "project.rename"
         | "project.rename.request"
         | "workspace.create"

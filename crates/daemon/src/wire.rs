@@ -10,6 +10,7 @@ mod finish;
 mod hello;
 mod labels;
 pub(super) mod managed;
+mod onboarding;
 mod project_config;
 mod project_suggestions;
 mod queue;
@@ -262,6 +263,9 @@ async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<Admission> {
         "selectiveAgentTimeline",
         "workspaceMultiplicity",
         "projectList",
+        "projectAdd",
+        "projectCreateDirectory",
+        "stableProjectIdentity",
         "pilsnerProjection",
         "providersSnapshot",
         "terminalCollection",
@@ -1052,6 +1056,14 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                                     None => protocol_error(req,"Desktop ticket unavailable"),
                                 };
                                 if send(&mut ws,reply).await.is_err(){break;}
+                                continue;
+                            }
+                            Some("project.add.request" | "open_project_request" | "project.create_directory.request") => {
+                                if let Some(reply) = onboarding::reject(m, text.len(), project_requests.len()) {
+                                    if send(&mut ws,reply).await.is_err(){break;}
+                                } else {
+                                    project_requests.spawn(onboarding::reply(h.clone(), principal.clone(), m.clone()));
+                                }
                                 continue;
                             }
                             Some("read_project_config_request" | "write_project_config_request") => {

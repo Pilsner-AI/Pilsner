@@ -66,7 +66,7 @@ fn checked(value: &str, max: usize) -> Result<&str> {
     Ok(text)
 }
 
-async fn directory(path: &Path, host: &Path) -> Result<PathBuf> {
+pub(super) async fn directory(path: &Path, host: &Path) -> Result<PathBuf> {
     let path = tokio::fs::canonicalize(path)
         .await
         .context("workspace directory does not exist")?;
