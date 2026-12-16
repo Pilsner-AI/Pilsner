@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 import uuid
 
@@ -35,17 +36,20 @@ def request(origin, path, auth, body):
 with tempfile.TemporaryDirectory(prefix="pilsner-hub-binding-") as temp:
     root = Path(temp).resolve()
     home, cwd = root / "host", root / "test project"
+    routed_cwd = root / "routed checkout"
     home.mkdir(mode=0o700)
     cwd.mkdir()
+    routed_cwd.mkdir()
     env = {"HOME": str(root), "PATH": os.defpath, "TMPDIR": temp, "LANG": "C.UTF-8"}
     provider_trace = root / "codex.jsonl"
     (home / "config.json").write_text(json.dumps({
         "listen": "127.0.0.1:0",
-        "providers": {"codex": {
+        "providers": {name: {
+            "adapter": "codex",
             "command": sys.executable, "args": ["-B", str(provider), "codex"],
             "modes": [{"id": "review", "label": "Review", "args": []}],
             "env": {"CODEX_CONTROLS_LOG": str(provider_trace)},
-        }},
+        } for name in ("codex", "review-codex")},
     }))
 
     def cli(*args):
@@ -56,13 +60,19 @@ with tempfile.TemporaryDirectory(prefix="pilsner-hub-binding-") as temp:
     with FixtureHost(binary, home, env) as host:
         host.start()
         workspace = cli("workspace", "create", cwd)["id"]
+        routed_workspace = cli("workspace", "create", routed_cwd)["id"]
         grants = root / "grants.json"
         grants.write_text(json.dumps({"version": 1, "projects": [{
             "organization": "demo", "projectSlug": "atlas",
-            "environments": {"local": {
-                "daemon": "worker", "workspaceId": workspace,
-                "cwd": str(cwd), "providers": ["codex"],
-            }},
+            "environments": {
+                name: {"daemon": "worker", "workspaceId": target,
+                       "cwd": str(path), "providers": [provider_id]}
+                for name, target, path, provider_id in (
+                    ("local", workspace, cwd, "codex"),
+                    ("route-local", workspace, cwd, "codex"),
+                    ("route-review", routed_workspace, routed_cwd, "review-codex"),
+                )
+            },
         }]}))
         bootstrap = secrets.token_hex(32)
         server = subprocess.Popen(
@@ -113,15 +123,18 @@ with tempfile.TemporaryDirectory(prefix="pilsner-hub-binding-") as temp:
             ]:
                 hub_cli(*connect, *invalid, settings=enroll, expected_success=False)
             worker, = hub_cli(*connect, "--permission", "hub.execute", "--allow-workspace", workspace,
+                              "--allow-workspace", routed_workspace,
                               settings=enroll)
-            assert worker["permissions"] == "hub.execute" and worker["workspaces"] == [workspace]
+            assert worker["permissions"] == "hub.execute"
+            assert set(worker["workspaces"]) == {workspace, routed_workspace}
             assert worker["lastSeenMs"] is None
 
             def poll(*allows):
                 subprocess.run(
                     [connector, "--saved", "--once",
                      "--state", root / "connector", "--pilsner", binary, "--pilsner-home", home,
-                     "--allow-workspace", workspace, "--allow-provider", "codex", *allows],
+                     "--allow-workspace", workspace, "--allow-workspace", routed_workspace,
+                     "--allow-provider", "codex", *allows],
                     env=env, cwd=root,
                     timeout=75, check=True,
                 )
@@ -446,8 +459,74 @@ with tempfile.TemporaryDirectory(prefix="pilsner-hub-binding-") as temp:
             turn, = [frame["params"] for frame in frames if frame["method"] == "turn/start"]
             assert turn["input"][0]["text"] == review_prompt and turn["effort"] == "high"
 
+            config["environments"].update({
+                "route-local": {"kind": "daemon", "daemon": "worker", "cwd": str(cwd)},
+                "route-review": {"kind": "daemon", "daemon": "worker", "cwd": str(routed_cwd)},
+            })
+            config["agents"].update({
+                "agent-local": {"provider": "codex", "model": "fixture-local-route"},
+                "agent-review": {"provider": "review-codex", "model": "fixture-routed-model"},
+            })
+            (cwd / ".paseo/hub.yml").write_text(json.dumps(config), encoding="utf-8")
+            flow = {
+                "name": "routed", "on": "manual.run",
+                "inputs": {"lane": {"type": "string", "required": True, "choices": ["local", "review"]}},
+                "steps": [{
+                    "id": "route", "environment": "route-${{ paseo.inputs.lane }}",
+                    "agent": "agent-${{ paseo.inputs.lane }}",
+                    "prompt": "Composed route: ${{ paseo.inputs.lane }}", "max_runtime": "2m",
+                }],
+            }
+            (cwd / ".paseo/workflows/routed.yml").write_text(json.dumps(flow), encoding="utf-8")
+            # Each environment grants just its matching provider. Cross pairs would fail deployment.
+            assert hub_cli(*deploy_project, "--dry-run") == {
+                "origin": origin, "workflows": 3, "projectSlug": "atlas", "valid": True,
+            }
+            routed = hub_cli(*deploy_project)
+            assert routed["version"] == 3 and routed["workflows"] == 3
+            assert hub_cli(*deploy_project) == routed
+            version = routed["versionId"]
+
+            before_route = trace_bytes()
+            before_agents = agent_ids()
+            route_grant = ("--allow-provider", "review-codex")
+            for index, inputs in enumerate(((), ("lane=unknown",), ("lane=local", "lane=review"))):
+                hub_cli(*project_run("routed", f"bad-composed-{index}", version, *inputs),
+                        expected_success=False)
+            bad = {"projectSlug": "atlas", "trigger": "routed", "deliveryKey": "direct-invalid",
+                   "expectedVersionId": version, "input": {"lane": "agent-review"}, "actor": "fixture"}
+            try:
+                request(origin, "/api/v1/manual-runs", key, bad)
+            except urllib.error.HTTPError as error:
+                assert error.code == 400 and json.load(error)["code"] == "invalid_input"
+            else:
+                raise AssertionError("Hub accepted an undeclared composed route input")
+            poll(*route_grant)
+            assert trace_bytes() == before_route and agent_ids() == before_agents
+
+            args = project_run("routed", "composed-review", version, "lane=review")
+            admitted = hub_cli(*args, verify_project_inputs=True)
+            assert admitted["workflowStatus"] == "running"
+            poll(*route_grant)
+            routed_agents = agent_ids() - before_agents
+            routed_agent, = routed_agents
+            result = cli("agent", "inspect", routed_agent)
+            assert result["provider"] == "review-codex" and result["workspaceId"] == routed_workspace
+            assert result["model"] == "fixture-routed-model"
+            frames = [json.loads(line) for line in trace_bytes()[len(before_route):].splitlines()]
+            native, = [frame["params"] for frame in frames if frame["method"] == "turn/start"]
+            assert native["input"][0]["text"] == "Composed route: review"
+            after_route = trace_bytes()
+
+            host.restart()
+            assert hub_cli(*args, verify_project_inputs=True) == {**admitted, "workflowStatus": "succeeded"}
+            hub_cli(*project_run("routed", "composed-review", version, "lane=local"),
+                    expected_success=False, expected_error="HUB_REQUEST_FAILED")
+            poll(*route_grant)
+            assert trace_bytes() == after_route and agent_ids() == before_agents | routed_agents
+
             assert hub_cli("disconnect", settings={})[0]["state"] == "disconnected"
-            print("PASS: Hub project and standalone delivery, scoped denial, provider controls, and replay")
+            print("PASS: Hub project and standalone delivery, composed routing, scoped denial, provider controls, and replay")
         finally:
             if server.poll() is None:
                 server.terminate()
