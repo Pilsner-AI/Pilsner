@@ -642,32 +642,58 @@ impl Registry {
         device_name: &str,
         label: Option<&str>,
     ) -> Result<RegisteredHost> {
+        self.register(token, device_name, label, None).await
+    }
+
+    /// Redeem a one-time invitation and save a new host and its display information.
+    /// An existing registration must be updated or re-paired explicitly.
+    pub async fn add(
+        &self,
+        token: &str,
+        device_name: &str,
+        label: Option<&str>,
+        patch: MetadataPatch,
+    ) -> Result<HostDetails> {
+        let mut metadata = BTreeMap::new();
+        let encoded = patch.apply(&mut metadata)?;
+        let registration = self
+            .register(token, device_name, label, Some(&encoded))
+            .await?;
+        Ok(HostDetails {
+            registration,
+            metadata,
+        })
+    }
+
+    async fn register(
+        &self,
+        token: &str,
+        device_name: &str,
+        label: Option<&str>,
+        new_metadata: Option<&str>,
+    ) -> Result<RegisteredHost> {
         check_name(device_name)?;
         check_label(label)?;
         let invite = Invitation::decode(token)?;
         ensure!(invite.expires > now()?, "invitation has expired");
         {
             let db = lock(&self.db)?;
-            check_pin(&db, &invite)?;
+            check_registration(&db, &invite, new_metadata.is_some())?;
         }
         let mut saved = LinkClient::redeem(&invite, device_name).await?;
         let mut db = lock(&self.db)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        check_pin(&tx, &invite)?;
-        let count: i64 = tx.query_row(
-            "SELECT count(*) FROM hosts WHERE id!=?1",
-            [&saved.info.id],
-            |r| r.get(0),
-        )?;
-        ensure!(count < MAX_LABELS, "host registry limit reached");
+        check_registration(&tx, &invite, new_metadata.is_some())?;
         saved.info.label = tx.query_row(
-            "INSERT INTO hosts(id,relay,key,device_id,scope,secret,label) VALUES (?1,?2,?3,?4,?5,?6,?7)
+            "INSERT INTO hosts(id,relay,key,device_id,scope,secret,label,metadata)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,COALESCE(?8,'{}'))
              ON CONFLICT(id) DO UPDATE SET relay=excluded.relay,device_id=excluded.device_id,
                 scope=excluded.scope,secret=excluded.secret,label=COALESCE(excluded.label,hosts.label),
                 observation=NULL,observed_at=NULL
+             WHERE ?8 IS NULL
              RETURNING label",
             params![saved.info.id,saved.info.relay.to_string(),saved.key.as_slice(),saved.info.device_id,
-                saved.info.scope.name(),saved.secret,label],
+                saved.info.scope.name(),saved.secret,label,new_metadata],
             |row| row.get(0),
         )?;
         tx.commit()?;
@@ -770,7 +796,7 @@ fn ensure_enabled(db: &Connection, id: &str) -> Result<()> {
     Ok(())
 }
 
-fn check_pin(db: &Connection, invite: &Invitation) -> Result<()> {
+fn check_registration(db: &Connection, invite: &Invitation, new_only: bool) -> Result<()> {
     let saved = db
         .query_row(
             "SELECT enabled,key FROM hosts WHERE id=?1",
@@ -784,7 +810,17 @@ fn check_pin(db: &Connection, invite: &Invitation) -> Result<()> {
             key == invite.key,
             "host key changed; remove and verify the existing host before replacing its pin"
         );
+        ensure!(
+            !new_only,
+            "host is already registered; use host update or host pair"
+        );
     }
+    let count: i64 = db.query_row(
+        "SELECT count(*) FROM hosts WHERE id!=?1",
+        [&invite.host_id],
+        |row| row.get(0),
+    )?;
+    ensure!(count < MAX_LABELS, "host registry limit reached");
     Ok(())
 }
 

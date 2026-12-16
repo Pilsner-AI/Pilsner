@@ -27,14 +27,34 @@ with tempfile.TemporaryDirectory(prefix="pilsner-links-") as temp:
         status=invoke(host,"daemon","start")
         active=True
         invite=invoke(host,"host","invite")["invitation"]
-        link=invoke(device,"host","pair","--name","reader",data=invite)
-        assert link["scope"]=="observe"
-        assert invoke(device,"host","status",link["id"])["serverId"]==status["serverId"]
+        locator="ws://127.0.0.1:1/private-fixture-locator"
+        error=invoke(device,"host","add",locator,"--name","reader",fails=True)
+        assert "one-time invitation on standard input" in error and locator not in error
+        for input_data in ["", "not an invitation", "x" * 16385]:
+            invoke(device,"host","add","-","--name","reader",data=input_data,fails=True)
+        invoke(device,"host","add","-","--name","reader","--meta","invalid",data=invite,fails=True)
+        overflow=[part for i in range(17) for part in ("--meta",f"key{i}=" + "x" * 4096)]
+        invoke(device,"host","add","-","--name","reader",*overflow,data=invite,fails=True)
+        assert invoke(host,"host","devices")==[]
+        assert invoke(device,"host","ls")==[]
+        added=invoke(device,"host","add","-","--name","reader","--label","Assembly",
+                     "--meta","stage=first","--meta","stage=second","--meta","empty=",data=invite)
+        assert added["metadata"]=={"stage":"second","empty":""}
+        link={key:value for key,value in added.items() if key!="metadata"}
+        assert link["scope"]=="observe" and link["label"]=="Assembly"
         host_id=link["id"]
-        assert invoke(device,"host","inspect",host_id)=={**link,"metadata":{}}
+        assert invoke(device,"host","status",host_id)["serverId"]==status["serverId"]
+        assert invoke(device,"host","inspect",host_id)==added
+        replacement=invoke(host,"host","invite","--interact")["invitation"]
+        error=invoke(device,"host","add","--name","replacement","--label","would replace",
+                     "--meta","stage=changed",data=replacement,fails=True)
+        assert "already registered" in error and replacement not in error
+        assert len(invoke(host,"host","devices"))==1
+        assert invoke(device,"host","inspect",host_id)==added
         updated=invoke(device,"host","update",host_id,"--label","Build host",
                        "--meta","region=one","--meta","region=two",
-                       "--meta","detail=a=b","--meta","unused=", "--remove-meta","unused")
+                       "--meta","detail=a=b","--meta","unused=", "--remove-meta","unused",
+                       "--remove-meta","stage","--remove-meta","empty")
         assert updated=={**link,"label":"Build host","metadata":{"region":"two","detail":"a=b"}}
         assert invoke(device,"host","inspect",host_id)==updated
         for options in [
@@ -75,7 +95,7 @@ with tempfile.TemporaryDirectory(prefix="pilsner-links-") as temp:
         assert invoke(device,"host","inspect",host_id)==updated
         cleared=invoke(device,"host","update",host_id,"--label","","--remove-meta","region",
                        "--meta","comment=")
-        assert cleared=={**link,"metadata":{"detail":"a=b","comment":""}}
+        assert cleared=={**link,"label":None,"metadata":{"detail":"a=b","comment":""}}
         assert invoke(device,"host","inspect",host_id)==cleared
         assert invoke(device,"host","rm",host_id)==cleared
         invoke(device,"host","rm",host_id,fails=True)
@@ -83,7 +103,11 @@ with tempfile.TemporaryDirectory(prefix="pilsner-links-") as temp:
         invoke(device,"host","disable",host_id,fails=True)
         assert invoke(device,"host","remove",host_id)=={"removed":False}
         assert invoke(device,"host","ls")==[]
-        print("PASS: pairing, durable disable/enable, scope denial, restart, revocation and rm")
+        paired=invoke(device,"host","pair","--name","replacement",data=replacement)
+        assert paired["id"]==host_id and paired["scope"]=="interact"
+        assert paired["device_id"]!=link["device_id"]
+        assert invoke(device,"host","inspect",host_id)=={**paired,"metadata":{}}
+        print("PASS: authenticated host add, no implicit re-pair, metadata, disable/enable and rm")
     finally:
         if viewer_active:invoke(device,"daemon","stop")
         if active:invoke(host,"daemon","stop")

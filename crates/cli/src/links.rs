@@ -24,6 +24,21 @@ pub enum HostCommand {
         #[arg(long)]
         label: Option<String>,
     },
+    /// Register a new host using a one-time invitation from standard input.
+    Add {
+        /// Use "-" for standard input. Do not pass the invitation as an argument.
+        #[arg(value_name = "-")]
+        connection: Option<String>,
+        /// Name this device on the host granting access.
+        #[arg(long)]
+        name: String,
+        /// Label the destination in this local registry.
+        #[arg(long)]
+        label: Option<String>,
+        /// Set a metadata entry; repeat to set more than one.
+        #[arg(long, value_name = "KEY=VALUE")]
+        meta: Vec<String>,
+    },
     #[command(alias = "ls")]
     List,
     /// Set or clear a destination's display label.
@@ -117,12 +132,28 @@ pub async fn execute(home: &Path, cmd: HostCommand) -> Result<Value> {
         HostCommand::Devices => return Ok(json!(owner()?.devices()?)),
         HostCommand::Revoke { device } => return Ok(json!({"revoked":owner()?.revoke(&device)?})),
         HostCommand::Pair { name, label } => {
-            let mut text = String::new();
-            std::io::stdin().take(16385).read_to_string(&mut text)?;
-            ensure!(text.len() <= 16384, "oversized invitation");
+            let text = read_invitation()?;
             return Ok(json!(
                 registry()?
                     .pair_with_label(text.trim(), &name, label.as_deref())
+                    .await?
+            ));
+        }
+        HostCommand::Add {
+            connection,
+            name,
+            label,
+            meta,
+        } => {
+            ensure!(
+                connection.as_deref().is_none_or(|value| value == "-"),
+                "host add requires a one-time invitation on standard input"
+            );
+            let metadata = MetadataPatch::parse(&meta, &[])?;
+            let text = read_invitation()?;
+            return Ok(json!(
+                registry()?
+                    .add(text.trim(), &name, label.as_deref(), metadata)
                     .await?
             ));
         }
@@ -195,4 +226,11 @@ pub async fn execute(home: &Path, cmd: HostCommand) -> Result<Value> {
         } => (host, Operation::SendPrompt { id: agent, prompt }),
     };
     registry()?.connect(&id).await?.request(op).await
+}
+
+fn read_invitation() -> Result<String> {
+    let mut text = String::new();
+    std::io::stdin().take(16385).read_to_string(&mut text)?;
+    ensure!(text.len() <= 16384, "oversized invitation");
+    Ok(text)
 }
