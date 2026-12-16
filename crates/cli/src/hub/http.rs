@@ -1,3 +1,4 @@
+use super::error::CommandError;
 use anyhow::{Context, Result, ensure};
 use reqwest::{Client, StatusCode, Url, header::HeaderMap, redirect::Policy};
 use serde::{Serialize, de::DeserializeOwned};
@@ -66,7 +67,24 @@ pub(super) struct Hub {
     key: String,
 }
 
-pub(super) use pilsner_hub_connector::origin;
+pub(super) fn origin(raw: &str) -> Result<String> {
+    pilsner_hub_connector::origin(raw).map_err(|_| {
+        CommandError::new(
+            "HUB_INVALID_ORIGIN",
+            "Use an HTTPS Hub origin without credentials, path, query or fragment; HTTP requires loopback.",
+        ).into()
+    })
+}
+
+#[derive(Debug)]
+pub(super) struct InvalidResponse(pub &'static str);
+
+impl std::fmt::Display for InvalidResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+impl std::error::Error for InvalidResponse {}
 
 impl Hub {
     #[cfg(unix)]
@@ -131,26 +149,35 @@ impl Hub {
             .map(origin)
             .transpose()?;
         let provided = key.is_some();
-        let (target, key) =
-            if let Some(key) = key.or_else(|| std::env::var("PILSNER_HUB_API_KEY").ok()) {
-                let target =
-                    target.context("specify --hub or PILSNER_HUB_URL for the supplied API key")?;
-                if !provided && let Some(configured) = configured {
-                    ensure!(
-                        origin(&configured)? == target,
-                        "provide a separate Hub API key when overriding PILSNER_HUB_URL"
-                    );
-                }
-                (target, key)
-            } else {
-                super::credentials::lookup(home, target.as_deref())?.context(
-                "no matching saved Hub login; run pilsner hub login <origin> or supply an API key",
-            )?
-            };
-        ensure!(
-            !key.is_empty() && key.len() <= 1024 && key.bytes().all(|b| b.is_ascii_graphic()),
-            "invalid Hub API key"
-        );
+        let (target, key) = if let Some(key) =
+            key.or_else(|| std::env::var("PILSNER_HUB_API_KEY").ok())
+        {
+            let target = target.ok_or_else(|| {
+                CommandError::new(
+                    "HUB_ORIGIN_REQUIRED",
+                    "Specify --hub or PILSNER_HUB_URL for the supplied API key.",
+                )
+            })?;
+            if !provided
+                && let Some(configured) = configured
+                && origin(&configured)? != target
+            {
+                return Err(CommandError::new(
+                    "HUB_API_KEY_ORIGIN_MISMATCH",
+                    "Provide a separate --api-key when overriding PILSNER_HUB_URL.",
+                )
+                .into());
+            }
+            (target, key)
+        } else {
+            super::credentials::lookup(home, target.as_deref())?.ok_or_else(|| CommandError::new(
+                "HUB_API_KEY_REQUIRED",
+                "No matching saved Hub login; run pilsner hub login <origin> or supply an API key with its origin.",
+            ))?
+        };
+        if key.is_empty() || key.len() > 1024 || !key.bytes().all(|b| b.is_ascii_graphic()) {
+            return Err(CommandError::new("HUB_INVALID_API_KEY", "Invalid Hub API key.").into());
+        }
         let client = Self::transport()?;
         Ok(Self {
             origin: target,
@@ -311,8 +338,8 @@ impl Hub {
             }
             .into());
         }
-        let body =
-            serde_json::from_slice(&bytes).map_err(|_| anyhow::anyhow!("invalid Hub response"))?;
+        let body = serde_json::from_slice(&bytes)
+            .map_err(|_| InvalidResponse("Hub returned a malformed response."))?;
         Ok((body, std::mem::take(response.headers_mut())))
     }
 }

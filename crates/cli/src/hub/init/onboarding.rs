@@ -36,7 +36,12 @@ pub(super) async fn operator(
     if !confirm("Start browser sign-in? [y/N]")? {
         return Ok(None);
     }
-    login::authorize(home, Some(target.clone())).await?;
+    login::authorize(
+        home,
+        Some(target.clone()),
+        crate::hub::Reporter(crate::output::Output::Table, true),
+    )
+    .await?;
     Hub::new(home, Some(target), None).map(Some)
 }
 

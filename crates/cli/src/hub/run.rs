@@ -8,7 +8,7 @@ use super::{
     triggers,
 };
 use anyhow::{Context, Result, ensure};
-pub(super) use failures::Failure;
+use failures::Failure;
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};

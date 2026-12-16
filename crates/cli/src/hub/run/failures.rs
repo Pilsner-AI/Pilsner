@@ -1,44 +1,11 @@
 use super::{Hub, inputs::Manual, triggers};
 use crate::hub::http::{InsufficientScope, NetworkFailure, Problem};
-use serde::Serialize;
-use std::{fmt, time::Duration};
+use std::time::Duration;
 use uuid::Uuid;
 
-#[derive(Debug, Serialize)]
-pub(in crate::hub) struct Failure {
-    name: &'static str,
-    code: &'static str,
-    message: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    details: Option<String>,
-}
-
-impl fmt::Display for Failure {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.message)?;
-        if let Some(details) = &self.details {
-            write!(f, "\n{details}")?;
-        }
-        Ok(())
-    }
-}
-impl std::error::Error for Failure {}
+pub(in crate::hub) use crate::hub::error::CommandError as Failure;
 
 impl Failure {
-    pub(super) fn new(code: &'static str, message: impl Into<String>) -> Self {
-        Self {
-            name: "HubCommandError",
-            code,
-            message: message.into(),
-            details: None,
-        }
-    }
-
-    fn advise(mut self, details: impl Into<String>) -> Self {
-        self.details = Some(details.into());
-        self
-    }
-
     fn retry(self, key: &str, expected: Option<Uuid>) -> Self {
         let key = if key
             .bytes()

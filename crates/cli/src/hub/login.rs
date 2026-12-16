@@ -1,6 +1,8 @@
 use super::{
     Rows, credentials,
-    http::{Hub, origin},
+    error::CommandError,
+    http::{Hub, InvalidResponse, NetworkFailure, origin},
+    reporter::Reporter,
 };
 use anyhow::{Context, Result, bail, ensure};
 use chrono::{DateTime, Utc};
@@ -47,25 +49,22 @@ async fn post<T: DeserializeOwned>(
         .json(&body)
         .send()
         .await
-        .map_err(|_| anyhow::anyhow!("cannot reach Hub for login"))?;
+        .map_err(|_| NetworkFailure)?;
     ensure!(
         response.status() == status,
         "Hub login returned HTTP {}",
         response.status().as_u16()
     );
     let mut bytes = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .context("reading Hub login response")?
-    {
+    while let Some(chunk) = response.chunk().await.map_err(|_| NetworkFailure)? {
         ensure!(
             bytes.len() + chunk.len() <= 16 * 1024,
             "oversized Hub login response"
         );
         bytes.extend_from_slice(&chunk);
     }
-    serde_json::from_slice(&bytes).map_err(|_| anyhow::anyhow!("invalid Hub login response"))
+    Ok(serde_json::from_slice(&bytes)
+        .map_err(|_| InvalidResponse("Hub returned a malformed login response."))?)
 }
 
 fn check_start(target: &str, start: &Start) -> Result<Instant> {
@@ -87,7 +86,11 @@ fn check_start(target: &str, start: &Start) -> Result<Instant> {
     Ok(Instant::now() + lifetime.min(Duration::from_secs(600)))
 }
 
-pub(super) async fn authorize(home: &Path, selected: Option<String>) -> Result<Rows> {
+pub(super) async fn authorize(
+    home: &Path,
+    selected: Option<String>,
+    reporter: Reporter,
+) -> Result<Rows> {
     ensure!(
         cfg!(unix),
         "saved Hub login is not available on this platform; use an explicit key"
@@ -96,10 +99,13 @@ pub(super) async fn authorize(home: &Path, selected: Option<String>) -> Result<R
         Some(address) => origin(&address)?,
         None => {
             credentials::lookup(home, None)?
-                .context("specify the self-hosted Hub origin")?
+                .ok_or_else(|| {
+                    CommandError::new("HUB_ORIGIN_REQUIRED", "specify the self-hosted Hub origin")
+                })?
                 .0
         }
     };
+    reporter.progress(format_args!("Starting Hub login"));
     let client = Hub::transport()?;
     let base = format!("{target}/api/v1/cli-authorizations");
     let start: Start = post(&client, &base, json!({}), StatusCode::CREATED).await?;
@@ -142,6 +148,7 @@ pub(super) async fn authorize(home: &Path, selected: Option<String>) -> Result<R
         "invalid Hub credential"
     );
     credentials::save(home, &target, &credential)?;
+    reporter.progress(format_args!("Logged in to Hub"));
     Ok(Rows {
         data: json!({"origin":target,"status":"logged_in"}),
         id: "origin",
