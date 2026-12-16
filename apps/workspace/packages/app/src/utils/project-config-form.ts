@@ -156,20 +156,15 @@ export function applyDraftToConfig(input: ApplyDraftInput): PaseoConfigRaw {
   const baseWorktree = baseConfig.worktree ?? {};
 
   const nextWorktree: Record<string, unknown> = { ...baseWorktree };
-  const nextSetup = lifecycleFromText(input.draft.setupText, input.draft.setupOriginalKind);
-  if (nextSetup === undefined) {
-    delete nextWorktree.setup;
-  } else {
-    nextWorktree.setup = nextSetup;
-  }
-  const nextTeardown = lifecycleFromText(
-    input.draft.teardownText,
-    input.draft.teardownOriginalKind,
-  );
-  if (nextTeardown === undefined) {
-    delete nextWorktree.teardown;
-  } else {
-    nextWorktree.teardown = nextTeardown;
+  for (const [key, text, kind] of [
+    ["setup", input.draft.setupText, input.draft.setupOriginalKind],
+    ["teardown", input.draft.teardownText, input.draft.teardownOriginalKind],
+  ] as const) {
+    // Normalization is useful for an edit, but shouldn't rewrite an untouched field.
+    if (text === projectLifecycle(baseWorktree[key]).text) continue;
+    const next = lifecycleFromText(text, kind);
+    if (next === undefined) delete nextWorktree[key];
+    else nextWorktree[key] = next;
   }
 
   const nextScripts: Record<string, PaseoScriptEntryRaw> = {};
@@ -180,23 +175,20 @@ export function applyDraftToConfig(input: ApplyDraftInput): PaseoConfigRaw {
     }
     const baseEntry = row.rawEntry;
     const nextEntry: Record<string, unknown> = { ...baseEntry };
-    const nextCommand = lifecycleFromText(row.commandText, row.commandOriginalKind);
-    if (nextCommand === undefined) {
-      delete nextEntry.command;
-    } else {
-      nextEntry.command = nextCommand;
+    if (row.commandText !== projectLifecycle(baseEntry.command).text) {
+      const nextCommand = lifecycleFromText(row.commandText, row.commandOriginalKind);
+      if (nextCommand === undefined) delete nextEntry.command;
+      else nextEntry.command = nextCommand;
     }
-    const trimmedType = row.type.trim();
-    if (trimmedType.length === 0) {
-      delete nextEntry.type;
-    } else {
-      nextEntry.type = trimmedType;
+    if (row.type !== projectScriptType(baseEntry.type)) {
+      const trimmedType = row.type.trim();
+      if (trimmedType.length === 0) delete nextEntry.type;
+      else nextEntry.type = trimmedType;
     }
-    const nextPort = parseScriptPort(row.portText);
-    if (nextPort === undefined) {
-      delete nextEntry.port;
-    } else {
-      nextEntry.port = nextPort;
+    if (row.portText !== projectScriptPort(baseEntry.port)) {
+      const nextPort = parseScriptPort(row.portText);
+      if (nextPort === undefined) delete nextEntry.port;
+      else nextEntry.port = nextPort;
     }
     nextScripts[trimmedName] = nextEntry as PaseoScriptEntryRaw;
   }
@@ -209,6 +201,9 @@ export function applyDraftToConfig(input: ApplyDraftInput): PaseoConfigRaw {
     const baseEntry = input.draft.metadataGenerationBase?.[key] as
       | PaseoMetadataGenerationEntry
       | undefined;
+    if (text === (typeof baseEntry?.instructions === "string" ? baseEntry.instructions : "")) {
+      continue;
+    }
     if (text.trim().length === 0) {
       if (baseEntry) {
         const nextEntry: Record<string, unknown> = { ...baseEntry };

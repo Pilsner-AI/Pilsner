@@ -66,6 +66,21 @@ describe("configToDraft", () => {
 });
 
 describe("applyDraftToConfig", () => {
+  it("keeps stored values of unedited fields when saving a setup change", () => {
+    const base = PaseoConfigRawSchema.parse({
+      worktree: { setup: "before", teardown: ["cleanup", ""] },
+      scripts: { service: { command: ["serve", ""], port: "4000", flag: true } },
+      metadataGeneration: { branchName: { instructions: " " } },
+    });
+    const draft = configToDraft(base);
+    draft.setupText = "after";
+
+    expect(applyDraftToConfig({ draft, base })).toEqual({
+      ...base,
+      worktree: { ...base.worktree, setup: "after" },
+    });
+  });
+
   it("preserves the original string kind when editing an existing setup field", () => {
     const base: PaseoConfigRaw = { worktree: { setup: "npm install" } };
     const draft = configToDraft(base);
