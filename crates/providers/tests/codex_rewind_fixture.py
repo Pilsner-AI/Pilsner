@@ -31,8 +31,17 @@ if history_mode:
         turns[1]["items"][1]["type"] = "commandExecution"
     if mode in ("history-summary-legacy", "history-summary-pages", "history-raw-reasoning",
                 "history-summary-order", "history-summary-duplicate-id", "history-split-summary",
-                "history-summary-commentary"):
-        summary = {"type": "reasoning", "id": "summary-2", "summary": ["Public summary."], "content": []}
+                "history-summary-commentary", "history-summary-count", "history-summary-size",
+                "history-summary-empty", "history-summary-wrong-type"):
+        summary = {"type": "reasoning", "id": "summary-2", "summary": [" First part.\n", "Second part. "], "content": []}
+        if mode == "history-summary-count":
+            summary["summary"] = ["part"] * 17
+        if mode == "history-summary-size":
+            summary["summary"] = ["a" * (64 * 1024), "b"]
+        if mode == "history-summary-empty":
+            summary["summary"] = []
+        if mode == "history-summary-wrong-type":
+            summary["summary"] = ["first", {"text": "second"}]
         if mode == "history-raw-reasoning":
             summary["content"] = ["Unsupported raw content"]
         if mode == "history-summary-duplicate-id":

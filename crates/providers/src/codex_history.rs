@@ -12,6 +12,7 @@ const ITEM_LIMIT: usize = ITEMS_PER_TURN * TURN_LIMIT;
 const PAGE_SIZE: usize = 64;
 const PAGE_LIMIT: usize = 32;
 const TEXT_LIMIT: usize = 64 * 1024;
+const SUMMARY_PART_LIMIT: usize = 16;
 const TOTAL_TEXT_LIMIT: usize = 1024 * 1024;
 const RESPONSE_LIMIT: usize = 16 * 1024 * 1024;
 
@@ -20,8 +21,8 @@ pub struct CodexHistoryTurn {
     pub id: String,
     pub prompt: String,
     pub response: String,
-    /// Native item ID and the one public reasoning summary before the reply.
-    pub summary: Option<(String, String)>,
+    /// Native item ID and ordered public summary parts before the reply.
+    pub summary: Option<(String, Vec<String>)>,
 }
 
 /// Read a saved Codex thread without resuming it or submitting a turn.
@@ -244,18 +245,28 @@ impl Collector {
             if !self.item_ids.insert(item_id.into()) {
                 return Err(Failure::new("Codex history repeated a native ID"));
             }
-            let [summary] = entries(&item["summary"], 1)? else {
-                return Err(invalid());
-            };
             if item["type"] != "reasoning"
                 || !item["content"].as_array().is_some_and(Vec::is_empty)
                 || !item.as_object().is_some_and(|fields| fields.len() == 4)
             {
                 return Err(invalid());
             }
-            let summary = text(summary)?;
-            self.bytes += item_id.len() + summary.len();
-            Some((item_id.to_owned(), summary.to_owned()))
+            let parts = entries(&item["summary"], SUMMARY_PART_LIMIT)?;
+            if parts.is_empty() {
+                return Err(invalid());
+            }
+            let mut summary = Vec::with_capacity(parts.len());
+            let mut summary_bytes = 0;
+            for part in parts {
+                let part = text(part)?;
+                summary_bytes += part.len();
+                if summary_bytes > TEXT_LIMIT {
+                    return Err(Failure::new("Codex public summary exceeded its text limit"));
+                }
+                summary.push(part.to_owned());
+            }
+            self.bytes += item_id.len() + summary_bytes;
+            Some((item_id.to_owned(), summary))
         } else {
             None
         };
@@ -292,6 +303,6 @@ impl Collector {
 fn text(value: &Value) -> Result<&str> {
     value
         .as_str()
-        .filter(|text| !text.trim().is_empty() && text.len() <= TEXT_LIMIT)
+        .filter(|text| !text.trim().is_empty() && text.len() <= TEXT_LIMIT && !text.contains('\0'))
         .ok_or_else(|| Failure::new("Codex history text was empty or exceeded its limit"))
 }

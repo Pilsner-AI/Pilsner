@@ -211,7 +211,7 @@ async fn reads_complete_text_turns_from_legacy_and_paginated_history_without_a_p
 }
 
 #[tokio::test]
-async fn reads_the_public_summary_between_user_and_final_reply() {
+async fn preserves_ordered_public_summary_parts_between_user_and_final_reply() {
     for mode in ["history-summary-legacy", "history-summary-pages"] {
         let dir = tempfile::tempdir().unwrap();
         let turns = read_codex_history(fixture(mode, dir.path())).await.unwrap();
@@ -219,7 +219,10 @@ async fn reads_the_public_summary_between_user_and_final_reply() {
         assert_eq!(turns[0].summary, None);
         assert_eq!(
             turns[1].summary,
-            Some(("summary-2".into(), "Public summary.".into()))
+            Some((
+                "summary-2".into(),
+                vec![" First part.\n".into(), "Second part. ".into()]
+            ))
         );
         assert_eq!(turns[1].response, "Reply 2\r\n");
         assert_history_only(&requests(dir.path()));
@@ -234,6 +237,10 @@ async fn refuses_incomplete_ambiguous_or_oversized_history_without_writes() {
         "history-tool",
         "history-raw-reasoning",
         "history-summary-order",
+        "history-summary-count",
+        "history-summary-size",
+        "history-summary-empty",
+        "history-summary-wrong-type",
         "history-summary-commentary",
         "history-summary-duplicate-id",
         "history-split-summary",
