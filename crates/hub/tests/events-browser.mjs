@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createHmac } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -13,8 +13,16 @@ const [binary, executablePath] = process.argv.slice(2);
 const temp = await mkdtemp(join(tmpdir(), "hub-events-"));
 const admin = "synthetic-browser-bootstrap-token";
 const signing = "synthetic-browser-github-signing-key";
+const project = "browser-project";
+const workspace = "ws_browser";
+const grantPath = join(temp, "grants.json");
+await writeFile(grantPath, JSON.stringify({ version: 1, projects: [{
+  organization: "browser", projectSlug: project, environments: {
+    fixture: { daemon: "project-worker", cwd: "/fixture/browser", workspaceId: workspace, providers: ["fixture"] },
+  },
+}] }), { mode: 0o600 });
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("PILSNER_HUB_")));
-const hub = spawn(binary, ["--bind", "127.0.0.1:0", "--database", join(temp, "hub.sqlite")], {
+const hub = spawn(binary, ["--bind", "127.0.0.1:0", "--database", join(temp, "hub.sqlite"), "--project-grants", grantPath], {
   env: { ...env, PILSNER_HUB_BOOTSTRAP_TOKEN: admin,
     PILSNER_HUB_GITHUB_ORG: "browser", PILSNER_HUB_GITHUB_SECRET: signing },
   stdio: ["ignore", "ignore", "pipe"],
@@ -659,6 +667,72 @@ run:
       await page.unroute(pagedActivity);
     }
 
+    // Install and dispatch real project revisions after the standalone paging fixture.
+    const projectWorker = await post(prefix + "/workers", { name: "project-worker", workspaces: [workspace] });
+    const polled = await fetch(base + "/v1/workers/" + projectWorker.id + "/claim", {
+      method: "POST", headers: {
+        authorization: "Bearer " + projectWorker.token, "x-pilsner-project-binding": "1",
+      },
+    });
+    assert.ok(polled.ok, await polled.text());
+    const configure = (await post(prefix + "/keys", { scopes: ["configure"] })).token;
+    async function projectRun(workflow) {
+      const version = await post("/api/v1/configurations/install", { projectSlug: project, files: [
+        { path: ".paseo/hub.yml", content: "environments:\n  fixture:\n    kind: daemon\n    daemon: project-worker\n    cwd: /fixture/browser\nagents:\n  fixture:\n    provider: fixture\n" },
+        { path: ".paseo/workflows/run.yml", content: "name: " + workflow +
+          "\non: manual.run\nsteps:\n  - id: step\n    environment: fixture\n    agent: fixture\n    prompt: PRIVATE-PROJECT-PROMPT\n" },
+      ] }, configure);
+      return post("/api/v1/manual-runs", {
+        projectSlug: project, trigger: workflow, expectedVersionId: version.versionId,
+        actor: "browser-fixture", deliveryKey: workflow, input: null,
+      }, operator);
+    }
+    const oldWorkflow = "original-workflow";
+    const newWorkflow = "renamed-workflow";
+    const oldProjectRun = await projectRun(oldWorkflow);
+    await projectRun(newWorkflow);
+
+    await page.goto(base);
+    await page.getByLabel("Organization ID").fill("browser");
+    await access.fill(reviewer);
+    await open.click();
+    const projectFilter = page.getByRole("textbox", { name: "Project", exact: true });
+    const projectRows = page.locator("#runs tr");
+    const oldRow = projectRows.filter({ has: page.getByRole("cell", { name: project + " / " + oldWorkflow, exact: true }) });
+    const newRow = projectRows.filter({ has: page.getByRole("cell", { name: project + " / " + newWorkflow, exact: true }) });
+    await oldRow.waitFor();
+    await newRow.waitFor();
+    assert.equal(await projectRows.count(), 25);
+    const privateProjectUrl = page.url();
+    await projectFilter.fill(project);
+    await projectFilter.press("Tab");
+    await page.waitForFunction(() => document.querySelectorAll("#runs tr").length === 2);
+    await oldRow.waitFor();
+    await newRow.waitFor();
+    assert.equal(page.url(), privateProjectUrl);
+    assert.ok(!(await page.locator("#runs").innerText()).includes("project:" + project));
+
+    const oldReview = oldRow.getByRole("button", { name: "Review run " + oldWorkflow + " " + oldProjectRun.triggerRunId });
+    await oldReview.click();
+    const detailValue = label => runDetail.getByText(label, { exact: true }).locator("+ dd");
+    await detailValue("Workflow").getByText(oldWorkflow, { exact: true }).waitFor();
+    assert.equal(await detailValue("Project").innerText(), project);
+    assert.equal(await detailValue("Revision").innerText(), "1");
+    assert.ok(!(await runDetail.innerText()).includes("PRIVATE-PROJECT-PROMPT"));
+    assert.equal(page.url(), privateProjectUrl);
+    assert.ok(!JSON.stringify(await page.evaluate(() => history.state)).includes(oldProjectRun.triggerRunId));
+
+    // A credential change clears both the old detail and the private filter.
+    await page.getByLabel("Organization ID").fill("other-browser");
+    await access.fill(other);
+    await open.click();
+    await runDetail.waitFor({ state: "hidden" });
+    await page.getByText("No runs on this page.", { exact: true }).waitFor();
+    assert.equal(await projectFilter.inputValue(), "");
+    assert.equal(await projectRows.count(), 0);
+    assert.equal(await page.evaluate(() => history.state), null);
+    assert.equal(page.url(), privateProjectUrl);
+
   } finally {
     await browser.close();
   }
@@ -681,7 +755,7 @@ try {
   const address = message.match(/^Pilsner Hub listening on (127\.0\.0\.1:\d+)$/)?.[1];
   assert.ok(address, message);
   await exercise("http://" + address);
-  console.log("Hub event, reply, schedule and activity history browser journeys passed");
+  console.log("Hub event, reply, schedule, project and activity history browser journeys passed");
 } finally {
   lines.close();
   if (hub.exitCode === null && hub.signalCode === null) {
