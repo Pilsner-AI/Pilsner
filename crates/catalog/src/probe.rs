@@ -7,6 +7,7 @@ use pilsner_providers::{
 use serde_json::{Value, json};
 use std::{collections::HashSet, path::Path, process::Stdio, time::Duration};
 mod commands;
+mod goose;
 mod muse;
 pub(crate) use commands::commands;
 
@@ -587,9 +588,8 @@ async fn acp(
         .await?;
     let session_id = text(&result, "sessionId").context("ACP catalog returned no session ID")?;
     let discovery = async {
-        let per_model = dialect == AcpDialect::Antigravity;
-        let mut discovered = acp_catalog(id, &result, per_model)?;
-        if per_model && !discovered.models.is_empty() {
+        let mut discovered = acp_catalog(id, &result, dialect)?;
+        if dialect == AcpDialect::Antigravity && !discovered.models.is_empty() {
             let stop = deadline - acp_cleanup_reserve(deadline);
             timeout_at(
                 stop,
@@ -597,6 +597,12 @@ async fn acp(
             )
             .await
             .context("Antigravity model discovery timed out")??;
+        }
+        if dialect == AcpDialect::Goose
+            && let Some(models) =
+                goose::models(id, rpc, deadline - acp_cleanup_reserve(deadline)).await
+        {
+            discovered.models = models;
         }
         Ok(discovered)
     }
@@ -607,11 +613,11 @@ async fn acp(
     discovery
 }
 
-fn acp_catalog(id: &str, result: &Value, per_model: bool) -> Result<Discovered> {
+fn acp_catalog(id: &str, result: &Value, dialect: AcpDialect) -> Result<Discovered> {
+    let per_model = dialect == AcpDialect::Antigravity;
     let model_state = &result["models"];
     let mode_state = &result["modes"];
     let (model_select, model_options) = options(result, "model")?;
-    let (mode_select, mode_options) = options(result, "mode")?;
     let (thinking_default, thinking_options) = if per_model {
         (None, Vec::new())
     } else {
@@ -665,8 +671,19 @@ fn acp_catalog(id: &str, result: &Value, per_model: bool) -> Result<Discovered> 
             })
             .collect()
     };
+    let policy = (dialect == AcpDialect::Hermes)
+        .then(|| hermes_policy(result))
+        .flatten();
+    let fallback_modes = if policy.is_none() {
+        options(result, "mode")?
+    } else {
+        (None, Vec::new())
+    };
     let default_mode;
-    let modes: Vec<_> = if let Some(available) = mode_state["availableModes"]
+    let mut modes: Vec<_> = if let Some((selected, choices)) = policy {
+        default_mode = selected;
+        choices.into_iter().map(mode_choice).collect()
+    } else if let Some(available) = mode_state["availableModes"]
         .as_array()
         .filter(|list| !list.is_empty())
     {
@@ -687,15 +704,9 @@ fn acp_catalog(id: &str, result: &Value, per_model: bool) -> Result<Discovered> 
             })
             .collect()
     } else {
+        let (mode_select, mode_options) = fallback_modes;
         default_mode = mode_select;
-        mode_options
-            .into_iter()
-            .map(|choice| Mode {
-                id: choice.id.into(),
-                label: choice.name.into(),
-                description: choice.desc.map(str::to_owned),
-            })
-            .collect()
+        mode_options.into_iter().map(mode_choice).collect()
     };
     ensure!(
         model_state["availableModels"]
@@ -711,6 +722,9 @@ fn acp_catalog(id: &str, result: &Value, per_model: bool) -> Result<Discovered> 
             || !modes.is_empty(),
         "ACP mode catalog has no valid entries"
     );
+    if dialect == AcpDialect::Hermes {
+        modes.retain(|mode| !matches!(mode.id.as_str(), "full-access" | "full_access"));
+    }
     if let Some(default) = default_model {
         for model in &mut models {
             model.is_default = model.id == default;
@@ -813,6 +827,28 @@ fn options<'a>(session: &'a Value, category: &str) -> Result<(Option<&'a str>, V
     let Some(selector) = selector else {
         return Ok((None, Vec::new()));
     };
+    selector_choices(selector)
+}
+
+fn hermes_policy(session: &Value) -> Option<(Option<&str>, Vec<Choice<'_>>)> {
+    let selector = session["configOptions"]
+        .as_array()?
+        .iter()
+        .find(|opt| opt["id"] == "edit_approval_policy" && opt["type"] == "select")?;
+    let (selected, mut choices) = selector_choices(selector).ok()?;
+    choices.retain(|choice| matches!(choice.id, "ask" | "workspace_session" | "session"));
+    (!choices.is_empty()).then_some((selected, choices))
+}
+
+fn mode_choice(choice: Choice<'_>) -> Mode {
+    Mode {
+        id: choice.id.into(),
+        label: choice.name.into(),
+        description: choice.desc.map(str::to_owned),
+    }
+}
+
+fn selector_choices(selector: &Value) -> Result<(Option<&str>, Vec<Choice<'_>>)> {
     let mut options = Vec::new();
     if let Some(list) = selector["options"].as_array() {
         for item in list {

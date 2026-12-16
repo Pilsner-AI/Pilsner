@@ -17,6 +17,207 @@ fn profile(root: &Path, id: &str, dialect: AcpDialect, script: &str) -> Profile 
 }
 
 #[tokio::test]
+async fn goose_catalog_is_opt_in_and_preserves_namespaces_and_native_fallback() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let script = r#"
+import json, pathlib, sys
+def read(): return json.loads(sys.stdin.readline())
+def send(request, **frame): print(json.dumps({'jsonrpc':'2.0','id':request['id'],**frame}), flush=True)
+name = pathlib.Path(sys.argv[0]).name
+pathlib.Path(name + '-started').touch()
+init = read()
+assert init['method'] == 'initialize'
+send(init, result={'protocolVersion':1,'agentCapabilities':{'sessionCapabilities':{'close':{}}}})
+start = read()
+assert start['method'] == 'session/new'
+send(start, result={'sessionId':'probe','models':{'currentModelId':'native/model',
+    'availableModels':[{'modelId':'native/model','name':'Base'}]}})
+if name == 'goose-alias':
+    inventory = read()
+    assert inventory['method'] == '_goose/unstable/providers/list' and inventory['params'] == {'providerIds':[]}
+    mode = pathlib.Path('inventory-mode').read_text()
+    entries = [
+        {'providerId':'openrouter','providerName':'Router','configured':True,
+         'models':[{'id':'anthropic/model','name':'Routed'}]},
+        {'providerId':'local','providerName':'Local','configured':True,
+         'models':[{'id':'model','name':'Local model'}]},
+        {'providerId':'disabled','providerName':'Disabled','configured':False,
+         'models':[{'id':'model','name':'Absent'}]},
+    ]
+    if mode == 'unavailable':
+        send(inventory, error={'code':-32601,'message':'synthetic private error'})
+    elif mode == 'malformed':
+        send(inventory, result={'entries':[entries[0],{'configured':'yes'}]})
+    elif mode == 'oversized':
+        send(inventory, result={'entries':entries,'padding':'x' * 270000})
+    elif mode == 'too-many':
+        send(inventory, result={'entries':[entries[0]] * 513})
+    elif mode == 'empty':
+        send(inventory, result={'entries':[entries[2]]})
+    else:
+        send(inventory, result={'entries':entries})
+        first, second = read(), read()
+        for request,key in [(first,'GOOSE_PROVIDER'),(second,'GOOSE_MODEL')]:
+            assert request['method'] == '_goose/unstable/config/read' and request['params'] == {'key':key}
+        send(second, result={'value': 'anthropic/model' if mode == 'success' else 123})
+        send(first, result={'value':'openrouter'})
+close = read()
+assert close['method'] == 'session/close' and close['params'] == {'sessionId':'probe'}
+send(close, result={})
+assert not sys.stdin.readline()
+"#;
+    let goose = profile(root, "goose-alias", AcpDialect::Goose, script);
+    // Neither the executable name nor the configured ID confers a dialect.
+    let generic = profile(root, "generic", AcpDialect::Standard, script);
+    let mut disabled = profile(root, "no-probe", AcpDialect::Goose, script);
+    disabled.probe = false;
+    let catalog = Catalog::new(CatalogConfig {
+        profiles: [
+            ("custom-goose".into(), goose),
+            ("goose".into(), generic),
+            ("no-probe".into(), disabled),
+        ]
+        .into(),
+        ..Default::default()
+    })
+    .unwrap();
+    let mut ctx = DiscoveryContext::new(root, root.as_os_str());
+    ctx.max_age = Duration::ZERO;
+    fs::write(root.join("inventory-mode"), "success").unwrap();
+    let selected = catalog
+        .refresh_selected(&ctx, "selected", Some(&["custom-goose".into()]))
+        .await;
+    assert!(!root.join("generic-started").exists());
+    assert!(!root.join("no-probe-started").exists());
+    let row = selected
+        .entries
+        .iter()
+        .find(|r| r.provider == "custom-goose")
+        .unwrap();
+    assert_eq!(row.status, Status::Ready);
+    assert_eq!(
+        row.models
+            .iter()
+            .map(|m| (m.provider.as_str(), m.id.as_str(), m.is_default))
+            .collect::<Vec<_>>(),
+        [
+            ("custom-goose", "openrouter/anthropic/model", true),
+            ("custom-goose", "local/model", false)
+        ]
+    );
+    assert_eq!(row.models[0].description.as_deref(), Some("Router"));
+    for mode in [
+        "unavailable",
+        "malformed",
+        "oversized",
+        "too-many",
+        "empty",
+        "missing-default",
+    ] {
+        fs::write(root.join("inventory-mode"), mode).unwrap();
+        let selected = catalog.refresh(&ctx, mode).await;
+        let custom = selected
+            .entries
+            .iter()
+            .find(|r| r.provider == "custom-goose")
+            .unwrap();
+        let generic = selected
+            .entries
+            .iter()
+            .find(|r| r.provider == "goose")
+            .unwrap();
+        assert_eq!(custom.status, Status::Ready, "{mode}: {:?}", custom.error);
+        assert!(custom.error.is_none(), "{mode}");
+        assert_eq!(generic.models[0].id, "native/model");
+        assert!(generic.models[0].is_default);
+        if mode == "missing-default" {
+            assert_eq!(custom.models[0].id, "openrouter/anthropic/model");
+            assert!(custom.models.iter().all(|model| !model.is_default));
+        } else {
+            assert_eq!(custom.models.len(), 1);
+            assert_eq!(custom.models[0].id, "native/model");
+            assert!(custom.models[0].is_default);
+        }
+    }
+    assert!(root.join("generic-started").exists());
+    assert!(!root.join("no-probe-started").exists());
+}
+
+#[tokio::test]
+async fn hermes_prefers_approval_policy_and_leaves_generic_native_modes_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let script = r#"
+import json, pathlib, sys
+def read(): return json.loads(sys.stdin.readline())
+def send(request, result): print(json.dumps({'jsonrpc':'2.0','id':request['id'],'result':result}),flush=True)
+init = read()
+assert init['method'] == 'initialize'
+send(init, {'protocolVersion':1,'agentCapabilities':{'sessionCapabilities':{'close':{}}}})
+start = read()
+assert start['method'] == 'session/new'
+settings = [{'type':'select','id':'different','category':'mode','currentValue':'general',
+             'options':[{'value':'general'}]}]
+if not pathlib.Path('legacy').exists():
+    settings += [{'type':'select','id':'edit_approval_policy','category':'mode','currentValue':'ask',
+        'options':[{'value':value} for value in ['ask','workspace_session','session','full-access']]}]
+send(start, {'sessionId':'probe','configOptions':settings,'modes':{'currentModeId':'default',
+    'availableModes':[{'id':value} for value in ['default','accept_edits','full-access']]}})
+close = read()
+assert close['method'] == 'session/close'
+send(close, {})
+assert not sys.stdin.readline()
+"#;
+    let catalog = Catalog::new(CatalogConfig {
+        profiles: [
+            (
+                "custom-hermes".into(),
+                profile(root, "hermes-alias", AcpDialect::Hermes, script),
+            ),
+            (
+                "generic".into(),
+                profile(root, "generic", AcpDialect::Standard, script),
+            ),
+        ]
+        .into(),
+        ..Default::default()
+    })
+    .unwrap();
+    let mut ctx = DiscoveryContext::new(root, root.as_os_str());
+    ctx.max_age = Duration::ZERO;
+    for legacy in [false, true] {
+        if legacy {
+            fs::write(root.join("legacy"), "").unwrap();
+        }
+        let selected = catalog.refresh(&ctx, "modes").await;
+        let modes = |provider| {
+            selected
+                .entries
+                .iter()
+                .find(|r| r.provider == provider)
+                .unwrap()
+        };
+        let hermes = modes("custom-hermes");
+        assert_eq!(hermes.status, Status::Ready);
+        let ids = |entry: &pilsner_catalog::Entry| {
+            entry.modes.iter().map(|m| m.id.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            ids(modes("generic")),
+            ["default", "accept_edits", "full-access"]
+        );
+        if legacy {
+            assert_eq!(ids(hermes), ["default", "accept_edits"]);
+            assert_eq!(hermes.default_mode_id.as_deref(), Some("default"));
+        } else {
+            assert_eq!(ids(hermes), ["ask", "workspace_session", "session"]);
+            assert_eq!(hermes.default_mode_id.as_deref(), Some("ask"));
+        }
+    }
+}
+
+#[tokio::test]
 async fn antigravity_isolates_model_thinking_and_classifies_commands_for_its_dialect() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
