@@ -20,7 +20,9 @@ msg2 = "msg_" + "4" * 32
 record = {"id": agent, "workspaceId": ws, "status": "idle", "archived": False,
           "provider": "fixture", "model": None, "sessionId": "synthetic-session"}
 if args == ["workspace", "inspect", "--", ws]:
-    output = {"id": ws, "projectId": "synthetic", "name": "fixture", "cwd": str(home),
+    override = home / "workspace-cwd"
+    cwd = override.read_text() if override.exists() else str(home)
+    output = {"id": ws, "projectId": "synthetic", "name": "fixture", "cwd": cwd,
               "kind": "directory", "archived": (home / "archived").exists(),
               "background": False}
 elif args == ["run", "--no-wait", "--workspace", ws, "--provider", "fixture", "--", "test"]:

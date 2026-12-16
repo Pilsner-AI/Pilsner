@@ -48,6 +48,7 @@ struct Job {
     run_id: Uuid,
     lease_token: String,
     workspace: String,
+    expected_cwd: Option<String>,
     agent: AgentConfig,
     prompt: String,
     deadline_ms: i64,
@@ -68,6 +69,7 @@ struct AgentConfig {
 struct Workspace {
     id: String,
     archived: bool,
+    cwd: Option<String>,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -184,6 +186,7 @@ impl Connector {
         let claim: Claim = self
             .http
             .post(self.url("/claim")?)
+            .header("x-pilsner-project-binding", "1")
             .bearer_auth(&self.bearer)
             .send()
             .await?
@@ -246,13 +249,7 @@ impl Connector {
             "daemon CLI cannot apply this job's requested provider options",
         )?;
         ensure!(now() < job.deadline_ms, "job deadline has passed");
-        let authorized: Workspace = self
-            .cli(None, &["workspace", "inspect", "--", &job.workspace])
-            .await?;
-        require(
-            authorized.id == job.workspace && !authorized.archived,
-            "local workspace is not active",
-        )?;
+        self.check_workspace(job).await?;
 
         let entry_path = self.options.state.join(format!("{}.json", job.run_id));
         let mut saved = match tokio::fs::read(&entry_path).await {
@@ -295,6 +292,9 @@ impl Connector {
                 .as_deref()
                 .context("continuation agent missing")?;
             self.check_agent(agent, job).await?;
+            if job.expected_cwd.is_some() {
+                self.check_workspace(job).await?;
+            }
             let sent: SendReceipt = self
                 .cli(Some(job.run_id), &["send", agent, "--", &job.prompt])
                 .await?;
@@ -317,6 +317,9 @@ impl Connector {
                 args.extend(["--model", model]);
             }
             args.extend(["--", &job.prompt]);
+            if job.expected_cwd.is_some() {
+                self.check_workspace(job).await?;
+            }
             let agent: Agent = self.cli(Some(job.run_id), &args).await?;
             check_identity(&agent, job)?;
             saved.agent_id = Some(agent.id);
@@ -365,6 +368,25 @@ impl Connector {
                 tokio::time::sleep(Duration::from_secs(self.options.poll_seconds)).await;
             }
         }
+    }
+
+    async fn check_workspace(&self, job: &Job) -> Result<()> {
+        let authorized: Workspace = self
+            .cli(None, &["workspace", "inspect", "--", &job.workspace])
+            .await?;
+        require(
+            authorized.id == job.workspace && !authorized.archived,
+            "local workspace is not active",
+        )?;
+        if let Some(expected) = &job.expected_cwd {
+            require(
+                Path::new(expected).is_absolute()
+                    && !expected.chars().any(char::is_control)
+                    && authorized.cwd.as_deref() == Some(expected.as_str()),
+                "local workspace directory does not match the authorized binding",
+            )?;
+        }
+        Ok(())
     }
 
     async fn check_agent(&self, id: &str, job: &Job) -> Result<Agent> {

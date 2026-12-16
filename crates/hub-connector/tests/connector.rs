@@ -176,3 +176,105 @@ async fn resumes_only_on_original_worker_and_does_not_count_older_turn() {
     );
     server.abort();
 }
+
+#[tokio::test]
+async fn project_claim_checks_exact_workspace_directory_again_after_retry() {
+    use axum::{Json, Router, routing::post};
+    use serde_json::{Value, json};
+    use std::sync::Mutex;
+
+    let root = tempfile::tempdir().unwrap();
+    install_fixture(root.path());
+    let workspace = root.path().to_str().unwrap();
+    let run = uuid::Uuid::new_v4();
+    let worker = uuid::Uuid::new_v4().to_string();
+    let claims = Arc::new(Mutex::new(Vec::new()));
+    let jobs = claims.clone();
+    let reports = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let outcomes = reports.clone();
+    let claim_job = json!({"job":{
+        "run_id":run,"lease_token":"fixture-lease", "workspace":WS,
+        "expected_cwd":workspace, "agent":{"provider":"fixture"},
+        "agent_id":format!("agt_{}", "2".repeat(32)),
+        "prompt":"test", "deadline_ms":now_ms()+60_000,
+    }});
+    let routes = Router::new()
+        .route(
+            "/v1/workers/{id}/claim",
+            post(move |req: Request| {
+                let jobs = jobs.clone();
+                let claim_job = claim_job.clone();
+                async move {
+                    jobs.lock()
+                        .unwrap()
+                        .push(req.headers().get("x-pilsner-project-binding").cloned());
+                    Json(claim_job)
+                }
+            }),
+        )
+        .route(
+            "/v1/workers/{id}/runs/{run}",
+            post(move |Json(report): Json<Value>| {
+                let outcomes = outcomes.clone();
+                async move {
+                    outcomes.lock().unwrap().push(report);
+                    StatusCode::NO_CONTENT
+                }
+            }),
+        );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(axum::serve(listener, routes).into_future());
+    let poll = || connector(root.path(), &url, &worker, "synthetic-worker-token-long");
+
+    let override_cwd = root.path().join("workspace-cwd");
+    // A trailing component differs even when it refers to the same directory.
+    fs::write(&override_cwd, format!("{workspace}/.")).unwrap();
+    assert!(poll().await.status.success());
+    assert!(!root.path().join("send-receipt").exists());
+    assert!(
+        !root
+            .path()
+            .join("state")
+            .join(format!("{run}.json"))
+            .exists()
+    );
+    assert_eq!(reports.lock().unwrap().len(), 1);
+
+    // The synthetic daemon accepts the send and then loses the acknowledgment.
+    fs::remove_file(&override_cwd).unwrap();
+    assert!(!poll().await.status.success());
+    assert!(root.path().join("send-receipt").exists());
+
+    // The connector must recheck on a reclaimed job with a saved journal. If it
+    // instead resends, the fixture returns the receipt and reports that turn failed.
+    fs::write(&override_cwd, "/private/unrelated-workspace").unwrap();
+    let out = poll().await;
+    assert!(out.status.success());
+    assert!(out.stderr.is_empty());
+    let reports = reports.lock().unwrap();
+    assert_eq!(
+        reports
+            .iter()
+            .map(|r| r["status"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["interrupted", "running", "interrupted"]
+    );
+    for refusal in [&reports[0], &reports[2]] {
+        assert_eq!(
+            refusal["output"],
+            json!({
+                "reason":"local workspace directory does not match the authorized binding"
+            })
+        );
+        assert!(refusal["agent_id"].is_null());
+    }
+    let claims = claims.lock().unwrap();
+    assert_eq!(claims.len(), 3);
+    assert!(
+        claims
+            .iter()
+            .all(|header| header.as_ref().is_some_and(|header| header == "1"))
+    );
+    server.abort();
+}
