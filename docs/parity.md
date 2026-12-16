@@ -13,6 +13,11 @@ are out of scope; stock capabilities remain required.
 
 ## Running contract checks
 
+Run `tests/onboard_cli_journey.py` and `tests/acp_owner_journey.py` with
+the built CLI to check new and existing homes and owner-only ACP settings.
+Pass `--delayed-receipt` after the binary to `tests/mcp_schedules_journey.py`
+to delay one response past the ordinary command deadline and check replay.
+
 Pass the CLI binary to `tests/daemon_password_journey.py` for a real Linux
 PTY, offline edits, competing saves and password socket rotation across
 restart. `tests/pairing.py` creates a disposable relay and redeems an
@@ -47,7 +52,8 @@ Run `node apps/workspace/scripts/smoke-import-session.mjs target/debug/pilsner`
 after building the workspace web app. It uses disposable owner tickets,
 two registered directories and synthetic Codex responses. It checks
 scoped selection, restoration after reload, the host-wide picker, title
-search and fresh-workspace placement without a new turn. A Playwright preload implements the
+search, fresh-workspace placement and a second import into a specific
+workspace sharing the same checkout without a new turn. A Playwright preload implements the
 desktop ticket bridge for the test only.
 
 `tests/project_cli_journey.py` covers removal refusal on a project with a

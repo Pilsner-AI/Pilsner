@@ -68,7 +68,12 @@ Each account specifies exactly one input:
   variable, never in the JSON file. OpenRouter supports `key` (default) and
   `credits` for the usage and account credit APIs respectively. MiniMax
   supports `global` (default) and `china` for its coding plan API. OpenCode
-  Go accepts a Go workspace key and does not take a meter. Grok reads
+  Go accepts a Go workspace key and does not take a meter. It uses the
+  Console's fractional usage when available, falling back to the Go
+  usage report after an unusable response or a three-second deadline.
+  OpenRouter account credits and key spend use distinct response shapes.
+  MiniMax counts measure consumption; explicit remaining percentages take
+  precedence. Grok reads
   the credit report with the configured host token; omit `meter`. Kimi
   accepts a Kimi Code bearer token and reads coding quota windows from
   `api.kimi.com` by default, or `api.kimi.ai` with `"meter": "global"`.
@@ -98,7 +103,8 @@ Each account specifies exactly one input:
   monthly summary window only when the payload has no rolling quota windows.
   Copilot fixtures include premium request quotas. OMP and Amp take
   individual report snapshots with a `limits` array, or an envelope with one
-  applicable report. Amp also understands a `credits` balance with numeric
+  applicable report. Period windows take precedence over balance-only
+  summaries, with tier labels where supplied. Amp also understands a `credits` balance with numeric
   `used`, `remaining`, or `limit`. Kimi fixtures derive labels from explicit
   durations, including nested detail fields; 300 minutes becomes a 5-hour
   limit. Missing or unknown periods keep a generic name. The fixture input

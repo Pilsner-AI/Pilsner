@@ -107,8 +107,9 @@ workspace ID is not an input. The new workspace commits in the same
 transaction as its agent, history and receipt. An implicit existing
 workspace retry resolves the original workspace from the receipt before
 checking its directory, authorization and input digest.
-One public summary per turn may be retained with its native item ID and
-up to 16 ordered parts. Reload compares the exact parts, including their
+Each turn can retain up to six public summaries, each with its own
+native item ID and up to 16 ordered parts. Reload compares item order,
+IDs and the exact parts, including their
 boundaries. Private reasoning content is not imported. A single lookup
 checks as many as 200 candidate threads against current, switched and
 rewound references. The partial index excludes ordinary conversation rows.

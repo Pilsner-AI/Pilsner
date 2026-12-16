@@ -5,6 +5,44 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+The host checks a browser's bearer offer only once. A failed bearer
+cannot be followed by a different password hello on that socket.
+The MCP script fixture now confirms the fixture HTTP service before
+checking Pilsner's health report. Strict Clippy, the locked build and
+all six affected journeys passed (browser-auth-scripts-25-01.log).
+The Hub fixture now bounds post-kill reaping separately from graceful
+shutdown; both login and connection checks passed locally.
+
+The clean workspace install used the committed npm lock and resolved stale
+local Vitest and Markdown dependencies. Production export, app typecheck,
+27 picker cases, one selected client contract, Chrome shared-checkout
+import and the per-file size limit passed (workspace-locked-deps-24-01.log,
+workspace-locked-verification-24-01.log). No dependency edits were needed.
+
+The ACP owner profile and refreshed usage projections passed strict Clippy,
+152 tests and four journeys (owner-settings-usage-25-01.log). The onboarding
+and schedule pass covered 84 Rust tests, six journeys and strict Clippy
+(onboarding-schedule-25-01.log). A real MCP schedule reply was withheld for
+11 seconds after host acceptance. Replay after restart created no new branch.
+The local CLI budget for manual schedules and scheduled worktree creation
+now covers the host RPC plus connection and shutdown. Other ordinary
+commands retain the 10-second deadline.
+
+Export 56 at 9d7a6e3 is incomplete. The first attempt timed out waiting
+for a manual worktree receipt. That journey passed in isolation, but a
+second attempt timed out reaping the Hub process. CI 49918164745 also
+reported deadlines in the rejected browser password and MCP script
+checks. The dependency graph run 49918164821 passed both jobs.
+
+The integrated provider, storage, daemon, catalog, usage and CLI pass
+completed 350 Rust tests, strict Clippy and the locked workspace build
+(history-controls-24-01.log). Five CLI journeys exercised concurrent
+reload, changed summary part boundaries, replay after restart, import,
+and quota reporting (history-journeys-24-01.log). The freshly built
+app selected a new workspace and imported another saved session into
+that same workspace when two IDs shared one checkout. Chromium observed
+no new turn (workspace-scope-web-24-01.log and workspace-scope-chrome-24-01.log).
+
 The full password rotation pass included replacing an external file at the
 same path, no-op reload, rejected malformed and conflicting sources, Ctrl-C
 restoring terminal state, and continuity of the local-owner socket.

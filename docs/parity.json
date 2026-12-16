@@ -137,36 +137,52 @@
     "capability": "claude-usage-source",
     "source": "paseo/packages/server/src/server/plugins/builtin/index.ts",
     "target": "providers/workspaces",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "First-party path with plugin loading disabled",
-    "evidence": []
+    "evidence": [
+      "crates/usage/src/normalize.rs",
+      "crates/usage/tests/usage.rs",
+      "tests/usage_cli_journey.py"
+    ]
   },
   {
     "id": "BUNDLE-BBD2B00D1A93",
     "capability": "omp-usage-source",
     "source": "paseo/packages/server/src/server/plugins/builtin/index.ts",
     "target": "providers/workspaces",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "First-party path with plugin loading disabled",
-    "evidence": []
+    "evidence": [
+      "crates/usage/src/normalize.rs",
+      "crates/usage/tests/usage.rs",
+      "tests/usage_cli_journey.py"
+    ]
   },
   {
     "id": "BUNDLE-BC398EBF76B4",
     "capability": "openrouter-host-usage-source",
     "source": "paseo/packages/server/src/server/plugins/builtin/index.ts",
     "target": "providers/workspaces",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "First-party path with plugin loading disabled",
-    "evidence": []
+    "evidence": [
+      "crates/usage/src/transport.rs",
+      "crates/usage/src/normalize.rs",
+      "crates/usage/tests/usage.rs"
+    ]
   },
   {
     "id": "BUNDLE-C15FF754610C",
     "capability": "opencode-go-usage-source",
     "source": "paseo/packages/server/src/server/plugins/builtin/index.ts",
     "target": "providers/workspaces",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "First-party path with plugin loading disabled",
-    "evidence": []
+    "evidence": [
+      "crates/usage/src/transport.rs",
+      "crates/usage/src/normalize.rs",
+      "crates/usage/tests/usage.rs"
+    ]
   },
   {
     "id": "BUNDLE-C5B54E4F807A",
@@ -182,9 +198,13 @@
     "capability": "codex-usage-source",
     "source": "paseo/packages/server/src/server/plugins/builtin/index.ts",
     "target": "providers/workspaces",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "First-party path with plugin loading disabled",
-    "evidence": []
+    "evidence": [
+      "crates/usage/src/normalize.rs",
+      "crates/usage/tests/usage.rs",
+      "tests/usage_cli_journey.py"
+    ]
   },
   {
     "id": "BUNDLE-D7F70312CD67",
@@ -1630,9 +1650,12 @@
     "capability": "onboard.ts",
     "source": "paseo/packages/cli/src/commands/onboard.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/daemon_lifecycle/onboard.rs",
+      "tests/onboard_cli_journey.py"
+    ]
   },
   {
     "id": "CLI-BC61F454CD41",
@@ -12681,7 +12704,9 @@
       "crates/daemon/src/agent_import/discovery.rs",
       "crates/providers/src/codex_discovery.rs",
       "tests/agent_import_journey.py",
-      "apps/workspace/scripts/smoke-import-session.mjs"
+      "apps/workspace/scripts/smoke-import-session.mjs",
+      "crates/daemon/tests/agent_import_policy.rs",
+      "apps/workspace/packages/app/src/components/import-session-sheet.test.tsx"
     ]
   },
   {
@@ -13794,7 +13819,9 @@
       "crates/daemon/src/agent_import/discovery.rs",
       "crates/providers/src/codex_discovery.rs",
       "tests/agent_import_journey.py",
-      "apps/workspace/scripts/smoke-import-session.mjs"
+      "apps/workspace/scripts/smoke-import-session.mjs",
+      "crates/daemon/tests/agent_import_policy.rs",
+      "apps/workspace/packages/app/src/components/import-session-sheet.test.tsx"
     ]
   },
   {

@@ -15,7 +15,7 @@ Build from the repository root:
 
     cargo build --locked --workspace
     export PATH="$PWD/target/debug:$PATH"
-    pilsner daemon start
+    pilsner onboard
     pilsner workspace create /absolute/path/to/a/project
     pilsner provider list
     pilsner run --provider codex --workspace WORKSPACE_ID "Summarize this repository"
@@ -120,7 +120,7 @@ The first command searches recent titles and thread IDs. Use
 `--workspace-id ID` to both commands if multiple workspaces share the
 directory. Replace `THREAD_ID` with the selected ID. The provider must report
 the same working directory. Pilsner imports only complete text exchanges
-with at most one public summary per turn; unsupported histories are refused
+with up to six public summaries per turn; unsupported histories are refused
 without creating an agent. Retry with the same key and options after a lost
 reply. Import does not send a prompt. The shorter `pilsner import THREAD_ID
 --provider codex` also works. Use `pilsner import paseo` for a Paseo snapshot.
@@ -128,7 +128,9 @@ reply. Import does not send a prompt. The shorter `pilsner import THREAD_ID
 To open a thread in its own workspace at the same registered project
 root, use `--new-workspace` instead of `--workspace-id`. The **New workspace**
 screen offers the same placement through **Import session**. This shares
-the existing files and does not create a Git worktree.
+the existing files and does not create a Git worktree. When workspaces
+share a checkout, open **Import session** from the workspace that should
+receive the history. The host-wide list omits ambiguous directories.
 
 Use `pilsner project delete PROJECT_ID` to forget an empty registration.
 The host refuses projects that still have active or archived workspaces.
@@ -269,6 +271,16 @@ those requiring a restart and those controlled by launch options. The
 legacy `--json` form returns a compact acknowledgement. Reload closes
 active preview tunnels. An invalid edit leaves the running catalog intact. See the
 [catalog contract](crates/catalog/README.md) for adapter limits.
+
+## Local setup
+
+On Unix, `pilsner onboard` starts a private local daemon or reuses one
+that is already running. A fresh home uses a dynamically assigned loopback
+port. Use `pilsner --home /absolute/private/path onboard --timeout 45`
+to choose another home and wait up to 45 seconds. Existing configuration
+is preserved. For a configured relay or non-loopback listener, use
+`pilsner daemon start` explicitly. See `pilsner daemon status` for the
+active address. Onboarding does not install providers or download models.
 
 ## Terminal activity
 

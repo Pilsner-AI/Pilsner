@@ -50,6 +50,14 @@ its base and mode arguments. An explicit or profile-default model is
 required to verify a variant, including on resume. Default and cleared
 choices send no variant flag and do not require the inventory check.
 
+An owner can specify `"acpBooleanOptions": {"fast": true}` on an ACP
+profile if the peer advertises that exact boolean setting. This is an
+example ID, not a built-in option. At most 16 settings are allowed.
+Before prompting, the runtime verifies each setting is present once and
+checks the returned values after changes. It also rechecks the final set
+after model and mode selection. Neither provider snapshots nor per-agent
+updates expose an override for these host settings.
+
 For example:
 
 ```json

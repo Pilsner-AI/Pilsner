@@ -10,10 +10,14 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M1.06, M2.17 Daemon password | Verified locally | Coordinator | Hidden PTY, rotation, restart, file replacement, cancellation and competing edits passed. Unix only. See password-conflict-usage-23-01.log. |
 | M2.08 ACP effort selector | Verified locally | Coordinator | Discover and set the advertised level while preserving older toggle requests. See daemon-password-integration-23-02.log. |
 | M2.16 MiniMax quota | Verified locally | Coordinator | Consumed counters, missing plan and output redaction passed synthetic native fixtures and CLI checks. |
-| M2.08 Typed ACP settings | In progress | Coordinator | Integrate advertised boolean controls with owner-defined provider settings and verify acknowledgment before prompting. |
-| M2.16 Oh My Pi and Amp | In progress | Coordinator | Integrate period, tier and fallback balance display; no live accounts. |
-| M2.14 Codex history | In progress | History worker / coordinator | Preserve multiple public summaries with strict ordered IDs and part boundaries on import and reload. |
-| M2.14, M3.07 Shared checkout selection | In progress | Coordinator | Select an exact active workspace when the same checkout belongs to more than one workspace. |
+| M2.08 Typed ACP settings | Verified locally | Coordinator | Owner profile, fresh launch, resume and fail-before-prompt checks passed. See owner-settings-usage-25-01.log. |
+| M2.16 Oh My Pi and Amp | Verified locally | Coordinator | Period, tier and fallback balance mapping passed with credential-free reports; no live accounts. |
+| M2.17 Local onboarding | Verified locally | Coordinator | Fresh private home, dynamic loopback listener, reuse, preserved settings and refusal of unsafe starts. Unix implementation, Linux fixtures. |
+| M2.16 OpenCode Go and OpenRouter | Verified locally | Coordinator | Fractional usage, fallback and separate credit and key projections passed with synthetic responses. |
+| M4.01 Manual Git schedules | Verified locally | Coordinator | Late receipt and restart replay retained a single invocation. See onboarding-schedule-25-01.log. |
+| M0.08, M9.10 CI and export | In progress | Coordinator | Requalify after the password and MCP timeouts in 49918164745 and incomplete export 56. |
+| M2.14 Codex history | Verified locally | Coordinator | Up to six public summaries with ordered IDs and part boundaries. Concurrent import and divergent reload passed, history-journeys-24-01.log. |
+| M2.14, M3.07 Shared checkout selection | Verified locally | Coordinator | A third session attached to the selected one of two workspaces with matching directories in Chrome. See workspace-scope-chrome-24-01.log. |
 | M2.08, M2.11 fx model selection | Verified locally | Coordinator | Bundled fx discovery and launch select the same model control. Synthetic ACP only. |
 | M2.17 Terminal hooks | Verified locally | Coordinator | Linux PTY hook activity passed for Claude, Codex and OpenCode. See daemon-password-integration-23-01.log. |
 | M4.07 Pair command | Verified locally | Coordinator | Local owner invitation and encrypted redemption passed. Upstream device URL and QR flows remain. |
@@ -24,7 +28,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M4.04 Host registration | Verified locally | Coordinator | One-time invitation, metadata, duplicate refusal, competing processes, and lock release on process exit passed. No automatic connection replacement. |
 | M2.14 Native history | Verified locally | Coordinator | Reload compares ordered public summary parts and rejects changed native IDs, content or part boundaries. Tool-rich histories remain. |
 | M2.14, M2.17 Session import | Verified locally | Coordinator | Codex attachment, restart replay, private failure handling, workspace matching and policy refusal passed. See codex-import-redaction-02.log and the policy test in codex-import-final-01.log. |
-| M2.14 Session discovery | Verified locally | Coordinator | Scoped and host-wide Codex selection, search, exact checkout, no previews and reload passed in Chrome. Shared-directory disambiguation in the picker remains. |
+| M2.14 Session discovery | Verified locally | Coordinator | Scoped and host-wide Codex selection, search, exact checkout, no previews and reload passed in Chrome. Host-wide mode omits ambiguous directories. |
 | M2.14 New workspace import | Verified locally | Coordinator | CLI, graphical request, Chrome, authorization, rollback and concurrent retry passed for active registered project roots. See project-removal-integration-22-02.log. |
 | M2.16 Cursor and Copilot usage | Verified locally | Coordinator | Explicit host token variables, quota and spend, refusal of redirects and rejected credentials passed with loopback fixtures. Live vendor accounts remain. |
 | M2.01 Project removal | Verified locally | Coordinator | Empty registrations only. CLI, live removal, reconnect, delayed snapshot, changed authorization and file preservation passed. Upstream multi-workspace teardown remains. |

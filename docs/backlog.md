@@ -18,7 +18,9 @@ are not a percent-complete estimate.
 | M8 | Connect independent automatic fulfillment, customer onboarding/recovery and invoice workflows. Verify paid revisions and machine replacement across offline installations, Stripe test mode and end-to-end renewal/cancellation. No live purchases. |
 | M9 | Run all performance and durability gates, native OS/device qualification and signed update rehearsal. Close remaining parity and licensing evidence; verify the chosen glass branding, confirm pricing, seller and distribution before publishing. |
 
-ACP: verify late history after a prompt on a live test peer. Both advertised
+Onboarding: qualify Windows and native installers. The Unix local command
+does not configure hosted pairing, enroll a device or download models.
+ACP: qualify boolean profiles with real vendors and late history after a prompt on a live test peer. Both advertised
 load and resume-only paths now suppress replay before the prompt. Kimi
 usage still needs live regional endpoint checks; CLI credential discovery
 and renewal are outside the explicit environment configuration.
@@ -31,15 +33,15 @@ native environment precedence and real forge checkout recipes. The native
 Codex contract is stricter than the general CLI validator.
 
 Agent reload: qualify the native history reads with dedicated test accounts.
-The prefix comparison supports complete plain text turns and one public
-Codex summary before the final reply. Multiple summaries, tool calls,
+The prefix comparison supports complete plain text turns and up to six
+public Codex summaries before the final reply. Tool calls,
 steered turns, older imports without an acknowledged ID, native
 child sessions and other providers require separate mapping and tests.
 
 Session import: the local owner can list scoped or host-wide Codex metadata
 and attach supported threads to an existing workspace or a fresh one at
 an active registered project root. Additional providers, unregistered
-roots, shared-directory picker disambiguation, sessions beyond the bounded scan,
+roots, sessions beyond the bounded scan, host-wide browsing of ambiguous roots,
 native mobile/desktop builds and live provider tests remain. A native
 attachment is separate from a whole-installation Paseo snapshot import.
 

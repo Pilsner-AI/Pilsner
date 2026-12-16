@@ -194,6 +194,8 @@ validation leaves the live settings and comparison baseline intact.
 Password changes invalidate the lease of each password-authenticated
 socket, including browser upgrades waiting for hello. A negotiated
 `paseo.bearer.` subprotocol still requires a matching password hello.
+A rejected bearer offer cannot be retried with another password on the
+same connection. Open a fresh socket to supply a different credential.
 Use hello alone when a password is not a valid subprotocol token.
 The local owner's detailed reload reply includes `passwordConfigured`
 and, on a change, `disconnectedSessionCount` (leases signalled for
@@ -384,10 +386,10 @@ For a saved, idle Codex session with an empty queue and a verifiable local
 history, the host can read up to 256 completed text exchanges under one
 15-second deadline. Both legacy and paginated responses must preserve
 the original thread, turn IDs, prompts and response text. A completed
-turn may also contain a single public reasoning summary before the final
-reply. The summary's native ID and up to 16 ordered text parts (64 KiB
-combined) must agree exactly with local history. Raw reasoning, multiple
-reasoning items, commentary and tool items are outside
+turn may also contain up to six public reasoning summaries before the
+final reply. Item order, each native ID and up to 16 ordered text parts
+(64 KiB combined per summary) must agree exactly with local history.
+Raw reasoning, commentary and tool items are outside
 the supported shape. Only an exact extension can append. A mismatched
 prefix or stale comparison returns
 `historyDiverged: true` on the graphical reply. An unreadable, incomplete
@@ -420,7 +422,11 @@ an RFC 3339 `since`, a case-insensitive title or ID `query`, and `limit`
 `--all` to omit the directory. Within the last 256 unambiguous active
 workspace registrations, a host-wide request filters by access before
 starting one provider and again before publishing. A scoped RPC can specify
-`workspaceId` with its directory to resolve a shared checkout. The host
+`workspaceId` with its directory to resolve a shared checkout. With the
+`importSessionWorkspaceScope` feature, the graphical picker sends that
+same pair and keys each cached result by workspace as well as directory.
+Show all omits both fields. Older hosts receive directory-only requests.
+The host
 never returns prompt previews or undated rows. One read scans up to eight
 64-row pages and 8 MiB of provider responses. Search covers at most 200
 matching-directory candidates. Older results may be absent. The response
