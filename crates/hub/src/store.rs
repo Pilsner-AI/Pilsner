@@ -694,6 +694,33 @@ impl Store {
         ).optional()?)
     }
 
+    pub(crate) fn saved_schedule(
+        &self,
+        org: &str,
+        name: &str,
+    ) -> Result<crate::schedule::SavedSchedule> {
+        if !model::valid_slug(name) {
+            return Err(Fault::NotFound);
+        }
+        let db = self.lock()?;
+        let row = Self::trigger_head(&db, org, name, "")?.ok_or(Fault::NotFound)?;
+        drop(db);
+        let trigger: Trigger = serde_json::from_str(&row.compiled)?;
+        let schedule = trigger
+            .on
+            .get("schedule.tick")
+            .map(Schedule::parse)
+            .transpose()
+            .map_err(Fault::Invalid)?;
+        Ok(crate::schedule::SavedSchedule::inspect(
+            row.version,
+            schedule.as_ref(),
+            row.enabled,
+            row.next,
+            now_ms(),
+        ))
+    }
+
     fn save_trigger_revision(
         tx: &Transaction<'_>,
         org: &str,

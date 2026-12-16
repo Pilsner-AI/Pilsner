@@ -417,7 +417,23 @@ run:
     await page.getByText("Organization open.", { exact: true }).waitFor();
     await page.getByLabel("Existing triggers").selectOption("review");
     assert.equal(await editor.inputValue(), inserted);
-    const advanced = inserted.replace("FREQ=WEEKLY;BYDAY=FR", "FREQ=MONTHLY;BYDAY=-1FR");
+    const advanced = inserted.replace("FREQ=WEEKLY;BYDAY=MO,FR", "FREQ=MONTHLY;BYDAY=-1FR");
+    await editor.fill(advanced);
+    const savedSchedule = page.getByRole("button", { name: "Review saved schedule" });
+    await savedSchedule.click();
+    await page.getByText("Saved revision 1: Calendar times in America/New_York.", { exact: false }).waitFor();
+    const savedTimes = await page.locator("#saved-schedule-occurrences time").evaluateAll(items =>
+      items.map(item => ({ local: item.textContent, utc: item.dateTime })));
+    assert.equal(savedTimes.length, 3);
+    for (let i = 0; i < savedTimes.length; i++) {
+      assert.match(savedTimes[i].local, / (08:15|16:45):00\.000-0[45]:00 /);
+      assert.ok([1, 5].includes(new Date(savedTimes[i].utc).getUTCDay()));
+      if (i) assert.ok(savedTimes[i].utc > savedTimes[i - 1].utc);
+    }
+    assert.equal(await editor.inputValue(), advanced);
+    await page.getByLabel("Existing triggers").selectOption("");
+    assert.equal(await savedSchedule.isVisible(), false);
+    await page.getByLabel("Existing triggers").selectOption("review");
     await editor.fill(advanced);
     await page.getByText("Schedule presets", { exact: true }).click();
     await choosePreset.selectOption("weekdays");

@@ -15,6 +15,7 @@ const activityHistoryLimit = 32;
 const pageTrailLimit = 32;
 const firstActivityPage = { index: 0, cursor: null, previous: null };
 const activityHistorySession = [...crypto.getRandomValues(new Uint32Array(4))].join("-");
+let savedScheduleVersion = 0;
 let scheduleVersion = 0;
 let scheduleDraft = null;
 let accessVersion = 0;
@@ -70,6 +71,7 @@ async function listTriggers() {
     editingRevision = current.version;
     clearSchedule();
   }
+  clearSavedSchedule();
 }
 
 function fillTable(id, rows, columns, action) {
@@ -466,8 +468,52 @@ handle("trigger-list","change",async () => {
   field("name").value = selected?.name ?? "review";
   field("yaml").value = selected?.authored ?? initialYaml;
   clearSchedule();
+  clearSavedSchedule();
   text("editor-status","");
 },"editor-status");
+function clearSavedSchedule() {
+  savedScheduleVersion++;
+  field("saved-schedule-review").hidden = !field("trigger-list").value;
+  field("saved-schedule-occurrences").hidden = true;
+  field("saved-schedule-occurrences").replaceChildren();
+  text("saved-schedule-status", "");
+}
+for (const id of ["org", "token"]) field(id).addEventListener("input", clearSavedSchedule);
+handle("saved-schedule-review","click",async () => {
+  clearSavedSchedule();
+  const version = savedScheduleVersion;
+  const name = field("trigger-list").value;
+  if (!name) return;
+  text("saved-schedule-status", "Reading the saved schedule...");
+  try {
+    const saved = await request(withinOrg("/triggers/" + encodeURIComponent(name) + "/schedule"));
+    if (version !== savedScheduleVersion) return;
+    const prefix = "Saved revision " + saved.revision + ": ";
+    const descriptions = {
+      none: "No schedule.",
+      disabled: "The trigger is disabled.",
+      exhausted: "No remaining occurrences.",
+    };
+    if (saved.status !== "scheduled") {
+      text("saved-schedule-status", prefix + descriptions[saved.status]);
+      return;
+    }
+    text("saved-schedule-status", prefix + "Calendar times in " + saved.timezone + ". Active runs can cause Hub to skip a tick.");
+    const list = field("saved-schedule-occurrences");
+    list.replaceChildren(...saved.occurrences.map(({ local, utc, overdue }) => {
+      const item = document.createElement("li");
+      const time = document.createElement("time");
+      time.dateTime = utc;
+      time.textContent = local.replace("T", " ") + " (" + utc.replace("T", " ") + ")";
+      item.append(time);
+      if (overdue) item.append(" (overdue)");
+      return item;
+    }));
+    list.hidden = false;
+  } catch (error) {
+    if (version === savedScheduleVersion) text("saved-schedule-status", error.message);
+  }
+},"saved-schedule-status");
 function clearSchedule() {
   scheduleVersion++;
   scheduleDraft = null;

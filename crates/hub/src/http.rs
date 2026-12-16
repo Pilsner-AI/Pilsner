@@ -136,6 +136,10 @@ pub fn router_with_catalog(
             post(validate_trigger),
         )
         .route(
+            "/v1/organizations/{org}/triggers/{name}/schedule",
+            get(saved_schedule),
+        )
+        .route(
             "/v1/organizations/{org}/triggers/{name}/dispatch",
             post(manual_dispatch),
         )
@@ -379,6 +383,18 @@ async fn validate_trigger(
         s.store.require(&org, bearer(&h)?, "configure")?;
         Trigger::parse(&name, &body).map_err(Fault::Invalid)?;
         Ok(StatusCode::NO_CONTENT)
+    })
+    .await
+}
+
+async fn saved_schedule(
+    State(s): State<AppState>,
+    Path((org, name)): Path<(String, String)>,
+    h: HeaderMap,
+) -> Result<impl IntoResponse, Fault> {
+    background(move || {
+        s.store.require(&org, bearer(&h)?, "configure")?;
+        s.store.saved_schedule(&org, &name).map(Json)
     })
     .await
 }

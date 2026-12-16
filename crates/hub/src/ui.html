@@ -24,6 +24,9 @@
 <section class="panel">
 <div class="bar"><div><p>01 / CONFIGURATION</p><h2>Triggers</h2></div><button type="button" class="quiet" id="refresh-triggers">Refresh</button></div>
 <label>Existing triggers<select id="trigger-list"><option value="">New trigger</option></select></label>
+<button type="button" class="quiet" id="saved-schedule-review" hidden>Review saved schedule</button>
+<p id="saved-schedule-status" class="status" aria-live="polite"></p>
+<ol id="saved-schedule-occurrences" aria-label="Saved schedule occurrences" hidden></ol>
 <details class="schedule-presets">
 <summary>Schedule presets</summary>
 <div class="schedule-fields">

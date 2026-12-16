@@ -5,6 +5,7 @@ use chrono::{
 };
 use chrono_tz::Tz;
 use rrule::{Frequency, RRule, RRuleSet};
+use serde::Serialize;
 use serde_json::{Value, json};
 use std::{borrow::Cow, collections::BTreeMap};
 
@@ -21,6 +22,64 @@ pub(crate) struct Recurrence {
     rule: RRule,
     count: Option<u32>,
     until_ms: Option<i64>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct SavedSchedule {
+    pub(crate) revision: i64,
+    status: &'static str,
+    timezone: Option<&'static str>,
+    occurrences: Vec<SavedOccurrence>,
+}
+
+#[derive(Serialize)]
+struct SavedOccurrence {
+    local: String,
+    utc: String,
+    overdue: bool,
+}
+
+impl SavedSchedule {
+    pub(crate) fn inspect(
+        revision: i64,
+        schedule: Option<&Schedule>,
+        enabled: bool,
+        due: Option<i64>,
+        now: i64,
+    ) -> Self {
+        let status = match (schedule, enabled, due) {
+            (None, _, _) => "none",
+            (_, false, _) => "disabled",
+            (_, true, None) => "exhausted",
+            (_, true, Some(_)) => "scheduled",
+        };
+        let mut occurrences = Vec::new();
+        if let (Some(schedule), true, Some(mut due)) = (schedule, enabled, due) {
+            for _ in 0..3 {
+                let Some(utc) = DateTime::from_timestamp_millis(due) else {
+                    break;
+                };
+                occurrences.push(SavedOccurrence {
+                    local: utc
+                        .with_timezone(&schedule.zone())
+                        .to_rfc3339_opts(SecondsFormat::Millis, false),
+                    utc: utc.to_rfc3339_opts(SecondsFormat::Millis, true),
+                    overdue: due <= now,
+                });
+                // After a catch-up tick, Hub skips the rest of the missed slots.
+                let Some(next) = schedule.next(due.max(now), Some(due)) else {
+                    break;
+                };
+                due = next;
+            }
+        }
+        Self {
+            revision,
+            status,
+            timezone: schedule.map(|schedule| schedule.zone().name()),
+            occurrences,
+        }
+    }
 }
 
 const DATE_FORMAT: &str = "%Y%m%dT%H%M%S";
@@ -82,11 +141,15 @@ impl Schedule {
         }
     }
 
+    fn zone(&self) -> Tz {
+        match self {
+            Self::Interval(_) => chrono_tz::UTC,
+            Self::Recurrence(calendar) => calendar.zone,
+        }
+    }
+
     pub(crate) fn context(&self, trigger: &str, due: i64) -> Value {
-        let timezone = match self {
-            Self::Interval(_) => "UTC",
-            Self::Recurrence(calendar) => calendar.zone.name(),
-        };
+        let timezone = self.zone().name();
         let timestamp = DateTime::from_timestamp_millis(due)
             .map(|timestamp| timestamp.to_rfc3339_opts(SecondsFormat::Millis, true));
         json!({"schedule": {
@@ -372,6 +435,57 @@ mod tests {
         })?;
         plan.validate()?;
         Ok(plan)
+    }
+
+    #[test]
+    fn saved_review_keeps_interval_phase_after_an_overdue_tick() {
+        let schedule = Schedule::Interval(60_000);
+        let now = ms("2026-09-09T10:03:00Z");
+        let due = ms("2026-09-09T10:00:09Z");
+        let preview = SavedSchedule::inspect(5, Some(&schedule), true, Some(due), now);
+        assert_eq!(preview.revision, 5);
+        assert_eq!(preview.status, "scheduled");
+        let stamps: Vec<_> = preview
+            .occurrences
+            .iter()
+            .map(|occurrence| (occurrence.utc.as_str(), occurrence.overdue))
+            .collect();
+        assert_eq!(
+            stamps,
+            [
+                ("2026-09-09T10:00:09.000Z", true),
+                ("2026-09-09T10:03:09.000Z", false),
+                ("2026-09-09T10:04:09.000Z", false),
+            ]
+        );
+    }
+
+    #[test]
+    fn saved_review_reports_final_local_tick_and_inactive_states() {
+        let schedule = calendar(
+            "FREQ=DAILY;COUNT=1",
+            "2026-09-09T16:00:00",
+            "Asia/Kathmandu",
+        )
+        .unwrap();
+        let due = ms("2026-09-09T10:15:00Z");
+        let remaining = SavedSchedule::inspect(5, Some(&schedule), true, Some(due), due - 1);
+        assert_eq!(remaining.timezone, Some("Asia/Kathmandu"));
+        assert_eq!(remaining.occurrences.len(), 1);
+        assert_eq!(
+            remaining.occurrences[0].local,
+            "2026-09-09T16:00:00.000+05:45"
+        );
+
+        for (schedule, enabled, due, status) in [
+            (Some(&schedule), false, Some(due), "disabled"),
+            (Some(&schedule), true, None, "exhausted"),
+            (None, true, None, "none"),
+        ] {
+            let preview = SavedSchedule::inspect(5, schedule, enabled, due, 0);
+            assert_eq!(preview.status, status);
+            assert!(preview.occurrences.is_empty());
+        }
     }
 
     #[test]
