@@ -79,6 +79,9 @@
     "brace-expansion@^2": "2.1.8",
     "browserslist@^4": "4.28.7",
     "cross-spawn": "7.1.2",
+    "css-select@5.2.2": {
+      "css-what": "8.1.0"
+    },
     "dompurify@^3": "3.5.1",
     "eas-cli@28.4.0": {
       "ws": "$ws",
