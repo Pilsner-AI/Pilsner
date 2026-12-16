@@ -41,6 +41,11 @@ impl Store {
         if Self::public_org_from(&tx, input.auth, "dispatch")? != input.org {
             return Err(Fault::Unauthorized);
         }
+        // An existing delivery stays with its project revision even if an organization
+        // trigger of the same name now takes precedence for new deliveries.
+        if let Some(replay) = Self::replay_project(&tx, &input)? {
+            return Ok(replay);
+        }
         if !model::valid_slug(input.name)
             || Self::trigger_head(&tx, input.org, input.name, "")?.is_none()
         {

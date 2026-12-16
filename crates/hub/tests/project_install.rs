@@ -344,7 +344,7 @@ async fn assert_project_install(open: impl Fn() -> Store) {
             "project_grant_changed",
         );
     }
-    let replay = request(&reopened, MANUAL, &dispatch, Some(input)).await;
+    let replay = request(&reopened, MANUAL, &dispatch, Some(input.clone())).await;
     assert_eq!(replay.0, StatusCode::OK);
     assert_eq!(replay.1["triggerRunId"], outcome["triggerRunId"]);
     assert_eq!(
@@ -423,6 +423,49 @@ async fn assert_project_install(open: impl Fn() -> Store) {
     )
     .await;
     assert_eq!(installed.0, StatusCode::CREATED, "{:?}", installed.1);
+    let mut unguarded = input.clone();
+    unguarded
+        .as_object_mut()
+        .unwrap()
+        .remove("expectedVersionId");
+    for original in [input, unguarded.clone()] {
+        assert_eq!(
+            request(&reopened, MANUAL, &dispatch, Some(original.clone())).await,
+            replay
+        );
+        expect_error(
+            request(&changed_grants, MANUAL, &dispatch, Some(original)).await,
+            StatusCode::FORBIDDEN,
+            "project_grant_changed",
+        );
+    }
+    expect_error(
+        request(
+            &reopened,
+            MANUAL,
+            &foreign_dispatch,
+            Some(unguarded.clone()),
+        )
+        .await,
+        StatusCode::NOT_FOUND,
+        "project_not_found",
+    );
+    let mut wrong_version = unguarded.clone();
+    wrong_version["expectedVersionId"] = second["versionId"].clone();
+    expect_error(
+        request(&reopened, MANUAL, &dispatch, Some(wrong_version)).await,
+        StatusCode::CONFLICT,
+        "configuration_changed",
+    );
+    let mut changed_input = unguarded;
+    changed_input["input"] = json!("different");
+    expect_error(
+        request(&reopened, MANUAL, &dispatch, Some(changed_input)).await,
+        StatusCode::CONFLICT,
+        "dispatch_conflict",
+    );
+    assert!(claim(&reopened, &correct).await.is_none());
+
     let listed = request(&reopened, PUBLIC_LIST, &configure, None).await;
     assert_eq!(listed.0, StatusCode::OK);
     let entries = listed.1["triggers"].as_array().unwrap();

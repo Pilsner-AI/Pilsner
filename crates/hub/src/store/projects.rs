@@ -96,7 +96,66 @@ fn binding(conn: &Connection, org: &str, project: &str, version: i64) -> Result<
     )?)
 }
 
+fn manual_receipt_key(input: &Dispatch<'_>) -> (String, String) {
+    (
+        format!("project-manual:{}:{}", input.project, input.name),
+        base16ct::lower::encode_string(&digest(input.delivery)),
+    )
+}
+
 impl Store {
+    pub(super) fn replay_project(
+        tx: &Transaction<'_>,
+        input: &Dispatch<'_>,
+    ) -> Result<Option<Outcome>> {
+        let (route, delivery) = manual_receipt_key(input);
+        let org = input.org;
+        let name = format!("project:{}", input.project);
+        let original = tx
+            .query_row(
+                "SELECT t.id,t.request,r.id,r.trigger_revision,r.state,g.public_id
+                 FROM receipts t JOIN runs r ON t.org=r.org AND t.id=r.receipt
+                 JOIN triggers g ON g.org=r.org AND g.name=r.trigger_name
+                 WHERE t.org=?1 AND t.route=?2 AND t.source='manual.run'
+                   AND t.delivery_key=?3 AND r.trigger_name=?4",
+                params![org, route, delivery, name],
+                |row| {
+                    Ok((
+                        row.get::<String>(0)?,
+                        row.get::<String>(1)?,
+                        row.get::<String>(2)?,
+                        row.get::<i64>(3)?,
+                        row.get::<String>(4)?,
+                        row.get::<String>(5)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let Some((receipt, previous, run, version, state, id)) = original else {
+            return Ok(None);
+        };
+        if input.grants.get(org, input.project).is_none() {
+            return Ok(Some(Outcome::ProjectMissing));
+        }
+        let bound = binding(tx, org, input.project, version)?;
+        if !bound.permits(input.grants, org) {
+            return Ok(Some(Outcome::GrantChanged));
+        }
+        if bound.workflow != input.name {
+            return Ok(Some(Outcome::TriggerMissing));
+        }
+        if input
+            .expected
+            .is_some_and(|guard| guard != revision_id(&id, version))
+        {
+            return Ok(Some(Outcome::ConfigurationChanged));
+        }
+        if previous != serde_json::to_string(&input.event)? {
+            return Ok(Some(Outcome::Conflict));
+        }
+        public_manual::outcome(receipt, run, &state).map(Some)
+    }
+
     pub(super) fn dispatch_project(tx: &Transaction<'_>, input: &Dispatch<'_>) -> Result<Outcome> {
         let org = input.org;
         if input.grants.get(org, input.project).is_none() {
@@ -106,13 +165,7 @@ impl Store {
         let Some(head) = Self::trigger_head(tx, org, &name, "")? else {
             return Ok(Outcome::ConfigurationMissing);
         };
-        let route = format!("project-manual:{}:{}", input.project, input.name);
-        let delivery = base16ct::lower::encode_string(&digest(input.delivery));
-        let original=tx.query_row("SELECT t.id,t.request,r.id,r.trigger_revision,r.state
-            FROM receipts t JOIN runs r ON t.org=r.org AND t.id=r.receipt
-            WHERE t.org=?1 AND t.route=?2 AND t.source='manual.run' AND t.delivery_key=?3 AND r.trigger_name=?4",
-            params![org,route,delivery,name], |row|Ok((row.get::<String>(0)?,row.get::<String>(1)?,row.get::<String>(2)?,row.get::<i64>(3)?,row.get::<String>(4)?))).optional()?;
-        let version = original.as_ref().map_or(head.version, |o| o.3);
+        let version = head.version;
         let bound = binding(tx, org, input.project, version)?;
         if !bound.permits(input.grants, org) {
             return Ok(Outcome::GrantChanged);
@@ -127,12 +180,7 @@ impl Store {
             return Ok(Outcome::ConfigurationChanged);
         }
         let body = serde_json::to_string(&input.event)?;
-        if let Some((receipt, previous, run, _, state)) = original {
-            if previous != body {
-                return Ok(Outcome::Conflict);
-            }
-            return public_manual::outcome(receipt, run, &state);
-        }
+        let (route, delivery) = manual_receipt_key(input);
         let now = now_ms();
         let worker = tx
             .query_row(
