@@ -139,6 +139,9 @@ function open(route = null) {
 void app
   .whenReady()
   .then(async () => {
+    if (!app.isPackaged && process.platform === "darwin") {
+      app.dock.setIcon(join(__dirname, "../workspace/packages/desktop/assets/icon-dev.png"));
+    }
     renderer = await selectRenderer();
     await connectLocal();
     open(bundledRenderer ? desktopRoute(process.argv) : null);

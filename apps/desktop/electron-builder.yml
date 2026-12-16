@@ -11,6 +11,12 @@ files:
   - projection.cjs
   - renderer.cjs
   - stdio-bridge.cjs
+mac:
+  icon: ../workspace/packages/desktop/assets/icon.icns
+win:
+  icon: ../workspace/packages/desktop/assets/icon.ico
+linux:
+  icon: ../workspace/packages/desktop/assets/icon.png
 extraResources:
   - from: resources/bin
     to: bin

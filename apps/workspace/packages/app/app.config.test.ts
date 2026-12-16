@@ -282,7 +282,7 @@ describe("app icons", () => {
       const copiedBundle = join(root, "ios/Pilsner/Pilsner.icon");
       const iconJson = JSON.parse(readFileSync(join(copiedBundle, "icon.json"), "utf8"));
       const layer = iconJson.groups?.[0]?.layers?.[0]?.["image-name"];
-      expect(layer).toBe("butterfly.svg");
+      expect(layer).toBe("pilsner-glass.svg");
       expect(existsSync(join(copiedBundle, "Assets", layer))).toBe(true);
       expect(existsSync(resolve(__dirname, exp.icon as string))).toBe(true);
     } finally {
@@ -328,7 +328,7 @@ describe("app icons", () => {
 
       const resDir = join(root, "android/app/src/main/res");
       const colorsXml = readFileSync(join(resDir, "values/colors.xml"), "utf8");
-      expect(colorsXml).toContain('<color name="iconBackground">#000000</color>');
+      expect(colorsXml).toContain('<color name="iconBackground">#F4B41A</color>');
 
       for (const file of ["ic_launcher.xml", "ic_launcher_round.xml"]) {
         const xml = readFileSync(join(resDir, "mipmap-anydpi-v26", file), "utf8");

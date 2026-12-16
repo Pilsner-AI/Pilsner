@@ -1,6 +1,8 @@
 # Brand assets
 
-Canonical marks, lockups, and wordmark font for **Paseo** and **Paseo Hub**. These are the source assets for the icons across the app, desktop client, website, docs, and Hub.
+The approved Pilsner masters are in `pilsner/`: a brown glass on a gold tile for the app icon, the standalone glass, and two horizontal lockups. The lockups use outlines of Plus Jakarta Sans ExtraBold (SIL Open Font License 1.1); no font is needed to render them. See `pilsner/README.txt` for the kit attribution.
+
+The remaining marks, lockups, font, and preview assets preserve the original **Paseo** and **Paseo Hub** artwork.
 
 ## Brand architecture
 
@@ -66,25 +68,25 @@ assets/brand/
 node assets/brand/build.mjs
 ```
 
-## App icons
+## Pilsner app icons
 
-`build-app-icons.mjs` renders every desktop and mobile app icon from `marks/paseo-white.svg`: the white butterfly on a black tile, and a blueprint tile for desktop development builds. Regenerate them after changing the butterfly:
+The generator reads the approved masters and writes the app logo paths, launcher icons, PWA assets, and tab icons, including the running and attention badges. From `apps/workspace`, use the workspace's installed Playwright and Chromium:
 
 ```sh
 node assets/brand/build-app-icons.mjs
 ```
 
-The icons that ship are flat. Each platform masks and lights its own icons, so lit artwork ends up lit twice. `app-icons/` keeps a lit version of the two desktop icons, a baked approximation of macOS Liquid Glass. Nothing uses them.
+Set `PILSNER_BRAND_CHROMIUM` to the absolute path of an installed Chrome or Chromium executable to render offline without a Playwright browser download. The same browser build is required for byte-identical PNGs.
 
-The packaged Mac app (`packages/desktop/assets/icon.icon`) and the iOS app (`packages/app/assets/images/Paseo.icon`) take their icons from Icon Composer documents the script writes. Xcode's `actool` (26 or later) compiles them into live Liquid Glass layers plus dark, tinted, clear, and pre-26 fallback assets. iOS builds use only `Paseo.icon`; `packages/app/assets/images/icon.png` serves the root Expo `icon` field and Android legacy icons, and the Nix desktop build uses `icon.icns` because it has no Xcode.
+Android uses a brown foreground layer over a gold adaptive background, with a separate alpha silhouette for themed icons. The notification icon is also an alpha silhouette. PWA icons with `purpose: "maskable"` keep an opaque gold background and the glass inside the central safe area.
 
-Android uses separate `android-icon-foreground.png` and `android-icon-monochrome.png` layers sized to keep the butterfly inside the `66 dp` circular safe zone on a `108 dp` adaptive canvas, plus a full-bleed opaque `512 × 512` store icon at `fastlane/metadata/android/en-US/images/icon.png` for Google Play and F-Droid. The web manifest splits rounded `purpose: "any"` icons from full-bleed opaque `purpose: "maskable"` icons sized inside the central `80%` safe circle.
+The iOS and inherited macOS builds use the Icon Composer documents in `packages/app/assets/images/Pilsner.icon` and `packages/desktop/assets/icon.icon`. Xcode 26 or later compiles them into live Liquid Glass layers and fallback assets. The Pilsner Electron package uses the generated ICNS on macOS, ICO on Windows, and PNG on Linux. The development Mac Dock icon uses the same glass silhouette on a blueprint tile.
 
 To see what Apple renders from either Icon Composer document without packaging the app, export it with Icon Composer's command line tool on a Mac:
 
 ```sh
 "/Applications/Xcode.app/Contents/Applications/Icon Composer.app/Contents/Executables/ictool" \
-  packages/app/assets/images/Paseo.icon --export-image --output-file icon.png \
+  packages/app/assets/images/Pilsner.icon --export-image --output-file icon.png \
   --platform iOS --rendition Default --width 1024 --height 1024 --scale 1
 ```
 

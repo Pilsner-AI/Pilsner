@@ -1,13 +1,13 @@
 {
   "fill": {
-    "solid": "srgb:0.00000,0.00000,0.00000,1.00000"
+    "solid": "srgb:0.95686,0.70588,0.10196,1.00000"
   },
   "groups": [
     {
       "layers": [
         {
-          "image-name": "butterfly.svg",
-          "name": "butterfly"
+          "image-name": "pilsner-glass.svg",
+          "name": "Pilsner glass"
         }
       ],
       "shadow": {

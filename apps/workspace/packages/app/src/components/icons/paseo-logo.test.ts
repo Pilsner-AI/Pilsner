@@ -5,15 +5,15 @@ import { build } from "esbuild";
 import { describe, expect, it } from "vitest";
 
 const CANONICAL_SVG = readFileSync(
-  path.resolve(import.meta.dirname, "../../../../../assets/brand/marks/paseo-white.svg"),
+  path.resolve(import.meta.dirname, "../../../../../assets/brand/pilsner/pilsner-mark-brown.svg"),
   "utf8",
 );
 const CANONICAL_PATH = CANONICAL_SVG.match(/d="([^"]+)"/)?.[1] ?? "";
 const CANONICAL_LOCKUP_SVG = readFileSync(
-  path.resolve(import.meta.dirname, "../../../../../assets/brand/lockups/paseo-white.svg"),
+  path.resolve(import.meta.dirname, "../../../../../assets/brand/pilsner/pilsner-logo-horizontal-duo.svg"),
   "utf8",
 );
-const CANONICAL_LOCKUP_PATHS = [...CANONICAL_LOCKUP_SVG.matchAll(/<path d="([^"]+)"/g)].map(
+const CANONICAL_LOCKUP_PATHS = [...CANONICAL_LOCKUP_SVG.matchAll(/<path[^>]* d="([^"]+)"/g)].map(
   (match) => match[1],
 );
 const CANONICAL_LOCKUP_MARK_PATH = CANONICAL_LOCKUP_PATHS[0] ?? "";
@@ -44,7 +44,7 @@ async function renderWebProbe(contents: string) {
 }
 
 describe("PaseoLogo", () => {
-  it("renders the canonical single-line stroked butterfly mark and tracks theme foreground color", async () => {
+  it("renders the approved glass with theme colors and an explicit color override", async () => {
     const result = await renderWebProbe(`
       import React from "react";
       import { renderToStaticMarkup } from "react-dom/server";
@@ -53,8 +53,8 @@ describe("PaseoLogo", () => {
 
       StyleSheet.configure({
         themes: {
-          light: { colors: { foreground: "#111111" } },
-          dark: { colors: { foreground: "#eeeeee" } },
+          light: { colorScheme: "light" },
+          dark: { colorScheme: "dark" },
         },
         settings: { initialTheme: "light" },
       });
@@ -76,20 +76,16 @@ describe("PaseoLogo", () => {
     expect(CANONICAL_PATH.length).toBeGreaterThan(0);
     expect(rendered.explicit).toContain('width="24"');
     expect(rendered.explicit).toContain('height="24"');
-    expect(rendered.explicit).toContain('viewBox="0 0 700 700"');
+    expect(rendered.explicit).toContain('viewBox="7.8 2.5 24.6 34.5"');
     expect(rendered.explicit).toContain(`d="${CANONICAL_PATH}"`);
-    expect(rendered.explicit).toContain('stroke="#123456"');
-    expect(rendered.explicit).toContain('stroke-width="50"');
-    expect(rendered.explicit).toContain('stroke-linecap="round"');
-    expect(rendered.explicit).toContain('stroke-linejoin="round"');
-    expect(rendered.explicit).toContain('fill="none"');
-
+    expect(rendered.explicit).toContain('fill="#123456"');
+    expect(rendered.explicit).toContain('aria-label="Pilsner"');
     expect(rendered.light).toContain('width="32"');
-    expect(rendered.light).toContain('stroke="#111111"');
-    expect(rendered.dark).toContain('stroke="#eeeeee"');
+    expect(rendered.light).toContain('fill="#5C3310"');
+    expect(rendered.dark).toContain('fill="#F4B41A"');
   });
 
-  it("renders the canonical Paseo lockup (mark + outlined wordmark) and tracks theme foreground color", async () => {
+  it("renders the approved Pilsner lockup as two outlined paths", async () => {
     const result = await renderWebProbe(`
       import React from "react";
       import { renderToStaticMarkup } from "react-dom/server";
@@ -98,8 +94,8 @@ describe("PaseoLogo", () => {
 
       StyleSheet.configure({
         themes: {
-          light: { colors: { foreground: "#111111" } },
-          dark: { colors: { foreground: "#eeeeee" } },
+          light: { colorScheme: "light" },
+          dark: { colorScheme: "dark" },
         },
         settings: { initialTheme: "light" },
       });
@@ -121,16 +117,15 @@ describe("PaseoLogo", () => {
     expect(CANONICAL_LOCKUP_MARK_PATH.length).toBeGreaterThan(0);
     expect(CANONICAL_LOCKUP_WORDMARK_PATH.length).toBeGreaterThan(0);
     expect(rendered.explicit).toContain('height="22"');
-    expect(rendered.explicit).toContain('viewBox="0 0 580 144"');
+    expect(rendered.explicit).toContain('viewBox="-2 -140.64 573.7 160.82"');
     expect(rendered.explicit).toContain(`d="${CANONICAL_LOCKUP_MARK_PATH}"`);
     expect(rendered.explicit).toContain(`d="${CANONICAL_LOCKUP_WORDMARK_PATH}"`);
-    expect(rendered.explicit).toContain('stroke="#123456"');
-    expect(rendered.explicit).toContain('stroke-width="12.49"');
-    expect(rendered.explicit).toContain('fill="#123456"');
+    expect(rendered.explicit.match(/fill="#123456"/g)).toHaveLength(2);
+    expect(rendered.explicit).not.toContain("<text");
 
-    expect(rendered.light).toContain('stroke="#111111"');
-    expect(rendered.light).toContain('fill="#111111"');
-    expect(rendered.dark).toContain('stroke="#eeeeee"');
-    expect(rendered.dark).toContain('fill="#eeeeee"');
+    expect(rendered.light).toContain('fill="#F4B41A"');
+    expect(rendered.light).toContain('fill="#5C3310"');
+    expect(rendered.dark).toContain('fill="#F4B41A"');
+    expect(rendered.dark).toContain('fill="#FFFFFF"');
   });
 });
