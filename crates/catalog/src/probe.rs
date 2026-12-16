@@ -7,7 +7,7 @@ mod commands;
 pub(crate) use commands::commands;
 
 use tokio::{
-    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    io::{self, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     process::{Child, ChildStdin, ChildStdout, Command},
     time::{Instant, timeout_at},
 };
@@ -74,8 +74,7 @@ pub(crate) async fn run(
         Adapter::Pi | Adapter::Omp => pi(id, &mut rpc).await,
         _ => unreachable!(),
     };
-    drop(rpc);
-    reap(&mut child, profile.adapter == Adapter::Acp, deadline).await;
+    reap(&mut child, rpc, profile.adapter == Adapter::Acp, deadline).await;
     finish(result?)
 }
 
@@ -174,18 +173,18 @@ async fn spawn(
 const ACP_CLOSE_GRACE: Duration = Duration::from_millis(500);
 // A close reply can precede final provider writes and process exit. Both
 // phases still share the original discovery deadline, including reaping.
-const ACP_EXIT_GRACE: Duration = Duration::from_secs(1);
+const ACP_EXIT_RESERVE: Duration = Duration::from_secs(1);
 const REAP_RESERVE: Duration = Duration::from_millis(25);
 
 fn acp_cleanup_reserve(deadline: Instant) -> Duration {
-    (ACP_CLOSE_GRACE + ACP_EXIT_GRACE + REAP_RESERVE)
+    (ACP_CLOSE_GRACE + ACP_EXIT_RESERVE + REAP_RESERVE)
         .min(deadline.saturating_duration_since(Instant::now()) / 2)
 }
 
 async fn close_acp(rpc: &mut Rpc, session_id: &str, deadline: Instant) {
     let now = Instant::now();
     let exit_reserve =
-        (ACP_EXIT_GRACE + REAP_RESERVE).min(deadline.saturating_duration_since(now) / 3);
+        (ACP_EXIT_RESERVE + REAP_RESERVE).min(deadline.saturating_duration_since(now) / 3);
     let stop = (now + ACP_CLOSE_GRACE).min(deadline - exit_reserve);
     let _ = timeout_at(
         stop,
@@ -194,18 +193,35 @@ async fn close_acp(rpc: &mut Rpc, session_id: &str, deadline: Instant) {
     .await;
 }
 
-async fn reap(child: &mut Child, graceful: bool, deadline: Instant) {
+async fn reap(child: &mut Child, rpc: Rpc, graceful: bool, deadline: Instant) {
+    let Rpc { input, output, .. } = rpc;
+    // EOF requests process shutdown without breaking its stdout during final writes.
+    drop(input);
     if graceful {
-        // The caller has dropped the RPC pipes; allow the ACP process to exit on EOF.
         let now = Instant::now();
         let reserve = REAP_RESERVE.min(deadline.saturating_duration_since(now) / 2);
-        let stop = (now + ACP_EXIT_GRACE).min(deadline - reserve);
-        if timeout_at(stop, child.wait())
+        let mut drain = output.take(MAX_BYTES as u64);
+        let mut sink = io::sink();
+        let cooperative = async {
+            tokio::select! {
+                biased;
+                exited = child.wait() => exited.is_ok(),
+                drained = io::copy(&mut drain, &mut sink) => {
+                    // A closed stream is not proof the process exited. If the
+                    // output budget was exhausted, fall back to a forced stop.
+                    drained.is_ok_and(|bytes| bytes < MAX_BYTES as u64)
+                        && child.wait().await.is_ok()
+                }
+            }
+        };
+        if timeout_at(deadline - reserve, cooperative)
             .await
-            .is_ok_and(|result| result.is_ok())
+            .is_ok_and(|exited| exited)
         {
             return;
         }
+    } else {
+        drop(output);
     }
     let _ = child.start_kill();
     let _ = timeout_at(deadline, child.wait()).await;

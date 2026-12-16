@@ -29,9 +29,8 @@ pub(crate) async fn commands(
         Adapter::Pi | Adapter::Omp => pi(&mut rpc, profile.adapter).await,
         _ => unreachable!(),
     };
-    drop(rpc);
     // Cleanup is best effort and must not discard a successful inventory.
-    reap(&mut child, profile.adapter == Adapter::Acp, deadline).await;
+    reap(&mut child, rpc, profile.adapter == Adapter::Acp, deadline).await;
     let mut commands = result?;
     let mut names = HashSet::new();
     commands.retain(|item| names.insert(item.name.clone()));

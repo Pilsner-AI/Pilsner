@@ -101,8 +101,11 @@ time.sleep(0.2)
 pathlib.Path("closed").write_text("yes")
 send({"id":close["id"],"result":{}})
 assert not sys.stdin.readline()
-# Acknowledging close does not mean the provider has flushed its session.
-time.sleep(0.325)
+# Close acknowledgement can precede final output and durable session cleanup.
+# Write more than a pipe buffer after EOF, then outlast the former exit timer.
+sys.stdout.write(" " * (256 * 1024))
+sys.stdout.flush()
+time.sleep(1.15)
 pathlib.Path("exited").write_text("yes")
 "#,
     );
