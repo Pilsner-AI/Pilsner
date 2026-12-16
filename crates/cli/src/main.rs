@@ -13,6 +13,7 @@ mod agent_send;
 mod agent_update;
 mod daemon_config;
 mod daemon_lifecycle;
+mod daemon_pair;
 mod daemon_reload;
 mod daemon_status;
 mod desktop_bridge;
@@ -211,6 +212,8 @@ enum Daemon {
     Status,
     /// Show aggregate queue, recovery, storage and process statistics.
     Diagnostics,
+    /// Print a one-time Pilsner invitation; add it on the other device with host add - --name DEVICE.
+    Pair(daemon_pair::Options),
     Reload,
     /// Read or edit the selected local home's persisted configuration.
     #[command(subcommand)]
@@ -533,6 +536,7 @@ async fn execute(mut cli: Cli) -> Result<()> {
                 | Command::Daemon(
                     Daemon::Status
                         | Daemon::Config(_)
+                        | Daemon::Pair(_)
                         | Daemon::Reload
                         | Daemon::Start(_)
                         | Daemon::Stop(_)
@@ -597,6 +601,10 @@ async fn execute(mut cli: Cli) -> Result<()> {
                 cli.quiet,
             )
             .await;
+        }
+        Command::Daemon(Daemon::Pair(options)) => {
+            return daemon_pair::execute(&home, options, remote, cli.key.is_some(), cli.output())
+                .await;
         }
         Command::Daemon(Daemon::Config(op)) => {
             return daemon_config::execute(&home, remote, op, cli.output(), cli.quiet).await;

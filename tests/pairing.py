@@ -12,21 +12,43 @@ with tempfile.TemporaryDirectory(prefix="pilsner-links-") as temp:
     host.mkdir(mode=0o700)
     device=root/"viewer"
     relay=subprocess.Popen([cli.with_name("pilsner-relay"),"--listen","127.0.0.1:0"],stderr=subprocess.PIPE,text=True,env=env)
-    def invoke(home,*args,data=None,fails=False):
-        r=subprocess.run([cli,"--home",home,"--json",*args],capture_output=True,env=env,input=data,text=True,timeout=cli_timeout(args, 20))
+    def invoke(home,*args,data=None,fails=False,raw=False,environment=None):
+        r=subprocess.run([cli,"--home",home,*(() if raw else ("--json",)),*args],capture_output=True,env={**env, **(environment or {})},input=data,text=True,timeout=cli_timeout(args, 20))
+        assert "pilsner-invite-v1." not in r.stderr
         if fails:
             assert r.returncode != 0, args
             return r.stderr
         assert r.returncode==0, (args,r.stderr[:200])
-        return json.loads(r.stdout)
+        return r.stdout if raw else json.loads(r.stdout)
     active=False
     viewer_active=False
     try:
         address=relay.stderr.readline().strip().split()[-1]
-        (host/"config.json").write_text(json.dumps({"listen":"127.0.0.1:0","relayUrl":"ws://"+address}))
+        config=host/"config.json"
+        config.write_text(json.dumps({"listen":"127.0.0.1:0","relayUrl":"ws://"+address}))
+        before=config.read_bytes()
+        assert "start the local daemon" in invoke(host,"daemon","pair","--scope","observe",fails=True)
+        assert not (host/"identities/links/owner.db").exists()
+        assert config.read_bytes()==before
         status=invoke(host,"daemon","start")
         active=True
-        invite=invoke(host,"host","invite")["invitation"]
+        for unsafe_args, bindings in [
+            (("daemon","pair"), {}),
+            (("daemon","pair","--scope","observe","--ttl","0"), {}),
+            (("daemon","pair","--scope","observe","--ttl","604801"), {}),
+            (("--host","127.0.0.1:9","daemon","pair","--scope","observe"), {}),
+            (("daemon","pair","--scope","observe"), {"PILSNER_AGENT_ID":"agt_fixture"}),
+            (("daemon","pair","--scope","observe"), {"PILSNER_WORKSPACE_ID":"ws_fixture"}),
+            (("daemon","pair","--scope","observe"), {"PILSNER_AGENT_SERVER_ID":"srv_fixture"}),
+            (("daemon","pair","--scope","observe","--relay"), {}),
+        ]:
+            error=invoke(host,*unsafe_args,fails=True,environment=bindings)
+            assert "pilsner-invite-v1." not in error
+        offer=invoke(host,"daemon","pair","--scope","observe","--ttl","300")
+        assert offer["scope"]=="observe" and offer["validForSeconds"]==300
+        invite=offer["invitation"]
+        assert invite.startswith("pilsner-invite-v1.")
+        assert config.read_bytes()==before
         locator="ws://127.0.0.1:1/private-fixture-locator"
         error=invoke(device,"host","add",locator,"--name","reader",fails=True)
         assert "one-time invitation on standard input" in error and locator not in error
@@ -45,7 +67,9 @@ with tempfile.TemporaryDirectory(prefix="pilsner-links-") as temp:
         host_id=link["id"]
         assert invoke(device,"host","status",host_id)["serverId"]==status["serverId"]
         assert invoke(device,"host","inspect",host_id)==added
-        replacement=invoke(host,"host","invite","--interact")["invitation"]
+        replacement_raw=invoke(host,"daemon","pair","--scope","interact",raw=True)
+        replacement=replacement_raw.strip()
+        assert replacement_raw==replacement + "\n" and replacement.startswith("pilsner-invite-v1.")
         error=invoke(device,"host","add","--name","replacement","--label","would replace",
                      "--meta","stage=changed",data=replacement,fails=True)
         assert "already registered" in error and replacement not in error
@@ -82,6 +106,10 @@ with tempfile.TemporaryDirectory(prefix="pilsner-links-") as temp:
         (device/"config.json").write_text('{"listen":"127.0.0.1:0"}')
         invoke(device,"daemon","start")
         viewer_active=True
+        relayless=(device/"config.json").read_bytes()
+        assert "configured Pilsner relay" in invoke(device,"daemon","pair","--scope","observe",fails=True)
+        assert (device/"config.json").read_bytes()==relayless
+        assert not (device/"identities/links/owner.db").exists()
         invoke(host,"daemon","restart")
         invoke(device,"daemon","restart")
         directory=invoke(device,"rpc","host.directory","{}")
@@ -107,7 +135,7 @@ with tempfile.TemporaryDirectory(prefix="pilsner-links-") as temp:
         assert paired["id"]==host_id and paired["scope"]=="interact"
         assert paired["device_id"]!=link["device_id"]
         assert invoke(device,"host","inspect",host_id)=={**paired,"metadata":{}}
-        print("PASS: authenticated host add, no implicit re-pair, metadata, disable/enable and rm")
+        print("PASS: local daemon pairing, scoped one-time invitations, metadata and disable/enable")
     finally:
         if viewer_active:invoke(device,"daemon","stop")
         if active:invoke(host,"daemon","stop")
