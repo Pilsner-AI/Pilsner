@@ -147,6 +147,7 @@ pub async fn launch(
     listener: Option<PermissionListener>,
 ) -> Result<ProviderRun, ProviderError> {
     crate::codex_controls::validate(&request)?;
+    crate::acp_selection::validate_boolean_options(&request)?;
     codex_instructions::validate(&request)?;
     crate::codex_schema::prepare(&mut request)?;
     request.provider.validate_prompt_images(&request.images)?;

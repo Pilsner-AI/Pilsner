@@ -1,10 +1,12 @@
-use crate::{LaunchRequest, ProviderError};
+use crate::{LaunchRequest, Provider, ProviderError};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 pub(crate) enum Control {
     Model,
     Mode,
     Thinking,
+    Boolean,
 }
 
 impl Control {
@@ -13,6 +15,7 @@ impl Control {
             Self::Model => "model",
             Self::Mode => "mode",
             Self::Thinking => "thought_level",
+            Self::Boolean => unreachable!("boolean settings have explicit IDs"),
         }
     }
     fn description(&self) -> &'static str {
@@ -20,6 +23,7 @@ impl Control {
             Self::Model => "ACP model selection",
             Self::Mode => "ACP mode selection",
             Self::Thinking => "ACP thinking selection",
+            Self::Boolean => "ACP boolean option",
         }
     }
 }
@@ -28,12 +32,13 @@ pub(crate) struct Selection {
     state: Value,
     index: usize,
     pending: Option<Pending>,
+    boolean_done: BTreeSet<String>,
 }
 
 struct Pending {
     id: u64,
     control: Control,
-    value: String,
+    value: Value,
     config_id: Option<String>,
 }
 
@@ -43,6 +48,7 @@ impl Selection {
             state: state.clone(),
             index: 0,
             pending: None,
+            boolean_done: BTreeSet::new(),
         }
     }
 
@@ -51,6 +57,9 @@ impl Selection {
         request: &LaunchRequest,
         session: &str,
     ) -> Result<Option<(u64, &'static str, Value)>, ProviderError> {
+        if let Some(setting) = self.next_boolean(request, session)? {
+            return Ok(Some(setting));
+        }
         while self.index < 3 {
             let index = self.index;
             self.index += 1;
@@ -99,6 +108,7 @@ impl Selection {
                     )
                 }),
                 Control::Thinking => None,
+                Control::Boolean => unreachable!("handled before standard controls"),
             };
             let (method, params, config_id, current) = if let Some((method, params, current)) = wire
             {
@@ -134,12 +144,70 @@ impl Selection {
             self.pending = Some(Pending {
                 id,
                 control,
-                value: value.clone(),
+                value: json!(value),
                 config_id,
             });
             return Ok(Some((id, method, params)));
         }
+        for (id, expected) in &request.acp_boolean_options {
+            if boolean_state(&self.state["configOptions"], id)? != *expected {
+                return Err(ProviderError::Protocol(
+                    "ACP changed a requested boolean option during setup".into(),
+                ));
+            }
+        }
         Ok(None)
+    }
+
+    // Apply explicitly authorized settings in the peer's advertised order,
+    // then resolve model/mode/thinking against the refreshed configuration.
+    fn next_boolean(
+        &mut self,
+        request: &LaunchRequest,
+        session: &str,
+    ) -> Result<Option<(u64, &'static str, Value)>, ProviderError> {
+        if self.boolean_done.len() == request.acp_boolean_options.len() {
+            return Ok(None);
+        }
+        let options = &self.state["configOptions"];
+        for id in request.acp_boolean_options.keys() {
+            boolean_state(options, id)?;
+        }
+        let options = options.as_array().expect("validated boolean settings");
+        for option in options {
+            let Some(config_id) = option["id"].as_str() else {
+                continue;
+            };
+            let Some(value) = request.acp_boolean_options.get(config_id) else {
+                continue;
+            };
+            if !self.boolean_done.insert(config_id.to_owned())
+                || option["currentValue"].as_bool() == Some(*value)
+            {
+                continue;
+            }
+            let id = 9 + self.boolean_done.len() as u64;
+            self.pending = Some(Pending {
+                id,
+                control: Control::Boolean,
+                value: json!(value),
+                config_id: Some(config_id.into()),
+            });
+            return Ok(Some((
+                id,
+                "session/set_config_option",
+                json!({
+                    "sessionId":session,"configId":config_id,"type":"boolean","value":value
+                }),
+            )));
+        }
+        Ok(None)
+    }
+
+    pub(crate) fn expects(&self, id: u64) -> bool {
+        self.pending
+            .as_ref()
+            .is_some_and(|pending| pending.id == id)
     }
 
     pub(crate) fn accept(&mut self, id: u64, response: &Value) -> Result<bool, ProviderError> {
@@ -156,15 +224,21 @@ impl Selection {
             let options = options.as_array().ok_or_else(|| {
                 ProviderError::Protocol("ACP returned malformed configuration options".into())
             })?;
-            if let Some(id) = pending.config_id
-                && !options
-                    .iter()
-                    .any(|opt| opt["id"] == id && opt["currentValue"] == pending.value)
-            {
-                return Err(ProviderError::Protocol(format!(
-                    "Provider did not apply {}",
-                    pending.control.description()
-                )));
+            if let Some(id) = pending.config_id {
+                let applied = if matches!(pending.control, Control::Boolean) {
+                    boolean_state(response.get("configOptions").expect("checked"), &id)
+                        .is_ok_and(|value| Some(value) == pending.value.as_bool())
+                } else {
+                    options
+                        .iter()
+                        .any(|opt| opt["id"] == id && opt["currentValue"] == pending.value)
+                };
+                if !applied {
+                    return Err(ProviderError::Protocol(format!(
+                        "Provider did not apply {}",
+                        pending.control.description()
+                    )));
+                }
             }
             self.state["configOptions"] = Value::Array(options.clone());
         } else if pending.config_id.is_some() {
@@ -175,6 +249,45 @@ impl Selection {
         }
         Ok(true)
     }
+}
+
+pub(crate) fn validate_boolean_options(request: &LaunchRequest) -> Result<(), ProviderError> {
+    if request.acp_boolean_options.is_empty() {
+        return Ok(());
+    }
+    if request.provider != Provider::Acp {
+        return Err(ProviderError::Unsupported("ACP boolean options"));
+    }
+    if request.acp_boolean_options.len() > 16
+        || !request
+            .acp_boolean_options
+            .keys()
+            .all(|id| valid(id) && id.trim() == id)
+    {
+        return Err(ProviderError::Protocol(
+            "Invalid ACP boolean options".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn boolean_state(options: &Value, id: &str) -> Result<bool, ProviderError> {
+    let mut matching = options
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|option| option["id"] == id);
+    let option = matching
+        .next()
+        .ok_or(ProviderError::Unsupported("ACP boolean option"))?;
+    if matching.next().is_some() || option["type"] != "boolean" {
+        return Err(ProviderError::Protocol(
+            "ACP option is not an unambiguous boolean".into(),
+        ));
+    }
+    option["currentValue"]
+        .as_bool()
+        .ok_or_else(|| ProviderError::Protocol("ACP returned an invalid boolean option".into()))
 }
 
 fn valid(value: &str) -> bool {

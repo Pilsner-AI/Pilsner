@@ -185,6 +185,51 @@ elif provider == "acp" and os.environ.get("ACP_THINKING_SELECTOR_FIXTURE"):
     req = read()
     assert req["method"] == "session/prompt"
     response(req, {"stopReason": "end_turn"})
+elif provider == "acp" and os.environ.get("ACP_BOOLEAN_FIXTURE"):
+    scenario = os.environ["ACP_BOOLEAN_FIXTURE"]
+    fast = {"type": "boolean", "id": "fast", "currentValue": False}
+    other = {"type": "boolean", "id": "another", "currentValue": True}
+    options = [fast, other]
+    if scenario == "ambiguous":
+        options.append({"type": "select", "id": "fast", "currentValue": "false"})
+    if scenario == "bad-advertisement":
+        fast["currentValue"] = "false"
+    req = read()
+    assert req["method"] == "initialize"
+    response(req, {"protocolVersion": 1})
+    req = read()
+    assert req["method"] == "session/new"
+    response(req, {"sessionId": "boolean-fixture", "configOptions": options})
+    if scenario in ("ambiguous", "unadvertised", "bad-advertisement"):
+        assert not sys.stdin.readline()
+        sys.exit(0)
+    else:
+        req = read()
+        assert req["method"] == "session/set_config_option"
+        assert req["params"] == {"sessionId": "boolean-fixture", "configId": "fast",
+                                 "type": "boolean", "value": True}
+        if scenario == "rejected":
+            out({"jsonrpc":"2.0","id":req["id"],"error":{"code":-32602,"message":"private fixture detail"}})
+        else:
+            fast["currentValue"] = "true" if scenario == "bad-ack" else True
+            response(req, {"configOptions": options})
+        if scenario in ("bad-ack", "rejected"):
+            assert not sys.stdin.readline()
+            sys.exit(0)
+        req = read()
+        assert req["id"] > 10 and req["method"] == "session/set_config_option"
+        assert req["params"] == {"sessionId": "boolean-fixture", "configId": "another",
+                                 "type": "boolean", "value": False}
+        other["currentValue"] = False
+        if scenario == "invalidates-first":
+            fast["currentValue"] = False
+        response(req, {"configOptions": options})
+        if scenario == "invalidates-first":
+            assert not sys.stdin.readline()
+            sys.exit(0)
+        req = read()
+        assert req["method"] == "session/prompt"
+        response(req, {"stopReason": "end_turn"})
 elif provider == "acp" and os.environ.get("ACP_SELECTION_FIXTURE"):
     scenario = os.environ["ACP_SELECTION_FIXTURE"]
     req = read()

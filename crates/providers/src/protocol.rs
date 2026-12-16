@@ -486,6 +486,20 @@ impl Session {
                 return Ok(None);
             }
         }
+        if !codex && id >= 10 {
+            if let Some(selection) = self.acp_selection.as_mut()
+                && selection.expects(id)
+            {
+                if error {
+                    return Err(ProviderError::Protocol(
+                        "ACP rejected a boolean option".into(),
+                    ));
+                }
+                selection.accept(id, &frame["result"])?;
+                self.advance_acp_selection(next)?;
+            }
+            return Ok(None);
+        }
         if id >= 10 {
             self.finish_control(
                 id,

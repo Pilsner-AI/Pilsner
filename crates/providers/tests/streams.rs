@@ -681,6 +681,68 @@ async fn acp_prefers_thinking_levels_and_still_routes_legacy_toggles() {
 }
 
 #[tokio::test]
+async fn typed_acp_booleans_require_advertisement_and_acknowledgment_before_prompt() {
+    let cwd = TempDir::new().unwrap();
+    for (scenario, error) in [
+        ("ok", None),
+        ("ambiguous", Some("not an unambiguous boolean")),
+        ("unadvertised", Some("does not support ACP boolean option")),
+        ("bad-advertisement", Some("invalid boolean option")),
+        ("bad-ack", Some("did not apply ACP boolean option")),
+        ("rejected", Some("rejected a boolean option")),
+        (
+            "invalidates-first",
+            Some("changed a requested boolean option"),
+        ),
+    ] {
+        let mut req = request(Provider::Acp, cwd.path(), "hello");
+        req.env
+            .insert("ACP_BOOLEAN_FIXTURE".into(), scenario.into());
+        req.acp_boolean_options = [
+            ("fast".into(), true),
+            (
+                if scenario == "unadvertised" {
+                    "missing"
+                } else {
+                    "another"
+                }
+                .into(),
+                false,
+            ),
+        ]
+        .into();
+        let mut run = launch(req).await.unwrap();
+        let terminal = timeout(Duration::from_secs(5), async {
+            loop {
+                let event = run.events.recv().await.unwrap();
+                if event.is_terminal() {
+                    break event;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        if let Some(expected) = error {
+            assert!(
+                matches!(&terminal, ProviderEvent::Failed { message }
+                if message.contains(expected) && !message.contains("private fixture detail")),
+                "{scenario}: {terminal:?}"
+            );
+        } else {
+            assert_eq!(terminal, ProviderEvent::Completed);
+        }
+    }
+
+    let mut req = request(Provider::Claude, cwd.path(), "not launched");
+    req.command = Some("/nonexistent-fixture".into());
+    req.acp_boolean_options.insert("fast".into(), true);
+    assert!(matches!(
+        launch(req).await,
+        Err(pilsner_providers::ProviderError::Unsupported(_))
+    ));
+}
+
+#[tokio::test]
 async fn shared_thinking_preference_reaches_native_transport_or_fails_without_prompt() {
     let cwd = TempDir::new().unwrap();
     for (provider, scenario) in [

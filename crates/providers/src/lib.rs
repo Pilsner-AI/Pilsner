@@ -105,6 +105,8 @@ pub struct LaunchRequest {
     pub model: Option<String>,
     /// Native preferences used only by the ACP adapter.
     pub acp_mode: Option<String>,
+    /// Explicitly authorized native boolean settings, keyed by their advertised ACP IDs.
+    pub acp_boolean_options: BTreeMap<String, bool>,
     pub thinking_option_id: Option<String>,
     /// Profile arguments for OpenCode inventory, without run-only mode flags.
     pub opencode_model_probe_args: Option<Vec<String>>,
@@ -135,6 +137,7 @@ impl LaunchRequest {
             images: Vec::new(),
             model: None,
             acp_mode: None,
+            acp_boolean_options: BTreeMap::new(),
             thinking_option_id: None,
             opencode_model_probe_args: None,
             codex_plan_mode: None,
