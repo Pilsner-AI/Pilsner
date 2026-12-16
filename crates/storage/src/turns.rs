@@ -36,6 +36,40 @@ pub(super) fn append(tx: &Transaction<'_>, agent: &str, kind: &str, data: &Value
     Ok(event)
 }
 
+fn raise_turn_attention(tx: &Transaction<'_>, agent: &str, reason: &str, at: &str) -> Result<()> {
+    tx.execute(
+        "UPDATE agents SET attention_reason=?2, attention_at=?3
+         WHERE id=?1 AND archived=0 AND internal=0 AND background=0
+           AND EXISTS(SELECT 1 FROM workspaces WHERE id=agents.workspace_id AND archived=0)
+           AND (attention_reason IS NULL OR (attention_reason='finished' AND ?2='error'))",
+        params![agent, reason, at],
+    )?;
+    Ok(())
+}
+
+fn settle_unclaimed(tx: &Transaction<'_>, agent: &str, publish_finish: bool) -> Result<bool> {
+    let waiting: Option<Option<String>> = tx
+        .query_row(
+            "SELECT deferred_finish_at FROM agents WHERE id=?1 AND status='initializing'
+             AND NOT EXISTS(SELECT 1 FROM queue WHERE agent_id=?1
+                 AND (dispatch='started' OR (held=0 AND dispatch IN ('pending','steering'))))",
+            [agent],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(finished_at) = waiting else {
+        return Ok(false);
+    };
+    tx.execute(
+        "UPDATE agents SET status='idle', deferred_finish_at=NULL WHERE id=?1",
+        [agent],
+    )?;
+    if publish_finish && let Some(finished_at) = finished_at {
+        raise_turn_attention(tx, agent, "finished", &finished_at)?;
+    }
+    Ok(true)
+}
+
 impl Store {
     pub fn is_scheduled_turn(&self, workspace: &str, agent: &str, message: &str) -> Result<bool> {
         Ok(self.0.prepare_cached(
@@ -423,7 +457,7 @@ impl Store {
         msg: &str,
         change: &str,
         text: Option<&str>,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         self.queue_revision(agent)?;
         let tx = self.0.transaction()?;
         ensure!(
@@ -431,13 +465,14 @@ impl Store {
                 .exists(params![agent, msg])?,
             "message is no longer queued"
         );
-        match change {
+        let settled = match change {
             "edit" => {
                 let text = text
                     .filter(|v| !v.trim().is_empty())
                     .context("empty prompt")?;
                 tx.execute("UPDATE queue SET prompt=?1 WHERE id=?2", params![text, msg])?;
                 prompt_parts::check_budget(&tx, agent)?;
+                false
             }
             "remove" => {
                 tx.execute(
@@ -445,7 +480,7 @@ impl Store {
                     [msg],
                 )?;
                 tx.execute("DELETE FROM queue WHERE id=?1", [msg])?;
-                tx.execute("UPDATE agents SET status='idle' WHERE id=?1 AND status='initializing' AND NOT EXISTS(SELECT 1 FROM queue WHERE agent_id=?1 AND held=0 AND dispatch != 'imported')",[agent])?;
+                settle_unclaimed(&tx, agent, true)?
             }
             "promote" => {
                 tx.execute("UPDATE queue SET ordinal=(SELECT min(ordinal) FROM queue)-1,held=0 WHERE id=?1",[msg])?;
@@ -453,21 +488,31 @@ impl Store {
                     "UPDATE agents SET status='initializing' WHERE id=?1 AND status!='running'",
                     [agent],
                 )?;
+                false
             }
             _ => anyhow::bail!("unknown queue action"),
-        }
+        };
         tx.commit()?;
+        Ok(settled)
+    }
+    pub fn hold(&mut self, agent: &str) -> Result<bool> {
+        self.hold_pending(agent, true)
+    }
+
+    pub fn hold_for_close(&mut self, agent: &str) -> Result<()> {
+        self.hold_pending(agent, false)?;
         Ok(())
     }
-    pub fn hold(&mut self, agent: &str) -> Result<()> {
+
+    fn hold_pending(&mut self, agent: &str, publish_finish: bool) -> Result<bool> {
         let tx = self.0.transaction()?;
         tx.execute(
             "UPDATE queue SET held=1 WHERE agent_id=?1 AND dispatch='pending' AND held=0",
             [agent],
         )?;
-        tx.execute("UPDATE agents SET status='idle' WHERE id=?1 AND status='initializing' AND NOT EXISTS(SELECT 1 FROM queue WHERE agent_id=?1 AND dispatch='started')", [agent])?;
+        let settled = settle_unclaimed(&tx, agent, publish_finish)?;
         tx.commit()?;
-        Ok(())
+        Ok(settled)
     }
 
     pub fn next_pending(&self, agent: &str) -> Result<Option<String>> {
@@ -565,7 +610,10 @@ impl Store {
             "UPDATE send_outcomes SET state='running' WHERE message_id=?1",
             [&msg],
         )?;
-        tx.execute("UPDATE agents SET status='running' WHERE id=?1", [agent])?;
+        tx.execute(
+            "UPDATE agents SET status='running', deferred_finish_at=NULL WHERE id=?1",
+            [agent],
+        )?;
         let mut data = json!({"text":text,"clientMessageId":client_id});
         if let Some(sender) = &parts.sender {
             data["sender"] = sender.clone();
@@ -711,7 +759,7 @@ impl Store {
                     tx.execute("UPDATE queue SET held=1,dispatch='pending' WHERE agent_id=?1 AND (dispatch='steering' OR (dispatch='pending' AND held=0))", [agent])?;
                 }
                 let next = tx
-                    .prepare("SELECT 1 FROM queue WHERE agent_id=?1 AND held=0")?
+                    .prepare("SELECT 1 FROM queue WHERE agent_id=?1 AND held=0 AND dispatch IN ('pending','steering')")?
                     .exists([agent])?;
                 let status = if next {
                     "initializing"
@@ -720,9 +768,11 @@ impl Store {
                 } else {
                     "idle"
                 };
+                let deferred = (started && next && kind == "completed").then_some(&ev.at);
                 tx.execute(
-                    "UPDATE agents SET status=?1 WHERE id=?2",
-                    params![status, agent],
+                    "UPDATE agents SET status=?1, deferred_finish_at=
+                         CASE WHEN ?3 THEN deferred_finish_at ELSE ?4 END WHERE id=?2",
+                    params![status, agent, kind == "completed" && !started, deferred],
                 )?;
                 // A stopped turn counts as finished once it actually ran. A ready
                 // continuation or a restart repair does not publish an unread finish.
@@ -733,13 +783,7 @@ impl Store {
                     _ => None,
                 };
                 if let Some(reason) = reason {
-                    tx.execute(
-                        "UPDATE agents SET attention_reason=?2, attention_at=?3
-                         WHERE id=?1 AND archived=0 AND internal=0 AND background=0
-                           AND EXISTS(SELECT 1 FROM workspaces WHERE id=agents.workspace_id AND archived=0)
-                           AND (attention_reason IS NULL OR (attention_reason='finished' AND ?2='error'))",
-                        params![agent, reason, ev.at],
-                    )?;
+                    raise_turn_attention(&tx, agent, reason, &ev.at)?;
                 }
             }
             _ => {}
@@ -818,7 +862,7 @@ impl Store {
         )?;
         ensure!(
             tx.execute(
-                "UPDATE agents SET status='closed' WHERE id=?1 AND internal=0",
+                "UPDATE agents SET status='closed', deferred_finish_at=NULL WHERE id=?1 AND internal=0",
                 [agent]
             )? == 1,
             "unknown agent"

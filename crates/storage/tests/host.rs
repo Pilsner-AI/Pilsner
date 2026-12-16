@@ -527,6 +527,78 @@ fn automatic_attention_waits_for_ready_follow_ups_and_replacements() -> anyhow::
 }
 
 #[test]
+fn deferred_attention_is_published_when_the_last_follow_up_is_removed() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("host.db");
+    let mut db = Store::open(&path)?;
+    let id = prepare(&mut db)?.id;
+    assert!(db.claim(&id)?.is_some());
+    let (first, _) = db.enqueue(&id, "follow-up-first", "First")?;
+    let (last, _) = db.enqueue(&id, "follow-up-last", "Last")?;
+    let done = db.record(&id, "completed", json!({}))?;
+    assert!(!db.update_pending(&id, &first, "remove", None)?);
+    assert_eq!(db.agent(&id)?.status, "initializing");
+    assert!(db.agent(&id)?.attention_reason.is_none());
+    drop(db);
+
+    let mut db = Store::open(&path)?;
+    assert!(db.update_pending(&id, &last, "remove", None)?);
+    let agent = db.agent(&id)?;
+    assert_eq!(agent.status, "idle");
+    assert_eq!(agent.attention_reason.as_deref(), Some("finished"));
+    assert_eq!(agent.attention_timestamp.as_deref(), Some(done.at.as_str()));
+
+    db.clear_agent_attention(std::slice::from_ref(&id), &[])?;
+    let (fresh, _) = db.enqueue(&id, "fresh", "Fresh")?;
+    assert!(db.update_pending(&id, &fresh, "remove", None)?);
+    assert!(db.agent(&id)?.attention_reason.is_none());
+    Ok(())
+}
+
+#[test]
+fn deferred_attention_is_consumed_by_stop_but_discarded_by_close_and_recovery() -> anyhow::Result<()>
+{
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("host.db");
+    let mut db = Store::open(&path)?;
+    let id = prepare(&mut db)?.id;
+    assert!(db.claim(&id)?.is_some());
+    let (saved, _) = db.enqueue(&id, "after-stop", "Later")?;
+    db.record(&id, "completed", json!({}))?;
+    assert!(db.hold(&id)?);
+    assert_eq!(db.agent(&id)?.attention_reason.as_deref(), Some("finished"));
+    db.clear_agent_attention(std::slice::from_ref(&id), &[])?;
+    assert!(!db.hold(&id)?);
+    assert!(db.agent(&id)?.attention_reason.is_none());
+    assert!(!db.update_pending(&id, &saved, "promote", None)?);
+    assert!(db.hold(&id)?);
+    assert!(db.agent(&id)?.attention_reason.is_none());
+
+    let start_and_defer =
+        |db: &mut Store, start: &str, follow_up: &str| -> anyhow::Result<String> {
+            db.enqueue(&id, start, "Start")?;
+            assert!(db.claim(&id)?.is_some());
+            let (waiting, _) = db.enqueue(&id, follow_up, "Follow")?;
+            db.record(&id, "completed", json!({}))?;
+            Ok(waiting)
+        };
+    start_and_defer(&mut db, "before-close", "discard-on-close")?;
+    db.hold_for_close(&id)?;
+    db.close_agent(&id)?;
+    assert!(db.agent(&id)?.attention_reason.is_none());
+
+    let waiting = start_and_defer(&mut db, "before-restart", "discard-on-restart")?;
+    drop(db);
+    let mut db = Store::open(&path)?;
+    assert_eq!(db.recover()?, 1);
+    assert!(db.agent(&id)?.attention_reason.is_none());
+    assert!(!db.update_pending(&id, &waiting, "promote", None)?);
+    assert!(db.hold(&id)?);
+    assert!(db.agent(&id)?.attention_reason.is_none());
+    Ok(())
+}
+
+#[test]
 fn automatic_attention_ignores_background_and_restart_repairs() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("host.db");
