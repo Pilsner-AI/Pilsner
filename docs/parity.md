@@ -16,7 +16,10 @@ are out of scope; stock capabilities remain required.
 `python3 -B tests/project_clone_journey.py target/debug/pilsner` checks
 the CLI and graphical GitHub clone contracts against a disposable Git
 repository. `apps/workspace/scripts/smoke-project-onboarding.mjs` uses the
-real browser flow with a local substitute for GitHub. The public GitHub
+real browser flow with local substitutes for Git and GitHub CLI. It covers
+both pasted URLs and selecting a private SSH result after search.
+`cargo test -p pilsner-daemon --test project_repository_picker` checks the
+wire statuses and ensures denied or disabled requests start no tool. The public GitHub
 host allowlist is narrower than Paseo's general Git URL parsing. Live
 repository access and native OS coverage remain release checks.
 

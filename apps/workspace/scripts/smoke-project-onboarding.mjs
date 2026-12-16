@@ -55,10 +55,26 @@ writeFileSync(join(tools, "git"), `#!/usr/bin/env python3
 import os, sys
 args = sys.argv[1:]
 if "clone" in args:
-    assert args[-4:] == ["clone", "--", "${remote}", "."]
+    assert args[-4:] in (["clone", "--", "${remote}", "."],
+                         ["clone", "--", "git@github.com:fixture/atlas-guide.git", "."])
     args[-2] = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "sample-source")
     os.environ["GIT_ALLOW_PROTOCOL"] = "file"
 os.execv("/usr/bin/git", ["git", *args])
+`, { mode: 0o700 });
+writeFileSync(join(tools, "gh"), `#!/usr/bin/python3
+import json, sys
+args = sys.argv[1:]
+if args[:2] == ["config", "get"]:
+    print("ssh")
+elif args[:2] == ["repo", "list"]:
+    print(json.dumps([dict(id="R_recent",name="recent",nameWithOwner="fixture/recent",
+        isPrivate=False,description="Recently updated",updatedAt="2026-01-01T00:00:00Z")]))
+elif args[:2] == ["search", "repos"]:
+    items = [dict(id=17,name="atlas-guide",fullName="fixture/atlas-guide",
+        isPrivate=True,description="Map guide",updatedAt="2026-01-02T00:00:00Z")]
+    print(json.dumps(items if "guide" in args else []))
+else:
+    sys.exit(1)
 `, { mode: 0o700 });
 writeFileSync(join(home, "password"), password, { mode: 0o600 });
 writeFileSync(
@@ -66,6 +82,7 @@ writeFileSync(
   JSON.stringify({
     listen: "127.0.0.1:0",
     passwordFile: join(home, "password"),
+    forge: { allowNetwork: true, gh: join(tools, "gh") },
     providers: Object.fromEntries(
       ["claude", "codex", "copilot", "omp", "opencode", "pi"].map((id) => [
         id,
@@ -228,6 +245,7 @@ try {
   assert.deepEqual(cli("project", "list").map(({ id }) => id), [id]);
   await page.locator('[data-testid="sidebar-add-project"]:visible').click();
   await page.getByTestId("add-project-flow-tab-clone").click();
+  await expect(flow.getByText("fixture/recent", { exact: true })).toBeVisible();
   await pathField.fill(remote);
   await expect(page.getByTestId("add-project-flow-location")).toContainText("atlas-web");
   await page.getByTestId("add-project-flow-submit").click();
@@ -245,11 +263,24 @@ try {
   await page.reload();
   await expect(clonedRow).toHaveCount(1);
   assert.equal(messages(sent, "project.github.clone.request").length, 1);
+  await page.locator('[data-testid="sidebar-add-project"]:visible').click();
+  await page.getByTestId("add-project-flow-tab-clone").click();
+  await pathField.fill("guide");
+  const match = flow.getByText("fixture/atlas-guide", { exact: true });
+  await expect(match).toHaveCount(1);
+  await match.click();
+  await expect(page.getByTestId("add-project-flow-location")).toContainText("atlas-guide");
+  await page.getByTestId("add-project-flow-submit").click();
+  const picked = await waitFor(() => messages(sent, "project.github.clone.request")[1]);
+  assert.equal(picked.repo, "git@github.com:fixture/atlas-guide.git");
+  await expect(page.locator('[data-testid^="sidebar-project-row-"]:visible')
+    .filter({ hasText: "atlas-guide" })).toHaveCount(1);
+  assert.equal(readFileSync(join(root, "atlas-guide", "README.md"), "utf8"), "Atlas fixture\n");
   assert.deepEqual(cli("workspace", "list").map(({ id }) => id), [workspaceId]);
   assert.equal(messages(sent, "agent.create.request").length, 0);
   assert.equal(messages(sent, "create_agent_request").length, 0);
   assert.deepEqual(errors, []);
-  console.log("PASS: Chromium registers a path, opens a blank workspace and clones a project once across reload.");
+  console.log("PASS: Chromium registers a path, opens a blank workspace and clones via URL and the GitHub picker.");
 } catch (error) {
   console.error("Browser errors:", errors);
   console.error("Observed protocol:", sent.map(({ message }) => message.type).slice(-30));

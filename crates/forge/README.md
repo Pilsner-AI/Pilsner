@@ -49,6 +49,15 @@ pinned upstream forge contracts in [upstream.md](../../docs/upstream.md).
 default to false; without network opt-in the bridge runs no tools at all.
 Paths and settings should come from operator configuration.
 
+For the project picker, call `github_repositories(host_home, query, limit)`
+only after authorizing access to the host-wide GitHub account. It needs
+`allowNetwork: true` and an explicit `gh` path. An empty query lists recent
+repositories. Searches rank private results first and respect explicit
+visibility filters. The bridge deduplicates matches and constructs URLs
+from validated GitHub names using the configured HTTPS or SSH preference.
+All commands in a search share one timeout. This operation neither reads
+the current checkout's remote nor starts a clone.
+
 Have the host authenticate the caller and resolve the registered workspace
 directory, then pass that path to `handle_wire(cwd, inner_message)`. The
 returned JSON already includes the outer session envelope. Supported reads

@@ -122,6 +122,22 @@ impl ForgeBridge {
         })
     }
 
+    pub fn repository_search_enabled(&self) -> bool {
+        self.network && self.client.tools.gh.is_some()
+    }
+
+    pub async fn github_repositories(
+        &self,
+        cwd: &Path,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<Value>, crate::RepositorySearchError> {
+        if !self.network {
+            return Err(crate::RepositorySearchError::Disabled);
+        }
+        crate::repository_search::search(&self.client, cwd, query, limit).await
+    }
+
     pub async fn watch_repository(&self, cwd: &Path) -> Result<Repository> {
         self.client
             .discover(cwd)

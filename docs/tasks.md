@@ -9,7 +9,9 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | --- | --- | --- | --- |
 | M5.05 Manual project inputs | Pending | Coordinator | Project discovery, revision-pinned answers, standalone shadowing, dispatch-only fallback, cancellation and replay passed locally. Dynamic routing and live qualification remain. |
 | M2.01, M2.17 Project clone | Pending | Coordinator | Linux CLI, wire, Chromium, policy denial, disconnect, graceful shutdown and replay passed using local Git. Verify live GitHub, more remotes and native platforms. |
-| M2.01, M2.20 Repository picker | Active | Coordinator | Use the configured forge bridge for recent and matching GitHub repositories. Exercise the graphical path, no-network default and policy denial. |
+| M2.01, M2.20 Repository picker | Pending | Coordinator | Recent repositories, search, SSH selection, private ranking and denial passed on Linux with synthetic gh. Qualify a live test account and native clients. |
+| M2.05, M2.17 Agent reload | Active | Coordinator, CLI and journey workers | Interrupt once, hold queued work and recover the session and timeline through CLI and graphical refresh. Test scoped selection, concurrent requests and restart. |
+| M0.08 Clone CI routing | Active | Coordinator | Run 49847728216 used a Rust-only image without Node. The corrected route and clone journey passed locally in clone-ci-routing-01.log; verify the next main run. |
 | M5.16 Hub CLI | Pending | Coordinator | Local sign-in, interactive runs, guided mode selection, exact connector grants and restart passed. Qualify native providers, legacy workflows and live services. |
 | M5.03, M5.04 Hub enrollment | Pending | Coordinator | One-use tokens, permission revisions, job interruption, stale connector exit and lost replies passed on Linux. Qualify remote targets, upstream daemon socket and other OS credential stores. |
 | M5.05 Public API | Pending | Coordinator | Project model, mode and thinking choices passed across revisions, restart and dispatch on SQLite and PostgreSQL. Provider-backed resource discovery remains open. |
@@ -18,7 +20,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M3.11 Terminal attention | Pending | Coordinator | Linux controlled PTYs and surviving worker passed. Verify installed provider hooks, other native platforms and OS notifications. |
 | M0.09 Dependency remediation | Active | Coordinator | At 62bcd51, 40 alerts remain, 22 high from tar. Keep #67 and #40/#41 unmerged pending compatible parent and client upgrades. |
 | M3.18 Project icons | Pending | Coordinator | Automatic revision, cached absence, paired bytes, custom priority and restart passed. Verify larger trees, mobile UI and remaining formats. |
-| M9.10 Community export | Active | Coordinator | Export 47 at ee76e8a passed: 521 tests, 65 journeys and 6,724 source checksums. Repeat after clone support. |
+| M9.10 Community export | Active | Coordinator | Export 48 at 73aadf8 passed: 529 tests, 66 journeys and 6,731 source checksums. Repeat with the repository picker. |
 | M2.01 Graphical project registration | Pending | Coordinator | Exact roots, concurrent registration, Git initialization, pasted GitHub URL and policy replay passed. Desktop folder dialog, other platforms and live qualification remain. |
 | M2.19, M3.18 Project settings | Pending | Coordinator | Linux Chromium and Rust checks passed. Verify mobile and other native platforms. |
 | M2.01 Project suggestions | Pending | Coordinator | Opt-in Unix Codex snapshot passed. Other providers, native catalogs and non-Unix hosts remain open. |

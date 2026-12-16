@@ -52,6 +52,19 @@ creation returns `registration_failed` and requires inspection. A new request
 against an existing child returns `directory_exists`. The daemon rechecks
 current authorization even for completed receipts.
 
+`workspaceGithubRepositorySearch` advertises the GitHub picker when cloning
+is supported, the host has enabled forge networking and configured `gh`,
+and the session can inspect both projects and the host's forge account.
+Organization and paired-device sessions cannot browse that account.
+Send `workspace.github.search_repositories.request` with `requestId`,
+`query` (up to 512 bytes; empty for recent repositories) and optional
+`limit` (1–50, default 20). The corresponding `.response` includes
+`repositories`, `available`, `error` and a status of `success`, `unavailable`,
+`unauthenticated` or `error`. Invalid, denied and busy requests get
+`rpc_error`. At most four searches run concurrently on a host. A changed
+forge configuration or revoked authority invalidates an in-flight result.
+Selecting an entry supplies its `cloneUrl` to the separate clone operation.
+
 `projectGithubClone` advertises `project.github.clone.request`. Send
 `repo`, `targetDirectory`, `requestId` and, for an owner/name shorthand,
 `cloneProtocol` (`https` or `ssh`). GitHub HTTPS, SCP-style SSH, SSH URLs

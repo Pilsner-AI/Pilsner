@@ -17,6 +17,7 @@ mod project_config;
 mod project_icons;
 mod project_suggestions;
 mod queue;
+mod repository_picker;
 mod schedules;
 mod subscriptions;
 mod timeline;
@@ -293,6 +294,11 @@ async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<Admission> {
     }
     if crate::project_clone::SUPPORTED {
         features["projectGithubClone"] = Value::Bool(true);
+        if host.config.read().await.forge.repository_search_enabled()
+            && repository_picker::allowed(host, origin, session.as_deref())
+        {
+            features["workspaceGithubRepositorySearch"] = Value::Bool(true);
+        }
     }
     let capabilities = json!({"voice":{
         "dictation":{"enabled":dictation,"reason":if dictation {""} else {"Dictation is not configured"}},
@@ -1114,6 +1120,14 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                                     if send(&mut ws,reply).await.is_err(){break;}
                                 } else {
                                     project_requests.spawn(project_icons::reply(h.clone(), principal.clone(), m.clone(), icon_snapshots.clone()));
+                                }
+                                continue;
+                            }
+                            Some(repository_picker::REQUEST) => {
+                                if let Some(reply) = repository_picker::reject(m, text.len(), project_requests.len()) {
+                                    if send(&mut ws,reply).await.is_err(){break;}
+                                } else {
+                                    project_requests.spawn(repository_picker::reply(h.clone(), principal.clone(), m.clone()));
                                 }
                                 continue;
                             }

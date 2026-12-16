@@ -10548,7 +10548,10 @@
     "test": "Browser scenario",
     "evidence": [
       "apps/workspace/scripts/smoke-project-onboarding.mjs",
-      "tests/project_clone_journey.py"
+      "tests/project_clone_journey.py",
+      "crates/daemon/src/wire/repository_picker.rs",
+      "crates/forge/src/repository_search.rs",
+      "crates/daemon/tests/project_repository_picker.rs"
     ]
   },
   {
@@ -12146,9 +12149,14 @@
     "capability": "workspace.github.search_repositories.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "crates/daemon/src/wire/repository_picker.rs",
+      "crates/forge/src/repository_search.rs",
+      "crates/daemon/tests/project_repository_picker.rs",
+      "apps/workspace/scripts/smoke-project-onboarding.mjs"
+    ]
   },
   {
     "id": "WIRE-49187A599E4E",
@@ -13685,9 +13693,14 @@
     "capability": "workspace.github.search_repositories.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "crates/daemon/src/wire/repository_picker.rs",
+      "crates/forge/src/repository_search.rs",
+      "crates/daemon/tests/project_repository_picker.rs",
+      "apps/workspace/scripts/smoke-project-onboarding.mjs"
+    ]
   },
   {
     "id": "WIRE-8CAA34FF4589",

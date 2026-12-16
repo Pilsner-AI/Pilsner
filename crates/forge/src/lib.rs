@@ -5,6 +5,7 @@ mod model;
 mod parse;
 mod read;
 mod remote;
+mod repository_search;
 mod watch;
 pub use watch::{WatchAddress, WatchCheckState, WatchSnapshot, WatchStatus};
 
@@ -14,6 +15,7 @@ pub use model::{
     ReviewDecision, SafeAction, State,
 };
 pub use remote::{Forge, Hosts, Repository};
+pub use repository_search::RepositorySearchError;
 
 use anyhow::{Context, Result, ensure};
 use command::{Output, run};

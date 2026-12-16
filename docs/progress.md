@@ -5,6 +5,25 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Community export 48 at 73aadf8 passed 529 Rust tests with 22 opt-in skips,
+66 offline journeys (including the graphical clone wire), 28 independent
+manifests and 6,731 source checksums. See community-48-73aadf8.log.
+
+The Linux repository picker passed 17 Rust checks, including three daemon
+socket tests, six separate managed-host tests, formatting and strict Clippy.
+Chromium displayed recent repositories, found a private match once and
+registered its SSH clone alongside a pasted HTTPS URL. Synthetic GitHub CLI
+responses covered signed-out, missing, disabled, failed and successful
+lookups. Denied and disabled requests launched no tool. See
+repo-picker-01.log, repo-picker-managed-01.log and repo-picker-browser-01.log.
+No live account was used.
+
+GitHub run 49847728216 failed in core because the clone journey needs Node
+for its graphical socket. Commit 1a48970 routes it to the browser image;
+the independent Community job retains the same journey. Routing tests,
+both shell syntax checks and the complete offline clone journey passed in
+clone-ci-routing-01.log.
+
 Linux GitHub cloning passed with a disposable local Git repository.
 The CLI and graphical protocol exercised shorthand HTTPS and SSH, pasted
 URLs, replay across restart, changed-key conflict, existing files, failure

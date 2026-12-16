@@ -461,6 +461,7 @@ fn classify(method: &str) -> Option<Action> {
         | "forge.list"
         | "forge.current"
         | "forge.inspect"
+        | "workspace.github.search_repositories.request"
         | "checkout_pr_status_request"
         | "pull_request_timeline_request"
         | "forge.search.request"
@@ -640,6 +641,7 @@ mod tests {
     fn automation_workspace_tools_inherit_the_existing_read_and_write_policy() {
         for method in [
             "workspace.discover",
+            "workspace.github.search_repositories.request",
             "provider.diagnostic",
             "provider_diagnostic_request",
             "provider.installation.inspect.request",
