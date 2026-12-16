@@ -347,3 +347,129 @@ fn postgres_v5_preserves_trigger_revisions_across_backfill_pages() {
         assert_eq!(totals.get::<_, i64>(1), 520);
     }
 }
+
+#[tokio::test]
+async fn public_install_is_scoped_idempotent_and_rejects_stale_replays() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("install.sqlite");
+    let store = Store::open(&path, BOOTSTRAP).unwrap();
+    for org in ["one", "two"] {
+        store.create_org(org, org).unwrap();
+    }
+    let key = |org, scope: &str| store.issue_key(org, vec![scope.into()]).unwrap();
+    let one = key("one", "configure").token;
+    let two = key("two", "configure").token;
+    let unscoped = key("one", "activity").token;
+    let revoked = key("one", "configure");
+    store.revoke_key("one", &revoked.id).unwrap();
+    let app = app(store.clone());
+    let install = |app: &Router, auth: &str, guard: Option<&str>, body: Value| {
+        let mut request = Request::post("/api/v1/triggers/install")
+            .header(header::AUTHORIZATION, format!("Bearer {auth}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .header("x-request-id", "install-fixture");
+        if let Some(guard) = guard {
+            request = request.header(header::IF_MATCH, guard);
+        }
+        let future = app
+            .clone()
+            .oneshot(request.body(Body::from(body.to_string())).unwrap());
+        async move {
+            let (parts, body) = future.await.unwrap().into_parts();
+            assert_eq!(parts.headers["x-request-id"], "install-fixture");
+            assert_eq!(parts.headers[header::CACHE_CONTROL], "no-store");
+            let value: Value =
+                serde_json::from_slice(&to_bytes(body, 32_000).await.unwrap()).unwrap();
+            if parts.status.is_client_error() {
+                assert_eq!(
+                    parts.headers[header::CONTENT_TYPE],
+                    "application/problem+json"
+                );
+                assert_eq!(value["requestId"], "install-fixture");
+            }
+            (parts.status, value)
+        }
+    };
+    let document = json!({"yaml":YAML});
+    for (auth, guard, body, expected) in [
+        (BOOTSTRAP, None, document.clone(), StatusCode::UNAUTHORIZED),
+        (
+            revoked.token.as_str(),
+            None,
+            document.clone(),
+            StatusCode::UNAUTHORIZED,
+        ),
+        (
+            unscoped.as_str(),
+            None,
+            document.clone(),
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            &one,
+            None,
+            json!({"yaml":YAML,"organization":"two"}),
+            StatusCode::BAD_REQUEST,
+        ),
+        (&one, Some("*"), document.clone(), StatusCode::BAD_REQUEST),
+        (
+            &one,
+            None,
+            json!({"yaml":YAML.replace("  webhook.received: {}", "  github.issue_created: {connection: missing}")}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+    ] {
+        assert_eq!(install(&app, auth, guard, body).await.0, expected);
+    }
+    assert!(store.list_triggers("one").unwrap().is_empty());
+    assert!(store.list_triggers("two").unwrap().is_empty());
+
+    let (a, b) = tokio::join!(
+        install(&app, &one, Some("0"), document.clone()),
+        install(&app, &one, Some("0"), document.clone())
+    );
+    assert_eq!(a, b);
+    assert_eq!(a.0, StatusCode::CREATED);
+    let first = a.1;
+    let id = first["triggerId"].as_str().unwrap();
+    let revision = first["revisionId"].as_str().unwrap();
+    assert!(uuid::Uuid::parse_str(id).is_ok());
+    assert!(uuid::Uuid::parse_str(revision).is_ok());
+    assert_eq!(
+        first,
+        json!({"triggerId":id,"revisionId":revision,"name":"first","version":1,"active":true})
+    );
+    let (_, _, listed) = send(&app, Method::GET, PATH, Some(&one)).await;
+    assert_eq!(listed["triggers"][0]["id"], id);
+
+    let changed = json!({"yaml":YAML.replace("public-list-fixture", "second-prompt")});
+    let (status, second) = install(&app, &one, Some("\"1\""), changed.clone()).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(second["version"], 2);
+    assert_eq!(second["triggerId"], id);
+    assert_ne!(second["revisionId"], revision);
+    assert_eq!(install(&app, &one, Some("\"1\""), changed).await.1, second);
+    let (status, stale) = install(&app, &one, None, document.clone()).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(stale["code"], "trigger_conflict");
+
+    let (status, foreign) = install(&app, &two, Some("0"), document.clone()).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_ne!(foreign["triggerId"], id);
+    assert_eq!(foreign["version"], 1);
+    let db = rusqlite::Connection::open(&path).unwrap();
+    let count = |sql| db.query_row(sql, [], |row| row.get::<_, i64>(0)).unwrap();
+    assert_eq!(count("SELECT COUNT(*) FROM trigger_revisions"), 3);
+    assert_eq!(
+        count("SELECT COUNT(*) FROM audit WHERE action='save_trigger'"),
+        3
+    );
+    assert_eq!(count("SELECT COUNT(*) FROM runs"), 0);
+
+    let reopened = crate::app(Store::open(&path, BOOTSTRAP).unwrap());
+    let (status, rollback) = install(&reopened, &one, Some("2"), document).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(rollback["triggerId"], id);
+    assert_eq!(rollback["version"], 3);
+    assert_ne!(rollback["revisionId"], revision);
+}

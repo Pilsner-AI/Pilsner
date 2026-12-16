@@ -84,6 +84,46 @@ pub struct TriggerRevision {
 }
 
 #[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct InstalledTrigger {
+    trigger_id: String,
+    revision_id: String,
+    name: String,
+    version: i64,
+    active: bool,
+}
+
+impl InstalledTrigger {
+    fn new(trigger_id: String, name: String, version: i64) -> Self {
+        // The trigger UUID and immutable revision version already identify the revision.
+        let mut hash = Sha256::new();
+        hash.update(b"pilsner.hub.trigger-revision.v1\0");
+        hash.update(trigger_id.as_bytes());
+        hash.update(version.to_be_bytes());
+        let mut bytes = [0; 16];
+        bytes.copy_from_slice(&hash.finalize()[..16]);
+        bytes[6] = (bytes[6] & 0x0f) | 0x80;
+        bytes[8] = (bytes[8] & 0x3f) | 0x80;
+        Self {
+            trigger_id,
+            revision_id: Uuid::from_bytes(bytes).to_string(),
+            name,
+            version,
+            active: true,
+        }
+    }
+}
+
+struct TriggerHead {
+    id: String,
+    version: i64,
+    enabled: bool,
+    next: Option<i64>,
+    compiled: String,
+    same_document: bool,
+}
+
+#[derive(Debug, Serialize)]
 pub(crate) struct PublicTrigger {
     pub id: String,
     pub name: String,
@@ -275,10 +315,14 @@ impl Store {
     }
 
     pub(crate) fn public_configuration_org(&self, auth: &str) -> Result<String> {
+        let conn = self.lock()?;
+        Self::public_org_from(&conn, auth)
+    }
+
+    fn public_org_from(conn: &Connection, auth: &str) -> Result<String> {
         if auth.len() != 64 {
             return Err(Fault::Unauthorized);
         }
-        let conn = self.lock()?;
         let (org, scopes): (String, String) = conn
             .query_row(
                 "SELECT org,scopes FROM organization_keys WHERE verifier=?1 AND revoked_ms IS NULL",
@@ -434,30 +478,112 @@ impl Store {
         expected: Option<i64>,
     ) -> Result<TriggerRevision> {
         let trigger = Trigger::parse(name, yaml).map_err(Fault::Invalid)?;
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
+        require_org(&tx, org)?;
+        let head = Self::trigger_head(&tx, org, name, yaml)?;
+        if expected.is_some_and(|expected| expected != head.as_ref().map_or(0, |row| row.version)) {
+            return Err(Fault::Conflict("trigger revision changed".into()));
+        }
+        let (version, _) = Self::save_trigger_revision(&tx, org, &trigger, yaml, head)?;
+        tx.commit()?;
+        Ok(TriggerRevision {
+            name: name.into(),
+            version,
+            enabled: trigger.enabled,
+            authored: yaml.into(),
+        })
+    }
+
+    pub(crate) fn public_install_trigger(
+        &self,
+        org: &str,
+        auth: &str,
+        trigger: Trigger,
+        yaml: &str,
+        expected: Option<i64>,
+    ) -> Result<InstalledTrigger> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
+        if Self::public_org_from(&tx, auth)? != org {
+            return Err(Fault::Unauthorized);
+        }
+        let name = &trigger.name;
+        let head = Self::trigger_head(&tx, org, name, yaml)?;
+        if let Some(row) = head.as_ref()
+            && row.same_document
+            && expected.is_none_or(|expected| {
+                expected == row.version || expected.checked_add(1) == Some(row.version)
+            })
+        {
+            return Ok(InstalledTrigger::new(
+                row.id.clone(),
+                name.clone(),
+                row.version,
+            ));
+        }
+        if expected.is_some_and(|expected| expected != head.as_ref().map_or(0, |row| row.version))
+            || (expected.is_none()
+                && head.is_some()
+                && tx.query_row(
+                    "SELECT 1 FROM trigger_revisions WHERE org=?1 AND name=?2 AND authored=?3 LIMIT 1",
+                    params![org, name, yaml],
+                    |_| Ok(()),
+                ).optional()?.is_some())
+        {
+            return Err(Fault::Conflict("trigger revision changed".into()));
+        }
+        let (version, trigger_id) = Self::save_trigger_revision(&tx, org, &trigger, yaml, head)?;
+        tx.commit()?;
+        Ok(InstalledTrigger::new(trigger_id, trigger.name, version))
+    }
+
+    fn trigger_head(
+        conn: &Connection,
+        org: &str,
+        name: &str,
+        yaml: &str,
+    ) -> Result<Option<TriggerHead>> {
+        Ok(conn.query_row(
+            "SELECT t.public_id,t.active_revision,t.enabled,t.next_schedule_ms,r.compiled,r.authored=?3
+             FROM triggers t JOIN trigger_revisions r
+             ON r.org=t.org AND r.name=t.name AND r.version=t.active_revision
+             WHERE t.org=?1 AND t.name=?2",
+            params![org, name, yaml],
+            |r| Ok(TriggerHead {
+                id: r.get(0)?,
+                version: r.get(1)?,
+                enabled: r.get(2)?,
+                next: r.get(3)?,
+                compiled: r.get(4)?,
+                same_document: r.get(5)?,
+            }),
+        ).optional()?)
+    }
+
+    fn save_trigger_revision(
+        tx: &Transaction<'_>,
+        org: &str,
+        trigger: &Trigger,
+        yaml: &str,
+        head: Option<TriggerHead>,
+    ) -> Result<(i64, String)> {
+        let name = &trigger.name;
         let schedule = trigger
             .on
             .get("schedule.tick")
             .map(Schedule::parse)
             .transpose()
             .map_err(Fault::Invalid)?;
-        let mut conn = self.lock()?;
-        let tx = conn.transaction()?;
-        require_org(&tx, org)?;
         let now = now_ms();
-        let existing: Option<(i64, bool, Option<i64>, String)> = tx.query_row(
-            "SELECT t.active_revision,t.enabled,t.next_schedule_ms,r.compiled FROM triggers t
-             JOIN trigger_revisions r ON r.org=t.org AND r.name=t.name AND r.version=t.active_revision
-             WHERE t.org=?1 AND t.name=?2",
-            params![org,name], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))
-        ).optional()?;
-        let version = existing.as_ref().map(|v| v.0).unwrap_or(0);
-        if expected.is_some_and(|e| e != version) {
-            return Err(Fault::Conflict("trigger revision changed".into()));
-        }
-        let mut next = None;
-        if let Some(schedule) = schedule.filter(|_| trigger.enabled) {
-            next = if let Some((_, true, next, compiled)) = existing {
-                let prior: Trigger = serde_json::from_str(&compiled)?;
+        let version = head
+            .as_ref()
+            .map_or(0, |row| row.version)
+            .checked_add(1)
+            .ok_or(Fault::Internal)?;
+        let next = if let Some(schedule) = schedule.filter(|_| trigger.enabled) {
+            if let Some(row) = head.as_ref().filter(|row| row.enabled) {
+                let prior: Trigger = serde_json::from_str(&row.compiled)?;
                 let prior = prior
                     .on
                     .get("schedule.tick")
@@ -465,37 +591,34 @@ impl Store {
                     .transpose()
                     .map_err(Fault::Invalid)?;
                 if prior.as_ref() == Some(&schedule) {
-                    next
+                    row.next
                 } else {
                     schedule.next(now, None)
                 }
             } else {
                 schedule.next(now, None)
-            };
-        }
+            }
+        } else {
+            None
+        };
+        let trigger_id = head.map_or_else(id, |row| row.id);
         tx.execute("INSERT INTO triggers(org,name,active_revision,enabled,next_schedule_ms,public_id) VALUES(?1,?2,?3,?4,?5,?6)
             ON CONFLICT(org,name) DO UPDATE SET active_revision=excluded.active_revision,enabled=excluded.enabled,
             next_schedule_ms=excluded.next_schedule_ms",
-            params![org,name,version+1,trigger.enabled,next,id()])?;
+            params![org,name,version,trigger.enabled,next,trigger_id])?;
         tx.execute(
             "INSERT INTO trigger_revisions VALUES(?1,?2,?3,?4,?5,?6)",
             params![
                 org,
                 name,
-                version + 1,
+                version,
                 yaml,
-                serde_json::to_string(&trigger)?,
+                serde_json::to_string(trigger)?,
                 now
             ],
         )?;
-        audit(&tx, org, "save_trigger", name, now)?;
-        tx.commit()?;
-        Ok(TriggerRevision {
-            name: name.into(),
-            version: version + 1,
-            enabled: trigger.enabled,
-            authored: yaml.into(),
-        })
+        audit(tx, org, "save_trigger", name, now)?;
+        Ok((version, trigger_id))
     }
 
     pub fn list_triggers(&self, org: &str) -> Result<Vec<TriggerRevision>> {

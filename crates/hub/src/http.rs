@@ -50,6 +50,10 @@ pub fn router_with_integrations(state: AppState, native: NativeIngress) -> Route
             "/api/v1/triggers/validate",
             post(public_validate::validate).fallback(public_validate::method_not_allowed),
         )
+        .route(
+            "/api/v1/triggers/install",
+            post(public_validate::install).fallback(public_validate::method_not_allowed),
+        )
         .route("/v1/organizations", post(create_org))
         .route("/v1/organizations/{org}/keys", post(issue_key))
         .route("/v1/organizations/{org}/keys/{id}", delete(revoke_key))

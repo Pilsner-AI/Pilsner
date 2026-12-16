@@ -227,6 +227,23 @@ pub(super) async fn validate(
     Extension(native): Extension<NativeIngress>,
     request: Request<Body>,
 ) -> Response {
+    write_or_validate(s, native, request, false).await
+}
+
+pub(super) async fn install(
+    State(s): State<AppState>,
+    Extension(native): Extension<NativeIngress>,
+    request: Request<Body>,
+) -> Response {
+    write_or_validate(s, native, request, true).await
+}
+
+async fn write_or_validate(
+    s: AppState,
+    native: NativeIngress,
+    request: Request<Body>,
+    install: bool,
+) -> Response {
     let (parts, body) = request.into_parts();
     let id = correlation(&parts.headers);
     let auth = match bearer(&parts.headers) {
@@ -235,9 +252,28 @@ pub(super) async fn validate(
     };
     // Unlike the original organization URL, this endpoint obtains scope only
     // from the organization key. Bootstrap and worker keys are not accepted.
-    let org = match background(move || s.store.public_configuration_org(&auth)).await {
+    let store = s.store.clone();
+    let credential = auth.clone();
+    let org = match background(move || store.public_configuration_org(&credential)).await {
         Ok(org) => org,
         Err(fault) => return authorization_problem(id, fault),
+    };
+    let expected = if install {
+        match install_precondition(&parts.headers) {
+            Ok(expected) => expected,
+            Err(()) => {
+                return problem(
+                    id,
+                    StatusCode::BAD_REQUEST,
+                    "invalid_request",
+                    "Invalid request",
+                    "If-Match must contain one nonnegative trigger revision.",
+                    None,
+                );
+            }
+        }
+    } else {
+        None
     };
     let json_type = parts
         .headers
@@ -281,25 +317,56 @@ pub(super) async fn validate(
         return invalid_request(id, json!(["yaml"]), "The trigger YAML must not be empty.");
     }
 
-    let result =
-        background(move || Trigger::parse_document(&input.yaml, None).map_err(Fault::Invalid))
-            .await;
-    match result {
-        Ok(trigger) => {
-            let issues = connection_issues(&trigger, &org, &native, s.integration.as_ref());
-            if issues.is_empty() {
-                correlated(
-                    id,
-                    Json(json!({"name":trigger.name,"valid":true})).into_response(),
-                )
-            } else {
-                invalid_trigger(id, json!(issues))
-            }
+    let result = background(move || {
+        let trigger = Trigger::parse_document(&input.yaml, None).map_err(Fault::Invalid)?;
+        let issues = connection_issues(&trigger, &org, &native, s.integration.as_ref());
+        if !issues.is_empty() {
+            return Ok(Err(json!(issues)));
         }
+        if !install {
+            return Ok(Ok(json!({"name":trigger.name,"valid":true})));
+        }
+        let row = s
+            .store
+            .public_install_trigger(&org, &auth, trigger, &input.yaml, expected)?;
+        Ok(Ok(serde_json::to_value(row)?))
+    })
+    .await;
+    match result {
+        Ok(Ok(body)) => correlated(
+            id,
+            (
+                if install {
+                    StatusCode::CREATED
+                } else {
+                    StatusCode::OK
+                },
+                Json(body),
+            )
+                .into_response(),
+        ),
+        Ok(Err(issues)) => invalid_trigger(id, issues, install),
         Err(Fault::Invalid(reason)) => {
             let message = reason.chars().take(512).collect::<String>();
-            invalid_trigger(id, json!([{"path":[],"message":message}]))
+            invalid_trigger(id, json!([{"path":[],"message":message}]), install)
         }
+        Err(fault @ (Fault::Unauthorized | Fault::Forbidden)) => authorization_problem(id, fault),
+        Err(Fault::Conflict(_)) if install => problem(
+            id,
+            StatusCode::CONFLICT,
+            "trigger_conflict",
+            "Trigger revision conflict",
+            "The trigger revision changed. Check the current trigger and try again.",
+            None,
+        ),
+        Err(Fault::Sql(_) | Fault::Internal) if install => problem(
+            id,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "infrastructure_unavailable",
+            "Service unavailable",
+            "The operation could not reach durable storage. Retry the request later.",
+            None,
+        ),
         Err(_) => problem(
             id,
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -311,13 +378,37 @@ pub(super) async fn validate(
     }
 }
 
-fn invalid_trigger(id: HeaderValue, issues: Value) -> Response {
+fn install_precondition(headers: &HeaderMap) -> Result<Option<i64>, ()> {
+    let all = headers.get_all(header::IF_MATCH);
+    let mut values = all.iter();
+    let Some(value) = values.next() else {
+        return Ok(None);
+    };
+    if values.next().is_some() {
+        return Err(());
+    }
+    let value = value.to_str().map_err(|_| ())?.trim();
+    let value = value
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+        .unwrap_or(value);
+    if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(());
+    }
+    value.parse().map(Some).map_err(|_| ())
+}
+
+fn invalid_trigger(id: HeaderValue, issues: Value, install: bool) -> Response {
     problem(
         id,
         StatusCode::UNPROCESSABLE_ENTITY,
         "invalid_trigger",
         "Invalid trigger",
-        "Correct the self-contained trigger YAML.",
+        if install {
+            "Correct the self-contained trigger YAML and submit it again."
+        } else {
+            "Correct the self-contained trigger YAML."
+        },
         Some(issues),
     )
 }
