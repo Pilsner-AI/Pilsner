@@ -5,7 +5,7 @@ use super::{
 };
 use rusqlite::TransactionBehavior;
 use serde_json::json;
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, path::Path};
 
 const IMPORT_KIND: &str = "codex_import";
 const MAX_DISCOVERY_SESSIONS: usize = 200;
@@ -70,6 +70,50 @@ impl Store {
         Ok(result)
     }
 
+    /// Locate a completed import before resolving an implicit existing workspace.
+    /// Callers must still confirm the original request identity and authorization.
+    pub fn codex_import_workspace_id(&self, key: &str) -> Result<Option<String>> {
+        ensure!(valid_id(key), "invalid Codex import key");
+        Ok(self
+            .0
+            .query_row(
+                "SELECT a.workspace_id FROM operations o JOIN agents a ON a.id=o.resource_id
+             WHERE o.kind=?1 AND o.key=?2 AND o.phase='created' AND a.internal=0",
+                params![IMPORT_KIND, key],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Recover a fresh workspace import without binding its provisional workspace ID.
+    pub fn codex_new_workspace_import_receipt(
+        &self,
+        key: &str,
+        candidate: &Agent,
+        project_id: &str,
+        cwd: &str,
+    ) -> Result<Option<Agent>> {
+        let identity = new_workspace_identity(key, candidate, project_id, cwd)?;
+        let tx = self.0.unchecked_transaction()?;
+        let result = saved_import(&tx, key, &identity)?;
+        tx.commit()?;
+        Ok(result)
+    }
+
+    /// Create a new workspace record at an existing project's exact local root
+    /// and attach a saved Codex session in the same transaction.
+    pub fn import_codex_history_new_workspace(
+        &mut self,
+        key: &str,
+        candidate: Agent,
+        project_id: &str,
+        cwd: &str,
+        saved: &[SavedCodexTurn],
+    ) -> Result<(Agent, bool)> {
+        let identity = new_workspace_identity(key, &candidate, project_id, cwd)?;
+        self.import_codex_history_at(key, candidate, saved, &identity, Some((project_id, cwd)))
+    }
+
     /// Attach a previously read, validated Codex history to a new idle agent.
     /// The receipt, session attachment, and timeline commit together.
     pub fn import_codex_history(
@@ -79,25 +123,40 @@ impl Store {
         saved: &[SavedCodexTurn],
     ) -> Result<(Agent, bool)> {
         let identity = import_identity(key, &candidate)?;
+        self.import_codex_history_at(key, candidate, saved, &identity, None)
+    }
+
+    fn import_codex_history_at(
+        &mut self,
+        key: &str,
+        candidate: Agent,
+        saved: &[SavedCodexTurn],
+        identity: &Value,
+        new_workspace: Option<(&str, &str)>,
+    ) -> Result<(Agent, bool)> {
         let tx = self
             .0
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if let Some(agent) = saved_import(&tx, key, &identity)? {
+        if let Some(agent) = saved_import(&tx, key, identity)? {
             tx.commit()?;
             return Ok((agent, false));
         }
 
         ensure!(valid_saved(saved), "invalid or incomplete Codex history");
-        ensure!(
-            tx.query_row(
-                "SELECT 1 FROM workspaces WHERE id=?1 AND archived=0",
-                [&candidate.workspace_id],
-                |_| Ok(()),
-            )
-            .optional()?
-            .is_some(),
-            "unknown or archived workspace"
-        );
+        if let Some((project_id, cwd)) = new_workspace {
+            create_import_workspace(&tx, &candidate.workspace_id, project_id, cwd)?;
+        } else {
+            ensure!(
+                tx.query_row(
+                    "SELECT 1 FROM workspaces WHERE id=?1 AND archived=0",
+                    [&candidate.workspace_id],
+                    |_| Ok(()),
+                )
+                .optional()?
+                .is_some(),
+                "unknown or archived workspace"
+            );
+        }
 
         let session = candidate
             .session_id
@@ -111,7 +170,7 @@ impl Store {
             let prompt = saved[0].prompt.trim();
             prompt[..prompt.floor_char_boundary(4096)].to_owned()
         });
-        let (id, new) = receipt(&tx, IMPORT_KIND, key, &identity, "agt")?;
+        let (id, new) = receipt(&tx, IMPORT_KIND, key, identity, "agt")?;
         ensure!(new, "Codex import receipt unexpectedly exists");
         tx.execute(
             "INSERT INTO agents(id,workspace_id,provider,title,status,session_id,background,labels)
@@ -203,6 +262,52 @@ fn import_identity(key: &str, candidate: &Agent) -> Result<Value> {
         "workspaceId":candidate.workspace_id, "provider":candidate.provider,
         "sessionId":candidate.session_id, "labels":labels,
     }))
+}
+
+fn new_workspace_identity(
+    key: &str,
+    candidate: &Agent,
+    project_id: &str,
+    cwd: &str,
+) -> Result<Value> {
+    ensure!(
+        valid_id(project_id)
+            && cwd.len() <= 8192
+            && !cwd.chars().any(char::is_control)
+            && Path::new(cwd).is_absolute(),
+        "invalid Codex import project root"
+    );
+    let mut identity = import_identity(key, candidate)?;
+    let fields = identity
+        .as_object_mut()
+        .expect("Codex import identity is an object");
+    fields.remove("workspaceId");
+    fields.insert("placement".into(), json!("new_workspace"));
+    fields.insert("projectId".into(), json!(project_id));
+    fields.insert("cwd".into(), json!(cwd));
+    Ok(identity)
+}
+
+fn create_import_workspace(tx: &Transaction<'_>, id: &str, project: &str, cwd: &str) -> Result<()> {
+    // Match settings_project: a registered root with no workspaces is active,
+    // while a project with only archived workspaces cannot be reopened here.
+    let (name, kind) = tx
+        .query_row(
+            "SELECT p.name, CASE p.kind WHEN 'git' THEN 'local_checkout' ELSE 'directory' END
+         FROM projects p WHERE p.id=?1 AND p.root=?2 AND p.kind IN ('git','directory') AND (
+             NOT EXISTS(SELECT 1 FROM workspaces w WHERE w.project_id=p.id)
+             OR EXISTS(SELECT 1 FROM workspaces w WHERE w.project_id=p.id AND w.archived=0)
+         )",
+            params![project, cwd],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        )
+        .optional()?
+        .context("unknown or inactive Codex import project root")?;
+    tx.execute(
+        "INSERT INTO workspaces(id,project_id,name,cwd,kind) VALUES(?1,?2,?3,?4,?5)",
+        params![id, project, name, cwd, kind],
+    )?;
+    Ok(())
 }
 
 fn saved_import(db: &Connection, key: &str, identity: &Value) -> Result<Option<Agent>> {
@@ -780,6 +885,159 @@ mod tests {
             db.import_codex_history("other-key", candidate, &initial)
                 .is_err()
         );
+        Ok(())
+    }
+
+    #[test]
+    fn fresh_import_recovers_the_original_workspace_across_restart_and_rejects_changed_intent()
+    -> Result<()> {
+        let (dir, mut db) = fixture()?;
+        let cwd = dir
+            .path()
+            .join("registered-git")
+            .to_string_lossy()
+            .into_owned();
+        let project = db.register(&cwd, "Registered Git", true)?;
+        let mut input = candidate(&db, "fresh-workspace-thread")?;
+        input.workspace_id = "ws-fresh-import-fixture".into();
+        let saved = [turn("first")];
+        assert!(db.codex_import_workspace_id("attach-fresh")?.is_none());
+        let (agent, inserted) = db.import_codex_history_new_workspace(
+            "attach-fresh",
+            input.clone(),
+            &project.id,
+            &cwd,
+            &saved,
+        )?;
+        assert!(inserted);
+        assert_eq!(agent.workspace_id, input.workspace_id);
+        let workspace = db.workspace(&agent.workspace_id)?;
+        assert_eq!(workspace.cwd, cwd);
+        assert_eq!(workspace.project_id, project.id);
+        assert_eq!(workspace.kind, "local_checkout");
+        assert!(!workspace.background && !workspace.archived);
+        assert_eq!(db.legacy_timeline(&agent.id, 0, 10)?.len(), 4);
+
+        drop(db);
+        let mut db = Store::open(&dir.path().join("history.db"))?;
+        let mut retry = input.clone();
+        retry.workspace_id = "ws-new-provisional-id".into();
+        assert_eq!(
+            db.codex_import_workspace_id("attach-fresh")?,
+            Some(agent.workspace_id.clone())
+        );
+        assert_eq!(
+            db.codex_new_workspace_import_receipt("attach-fresh", &retry, &project.id, &cwd)?,
+            Some(agent.clone()),
+        );
+        assert_eq!(
+            db.import_codex_history_new_workspace(
+                "attach-fresh",
+                retry.clone(),
+                &project.id,
+                &cwd,
+                &[]
+            )?,
+            (agent.clone(), false),
+        );
+        assert!(db.workspace(&retry.workspace_id).is_err());
+        assert!(
+            db.import_codex_history_new_workspace(
+                "other-key",
+                retry.clone(),
+                &project.id,
+                &cwd,
+                &saved
+            )
+            .is_err()
+        );
+        assert!(db.workspace(&retry.workspace_id).is_err());
+        assert!(db.codex_import_receipt("attach-fresh", &input).is_err());
+        assert!(
+            db.codex_new_workspace_import_receipt(
+                "attach-fresh",
+                &retry,
+                &project.id,
+                &format!("{cwd}/.")
+            )
+            .is_err()
+        );
+        retry.labels.insert("team".into(), "changed".into());
+        assert!(
+            db.codex_new_workspace_import_receipt("attach-fresh", &retry, &project.id, &cwd)
+                .is_err()
+        );
+        assert_eq!(db.legacy_timeline(&agent.id, 0, 10)?.len(), 4);
+        Ok(())
+    }
+
+    #[test]
+    fn fresh_import_rechecks_the_root_and_rolls_back_all_new_records() -> Result<()> {
+        let (dir, mut db) = fixture()?;
+        let cwd = dir.path().to_str().unwrap().to_owned();
+        let mut input = candidate(&db, "fresh-rollback-thread")?;
+        let workspace = db.workspace(&db.agent(AGENT)?.workspace_id)?;
+        let project = workspace.project_id;
+        input.workspace_id = "ws-fresh-rollback-fixture".into();
+        let saved = [turn("first"), turn("second")];
+        assert!(
+            db.import_codex_history_new_workspace(
+                "fresh-rollback",
+                input.clone(),
+                &project,
+                &format!("{cwd}/child"),
+                &saved
+            )
+            .is_err()
+        );
+        db.0.execute(
+            "UPDATE workspaces SET archived=1 WHERE id=?1",
+            [&workspace.id],
+        )?;
+        assert!(
+            db.import_codex_history_new_workspace(
+                "fresh-rollback",
+                input.clone(),
+                &project,
+                &cwd,
+                &saved
+            )
+            .is_err()
+        );
+        db.0.execute(
+            "UPDATE workspaces SET archived=0 WHERE id=?1",
+            [&workspace.id],
+        )?;
+
+        db.0.execute_batch(
+            "CREATE TRIGGER fixture_reject_fresh_turn BEFORE INSERT ON timeline
+          WHEN NEW.seq=5 BEGIN SELECT RAISE(ABORT, 'fixture rejects a later turn'); END;",
+        )?;
+        assert!(
+            db.import_codex_history_new_workspace(
+                "fresh-rollback",
+                input.clone(),
+                &project,
+                &cwd,
+                &saved
+            )
+            .is_err()
+        );
+        assert!(db.codex_import_workspace_id("fresh-rollback")?.is_none());
+        assert!(db.workspace(&input.workspace_id).is_err());
+        assert!(!session_was_attached(&db.0, "fresh-rollback-thread")?);
+        assert_eq!(
+            db.0.query_row("SELECT count(*) FROM timeline", [], |row| row
+                .get::<_, i64>(0))?,
+            0
+        );
+
+        db.0.execute_batch("DROP TRIGGER fixture_reject_fresh_turn")?;
+        let (agent, fresh) =
+            db.import_codex_history_new_workspace("fresh-rollback", input, &project, &cwd, &saved)?;
+        assert!(fresh);
+        assert_eq!(db.workspace(&agent.workspace_id)?.kind, "directory");
+        assert_eq!(db.legacy_timeline(&agent.id, 0, 10)?.len(), 8);
         Ok(())
     }
 
