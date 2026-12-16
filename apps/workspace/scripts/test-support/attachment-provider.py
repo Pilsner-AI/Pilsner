@@ -72,7 +72,9 @@ for line in sys.stdin:
                        target, "Sent from inside the provider"]
             mismatch = subprocess.run(command, env={**os.environ, "PILSNER_AGENT_SERVER_ID": "other"},
                                       capture_output=True, timeout=10)
-            assert mismatch.returncode != 0 and b"source agent server" in mismatch.stderr
+            assert mismatch.returncode != 0, "wrong-host handoff unexpectedly succeeded"
+            assert not mismatch.stdout, "wrong-host handoff returned a delivery receipt"
+            assert b"launch workspace belongs to a different host" in mismatch.stderr, mismatch.stderr
             accepted = subprocess.run(command, capture_output=True, check=True, timeout=10)
             assert json.loads(accepted.stdout)["accepted"]
         if any(block.get("text") == held_prompt for block in params["input"]):
