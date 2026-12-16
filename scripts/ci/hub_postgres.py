@@ -24,6 +24,7 @@ CASES = {
     "trigger_upgrade": ("public_triggers", "postgres_v5_preserves_trigger_revisions_across_backfill_pages"),
     "project_configuration": ("project_configuration", "postgres_project_bundle_validation_is_scoped_and_read_only"),
     "project_install": ("project_install", "postgres_project_install_and_manual_dispatch"),
+    "project_activity": ("project_activity", "postgres_project_activity"),
 }
 
 

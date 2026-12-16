@@ -31,13 +31,13 @@ pub(crate) enum Direction {
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Order(pub Sort, pub Direction);
 
-// PostgreSQL infers the cursor parameter type from its first comparison.
-// Keep both the seek expression and the selected rank aligned with Rust i64.
 const PROJECT_REVISION: &str = "LEFT JOIN project_revisions p ON p.org=r.org
     AND p.runtime_name=r.trigger_name AND p.version=r.trigger_revision";
 const DISPLAY_TRIGGER: &str = "CASE WHEN p.workflow IS NOT NULL THEN p.workflow
     WHEN r.trigger_name LIKE 'project:%' THEN '' ELSE r.trigger_name END";
 
+// PostgreSQL infers the cursor parameter type from its first comparison.
+// Keep both the seek expression and the selected rank aligned with Rust i64.
 const STATUS_RANK: &str = "CAST(CASE r.state WHEN 'succeeded' THEN 0 WHEN 'rejected' THEN 1 WHEN 'interrupted' THEN 2 WHEN 'timed_out' THEN 3 WHEN 'failed' THEN 4 WHEN 'running' THEN 5 WHEN 'leased' THEN 6 WHEN 'queued' THEN 7 ELSE 8 END AS BIGINT)";
 
 // Terminal rows are immutable, so status_changed_ms is the completion time.

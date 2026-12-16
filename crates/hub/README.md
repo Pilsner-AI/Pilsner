@@ -280,15 +280,19 @@ to see the attempt count and whether Hub can retry. The console requests
 output and uses the same `activity` scope.
 
 Activity keeps separate pages for runs and unmatched events. Filter both by
-source or time range, runs by exact trigger name, assigned worker and status,
+source or time range, runs by exact project slug, workflow or standalone
+trigger name, assigned worker and status,
 and unmatched events by reason. Select any number of sources or run statuses.
 For run statuses, Any failure selects Failed, Timed out and Rejected.
 Search matches literal text in the visible summary fields and run or receipt
 references. Filter changes return the affected list to page one.
+Project rows include `project_slug` and use the workflow name from the
+revision that actually ran. Use `view=runs&project=payments&trigger=deploy`
+to exclude a standalone trigger with the same name.
 
 The URL fragment shares the activity view, source, time range, status,
 reason and sort. It does not include the organization, access key,
-worker or trigger name, search, page cursor or open record. Opening a
+worker, project or trigger name, search, page cursor or open record. Opening a
 shared link still requires authorized organization access. Back and
 Forward restore the shared choices and clear local-only filters.
 Pages are ordered newest first, with the immutable row ID breaking ties.
