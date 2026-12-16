@@ -249,20 +249,29 @@ impl Operation {
             Err(DirectoryError::PermissionDenied)
         };
         let key = self.key.clone();
-        if let Err(e) = result {
-            let code = e.code();
-            self.host
-                .db
-                .call(move |db| db.fail_project_directory(&key, code))
-                .await
-                .map_err(|_| failed())?;
-            return Err(self.error(code, &e.to_string(), Some(root)));
+        let child = match result {
+            Ok(child) => child,
+            Err(e) => {
+                let code = e.code();
+                self.host
+                    .db
+                    .call(move |db| db.fail_project_directory(&key, code))
+                    .await
+                    .map_err(|_| failed())?;
+                return Err(self.error(code, &e.to_string(), Some(root)));
+            }
+        };
+        if !self.allowed(root) {
+            return Err(self.denied());
         }
         let path = root.to_owned();
         let p = self
             .host
             .db
-            .call(move |db| db.publish_project_directory(&key, &path))
+            .call(move |db| {
+                child.verify()?;
+                db.publish_project_directory(&key, &path)
+            })
             .await
             .map_err(|_| failed())?;
         self.notify(&p);

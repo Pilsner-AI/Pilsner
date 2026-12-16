@@ -68,6 +68,28 @@ pub struct PreparedDirectory {
     identity: (u64, u64),
 }
 
+#[derive(Debug)]
+pub struct CreatedDirectory {
+    path: PathBuf,
+    handle: Dir,
+}
+
+impl CreatedDirectory {
+    /// Keep the child inode pinned until the host publishes the registration.
+    pub fn verify(&self) -> Result<()> {
+        let (_, current) = open_parent(&self.path)?;
+        let stamp = |dir: &Dir| {
+            dir.dir_metadata()
+                .map(|meta| identity(&meta))
+                .map_err(DirectoryError::from_io)
+        };
+        if stamp(&current)? != stamp(&self.handle)? {
+            return Err(DirectoryError::FilesystemError);
+        }
+        Ok(())
+    }
+}
+
 impl PreparedDirectory {
     pub fn parent_path(&self) -> &Path {
         &self.parent
@@ -78,14 +100,22 @@ impl PreparedDirectory {
     }
 
     /// Create one missing child; never replace any existing entry.
-    pub fn create(&self) -> Result<()> {
+    pub fn create(&self) -> Result<CreatedDirectory> {
         self.check_parent()?;
         // Using the retained descriptor prevents a rename after the check
         // from redirecting the operation into a replacement directory.
         self.capability
             .create_dir(&self.name)
             .map_err(DirectoryError::from_io)?;
-        self.check_parent()
+        let handle = self
+            .capability
+            .open_dir_nofollow(&self.name)
+            .map_err(DirectoryError::from_io)?;
+        self.check_parent()?;
+        Ok(CreatedDirectory {
+            path: self.directory.clone(),
+            handle,
+        })
     }
 
     fn check_parent(&self) -> Result<()> {
@@ -209,7 +239,10 @@ mod tests {
         assert!(!request.directory_path().exists());
         request.create()?;
         fs::write(request.directory_path().join("marker"), "preserved")?;
-        assert_eq!(request.create(), Err(DirectoryError::DirectoryExists));
+        assert_eq!(
+            request.create().unwrap_err(),
+            DirectoryError::DirectoryExists
+        );
         assert_eq!(
             fs::read_to_string(request.directory_path().join("marker"))?,
             "preserved"
@@ -271,8 +304,8 @@ mod tests {
         fs::rename(&parent, &previous)?;
         fs::create_dir(&parent)?;
         assert_eq!(
-            request.create(),
-            Err(DirectoryError::ParentDirectoryNotFound)
+            request.create().unwrap_err(),
+            DirectoryError::ParentDirectoryNotFound
         );
         assert!(!parent.join("project").exists() && !previous.join("project").exists());
         Ok(())
@@ -290,7 +323,10 @@ mod tests {
         fs::create_dir(&parent)?;
         let request = prepare(&parent, "project")?;
         symlink(outside.join("missing"), request.directory_path())?;
-        assert_eq!(request.create(), Err(DirectoryError::DirectoryExists));
+        assert_eq!(
+            request.create().unwrap_err(),
+            DirectoryError::DirectoryExists
+        );
         fs::remove_file(request.directory_path())?;
         fs::remove_dir(&parent)?;
         symlink(&outside, &parent)?;
@@ -299,10 +335,23 @@ mod tests {
             DirectoryError::ParentDirectoryNotFound
         );
         assert_eq!(
-            request.create(),
-            Err(DirectoryError::ParentDirectoryNotFound)
+            request.create().unwrap_err(),
+            DirectoryError::ParentDirectoryNotFound
         );
         assert_eq!(fs::read_dir(outside)?.count(), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn publication_rejects_a_different_child_at_the_same_path() -> anyhow::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?;
+        let request = prepare(&root, "project")?;
+        let child = request.create()?;
+        child.verify()?;
+        fs::rename(request.directory_path(), root.join("moved"))?;
+        fs::create_dir(request.directory_path())?;
+        assert_eq!(child.verify(), Err(DirectoryError::FilesystemError));
         Ok(())
     }
 }
