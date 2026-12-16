@@ -42,6 +42,7 @@ assert "id" not in read("initialized")
 
 resume = mode in ("resume", "wrong-session", "pending")
 opened = read("session/resume" if resume else "session/start")
+assert opened["params"]["config"] == {"mcpServers": {}}
 if resume:
     assert opened["params"]["sessionId"] == session and opened["params"]["excludeItems"] is True
 else:

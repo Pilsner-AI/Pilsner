@@ -261,12 +261,12 @@ impl State {
                         2,
                         "session/resume",
                         json!({
-                            "sessionId":session,"excludeItems":true
+                            "sessionId":session,"excludeItems":true,"config":{"mcpServers":{}}
                         }),
                         next,
                     );
                 } else {
-                    let mut args = json!({"workspaceRoot":request.cwd,"approvalMode":mode});
+                    let mut args = json!({"workspaceRoot":request.cwd,"approvalMode":mode,"config":{"mcpServers":{}}});
                     if let Some(model) = &request.model {
                         args["modelId"] = json!(model);
                     }
