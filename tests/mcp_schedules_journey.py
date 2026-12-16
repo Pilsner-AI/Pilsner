@@ -21,7 +21,7 @@ TOOLS = {
 FUTURE_CRON = "0 5 1 1 *"
 
 
-def exercise(binary, root):
+def exercise(binary, root, *, delayed_receipt=False):
     home, cwd, unrelated = (root / name for name in ("home", "workspace", "unregistered"))
     home.mkdir(mode=0o700)
     cwd.mkdir()
@@ -61,6 +61,8 @@ def exercise(binary, root):
     def automation(*args):
         return json.loads(run(binary.with_name("pilsner-automation"), "--cli", binary, *args))
 
+    mcp_cli = binary
+
     def rpc(method, params, workspace=None, caller=None, protocol="2025-06-18"):
         commands = [
             {
@@ -78,7 +80,7 @@ def exercise(binary, root):
         if caller:
             context.extend(["--agent-id", caller])
         stdout = run(
-            binary.with_name("pilsner-mcp"), "--cli", binary, *context,
+            binary.with_name("pilsner-mcp"), "--cli", mcp_cli, *context,
             request="".join(json.dumps({"jsonrpc": "2.0", **msg}) + "\n" for msg in commands),
         )
         replies = [json.loads(line) for line in stdout.splitlines()]
@@ -379,7 +381,20 @@ def exercise(binary, root):
                         isolation="worktree", **common)
         assert isolated["target"]["config"]["isolation"] == "worktree"
         isolated_id = isolated["id"]
+        if delayed_receipt:
+            # Delay the first real receipt past the ordinary 10-second CLI
+            # budget. The host has already committed the worktree at this point.
+            mcp_cli = root / "delayed-cli"
+            mcp_cli.write_text(
+                f"#!{sys.executable}\n"
+                "import subprocess, sys, time\n"
+                f"reply = subprocess.check_output([{str(binary)!r}, *sys.argv[1:]])\n"
+                "time.sleep(11)\n"
+                "sys.stdout.buffer.write(reply)\n"
+            )
+            mcp_cli.chmod(0o700)
         first = call("run_schedule_once", id=isolated_id, idempotencyKey="git-retain")
+        mcp_cli = binary
         _, kept = assert_run(first["runs"][0], common["prompt"], archived=False, git_source=repo)
         kept_path = Path(cli("workspace", "inspect", kept)["cwd"])
         (kept_path / "retained").write_text("user changes")
@@ -408,7 +423,7 @@ def exercise(binary, root):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        sys.exit(f"usage: {Path(sys.argv[0]).name} /absolute/path/to/pilsner")
+    if len(sys.argv) < 2 or sys.argv[2:] not in ([], ["--delayed-receipt"]):
+        sys.exit(f"usage: {Path(sys.argv[0]).name} /absolute/path/to/pilsner [--delayed-receipt]")
     with tempfile.TemporaryDirectory(prefix="pilsner-mcp-schedule-") as directory:
-        exercise(Path(sys.argv[1]).resolve(strict=True), Path(directory))
+        exercise(Path(sys.argv[1]).resolve(strict=True), Path(directory), delayed_receipt=len(sys.argv) == 3)

@@ -171,6 +171,9 @@ It waits for playback acknowledgment. See [voice output](../../docs/protocol.md#
 The connection speaks newline-delimited JSON-RPC and negotiates an MCP
 protocol version on initialize. Incoming messages are limited to 128 KiB,
 and oversized input ends the connection. Ordinary CLI calls have a 10-second
-deadline and bounded output. Speech has a separate 330-second CLI deadline
+deadline and bounded output. A manual schedule may prepare a Git worktree,
+so its local CLI gets 90 seconds including startup, the 60-second RPC
+window and shutdown. An uncertain result never triggers an automatic
+second dispatch. Speech has a separate 330-second CLI deadline
 and reports progress every ten seconds when given a progress token.
 JSON-RPC notifications receive no reply and never invoke the CLI.

@@ -70,7 +70,7 @@ async fn main() -> Result<()> {
         structured: false,
         workspace_id: options.workspace_id,
         agent_id: options.agent_id,
-        cli: LocalCli::new(options.cli, home, Duration::from_secs(10))?,
+        cli: LocalCli::for_host(options.cli, home)?,
     };
     let mut input = BufReader::new(io::stdin().lock());
     let mut output = BufWriter::new(io::stdout().lock());

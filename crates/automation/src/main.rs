@@ -181,7 +181,7 @@ async fn main() -> Result<()> {
         command => command,
     };
     let mut store = Store::open(&home)?;
-    let cli = LocalCli::new(options.cli, &home, Duration::from_secs(10))?;
+    let cli = LocalCli::for_host(options.cli, &home)?;
     match command {
         Command::Serve => {
             let _lease = store.start_service(now)?;

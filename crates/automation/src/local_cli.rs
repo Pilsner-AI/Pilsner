@@ -20,6 +20,7 @@ pub struct LocalCli {
     binary: PathBuf,
     home: PathBuf,
     timeout: Duration,
+    schedule_timeout: Duration,
 }
 
 impl LocalCli {
@@ -28,7 +29,16 @@ impl LocalCli {
             binary,
             home: std::path::absolute(home)?,
             timeout,
+            schedule_timeout: timeout,
         })
+    }
+
+    /// A scheduled checkout may use the full 60-second host RPC window.
+    /// Leave room for the child to connect, close and return its receipt.
+    pub fn for_host(binary: PathBuf, home: impl AsRef<Path>) -> Result<Self> {
+        let mut cli = Self::new(binary, home, Duration::from_secs(10))?;
+        cli.schedule_timeout = Duration::from_secs(90);
+        Ok(cli)
     }
 
     pub async fn request(&self, method: &str, args: &Value, key: &str) -> Result<Value> {
@@ -61,7 +71,14 @@ impl LocalCli {
             command.arg(args.to_string()).stdin(Stdio::null());
             None
         };
-        let deadline = Instant::now() + self.timeout;
+        let scheduled_checkout = method == "schedule.tools.run-once"
+            || (method == "agent.create" && args["scheduleRun"]["isolation"] == "worktree");
+        let deadline = Instant::now()
+            + if scheduled_checkout {
+                self.schedule_timeout
+            } else {
+                self.timeout
+            };
         let mut child = command.spawn().context("start local Pilsner command")?;
         let pending = async {
             let stdin = child.stdin.take();
