@@ -45,6 +45,8 @@ pub enum Source {
     Zai,
     OpenrouterHost,
     OpencodeGo,
+    Muse,
+    Antigravity,
 }
 
 impl Source {
@@ -62,6 +64,8 @@ impl Source {
             Self::Zai => ("zai", "Z.ai"),
             Self::OpenrouterHost => ("openrouter-host", "OpenRouter"),
             Self::OpencodeGo => ("opencode-go", "OpenCode Go"),
+            Self::Muse => ("muse", "Muse Code"),
+            Self::Antigravity => ("antigravity", "Antigravity"),
         }
     }
 

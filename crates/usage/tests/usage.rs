@@ -829,3 +829,205 @@ async fn go_and_router_accounts_keep_their_models_and_quota_units_separate() {
     assert_eq!(router.report["balances"][0]["unit"], "usd");
     assert_eq!(router.report["balances"][0]["remaining"], 15.0);
 }
+
+#[tokio::test]
+async fn muse_preserves_current_and_weekly_quota_and_observation_time() {
+    let home = TempDir::new().unwrap();
+    let mut usage = json!({
+        "observedAtMs":1798761600123_i64,"tier":"Pro",
+        "window":{"windowDurationMins":90,"usedPercent":0,"resetsAtMs":1798767000000_i64},
+        "weekly":{"usedPercent":95,"resetsAtMs":1799366400000_i64},
+        "email":"private@example.invalid"
+    });
+    let ordinary = usage.clone();
+    usage["window"]["windowDurationMins"] = json!(10_080);
+    configure(
+        &home,
+        json!([
+            {"source":"muse","key":"main","fixture":{"usage":ordinary}},
+            {"source":"muse","key":"missing","fixture":{}},
+            {"source":"muse","key":"overlap","fixture":{"usage":usage}}
+        ]),
+    );
+    let messages = list(&UsageService::new(home.path(), true), json!({}), None).await;
+    let main = entry(&messages, 0);
+    assert_eq!(main["sourceId"], "muse");
+    assert_eq!(main["sourceLabel"], "Muse Code");
+    let report = &main["report"];
+    assert_eq!(report["planLabel"], "Pro");
+    assert_eq!(report["observedAt"], "2027-01-01T00:00:00.123Z");
+    assert_eq!(report["details"][0]["label"], "Observed");
+    assert_eq!(report["details"][0]["value"], report["observedAt"]);
+    assert_eq!(
+        report["windows"][0],
+        json!({"id":"5400s","label":"90-minute","shortLabel":"90m","durationSeconds":5400,
+            "usedPct":0.0,"remainingPct":100.0,"resetsAt":"2027-01-01T01:30:00.000Z",
+            "summary":true,"tone":"ok"})
+    );
+    assert_eq!(
+        report["windows"][1],
+        json!({"id":"weekly","label":"Weekly","shortLabel":"wk","usedPct":95.0,
+            "remainingPct":5.0,"resetsAt":"2027-01-08T00:00:00.000Z","summary":true,"tone":"danger"})
+    );
+    assert_eq!(entry(&messages, 1)["report"]["problem"]["kind"], "no_quota");
+    let overlap = &entry(&messages, 2)["report"]["windows"];
+    assert_eq!(overlap[0]["durationSeconds"], 604_800);
+    assert_ne!(overlap[0]["id"], overlap[1]["id"]);
+    assert_eq!(overlap[1]["id"], "weekly");
+    assert!(!main.to_string().contains("private@example.invalid"));
+}
+
+#[tokio::test]
+async fn antigravity_distinguishes_disabled_exhausted_and_missing_quota() {
+    let home = TempDir::new().unwrap();
+    configure(
+        &home,
+        json!([
+            {"source":"antigravity","key":"api","fixture":{
+                "status":"ERROR","response":"GEMINI_API_KEY=private-value"}},
+            {"source":"antigravity","key":"empty","fixture":{
+                "status":"SUCCESS","command":{"name":"usage","data":{"groups":[]}}}},
+            {"source":"antigravity","key":"failed","fixture":{
+                "status":"ERROR","error":"private-value"}},
+            {"source":"antigravity","key":"main","fixture":{"status":"SUCCESS","command":{
+                "name":"usage","data":{"groups":[
+                    {"name":" Gemini Models ","buckets":[
+                        {"id":"gemini_short","name":"Request Limit Remaining","window":"5h",
+                            "remaining_fraction":0,"reset_time":"2027-01-01T02:30:00+01:00"},
+                        {"id":"gemini_week","name":"Weekly Limit Remaining","window":"weekly",
+                            "remaining_fraction":0.25,"reset_time":"1970-01-01T00:00:00Z"},
+                        {"id":"unknown","name":"Unknown","window":"weekly","remaining_fraction":null},
+                        {"id":"invalid","name":"Invalid","window":"weekly","remaining_fraction":1.5}
+                    ]},
+                    {"name":"Other MODELS","buckets":[
+                        {"id":"other_month","name":"Monthly Remaining","window":"monthly",
+                            "remaining_fraction":0.75,"reset_time":"invalid"},
+                        {"id":"other_week","name":"Weekly Remaining","window":"weekly",
+                            "disabled":true,"remaining_fraction":0,"reset_time":"2027-01-08T00:00:00Z"}
+                    ]}
+                ]}}}}
+        ]),
+    );
+    let messages = list(&UsageService::new(home.path(), true), json!({}), None).await;
+    let api = &entry(&messages, 0)["report"];
+    assert_eq!(api["problem"]["kind"], "no_quota");
+    assert!(
+        api["problem"]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("Google sign-in")
+    );
+    assert_eq!(entry(&messages, 1)["report"]["problem"]["kind"], "no_quota");
+    assert_eq!(entry(&messages, 2)["report"]["status"], "error");
+    assert!(!json!(messages).to_string().contains("private-value"));
+    let main = entry(&messages, 3);
+    assert_eq!(main["sourceLabel"], "Antigravity");
+    let windows = main["report"]["windows"].as_array().unwrap();
+    assert_eq!(windows.len(), 4);
+    assert_eq!(
+        windows[0],
+        json!({"id":"gemini_short","label":"Gemini \u{00b7} 5h","shortLabel":"Gemini 5h",
+            "durationSeconds":18000,"usedPct":100.0,"remainingPct":0.0,
+            "resetsAt":"2027-01-01T01:30:00.000Z","tone":"danger"})
+    );
+    assert_eq!(
+        windows[1],
+        json!({"id":"gemini_week","label":"Gemini \u{00b7} Weekly","shortLabel":"Gemini wk",
+            "durationSeconds":604800,"usedPct":75.0,"remainingPct":25.0,
+            "resetsAt":null,"summary":true,"tone":"warning"})
+    );
+    assert_eq!(windows[2]["shortLabel"], "Other mo");
+    assert!(windows[2]["resetsAt"].is_null());
+    assert!(windows[2].get("durationSeconds").is_none());
+    assert_eq!(
+        windows[3],
+        json!({"id":"other_week","label":"Other \u{00b7} Weekly \u{00b7} Disabled","shortLabel":"Other wk",
+            "durationSeconds":604800,"usedPct":null,"remainingPct":null,
+            "resetsAt":null,"tone":"default"})
+    );
+}
+
+#[tokio::test]
+async fn muse_and_antigravity_profiles_match_exact_models_and_exclude_agent_accounts() {
+    let home = TempDir::new().unwrap();
+    configure(
+        &home,
+        json!([
+            {"source":"muse","key":"shared","models":["muse/example"],
+                "fixture":{"usage":{"window":{"usedPercent":20}}}},
+            {"source":"muse","key":"shared","provider":"muse","agentId":"agt_private",
+                "fixture":{"usage":{"window":{"usedPercent":99}}}},
+            {"source":"antigravity","key":"shared","provider":"work","models":["agy/example"],"manual":true,
+                "fixture":{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[
+                    {"name":"Gemini Models","buckets":[{"id":"short","name":"Short","window":"5h",
+                        "remaining_fraction":0.5}]}
+                ]}}}}
+        ]),
+    );
+    let service = UsageService::new(home.path(), true);
+    let targets = [
+        ("muse", Some("muse/example")),
+        ("muse", Some("muse/Example")),
+        ("muse", None),
+        ("work", Some("agy/example")),
+        ("antigravity", Some("agy/example")),
+        ("work", Some("agy/example-v2")),
+    ]
+    .map(|(provider, model)| ProfileTarget {
+        provider: provider.into(),
+        model: model.map(str::to_owned),
+    });
+    let reports = service.for_profiles(&targets).await;
+    assert_eq!(reports.len(), 2);
+    assert_eq!(reports[0].id, "antigravity:shared");
+    assert_eq!(reports[0].targets, [3]);
+    assert_eq!(reports[0].report["refresh"], "manual");
+    assert_eq!(reports[0].report["status"], "not_fetched");
+    assert_eq!(reports[1].id, "muse:shared");
+    assert_eq!(reports[1].targets, [0]);
+    assert_eq!(reports[1].report["windows"][0]["usedPct"], 20.0);
+
+    let refreshed = list(
+        &service,
+        json!({"reportIds":["antigravity:shared"],"forceRefresh":true}),
+        None,
+    )
+    .await;
+    assert_eq!(
+        entry(&refreshed, 0)["report"]["windows"][0]["shortLabel"],
+        "5h"
+    );
+    let scoped = list(
+        &service,
+        json!({"agentId":"agt_private"}),
+        Some(&AgentScope {
+            id: "agt_private".into(),
+            provider: "muse".into(),
+        }),
+    )
+    .await;
+    assert_eq!(scoped.len(), 2);
+    assert_eq!(entry(&scoped, 0)["report"]["windows"][0]["usedPct"], 99.0);
+    let reports = service.for_profiles(&targets).await;
+    assert_eq!(reports[0].report["windows"][0]["usedPct"], 50.0);
+    assert_eq!(reports[1].report["windows"][0]["usedPct"], 20.0);
+}
+
+#[tokio::test]
+async fn muse_and_antigravity_reject_native_usage_configuration() {
+    let home = TempDir::new().unwrap();
+    let service = UsageService::new(home.path(), true);
+    for source in ["muse", "antigravity"] {
+        configure(
+            &home,
+            json!([{"source":source,"key":"main",
+            "native":{"tokenEnv":"PILSNER_USAGE_TEST_FIXTURE_ONLY"}}]),
+        );
+        let messages = list(&service, json!({}), None).await;
+        assert_eq!(messages.len(), 1);
+        assert_eq!(
+            messages[0]["payload"]["error"],
+            "Invalid usage account configuration; see the usage source documentation."
+        );
+    }
+}

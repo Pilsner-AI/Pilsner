@@ -43,6 +43,12 @@ pub(crate) fn normalize(source: Source, raw: &Value) -> Value {
             return go_console(raw);
         }
         Source::OpencodeGo => go(raw, &mut out),
+        Source::Muse => muse(raw, &mut out),
+        Source::Antigravity => {
+            if let Err(report) = antigravity(raw, &mut out) {
+                return report;
+            }
+        }
     }
     out.finish()
 }
@@ -285,6 +291,181 @@ fn duration(n: u64) -> (String, String, String) {
         }
     }
     unreachable!()
+}
+
+fn muse(raw: &Value, out: &mut Output) {
+    let usage = &raw["usage"];
+    if !usage.is_object() {
+        return;
+    }
+    out.plan = text(&usage["tier"]);
+    out.observed = epoch(&usage["observedAtMs"], 1.);
+    out.detail("observed", "Observed", out.observed.clone());
+
+    let current = &usage["window"];
+    let seconds = current["windowDurationMins"]
+        .as_f64()
+        .map(|mins| mins * 60.)
+        .filter(|seconds| (1. ..=u32::MAX as f64).contains(seconds))
+        .map(|seconds| seconds.round() as u64);
+    let (mut id, label, short) = seconds.map_or_else(
+        || ("window".into(), "Current window".into(), String::new()),
+        duration,
+    );
+    if id == "weekly" {
+        // A seven-day current window must not take the distinct weekly quota's ID.
+        id = "current_weekly".into();
+    }
+    out.window(
+        &id,
+        &label,
+        Window {
+            used: current["usedPercent"].as_f64(),
+            resets: epoch(&current["resetsAtMs"], 1.),
+            duration: seconds,
+            short: Some(short),
+            summary: true,
+            ..Default::default()
+        },
+    );
+
+    let weekly = &usage["weekly"];
+    out.window(
+        "weekly",
+        "Weekly",
+        Window {
+            used: weekly["usedPercent"].as_f64(),
+            resets: epoch(&weekly["resetsAtMs"], 1.),
+            short: Some("wk".into()),
+            summary: true,
+            ..Default::default()
+        },
+    );
+}
+
+fn strip_word<'a>(value: &'a str, word: &str) -> &'a str {
+    match value.rsplit_once(char::is_whitespace) {
+        Some((prefix, suffix)) if suffix.eq_ignore_ascii_case(word) => prefix.trim_end(),
+        _ if value.eq_ignore_ascii_case(word) => "",
+        _ => value,
+    }
+}
+
+fn antigravity(raw: &Value, out: &mut Output) -> Result<(), Value> {
+    if raw["status"] != "SUCCESS" {
+        let message = raw["error"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .or_else(|| raw["response"].as_str())
+            .filter(|s| !s.is_empty())
+            .or_else(|| raw["status"].as_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        // Classify the billing mode without revealing the exporter error text.
+        if message.match_indices("api").any(|(start, _)| {
+            let tail = &message[start + 3..];
+            tail.strip_prefix([' ', '_', '-'])
+                .unwrap_or(tail)
+                .starts_with("key")
+        }) {
+            return Err(json!({"status":"unavailable","problem":{"kind":"no_quota",
+                "detail":"Antigravity reports quota only for Google sign-in. API key billing has no subscription quota."}}));
+        }
+        return Err(
+            json!({"status":"error","error":"Antigravity usage export reported a failure."}),
+        );
+    }
+    let command = &raw["command"];
+    let groups = &command["data"]["groups"];
+    if command["name"] != "usage" || !groups.is_array() {
+        return Err(
+            json!({"status":"error","error":"Antigravity export did not contain usage data."}),
+        );
+    }
+    let include_group = groups.as_array().is_some_and(|rows| rows.len() > 1);
+    for group in items(groups) {
+        let name = text(&group["name"]).unwrap_or_default();
+        let group_label = strip_word(&name, "models");
+        for bucket in items(&group["buckets"]) {
+            let Some(id) = text(&bucket["id"]) else {
+                continue;
+            };
+            let disabled = bucket["disabled"] == true;
+            let used = if disabled {
+                None
+            } else {
+                let Some(remaining) = bucket["remaining_fraction"]
+                    .as_f64()
+                    .filter(|n| (0. ..=1.).contains(n))
+                else {
+                    continue;
+                };
+                Some((1. - remaining) * 100.)
+            };
+            let period = text(&bucket["window"]).unwrap_or_default();
+            let normalized = period.to_ascii_lowercase();
+            let (short, duration) = match normalized.as_str() {
+                "5h" => (period.as_str(), Some(18_000)),
+                "weekly" => ("wk", Some(604_800)),
+                "monthly" => ("mo", None),
+                _ => (period.as_str(), None),
+            };
+            let bucket_name = text(&bucket["name"]).unwrap_or_default();
+            let bucket_label = if normalized == "5h" {
+                "5h"
+            } else {
+                let without_remaining = strip_word(&bucket_name, "remaining");
+                if without_remaining.is_empty() || without_remaining == bucket_name {
+                    &bucket_name
+                } else {
+                    let without_limit = strip_word(without_remaining, "limit");
+                    if without_limit.is_empty() {
+                        without_remaining
+                    } else {
+                        without_limit
+                    }
+                }
+            };
+            let label = [
+                group_label,
+                bucket_label,
+                if disabled { "Disabled" } else { "" },
+            ]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" \u{00b7} ");
+            let short = if include_group && !group_label.is_empty() && !short.is_empty() {
+                format!("{group_label} {short}")
+            } else {
+                short.to_owned()
+            };
+            let resets = if disabled {
+                None
+            } else {
+                // The CLI uses the Unix epoch for an unset reset time.
+                bucket["reset_time"]
+                    .as_str()
+                    .and_then(|date| DateTime::parse_from_rfc3339(date).ok())
+                    .filter(|date| date.timestamp_millis() > 0)
+                    .map(|date| iso(date.to_utc()))
+            };
+            out.window(
+                &id,
+                if label.is_empty() { "Quota" } else { &label },
+                Window {
+                    used,
+                    resets,
+                    duration,
+                    short: Some(short),
+                    summary: !disabled && period == "weekly",
+                    keep_empty: disabled,
+                    ..Default::default()
+                },
+            );
+        }
+    }
+    Ok(())
 }
 
 fn codex(raw: &Value, out: &mut Output) {
