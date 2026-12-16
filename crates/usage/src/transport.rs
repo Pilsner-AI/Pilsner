@@ -1,6 +1,6 @@
 use crate::{Meter, Native, Source, iso, normalize};
 use chrono::{DateTime, Utc};
-use reqwest::{Client, StatusCode, header};
+use reqwest::{Client, ClientBuilder, StatusCode, header};
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -15,6 +15,8 @@ pub(crate) fn endpoint(source: Source, meter: Option<Meter>) -> Option<&'static 
         }
         (Source::Minimax, Some(Meter::China)) => "https://api.minimaxi.com/v1/token_plan/remains",
         (Source::Grok, None) => "https://cli-chat-proxy.grok.com/v1/billing?format=credits",
+        (Source::Kimi, None) => "https://api.kimi.com/coding/v1/usages",
+        (Source::Kimi, Some(Meter::Global)) => "https://api.kimi.ai/coding/v1/usages",
         (Source::Zai, None) => "https://api.z.ai/api/biz/subscription/list",
         (Source::OpencodeGo, None) => "https://opencode.ai/zen/go/v1/usage",
         _ => return None,
@@ -22,14 +24,15 @@ pub(crate) fn endpoint(source: Source, meter: Option<Meter>) -> Option<&'static 
 }
 
 pub(crate) fn client() -> Option<Client> {
+    client_builder().https_only(true).build().ok()
+}
+
+fn client_builder() -> ClientBuilder {
     Client::builder()
-        .https_only(true)
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(10))
         .connect_timeout(Duration::from_secs(4))
-        .build()
-        .ok()
 }
 
 pub(crate) fn token(name: &str) -> Option<String> {
@@ -50,10 +53,14 @@ pub(crate) async fn fetch(
     let Some(url) = endpoint(source, native.meter) else {
         return error("Native usage is unsupported for this source.");
     };
-    let Ok(response) = request(client, source, url, &token).send().await else {
+    fetch_at(client, source, url, &token).await
+}
+
+async fn fetch_at(client: &Client, source: Source, url: &str, token: &str) -> Value {
+    let Ok(response) = request(client, source, url, token).send().await else {
         return error("Usage HTTPS request failed or timed out.");
     };
-    read(source, response, &token).await
+    read(source, response, token).await
 }
 
 fn request(client: &Client, source: Source, url: &str, token: &str) -> reqwest::RequestBuilder {
@@ -107,6 +114,9 @@ async fn read(source: Source, mut response: reqwest::Response, token: &str) -> V
     }
     match serde_json::from_slice(&bytes) {
         Ok(body) => {
+            if source == Source::Kimi && normalize::kimi_echoes_credential(&body, token) {
+                return error("Usage API returned an unsafe response.");
+            }
             let report = normalize::normalize(source, &body);
             if source == Source::Zai && echoes_zai_credential(&report, token) {
                 return error("Usage API returned an unsafe response.");
@@ -176,16 +186,8 @@ mod tests {
             socket.write_all(&response).await.unwrap();
             socket.shutdown().await.unwrap();
         });
-        let client = Client::builder()
-            .no_proxy()
-            .timeout(Duration::from_secs(5))
-            .build()
-            .unwrap();
-        let response = request(&client, source, &format!("http://{address}"), FIXTURE_TOKEN)
-            .send()
-            .await
-            .unwrap();
-        let report = read(source, response, FIXTURE_TOKEN).await;
+        let client = client_builder().build().unwrap();
+        let report = fetch_at(&client, source, &format!("http://{address}"), FIXTURE_TOKEN).await;
         peer.await.unwrap();
         report
     }
@@ -264,6 +266,107 @@ mod tests {
             rejected,
             json!({"status":"unavailable","problem":{"kind":"rejected","status":403}})
         );
+    }
+
+    #[test]
+    fn kimi_request_targets_only_the_two_pinned_coding_endpoints() {
+        let client = client().unwrap();
+        for (meter, expected_url) in [
+            (None, "https://api.kimi.com/coding/v1/usages"),
+            (Some(Meter::Global), "https://api.kimi.ai/coding/v1/usages"),
+        ] {
+            let url = endpoint(Source::Kimi, meter).unwrap();
+            assert_eq!(url, expected_url);
+            let request = request(&client, Source::Kimi, url, FIXTURE_TOKEN)
+                .build()
+                .unwrap();
+            assert_eq!(request.method(), reqwest::Method::GET);
+            assert_eq!(request.url().as_str(), expected_url);
+            assert_eq!(request.headers()[header::ACCEPT], "application/json");
+            let auth = &request.headers()[header::AUTHORIZATION];
+            assert_eq!(auth, "Bearer fixture-secret");
+            assert!(auth.is_sensitive());
+            assert!(!format!("{request:?}").contains(FIXTURE_TOKEN));
+        }
+        for meter in [Meter::Key, Meter::Credits, Meter::China] {
+            assert!(endpoint(Source::Kimi, Some(meter)).is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn kimi_http_usage_normalizes_windows_without_exposing_credentials() {
+        async fn report(body: &'static str) -> Value {
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            synthetic_response(Source::Kimi, response.as_bytes()).await
+        }
+
+        let available = report(
+            r#"{
+                "usage":{"limit":"100","remaining":"74","resetTime":"2026-02-11T17:32:50Z"},
+                "limits":[
+                    {"window":{"duration":300,"timeUnit":"TIME_UNIT_MINUTE"},
+                     "detail":{"limit":"100","used":"100"}},
+                    {"window":{"duration":"bad"},"detail":{}},
+                    {"title":"Burst quota","limit":80,"remaining":20,"reset_at":"2026-02-10T16:30:00Z"}
+                ],
+                "private":"fixture-secret"
+            }"#,
+        )
+        .await;
+        assert_eq!(
+            available,
+            json!({"status":"available","windows":[
+                {"id":"coding_usage","label":"Usage limit","usedPct":26.0,"remainingPct":74.0,
+                 "resetsAt":"2026-02-11T17:32:50.000Z","tone":"ok","summary":true},
+                {"id":"coding_limit_300_time_unit_minute","label":"5-hour limit","usedPct":100.0,
+                 "remainingPct":0.0,"resetsAt":null,"tone":"danger"},
+                {"id":"coding_limit_burst_quota","label":"Burst quota","usedPct":75.0,
+                 "remainingPct":25.0,"resetsAt":"2026-02-10T16:30:00.000Z","tone":"warning"}
+            ]})
+        );
+
+        for body in [
+            r#"{"usage":{"limit":"100","remaining":"74","name":"fixture-secret"}}"#,
+            r#"{"limits":[{"limit":"100","used":"10","window":{"duration":2,"timeUnit":"fixture-secret"}}]}"#,
+        ] {
+            assert_eq!(
+                report(body).await,
+                error("Usage API returned an unsafe response.")
+            );
+        }
+        assert_eq!(
+            report("fixture-secret").await,
+            error("Usage API returned invalid JSON.")
+        );
+    }
+
+    #[tokio::test]
+    async fn kimi_http_rejection_and_redirect_do_not_trigger_another_request() {
+        for (status, response) in [
+            (
+                401,
+                b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 14\r\n\r\nfixture-secret".as_slice(),
+            ),
+            (
+                403,
+                b"HTTP/1.1 403 Forbidden\r\nContent-Length: 14\r\n\r\nfixture-secret".as_slice(),
+            ),
+        ] {
+            assert_eq!(
+                synthetic_response(Source::Kimi, response).await,
+                json!({"status":"unavailable","problem":{"kind":"rejected","status":status}})
+            );
+        }
+
+        let redirect = synthetic_response(
+            Source::Kimi,
+            b"HTTP/1.1 302 Found\r\nLocation: /do-not-forward\r\nConnection: close\r\nContent-Length: 14\r\n\r\nfixture-secret",
+        )
+        .await;
+        assert_eq!(redirect, error("Usage API returned HTTP 302."));
     }
 
     #[test]

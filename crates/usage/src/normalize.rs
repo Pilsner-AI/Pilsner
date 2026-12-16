@@ -685,16 +685,36 @@ fn grok(raw: &Value, out: &mut Output) {
     );
 }
 
+const KIMI_LABEL_FIELDS: [&str; 3] = ["name", "title", "scope"];
+const KIMI_RESET_FIELDS: [&str; 4] = ["resetTime", "resetAt", "reset_time", "reset_at"];
+const KIMI_PERIOD_FIELDS: [&str; 2] = ["duration", "timeUnit"];
+
+pub(crate) fn kimi_echoes_credential(raw: &Value, token: &str) -> bool {
+    // Check provider text before normalization can change or truncate labels and IDs.
+    let echoes = |fields: &Value, key| fields[key].as_str().is_some_and(|s| s.contains(token));
+    let window_echoes = |fields: &Value| {
+        KIMI_LABEL_FIELDS
+            .into_iter()
+            .chain(KIMI_RESET_FIELDS)
+            .chain(KIMI_PERIOD_FIELDS)
+            .any(|key| echoes(fields, key))
+    };
+    window_echoes(&raw["usage"])
+        || items(&raw["limits"]).any(|limit| {
+            window_echoes(limit)
+                || window_echoes(&limit["detail"])
+                || KIMI_PERIOD_FIELDS
+                    .into_iter()
+                    .any(|key| echoes(&limit["window"], key))
+        })
+}
+
 fn kimi(raw: &Value, out: &mut Output) {
     fn label(value: &Value) -> Option<String> {
-        ["name", "title", "scope"]
-            .iter()
-            .find_map(|k| text(&value[*k]))
+        KIMI_LABEL_FIELDS.iter().find_map(|k| text(&value[*k]))
     }
     fn reset(value: &Value) -> Option<String> {
-        ["resetTime", "resetAt", "reset_time", "reset_at"]
-            .iter()
-            .find_map(|k| stamp(&value[*k]))
+        KIMI_RESET_FIELDS.iter().find_map(|k| stamp(&value[*k]))
     }
     fn usage(value: &Value) -> Option<f64> {
         let total = number(&value["limit"]);

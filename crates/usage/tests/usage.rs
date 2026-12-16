@@ -415,3 +415,63 @@ async fn zai_native_requires_an_explicit_account_and_dedicated_token_variable() 
         assert!(result[0]["payload"]["error"].is_string());
     }
 }
+
+#[tokio::test]
+async fn kimi_native_is_opt_in_and_keeps_credential_configuration_off_the_wire() {
+    let home = TempDir::new().unwrap();
+    let service = UsageService::new(home.path(), true);
+    let result = list(&service, json!({"forceRefresh":true}), None).await;
+    assert_eq!(result.len(), 1);
+    assert!(result[0]["payload"]["error"].is_null());
+
+    for (key, meter) in [("default", None), ("global", Some("global"))] {
+        let mut native = json!({"tokenEnv":"PILSNER_USAGE_TEST_KIMI_UNSET_19F0"});
+        if let Some(meter) = meter {
+            native["meter"] = json!(meter);
+        }
+        configure(
+            &home,
+            json!([{"source":"kimi","key":key,"manual":true,"native":native}]),
+        );
+        let result = list(&service, json!({}), None).await;
+        assert_eq!(entry(&result, 0)["id"], format!("kimi:{key}"));
+        assert_eq!(entry(&result, 0)["report"]["status"], "not_fetched");
+        let result = list(&service, json!({"forceRefresh":true}), None).await;
+        assert_eq!(
+            entry(&result, 0)["report"],
+            json!({"status":"error","error":"Usage credential or HTTPS client is unavailable."})
+        );
+        assert!(
+            !result[0]
+                .to_string()
+                .contains("PILSNER_USAGE_TEST_KIMI_UNSET_19F0")
+        );
+    }
+
+    let invalid_account =
+        "Invalid usage account configuration; see the usage source documentation.";
+    let invalid_json = "Invalid usage configuration JSON.";
+    for (native, expected) in [
+        (json!({"tokenEnv":"KIMI_TOKEN"}), invalid_account),
+        (
+            json!({"tokenEnv":"PILSNER_USAGE_TEST_KIMI_UNSET_19F0","meter":"china"}),
+            invalid_account,
+        ),
+        (
+            json!({"tokenEnv":"PILSNER_USAGE_TEST_KIMI_UNSET_19F0","baseUrl":"https://example.invalid"}),
+            invalid_json,
+        ),
+        (
+            json!({"credentialFile":"private-kimi-state.json"}),
+            invalid_json,
+        ),
+    ] {
+        configure(
+            &home,
+            json!([{"source":"kimi","key":"coding","native":native}]),
+        );
+        let result = list(&service, json!({"forceRefresh":true}), None).await;
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0]["payload"]["error"], expected);
+    }
+}

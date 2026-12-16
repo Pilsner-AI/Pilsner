@@ -69,8 +69,14 @@ Each account specifies exactly one input:
   `credits` for the usage and account credit APIs respectively. MiniMax
   supports `global` (default) and `china` for its coding plan API. OpenCode
   Go accepts a Go workspace key and does not take a meter. Grok reads
-  the credit report with the configured host token; omit `meter`. Z.ai accepts a
-  coding plan API key and does not take a meter. Its subscription endpoint
+  the credit report with the configured host token; omit `meter`. Kimi
+  accepts a Kimi Code bearer token and reads coding quota windows from
+  `api.kimi.com` by default, or `api.kimi.ai` with `"meter": "global"`.
+  Set the token in the named variable for the corresponding deployment.
+  Unlike Paseo, Pilsner does not discover Kimi environment variables or
+  CLI login files. The Kimi CLI or account owner continues to manage the
+  credential; Pilsner never renews it. Z.ai accepts a coding plan API key
+  and does not take a meter. Its subscription endpoint
   reports the plan, status, and validity information; it does not return
   usage percentages, balances, or reset windows. The client uses fixed
   HTTPS endpoints with a timeout and a response size limit.
