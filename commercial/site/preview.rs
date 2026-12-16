@@ -29,8 +29,12 @@ fn page(route: &str, next: &str) -> String {
     };
     let guide = GUIDES.iter().find(|g| g.path == route);
     let content = guide.map_or_else(
-        || &main[main.find(&marker(route)).unwrap()..main.find(&marker(next)).unwrap()],
-        |g| g.body,
+        || {
+            std::borrow::Cow::Borrowed(
+                &main[main.find(&marker(route)).unwrap()..main.find(&marker(next)).unwrap()],
+            )
+        },
+        guides::Guide::render,
     );
     let content = content.replacen(" hidden class=\"subpage", " class=\"subpage", 1);
     let mut result = public_only(&format!(
@@ -135,6 +139,7 @@ fn main() -> io::Result<()> {
     fs::create_dir(&out)?;
     fs::create_dir(out.join("fonts"))?;
     if production {
+        fs::write(out.join("share-card.png"), include_bytes!("share-card.png"))?;
         let urls = pages
             .iter()
             .map(|(route, _)| format!("  <url><loc>https://pilsner.app{route}</loc></url>\n"))
@@ -173,7 +178,13 @@ fn main() -> io::Result<()> {
                 r#"<meta property="og:url" content="https://pilsner.app{route}">
 <meta property="og:title" content="{title}">
 <meta property="og:description" content="{description}">
-<meta name="twitter:card" content="summary">
+<meta property="og:image" content="https://pilsner.app/share-card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Pilsner: All your coding agents. One workspace.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://pilsner.app/share-card.png">
+<meta name="twitter:image:alt" content="Pilsner: All your coding agents. One workspace.">
 <meta name="twitter:title" content="{title}">
 <meta name="twitter:description" content="{description}">
 "#

@@ -252,4 +252,56 @@ if (finder) {
     filters[0].focus();
   });
   finder.querySelector(".compare-tools").hidden = false;
+
+  // Keep all eight columns in the document for wide screens and readers without JS.
+  const compact = matchMedia("(max-width: 1010px)");
+  const matrix = finder.querySelector(".matrix");
+  const [groups, labels] = matrix.querySelector("thead").rows;
+  const tool = groups.cells[0];
+  const columns = Array.from(labels.cells);
+  const pages = finder.querySelector(".matrix-pages");
+  function selectColumns(button) {
+    const selected = button.dataset.columns.split(",").map(Number);
+    for (const choice of pages.children) choice.setAttribute("aria-pressed", String(choice === button));
+    pages.hidden = !compact.matches;
+    finder.querySelector(".matrix-hint").hidden = true;
+    matrix.classList.toggle("compact", compact.matches);
+    groups.hidden = compact.matches;
+    tool.rowSpan = compact.matches ? 1 : 2;
+    (compact.matches ? labels : groups).prepend(tool);
+    columns.forEach((label, index) => {
+      const hide = compact.matches && !selected.includes(index);
+      label.hidden = hide;
+      for (const row of rows) row.cells[index + 1].hidden = hide;
+    });
+  }
+  for (const choice of pages.children) choice.addEventListener("click", () => selectColumns(choice));
+  const resize = () => selectColumns(pages.querySelector('[aria-pressed="true"]'));
+  compact.addEventListener("change", resize);
+  resize();
+}
+
+for (const quote of document.querySelectorAll('[data-page^="/use-cases/"] blockquote')) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "copy-prompt";
+  button.textContent = "Copy prompt";
+  button.setAttribute("aria-live", "polite");
+  let timer;
+  button.addEventListener("click", async () => {
+    clearTimeout(timer);
+    try {
+      await navigator.clipboard.writeText(quote.textContent.trim());
+      button.textContent = "Copied";
+    } catch {
+      const range = document.createRange();
+      range.selectNodeContents(quote);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      button.textContent = "Text selected. Use Copy.";
+    }
+    timer = setTimeout(() => { button.textContent = "Copy prompt"; }, 3500);
+  });
+  quote.previousElementSibling.append(button);
 }

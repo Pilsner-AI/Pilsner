@@ -15,7 +15,13 @@
   </div>
   <div class="compare-key"><span><span class="signal signal-Y" role="img" aria-label="Documented" title="Documented">&#10003;</span> Documented</span><span><span class="signal signal-P" role="img" aria-label="Limited or edition-specific" title="Limited or edition-specific">&#9680;</span> Limited or edition-specific</span><span><span class="signal signal-N" role="img" aria-label="Not offered" title="Not offered">&minus;</span> Not offered</span><span><span class="signal signal-U" role="img" aria-label="Unverified" title="Unverified">?</span> Unverified</span></div>
   <p class="matrix-hint">Scroll sideways to compare all eight features &#8594;</p>
-  <div class="matrix" role="region" tabindex="0" aria-label="Coding tool comparison, scroll horizontally for more columns">
+  <div class="matrix-pages" role="group" aria-label="Compare columns" hidden>
+    <button type="button" data-columns="0,1" aria-pressed="true">Hosting</button>
+    <button type="button" data-columns="2,5" aria-pressed="false">Workflow</button>
+    <button type="button" data-columns="3,4" aria-pressed="false">Triggers</button>
+    <button type="button" data-columns="6,7" aria-pressed="false">Agents</button>
+  </div>
+  <div class="matrix" role="region" tabindex="0" aria-label="Coding tool comparison">
     <table>
       <caption class="visually-hidden">Execution options, workflows and agent support for 13 tools</caption>
       <thead>

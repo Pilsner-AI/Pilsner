@@ -5,6 +5,20 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Website production 05 (bfe3b739-b40a-4837-b190-f15cda49a13d) includes
+four host operations guides and linked breadcrumbs, a responsive comparison
+table, copyable sample prompts and a 1200 by 630 social card. On the first
+edge check /workflows returned different bytes. After propagation, the
+normal DNS path to both domains matched all 49 pages and 13 assets; six
+excluded or unknown routes on the apex returned 404. See site-publish-05.log,
+site-edge-05.log and site-live-05-both.log. LAN 12 verified all clean routes
+and the files with their preview headers in site-preview-12-lan.log.
+Chromium, Firefox and WebKit passed five widths including the compact
+column switcher and both clipboard paths (site-build-12.log and
+site-matrix-12.log). The separate billing build passed its offline test,
+strict Clippy and all 51 routes on desktop and mobile Chromium
+(site-integrated-billing-12.log). One external test was ignored.
+
 The Linux forge watch journey passed admission, deduplication, checks,
 restart and unsubscribe (watch-storage-01.log). A single-thread test
 delayed disk publication, cancelled the initiating future and proved

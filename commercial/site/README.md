@@ -31,6 +31,13 @@ over HTTPS. Expect 404 for /account, /sales, /api/catalog, /_headers,
 /wrangler.jsonc and unregistered routes. Never point Wrangler at this
 source directory or the billing server.
 
+Nested articles use the shared Rust renderer for linked, structured
+breadcrumbs. Register new articles in guides.rs, add their parent link
+to the appropriate index and cover their directory in preview-test.cjs.
+The production export includes a 1200 by 630 social card. Rebuild it
+with `node commercial/site/share-card.cjs` using the same Chromium
+environment as the preview test after changing the logo or illustration.
+
 Use PILSNER_PLAYWRIGHT_MODULE and PILSNER_BROWSER_PATH to select Playwright
 and the browser executable. The browser-test.cjs test covers all public pages
 and two service routes. preview-test.cjs exercises the static pages at five widths,

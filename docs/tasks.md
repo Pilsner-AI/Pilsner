@@ -48,14 +48,16 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M3.02, M3.12 Desktop | Pending | Coordinator | Linux launch, draft recovery and live daemon restart passed. Qualify native sandboxed installers and fault recovery on other platforms. |
 | M4.13 Client import | Blocked | Coordinator | Neither pinned release exposes a supported draft or layout export. Keep both stores intact and define a verified export path before import. |
 | Operations: Hermes | Deferred | Owner | Provision bot access on a separate machine when requested. No agent or Send As grant is currently required. |
-| M8.09 Website | Live | Coordinator | Production 04: 45 routes and 12 assets matched over HTTPS. LAN preview 10 verified on port 47862. GA4 deferred by owner. |
-| M8.09 Operations guides | Active | Coordinator and editorial worker | Publish host selection, workspace isolation, team pilot and incident handoff guides with cross-links and browser checks. |
+| M8.09 Website | Live | Coordinator | Production 05: 49 pages and 13 assets matched on both domains. LAN preview 12 verified on port 47862. GA4 deferred by owner. |
+| M8.09 Operations guides | Verified | Coordinator | Four guides, linked breadcrumbs, mobile column switching, prompt copy/fallback and the branded social preview shipped in production 05. |
 | M5.14 Calendar presets | Active | Hub worker | Verify minute and hour choices against the pinned form, timezone boundaries and saved trigger behavior. |
 | M2.16 Grok account usage | Active | Usage worker | Complete the fixed endpoint adapter with a synthetic local fixture and explicit host configuration. |
 | M2.13, M2.17 Permission options | Pending | Coordinator | Qualify live vendors and additional providers. Protect secret entries; Claude interactive permission support is separate. |
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
+
+- M8.09: production 05 passed 49 routes in Chromium, Firefox and WebKit at five widths, plus the separate 51-route service check. See site-live-05-both.log, site-build-12.log, site-matrix-12.log and site-integrated-billing-12.log.
 
 - M8.09: site-live-04.log, site-preflight-04.log, site-build-10.log and site-preview-10-lan.log cover production metadata, deployment, Chromium across five widths and LAN routing.
 

@@ -14,7 +14,7 @@ const publicRoutes = [
   ["/guides", "Pilsner field guides"],
   ["/use-cases", "Start with a real task"],
   ["/workflows"], ["/providers"], ["/self-hosting"], ["/hub"], ["/enterprise"],
-  ...["compare", "guides", "providers", "use-cases"].flatMap((section) =>
+  ...["compare", "guides", "providers", "use-cases", "operations"].flatMap((section) =>
     fs.readdirSync(path.join(__dirname, "articles", section))
       .filter((name) => name.endsWith(".html"))
       .map((name) => ["/" + section + "/" + name.slice(0, -5)])),
@@ -35,6 +35,40 @@ async function checkPublicControls(page, route) {
     await page.getByRole("button", {name:"Clear", exact:true}).click();
     assert.equal(await rows.count(), original);
     assert.equal(await page.locator(".matrix th[scope=row] a").count(), original);
+    const pages = page.getByRole("group", {name:"Compare columns"});
+    const headers = page.locator(".matrix thead th[scope=col]:visible");
+    if (page.viewportSize().width <= 1010) {
+      assert(await pages.isVisible());
+      for (const [group, ...names] of [
+        ["Workflow", "Git worktrees", "API or CLI"], ["Triggers", "Schedules", "Event triggers"],
+        ["Agents", "Codex", "Claude Code"], ["Hosting", "Your host", "Managed cloud"],
+      ]) {
+        await pages.getByRole("button", {name:group}).click();
+        assert.deepEqual(await headers.allTextContents(), ["Tool", ...names]);
+        assert.equal(await rows.first().locator("td:visible").count(), 2);
+        assert(await page.locator(".matrix").evaluate((el) => el.scrollWidth <= el.clientWidth), group);
+      }
+    } else {
+      assert(!await pages.isVisible());
+      assert.equal(await headers.count(), 9);
+    }
+  }
+  if (route.startsWith("/use-cases/")) {
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, "clipboard", {configurable:true, value:{
+        writeText: async (text) => { window.copiedPrompt = text; },
+      }});
+    });
+    const copy = page.getByRole("button", {name:"Copy prompt"});
+    await copy.click();
+    assert.equal(await page.evaluate(() => window.copiedPrompt),
+      (await page.locator(".prose blockquote").innerText()).trim());
+    if (route === "/use-cases/code-review") {
+      await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {value:undefined}));
+      await page.getByRole("button", {name:"Copied", exact:true}).click();
+      assert.equal(await page.evaluate(() => window.getSelection().toString()),
+        (await page.locator(".prose blockquote").innerText()).trim());
+    }
   }
   if (route === "/") {
     const next = page.locator(".tour-next");
@@ -97,6 +131,11 @@ async function checkNarrowCode(section, route, width) {
 
 async function checkGuideAnchors(page, section, route) {
   if (!guideRoutes.has(route)) return;
+  if (route.split("/").length === 3) {
+    const trail = section.getByRole("navigation", {name:"Breadcrumb"});
+    assert.equal(await trail.locator("a:visible").count(), 2, route);
+    assert.equal(await trail.locator('[aria-current="page"] [itemprop="name"]').count(), 1, route);
+  }
   assert(await section.evaluate((el) => el.classList.contains("guide")), route);
   assert.equal(await section.locator(".docs .prose:visible").count(), 1, route);
   const links = await section.locator('.docs nav a[href^="#"]:visible').all();

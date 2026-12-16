@@ -58,8 +58,8 @@ pub fn router(state: Arc<App>) -> Router {
         site = site.route(
             guide.path,
             get(move || async move {
-                let html =
-                    include_str!("../../site/index.html").replace("<!-- guide -->", guide.body);
+                let html = include_str!("../../site/index.html")
+                    .replace("<!-- guide -->", &guide.render());
                 asset(
                     "text/html; charset=utf-8",
                     guides::with_metadata(

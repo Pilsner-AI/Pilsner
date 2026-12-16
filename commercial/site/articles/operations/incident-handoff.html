@@ -1,0 +1,34 @@
+<section data-page="/operations/incident-handoff" hidden class="subpage shell guide" aria-labelledby="operations-incident-handoff-title">
+  <header class="page-head">
+    <!-- breadcrumbs -->
+    <h1 id="operations-incident-handoff-title">Hand off an interrupted run<span class="period">.</span></h1>
+    <p class="intro">Give the next operator enough evidence to find the original work and decide whether to wait, reconnect, or recover.</p>
+  </header>
+  <div class="docs">
+    <nav aria-label="On this page">
+      <a href="#operations-incident-handoff-record">01 / Record the last known state</a>
+      <a href="#operations-incident-handoff-check">02 / Inspect before retrying</a>
+      <a href="#operations-incident-handoff-handoff">03 / Name the next action</a>
+    </nav>
+    <div class="prose">
+      <article id="operations-incident-handoff-record">
+        <h2>Separate what you saw from what you infer.</h2>
+        <p>Example: &ldquo;14:12 UTC: browser disconnected during the Atlas offline-map check. Host: <code>build-box</code>. Workspace: <code>OFFLINE_WORKSPACE_ID</code>. Agent: <code>AGENT_ID</code>. Last confirmed: cache tests started. Completion unknown. No prompt resent.&rdquo; Include whether the daemon, terminal worker, or connection actually failed if you know. Keep credentials and private prompts out of a shared note.</p>
+      </article>
+      <article id="operations-incident-handoff-check">
+        <h2>Check the same host and home.</h2>
+        <p>From the owner account on the host, use these development CLI commands. Replace the example IDs with those in the handoff.</p>
+        <pre><code>pilsner daemon status --format json
+pilsner logs AGENT_ID --tail 20
+pilsner queue list AGENT_ID</code></pre>
+        <p>If only the client disconnected, attach to the same agent and check saved output. After a host restart, inspect held prompts before promoting them. If the original submission was a Hub dispatch with a lost reply, reuse the original command, inputs, and delivery key to check the receipt.</p>
+      </article>
+      <article id="operations-incident-handoff-handoff">
+        <h2>Write down who acts and when.</h2>
+        <p>Finish with a concrete instruction: &ldquo;Host owner checks the daemon and queue at 14:25 UTC. If the original turn is still running, wait and update the note. If the host needs recovery, keep automation off until the recovered workspaces and held prompts have been reviewed.&rdquo; Record the next confirmed state in the same place.</p>
+        <a href="/guides/resume-a-session">Reconnect to the original session &#8594;</a>
+        <p><a href="/guides/backup-and-restore">Rehearse host recovery</a></p>
+      </article>
+    </div>
+  </div>
+</section>

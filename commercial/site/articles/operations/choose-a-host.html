@@ -1,0 +1,31 @@
+<section data-page="/operations/choose-a-host" hidden class="subpage shell guide" aria-labelledby="operations-choose-a-host-title">
+  <header class="page-head">
+    <!-- breadcrumbs -->
+    <h1 id="operations-choose-a-host-title">Choose a host your team can operate<span class="period">.</span></h1>
+    <p class="intro">Size the machine for your builds and checkouts first. Then name the person who can recover it when nobody is at their desk.</p>
+  </header>
+  <div class="docs">
+    <nav aria-label="On this page">
+      <a href="#operations-choose-a-host-size">01 / Measure the workload</a>
+      <a href="#operations-choose-a-host-own">02 / Pick an owner</a>
+      <a href="#operations-choose-a-host-start">03 / Start with a limited setup</a>
+    </nav>
+    <div class="prose">
+      <article id="operations-choose-a-host-size">
+        <h2>Start with two representative tasks.</h2>
+        <p>In a prerelease evaluation, run the same test suite once in a single worktree and again with two independent tasks. Record elapsed time, peak memory and remaining disk space after dependencies and build outputs settle. External model calls still use the selected provider; local models add their own memory and compute needs.</p>
+        <p>For example, a two-person Atlas team can start by comparing its usual laptop run with two simultaneous search and offline-map test runs on a spare dev box. If one run already exhausts laptop memory, give the box more headroom before increasing concurrency.</p>
+      </article>
+      <article id="operations-choose-a-host-own">
+        <h2>Choose a laptop or a shared box on purpose.</h2>
+        <p>Use a laptop if one developer owns the work and only needs access while it is awake. Choose an always-on host if a teammate or timed job must reach the same checkout after hours. Assign a host owner, a backup operator, and a private place for backups. Authenticate tools as the daemon account on that host; a browser login does not install or authenticate the provider.</p>
+      </article>
+      <article id="operations-choose-a-host-start">
+        <h2>Make the first host easy to recover.</h2>
+        <p>Keep the daemon on loopback and start with the team's existing SSH access. Register one repository and assess one provider before adding automation. Save the host name, Pilsner home and checkout path in the runbook; rehearse a restore before moving more work to the box.</p>
+        <a href="/self-hosting">Compare connection choices &#8594;</a>
+        <p><a href="/operations/plan-a-pilot">Next: plan a pilot</a></p>
+      </article>
+    </div>
+  </div>
+</section>

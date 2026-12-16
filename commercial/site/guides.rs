@@ -6,6 +6,31 @@ pub struct Guide {
     pub body: &'static str,
 }
 
+impl Guide {
+    pub fn render(&self) -> std::borrow::Cow<'static, str> {
+        let Some((section, _)) = self.path[1..].split_once('/') else {
+            return self.body.into();
+        };
+        let (path, label) = match section {
+            "guides" => ("/guides", "Field guides"),
+            "use-cases" => ("/use-cases", "Use cases"),
+            "providers" => ("/providers", "Providers"),
+            "compare" => ("/compare", "Compare tools"),
+            "operations" => ("/guides#operations", "Host operations"),
+            _ => panic!("unknown guide section {section}"),
+        };
+        let links = format!(
+            r#"<nav aria-label="Breadcrumb" class="crumbs" itemscope itemtype="https://schema.org/BreadcrumbList">
+      <span itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem"><a itemprop="item" href="/"><span itemprop="name">Pilsner</span></a><meta itemprop="position" content="1"></span>
+      <span itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem"><a itemprop="item" href="{path}"><span itemprop="name">{label}</span></a><meta itemprop="position" content="2"></span>
+      <span itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem" aria-current="page"><span itemprop="name">{}</span><meta itemprop="position" content="3"></span>
+    </nav>"#,
+            self.title
+        );
+        self.body.replacen("<!-- breadcrumbs -->", &links, 1).into()
+    }
+}
+
 pub const GUIDES: &[Guide] = &[
     Guide {
         path: "/workflows",
@@ -252,6 +277,30 @@ pub const GUIDES: &[Guide] = &[
         title: "Team onboarding",
         description: "Give a new teammate a contained first change and a practical review checklist.",
         body: include_str!("articles/use-cases/team-onboarding.html"),
+    },
+    Guide {
+        path: "/operations/choose-a-host",
+        title: "Choose a host",
+        description: "Compare a laptop with a shared build machine using a two-task trial, then assign an owner and a backup operator.",
+        body: include_str!("articles/operations/choose-a-host.html"),
+    },
+    Guide {
+        path: "/operations/workspace-isolation",
+        title: "Keep workspaces isolated",
+        description: "Check which paths, databases and ports two worktrees still share before running development servers together.",
+        body: include_str!("articles/operations/workspace-isolation.html"),
+    },
+    Guide {
+        path: "/operations/plan-a-pilot",
+        title: "Run a one-week team pilot",
+        description: "Try one repository with two teammates and decide when to expand using a review and a recovery drill.",
+        body: include_str!("articles/operations/plan-a-pilot.html"),
+    },
+    Guide {
+        path: "/operations/incident-handoff",
+        title: "Hand off an interrupted run",
+        description: "Use a timestamped handoff to find the original agent, check held work and decide when to retry.",
+        body: include_str!("articles/operations/incident-handoff.html"),
     },
 ];
 

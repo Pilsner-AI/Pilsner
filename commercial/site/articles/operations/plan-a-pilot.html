@@ -1,0 +1,32 @@
+<section data-page="/operations/plan-a-pilot" hidden class="subpage shell guide" aria-labelledby="operations-plan-a-pilot-title">
+  <header class="page-head">
+    <!-- breadcrumbs -->
+    <h1 id="operations-plan-a-pilot-title">Plan a one-week team pilot<span class="period">.</span></h1>
+    <p class="intro">Test one repository, one provider, and one review loop before deciding whether to expand a Pilsner prerelease.</p>
+  </header>
+  <div class="docs">
+    <nav aria-label="On this page">
+      <a href="#operations-plan-a-pilot-prepare">01 / Monday: define the scope</a>
+      <a href="#operations-plan-a-pilot-exercise">02 / Tuesday to Thursday: run the pilot</a>
+      <a href="#operations-plan-a-pilot-decide">03 / Friday: make the decision</a>
+    </nav>
+    <div class="prose">
+      <article id="operations-plan-a-pilot-prepare">
+        <h2>Choose a task the team can judge.</h2>
+        <p>Give two people access to a disposable Atlas checkout. Pick one provider and name the person who owns the host and recovery plan. Use a small regression task: rank exact titles first without breaking partial matches. Write down the existing review steps and the evidence a reviewer needs before merge.</p>
+      </article>
+      <article id="operations-plan-a-pilot-exercise">
+        <h2>Rehearse the ordinary path and one failure.</h2>
+        <p>Ask each developer to start a worktree, submit one task, and hand off the diff and test output. Have one reviewer disconnect and reconnect to the original agent without sending another prompt. If you are evaluating <a href="/hub">Hub</a>, add one trigger with a single workspace grant and test a request outside that grant before enabling more.</p>
+        <p>Record which tasks reached review, which needed manual cleanup, and where a teammate had trouble finding the right host or workspace. Keep provider or account problems separate from workbench failures.</p>
+      </article>
+      <article id="operations-plan-a-pilot-decide">
+        <h2>Use the results to decide what to change.</h2>
+        <p>Example exit criteria: both patches have reproducible tests and a reviewer can find the evidence without asking the author; the reconnect attempt submits no duplicate; and the host owner can rehearse recovery. If a grant test was included, the out-of-scope request must be refused. Treat those as pilot goals, not product guarantees.</p>
+        <p>If any check fails, keep the scope fixed and write down the next change to test. Expand to another repository only after someone owns support and recovery.</p>
+        <a href="/operations/choose-a-host">Choose the pilot host &#8594;</a>
+        <p><a href="/enterprise">See managed-host options</a></p>
+      </article>
+    </div>
+  </div>
+</section>

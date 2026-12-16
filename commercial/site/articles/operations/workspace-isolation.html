@@ -1,0 +1,33 @@
+<section data-page="/operations/workspace-isolation" hidden class="subpage shell guide" aria-labelledby="operations-workspace-isolation-title">
+  <header class="page-head">
+    <!-- breadcrumbs -->
+    <h1 id="operations-workspace-isolation-title">Keep shared files and ports out of each other&#x27;s way<span class="period">.</span></h1>
+    <p class="intro">Two Git worktrees separate edits. Review everything they still share before running both tasks at once.</p>
+  </header>
+  <div class="docs">
+    <nav aria-label="On this page">
+      <a href="#operations-workspace-isolation-files">01 / Check shared files</a>
+      <a href="#operations-workspace-isolation-ports">02 / Check service ports</a>
+      <a href="#operations-workspace-isolation-access">03 / Check execution access</a>
+    </nav>
+    <div class="prose">
+      <article id="operations-workspace-isolation-files">
+        <h2>Start with paths beyond the checkout.</h2>
+        <p>On a prerelease host, give the Atlas search and offline-map tasks separate worktrees. Before running setup, check where each task writes: dependency caches, SQLite files, ignored config, and generated output can still point outside the worktree. Give each task its own mutable database and output directory. Share a cache only if its tools support concurrent access.</p>
+      </article>
+      <article id="operations-workspace-isolation-ports">
+        <h2>Use two distinct listeners and verify each one.</h2>
+        <p>If both Atlas tasks start a preview on fixed port <code>3000</code>, give them different loopback ports, such as <code>3101</code> and <code>3102</code>, in the app's configuration. Check the command and the application itself: a port assignment is not a proxy, and a healthy TCP listener is not proof that you opened the right preview.</p>
+        <pre><code>pilsner exec SEARCH_WORKSPACE_ID script.list
+pilsner exec OFFLINE_WORKSPACE_ID script.list</code></pre>
+        <p>Verify a distinct change in each preview before sharing either URL.</p>
+      </article>
+      <article id="operations-workspace-isolation-access">
+        <h2>Treat worktrees as a Git boundary.</h2>
+        <p>A worktree does not isolate processes, the network, or files outside the checkout. Review <code>pilsner.json</code> setup commands before the host owner trusts them. If two teams must not see each other's files or credentials, use independent OS accounts or hosts and enforce those permissions there.</p>
+        <a href="/guides/parallel-worktrees">Create separate worktrees &#8594;</a>
+        <p><a href="/guides">See more tutorials</a></p>
+      </article>
+    </div>
+  </div>
+</section>
