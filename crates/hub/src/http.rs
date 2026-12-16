@@ -1,4 +1,5 @@
 use crate::{
+    catalog::IntegrationCatalog,
     ingress::{NativeIngress, parse_hex},
     model::{Event, Trigger},
     project_grants::ProjectGrants,
@@ -20,6 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod public_configuration;
 mod public_manual;
+mod public_resources;
 mod public_validate;
 mod public_webhook;
 
@@ -49,6 +51,15 @@ pub fn router_with_project_grants(
     native: NativeIngress,
     grants: ProjectGrants,
 ) -> Router {
+    router_with_catalog(state, native, grants, IntegrationCatalog::default())
+}
+
+pub fn router_with_catalog(
+    state: AppState,
+    native: NativeIngress,
+    grants: ProjectGrants,
+    catalog: IntegrationCatalog,
+) -> Router {
     let routes = Router::new()
         .route("/", get(home))
         .route("/hub.css", get(stylesheet))
@@ -57,6 +68,14 @@ pub fn router_with_project_grants(
         .route(
             "/api/v1/projects",
             get(public_configuration::projects).fallback(public_validate::list_method_not_allowed),
+        )
+        .route(
+            "/api/v1/configuration-resources",
+            get(public_resources::configuration).fallback(public_validate::list_method_not_allowed),
+        )
+        .route(
+            "/api/v1/setup-resources",
+            get(public_resources::setup).fallback(public_validate::list_method_not_allowed),
         )
         .route(
             "/api/v1/triggers",
@@ -135,6 +154,7 @@ pub fn router_with_project_grants(
         .route("/integrations/github/events", post(github_event));
     native
         .route(routes)
+        .layer(Extension(catalog))
         .layer(Extension(grants))
         .layer(DefaultBodyLimit::max(256 * 1024))
         .layer(middleware::from_fn(response_headers))

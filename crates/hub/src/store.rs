@@ -378,6 +378,21 @@ impl Store {
         Self::public_org_from(&conn, auth, scope)
     }
 
+    pub(crate) fn public_daemons(&self, auth: &str) -> Result<(String, Vec<Value>)> {
+        let conn = self.lock()?;
+        let org = Self::public_org_from(&conn, auth, PublicScope::Validate)?;
+        // Do not serialize worker rows: they also contain private workspace grants.
+        let daemons = conn.query(
+            "SELECT id,name FROM workers WHERE org=?1 AND revoked_ms IS NULL ORDER BY name,id LIMIT 10001",
+            params![org],
+            |row| Ok(serde_json::json!({"id":row.get::<String>(0)?, "slug":row.get::<String>(1)?})),
+        )?;
+        if daemons.len() > 10_000 {
+            return Err(Fault::Internal);
+        }
+        Ok((org, daemons))
+    }
+
     fn public_org_from(conn: &Connection, auth: &str, required: PublicScope) -> Result<String> {
         if auth.len() != 64 {
             return Err(Fault::Unauthorized);

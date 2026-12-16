@@ -26,6 +26,7 @@ CASES = {
     "project_install": ("project_install", "postgres_project_install_and_manual_dispatch"),
     "project_activity": ("project_activity", "postgres_project_activity"),
     "public_webhook": ("public_webhook", "postgres_public_webhook_rotation_checks_scope_and_replaces_secret"),
+    "public_resources": ("public_resources", "postgres_public_resources_are_scoped_and_survive_reopen"),
 }
 
 
