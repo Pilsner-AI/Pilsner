@@ -825,3 +825,34 @@ async fn run_git(
         stderr,
     })
 }
+
+/// Resolve an existing session directory to the main Git checkout where possible.
+pub async fn suggestion_root(cwd: &Path) -> Result<PathBuf> {
+    let top = mutation(cwd, ["rev-parse", "--show-toplevel"]).await?;
+    if !top.status.success() {
+        return Ok(cwd.to_owned());
+    }
+    let root = PathBuf::from(std::str::from_utf8(&top.stdout)?.trim_end_matches(['\r', '\n']));
+    let root = tokio::fs::canonicalize(root).await?;
+    ensure!(cwd.starts_with(&root), "Git returned an unrelated checkout");
+    check_checkout(&root, &[]).await?;
+    if tokio::fs::symlink_metadata(root.join(".git"))
+        .await?
+        .is_dir()
+    {
+        return Ok(root);
+    }
+    let common = git_text(
+        &root,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )
+    .await?;
+    let common = Path::new(common.trim_end_matches(['\r', '\n']));
+    if common.file_name().is_some_and(|name| name == ".git")
+        && let Some(main) = common.parent()
+        && check_checkout(main, &[]).await.is_ok()
+    {
+        return Ok(main.to_owned());
+    }
+    Ok(root)
+}

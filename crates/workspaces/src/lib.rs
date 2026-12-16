@@ -8,7 +8,7 @@ mod files;
 mod git;
 mod scripts;
 
-pub use git::commit_checkout;
+pub use git::{commit_checkout, suggestion_root};
 
 use anyhow::{Context, Result, bail};
 use serde::de::DeserializeOwned;

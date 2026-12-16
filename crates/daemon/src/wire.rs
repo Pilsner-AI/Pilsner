@@ -10,6 +10,7 @@ mod finish;
 mod hello;
 mod labels;
 pub(super) mod managed;
+mod project_suggestions;
 mod queue;
 mod schedules;
 mod subscriptions;
@@ -266,6 +267,9 @@ async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<Admission> {
         "terminal-restore-modes",
     ] {
         features[name] = Value::Bool(true);
+    }
+    if project_suggestions::available(host, origin).await {
+        features["projectSuggestions"] = Value::Bool(true);
     }
     let capabilities = json!({"voice":{
         "dictation":{"enabled":dictation,"reason":if dictation {""} else {"Dictation is not configured"}},
@@ -1042,6 +1046,20 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                                     None => protocol_error(req,"Desktop ticket unavailable"),
                                 };
                                 if send(&mut ws,reply).await.is_err(){break;}
+                                continue;
+                            }
+                            Some("project.suggestions.request") => {
+                                if text.len() > 16 * 1024 || probes.len() >= 4 {
+                                    let reply = project_suggestions::error(m, "busy", "Project suggestions request limit reached");
+                                    if send(&mut ws, reply).await.is_err() { break; }
+                                } else {
+                                    let host = h.clone();
+                                    let principal = principal.clone();
+                                    let request = m.clone();
+                                    probes.spawn(async move {
+                                        project_suggestions::reply(&host, &principal, &request).await
+                                    });
+                                }
                                 continue;
                             }
                             Some("daemon.get_status.request") => {
