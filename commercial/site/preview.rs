@@ -62,7 +62,7 @@ fn page(route: &str, next: &str) -> String {
     } else {
         format!("Pilsner - {title}")
     };
-    result = guides::with_metadata(result, &title, description);
+    result = guides::with_metadata(guides::with_search(&result), &title, description);
     let url = format!("https://pilsner.app{route}");
     result.insert_str(
         result.find("<title>").unwrap(),

@@ -8,13 +8,13 @@ const playwright = require(process.env.PILSNER_PLAYWRIGHT_MODULE || "playwright"
 const publicRoutes = [
   ["/", "All your coding agents"],
   ["/pricing", "Choose your setup"],
-  ["/docs", "From desk to fleet"],
+  ["/docs", "Documentation"],
   ["/download", "Bring it local"],
   ["/compare", "Compare coding agent tools"],
   ["/guides", "Pilsner field guides"],
   ["/use-cases", "Start with a real task"],
   ["/workflows"], ["/providers"], ["/self-hosting"], ["/hub"], ["/enterprise"],
-  ...["compare", "guides", "providers", "use-cases", "operations"].flatMap((section) =>
+  ...["compare", "guides", "providers", "use-cases", "operations", "cli"].flatMap((section) =>
     fs.readdirSync(path.join(__dirname, "articles", section))
       .filter((name) => name.endsWith(".html"))
       .map((name) => ["/" + section + "/" + name.slice(0, -5)])),
@@ -22,6 +22,48 @@ const publicRoutes = [
 const guideRoutes = new Set(publicRoutes.slice(7).map(([route]) => route));
 
 async function checkPublicControls(page, route) {
+  if (route === "/cli/structured-output") {
+    const code = page.locator(".prose pre:visible").first();
+    const expected = (await code.innerText()).trim();
+    assert.equal(JSON.parse(expected).type, "object");
+    const tools = page.locator(".example-tools:visible").first();
+    const narrow = page.viewportSize().width <= 700;
+    const wrap = tools.getByRole("button", {name: narrow ? "Unwrap" : "Wrap", exact: true});
+    await wrap.click();
+    assert.equal(await code.evaluate((el) => el.classList.contains("wrap-code")), !narrow);
+    await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
+      configurable:true, value:{writeText: async (text) => { window.copiedCode = text; }},
+    }));
+    await tools.getByRole("button", {name:"Copy code"}).click();
+    assert.equal(await page.evaluate(() => window.copiedCode), expected);
+  }
+  if (route === "/docs" || route === "/compare/openbot") {
+    const opener = page.locator(".open-search");
+    await opener.click();
+    const input = page.getByRole("searchbox", { name: "Search pages" });
+    assert(await input.evaluate((el) => document.activeElement === el));
+    const hits = page.locator("#search-results a");
+    assert.equal(await hits.count(), publicRoutes.length);
+    const target = (slug) => new RegExp("/" + slug + "(?:\\.html)?$");
+    await input.fill("--output-schema");
+    assert.equal(await hits.count(), 1);
+    assert.match(await hits.first().evaluate((el) => el.href), target("cli/structured-output"));
+    await input.press("ArrowDown");
+    assert(await hits.first().evaluate((el) => document.activeElement === el));
+    await page.keyboard.press("ArrowUp");
+    assert(await input.evaluate((el) => document.activeElement === el));
+    await input.fill("absent-page-qzyx");
+    assert.equal(await hits.count(), 0);
+    assert.match(await page.locator("#search-info").innerText(), /No matches/);
+    await input.fill("OpenBot");
+    assert.match(await hits.first().evaluate((el) => el.href), target("compare/openbot"));
+    await input.press("Escape");
+    assert(!await page.locator("#site-search").isVisible());
+    await page.keyboard.press("/");
+    assert(await input.isVisible());
+    assert.equal(await hits.count(), publicRoutes.length);
+    await page.getByRole("button", { name: "Close search" }).click();
+  }
   if (route === "/compare") {
     const rows = page.locator(".matrix tbody tr:visible");
     const original = await rows.count();

@@ -17,6 +17,7 @@ impl Guide {
             "providers" => ("/providers", "Providers"),
             "compare" => ("/compare", "Compare tools"),
             "operations" => ("/guides#operations", "Host operations"),
+            "cli" => ("/guides#cli", "CLI tutorials"),
             _ => panic!("unknown guide section {section}"),
         };
         let links = format!(
@@ -32,6 +33,30 @@ impl Guide {
 }
 
 pub const GUIDES: &[Guide] = &[
+    Guide {
+        path: "/cli/isolated-runs",
+        title: "Run in a separate Git worktree",
+        description: "Pick an existing workspace or start an Atlas task on a separate branch from a known commit.",
+        body: include_str!("articles/cli/isolated-runs.html"),
+    },
+    Guide {
+        path: "/cli/structured-output",
+        title: "Get structured JSON from a run",
+        description: "Use a JSON schema to turn an Atlas review into a result your script can validate and read.",
+        body: include_str!("articles/cli/structured-output.html"),
+    },
+    Guide {
+        path: "/cli/environment",
+        title: "Set project variables for one agent",
+        description: "Give an Atlas agent sample settings that stay with its provider across follow-up turns.",
+        body: include_str!("articles/cli/environment.html"),
+    },
+    Guide {
+        path: "/cli/retry-a-run",
+        title: "Retry a run without duplicating it",
+        description: "Save a request key before starting an Atlas run so you can recover the same agent after a lost reply.",
+        body: include_str!("articles/cli/retry-a-run.html"),
+    },
     Guide {
         path: "/workflows",
         title: "Developer workflows",
@@ -303,6 +328,80 @@ pub const GUIDES: &[Guide] = &[
         body: include_str!("articles/operations/incident-handoff.html"),
     },
 ];
+
+/// Only public pages belong in the local search index. Keeping the links in
+/// a template lets offline_links rewrite them just like ordinary navigation.
+pub fn with_search(html: &str) -> String {
+    use std::fmt::Write;
+    use std::sync::LazyLock;
+    static INDEX: LazyLock<String> = LazyLock::new(|| {
+        let mut entries = String::new();
+        let mut add = |path: &str, title: &str, description: &str, keywords: &str| {
+            let escape = |text: &str| {
+                text.replace('&', "&amp;")
+                    .replace('<', "&lt;")
+                    .replace('"', "&quot;")
+            };
+            write!(
+                entries,
+                r#"<a href="{}" data-terms="{}"><strong>{}</strong><span>{}</span></a>"#,
+                escape(path),
+                escape(keywords),
+                escape(title),
+                escape(description)
+            )
+            .unwrap();
+        };
+        add(
+            "/docs",
+            "Pilsner documentation",
+            "Start the daemon, create a workspace and run your first agent.",
+            "help install start community cli owner sso scim identity support security",
+        );
+        add(
+            "/",
+            "Interactive workspace demo",
+            "See three agents at work in the Atlas repository.",
+            "home product",
+        );
+        add(
+            "/download",
+            "Downloads",
+            "Check build availability and verify package checksums.",
+            "install release",
+        );
+        add(
+            "/pricing",
+            "Pricing and editions",
+            "Compare Community and Enterprise and count enrolled machines.",
+            "license billing",
+        );
+        for guide in GUIDES {
+            let flags = guide
+                .body
+                .split_whitespace()
+                .filter_map(|word| word.strip_prefix("--"))
+                .map(|word| {
+                    word.split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+                        .next()
+                        .unwrap()
+                })
+                .filter(|word| !word.is_empty())
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect::<Vec<_>>()
+                .join(" ");
+            add(
+                guide.path,
+                guide.title,
+                guide.description,
+                &format!("{} {flags}", guide.path),
+            );
+        }
+        entries
+    });
+    html.replace("<!-- search index -->", &INDEX)
+}
 
 pub fn with_metadata(mut html: String, title: &str, description: &str) -> String {
     for (prefix, end, value) in [

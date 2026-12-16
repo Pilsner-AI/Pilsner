@@ -226,6 +226,84 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
+const search = byId("site-search");
+if (typeof search?.showModal === "function") {
+  const field = byId("search-query");
+  const results = byId("search-results");
+  const info = byId("search-info");
+  const normalize = (text) => text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const pages = [...byId("search-pages").content.querySelectorAll("a")].map((link) => ({
+    link,
+    title: normalize(link.querySelector("strong").textContent),
+    terms: normalize(link.dataset.terms),
+    description: normalize(link.querySelector("span").textContent),
+  }));
+  function filter() {
+    const query = normalize(field.value);
+    const words = query.split(" ");
+    const matches = [];
+    for (const page of pages) {
+      let score = 0;
+      for (const word of words) {
+        if (page.title.includes(word)) score += 5;
+        else if (page.terms.includes(word)) score += 3;
+        else if (page.description.includes(word)) score += 1;
+        else { score = 0; break; }
+      }
+      if (score) matches.push({ link: page.link, score });
+    }
+    if (query) matches.sort((a, b) => b.score - a.score);
+    const count = matches.length;
+    info.textContent = !query ? "Browse all pages" : !count
+      ? "No matches. Try a tool name, worktree or --output-schema."
+      : count + (count === 1 ? " result" : " results");
+    results.replaceChildren(...matches.map((match) => match.link));
+    results.scrollTop = 0;
+  }
+  function openSearch() {
+    toggleMenu(false);
+    field.value = "";
+    filter();
+    search.showModal();
+    field.focus();
+  }
+  for (const opener of document.querySelectorAll("[data-search]")) {
+    opener.hidden = false;
+    opener.addEventListener("click", openSearch);
+  }
+  field.addEventListener("input", filter);
+  byId("close-search").addEventListener("click", () => search.close());
+  results.addEventListener("click", (event) => {
+    if (event.target.closest("a")) search.close();
+  });
+  search.addEventListener("click", (event) => {
+    if (event.target !== search) return;
+    const rect = search.getBoundingClientRect();
+    if (event.clientX < rect.left || event.clientX > rect.right ||
+        event.clientY < rect.top || event.clientY > rect.bottom) search.close();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.defaultPrevented) return;
+    const el = event.target;
+    if (!search.open) {
+      if (event.key !== "/" || el.isContentEditable || el.closest("input,textarea,select")) return;
+      event.preventDefault();
+      openSearch();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      search.close();
+    } else if (el === field && event.key === "Enter") {
+      event.preventDefault();
+      results.firstElementChild?.click();
+    } else if ((el === field || results.contains(el)) && ["ArrowUp", "ArrowDown"].includes(event.key)) {
+      event.preventDefault();
+      const direction = event.key === "ArrowDown" ? "nextElementSibling" : "previousElementSibling";
+      const edge = event.key === "ArrowDown" ? results.firstElementChild : results.lastElementChild;
+      (el === field ? edge : el[direction] || field)?.focus();
+    }
+  });
+}
+
 // Filtering never removes the underlying table from the static document.
 const finder = document.querySelector(".comparisons");
 if (finder) {
@@ -281,27 +359,51 @@ if (finder) {
   resize();
 }
 
-for (const quote of document.querySelectorAll('[data-page^="/use-cases/"] blockquote')) {
+function copyButton(source, label, style) {
   const button = document.createElement("button");
   button.type = "button";
-  button.className = "copy-prompt";
-  button.textContent = "Copy prompt";
+  button.className = style;
+  button.textContent = label;
   button.setAttribute("aria-live", "polite");
   let timer;
   button.addEventListener("click", async () => {
     clearTimeout(timer);
     try {
-      await navigator.clipboard.writeText(quote.textContent.trim());
+      await navigator.clipboard.writeText(source.textContent.trim());
       button.textContent = "Copied";
     } catch {
       const range = document.createRange();
-      range.selectNodeContents(quote);
+      range.selectNodeContents(source);
       const selection = window.getSelection();
       selection.removeAllRanges();
       selection.addRange(range);
       button.textContent = "Text selected. Use Copy.";
     }
-    timer = setTimeout(() => { button.textContent = "Copy prompt"; }, 3500);
+    timer = setTimeout(() => { button.textContent = label; }, 3500);
   });
-  quote.previousElementSibling.append(button);
+  return button;
+}
+
+for (const quote of document.querySelectorAll('[data-page^="/use-cases/"] blockquote')) {
+  quote.previousElementSibling.append(copyButton(quote, "Copy prompt", "copy-prompt"));
+}
+
+for (const code of document.querySelectorAll(".prose pre > code")) {
+  if (code.closest("[hidden]")) continue;
+  const block = code.parentElement;
+  const tools = document.createElement("div");
+  tools.className = "example-tools";
+  const caption = document.createElement("span");
+  caption.textContent = code.textContent.trimStart().startsWith("{") ? "JSON" : "Example";
+  const wrap = document.createElement("button");
+  wrap.type = "button";
+  const toggle = (on) => {
+    block.classList.toggle("wrap-code", on);
+    wrap.textContent = on ? "Unwrap" : "Wrap";
+    wrap.setAttribute("aria-pressed", String(on));
+  };
+  toggle(window.matchMedia("(max-width: 700px)").matches);
+  wrap.addEventListener("click", () => toggle(!block.classList.contains("wrap-code")));
+  tools.append(caption, wrap, copyButton(code, "Copy code", "copy-code"));
+  block.before(tools);
 }

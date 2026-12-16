@@ -63,7 +63,7 @@ pub fn router(state: Arc<App>) -> Router {
                 asset(
                     "text/html; charset=utf-8",
                     guides::with_metadata(
-                        html,
+                        guides::with_search(&html),
                         &format!("{} | Pilsner", guide.title),
                         guide.description,
                     ),
@@ -187,7 +187,7 @@ fn asset(content_type: &'static str, source: impl IntoResponse) -> Response {
 async fn page() -> Response {
     asset(
         "text/html; charset=utf-8",
-        include_str!("../../site/index.html"),
+        guides::with_search(include_str!("../../site/index.html")),
     )
 }
 

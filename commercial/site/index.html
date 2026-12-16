@@ -19,6 +19,7 @@
   <symbol id="down" viewBox="0 0 24 24"><path d="M12 4v15m-6-6 6 6 6-6"/></symbol>
   <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
   <symbol id="menu" viewBox="0 0 24 24"><path d="M3 8h18M3 16h18"/></symbol>
+  <symbol id="search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.75"/><path d="m16 16 5 5"/></symbol>
   <symbol id="tree" viewBox="0 0 24 24"><g><circle cx="7" cy="5" r="2.6"/><circle cx="7" cy="19" r="2.6"/><circle cx="17" cy="6" r="2.6"/><path d="M7 7.7v8.6M17 9q0 5-5 5t-5 3"/></g></symbol>
   <symbol id="repo" viewBox="0 0 24 24"><path d="M4 18V5a2 2 0 0 1 2-2h14v14H6a2 2 0 0 0 0 4h14v-4M8 3v14"/></symbol>
   <symbol id="code" viewBox="0 0 24 24"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></symbol>
@@ -34,8 +35,19 @@
   <nav aria-label="Main navigation" id="navigation">
     <a href="/#workspace">Product</a><a href="/guides">Guides</a><a href="/providers">Providers</a><a href="/compare">Compare</a><a href="/docs">Docs</a><a href="/pricing">Pricing</a><a href="/download">Downloads</a>
   </nav>
+  <button class="open-search" hidden data-search aria-label="Search Pilsner" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="#search"/></svg><span>Search</span><kbd>/</kbd></button>
   <!-- service --><a href="/account" class="nav-account">Account <svg class="icon"><use href="#arrow"/></svg></a><!-- /service -->
 </header>
+<dialog id="site-search" aria-label="Search Pilsner">
+  <div class="search-field">
+    <svg class="icon" aria-hidden="true"><use href="#search"/></svg>
+    <input type="search" id="search-query" aria-label="Search pages" placeholder="Search guides, tools, commands..." autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="150" autofocus>
+    <button id="close-search" aria-label="Close search">Close</button>
+  </div>
+  <p id="search-info" role="status"></p>
+  <div id="search-results"></div>
+  <template id="search-pages"><!-- search index --></template>
+</dialog>
 <main id="main">
   <div data-page="/">
     <section class="hero">
@@ -192,13 +204,22 @@ refresh_on_reconnect   ok</code></pre>
       </div>
     </div>
   </section>
-  <section data-page="/docs" hidden class="subpage shell">
-    <header class="page-head"><p class="eyebrow"><span></span> REFERENCE / 03</p><h1>From desk to fleet<span class="period">.</span></h1><p class="intro">Understand what stays local, what the signed documents control, and how to keep owner access available.</p></header>
+  <section data-page="/docs" hidden class="subpage shell reference">
+    <header class="reference-head">
+      <h1>Documentation</h1>
+      <a class="reference-link" href="/guides#cli"><svg class="icon" aria-hidden="true"><use href="#console"/></svg>CLI tutorials <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+    </header>
     <div class="docs">
-      <nav aria-label="On this page"><a href="#local">01 / Community</a><a href="#enroll">02 / Enterprise</a><a href="#policy">03 / Policy and renewal</a><a href="#identity">04 / Identity</a><a href="#help">05 / Support and security</a></nav>
+      <nav aria-label="Documentation">
+        <strong>Get started</strong>
+        <a href="#local">First workspace</a><a href="/providers">Connect an agent</a><a href="/guides#cli">CLI tutorials</a><a href="/guides">Field guides</a>
+        <strong>Manage a team</strong>
+        <a href="#enroll">Enroll a machine</a><a href="#policy">Policy and renewal</a><a href="#identity">Identity</a><a href="#help">Support and security</a>
+      </nav>
       <div class="prose">
-        <article id="local"><h2>Start with Community.</h2>
-          <p>Once you have the CLI, start the daemon on the machine with your checkout. Replace the path with your repository's absolute path. The workspace command returns an ID that you can use to run an agent.</p>
+        <article id="local"><h2>Your first workspace</h2>
+          <p>These examples use the development CLI. Until <a href="/download">public builds</a> are available, you can <a href="/#workspace">try the Atlas demo</a> in your browser.</p>
+          <p>On the machine with your Git checkout, start the daemon and register your repository. Replace the sample path with its absolute path.</p>
           <pre><code>pilsner daemon start
 pilsner workspace create /absolute/path/to/atlas
 pilsner provider ls</code></pre>
