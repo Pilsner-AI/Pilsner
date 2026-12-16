@@ -137,6 +137,16 @@ and visible-output gate remains open. [Procedure](../benchmarks/README.md).
 Evidence: terminal-browser-full-01.json, SHA-256
 `7219d7d2f4995e5e32a6d2ee8fc5c46616072aaf5a5196293690d01b6084856d`.
 
+An instrumented repeat with identical builds and sample counts matched
+all 2,020 agent deltas. At 20 streams, p95 was 0.2 ms from keydown to
+WebSocket send, 15.6 ms from send to matching reply, and 17.7 ms from
+reply to DOM mutation. The complete path was 26.5 / 33.1 / 34.4 ms.
+Stage percentiles are independent and cannot be summed. The observer
+requests a new frame from the DOM callback, after xterm has already
+rendered the changed rows. That additional wait is part of the probe.
+Evidence: terminal-browser-stages-full-01.json, SHA-256
+`13da50558e074f8aca1653f886aa2b8e2bcae7b1e2ed9df45990433e4093f859`.
+
 ## Embedded diagram payload
 
 In the isolated production web export for Mermaid 12.4.1 (2177718),

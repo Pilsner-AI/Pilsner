@@ -19,6 +19,41 @@ const browser = await chromium.launch({
 const errors = [];
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await page.addInitScript(() => {
+    // Observe the controlled terminal socket before the app's message handler.
+    // Match the actual channel and sequence, since agent updates use this socket too.
+    const decoder = new TextDecoder();
+    window.WebSocket = class extends WebSocket {
+      constructor(...args) {
+        super(...args);
+        this.addEventListener("message", ({ data }) => {
+          if (typeof data === "string" && data.includes('"subscribe_terminal_response"')) {
+            const message = JSON.parse(data).message;
+            if (message?.type === "subscribe_terminal_response") this.terminal = message.payload;
+          }
+          const probe = window.pilsnerTerminalProbe;
+          if (probe?.socket !== this || !(data instanceof ArrayBuffer)) return;
+          const frame = new Uint8Array(data);
+          if (frame[0] !== 1 || frame[1] !== probe.slot) return;
+          const arrival = performance.now();
+          probe.tail = (probe.tail + decoder.decode(frame.subarray(2))).slice(-128);
+          if (probe.tail.includes(probe.expected)) probe.received ??= arrival;
+        });
+      }
+      send(data) {
+        const probe = window.pilsnerTerminalProbe;
+        if (probe && typeof data === "string" && data.includes('"terminal_input"')) {
+          const { message } = JSON.parse(data);
+          if (message?.terminalId === this.terminal?.terminalId && message?.message?.data === probe.key) {
+            probe.socket = this;
+            probe.slot = this.terminal.slot;
+            probe.sent = performance.now();
+          }
+        }
+        return super.send(data);
+      }
+    };
+  });
   let streamFrames = 0;
   page.on("websocket", socket => socket.on("framereceived", ({ payload }) => {
     if (typeof payload === "string" && payload.includes('"agent_stream"')) streamFrames++;
@@ -72,15 +107,26 @@ try {
           if (start === undefined || !screen.textContent.includes(expected)) return;
           const domMs = performance.now() - start;
           observer.disconnect();
+          const { sent, received } = window.pilsnerTerminalProbe;
+          delete window.pilsnerTerminalProbe;
+          if (!(start <= sent && sent <= received && received - start <= domMs)) {
+            clearTimeout(timer);
+            reject(new Error("Missing or unordered terminal socket events for " + expected));
+            return;
+          }
           // The DOM update and the next frame opportunity are separate observations.
           requestAnimationFrame(() => {
             clearTimeout(timer);
-            resolve({ domMs, nextFrameMs: performance.now() - start });
+            resolve({
+              toSendMs: sent - start, roundTripMs: received - sent,
+              renderMs: domMs - (received - start), domMs, nextFrameMs: performance.now() - start,
+            });
           });
         });
         function onKey(event) {
           if (event.key !== key) return;
           start = performance.now();
+          window.pilsnerTerminalProbe = { key, expected, tail: "" };
           document.removeEventListener("keydown", onKey, true);
         }
         observer.observe(screen, { subtree: true, childList: true, characterData: true });

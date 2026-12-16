@@ -149,7 +149,7 @@ def main():
     binary = args.binary.resolve(strict=True)
     dist = args.dist.resolve(strict=True)
     report = {
-        "schema": 1, "platform": platform.platform(), "cpuCount": os.cpu_count(),
+        "schema": 2, "platform": platform.platform(), "cpuCount": os.cpu_count(),
         "revision": revision(), "buildRevision": args.build_revision,
         "web": {p.relative_to(dist).as_posix(): checksum(p)
                 for p in sorted(dist.rglob("*")) if p.is_file()},
@@ -164,7 +164,7 @@ def main():
     }
     for count in args.streams:
         record = trial(binary, dist, args.samples, count)
-        for key in ("domMs", "nextFrameMs"):
+        for key in ("toSendMs", "roundTripMs", "renderMs", "domMs", "nextFrameMs"):
             ordered = sorted(row[key] for row in record["samples"])
             record[key] = {f"p{q}": ordered[ceil(q * len(ordered) / 100) - 1] for q in (50, 95, 99)}
         report["trials"].append(record)
