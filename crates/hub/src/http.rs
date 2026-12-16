@@ -160,6 +160,10 @@ pub fn router_with_catalog(
             "/v1/workers/enroll",
             post(public_enrollment::redeem).fallback(public_validate::method_not_allowed),
         )
+        .route(
+            "/v1/workers/{id}",
+            get(worker_inspect).delete(worker_revoke),
+        )
         .route("/v1/workers/{id}/claim", post(worker_claim))
         .route("/v1/workers/{id}/runs/{run}", post(worker_report))
         .route("/hooks/{org}/{name}", post(webhook))
@@ -652,6 +656,26 @@ async fn replay_event(
             },
             Json(replay),
         ))
+    })
+    .await
+}
+
+async fn worker_inspect(
+    State(s): State<AppState>,
+    Path(id): Path<String>,
+    h: HeaderMap,
+) -> Result<impl IntoResponse, Fault> {
+    background(move || Ok(Json(s.store.inspect_worker(&id, bearer(&h)?)?))).await
+}
+
+async fn worker_revoke(
+    State(s): State<AppState>,
+    Path(id): Path<String>,
+    h: HeaderMap,
+) -> Result<StatusCode, Fault> {
+    background(move || {
+        s.store.revoke_self(&id, bearer(&h)?)?;
+        Ok(StatusCode::NO_CONTENT)
     })
     .await
 }

@@ -20,6 +20,7 @@ mod enrollment;
 mod events;
 pub(crate) mod projects;
 pub(crate) mod public_manual;
+pub(crate) mod worker_control;
 pub(crate) use events::provider_source;
 
 pub type Result<T> = std::result::Result<T, Fault>;
@@ -566,18 +567,9 @@ impl Store {
     pub fn revoke_worker(&self, org: &str, worker: &str) -> Result<()> {
         let mut conn = self.lock()?;
         let tx = conn.transaction()?;
-        let now = now_ms();
-        if tx.execute(
-            "UPDATE workers SET revoked_ms=?3 WHERE org=?1 AND id=?2 AND revoked_ms IS NULL",
-            params![org, worker, now],
-        )? == 0
-        {
+        if !worker_control::revoke(&tx, org, worker, now_ms())? {
             return Err(Fault::NotFound);
         }
-        // A revoked worker cannot report old jobs. An in-flight execution might already have
-        // caused side effects, so do not move it onto a different machine.
-        tx.execute("UPDATE runs SET state='interrupted',status_changed_ms=?2,details='worker revoked' WHERE worker=?1 AND state IN ('queued','leased','running')", params![worker,now])?;
-        audit(&tx, org, "revoke_worker", worker, now)?;
         tx.commit()?;
         Ok(())
     }
