@@ -9,6 +9,8 @@ pub use archive::ArchiveHead;
 mod backup;
 mod diagnostics;
 mod directory;
+mod project_directory;
+pub use project_directory::DirectoryClaim;
 mod finish;
 mod fork_context;
 mod handoff;
