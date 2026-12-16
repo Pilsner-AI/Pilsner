@@ -30,6 +30,8 @@ try {
   const window = await application.firstWindow();
   await window.waitForURL(origin + "/**");
   await window.locator("#root").waitFor({ state: "visible", timeout: 30000 });
+  assert.equal(await window.evaluate(() => "pilsnerLocalHost" in window), false);
+  assert.equal(await window.evaluate(() => "__PASEO_INITIAL_DAEMON_CONNECTION__" in window), false);
   const settings = await application.evaluate(({ BrowserWindow }) => {
     const { nodeIntegration, contextIsolation, sandbox } =
       BrowserWindow.getAllWindows()[0].webContents.getLastWebPreferences();

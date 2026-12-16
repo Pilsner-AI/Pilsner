@@ -8,7 +8,8 @@ use pilsner_daemon::read_endpoint;
 use serde_json::{Value, json};
 use std::{
     fs,
-    io::Write,
+    io::{Read, Write},
+    os::unix::{io::AsRawFd, net::UnixStream, process::CommandExt},
     path::Path,
     process::{Command, Output, Stdio},
 };
@@ -102,7 +103,21 @@ async fn desktop_login(url: &str, ticket: &str) -> Result<()> {
 async fn desktop_bridge_reuses_the_verified_daemon_without_stopping_it() -> Result<()> {
     let fixture = tempfile::tempdir()?;
     let home = fixture.path().join("host");
-    let first = bridge(&home).args(["--listen", "127.0.0.1:0"]).output()?;
+    let (mut observer, inherited) = UnixStream::pair()?;
+    observer.set_read_timeout(Some(std::time::Duration::from_secs(2)))?;
+    let mut launch = bridge(&home);
+    // Simulate an Electron control socket intentionally inherited by the helper.
+    // SAFETY: the child only calls async-signal-safe fcntl on a live stream.
+    unsafe {
+        launch.pre_exec(move || {
+            if libc::fcntl(inherited.as_raw_fd(), libc::F_SETFD, 0) < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let first = launch.args(["--listen", "127.0.0.1:0"]).output()?;
+    drop(launch);
     let ep = read_endpoint(&home)?;
     let token = fs::read_to_string(home.join("runtime/local-credential"))?;
     let mut cleanup = Client::connect(
@@ -114,6 +129,7 @@ async fn desktop_bridge_reuses_the_verified_daemon_without_stopping_it() -> Resu
         assert_eq!(cleanup.info["features"]["pilsnerDesktopTickets"], true);
         let expected = json!({"type":"ready","serverId":ep.server_id,"listen":ep.listen,"pid":ep.pid,"started":true});
         check(first, expected.clone(), &token)?;
+        assert_eq!(observer.read(&mut [0])?, 0, "daemon retained the desktop socket");
         let second = bridge(&home).args(["--listen", "127.0.0.1:0"]).output()?;
         let mut expected = expected;
         expected["started"] = json!(false);

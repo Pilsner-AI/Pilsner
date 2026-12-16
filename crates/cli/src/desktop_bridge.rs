@@ -35,6 +35,8 @@ pub(super) async fn execute(home: &Path, host: Option<&str>, options: Options) -
         stdio_is_piped(),
         "Desktop bridge requires piped stdin and stdout"
     );
+    #[cfg(unix)]
+    isolate_desktop_descriptors()?;
 
     let (mut ready, started) = crate::daemon_lifecycle::desktop_start(home, options.listen).await?;
     ensure!(
@@ -127,6 +129,34 @@ fn send(frame: Value) -> Result<()> {
     writeln!(&mut output, "{frame}")
         .and_then(|()| output.flush())
         .map_err(|_| anyhow!("Could not write desktop bridge output"))
+}
+
+// Electron can pass open Chromium sockets beyond stdin/out/err to the
+// bridge. The long-lived host and its children must not keep them open.
+#[cfg(unix)]
+fn isolate_desktop_descriptors() -> Result<()> {
+    let descriptors = if cfg!(target_os = "linux") {
+        "/proc/self/fd"
+    } else {
+        "/dev/fd"
+    };
+    for entry in std::fs::read_dir(descriptors)? {
+        let Ok(fd) = entry?.file_name().to_string_lossy().parse::<libc::c_int>() else {
+            continue;
+        };
+        if fd < 3 {
+            continue;
+        }
+        // SAFETY: F_SETFD takes an integer and changes only the exec flag.
+        // A runtime thread may have closed the descriptor during enumeration.
+        if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {
+            let err = io::Error::last_os_error();
+            if err.raw_os_error() != Some(libc::EBADF) {
+                return Err(err.into());
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(unix)]
