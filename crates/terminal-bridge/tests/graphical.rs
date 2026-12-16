@@ -367,7 +367,7 @@ async fn terminal_inventory_tracks_activity_in_the_bound_workspace() {
         .set_activity(&id, TerminalActivityState::Attention)
         .await
         .unwrap();
-    activity(&mut bridge, "attention", Some("needs_input")).await;
+    activity(&mut bridge, "idle", Some("needs_input")).await;
     assert!(!worker.client.clear_finished_attention(&id).await.unwrap());
     assert!(
         timeout(Duration::from_millis(50), sibling.recv())
