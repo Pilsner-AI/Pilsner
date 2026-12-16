@@ -5662,9 +5662,13 @@
     "capability": "/api/v1/daemons/enrollment-tokens",
     "source": "hub/src/public-api/operation-manifest.ts",
     "target": "hub",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "API contract, auth and idempotency",
-    "evidence": []
+    "evidence": [
+      "crates/hub/src/http/public_enrollment.rs",
+      "crates/hub/tests/public_enrollment.rs",
+      "crates/hub/src/store/enrollment/tests.rs"
+    ]
   },
   {
     "id": "HUB-77947F913A73",

@@ -511,6 +511,17 @@ device code. Pending clients honor the advertised interval and slow-down
 responses. One poll can collect a credential. A later poll reports
 `disclosed`; denial and expiration do not return a key.
 
+## Hub enrollment
+
+`POST /api/v1/daemons/enrollment-tokens` requires `daemons:enroll`
+and returns 201 with `token` and an RFC 3339 `expiresAt`. The issuer
+determines the organization. One Pilsner connector may redeem this grant
+at `POST /v1/workers/enroll` with `{name,workspaces?}` and receive
+`{id,token}`. Omitted or empty workspaces allow only presence. Invalid,
+expired and spent tokens return 401. Duplicate names return 409 without
+spending the token. The Pilsner connector polls for leases; this does not
+implement the upstream persistent daemon socket.
+
 ## Project runs in Hub
 
 `POST /api/v1/configurations/validate` is read-only. The corresponding

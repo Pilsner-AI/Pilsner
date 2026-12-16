@@ -41,7 +41,7 @@ async function exercise(base) {
     return data ? JSON.parse(data) : null;
   }
   await post("/v1/organizations", { id: "browser", title: "Browser fixture" });
-  const approver = await post(prefix + "/keys", { scopes: ["cli:authorize", "projects:read"] });
+  const approver = await post(prefix + "/keys", { scopes: ["cli:authorize", "projects:read", "daemons:enroll"] });
   const reviewer = (await post(prefix + "/keys", { scopes: ["activity"] })).token;
   const operator = (await post(prefix + "/keys", { scopes: ["activity", "dispatch"] })).token;
   const { receipt_id: receipt } = await post(prefix + "/events", {
@@ -62,6 +62,9 @@ async function exercise(base) {
     assert.equal(await approval.locator("#user-code").textContent(), login.userCode);
     assert.equal(await approval.locator("img").evaluate(img => img.naturalWidth > 0), true);
     assert.equal(await approval.locator("input:checked").count(), 1);
+    const enrollment = approval.getByRole("checkbox", { name: "Enroll Hub workers" });
+    assert.equal(await enrollment.isChecked(), false);
+    await enrollment.check();
     await approval.getByLabel("Organization ID").fill("browser");
     await approval.getByLabel("Organization approval key").fill(approver.token);
     await approval.getByLabel("Organization approval key").press("Enter");
@@ -71,6 +74,12 @@ async function exercise(base) {
     assert.equal(await approval.getByLabel("Organization approval key").inputValue(), "");
     assert.equal(await approval.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     await approval.close();
+    await new Promise(resolve => setTimeout(resolve, login.interval * 1000));
+    const granted = await post("/api/v1/cli-authorizations/poll", { deviceCode: login.deviceCode });
+    assert.equal(granted.status, "authorized");
+    const issued = await post("/api/v1/daemons/enrollment-tokens", undefined, granted.credential);
+    const registration = await post("/v1/workers/enroll", { name: "browser-identity" }, issued.token);
+    assert.match(registration.id, /^[0-9a-f-]{36}$/);
     const access = page.getByLabel("Access key");
     const open = page.getByRole("button", { name: "Open organization" });
     const review = page.getByRole("button", { name: "Review github.issue_created receipt " + receipt });

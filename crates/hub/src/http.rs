@@ -22,6 +22,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod cli_login;
 pub use cli_login::LoginOrigin;
 mod public_configuration;
+mod public_enrollment;
 mod public_manual;
 mod public_resources;
 mod public_validate;
@@ -108,6 +109,10 @@ pub fn router_with_catalog(
             "/api/v1/configurations/install",
             post(public_configuration::install).fallback(public_validate::method_not_allowed),
         )
+        .route(
+            "/api/v1/daemons/enrollment-tokens",
+            post(public_enrollment::issue).fallback(public_validate::method_not_allowed),
+        )
         .route("/v1/organizations", post(create_org))
         .route("/v1/organizations/{org}/keys", post(issue_key))
         .route("/v1/organizations/{org}/keys/{id}", delete(revoke_key))
@@ -150,6 +155,10 @@ pub fn router_with_catalog(
         .route(
             "/v1/organizations/{org}/activity/unmatched/{receipt}/replay",
             post(replay_event),
+        )
+        .route(
+            "/v1/workers/enroll",
+            post(public_enrollment::redeem).fallback(public_validate::method_not_allowed),
         )
         .route("/v1/workers/{id}/claim", post(worker_claim))
         .route("/v1/workers/{id}/runs/{run}", post(worker_report))

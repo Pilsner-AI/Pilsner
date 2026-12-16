@@ -119,3 +119,64 @@ fn postgres_login_is_single_use_and_revocable() {
     let dsn = std::env::var("PILSNER_TEST_POSTGRES_URL").unwrap();
     exercise(|| Store::open_postgres(&dsn, BOOTSTRAP).unwrap());
 }
+
+#[test]
+fn enrollment_requires_the_exact_parent_scope_and_cannot_delegate_legacy_privileges() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::open(&temp.path().join("auth.db"), BOOTSTRAP).unwrap();
+    let org = "fixture";
+    store.create_org(org, "Fixture").unwrap();
+    let now = 100_000;
+    let challenge = store.start_cli_login("peer", now).unwrap();
+    let decision = |scopes: &[&str]| Decision {
+        user_code: challenge.user.clone(),
+        organization_id: org.into(),
+        decision: "approve".into(),
+        scopes: scopes.iter().map(|scope| (*scope).into()).collect(),
+    };
+    let issue = |scopes: &[&str]| {
+        store
+            .issue_key(org, scopes.iter().map(|scope| (*scope).into()).collect())
+            .unwrap()
+    };
+    for parent in [
+        issue(&["cli:authorize", "workers"]),
+        issue(&["daemons:enroll"]),
+    ] {
+        assert!(matches!(
+            store.decide_cli_login(&parent.token, decision(&["daemons:enroll"]), now),
+            Err(Fault::Forbidden)
+        ));
+    }
+
+    let scopes = DELEGATABLE.map(PublicScope::name);
+    let mut parent_scopes = scopes.to_vec();
+    parent_scopes.extend(["cli:authorize", "workers"]);
+    let parent = issue(&parent_scopes);
+    for forbidden in ["workers", "cli:authorize", "admin"] {
+        assert!(matches!(
+            store.decide_cli_login(&parent.token, decision(&[forbidden]), now),
+            Err(Fault::Forbidden)
+        ));
+    }
+    assert_eq!(
+        store
+            .decide_cli_login(&parent.token, decision(&scopes), now)
+            .unwrap(),
+        "approved"
+    );
+    let received = store
+        .poll_cli_login(&challenge.device, now + challenge.interval * 1000)
+        .unwrap();
+    assert_eq!(received["status"], "authorized");
+    let child = received["credential"].as_str().unwrap();
+    assert_eq!(store.public_org(child, PublicScope::Enroll).unwrap(), org);
+    assert!(matches!(
+        store.require(org, child, "workers"),
+        Err(Fault::Forbidden)
+    ));
+    assert!(matches!(
+        store.require(org, child, "cli:authorize"),
+        Err(Fault::Forbidden)
+    ));
+}

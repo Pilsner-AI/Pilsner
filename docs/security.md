@@ -49,5 +49,11 @@ from proxy logs. Only the CLI's explicit Unix home stores the local bearer
 credential in `hub-credentials.json` (0600 under a private directory).
 `hub logout` removes a local login, not the corresponding server grant.
 
+The optional `daemons:enroll` scope permits registering a new worker for
+selected workspace IDs in the issuer's organization. It does not authorize
+revoking other workers. A worker credential is independent of the issuing
+login after registration. A lost reply requires checking registration and
+revoking the abandoned worker; another request cannot reveal its token.
+
 Use a new empty home for import and inspect the dry-run exclusions first. Do not
 put source homes, runtime data, logs, pairing links or installation credentials in Git.

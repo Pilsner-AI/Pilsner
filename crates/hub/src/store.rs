@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 pub(crate) mod activity;
 pub(crate) mod cli_login;
+mod enrollment;
 mod events;
 pub(crate) mod projects;
 pub(crate) mod public_manual;
@@ -33,7 +34,7 @@ type ExistingLease = (
     bool,
 );
 pub const LEASE_MS: i64 = 30_000;
-const VERSION: i64 = 8;
+const VERSION: i64 = 9;
 const WEBHOOK_LIMIT: i64 = 60;
 const SCOPES: &[&str] = &[
     "configure",
@@ -44,6 +45,7 @@ const SCOPES: &[&str] = &[
     "configuration:validate",
     "configuration:install",
     "runs:dispatch",
+    "daemons:enroll",
     "cli:authorize",
 ];
 
@@ -53,6 +55,7 @@ pub(crate) enum PublicScope {
     Validate,
     Install,
     Dispatch,
+    Enroll,
 }
 
 impl PublicScope {
@@ -70,6 +73,7 @@ impl PublicScope {
             Self::Validate => "configuration:validate",
             Self::Install => "configuration:install",
             Self::Dispatch => "runs:dispatch",
+            Self::Enroll => "daemons:enroll",
         }
     }
 
@@ -308,7 +312,10 @@ impl Store {
             }
             if version < 8 {
                 migration.batch(include_str!("cli_login.sql"))?;
-                migration.batch("PRAGMA user_version = 8")?;
+            }
+            if version < 9 {
+                migration.batch(include_str!("enrollment.sql"))?;
+                migration.batch("PRAGMA user_version = 9")?;
             }
         } else {
             // Schema installation can flush many new relations. Keep the
@@ -348,6 +355,9 @@ impl Store {
             }
             if version < 8 {
                 migration.batch(include_str!("cli_login.sql"))?;
+            }
+            if version < 9 {
+                migration.batch(include_str!("enrollment.sql"))?;
                 migration.execute(
                     "UPDATE pilsner_hub_schema_version SET version=?1 WHERE singleton=TRUE",
                     params![VERSION],
@@ -511,13 +521,7 @@ impl Store {
         name: &str,
         workspaces: BTreeSet<String>,
     ) -> Result<NewCredential> {
-        if !model::valid_slug(name)
-            || workspaces.is_empty()
-            || workspaces.len() > 100
-            || workspaces
-                .iter()
-                .any(|value| !model::valid_workspace(value))
-        {
+        if workspaces.is_empty() {
             return Err(Fault::Invalid(
                 "provide a valid worker ID and 1 to 100 workspace IDs".into(),
             ));
@@ -525,17 +529,37 @@ impl Store {
         let mut conn = self.lock()?;
         let tx = conn.transaction()?;
         require_org(&tx, org)?;
+        let new = Self::insert_worker(&tx, org, name, workspaces, now_ms())?;
+        tx.commit()?;
+        Ok(new)
+    }
+
+    fn insert_worker(
+        tx: &Transaction<'_>,
+        org: &str,
+        name: &str,
+        workspaces: BTreeSet<String>,
+        now: i64,
+    ) -> Result<NewCredential> {
+        if !model::valid_slug(name)
+            || workspaces.len() > 100
+            || workspaces
+                .iter()
+                .any(|value| !model::valid_workspace(value))
+        {
+            return Err(Fault::Invalid(
+                "invalid worker name or workspace grants".into(),
+            ));
+        }
         let new = NewCredential {
             id: id(),
             token: token(),
         };
-        let now = now_ms();
         if tx.execute("INSERT INTO workers(id,org,name,verifier,workspaces,created_ms) VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT DO NOTHING",
             params![new.id,org,name,digest(&new.token).as_slice(),serde_json::to_string(&workspaces)?,now])? == 0 {
             return Err(Fault::Conflict("worker name already exists".into()));
         }
-        audit(&tx, org, "enroll_worker", &new.id, now)?;
-        tx.commit()?;
+        audit(tx, org, "enroll_worker", &new.id, now)?;
         Ok(new)
     }
 

@@ -57,17 +57,20 @@ pub(crate) struct Decision {
     scopes: Vec<String>,
 }
 
+const DELEGATABLE: [PublicScope; 5] = [
+    PublicScope::Projects,
+    PublicScope::Validate,
+    PublicScope::Install,
+    PublicScope::Dispatch,
+    PublicScope::Enroll,
+];
+
 fn permits(parent: &[String], requested: &[String]) -> bool {
     parent.iter().any(|s| s == "cli:authorize")
         && requested.iter().all(|name| {
-            [
-                PublicScope::Projects,
-                PublicScope::Validate,
-                PublicScope::Install,
-                PublicScope::Dispatch,
-            ]
-            .into_iter()
-            .any(|scope| name == scope.name() && parent.iter().any(|s| scope.accepts(s)))
+            DELEGATABLE
+                .into_iter()
+                .any(|scope| name == scope.name() && parent.iter().any(|s| scope.accepts(s)))
         })
 }
 
@@ -112,7 +115,7 @@ impl Store {
         let scopes = input.scopes;
         let outcome = match input.decision.as_str() {
             "approve"
-                if (1..=4).contains(&scopes.len())
+                if (1..=DELEGATABLE.len()).contains(&scopes.len())
                     && scopes.iter().collect::<BTreeSet<_>>().len() == scopes.len() =>
             {
                 "approved"

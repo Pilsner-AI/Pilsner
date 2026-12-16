@@ -44,6 +44,7 @@ For public compatibility routes, grant only what each client needs:
 | `configuration:validate` | Inspect resources, export triggers and validate configuration |
 | `configuration:install` | Install configuration and rotate a webhook secret |
 | `runs:dispatch` | Submit and replay manual runs |
+| `daemons:enroll` | Issue a one-use token for a new worker |
 
 The existing `configure` key covers validation and installation, and
 `dispatch` covers manual runs. These aliases work in one direction: a
@@ -315,7 +316,29 @@ authenticated normalized `POST /v1/organizations/{org}/events` endpoint also
 accepts `{delivery_key,event}`. Native ingress does not set up OAuth, register
 provider apps, subscribe to Discord Gateway mentions, or send run results.
 
-Enroll a daemon with `POST /v1/organizations/{org}/workers`,
+## Worker enrollment
+
+An organization key or explicitly approved CLI login with `daemons:enroll`
+can call `POST /api/v1/daemons/enrollment-tokens` without a request body.
+The 201 response contains `token` and `expiresAt` (UTC, ten minutes after
+issuance). Register the worker with that token as a Bearer credential on
+`POST /v1/workers/enroll`, sending JSON such as
+`{"name":"build-server","workspaces":["ws_example"]}`. The registration
+returns 201 and a separate `{id,token}` pair for the connector. Keep the
+pair private. Never pass the issuing key to a connector.
+
+Omit `workspaces` to register for presence only. Otherwise supply up to
+100 distinct workspace IDs. Grant enrollment only to operators trusted to
+register execution hosts for the organization's workspaces. The connector
+must separately allow the workspaces and providers. An enrollment token is
+consumed only by a successful registration, so a name conflict can be
+corrected. If the registration response is lost, check the worker directory
+and revoke the uncollected registration before issuing a replacement.
+Revoking the issuer disables unused tokens. Revoke registered workers
+separately with `DELETE /v1/organizations/{org}/workers/{id}`.
+
+The existing native administration route with the `workers` scope remains
+`POST /v1/organizations/{org}/workers`,
 `{name,workspaces:[…]}`. The returned worker ID and token are unique to that
 organization and the explicit workspace grant. The daemon polls
 `POST /v1/workers/{id}/claim` with its bearer token, receiving `{job:null}` or

@@ -142,6 +142,13 @@ Exactly one poll can issue a credential; a lost reply cannot be replayed.
 Expired requests are pruned at the next login start. Delegation links remain
 available for revocation after the login request has expired.
 
+Hub schema 9 adds `worker_enrollments` with a SHA-256 verifier, issuing key
+ID and deadline. The organization comes from the issuing key. Redemption
+rechecks revocation and expiry under the writer lock, then deletes the grant
+and creates the worker in one transaction. Failures roll back both writes.
+The next issuance prunes expired entries. Up to 100 live grants per
+organization may be outstanding.
+
 For graphical Git creation the operation row binds a workspace ID to the
 normalized request before touching Git. Its phase changes from reserved to
 created in the transaction publishing the workspace and its metadata. A
