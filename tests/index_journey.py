@@ -18,13 +18,27 @@ node_client = r"""
 const fs = require('node:fs');
 const {address, token, frames} = JSON.parse(fs.readFileSync(0, 'utf8'));
 const ws = new WebSocket('ws://' + address + '/ws');
-const timer = setTimeout(() => process.exit(2), 7000);
+const timer = setTimeout(() => {
+  console.error("Index replies timed out:", ws.readyState, out.length, "of", frames.length);
+  process.exit(2);
+}, 7000);
 const out = [];
 ws.onopen = () => ws.send(JSON.stringify({
   type:'hello', clientId:'fixture-index', clientType:'browser', protocolVersion:1,
   auth:{kind:'localCredential',token},
 }));
-ws.onerror = () => process.exit(3);
+ws.onerror = ({error}) => {
+  console.error("Index connection failed:", error?.message, ws.readyState, out.length);
+  process.exit(3);
+};
+ws.onclose = ({code, wasClean}) => {
+  clearTimeout(timer);
+  if (out.length !== frames.length || !wasClean || code !== 1000) {
+    console.error("Unexpected index socket close:", code, wasClean, out.length);
+    process.exit(4);
+  }
+  console.log(JSON.stringify(out));
+};
 ws.onmessage = ({data}) => {
   const message = JSON.parse(data);
   if (message.message?.payload?.status === 'server_info') {
@@ -33,7 +47,7 @@ ws.onmessage = ({data}) => {
   }
   out.push(message);
   if (out.length === frames.length) {
-    clearTimeout(timer); console.log(JSON.stringify(out)); ws.close();
+    ws.close(1000);
   }
 };
 """
@@ -105,7 +119,7 @@ with tempfile.TemporaryDirectory(prefix="pilsner-index-") as directory:
             })
             result = subprocess.run(["node", "-e", node_client], input=payload, env=env,
                                     capture_output=True, text=True, timeout=10)
-            assert result.returncode == 0, result.stderr
+            assert result.returncode == 0, (result.returncode, result.stderr)
             return json.loads(result.stdout)
 
         replies = socket_requests(

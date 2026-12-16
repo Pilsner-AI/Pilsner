@@ -1380,7 +1380,14 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                         if TerminalBridge::binary_access(&bytes).is_some() && let Some(bridge)=&mut terminals
                             && bridge.handle_binary(&bytes).await.is_err(){break}
                     },
-                    Message::Close(_)=>break,
+                    Message::Close(_)=>{
+                        // Tungstenite queues its close reply on read. Dropping the
+                        // socket without flushing makes clients report an abnormal EOF.
+                        let _ = tokio::time::timeout(
+                            Duration::from_secs(2), futures_util::SinkExt::flush(&mut ws),
+                        ).await;
+                        break;
+                    },
                     Message::Ping(b)=>if ws.send(Message::Pong(b)).await.is_err(){break},
                     _=>{}
                 }
