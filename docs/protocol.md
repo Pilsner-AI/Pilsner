@@ -364,12 +364,30 @@ other requests continue during provider reads.
 For a saved, idle Codex session with an empty queue and a verifiable local
 history, the host can read up to 256 completed text exchanges under one
 15-second deadline. Both legacy and paginated responses must preserve
-the original thread, turn IDs, prompts and response text. Only an exact
-extension can append. A mismatched prefix or stale comparison returns
+the original thread, turn IDs, prompts and response text. A completed
+turn may also contain a single public reasoning summary before the final
+reply. The summary's native ID and text must agree with local history.
+Raw reasoning, multiple summaries, commentary and tool items are outside
+the supported shape. Only an exact extension can append. A mismatched
+prefix or stale comparison returns
 `historyDiverged: true` on the graphical reply. An unreadable, incomplete
 or unsupported history leaves local rows intact. This does not import
 tool-rich transcripts, create missing sessions or recover other providers'
 external activity.
+
+The local owner can use `agent.import` with `provider: "codex"`, `sessionId`,
+an absolute `cwd`, and optional `labels` or a matching `workspaceId`. The
+graphical `import_agent_request` also accepts `providerId` and
+`providerHandleId`. An existing, active workspace must match the checkout
+exactly. Multiple matches require a specific workspace. The first import
+does not create a workspace, fall back to an alternate provider, or send
+a prompt. New workspace requests and non-owner connections are refused.
+Up to four imports can read provider history at once. The historical
+thread must have the same working directory at both metadata checks and
+on any full-thread response. Only the completed exchanges described above
+can be attached. A committed receipt is usable without the provider.
+The graphical reply is a correlated `status` carrying `agent_resumed`,
+the agent snapshot and visible timeline size, or `agent_create_failed`.
 
 When `archiveHeads` is advertised, use `workspace.archive.sync.request`
 with empty args or `agent.archive.sync.request` with `args.workspaceId`.
@@ -825,11 +843,27 @@ local. To rename or remove the label use `pilsner host label ID LABEL` or
 `pilsner host label ID --clear`. Pairing again without a label keeps the
 old one and clears the previous connection result.
 
+Use `pilsner host inspect ID` for the local registration and metadata;
+adding an agent ID as a second argument still requests that agent on the
+paired machine. Use `pilsner host update ID --label Build --meta team=ci`
+to change the local registry without contacting the remote host. Repeated
+assignments use the last value, followed by all `--remove-meta KEY`
+operations. A label and metadata change commits together. The registry
+allows up to 64 keys and 64 KiB of encoded metadata. Labels and metadata
+never change the pinned identity, connection, or scope.
+
+`pilsner host disable ID` pauses new connections and outbound requests
+on existing links. Work previously accepted is not cancelled. Use
+`pilsner host enable ID` to resume with the same grant and identity, or
+`pilsner host rm ID` to forget the local registration and return its
+public details. The older `remove` command keeps its boolean result.
+
 The MCP `list_hosts` tool reads registrations without dialing, creating
 a registry or upgrading its schema. It omits endpoints and device details.
 For 60 seconds after an actual connection or request it can report
 `recently_reachable` or `recent_attempt_failed`. The latter does not prove
 that a machine is offline. An unknown, expired or future result is null.
+The local `disabled` state overrides any cached reachability observation.
 
 ## Voice output
 

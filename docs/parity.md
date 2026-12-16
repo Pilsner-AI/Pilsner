@@ -27,6 +27,14 @@ raw history after replay and native divergence. Pass the CLI binary
 as the sole argument. The Chromium archive fixture checks the visible
 timeline count and same-thread continuation in a fresh browser profile.
 
+`tests/agent_import_cli_journey.py` checks the two provider import aliases
+and the independent Paseo snapshot command. `tests/agent_import_journey.py`
+checks CLI and graphical attachment to a registered workspace, conflicting
+directories, incomplete histories and receipt replay after restart. Run
+both with the CLI binary as the only argument. The daemon's
+`agent_import_policy` test checks denied local owners and password visitors
+before any synthetic provider can be launched.
+
 `python3 -B tests/project_clone_journey.py target/debug/pilsner` checks
 the CLI and graphical GitHub clone contracts against a disposable Git
 repository. `apps/workspace/scripts/smoke-project-onboarding.mjs` uses the

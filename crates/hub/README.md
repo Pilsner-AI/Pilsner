@@ -86,6 +86,13 @@ For unattended use and platforms without private login storage, set
 over saved logins. A different `--hub` cannot reuse an environment key
 bound to another URL. Most Hub commands run without a local daemon.
 
+Use `pilsner hub --help` or the subcommand help to check the resolution
+order. Pilsner has no default Hub URL. With `--json`, read failures as
+an `error` object on standard error; its code distinguishes a missing
+origin or key, network failure, invalid response and rejected request.
+Optional progress appears only in human-readable mode. An interactive
+browser approval instruction still goes to standard error when required.
+
 ### Guided trigger setup
 
 Start the local daemon, then run `pilsner hub init` from the checkout root

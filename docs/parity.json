@@ -797,9 +797,13 @@
     "capability": "host/index.ts",
     "source": "paseo/packages/cli/src/commands/host/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/host-links/src/metadata.rs",
+      "crates/cli/src/links.rs",
+      "tests/pairing.py"
+    ]
   },
   {
     "id": "CLI-3060B97AC260",
@@ -1052,9 +1056,12 @@
     "capability": "hub/error.ts",
     "source": "paseo/packages/cli/src/commands/hub/error.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/hub/error.rs",
+      "tests/hub_help_journey.py"
+    ]
   },
   {
     "id": "CLI-6353216EA94D",
@@ -1547,9 +1554,13 @@
     "capability": "agent/import.ts",
     "source": "paseo/packages/cli/src/commands/agent/import.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/agent_import.rs",
+      "tests/agent_import_cli_journey.py",
+      "tests/agent_import_journey.py"
+    ]
   },
   {
     "id": "CLI-B550865661F5",
@@ -1922,9 +1933,12 @@
     "capability": "hub/help.ts",
     "source": "paseo/packages/cli/src/commands/hub/help.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/hub/help.rs",
+      "tests/hub_help_journey.py"
+    ]
   },
   {
     "id": "CLI-EE3FD832D2A2",
@@ -1942,9 +1956,12 @@
     "capability": "hub/reporter.ts",
     "source": "paseo/packages/cli/src/commands/hub/reporter.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/hub/reporter.rs",
+      "tests/hub_help_journey.py"
+    ]
   },
   {
     "id": "CLI-F2BA0930E142",
@@ -3727,9 +3744,13 @@
     "capability": "agent/import.ts: --provider <provider>",
     "source": "paseo/packages/cli/src/commands/agent/import.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/agent_import.rs",
+      "tests/agent_import_cli_journey.py",
+      "tests/agent_import_journey.py"
+    ]
   },
   {
     "id": "FLAG-025BFD22B806",
@@ -3954,9 +3975,13 @@
     "capability": "host/index.ts: --remove-meta <key>",
     "source": "paseo/packages/cli/src/commands/host/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/host-links/src/metadata.rs",
+      "crates/cli/src/links.rs",
+      "tests/pairing.py"
+    ]
   },
   {
     "id": "FLAG-14B461D54BB5",
@@ -4152,9 +4177,13 @@
     "capability": "host/index.ts: --label <name>",
     "source": "paseo/packages/cli/src/commands/host/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/host-links/src/metadata.rs",
+      "crates/cli/src/links.rs",
+      "tests/pairing.py"
+    ]
   },
   {
     "id": "FLAG-3A98DDC5B292",
@@ -4526,9 +4555,13 @@
     "capability": "agent/import.ts: --cwd <path>",
     "source": "paseo/packages/cli/src/commands/agent/import.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/agent_import.rs",
+      "tests/agent_import_cli_journey.py",
+      "tests/agent_import_journey.py"
+    ]
   },
   {
     "id": "FLAG-7335D168D6EA",
@@ -4960,9 +4993,13 @@
     "capability": "agent/import.ts: --label <key=value>",
     "source": "paseo/packages/cli/src/commands/agent/import.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/agent_import.rs",
+      "tests/agent_import_cli_journey.py",
+      "tests/agent_import_journey.py"
+    ]
   },
   {
     "id": "FLAG-AD312FFD3937",
@@ -5288,9 +5325,13 @@
     "capability": "host/index.ts: --meta <key=value>",
     "source": "paseo/packages/cli/src/commands/host/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/host-links/src/metadata.rs",
+      "crates/cli/src/links.rs",
+      "tests/pairing.py"
+    ]
   },
   {
     "id": "FLAG-DB04FB6B1AF7",
@@ -16036,9 +16077,14 @@
     "capability": "import_agent_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "crates/daemon/src/agent_import.rs",
+      "crates/daemon/src/wire.rs",
+      "crates/daemon/tests/agent_import_policy.rs",
+      "tests/agent_import_journey.py"
+    ]
   },
   {
     "id": "WIRE-F1659BE98A04",

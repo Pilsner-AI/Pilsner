@@ -107,6 +107,20 @@ leaves its workspace archived. A subsequent prompt resumes the provider.
 For eligible Codex threads, reload also looks for complete new text turns
 in the provider's saved history. See [history checks](docs/protocol.md).
 
+To attach an existing idle Codex thread, register the checkout as a
+workspace, then run this from the checkout as the local owner:
+
+```sh
+pilsner --key import-review-01 agent import THREAD_ID --provider codex --label task=review
+```
+
+Replace `THREAD_ID` with the ID of your own thread. The provider must report
+the same working directory. Pilsner imports only complete text exchanges
+with at most one public summary per turn; unsupported histories are refused
+without creating an agent. Retry with the same key and options after a lost
+reply. Import does not send a prompt. The shorter `pilsner import THREAD_ID
+--provider codex` also works. Use `pilsner import paseo` for a Paseo snapshot.
+
 Use `pilsner agent update ID --name "Review" --label team=qa` to rename an
 agent and merge labels. Set `--thinking ID` in a separate update.
 `pilsner logs ID --tail 20 --follow` shows recent history and follows new

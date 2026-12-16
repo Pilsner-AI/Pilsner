@@ -92,6 +92,23 @@ the session, epoch, segment, head, workspace, queue revision and absence
 of active rewinds. Imported turns use the timeline append primitive so
 they do not settle live sends, raise attention or schedule the next turn.
 
+A first native Codex attachment uses the existing operations table. The
+`codex_import` receipt binds a caller key to a digest of workspace ID,
+provider, native thread ID and labels. In one immediate transaction the
+store rejects previously attached threads (including archived, switched
+and rewound references), inserts an idle agent, projects the completed
+turns, verifies the resulting history and marks the receipt created.
+Any failed append rolls back the entire attachment. A retry with the same
+key and input returns the current agent without launching the provider.
+One public summary per turn may be retained with its native item ID;
+private reasoning content is not imported.
+
+Paired destinations live in a separate local registry. Version 3 added
+bounded string metadata and version 4 added the disabled flag. Older
+entries default to empty metadata and enabled. Disabling an entry preserves
+the pinned identity and grant, and blocks new outbound work; removing it
+forgets the local registration. Revocation remains an operation on the owner.
+
 Each native usage update commits the latest public counters alongside its
 timeline row. Missing counters stay absent. A turn without a new sample keeps
 the previous agent snapshot, but never reports that sample as new turn usage.

@@ -18,6 +18,13 @@ as trusted code. Custom renderer URLs never receive the ticket bridge.
 On Unix, the helper marks inherited desktop descriptors close-on-exec
 before starting a daemon, so the host cannot retain desktop control sockets.
 
+Native Codex import requires local owner authentication on a loopback host.
+The provider's saved working directory must match an active, registered
+workspace. The daemon checks policy on the resolved workspace before the
+provider read and again before committing. An owner password alone does
+not grant this access. The graphical failure response omits private
+provider, storage and policy diagnostics.
+
 Uploads are private to the host and authentication authority. Local-owner
 and shared-password connections are distinct authorities. Organization
 uploads also bind to the authenticated session; the receipt stores only

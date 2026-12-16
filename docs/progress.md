@@ -5,6 +5,29 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Native Codex attachment: the daemon policy test rejected a password-only
+connection and a denied owner before provider execution (first test in
+codex-import-final-01.log). A new private-failure assertion initially ran
+on the older binary and failed. After rebuilding, both CLI aliases, the
+graphical protocol, identical failure messages for two different causes,
+restart with Codex disabled, replay and the concurrent reload journey
+passed, along with format, parity validation and strict Clippy for six
+crates (codex-import-redaction-02.log). No turn was submitted. All provider
+responses came from fixtures. Live accounts and tool-rich imports remain open.
+
+The combined host, history and Hub check passed 293 Rust tests, eleven
+CLI/daemon journeys, strict Clippy and a workspace build
+(host-integrated-20-01.log). This covers local registry metadata,
+Hub URL and credential precedence, login, connection and delivery, and
+concurrent Codex reload with a public summary. The follow-up encrypted
+pairing and MCP directory checks covered disable, enable and removal,
+including state after restart (codex-import-build-01.log).
+
+Main d65a81e passed the core and independent Community jobs in GitHub
+run 49896429841. The preceding e961400 job had one stale Hub fixture
+caller after the login helper changed its return type. Local Community
+export 53 at e961400 was interrupted during compilation and has no result.
+
 Production website 08 (Worker a3b9eaa9-696b-4c03-9680-465beea664ed,
 source e961400) matched the export on both domains: 55 pages, 13 other
 assets and six excluded routes (site-live-08-01.log). The 55-page LAN

@@ -31,9 +31,20 @@ native environment precedence and real forge checkout recipes. The native
 Codex contract is stricter than the general CLI validator.
 
 Agent reload: qualify the native history reads with dedicated test accounts.
-Extend the verified prefix comparison beyond short, plain text Codex turns.
-Tool calls, steered turns, older imports without an acknowledged ID, native
+The prefix comparison supports complete plain text turns and one public
+Codex summary before the final reply. Multiple summaries, tool calls,
+steered turns, older imports without an acknowledged ID, native
 child sessions and other providers require separate mapping and tests.
+
+Session import: finish native session listing and graphical qualification.
+The local owner can attach supported Codex threads to an existing workspace;
+new workspace placement, more provider formats, larger histories, and real
+provider tests are still open. A native attachment is separate from a
+whole-installation Paseo snapshot import.
+
+Paired hosts: complete registration and connection replacement, and qualify
+live remote grants. Local inspect, update, disable, enable and removal do not
+imply support for every upstream connection descriptor.
 
 Terminal response: distinguish keydown to incoming binary echo, xterm DOM
 mutation and actual desktop presentation under load. Confirm on the installed
