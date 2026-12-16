@@ -17,7 +17,13 @@ pub(crate) fn normalize(source: Source, raw: &Value) -> Value {
         Source::Cursor => cursor(raw, &mut out),
         Source::Grok => grok(raw, &mut out),
         Source::Kimi => kimi(raw, &mut out),
-        Source::Minimax => minimax(raw, &mut out),
+        Source::Minimax => {
+            minimax(raw, &mut out);
+            if out.windows.is_empty() {
+                // The upstream status message is free text; keep it off the wire.
+                return json!({"status":"unavailable","problem":{"kind":"no_quota","detail":"No active coding plan"}});
+            }
+        }
         Source::Zai => {
             if raw["success"] == false && matches!(raw["code"].as_u64(), Some(401 | 403)) {
                 return rejected(&raw["code"]);
@@ -848,23 +854,22 @@ fn minimax(raw: &Value, out: &mut Output) {
             ("weekly", "Weekly", "weekly_end_time"),
         ] {
             let field = |suffix: &str| number(&model[format!("current_{kind}_{suffix}")]);
-            let used = field("remaining_percent").map(|p| 100. - p).or_else(|| {
-                let total = field("total_count");
-                percent(Some(total? - field("usage_count")?), total)
-            });
+            let used = field("remaining_percent")
+                .map(|p| 100. - p)
+                .or_else(|| percent(field("usage_count"), field("total_count")));
             let Some(used) = used else { continue };
             let tone = match field("status") {
-                Some(2.) => Some("danger"),
-                Some(3.) => Some("default"),
-                _ => None,
+                Some(2.) => "danger",
+                Some(3.) => "default",
+                _ => "ok",
             };
             out.window(
                 &format!("{kind}_{name}"),
-                &format!("{name} / {label}"),
+                &format!("{name} \u{b7} {label}"),
                 Window {
                     used: Some(used),
                     resets: epoch(&model[reset], 1.),
-                    tone,
+                    tone: Some(tone),
                     ..Window::default()
                 },
             );

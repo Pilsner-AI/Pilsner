@@ -138,9 +138,19 @@ async fn read(source: Source, mut response: reqwest::Response, token: &str) -> V
                 return error("Usage API returned an unsafe response.");
             }
             let report = normalize::normalize(source, &body);
-            if matches!(source, Source::Copilot | Source::Zai)
-                && echoes_report_credential(&report, token)
-            {
+            let echoed = match source {
+                Source::Copilot | Source::Zai => echoes_report_credential(&report, token),
+                // MiniMax uses model_name verbatim in both the window ID and label.
+                Source::Minimax => report["windows"].as_array().is_some_and(|windows| {
+                    windows.iter().any(|row| {
+                        row["label"]
+                            .as_str()
+                            .is_some_and(|label| label.contains(token))
+                    })
+                }),
+                _ => false,
+            };
+            if echoed {
                 return error("Usage API returned an unsafe response.");
             }
             report
@@ -257,6 +267,66 @@ mod tests {
         .await;
         assert_eq!(oversized["error"], "Usage response exceeds the size limit.");
     }
+    #[test]
+    fn minimax_native_pins_the_two_coding_plan_regions() {
+        for (meter, url) in [
+            (None, "https://api.minimax.io/v1/token_plan/remains"),
+            (
+                Some(Meter::Global),
+                "https://api.minimax.io/v1/token_plan/remains",
+            ),
+            (
+                Some(Meter::China),
+                "https://api.minimaxi.com/v1/token_plan/remains",
+            ),
+        ] {
+            let pinned = endpoint(Source::Minimax, meter).unwrap();
+            assert_eq!(pinned, url);
+            let req = request(&client().unwrap(), Source::Minimax, pinned, FIXTURE_TOKEN)
+                .build()
+                .unwrap();
+            assert_eq!(req.url().as_str(), url);
+            assert_eq!(req.method(), reqwest::Method::GET);
+            assert!(req.headers()[header::AUTHORIZATION].is_sensitive());
+        }
+        assert!(endpoint(Source::Minimax, Some(Meter::Key)).is_none());
+        assert!(endpoint(Source::Minimax, Some(Meter::Credits)).is_none());
+    }
+
+    #[tokio::test]
+    async fn minimax_native_keeps_provider_text_and_rejections_off_the_wire() {
+        async fn report(body: &str) -> Value {
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            synthetic_response(Source::Minimax, response.as_bytes()).await
+        }
+        let unavailable = json!({"status":"unavailable","problem":{
+            "kind":"no_quota","detail":"No active coding plan"
+        }});
+        for body in [
+            r#"{"base_resp":{"status_code":2062,"status_msg":"fixture-secret"},
+                "model_remains":[{"model_name":"M2","current_interval_remaining_percent":70}]}"#,
+            r#"{"base_resp":{"status_code":0},"model_remains":[]}"#,
+        ] {
+            assert_eq!(report(body).await, unavailable);
+        }
+        assert_eq!(
+            report(r#"{"model_remains":[{"model_name":"echo-fixture-secret","current_interval_remaining_percent":75}]}"#).await,
+            error("Usage API returned an unsafe response.")
+        );
+        let denied = synthetic_response(
+            Source::Minimax,
+            b"HTTP/1.1 403 Forbidden\r\nContent-Length: 14\r\n\r\nfixture-secret",
+        )
+        .await;
+        assert_eq!(
+            denied,
+            json!({"status":"unavailable","problem":{"kind":"rejected","status":403}})
+        );
+    }
+
     #[test]
     fn copilot_request_uses_the_fixed_github_endpoint_and_sensitive_token_auth() {
         for meter in [Meter::Key, Meter::Credits, Meter::Global, Meter::China] {

@@ -318,7 +318,7 @@ async fn bundled_responses_preserve_quota_units_windows_and_balances() {
     assert_eq!(report("grok:one")["windows"][0]["id"], "weekly");
     assert_eq!(report("grok:one")["balances"][0]["used"], 33.);
     assert_eq!(report("kimi:one")["windows"][0]["usedPct"], 25.);
-    assert_eq!(report("minimax:one")["windows"][0]["usedPct"], 20.);
+    assert_eq!(report("minimax:one")["windows"][0]["usedPct"], 80.);
     assert_eq!(report("zai:one")["planLabel"], "Pro");
     assert_eq!(report("openrouter-host:key")["balances"][0]["used"], 0.25);
     assert_eq!(
@@ -649,5 +649,46 @@ async fn copilot_native_requires_an_explicit_usage_variable() {
         let result = list(&service, json!({"forceRefresh":true}), None).await;
         assert_eq!(result.len(), 1);
         assert!(result[0]["payload"]["error"].is_string());
+    }
+}
+
+#[tokio::test]
+async fn minimax_counts_are_consumed_and_status_controls_window_tone() {
+    let home = TempDir::new().unwrap();
+    configure(
+        &home,
+        json!([{
+            "source":"minimax","key":"coding","fixture":{
+                "base_resp":{"status_code":0},
+                "model_remains":[
+                    {"model_name":"MiniMax-M2.7", "end_time":1800000000000_u64, "weekly_end_time":"1800000000000",
+                     "current_interval_total_count":1000,"current_interval_usage_count":250,
+                     "current_weekly_total_count":1200,"current_weekly_usage_count":1200},
+                    {"model_name":"M2.1","current_interval_total_count":100,"current_interval_usage_count":3,
+                     "current_interval_remaining_percent":8,"current_interval_status":2,
+                     "current_weekly_total_count":100,"current_weekly_usage_count":0,"current_weekly_status":3},
+                    {"model_name":"Empty","current_interval_total_count":0,"current_interval_usage_count":3}
+                ]
+            }
+        }]),
+    );
+    let result = list(&UsageService::new(home.path(), true), json!({}), None).await;
+    let windows = entry(&result, 0)["report"]["windows"].as_array().unwrap();
+    let expect = [
+        ("interval_MiniMax-M2.7", 25., "ok"),
+        ("weekly_MiniMax-M2.7", 100., "ok"),
+        ("interval_M2.1", 92., "danger"),
+        ("weekly_M2.1", 0., "default"),
+    ];
+    assert_eq!(windows.len(), expect.len());
+    for (window, (id, used, tone)) in windows.iter().zip(expect) {
+        assert_eq!(window["id"], id);
+        assert_eq!(window["usedPct"], used);
+        assert_eq!(window["remainingPct"], 100. - used);
+        assert_eq!(window["tone"], tone);
+    }
+    assert_eq!(windows[0]["label"], "MiniMax-M2.7 \u{b7} Interval");
+    for window in &windows[..2] {
+        assert_eq!(window["resetsAt"], "2027-01-15T08:00:00.000Z");
     }
 }
