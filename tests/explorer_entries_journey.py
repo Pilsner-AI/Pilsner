@@ -138,6 +138,30 @@ def directory_flow(entries, workspace, outside):
         ]
 
 
+def nested_workspace_flow(entries, workspace, cli):
+    container = workspace / "protected-parent"
+    nested = container / "checkout"
+    nested.mkdir(parents=True)
+    (container / "parent.txt").write_bytes(b"parent contents")
+    (nested / "child.bin").write_bytes(BINARY)
+    workspace_id = cli("workspace", "create", nested)["id"]
+
+    for archived in (False, True):
+        if archived:
+            cli("workspace", "archive", workspace_id)
+        assert cli("workspace", "inspect", workspace_id)["archived"] is archived
+        for action, fields in [
+            ("duplicate", {}),
+            ("rename", {"name": "moved-parent"}),
+            ("delete", {}),
+        ]:
+            entries.call(action, denied=True, path="protected-parent", **fields)
+            assert not (workspace / "protected-parent copy").exists()
+            assert not (workspace / "moved-parent").exists()
+            assert (container / "parent.txt").read_bytes() == b"parent contents"
+            assert (nested / "child.bin").read_bytes() == BINARY
+
+
 def exercise(binary, root, files_only):
     home, workspace, outside = root / "home", root / "workspace", root / OUTSIDE_NAME
     for directory in (home, workspace, outside):
@@ -153,17 +177,22 @@ def exercise(binary, root, files_only):
     env = {"HOME": str(root), "TMPDIR": str(root), "PATH": os.defpath, "LANG": "C.UTF-8",
            "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "TOKIO_WORKER_THREADS": "2"}
 
+    def cli(*args):
+        result = subprocess.run([binary, "--home", home, "--json", *args],
+                                env=env, cwd=workspace, capture_output=True, text=True, timeout=60)
+        assert result.returncode == 0, result
+        return json.loads(result.stdout)
+
     with FixtureHost(binary, home, env) as daemon:
         endpoint = daemon.start()
-        result = subprocess.run([binary, "--home", home, "--json", "workspace", "create", workspace],
-                                env=env, cwd=workspace, capture_output=True, text=True, timeout=60)
-        assert result.returncode == 0 and json.loads(result.stdout)["id"], result
+        assert cli("workspace", "create", workspace)["id"]
         token = (home / "runtime/local-credential").read_text().strip()
         with Wire(endpoint["listen"], token, "explorer-entries-fixture") as wire:
             entries = Entries(wire, workspace, token)
             file_flow(entries, workspace)
             if not files_only:
                 directory_flow(entries, workspace, outside)
+                nested_workspace_flow(entries, workspace, cli)
     assert token not in daemon.log.read_text(encoding="utf-8")
     print("PASS: explorer file entry responses" if files_only else
           "PASS: explorer file and directory entry responses, collision safety, and path boundaries")
