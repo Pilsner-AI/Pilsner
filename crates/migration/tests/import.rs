@@ -240,15 +240,16 @@ fn imports_actual_records_and_live_committed_wal_without_source_changes_or_repla
     let target = Connection::open(&opts.destination).unwrap();
     // Publishing an import should not require another migration and full
     // backup on first open. Inactive source prompts have no delivery result.
-    let ready: (i64, i64, i64) = target
+    let ready: (i64, i64, i64, i64) = target
         .query_row(
-            "SELECT user_version,min_reader,(SELECT count(*) FROM send_outcomes)
+            "SELECT user_version,min_reader,(SELECT count(*) FROM send_outcomes),
+                    (SELECT count(*) FROM project_icons)
          FROM pragma_user_version,host",
             [],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
         .unwrap();
-    assert_eq!(ready, (18, 18, 0));
+    assert_eq!(ready, (19, 19, 0, 0));
     let host: String = target
         .query_row("SELECT id FROM host", [], |r| r.get(0))
         .unwrap();

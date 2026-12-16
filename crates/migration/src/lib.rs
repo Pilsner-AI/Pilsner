@@ -174,6 +174,7 @@ fn migrate_with(
         "../../storage/src/017-scheduled-workspaces.sql"
     ))?;
     tx.execute_batch(include_str!("../../storage/src/018-send-outcomes.sql"))?;
+    tx.execute_batch(include_str!("../../storage/src/019-project-icons.sql"))?;
     ensure!(
         !tx.prepare("PRAGMA foreign_key_check")?.exists([])?,
         "foreign key verification failed"

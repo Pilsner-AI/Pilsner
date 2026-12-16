@@ -29,6 +29,7 @@ The host and migration crates share the following numbered schema transitions:
 | 16 | Provider-bound private agent instructions saved atomically with creation. Minimum reader 16. |
 | 17 | Scheduled run workspaces, source ownership, initial message identity and archive settlement. Minimum reader 17. |
 | 18 | Indexed outcomes for individual sends with a recorded turn behavior. Minimum reader 18. |
+| 19 | Small custom icon revisions on projects, with separate bounded image blobs. Minimum reader 19. |
 
 The send outcome stores only the message ID, agent ID and state. It changes
 in the queue transaction at admission, claim, accepted steering, withdrawal
