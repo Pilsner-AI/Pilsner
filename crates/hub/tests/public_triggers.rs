@@ -536,3 +536,200 @@ async fn postgres_public_install_is_scoped_idempotent_and_rejects_stale_replays(
     )
     .await;
 }
+
+async fn manual(app: &Router, token: &str, body: Value) -> (StatusCode, Value) {
+    let response = app
+        .clone()
+        .oneshot(
+            Request::post("/api/v1/manual-runs")
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("x-request-id", "manual-fixture")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let (parts, body) = response.into_parts();
+    assert_eq!(parts.headers["x-request-id"], "manual-fixture");
+    assert_eq!(parts.headers[header::CACHE_CONTROL], "no-store");
+    if !parts.status.is_success() {
+        assert_eq!(
+            parts.headers[header::CONTENT_TYPE],
+            "application/problem+json"
+        );
+    }
+    (
+        parts.status,
+        serde_json::from_slice(&to_bytes(body, 8192).await.unwrap()).unwrap(),
+    )
+}
+
+async fn assert_manual_contract(open: impl Fn() -> Store) {
+    let store = open();
+    let one = format!("manual-{}", uuid::Uuid::new_v4().simple());
+    let two = format!("manual-{}", uuid::Uuid::new_v4().simple());
+    let yaml = YAML.replace(
+        "webhook.received: {}",
+        "manual.run: {filters: {from_users: [alice]}}",
+    );
+    for org in [&one, &two] {
+        store.create_org(org, org).unwrap();
+    }
+    let key = |org: &str, scope: &str| store.issue_key(org, vec![scope.into()]).unwrap().token;
+    let dispatch_one = key(&one, "dispatch");
+    let dispatch_two = key(&two, "dispatch");
+    let configure = key(&one, "configure");
+    let app = app(store.clone());
+    let concurrent = crate::app(open());
+    let install = app
+        .clone()
+        .oneshot(
+            Request::post("/api/v1/triggers/install")
+                .header(header::AUTHORIZATION, format!("Bearer {configure}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({"yaml":yaml}).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(install.status(), StatusCode::CREATED);
+    let installed: Value =
+        serde_json::from_slice(&to_bytes(install.into_body(), 8192).await.unwrap()).unwrap();
+    let revision = &installed["revisionId"];
+    let input = json!({"projectSlug":"ignored-standalone","expectedVersionId":revision,"trigger":"first",
+        "actor":" alice ","deliveryKey":" retry this ","input":"invoke"});
+    for (key, expected) in [
+        (&configure, StatusCode::FORBIDDEN),
+        (&BOOTSTRAP.to_owned(), StatusCode::UNAUTHORIZED),
+    ] {
+        assert_eq!(manual(&app, key, input.clone()).await.0, expected);
+    }
+    assert_eq!(
+        manual(&app, &dispatch_two, input.clone()).await.1["code"],
+        "project_not_found"
+    );
+    let mut denied = input.clone();
+    denied["actor"] = json!("bob");
+    assert_eq!(
+        manual(&app, &dispatch_one, denied).await.1["code"],
+        "actor_forbidden"
+    );
+    let mut stale = input.clone();
+    stale["expectedVersionId"] = json!(uuid::Uuid::new_v4());
+    assert_eq!(
+        manual(&app, &dispatch_one, stale).await.1["code"],
+        "configuration_changed"
+    );
+
+    let (first, second) = tokio::join!(
+        manual(&app, &dispatch_one, input.clone()),
+        manual(&concurrent, &dispatch_one, input.clone())
+    );
+    assert_eq!(first, second);
+    assert_eq!(first.0, StatusCode::OK);
+    let body = first.1;
+    for field in ["providerEventReceiptId", "triggerRunId"] {
+        assert!(uuid::Uuid::parse_str(body[field].as_str().unwrap()).is_ok());
+    }
+    assert_eq!(
+        body,
+        json!({"deliveryKey":"retry this","providerEventReceiptId":body["providerEventReceiptId"],
+        "triggerRunId":body["triggerRunId"],"configuredTriggerName":"first","workflowStatus":"running"})
+    );
+    let mut changed = input.clone();
+    changed["input"] = json!("different");
+    assert_eq!(
+        manual(&app, &dispatch_one, changed).await.1["code"],
+        "dispatch_conflict"
+    );
+    let mut invalid = input.clone();
+    invalid["input"] = json!({"undeclared":"fixture"});
+    invalid["deliveryKey"] = json!("invalid-input");
+    let bad = manual(&app, &dispatch_one, invalid.clone()).await;
+    assert_eq!(bad.0, StatusCode::BAD_REQUEST);
+    assert_eq!(bad.1["code"], "invalid_input");
+    assert_eq!(manual(&app, &dispatch_one, invalid).await, bad);
+
+    store.save_trigger(&two, "first", &yaml, Some(0)).unwrap();
+    let mut other = input.clone();
+    other.as_object_mut().unwrap().remove("expectedVersionId");
+    let foreign = manual(&concurrent, &dispatch_two, other).await;
+    assert_eq!(foreign.0, StatusCode::OK);
+    assert_ne!(foreign.1["triggerRunId"], body["triggerRunId"]);
+    assert_ne!(
+        foreign.1["providerEventReceiptId"],
+        body["providerEventReceiptId"]
+    );
+    store
+        .save_trigger(
+            &one,
+            "first",
+            &yaml.replace("name: first", "name: first\nenabled: false"),
+            Some(1),
+        )
+        .unwrap();
+    let no_actor = yaml
+        .replace("name: first", "name: empty-actors")
+        .replace("from_users: [alice]", "from_users: []");
+    store
+        .save_trigger(&one, "empty-actors", &no_actor, Some(0))
+        .unwrap();
+    let forbidden = json!({"projectSlug":"standalone","trigger":"empty-actors",
+        "actor":"alice","deliveryKey":"empty-actors","input":null});
+    assert_eq!(
+        manual(&app, &dispatch_one, forbidden).await.1["code"],
+        "actor_forbidden"
+    );
+    let worker = store
+        .enroll(&one, "worker", ["fixture".into()].into())
+        .unwrap();
+    let now = pilsner_hub::store::now_ms();
+    let job = store
+        .claim(&worker.id, &worker.token, now)
+        .unwrap()
+        .unwrap();
+    assert_eq!(job.run_id, body["triggerRunId"]);
+    store
+        .report(
+            &worker.id,
+            &job.run_id,
+            &worker.token,
+            pilsner_hub::store::Report {
+                lease_token: job.lease_token,
+                status: "succeeded".into(),
+                output: None,
+                agent_id: None,
+                session_available: false,
+            },
+            now,
+        )
+        .unwrap();
+    assert!(
+        store
+            .claim(&worker.id, &worker.token, now)
+            .unwrap()
+            .is_none()
+    );
+    drop(app);
+    drop(concurrent);
+    drop(store);
+    let retry = manual(&crate::app(open()), &dispatch_one, input).await;
+    assert_eq!(retry.0, StatusCode::OK);
+    assert_eq!(retry.1["triggerRunId"], body["triggerRunId"]);
+    assert_eq!(retry.1["workflowStatus"], "succeeded");
+}
+
+#[tokio::test]
+async fn sqlite_public_manual_runs_are_scoped_and_durable() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_manual_contract(|| Store::open(&dir.path().join("manual.sqlite"), BOOTSTRAP).unwrap())
+        .await;
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL database and PILSNER_TEST_POSTGRES_URL"]
+async fn postgres_public_manual_runs_are_scoped_and_durable() {
+    let dsn = std::env::var("PILSNER_TEST_POSTGRES_URL").unwrap();
+    assert_manual_contract(|| Store::open_postgres(&dsn, BOOTSTRAP).unwrap()).await;
+}

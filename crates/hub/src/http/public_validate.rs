@@ -22,7 +22,7 @@ struct Input {
     yaml: String,
 }
 
-fn correlation(headers: &HeaderMap) -> HeaderValue {
+pub(super) fn correlation(headers: &HeaderMap) -> HeaderValue {
     headers
         .get("x-request-id")
         .and_then(|value| value.to_str().ok())
@@ -32,12 +32,12 @@ fn correlation(headers: &HeaderMap) -> HeaderValue {
         .unwrap_or_else(|| HeaderValue::from_str(&uuid::Uuid::new_v4().to_string()).unwrap())
 }
 
-fn correlated(id: HeaderValue, mut response: Response) -> Response {
+pub(super) fn correlated(id: HeaderValue, mut response: Response) -> Response {
     response.headers_mut().insert("x-request-id", id);
     response
 }
 
-fn problem(
+pub(super) fn problem(
     request_id: HeaderValue,
     status: StatusCode,
     code: &str,
@@ -66,6 +66,10 @@ fn problem(
 }
 
 fn authorization_problem(id: HeaderValue, fault: Fault) -> Response {
+    authorization_problem_for(id, fault, "configure")
+}
+
+pub(super) fn authorization_problem_for(id: HeaderValue, fault: Fault, scope: &str) -> Response {
     match fault {
         Fault::Unauthorized => problem(
             id,
@@ -80,7 +84,7 @@ fn authorization_problem(id: HeaderValue, fault: Fault) -> Response {
             StatusCode::FORBIDDEN,
             "insufficient_scope",
             "Insufficient scope",
-            "This operation requires the Pilsner configure scope.",
+            &format!("This operation requires the Pilsner {scope} scope."),
             None,
         ),
         _ => problem(
@@ -94,7 +98,7 @@ fn authorization_problem(id: HeaderValue, fault: Fault) -> Response {
     }
 }
 
-fn invalid_json(id: HeaderValue) -> Response {
+pub(super) fn invalid_json(id: HeaderValue) -> Response {
     problem(
         id,
         StatusCode::BAD_REQUEST,
@@ -105,7 +109,7 @@ fn invalid_json(id: HeaderValue) -> Response {
     )
 }
 
-fn invalid_request(id: HeaderValue, path: Value, message: &str) -> Response {
+pub(super) fn invalid_request(id: HeaderValue, path: Value, message: &str) -> Response {
     problem(
         id,
         StatusCode::BAD_REQUEST,

@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 pub(crate) mod activity;
 mod events;
+pub(crate) mod public_manual;
 pub(crate) use events::provider_source;
 
 pub type Result<T> = std::result::Result<T, Fault>;
@@ -95,23 +96,27 @@ pub(crate) struct InstalledTrigger {
 
 impl InstalledTrigger {
     fn new(trigger_id: String, name: String, version: i64) -> Self {
-        // The trigger UUID and immutable revision version already identify the revision.
-        let mut hash = Sha256::new();
-        hash.update(b"pilsner.hub.trigger-revision.v1\0");
-        hash.update(trigger_id.as_bytes());
-        hash.update(version.to_be_bytes());
-        let mut bytes = [0; 16];
-        bytes.copy_from_slice(&hash.finalize()[..16]);
-        bytes[6] = (bytes[6] & 0x0f) | 0x80;
-        bytes[8] = (bytes[8] & 0x3f) | 0x80;
         Self {
+            revision_id: revision_id(&trigger_id, version).to_string(),
             trigger_id,
-            revision_id: Uuid::from_bytes(bytes).to_string(),
             name,
             version,
             active: true,
         }
     }
+}
+
+fn revision_id(trigger_id: &str, version: i64) -> Uuid {
+    // The trigger UUID and immutable revision version already identify the revision.
+    let mut hash = Sha256::new();
+    hash.update(b"pilsner.hub.trigger-revision.v1\0");
+    hash.update(trigger_id.as_bytes());
+    hash.update(version.to_be_bytes());
+    let mut bytes = [0; 16];
+    bytes.copy_from_slice(&hash.finalize()[..16]);
+    bytes[6] = (bytes[6] & 0x0f) | 0x80;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    Uuid::from_bytes(bytes)
 }
 
 struct TriggerHead {
@@ -316,10 +321,10 @@ impl Store {
 
     pub(crate) fn public_configuration_org(&self, auth: &str) -> Result<String> {
         let conn = self.lock()?;
-        Self::public_org_from(&conn, auth)
+        Self::public_org_from(&conn, auth, "configure")
     }
 
-    fn public_org_from(conn: &Connection, auth: &str) -> Result<String> {
+    fn public_org_from(conn: &Connection, auth: &str, required: &str) -> Result<String> {
         if auth.len() != 64 {
             return Err(Fault::Unauthorized);
         }
@@ -332,7 +337,7 @@ impl Store {
             .optional()?
             .ok_or(Fault::Unauthorized)?;
         let scopes: Vec<String> = serde_json::from_str(&scopes)?;
-        if !scopes.iter().any(|scope| scope == "configure") {
+        if !scopes.iter().any(|scope| scope == required) {
             return Err(Fault::Forbidden);
         }
         Ok(org)
@@ -505,7 +510,7 @@ impl Store {
     ) -> Result<InstalledTrigger> {
         let mut conn = self.lock()?;
         let tx = conn.transaction()?;
-        if Self::public_org_from(&tx, auth)? != org {
+        if Self::public_org_from(&tx, auth, "configure")? != org {
             return Err(Fault::Unauthorized);
         }
         let name = &trigger.name;
@@ -718,7 +723,15 @@ impl Store {
         if let Some(receipt) = replay {
             return known_receipt(&tx, receipt);
         }
-        let result = admit_with_reply(&tx, org, None, delivery, &event, target.as_ref(), now_ms())?;
+        let result = admit_with_reply(
+            &tx,
+            org,
+            (None, None),
+            delivery,
+            &event,
+            target.as_ref(),
+            now_ms(),
+        )?;
         tx.execute(
             "INSERT INTO signed_deliveries VALUES(?1,?2,?3,?4)",
             params![org, connection, fingerprint.as_slice(), result.receipt_id],
@@ -1135,13 +1148,13 @@ fn admit(
     event: &Event,
     now: i64,
 ) -> Result<Receipt> {
-    admit_with_reply(tx, org, route, delivery, event, None, now)
+    admit_with_reply(tx, org, (route, None), delivery, event, None, now)
 }
 
 fn admit_with_reply(
     tx: &Transaction<'_>,
     org: &str,
-    route: Option<&str>,
+    (trigger, receipt_route): (Option<&str>, Option<&str>),
     delivery: &str,
     event: &Event,
     target: Option<&ReplyTarget>,
@@ -1161,11 +1174,13 @@ fn admit_with_reply(
     if event.body.len() > model::MAX_PROMPT_BYTES {
         return Err(Fault::Invalid("event body exceeds 64 KiB".into()));
     }
-    let route_key = route.unwrap_or(event.connection.as_deref().unwrap_or(""));
+    let route_key = receipt_route
+        .or(trigger)
+        .unwrap_or(event.connection.as_deref().unwrap_or(""));
     if let Some(result) = duplicate(tx, org, &event.source, route_key, delivery)? {
         return Ok(result);
     }
-    let trigger_rows = if let Some(route) = route {
+    let trigger_rows = if let Some(route) = trigger {
         let (revision, trigger) = active_trigger(tx, org, route)?.ok_or(Fault::NotFound)?;
         vec![(revision, trigger)]
     } else {

@@ -17,6 +17,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod public_manual;
 mod public_validate;
 
 #[derive(Clone)]
@@ -53,6 +54,10 @@ pub fn router_with_integrations(state: AppState, native: NativeIngress) -> Route
         .route(
             "/api/v1/triggers/install",
             post(public_validate::install).fallback(public_validate::method_not_allowed),
+        )
+        .route(
+            "/api/v1/manual-runs",
+            post(public_manual::dispatch).fallback(public_validate::method_not_allowed),
         )
         .route("/v1/organizations", post(create_org))
         .route("/v1/organizations/{org}/keys", post(issue_key))
