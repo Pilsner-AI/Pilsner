@@ -2,12 +2,26 @@ use super::http::Hub;
 use anyhow::{Context, Result, bail, ensure};
 use reqwest::header::{HeaderMap, LINK};
 use serde::Deserialize;
+use serde_json::value::RawValue;
 use std::{collections::BTreeSet, time::Duration};
 use uuid::Uuid;
 
 #[derive(Deserialize)]
 struct Page {
     triggers: Vec<Trigger>,
+}
+
+#[derive(Deserialize)]
+struct ProjectPage {
+    triggers: Vec<Trigger>,
+    #[serde(rename = "projectWorkflows")]
+    project_workflows: Option<Box<RawValue>>,
+}
+
+#[derive(Default)]
+pub(super) struct Listing {
+    pub triggers: Vec<Trigger>,
+    pub project_workflows: Option<Box<RawValue>>,
 }
 
 #[derive(Deserialize)]
@@ -22,21 +36,33 @@ pub(super) struct Trigger {
 }
 
 pub(super) async fn list(hub: &Hub) -> Result<Vec<Trigger>> {
-    tokio::time::timeout(Duration::from_secs(90), fetch(hub))
+    Ok(list_for_run(hub, None).await?.triggers)
+}
+
+pub(super) async fn list_for_run(hub: &Hub, project: Option<&str>) -> Result<Listing> {
+    tokio::time::timeout(Duration::from_secs(90), fetch(hub, project))
         .await
         .context("Hub trigger listing timed out")?
 }
 
-async fn fetch(hub: &Hub) -> Result<Vec<Trigger>> {
+async fn fetch(hub: &Hub, project: Option<&str>) -> Result<Listing> {
     let mut output = Vec::new();
     let mut cursor = None;
     let mut ids = BTreeSet::new();
     let mut names = BTreeSet::new();
     let mut bytes = 0;
-    for _ in 0..64 {
-        let (page, headers) = hub.trigger_page::<Page>(cursor.as_deref()).await?;
-        let continuation = next(&headers, page.triggers.last().map(|row| row.name.as_str()))?;
-        for row in page.triggers {
+    let mut project_workflows = None;
+    for page_number in 0..64 {
+        let (rows, headers) = if page_number == 0 && project.is_some() {
+            let (page, headers) = hub.trigger_page::<ProjectPage>(None, project).await?;
+            project_workflows = page.project_workflows;
+            (page.triggers, headers)
+        } else {
+            let (page, headers) = hub.trigger_page::<Page>(cursor.as_deref(), None).await?;
+            (page.triggers, headers)
+        };
+        let continuation = next(&headers, rows.last().map(|row| row.name.as_str()))?;
+        for row in rows {
             bytes += row.yaml.len();
             ensure!(
                 output.len() < 512 && bytes <= 8 * 1024 * 1024,
@@ -54,7 +80,10 @@ async fn fetch(hub: &Hub) -> Result<Vec<Trigger>> {
         }
         cursor = continuation;
         if cursor.is_none() {
-            return Ok(output);
+            return Ok(Listing {
+                triggers: output,
+                project_workflows,
+            });
         }
     }
     bail!("Hub returned too many trigger pages")

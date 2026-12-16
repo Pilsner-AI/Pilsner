@@ -315,9 +315,13 @@ steps:
 ~~~
 
 Run `pilsner hub run review --project atlas --input area=maps` with
-the matching project and grants. The CLI may warn that only standalone
-input definitions were listed. Hub still validates project input before
-creating a run. A required field cannot also specify a default.
+the matching project and grants. In an interactive terminal, use
+`pilsner hub run --project atlas` to choose from eligible project workflows
+and standalone triggers, then fill in missing required answers. Press
+`q` at the menu to cancel. The CLI pins the selection to the version it
+showed you. On older servers or with a dispatch-only key, name the workflow
+and supply the inputs directly. Hub validates the values before creating
+a run. A required field cannot also specify a default.
 
 Named agents may set `model`, `mode` and `thinkingOptionId` alongside
 `provider`. Each queued job keeps the settings of its installed revision.

@@ -3,14 +3,17 @@
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import selectors
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.request
 import uuid
 
+from hub_init_journey import terminal
 from mcp_fixture import FixtureHost
 
 binary = Path(sys.argv[1]).resolve()
@@ -82,7 +85,7 @@ with tempfile.TemporaryDirectory(prefix="pilsner-hub-binding-") as temp:
             enrollment = request(origin, "/v1/organizations/demo/keys", bootstrap,
                                  {"scopes": ["daemons:enroll"]})["token"]
 
-            def hub_cli(*args, settings=None, expected_success=True, expected_error=None, expected_warning=None):
+            def hub_cli(*args, settings=None, expected_success=True, expected_error=None, verify_project_inputs=None):
                 result = subprocess.run(
                     [binary, "--home", home, "--json", "hub", *args],
                     env={**env, **(settings if settings is not None else {
@@ -94,8 +97,8 @@ with tempfile.TemporaryDirectory(prefix="pilsner-hub-binding-") as temp:
                     assert credential not in result.stdout and credential not in result.stderr
                 assert (result.returncode == 0) == expected_success, result.stderr
                 if expected_success:
-                    if expected_warning is not None:
-                        assert expected_warning in result.stderr
+                    if verify_project_inputs is not None:
+                        assert ("could not verify its named inputs" not in result.stderr) == verify_project_inputs
                     return json.loads(result.stdout)
                 assert result.stderr.strip() or result.stdout.strip(), "Missing CLI failure diagnostic"
                 if expected_error is not None:
@@ -255,8 +258,7 @@ with tempfile.TemporaryDirectory(prefix="pilsner-hub-binding-") as temp:
                 job = {"projectSlug": "atlas", "trigger": name, "deliveryKey": delivery,
                        "expectedVersionId": version, "input": " ".join(inputs) or None, "actor": "fixture"}
                 run_args = project_run(name, delivery, version, *inputs)
-                warning = "could not verify its named inputs" if inputs else None
-                submitted = hub_cli(*run_args, expected_warning=warning)
+                submitted = hub_cli(*run_args, verify_project_inputs=True)
                 assert submitted.pop("origin") == origin
                 assert submitted["workflowStatus"] == "running" and submitted["configuredTriggerName"] == name
                 assert request(origin, "/api/v1/manual-runs", key, job) == submitted
@@ -264,7 +266,8 @@ with tempfile.TemporaryDirectory(prefix="pilsner-hub-binding-") as temp:
                 return run_args, submitted
 
             def check_project_replay(run_args, receipt, prompt):
-                replay = hub_cli(*run_args, "--hub", origin, "--api-key", key, settings={})
+                replay = hub_cli(*run_args, "--hub", origin, "--api-key", key, settings={},
+                                 verify_project_inputs=True)
                 assert replay == {"origin": origin, **receipt, "workflowStatus": "succeeded"}
                 poll(*project_allows)
                 journal = root / "connector" / (receipt["triggerRunId"] + ".json")
@@ -292,10 +295,42 @@ with tempfile.TemporaryDirectory(prefix="pilsner-hub-binding-") as temp:
             assert cli("agent", "list") == []
             assert trace_bytes() == before_invalid
 
-            deliveries = {
-                "check": project_delivery("check", "one", installed["versionId"]),
-                "summarize": project_delivery("summarize", "two", installed["versionId"], "stage=prod"),
-            }
+            trigger_prompt, stage_prompt = b"Trigger: ", b"stage: "
+            interactive_args = ("run", "--project", "atlas", "--actor", "fixture", "--delivery-key", "two")
+
+            def interactive_run(*answers, success=True):
+                status, output = terminal(
+                    [binary, "--home", home, "hub", *interactive_args], cwd,
+                    {**env, "PILSNER_HUB_URL": origin, "PILSNER_HUB_API_KEY": key},
+                    (key, dispatch_only, bootstrap, enrollment), time.monotonic() + 35, answers,
+                )
+                assert (status == 0) == success, "Unexpected interactive project run result"
+                if not success:
+                    assert b"Cancelled. Nothing was started." in output
+                return output
+
+            cancelled = interactive_run((trigger_prompt, b"q"), success=False)
+            names = re.findall(rb"(?m)^  \d+\. ([a-z][a-z0-9-]*)\b", cancelled.split(trigger_prompt)[0])
+            assert names == [b"check", b"standalone", b"summarize"], "Expected all triggers in name order"
+            choose_summary = (trigger_prompt, str(names.index(b"summarize") + 1).encode("ascii"))
+            cancelled = interactive_run(choose_summary, (stage_prompt, b"q"), success=False)
+            assert b"1. test" in cancelled and b"2. prod" in cancelled
+            poll(*project_allows)
+            assert cli("agent", "list") == [] and trace_bytes() == before_invalid
+
+            deliveries = {"check": project_delivery("check", "one", installed["versionId"])}
+            output = interactive_run(choose_summary, (stage_prompt, b"2"))
+            assert b"could not verify its named inputs" not in output
+            # Poll before replaying so the CLI flags cannot create the run under test.
+            poll(*project_allows)
+            replay_args = project_run("summarize", "two", installed["versionId"], "stage=prod")
+            receipt = hub_cli(*replay_args, verify_project_inputs=True)
+            assert hub_cli(*replay_args, "--hub", origin, "--api-key", dispatch_only,
+                           settings={}, verify_project_inputs=False) == receipt
+            assert receipt.pop("origin") == origin
+            assert receipt["configuredTriggerName"] == "summarize" and receipt["workflowStatus"] == "succeeded"
+            assert receipt["triggerRunId"].encode("ascii") in output
+            deliveries["summarize"] = (replay_args, receipt)
             receipts = [receipt for _, receipt in deliveries.values()]
             for field in ("triggerRunId", "providerEventReceiptId"):
                 assert len({receipt[field] for receipt in receipts}) == 2

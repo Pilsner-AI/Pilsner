@@ -519,7 +519,12 @@
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/hub/run/inputs.rs",
-      "tests/hub_run_journey.py"
+      "tests/hub_run_journey.py",
+      "crates/cli/src/hub/run/catalog.rs",
+      "crates/hub/src/http/public_validate.rs",
+      "crates/hub/src/store/projects.rs",
+      "crates/hub/tests/project_install.rs",
+      "tests/hub_project_journey.py"
     ]
   },
   {
@@ -1076,7 +1081,12 @@
     "evidence": [
       "crates/cli/src/hub/prompt.rs",
       "crates/cli/src/hub/run/inputs.rs",
-      "tests/hub_run_journey.py"
+      "tests/hub_run_journey.py",
+      "crates/cli/src/hub/run/catalog.rs",
+      "crates/hub/src/http/public_validate.rs",
+      "crates/hub/src/store/projects.rs",
+      "crates/hub/tests/project_install.rs",
+      "tests/hub_project_journey.py"
     ]
   },
   {
@@ -1609,7 +1619,11 @@
       "tests/hub_project_journey.py",
       "crates/cli/src/hub/run/inputs.rs",
       "tests/hub_run_journey.py",
-      "crates/cli/src/hub/run/failures.rs"
+      "crates/cli/src/hub/run/failures.rs",
+      "crates/cli/src/hub/run/catalog.rs",
+      "crates/hub/src/http/public_validate.rs",
+      "crates/hub/src/store/projects.rs",
+      "crates/hub/tests/project_install.rs"
     ]
   },
   {
@@ -5732,7 +5746,11 @@
     "evidence": [
       "crates/hub/src/http/public_validate.rs",
       "crates/hub/tests/public_triggers.rs",
-      "scripts/ci/hub_postgres.py"
+      "scripts/ci/hub_postgres.py",
+      "crates/cli/src/hub/run/catalog.rs",
+      "crates/hub/src/store/projects.rs",
+      "crates/hub/tests/project_install.rs",
+      "tests/hub_project_journey.py"
     ]
   },
   {

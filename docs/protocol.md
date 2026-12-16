@@ -562,6 +562,17 @@ interactively. A changed definition returns a conflict before Hub accepts
 the run. Servers without this extension cannot provide that automatic
 check. Explicit version pins and delivery keys remain available to scripts.
 
+On the first page, clients can also send a single
+`x-pilsner-project-workflows: <slug>` header. With the same validation
+scope, Hub returns a sibling `projectWorkflows` array: each entry has
+`name`, `revisionId` and the project's typed `inputs` for that workflow.
+No project files, prompts or worker bindings appear in that array. A
+missing project or grant yields an empty array. Hub omits workflows with
+changed grants and names shadowed by a standalone trigger. An unrequested
+listing, a continuation page or a legacy Hub has no project array.
+Selecting a workflow or answering an input pins the request to the shown
+revision. Keep that revision and the delivery key together on a retry.
+
 ## Project runs in Hub
 
 Named project agents may include a model, mode and thinking option ID.

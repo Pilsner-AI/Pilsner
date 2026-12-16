@@ -7,7 +7,8 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
-| M5.05 Manual project inputs | Pending | Coordinator | Typed values, defaults, required choices, rejection and replay passed Linux CLI, SQLite and PostgreSQL cases. Add interactive discovery and dynamic routing. |
+| M5.05 Manual project inputs | Pending | Coordinator | Project discovery, revision-pinned answers, standalone shadowing, dispatch-only fallback, cancellation and replay passed locally. Dynamic routing and live qualification remain. |
+| M2.01, M2.17 Project clone | Active | Coordinator | Reconcile desktop and CLI contracts with the pinned implementation. Verify target ownership, interrupted cloning, registration and replay in disposable repositories. |
 | M5.16 Hub CLI | Pending | Coordinator | Local sign-in, interactive runs, guided mode selection, exact connector grants and restart passed. Qualify native providers, legacy workflows and live services. |
 | M5.03, M5.04 Hub enrollment | Pending | Coordinator | One-use tokens, permission revisions, job interruption, stale connector exit and lost replies passed on Linux. Qualify remote targets, upstream daemon socket and other OS credential stores. |
 | M5.05 Public API | Pending | Coordinator | Project model, mode and thinking choices passed across revisions, restart and dispatch on SQLite and PostgreSQL. Provider-backed resource discovery remains open. |

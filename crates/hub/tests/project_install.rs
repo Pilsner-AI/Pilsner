@@ -17,10 +17,13 @@ const BOOTSTRAP: &str = "synthetic-project-install-bootstrap";
 const INSTALL: &str = "/api/v1/configurations/install";
 const MANUAL: &str = "/api/v1/manual-runs";
 const PUBLIC_LIST: &str = "/api/v1/triggers";
+const PROJECT_WORKFLOWS: &str = "x-pilsner-project-workflows";
 const PROJECT: &str = "payments";
 const WORKSPACE: &str = "ws_0123456789abcdef0123456789abcdef";
 const HUB: &str = "name: payments\nenvironments:\n  runner:\n    kind: daemon\n    daemon: primary\n    cwd: /workspace/payments\nagents:\n  default:\n    provider: codex\n";
 const FLOW: &str = "name: deploy\non: manual.run\nmax_runtime: 1h\nsteps:\n  - id: deploy\n    environment: runner\n    max_runtime: 30m\n    agent: default\n    prompt: Revision one fixture\n";
+
+const STANDALONE: &str = "name: deploy\non:\n  manual.run: {}\nrun:\n  target: { workspace: ws_0123456789abcdef0123456789abcdef }\n  agent: { provider: codex }\n  prompt: Standalone fixture\n";
 
 fn bundle(hub: &str, flow: &str) -> Value {
     json!({"projectSlug":PROJECT,"files":[
@@ -52,20 +55,34 @@ fn application(store: Store, grants_path: &Path, org: &str, workspace: &str) -> 
 }
 
 async fn request(app: &Router, path: &str, key: &str, body: Option<Value>) -> (StatusCode, Value) {
+    request_with_project(app, path, key, body, None).await
+}
+
+async fn request_with_project(
+    app: &Router,
+    path: &str,
+    key: &str,
+    body: Option<Value>,
+    project: Option<&str>,
+) -> (StatusCode, Value) {
     let method = if body.is_some() {
         Method::POST
     } else {
         Method::GET
     };
+    let mut request = Request::builder()
+        .method(method)
+        .uri(path)
+        .header(header::AUTHORIZATION, format!("Bearer {key}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("x-request-id", "project-install-fixture");
+    if let Some(project) = project {
+        request = request.header(PROJECT_WORKFLOWS, project);
+    }
     let response = app
         .clone()
         .oneshot(
-            Request::builder()
-                .method(method)
-                .uri(path)
-                .header(header::AUTHORIZATION, format!("Bearer {key}"))
-                .header(header::CONTENT_TYPE, "application/json")
-                .header("x-request-id", "project-install-fixture")
+            request
                 .body(body.map_or_else(Body::empty, |value| Body::from(value.to_string())))
                 .unwrap(),
         )
@@ -84,6 +101,10 @@ async fn request(app: &Router, path: &str, key: &str, body: Option<Value>) -> (S
         parts.status,
         serde_json::from_slice(&to_bytes(body, 64 * 1024).await.unwrap()).unwrap(),
     )
+}
+
+async fn project_catalog(app: &Router, key: &str, project: &str) -> (StatusCode, Value) {
+    request_with_project(app, PUBLIC_LIST, key, None, Some(project)).await
 }
 
 fn install_reply(result: (StatusCode, Value), version: u64) -> Value {
@@ -510,12 +531,11 @@ async fn assert_project_install(open: impl Fn() -> Store, upgrade: impl FnOnce()
     assert!(broadcast.run_ids.is_empty());
 
     // An organization trigger of the same name wins over the project revision.
-    let standalone = "name: deploy\non:\n  manual.run: {}\nrun:\n  target: { workspace: ws_0123456789abcdef0123456789abcdef }\n  agent: { provider: codex }\n  prompt: Standalone fixture\n";
     let installed = request(
         &reopened,
         "/api/v1/triggers/install",
         &configure,
-        Some(json!({"yaml":standalone})),
+        Some(json!({"yaml":STANDALONE})),
     )
     .await;
     assert_eq!(installed.0, StatusCode::CREATED, "{:?}", installed.1);
@@ -567,7 +587,7 @@ async fn assert_project_install(open: impl Fn() -> Store, upgrade: impl FnOnce()
     let entries = listed.1["triggers"].as_array().unwrap();
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0]["name"], "deploy");
-    assert_eq!(entries[0]["yaml"], standalone);
+    assert_eq!(entries[0]["yaml"], STANDALONE);
     expect_error(
         request(
             &reopened,
@@ -606,14 +626,11 @@ async fn assert_project_inputs(open: impl Fn() -> Store, counts: impl Fn(&str) -
     let org = format!("project-inputs-{}", uuid::Uuid::new_v4().simple());
     let store = open();
     store.create_org(&org, &org).unwrap();
-    let installer = store
-        .issue_key(&org, vec!["configuration:install".into()])
-        .unwrap()
-        .token;
-    let dispatcher = store
-        .issue_key(&org, vec!["runs:dispatch".into()])
-        .unwrap()
-        .token;
+    let key = |scope: &str| store.issue_key(&org, vec![scope.into()]).unwrap().token;
+    let installer = key("configuration:install");
+    let validator = key("configuration:validate");
+    let configure = key("configure");
+    let dispatcher = key("runs:dispatch");
     let worker = store
         .enroll(&org, "primary", [WORKSPACE.into()].into())
         .unwrap();
@@ -635,6 +652,52 @@ steps:
         request(&app, INSTALL, &installer, Some(bundle(HUB, flow))).await,
         1,
     );
+    let workflows = json!([{
+        "name":"deploy",
+        "revisionId":installed["versionId"],
+        "inputs":{
+            "stage":{"type":"string","required":true,"choices":["test","production"]},
+            "count":{"type":"number","required":false,"default":2,"choices":[2,4]},
+            "dry":{"type":"boolean","required":true}
+        }
+    }]);
+    let catalog = (
+        StatusCode::OK,
+        json!({"triggers":[],"projectWorkflows":workflows}),
+    );
+    assert_eq!(project_catalog(&app, &validator, PROJECT).await, catalog);
+    assert_eq!(project_catalog(&app, &configure, PROJECT).await, catalog);
+    expect_error(
+        project_catalog(&app, &validator, "bad/name").await,
+        StatusCode::BAD_REQUEST,
+        "invalid_request",
+    );
+    assert_eq!(
+        request(&app, PUBLIC_LIST, &validator, None).await,
+        (StatusCode::OK, json!({"triggers":[]}))
+    );
+    for key in [&installer, &dispatcher] {
+        assert_eq!(
+            project_catalog(&app, key, PROJECT).await.0,
+            StatusCode::FORBIDDEN
+        );
+    }
+    let empty_catalog = (StatusCode::OK, json!({"triggers":[],"projectWorkflows":[]}));
+    assert_eq!(
+        project_catalog(&app, &validator, "unknown").await,
+        empty_catalog
+    );
+    let ungranted = application(
+        store.clone(),
+        &temp.path().join("ungranted.json"),
+        "other",
+        WORKSPACE,
+    );
+    assert_eq!(
+        project_catalog(&ungranted, &validator, PROJECT).await,
+        empty_catalog
+    );
+    drop(ungranted);
     assert!(claim(&app, &worker).await.is_none());
     let baseline = counts(&org);
     let mut delivery = manual(&installed["versionId"], "corrected-typed-delivery");
@@ -664,6 +727,10 @@ steps:
 
     let reopened = application(open(), &path, &org, WORKSPACE);
     assert_eq!(
+        project_catalog(&reopened, &validator, PROJECT).await,
+        catalog
+    );
+    assert_eq!(
         request(&reopened, MANUAL, &dispatcher, Some(delivery.clone())).await,
         accepted
     );
@@ -681,6 +748,58 @@ steps:
     assert_eq!(replay, finished);
     assert!(claim(&reopened, &worker).await.is_none());
     assert_eq!(counts(&org), once);
+
+    let mut revised_bundle = bundle(HUB, &flow.replace("production", "preview"));
+    revised_bundle["files"].as_array_mut().unwrap().push(json!({
+        "path":".paseo/workflows/verify.yml",
+        "content":FLOW.replacen("name: deploy", "name: verify", 1)
+    }));
+    let revised = install_reply(
+        request(&reopened, INSTALL, &installer, Some(revised_bundle)).await,
+        2,
+    );
+    assert_ne!(revised["versionId"], installed["versionId"]);
+    let mut deploy = workflows[0].clone();
+    deploy["revisionId"] = revised["versionId"].clone();
+    deploy["inputs"]["stage"]["choices"] = json!(["test", "preview"]);
+    let verify = json!({"name":"verify","revisionId":revised["versionId"],"inputs":{}});
+    assert_eq!(
+        project_catalog(&reopened, &validator, PROJECT).await,
+        (
+            StatusCode::OK,
+            json!({"triggers":[],"projectWorkflows":[deploy,verify]})
+        )
+    );
+
+    let standalone = request(
+        &reopened,
+        "/api/v1/triggers/install",
+        &configure,
+        Some(json!({"yaml":STANDALONE})),
+    )
+    .await;
+    assert_eq!(standalone.0, StatusCode::CREATED, "{:?}", standalone.1);
+    let listed = request(&reopened, PUBLIC_LIST, &validator, None).await;
+    assert_eq!(listed.0, StatusCode::OK);
+    assert_eq!(listed.1["triggers"][0]["name"], "deploy");
+    assert_eq!(
+        project_catalog(&reopened, &validator, PROJECT).await,
+        (
+            StatusCode::OK,
+            json!({"triggers":listed.1["triggers"],"projectWorkflows":[verify]})
+        )
+    );
+    assert_eq!(
+        request_with_project(
+            &reopened,
+            "/api/v1/triggers?after=deploy",
+            &validator,
+            None,
+            Some(PROJECT)
+        )
+        .await,
+        (StatusCode::OK, json!({"triggers":[]}))
+    );
 }
 
 #[tokio::test]

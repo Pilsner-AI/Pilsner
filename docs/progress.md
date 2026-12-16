@@ -5,6 +5,16 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Project workflow discovery passed 111 Rust tests, all three project,
+manual and export CLI journeys, strict Clippy, formatting and 20 isolated
+PostgreSQL cases. The menu lists permitted project workflows alongside
+standalone triggers. The PTY cancelled without dispatch at both prompts,
+and an answered choice replayed through CLI flags with no extra provider
+turn. Read and dispatch permissions stayed independent. The database
+engine was stopped. See hub-project-menu-integrated-01.log and
+hub-project-menu-postgres-01.log. At 62bcd51 GitHub run 49835438394
+passed ten jobs.
+
 LAN preview 06 expands the four-page site with five original field guides,
 a second interactive Atlas example, a machine counter and CLI instructions.
 The reference review looked at the public Onyx and OpenEmployee sites for

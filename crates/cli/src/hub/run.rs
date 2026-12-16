@@ -1,3 +1,4 @@
+mod catalog;
 mod failures;
 mod inputs;
 use super::{
@@ -8,7 +9,6 @@ use super::{
 };
 use anyhow::{Context, Result, ensure};
 pub(super) use failures::Failure;
-use inputs::Manual;
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -82,12 +82,22 @@ pub(super) async fn execute(hub: &Hub, options: Options, interactive: bool) -> R
     let prompt = prompt.trim();
     let mut flags = options.input;
     let names = validate_flags(&flags).map_err(Failure::input)?;
+    let project = options.project.as_deref().map(str::trim);
     let listed = if interactive || !names.is_empty() {
-        Some(list(hub, requested).await?)
+        Some(
+            list(
+                hub,
+                requested,
+                project.filter(|slug| inputs::safe_name(slug)),
+            )
+            .await?,
+        )
     } else {
         None
     };
-    let candidates = available(listed.as_deref().unwrap_or_default(), requested);
+    let candidates = listed
+        .as_ref()
+        .map_or_else(Vec::new, |listing| catalog::available(listing, requested));
     let (trigger, selected) = if let Some(name) = requested {
         (name, candidates.first())
     } else {
@@ -101,6 +111,17 @@ pub(super) async fn execute(hub: &Hub, options: Options, interactive: bool) -> R
         (picked.name.as_str(), Some(picked))
     };
     let mut expected_revision = options.expected_version_id;
+    // Hub checks the original delivery before routing a new one. A retry
+    // pinned to a historical revision must not use the current schema.
+    let replay_revision =
+        expected_revision.filter(|_| project.is_some() && explicit_key && requested.is_some());
+    let checked = names.is_empty()
+        || selected.is_some()
+        || (replay_revision.is_some()
+            && listed
+                .as_ref()
+                .is_some_and(|listing| listing.project_workflows.is_some()));
+    let selected = selected.filter(|item| item.applies_to(replay_revision));
     if let Some(selected) = selected {
         let answers = selected
             .manual
@@ -118,13 +139,13 @@ pub(super) async fn execute(hub: &Hub, options: Options, interactive: bool) -> R
         }
         flags.extend(answers);
     }
-    let checked = names.is_empty() || selected.is_some();
     let input = invocation(flags, prompt)?;
-    let mut body = json!({"trigger":trigger,"projectSlug":options.project.as_deref().unwrap_or("default"),"actor":options.actor,
+    let mut body = json!({"trigger":trigger,"projectSlug":project.unwrap_or("default"),"actor":options.actor,
         "deliveryKey":delivery,"input":input});
     if let Some(revision) = expected_revision {
         body["expectedVersionId"] = json!(revision);
     }
+    let retry_revision = expected_revision.filter(|_| project.is_some());
     let result = match hub
         .post::<Receipt>("/api/v1/manual-runs", &body, StatusCode::OK)
         .await
@@ -134,22 +155,24 @@ pub(super) async fn execute(hub: &Hub, options: Options, interactive: bool) -> R
         {
             result
         }
-        Ok(_) => return Err(Failure::invalid_receipt(delivery).into()),
+        Ok(_) => return Err(Failure::invalid_receipt(delivery, retry_revision).into()),
         Err(error) => {
             let attempt = failures::Attempt {
                 hub,
                 trigger,
-                explicit_project: options.project.is_some(),
+                explicit_project: project.is_some(),
                 delivery,
                 explicit_key,
-                listed: listed.as_deref(),
+                retry_revision,
+                manual: selected.map(|item| &item.manual),
+                listed: listed.as_ref().map(|listing| listing.triggers.as_slice()),
             };
             return Err(attempt.explain(error).await.into());
         }
     };
     if !checked {
         eprintln!(
-            "Hub accepted this delivery, but the CLI could not verify its named inputs against a readable standalone trigger."
+            "Hub accepted this delivery, but the CLI could not verify its named inputs against a readable trigger or project workflow."
         );
     }
     let mut data = serde_json::to_value(result)?;
@@ -167,43 +190,22 @@ pub(super) async fn execute(hub: &Hub, options: Options, interactive: bool) -> R
     })
 }
 
-struct Candidate {
-    name: String,
-    manual: Manual,
-    revision: Option<Uuid>,
-}
-
-async fn list(hub: &Hub, requested: Option<&str>) -> Result<Vec<triggers::Trigger>> {
-    match triggers::list(hub).await {
+async fn list(
+    hub: &Hub,
+    requested: Option<&str>,
+    project: Option<&str>,
+) -> Result<triggers::Listing> {
+    match triggers::list_for_run(hub, project).await {
         Ok(list) => Ok(list),
         Err(error) if error.is::<InsufficientScope>() => {
             ensure!(
                 requested.is_some(),
                 "Name the trigger with pilsner hub run <trigger>; listing requires configuration:validate"
             );
-            Ok(Vec::new())
+            Ok(triggers::Listing::default())
         }
         Err(error) => Err(error),
     }
-}
-
-fn available(listing: &[triggers::Trigger], requested: Option<&str>) -> Vec<Candidate> {
-    let mut candidates = Vec::new();
-    for row in listing {
-        if row.enabled
-            && requested.is_none_or(|name| name == row.name)
-            && inputs::safe_name(&row.name)
-            && let Some(manual) = Manual::parse(&row.yaml, &row.format)
-        {
-            candidates.push(Candidate {
-                name: row.name.clone(),
-                manual,
-                revision: row.revision,
-            });
-        }
-    }
-    candidates.sort_by(|a, b| a.name.cmp(&b.name));
-    candidates
 }
 
 fn validate_flags(flags: &[String]) -> Result<BTreeSet<String>> {

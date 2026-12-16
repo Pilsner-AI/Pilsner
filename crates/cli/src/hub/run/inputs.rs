@@ -99,20 +99,29 @@ impl Manual {
             _ => return None,
         };
         let definition = definition.as_mapping()?;
-        let mut inputs = Vec::new();
-        if let Some(input) = definition.get("inputs") {
-            let mapping: &Mapping = input.as_mapping()?;
-            if mapping.len() > MAX_INPUTS {
+        match definition.get("inputs") {
+            Some(input) => Self::from_mapping(input.as_mapping()?),
+            None => Some(Self { inputs: Vec::new() }),
+        }
+    }
+
+    pub(super) fn from_project(inputs: &serde_json::value::RawValue) -> Option<Self> {
+        let mapping: Mapping = serde_json::from_str(inputs.get()).ok()?;
+        Self::from_mapping(&mapping)
+    }
+
+    fn from_mapping(mapping: &Mapping) -> Option<Self> {
+        if mapping.len() > MAX_INPUTS {
+            return None;
+        }
+        let mut inputs = Vec::with_capacity(mapping.len());
+        for (name, value) in mapping {
+            let name = name.as_str().filter(|name| safe_name(name))?;
+            let rule: Rule = serde_yaml::from_value(value.clone()).ok()?;
+            if !rule.valid() {
                 return None;
             }
-            for (name, value) in mapping {
-                let name = name.as_str().filter(|name| safe_name(name))?;
-                let rule: Rule = serde_yaml::from_value(value.clone()).ok()?;
-                if !rule.valid() {
-                    return None;
-                }
-                inputs.push((name.to_owned(), rule));
-            }
+            inputs.push((name.to_owned(), rule));
         }
         Some(Self { inputs })
     }
@@ -318,6 +327,38 @@ inputs:
                     panic!("unknown input must be rejected before prompting")
                 })
                 .is_err()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn project_inputs_use_the_same_prompts_and_limits() -> Result<()> {
+        use serde_json::{Map, json, value::to_raw_value};
+
+        let raw = to_raw_value(&json!({
+            "region": {"type": "string", "default": "east"},
+            "stage": {"type": "string", "required": true, "choices": ["test", "production"]},
+        }))?;
+        let manual = Manual::from_project(&raw).unwrap();
+        let answers = manual.complete_with(&BTreeSet::new(), "", true, |name, choices| {
+            assert_eq!(name, "stage");
+            assert_eq!(choices.unwrap(), ["test", "production"]);
+            Ok("test".into())
+        })?;
+        assert_eq!(answers, ["stage=test"]);
+        let many_inputs = |limit| {
+            (0..limit)
+                .map(|id| (format!("input-{id}"), json!({"type":"string"})))
+                .collect::<Map<_, _>>()
+        };
+        assert!(Manual::from_project(&to_raw_value(&many_inputs(128))?).is_some());
+        assert!(Manual::from_project(&to_raw_value(&many_inputs(129))?).is_none());
+        assert!(Manual::from_project(&to_raw_value(&json!([]))?).is_none());
+        assert!(
+            Manual::from_project(&to_raw_value(&json!({
+                "stage": {"type":"string", "choices":["\u{001b}"]}
+            }))?)
+            .is_none()
         );
         Ok(())
     }

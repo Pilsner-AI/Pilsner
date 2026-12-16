@@ -182,6 +182,7 @@ impl Hub {
     pub async fn trigger_page<T: DeserializeOwned>(
         &self,
         after: Option<&str>,
+        project: Option<&str>,
     ) -> Result<(T, HeaderMap)> {
         let mut url = Url::parse(&format!("{}/api/v1/triggers", self.origin))?;
         if let Some(cursor) = after {
@@ -189,14 +190,15 @@ impl Hub {
                 .append_pair("limit", "25")
                 .append_pair("after", cursor);
         }
-        self.request(
-            self.client
-                .get(url)
-                .header("x-pilsner-trigger-revisions", "1"),
-            StatusCode::OK,
-            MAX_TRIGGER_PAGE,
-        )
-        .await
+        let mut request = self
+            .client
+            .get(url)
+            .header("x-pilsner-trigger-revisions", "1");
+        if let Some(project) = project.filter(|_| after.is_none()) {
+            request = request.header("x-pilsner-project-workflows", project);
+        }
+        self.request(request, StatusCode::OK, MAX_TRIGGER_PAGE)
+            .await
     }
 
     pub async fn post<T: DeserializeOwned>(

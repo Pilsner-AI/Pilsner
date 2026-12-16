@@ -2,6 +2,7 @@ use super::{Hub, inputs::Manual, triggers};
 use crate::hub::http::{InsufficientScope, NetworkFailure, Problem};
 use serde::Serialize;
 use std::{fmt, time::Duration};
+use uuid::Uuid;
 
 #[derive(Debug, Serialize)]
 pub(in crate::hub) struct Failure {
@@ -38,7 +39,7 @@ impl Failure {
         self
     }
 
-    fn retry(self, key: &str) -> Self {
+    fn retry(self, key: &str, expected: Option<Uuid>) -> Self {
         let key = if key
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"-_./:".contains(&b))
@@ -47,17 +48,20 @@ impl Failure {
         } else {
             format!("'{}'", key.replace('\'', "'\\''"))
         };
+        let revision = expected
+            .map(|id| format!(" --expected-version-id {id}"))
+            .unwrap_or_default();
         self.advise(format!(
-            "To avoid duplicate work, retry only the original request with --delivery-key {key}."
+            "To avoid duplicate work, retry only the original request with --delivery-key {key}{revision}."
         ))
     }
 
-    pub(super) fn invalid_receipt(key: &str) -> Self {
+    pub(super) fn invalid_receipt(key: &str, expected: Option<Uuid>) -> Self {
         Self::new(
             "HUB_INVALID_RESPONSE",
             "Hub did not return a matching run receipt.",
         )
-        .retry(key)
+        .retry(key, expected)
     }
 
     pub(super) fn input(error: anyhow::Error) -> Self {
@@ -75,6 +79,8 @@ pub(super) struct Attempt<'a> {
     pub explicit_project: bool,
     pub delivery: &'a str,
     pub explicit_key: bool,
+    pub retry_revision: Option<Uuid>,
+    pub manual: Option<&'a Manual>,
     pub listed: Option<&'a [triggers::Trigger]>,
 }
 
@@ -82,26 +88,27 @@ impl Attempt<'_> {
     pub async fn explain(&self, error: anyhow::Error) -> Failure {
         let request = "HUB_REQUEST_FAILED";
         if error.is::<NetworkFailure>() {
-            return Failure::new("HUB_NETWORK_ERROR", error.to_string()).retry(self.delivery);
+            return Failure::new("HUB_NETWORK_ERROR", error.to_string())
+                .retry(self.delivery, self.retry_revision);
         }
         if error.is::<InsufficientScope>() {
             return Failure::new(request, error.to_string())
                 .advise("Use a Hub credential with runs:dispatch.");
         }
         let Some(problem) = error.downcast_ref::<Problem>() else {
-            return Failure::invalid_receipt(self.delivery);
+            return Failure::invalid_receipt(self.delivery, self.retry_revision);
         };
         let failure = Failure::new(request, problem.to_string());
         let status = problem.status.as_u16();
         if status >= 500 || matches!(status, 408 | 429) {
-            return failure.retry(self.delivery);
+            return failure.retry(self.delivery, self.retry_revision);
         }
         match (status, problem.code.as_str()) {
             (401, _) => failure.advise(format!(
                 "Run pilsner hub login {} or check the configured API key.",
                 self.hub.origin
             )),
-            (409, "dispatch_conflict") => failure.retry(self.delivery),
+            (409, "dispatch_conflict") => failure.retry(self.delivery, self.retry_revision),
             (409, "configuration_changed") => {
                 failure.advise("Review the current trigger revision before submitting a new run.")
             }
@@ -114,11 +121,15 @@ impl Attempt<'_> {
             (400, "invalid_input") => {
                 let catalog = self.hints().await;
                 let rows = self.listed.unwrap_or(&catalog);
-                let details = rows
-                    .iter()
-                    .find(|row| row.name == self.trigger)
-                    .and_then(|row| Manual::parse(&row.yaml, &row.format))
-                    .map(|manual| manual.describe())
+                let details = self
+                    .manual
+                    .map(Manual::describe)
+                    .or_else(|| {
+                        rows.iter()
+                            .find(|row| row.name == self.trigger)
+                            .and_then(|row| Manual::parse(&row.yaml, &row.format))
+                            .map(|manual| manual.describe())
+                    })
                     .unwrap_or_else(|| "Check the trigger's required inputs and choices.".into());
                 Failure::new("HUB_INVALID_INPUT", "Invalid trigger input.")
                     .advise(self.correction(details))

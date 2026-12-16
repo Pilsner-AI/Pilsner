@@ -3,6 +3,7 @@ use crate::store::PublicScope;
 use crate::{
     ingress::NativeIngress,
     model::{Trigger, valid_slug},
+    project_grants::ProjectGrants,
     store::Fault,
 };
 use axum::{
@@ -150,7 +151,11 @@ struct ListQuery {
     after: Option<String>,
 }
 
-pub(super) async fn list(State(s): State<AppState>, request: Request<Body>) -> Response {
+pub(super) async fn list(
+    State(s): State<AppState>,
+    Extension(grants): Extension<ProjectGrants>,
+    request: Request<Body>,
+) -> Response {
     if request.method() != Method::GET {
         return wrong_method(request.headers(), "GET");
     }
@@ -181,19 +186,38 @@ pub(super) async fn list(State(s): State<AppState>, request: Request<Body>) -> R
     {
         return list_query_problem(id);
     }
+    let mut projects = request
+        .headers()
+        .get_all("x-pilsner-project-workflows")
+        .iter();
+    let project = match (projects.next(), projects.next()) {
+        (None, _) => None,
+        (Some(value), None) => {
+            let Some(slug) = value.to_str().ok().filter(|slug| valid_slug(slug)) else {
+                return project_header_problem(id);
+            };
+            query.after.is_none().then(|| slug.to_owned())
+        }
+        _ => return project_header_problem(id),
+    };
     let after = query.after.unwrap_or_default();
     // Keep the upstream listing shape for clients that do not request revision pins.
     let revisions = request
         .headers()
         .get("x-pilsner-trigger-revisions")
         .is_some_and(|v| v == "1");
-    let mut triggers = match background(move || {
-        s.store
-            .public_list_triggers(&org, &after, limit + 1, revisions)
+    let (mut triggers, workflows) = match background(move || {
+        let triggers = s
+            .store
+            .public_list_triggers(&org, &after, limit + 1, revisions)?;
+        let workflows = project
+            .map(|slug| s.store.project_workflows(&org, &slug, &grants))
+            .transpose()?;
+        Ok((triggers, workflows))
     })
     .await
     {
-        Ok(triggers) => triggers,
+        Ok(listing) => listing,
         Err(_) => {
             return problem(
                 id,
@@ -215,11 +239,26 @@ pub(super) async fn list(State(s): State<AppState>, request: Request<Body>) -> R
     } else {
         None
     };
-    let mut response = correlated(id, Json(json!({"triggers":triggers})).into_response());
+    let mut payload = json!({"triggers":triggers});
+    if let Some(workflows) = workflows {
+        payload["projectWorkflows"] = json!(workflows);
+    }
+    let mut response = correlated(id, Json(payload).into_response());
     if let Some(link) = link {
         response.headers_mut().insert(header::LINK, link);
     }
     response
+}
+
+fn project_header_problem(id: HeaderValue) -> Response {
+    problem(
+        id,
+        StatusCode::BAD_REQUEST,
+        "invalid_request",
+        "Invalid request",
+        "Use one project slug in X-Pilsner-Project-Workflows.",
+        None,
+    )
 }
 
 fn list_query_problem(id: HeaderValue) -> Response {

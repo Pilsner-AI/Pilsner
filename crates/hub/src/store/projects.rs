@@ -31,6 +31,32 @@ pub(crate) struct InstalledProject {
     active: bool,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct WorkflowSummary {
+    name: String,
+    revision_id: Uuid,
+    inputs: BTreeMap<String, InputSummary>,
+}
+
+// Keep the public list independent of prompt text, host bindings and future
+// fields in the stored trigger. Only these input fields can leave the store.
+#[derive(Deserialize, Serialize)]
+struct InputSummary {
+    #[serde(rename = "type")]
+    kind: model::InputKind,
+    required: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    default: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    choices: Option<Vec<Value>>,
+}
+
+#[derive(Deserialize)]
+struct Declarations {
+    inputs: BTreeMap<String, InputSummary>,
+}
+
 pub(super) struct Binding {
     project: String,
     environment: String,
@@ -136,6 +162,50 @@ fn manual_receipt_key(input: &Dispatch<'_>) -> (String, String) {
 }
 
 impl Store {
+    pub(crate) fn project_workflows(
+        &self,
+        org: &str,
+        project: &str,
+        grants: &ProjectGrants,
+    ) -> Result<Vec<WorkflowSummary>> {
+        if grants.get(org, project).is_none() {
+            return Ok(Vec::new());
+        }
+        // Dispatch looks up a standalone trigger first, including disabled
+        // definitions. Never offer a project choice that would select it.
+        let rows = self.lock()?.query(
+            "SELECT p.project,p.environment,p.daemon,p.workspace,p.cwd,p.provider,p.workflow,
+                    p.compiled,t.public_id,t.active_revision
+             FROM project_workflows p JOIN triggers t ON t.org=p.org
+                AND t.name=?3 AND t.active_revision=p.version
+             WHERE p.org=?1 AND p.project=?2 AND t.enabled
+                AND NOT EXISTS (SELECT 1 FROM triggers s WHERE s.org=p.org AND s.name=p.workflow)
+             ORDER BY p.workflow LIMIT 33",
+            params![org, project, format!("project:{project}")],
+            |row| {
+                let compiled: String = row.get(7)?;
+                let id: String = row.get(8)?;
+                let version: i64 = row.get(9)?;
+                Ok((Binding::read(row)?, compiled, revision_id(&id, version)))
+            },
+        )?;
+        if rows.len() > 32 {
+            return Err(Fault::Internal);
+        }
+        let mut summaries = Vec::with_capacity(rows.len());
+        for (binding, compiled, revision_id) in rows {
+            if binding.permits(grants, org) {
+                let declarations: Declarations = serde_json::from_str(&compiled)?;
+                summaries.push(WorkflowSummary {
+                    name: binding.workflow,
+                    revision_id,
+                    inputs: declarations.inputs,
+                });
+            }
+        }
+        Ok(summaries)
+    }
+
     pub(super) fn replay_project(
         tx: &Transaction<'_>,
         input: &Dispatch<'_>,
