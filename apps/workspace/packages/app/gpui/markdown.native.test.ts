@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, expect, test } from "vitest";
-import sharp from "sharp";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { connectGpuiDriver, type GpuiDriver } from "./driver-client";
+import { decodeScreenshotPng, loadScreenshotPng, type ScreenshotPixels } from "./screenshot-png";
 
 const endpoint = process.env.PASEO_GPUI_TEST_URL;
 const token = process.env.PASEO_GPUI_TEST_TOKEN;
@@ -12,8 +12,9 @@ const driverLogPath = process.env.PASEO_GPUI_DRIVER_LOG;
 let driver: GpuiDriver;
 
 beforeAll(async () => {
-  if (!endpoint) return;
+  if (!endpoint || !markdownFixture) return;
   if (!token) throw new Error("PASEO_GPUI_TEST_TOKEN is required");
+  loadScreenshotPng();
   driver = await connectGpuiDriver({ endpoint, token, settleMs: 800 });
 });
 
@@ -40,16 +41,12 @@ async function captureRaw(tag: number) {
     )
     .toBe(true);
   const bytes = Buffer.from(png!, "base64");
-  const { data, info } = await sharp(bytes)
-    .removeAlpha()
-    .raw()
-    .toBuffer({ resolveWithObject: true });
-  return { bytes, data, width: info.width, height: info.height, channels: info.channels };
+  return { bytes, ...decodeScreenshotPng(bytes) };
 }
 
 function diffPixelCount(
-  a: { data: Buffer; width: number; height: number; channels: number },
-  b: { data: Buffer; width: number; height: number; channels: number },
+  a: ScreenshotPixels,
+  b: ScreenshotPixels,
   xMax = Math.min(a.width, b.width),
 ) {
   const w = Math.min(a.width, b.width, xMax);
@@ -72,7 +69,7 @@ function diffPixelCount(
 }
 
 function countMatchingPixels(
-  img: { data: Buffer; width: number; height: number; channels: number },
+  img: ScreenshotPixels,
   pred: (r: number, g: number, b: number, x: number, y: number) => boolean,
 ) {
   let count = 0;

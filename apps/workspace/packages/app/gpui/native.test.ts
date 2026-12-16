@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, expect, test } from "vitest";
-import sharp from "sharp";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { connectGpuiDriver, type DriverNode, type GpuiDriver } from "./driver-client";
+import { decodeScreenshotPng, loadScreenshotPng } from "./screenshot-png";
 
 // Runs against the actual Paseo bundle in the compiled GPUI app. Start with
 // RN_GPUI_TEST_DRIVER=1 and pass its loopback URL and token to this test.
@@ -16,6 +16,7 @@ let driver: GpuiDriver;
 beforeAll(async () => {
   if (!endpoint) return;
   if (!token) throw new Error("PASEO_GPUI_TEST_TOKEN is required");
+  if (appearanceFixture) loadScreenshotPng();
   driver = await connectGpuiDriver({ endpoint, token });
 });
 
@@ -261,14 +262,10 @@ test.skipIf(!endpoint || !appearanceFixture)(
     const directory = path.resolve(import.meta.dirname, "../../../.artifacts/gpui/appearance");
     mkdirSync(directory, { recursive: true });
     writeFileSync(path.join(directory, "rounded-border.png"), bytes);
-    const { data, info } = await sharp(bytes)
-      .removeAlpha()
-      .raw()
-      .toBuffer({ resolveWithObject: true });
+    const { data, width, height, channels } = decodeScreenshotPng(bytes);
     const pixel = (x: number, y: number) => {
       const offset =
-        (Math.floor((y * info.height) / 100) * info.width + Math.floor((x * info.width) / 200)) *
-        info.channels;
+        (Math.floor((y * height) / 100) * width + Math.floor((x * width) / 200)) * channels;
       return [...data.subarray(offset, offset + 3)];
     };
     expect(pixel(1, 1)).toEqual([255, 255, 255]);
