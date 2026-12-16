@@ -1,7 +1,7 @@
 //! Private storage for already-validated prompt images.
 use anyhow::Result;
 use serde_json::Value;
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path, time::SystemTime};
 
 #[cfg(unix)]
 use unix as platform;
@@ -31,9 +31,28 @@ pub(crate) fn preview(home: &Path, owner: &str, path: &str, max_bytes: u64) -> R
     platform::preview(home, owner, path, max_bytes)
 }
 
+/// The caller must hold the host's exclusive lock while checking references and here.
+pub(crate) fn maintain(
+    home: &Path,
+    protected: &BTreeSet<String>,
+    cutoff: SystemTime,
+    prune: bool,
+) -> Result<Value> {
+    platform::maintain(home, protected, cutoff, prune)
+}
+
 #[cfg(not(unix))]
 mod platform {
     use super::*;
+
+    pub(super) fn maintain(
+        _: &Path,
+        _: &BTreeSet<String>,
+        _: SystemTime,
+        _: bool,
+    ) -> Result<Value> {
+        anyhow::bail!("upload maintenance is unavailable on this platform")
+    }
 
     pub(super) fn publish(_: &Path, _: &str, _: &str, _: &str, _: &[u8]) -> Result<Value> {
         anyhow::bail!("private image uploads are unavailable on this platform")
@@ -66,7 +85,6 @@ mod unix {
         io::{Read, Write},
         os::unix::fs::MetadataExt,
         path::Component,
-        time::SystemTime,
     };
     use uuid::Uuid;
 
@@ -76,12 +94,238 @@ mod unix {
     const MAX_METADATA: u64 = 32 * 1024;
     const META: &str = ".upload.json";
 
+    mod retention {
+        use super::*;
+
+        const STAGING: &str = "upload-prune";
+
+        struct Entry {
+            id: String,
+            name: String,
+            size: u64,
+            older: bool,
+            metadata_digest: String,
+            receipt_mtime: SystemTime,
+            payload_mtime: SystemTime,
+            stamp: fs::Stat,
+        }
+
+        pub(in crate::upload_store) fn maintain(
+            home: &Path,
+            protected: &BTreeSet<String>,
+            cutoff: SystemTime,
+            prune: bool,
+        ) -> Result<Value> {
+            let home_fd = open_home(home)?;
+            ensure!(
+                missing(&home_fd, STAGING)?,
+                "an interrupted upload prune needs inspection"
+            );
+            let mut total_count = 0;
+            let mut total_bytes = 0;
+            let mut protected_count = 0;
+            let mut eligible_bytes = 0;
+            let mut eligible = Vec::new();
+            let mut removed_count = 0;
+            let mut removed_bytes = 0;
+            if !missing(&home_fd, "uploads")? {
+                let uploads = private_dir(&home_fd, "uploads")?;
+                for id in names(&uploads, MAX_UPLOADS)? {
+                    ensure!(valid_id(&id), "unexpected entry in upload store");
+                    total_count += 1;
+                    let dir = private_dir(&uploads, &id)?;
+                    let entry = verify(home, &dir, id, cutoff, MAX_TOTAL - total_bytes)?;
+                    total_bytes += entry.size;
+                    if protected.contains(&entry.id) {
+                        protected_count += 1;
+                    } else if entry.older {
+                        eligible_bytes += entry.size;
+                        eligible.push(entry);
+                    }
+                }
+                if prune && !eligible.is_empty() {
+                    fs::mkdirat(&home_fd, STAGING, Mode::RWXU)
+                        .context("could not create private upload prune staging")?;
+                    fs::fsync(&home_fd).context("could not sync private upload prune staging")?;
+                    let staging = private_dir(&home_fd, STAGING)?;
+                    for entry in &eligible {
+                        prune_entry(home, &uploads, &staging, entry, cutoff)?;
+                        removed_count += 1;
+                        removed_bytes += entry.size;
+                    }
+                    fs::unlinkat(&home_fd, STAGING, AtFlags::REMOVEDIR)
+                        .context("could not remove empty upload prune staging")?;
+                    fs::fsync(&home_fd).context("could not finish private upload prune")?;
+                }
+            }
+            Ok(json!({
+                "totalCount":total_count, "totalBytes":total_bytes, "protectedCount":protected_count,
+                "eligibleCount":eligible.len(), "eligibleBytes":eligible_bytes,
+                "removedCount":removed_count, "removedBytes":removed_bytes,
+            }))
+        }
+
+        fn missing(parent: &OwnedFd, name: &str) -> Result<bool> {
+            match fs::statat(parent, name, AtFlags::SYMLINK_NOFOLLOW) {
+                Ok(_) => Ok(false),
+                Err(Errno::NOENT) => Ok(true),
+                Err(err) => Err(err).context("could not inspect private upload storage"),
+            }
+        }
+
+        fn names(dir: &OwnedFd, limit: usize) -> Result<Vec<String>> {
+            let mut names = Vec::new();
+            for entry in Dir::read_from(dir).context("could not list private upload storage")? {
+                let entry = entry.context("could not list private upload storage")?;
+                let name = entry
+                    .file_name()
+                    .to_str()
+                    .context("unexpected entry in upload store")?;
+                if !matches!(name, "." | "..") {
+                    ensure!(names.len() < limit, "too many entries in upload storage");
+                    names.push(name.to_owned());
+                }
+            }
+            Ok(names)
+        }
+
+        fn verify(
+            home: &Path,
+            dir: &OwnedFd,
+            id: String,
+            cutoff: SystemTime,
+            budget: u64,
+        ) -> Result<Entry> {
+            let candidates = names(dir, 2)?;
+            ensure!(candidates.len() == 2, "upload is incomplete");
+            let (metadata, receipt_mtime) = read_private_file(dir, META, MAX_METADATA)?;
+            let receipt: Receipt = serde_json::from_slice(&metadata)
+                .map_err(|_| anyhow::anyhow!("invalid upload metadata"))?;
+            validate_owner(&receipt.owner)?;
+            ensure!(
+                receipt
+                    .descriptor
+                    .as_object()
+                    .is_some_and(|fields| fields.len() == 6),
+                "invalid upload metadata"
+            );
+            let payload = payload_descriptor(home, &id, &receipt)?;
+            ensure!(
+                candidates.iter().any(|name| name == payload.name),
+                "invalid upload contents"
+            );
+            ensure!(payload.size <= budget, "host upload byte limit exceeded");
+            let (_, payload_mtime) = verified_payload(dir, &payload, &receipt.sha256)?;
+            Ok(Entry {
+                id,
+                name: payload.name.to_owned(),
+                size: payload.size,
+                older: receipt_mtime < cutoff && payload_mtime < cutoff,
+                metadata_digest: digest(&metadata),
+                receipt_mtime,
+                payload_mtime,
+                stamp: fs::fstat(dir).context("could not inspect upload directory")?,
+            })
+        }
+
+        fn same_inode(left: &fs::Stat, right: &fs::Stat) -> bool {
+            left.st_dev == right.st_dev && left.st_ino == right.st_ino
+        }
+
+        fn prune_entry(
+            home: &Path,
+            uploads: &OwnedFd,
+            staging: &OwnedFd,
+            entry: &Entry,
+            cutoff: SystemTime,
+        ) -> Result<()> {
+            let check = |root| -> Result<OwnedFd> {
+                let dir = private_dir(root, &entry.id)?;
+                let live = verify(home, &dir, entry.id.clone(), cutoff, entry.size)?;
+                ensure!(
+                    same_inode(&live.stamp, &entry.stamp)
+                        && live.older
+                        && live.name == entry.name
+                        && live.size == entry.size
+                        && live.metadata_digest == entry.metadata_digest
+                        && live.receipt_mtime == entry.receipt_mtime
+                        && live.payload_mtime == entry.payload_mtime,
+                    "upload changed during retention"
+                );
+                Ok(dir)
+            };
+            check(uploads)?;
+            // Publish no partial directories: a crash leaves only a private staging remnant.
+            #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+            fs::renameat_with(
+                uploads,
+                entry.id.as_str(),
+                staging,
+                entry.id.as_str(),
+                fs::RenameFlags::NOREPLACE,
+            )
+            .context("could not stage expired upload")?;
+            #[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
+            {
+                ensure!(
+                    missing(staging, &entry.id)?,
+                    "unexpected upload pruning entry"
+                );
+                fs::renameat(uploads, entry.id.as_str(), staging, entry.id.as_str())
+                    .context("could not stage expired upload")?;
+            }
+            let dir = check(staging)?;
+            fs::fsync(staging).context("could not sync staged expired upload")?;
+            fs::fsync(uploads).context("could not sync upload storage")?;
+            fs::unlinkat(&dir, entry.name.as_str(), AtFlags::empty())
+                .context("could not remove expired upload payload")?;
+            fs::unlinkat(&dir, META, AtFlags::empty())
+                .context("could not remove expired upload receipt")?;
+            fs::fsync(&dir).context("could not sync removed upload files")?;
+            fs::unlinkat(staging, entry.id.as_str(), AtFlags::REMOVEDIR)
+                .context("could not remove expired upload directory")?;
+            fs::fsync(staging).context("could not sync removed upload directory")?;
+            Ok(())
+        }
+    }
+    pub(super) use retention::maintain;
+
     #[derive(Deserialize, Serialize)]
     #[serde(deny_unknown_fields)]
     struct Receipt {
         owner: String,
         sha256: String,
+        #[serde(deserialize_with = "unique_descriptor")]
         descriptor: Value,
+    }
+
+    fn unique_descriptor<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Value, D::Error> {
+        struct Descriptor;
+        impl<'de> serde::de::Visitor<'de> for Descriptor {
+            type Value = Value;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("an upload descriptor with unique fields")
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> std::result::Result<Value, A::Error> {
+                let mut fields = serde_json::Map::new();
+                while let Some((key, value)) = map.next_entry()? {
+                    if fields.insert(key, value).is_some() {
+                        return Err(serde::de::Error::custom(
+                            "duplicate upload descriptor field",
+                        ));
+                    }
+                }
+                Ok(Value::Object(fields))
+            }
+        }
+        deserializer.deserialize_map(Descriptor)
     }
 
     pub(crate) fn publish(
@@ -224,6 +468,26 @@ mod unix {
         receipt: Receipt,
         limit: u64,
     ) -> Result<Preview> {
+        let payload = payload_descriptor(home, id, &receipt)?;
+        ensure!(payload.size <= limit, "upload file exceeds its byte limit");
+        let (bytes, modified) = verified_payload(dir, &payload, &receipt.sha256)?;
+        let revision = receipt.sha256.clone();
+        let modified: DateTime<Utc> = modified.into();
+        Ok(Preview {
+            bytes,
+            mime: payload.mime.to_owned(),
+            modified: modified.to_rfc3339_opts(SecondsFormat::AutoSi, true),
+            revision,
+        })
+    }
+
+    struct Payload<'a> {
+        name: &'a str,
+        mime: &'a str,
+        size: u64,
+    }
+
+    fn payload_descriptor<'a>(home: &Path, id: &str, receipt: &'a Receipt) -> Result<Payload<'a>> {
         let name = receipt.descriptor["fileName"]
             .as_str()
             .context("invalid upload metadata")?;
@@ -244,20 +508,20 @@ mod unix {
             .as_u64()
             .filter(|s| *s > 0 && *s <= MAX_FILE)
             .context("invalid upload metadata")?;
-        ensure!(size <= limit, "upload file exceeds its byte limit");
-        let (bytes, modified) = read_private_file(dir, name, size)?;
-        let revision = digest(&bytes);
+        Ok(Payload { name, mime, size })
+    }
+
+    fn verified_payload(
+        dir: &OwnedFd,
+        payload: &Payload<'_>,
+        sha256: &str,
+    ) -> Result<(Vec<u8>, SystemTime)> {
+        let (bytes, modified) = read_private_file(dir, payload.name, payload.size)?;
         ensure!(
-            bytes.len() as u64 == size && revision == receipt.sha256,
+            bytes.len() as u64 == payload.size && digest(&bytes) == sha256,
             "uploaded image integrity check failed"
         );
-        let modified: DateTime<Utc> = modified.into();
-        Ok(Preview {
-            bytes,
-            mime: mime.to_owned(),
-            modified: modified.to_rfc3339_opts(SecondsFormat::AutoSi, true),
-            revision,
-        })
+        Ok((bytes, modified))
     }
 
     fn validate_owner(owner: &str) -> Result<()> {
@@ -701,6 +965,149 @@ mod tests {
         fs::remove_file(exact).unwrap();
         symlink(private, exact).unwrap();
         assert!(preview(&home, OWNER, exact, u64::MAX).is_err());
+    }
+
+    fn age(file: &Path, time: SystemTime) {
+        fs::OpenOptions::new()
+            .write(true)
+            .open(file)
+            .unwrap()
+            .set_modified(time)
+            .unwrap();
+    }
+
+    fn receipt_path(upload: &Value) -> PathBuf {
+        path(upload).parent().unwrap().join(".upload.json")
+    }
+
+    #[test]
+    fn retention_counts_payload_bytes_and_requires_both_timestamps_older() {
+        let (_temp, home) = home();
+        let old = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(100);
+        let cutoff = old + std::time::Duration::from_secs(100);
+        let expired = store(&home);
+        let protected = store(&home);
+        let recent_receipt = store(&home);
+        let recent_payload = store(&home);
+        for upload in [&expired, &protected, &recent_receipt, &recent_payload] {
+            age(path(upload), old);
+            age(&receipt_path(upload), old);
+        }
+        age(&receipt_path(&recent_receipt), cutoff);
+        age(path(&recent_payload), cutoff);
+        let protected_ids = BTreeSet::from([
+            protected["id"].as_str().unwrap().into(),
+            "../outside".into(),
+        ]);
+        let read_only = maintain(&home, &protected_ids, cutoff, false).unwrap();
+        assert_eq!(
+            read_only,
+            json!({"totalCount":4,"totalBytes":4*IMAGE.len(),"protectedCount":1,
+                "eligibleCount":1,"eligibleBytes":IMAGE.len(),"removedCount":0,"removedBytes":0})
+        );
+        assert!(path(&expired).exists() && !home.join("upload-prune").exists());
+        let pruned = maintain(&home, &protected_ids, cutoff, true).unwrap();
+        assert_eq!(pruned["totalCount"], 4);
+        assert_eq!(pruned["removedCount"], 1);
+        assert_eq!(pruned["removedBytes"], IMAGE.len());
+        assert!(!path(&expired).parent().unwrap().exists() && !home.join("upload-prune").exists());
+        for upload in [protected, recent_receipt, recent_payload] {
+            assert_eq!(resolve(&home, OWNER, &upload).unwrap(), IMAGE);
+        }
+        assert_eq!(
+            maintain(&home, &protected_ids, cutoff, true).unwrap()["removedCount"],
+            0
+        );
+    }
+
+    #[test]
+    fn malformed_inventory_preflight_leaves_every_entry_untouched() {
+        for issue in [
+            "extra",
+            "wrong-path",
+            "bad-hash",
+            "duplicate-field",
+            "incomplete",
+            "symlink",
+            "hardlink",
+            "pending",
+        ] {
+            let (_temp, home) = home();
+            let good = store(&home);
+            let bad = store(&home);
+            let outside = home.join("outside");
+            fs::write(&outside, IMAGE).unwrap();
+            match issue {
+                "extra" => fs::write(path(&bad).with_file_name("unexpected"), b"extra").unwrap(),
+                "wrong-path" | "bad-hash" => {
+                    let file = receipt_path(&bad);
+                    let mut receipt: Value =
+                        serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+                    if issue == "wrong-path" {
+                        receipt["descriptor"]["path"] = json!(outside.to_str().unwrap());
+                    } else {
+                        receipt["sha256"] = json!("bad");
+                    }
+                    fs::write(file, receipt.to_string()).unwrap();
+                }
+                "duplicate-field" => {
+                    let file = receipt_path(&bad);
+                    let text = fs::read_to_string(&file)
+                        .unwrap()
+                        .replace("\"descriptor\":{", "\"descriptor\":{\"size\":1,");
+                    fs::write(file, text).unwrap();
+                }
+                "incomplete" => fs::remove_file(&receipt_path(&bad)).unwrap(),
+                "symlink" | "hardlink" => {
+                    fs::remove_file(path(&bad)).unwrap();
+                    if issue == "symlink" {
+                        symlink(&outside, path(&bad)).unwrap();
+                    } else {
+                        fs::set_permissions(&outside, fs::Permissions::from_mode(0o600)).unwrap();
+                        fs::hard_link(&outside, path(&bad)).unwrap();
+                    }
+                }
+                "pending" => private_dir(
+                    &home
+                        .join("uploads")
+                        .join(format!(".upload_{}.pending", Uuid::new_v4())),
+                ),
+                _ => unreachable!(),
+            }
+            let cutoff = SystemTime::now() + std::time::Duration::from_secs(60);
+            assert!(
+                maintain(&home, &BTreeSet::new(), cutoff, false).is_err(),
+                "{issue}"
+            );
+            assert!(
+                maintain(&home, &BTreeSet::new(), cutoff, true).is_err(),
+                "{issue}"
+            );
+            assert!(
+                path(&good).exists() && !home.join("upload-prune").exists(),
+                "{issue}"
+            );
+            assert_eq!(fs::read(outside).unwrap(), IMAGE, "{issue}");
+        }
+    }
+
+    #[test]
+    fn missing_store_is_read_only_and_tombstones_are_not_reaped() {
+        let (_temp, home) = home();
+        let cutoff = SystemTime::now();
+        let protected = BTreeSet::new();
+        assert_eq!(
+            maintain(&home, &protected, cutoff, true).unwrap()["totalCount"],
+            0
+        );
+        assert!(!home.join("uploads").exists() && !home.join("upload-prune").exists());
+        let upload = store(&home);
+        let staging = home.join("upload-prune");
+        private_dir(&staging);
+        let remnant = staging.join("unclassified");
+        fs::write(&remnant, b"unknown interrupted prune remnant").unwrap();
+        assert!(maintain(&home, &protected, cutoff, true).is_err());
+        assert!(path(&upload).exists() && remnant.exists());
     }
 
     fn private_dir(path: &Path) {
