@@ -210,6 +210,7 @@ impl AcpTemplate {
     pub fn profile(&self) -> Result<Profile> {
         let (command, args) = self.command.split_first().context("empty ACP template")?;
         let mut profile = Profile::new(Adapter::Acp, command);
+        profile.acp_dialect = AcpDialect::for_adapter(&self.id);
         profile.label = Some(self.title.clone());
         profile.args = args.to_vec();
         Ok(profile)

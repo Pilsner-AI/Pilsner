@@ -106,6 +106,20 @@ pub enum AcpDialect {
     Standard,
     Antigravity,
     Hoplite,
+    Goose,
+    Hermes,
+}
+
+impl AcpDialect {
+    pub fn for_adapter(adapter: &str) -> Self {
+        match adapter {
+            "antigravity" => Self::Antigravity,
+            "hoplite" => Self::Hoplite,
+            "goose" => Self::Goose,
+            "hermes" => Self::Hermes,
+            _ => Self::Standard,
+        }
+    }
 }
 
 #[derive(Clone)]

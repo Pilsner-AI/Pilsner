@@ -368,11 +368,7 @@ impl Config {
                 native,
                 item.command.clone().unwrap_or_else(|| command.into()),
             );
-            profile.acp_dialect = match adapter {
-                "antigravity" => pilsner_providers::AcpDialect::Antigravity,
-                "hoplite" => pilsner_providers::AcpDialect::Hoplite,
-                _ => pilsner_providers::AcpDialect::Standard,
-            };
+            profile.acp_dialect = pilsner_providers::AcpDialect::for_adapter(adapter);
             profile.args = if item.args.is_empty() {
                 args.into_iter().map(str::to_owned).collect()
             } else {
