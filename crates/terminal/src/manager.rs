@@ -130,6 +130,7 @@ struct Screen {
     info: TerminalInfo,
     parser: vt100::Parser<crate::keys::InputModes>,
     revision: u64,
+    closed: bool,
 }
 
 impl Screen {
@@ -296,7 +297,7 @@ impl Terminal {
             return Err(TerminalError::Authentication);
         }
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if state.info.exit_code.is_some() {
+        if state.closed || state.info.exit_code.is_some() {
             return Err(TerminalError::Exited(state.info.id.clone()));
         }
         let (next, reason) = crate::activity::transition(state.info.activity, report);
@@ -552,6 +553,7 @@ impl TerminalManager {
                     crate::keys::InputModes::default(),
                 ),
                 revision: 0,
+                closed: false,
             }),
             master: Mutex::new(pair.master),
             writer: Mutex::new(writer),
@@ -755,14 +757,15 @@ impl TerminalManager {
     pub async fn close(&self, id: &str) -> Result<(), TerminalError> {
         let terminal = self.get(id)?;
         stop_terminal(terminal.clone()).await?;
-        {
-            let mut screen = terminal.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut screen = terminal.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.terminals.remove(id).is_some() {
+            state.scripts.retain(|_, script| script.terminal_id != id);
+            // Revoke in-flight reports and publish only after the catalog removal.
+            screen.closed = true;
             screen.info.activity = None;
             terminal.announce_activity(&screen.info);
         }
-        let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        state.terminals.remove(id);
-        state.scripts.retain(|_, script| script.terminal_id != id);
         Ok(())
     }
 
@@ -894,7 +897,9 @@ fn record_exit(terminal: &Weak<Terminal>, code: u32) {
         let mut state = terminal.state.lock().unwrap_or_else(|e| e.into_inner());
         state.info.exit_code = Some(code);
         state.info.activity = None;
-        terminal.announce_activity(&state.info);
+        if !state.closed {
+            terminal.announce_activity(&state.info);
+        }
     }
 }
 
@@ -976,6 +981,114 @@ fn wait_script(
 mod resize_tests {
     use super::*;
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn activity_capability_expires_on_exit_and_removal() {
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::TcpStream,
+            time::timeout,
+        };
+
+        let (manager, _server) = crate::activity_http::serve().await.unwrap();
+        let authority = manager
+            .2
+            .as_deref()
+            .unwrap()
+            .strip_prefix("http://")
+            .unwrap()
+            .split('/')
+            .next()
+            .unwrap();
+        let mut updates = manager.subscribe_activity();
+        let dir = tempfile::tempdir().unwrap();
+        let options = || CreateTerminal {
+            cwd: dir.path().into(),
+            program: "/bin/sh".into(),
+            args: vec!["-c".into(), "IFS= read -r line".into()],
+            env: BTreeMap::new(),
+            rows: 5,
+            cols: 40,
+        };
+        let first = manager.create(options()).await.unwrap();
+        let second = manager.create(options()).await.unwrap();
+        let token = manager
+            .get(&first.id)
+            .unwrap()
+            .activity_token
+            .clone()
+            .unwrap();
+        let report = |id: String, host: String, signal: &'static str| {
+            let token = token.clone();
+            async move {
+                timeout(Duration::from_secs(3), async {
+                    let body = serde_json::json!({"terminalId": id, "token": token, "state": signal});
+                    let mut socket = TcpStream::connect(authority).await.unwrap();
+                    let request = format!("POST /api/terminal-activity HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.to_string().len());
+                    socket.write_all(request.as_bytes()).await.unwrap();
+                    let mut response = Vec::new();
+                    socket.read_to_end(&mut response).await.unwrap();
+                    String::from_utf8(response).unwrap()
+                }).await.unwrap()
+            }
+        };
+        let next = |mut updates: broadcast::Receiver<TerminalActivityUpdate>| async move {
+            let update = timeout(Duration::from_secs(3), updates.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            (updates, update)
+        };
+        assert!(
+            report(first.id.clone(), "example.invalid".into(), "running")
+                .await
+                .starts_with("HTTP/1.1 403")
+        );
+        assert!(
+            report(second.id.clone(), authority.into(), "running")
+                .await
+                .starts_with("HTTP/1.1 403")
+        );
+        assert!(
+            report(first.id.clone(), authority.into(), "bad-state")
+                .await
+                .starts_with("HTTP/1.1 400")
+        );
+        assert!(updates.try_recv().is_err());
+        assert!(
+            report(first.id.clone(), authority.into(), "running")
+                .await
+                .starts_with("HTTP/1.1 204")
+        );
+        let (updates, event) = next(updates).await;
+        assert_eq!(event.terminal_id, first.id);
+        assert_eq!(
+            event.activity.unwrap().state,
+            TerminalActivityState::Working
+        );
+
+        manager.input(&first.id, b"exit\n".to_vec()).await.unwrap();
+        let (updates, event) = next(updates).await;
+        assert_eq!(event.terminal_id, first.id);
+        assert_eq!(event.activity, None);
+        assert!(
+            report(first.id.clone(), authority.into(), "running")
+                .await
+                .starts_with("HTTP/1.1 403")
+        );
+        manager.close(&first.id).await.unwrap();
+        let (_updates, event) = next(updates).await;
+        assert_eq!(event.terminal_id, first.id);
+        assert_eq!(event.activity, None);
+        assert!(manager.list().await.iter().all(|info| info.id != first.id));
+        assert!(
+            report(first.id, authority.into(), "running")
+                .await
+                .starts_with("HTTP/1.1 403")
+        );
+        manager.close(&second.id).await.unwrap();
+    }
+
     #[test]
     fn height_changes_keep_the_cursor_rows_and_round_trip_the_replay() {
         let (_, rows, cols) = dimensions(4, 20).unwrap();
@@ -999,6 +1112,7 @@ mod resize_tests {
                 crate::keys::InputModes::default(),
             ),
             revision: 1,
+            closed: false,
         };
         state
             .parser

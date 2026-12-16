@@ -1129,6 +1129,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn legacy_client_lists_terminals_on_an_activity_worker() {
+        let dir = tempfile::tempdir().unwrap();
+        let endpoint = dir.path().join("new-worker.sock");
+        let listener = Listener::bind(&endpoint).unwrap();
+        let worker = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            handle(stream, "fixture", TerminalManager::new())
+                .await
+                .unwrap();
+        });
+        let mut stream = Stream::connect(&endpoint).await.unwrap();
+        send_frame(&mut stream, &json!({"version":1,"token":"fixture"}))
+            .await
+            .unwrap();
+        let reply: Value = read_frame(&mut stream).await.unwrap();
+        assert_eq!(reply, json!({"type":"authenticated"}));
+        send_frame(&mut stream, &json!({"type":"list"}))
+            .await
+            .unwrap();
+        let reply: Value = read_frame(&mut stream).await.unwrap();
+        assert_eq!(reply, json!({"type":"listed","terminals":[]}));
+        worker.await.unwrap();
+    }
+
+    #[tokio::test]
     async fn script_capable_worker_without_inventory_keeps_per_workspace_lists() {
         let dir = tempfile::tempdir().unwrap();
         let endpoint = dir.path().join("legacy-scripts.sock");
