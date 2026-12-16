@@ -52,7 +52,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M8.09 Operations guides | Verified | Coordinator | Four guides, linked breadcrumbs, mobile column switching, prompt copy/fallback and the branded social preview shipped in production 05. |
 | M5.14 Calendar presets | Verified locally | Coordinator | Minute and hour previews, DST gaps and folds, interval phase and saved schedule review passed 18 Rust tests and Chromium. |
 | M2.16 Grok and Kimi usage | Pending | Coordinator | Native Grok transport and Kimi fixture durations passed offline. Dedicated account verification and Kimi native support remain. |
-| M2.17 Run isolation and output | Active | Coordinator and CLI workers | Test explicit local and isolated launches, retained receipts after restart, and output schema handling. |
+| M2.17 Run isolation and output | Active | Coordinator and CLI workers | Local and isolated run recipes, side-effect-free conflict handling and retry across restart passed. Add bounded structured responses and native per-turn schema delivery. |
 | M2.13, M2.17 Permission options | Pending | Coordinator | Qualify live vendors and additional providers. Protect secret entries; Claude interactive permission support is separate. |
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 

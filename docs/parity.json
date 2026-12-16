@@ -1811,7 +1811,8 @@
     "evidence": [
       "tests/agent_run_cli_journey.py",
       "crates/daemon/src/mcp_create.rs",
-      "tests/prompt_journey.py"
+      "tests/prompt_journey.py",
+      "tests/agent_run_isolation_journey.py"
     ]
   },
   {
@@ -3841,9 +3842,11 @@
     "capability": "agent/run.ts: --pr-number <n>",
     "source": "paseo/packages/cli/src/commands/agent/run.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/agent_run_isolation_journey.py"
+    ]
   },
   {
     "id": "FLAG-0A4A4CA0AC65",
@@ -4312,18 +4315,22 @@
     "capability": "agent/run.ts: --base <ref>",
     "source": "paseo/packages/cli/src/commands/agent/run.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/agent_run_isolation_journey.py"
+    ]
   },
   {
     "id": "FLAG-560FF6462686",
     "capability": "agent/run.ts: --branch <name>",
     "source": "paseo/packages/cli/src/commands/agent/run.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/agent_run_isolation_journey.py"
+    ]
   },
   {
     "id": "FLAG-5642E804ECB2",
@@ -4496,9 +4503,11 @@
     "capability": "agent/run.ts: --worktree <name>",
     "source": "paseo/packages/cli/src/commands/agent/run.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/agent_run_isolation_journey.py"
+    ]
   },
   {
     "id": "FLAG-719AC301528A",
@@ -4811,9 +4820,11 @@
     "capability": "agent/run.ts: --worktree-slug <slug>",
     "source": "paseo/packages/cli/src/commands/agent/run.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/agent_run_isolation_journey.py"
+    ]
   },
   {
     "id": "FLAG-987EC357F336",
@@ -4891,9 +4902,11 @@
     "capability": "agent/run.ts: --worktree-mode <mode>",
     "source": "paseo/packages/cli/src/commands/agent/run.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/agent_run_isolation_journey.py"
+    ]
   },
   {
     "id": "FLAG-9F59E2887887",
@@ -5055,9 +5068,11 @@
     "capability": "agent/run.ts: --new-branch <name>",
     "source": "paseo/packages/cli/src/commands/agent/run.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/agent_run_isolation_journey.py"
+    ]
   },
   {
     "id": "FLAG-C423D33168CC",
@@ -5188,9 +5203,11 @@
     "capability": "agent/run.ts: --new-workspace <local|worktree>",
     "source": "paseo/packages/cli/src/commands/agent/run.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/agent_run_isolation_journey.py"
+    ]
   },
   {
     "id": "FLAG-D44B4FB7A673",
@@ -5391,9 +5408,11 @@
     "capability": "agent/run.ts: --forge <forge>",
     "source": "paseo/packages/cli/src/commands/agent/run.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/agent_run_isolation_journey.py"
+    ]
   },
   {
     "id": "FLAG-E8DDC0B84D66",

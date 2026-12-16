@@ -5,6 +5,16 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+The isolated run journey uses a disposable Git origin and synthetic Codex.
+It passed a new branch from a local base, a custom slug, shorthand,
+existing branch, detached pull request and separate local workspace.
+Replay preserved the agent, branch and provider journal after restart;
+changed inputs and inherited launch conflicts created no extra work. An
+initial debug stack overflow was fixed by boxing the checkout future.
+The four CLI and workspace journeys passed in agent-run-isolation-03.log.
+The extended recipe conflict case, strict Clippy, 54 storage tests and the
+authorization fixture passed in agent-run-isolation-05.log.
+
 Independent Community export 50 at 92c07b1 matched all 6,741 source
 checksums before and after testing. All 28 manifests resolved in the
 export; 542 Rust tests passed with 22 ignored. All 68 offline journeys

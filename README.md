@@ -41,6 +41,16 @@ A wait timeout leaves the agent running. Resume watching with
 The compatibility spellings `--background`, `-d` and `--detach` also leave
 the agent visible. Use `--hidden` for a hidden agent.
 
+From a registered Git checkout, start an agent on its own branch:
+
+    pilsner --key rank-test run --new-workspace worktree --new-branch fix/rank --base refs/heads/main "Add a ranking regression test"
+
+Use `--worktree-mode checkout-branch --branch NAME` for an existing
+branch or `--worktree-mode checkout-pr --pr-number 42 --forge github`
+to check out a change request. `--new-workspace local` keeps the same
+files and creates a separate workspace record. These options require
+an unbound local launch. A retry must use the same key and inputs.
+
 Use `pilsner daemon status --format json` to check the selected home without
 starting the host. `localDaemon` differentiates a stopped instance, a locked
 instance that is not ready, and a published endpoint. `connectedDaemon`

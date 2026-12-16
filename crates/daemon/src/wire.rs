@@ -242,6 +242,7 @@ async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<Admission> {
         "agentDetach",
         "pilsnerScopedAgentSend",
         "pilsnerScopedAgentRun",
+        "pilsnerRunWorkspace",
         "pilsnerSendOutcomes",
         "pilsnerScopedAgentLogs",
         "pilsnerProjectedLogActivity",

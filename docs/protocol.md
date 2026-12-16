@@ -422,6 +422,15 @@ workspace creation policy before durable creation. The result is
 An unbound CLI can fall back to `agent.create` on an older host. A bound
 CLI requires a scoped host and verifies the launch server identity.
 
+`features.pilsnerRunWorkspace` adds `args.newWorkspace` to `agent.run`.
+Set `args.cwd` to the source path and supply an isolation of `local` or
+`worktree`. The worktree recipe shares the workspace-create mode, slug,
+branch, base, forge and change number fields. It cannot override an
+inherited launch scope. Authorization covers the source and the resolved
+destination. A separate receipt binds the run input to a single workspace
+operation before checkout. After successful creation, a replay resolves
+the agent's workspace without running the Git preparation again.
+
 With `features.pilsnerScopedAgentSend`, `agent.send.scoped` takes the launch
 envelope `{agent?, workspace?, args}`. The host resolves an ID or unique
 prefix in that workspace and checks `agent.send` on the canonical resource.

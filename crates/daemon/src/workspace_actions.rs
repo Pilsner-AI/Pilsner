@@ -422,7 +422,9 @@ impl Host {
             source["projectId"] = json!(project.as_ref().map(|p| &p.id));
             let request = json!({"source":source,"title":title,"background":background,
                 "metadata":metadata,"parentWorkspaceId":parent});
-            let reply = wire::managed::create(self, principal, &request, key, false).await?;
+            // Keep the managed checkout state machine out of the enclosing RPC frame.
+            let reply =
+                Box::pin(wire::managed::create(self, principal, &request, key, false)).await?;
             let id = reply["workspace"]["id"]
                 .as_str()
                 .context("missing workspace identity")?

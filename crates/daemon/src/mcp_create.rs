@@ -204,6 +204,7 @@ impl Host {
                     | "thinkingOptionId"
                     | "providerOptions"
                     | "workspaceId"
+                    | "newWorkspace"
                     | "cwd"
                     | "title"
                     | "prompt"
@@ -229,6 +230,36 @@ impl Host {
         let thinking = text("thinkingOptionId", 512)?;
         let explicit = text("workspaceId", 256)?;
         let cwd = text("cwd", 8192)?;
+        let recipe = fields.get("newWorkspace").cloned();
+        if let Some(recipe) = &recipe {
+            ensure!(
+                agent.is_none() && workspace.is_none() && explicit.is_none() && cwd.is_some(),
+                "a new workspace requires an unbound run and source directory"
+            );
+            ensure!(
+                matches!(
+                    actor.origin,
+                    Origin::Local | Origin::ManagedLocal | Origin::RecoveryLocal
+                ),
+                "local workspace session required"
+            );
+            ensure!(
+                recipe
+                    .as_object()
+                    .is_some_and(|fields| fields.keys().all(|field| matches!(
+                        field.as_str(),
+                        "isolation"
+                            | "mode"
+                            | "worktreeSlug"
+                            | "branchName"
+                            | "baseBranch"
+                            | "branch"
+                            | "prNumber"
+                            | "forge"
+                    ))),
+                "invalid run workspace recipe"
+            );
+        }
         text("title", 4096)?;
         ensure!(
             args["background"].is_null() || args["background"].is_boolean(),
@@ -297,13 +328,50 @@ impl Host {
             args["background"] = json!(true);
         }
         // Only trusted placement and effective settings are needed by policy.
-        let scope = json!({"workspaceId":workspace,"cwd":path,"provider":provider,"model":launch.model,
+        let mut scope = json!({"workspaceId":workspace,"cwd":path,"provider":provider,"model":launch.model,
             "modeId":mode,"thinkingOptionId":launch.thinking_option_id,"providerOptions":options,
             "background":args["background"], "parentId":parent.as_ref().map(|p|&p.id)});
         actor.check(self.policy.as_ref(), "agent.create", &scope)?;
         if workspace.is_none() {
             actor.check(self.policy.as_ref(), "workspace.create", &scope)?;
         }
+        let path = if let Some(mut recipe) = recipe {
+            let binding = key.clone();
+            let (original, (reservation, existing)) = self
+                .db
+                .call(move |db| {
+                    let receipt = db.reserve_run_workspace(&binding, &args)?;
+                    Ok((args, receipt))
+                })
+                .await?;
+            args = original;
+            args.as_object_mut().unwrap().remove("newWorkspace");
+            let id = if let Some(id) = existing {
+                id
+            } else {
+                recipe["path"] = json!(path);
+                recipe["background"] = args["background"].clone();
+                let created = Box::pin(self.workspace_action(
+                    actor,
+                    "mcp.workspace.create",
+                    json!({"args":recipe}),
+                    reservation,
+                ))
+                .await?;
+                dispatch::string(&created, "workspaceId")?
+            };
+            let (_, _, directory) = self
+                .resolve_creation_target(actor, None, None, Some(id.clone()), None)
+                .await?;
+            scope["workspaceId"] = json!(id);
+            scope["cwd"] = json!(directory);
+            actor.check(self.policy.as_ref(), "agent.create", &scope)?;
+            args["workspaceId"] = json!(id);
+            args["cwd"] = json!(directory);
+            directory
+        } else {
+            path
+        };
         let attribution = parent.map(|parent| Attribution {
             parent,
             notifying: false,

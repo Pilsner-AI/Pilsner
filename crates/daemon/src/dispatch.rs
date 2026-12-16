@@ -186,7 +186,8 @@ impl Host {
             return self.mcp_watch(principal, action, args).await;
         }
         if action == "agent.run" {
-            return self.run_agent(principal, args, key).await;
+            // Managed checkout creation can re-enter dispatch for its initial agent.
+            return Box::pin(self.run_agent(principal, args, key)).await;
         }
         if mcp_create::handles(action) {
             return self.mcp_create(principal, args, key).await;

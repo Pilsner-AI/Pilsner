@@ -31,6 +31,8 @@ pub(super) struct Run {
     /// Run in the selected workspace.
     #[arg(long)]
     workspace: Option<String>,
+    #[command(flatten)]
+    placement: Placement,
     /// Assign a title to the agent.
     #[arg(long, alias = "name")]
     title: Option<String>,
@@ -48,6 +50,64 @@ pub(super) struct Run {
     wait_timeout: Option<Duration>,
     #[command(flatten)]
     input: PromptInput,
+}
+
+#[derive(clap::Args)]
+struct Placement {
+    /// Create a separate workspace, optionally in an isolated Git checkout.
+    #[arg(long, value_parser = ["local", "worktree"], conflicts_with_all = ["workspace", "worktree"])]
+    new_workspace: Option<String>,
+    #[arg(long, hide = true, conflicts_with_all = ["workspace", "worktree_slug"])]
+    worktree: Option<String>,
+    #[arg(long, value_enum)]
+    worktree_mode: Option<crate::worktree::Mode>,
+    #[arg(long)]
+    worktree_slug: Option<String>,
+    #[arg(long)]
+    new_branch: Option<String>,
+    /// Bare names prefer the cached origin branch. Use refs/heads/ for local commits.
+    #[arg(long)]
+    base: Option<String>,
+    #[arg(long)]
+    branch: Option<String>,
+    #[arg(long, value_parser=clap::value_parser!(u64).range(1..=9_007_199_254_740_991))]
+    pr_number: Option<u64>,
+    #[arg(long, value_parser = ["github", "gitlab", "gitea", "forgejo", "codeberg"])]
+    forge: Option<String>,
+}
+
+impl Placement {
+    fn resolve(self, info: &Value, bound: bool) -> Result<Option<Value>> {
+        let isolation = self
+            .new_workspace
+            .as_deref()
+            .or(self.worktree.as_ref().map(|_| "worktree"));
+        ensure!(
+            isolation == Some("worktree")
+                || (self.worktree_mode.is_none()
+                    && self.worktree_slug.is_none()
+                    && self.new_branch.is_none()
+                    && self.branch.is_none()
+                    && self.base.is_none()
+                    && self.pr_number.is_none()
+                    && self.forge.is_none()),
+            "checkout options require --new-workspace worktree"
+        );
+        let Some(isolation) = isolation else {
+            return Ok(None);
+        };
+        ensure!(!bound, "cannot replace the launch workspace");
+        ensure!(
+            info["features"]["pilsnerRunWorkspace"] == true
+                && info["features"]["pilsnerScopedAgentRun"] == true,
+            "update the host to run in a new workspace"
+        );
+        Ok(Some(json!({
+            "isolation":isolation, "mode":self.worktree_mode, "worktreeSlug":self.worktree_slug.or(self.worktree),
+            "branchName":self.new_branch, "baseBranch":self.base, "branch":self.branch,
+            "prNumber":self.pr_number, "forge":self.forge
+        })))
+    }
 }
 
 #[derive(Debug)]
@@ -99,6 +159,7 @@ impl Run {
             "Update the host to run agents from a launch workspace"
         );
         let workspace = checked_option(&self.workspace, 256, "invalid --workspace")?;
+        let placement = self.placement.resolve(&client.info, scope.is_bound())?;
         let thinking = checked_option(&self.thinking, 512, "--thinking cannot be empty")?;
         let mode = checked_option(&self.mode, 512, "--mode must contain text")?;
         let title = checked_option(&self.title, 4096, "--title must contain text")?;
@@ -140,6 +201,9 @@ impl Run {
         });
         if !labels.is_empty() {
             args["labels"] = json!(labels);
+        }
+        if let Some(placement) = placement {
+            args["newWorkspace"] = placement;
         }
         if let Some(cwd) = &cwd {
             args["cwd"] = json!(cwd);

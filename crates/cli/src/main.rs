@@ -154,7 +154,7 @@ enum Command {
     /// Inspect and decide one-time requests from a running provider.
     #[command(subcommand)]
     Permission(Permission),
-    Run(Run),
+    Run(Box<Run>),
     /// List agents in the host directory.
     Ls(agent_list::List),
     #[command(hide = true)]
@@ -302,7 +302,7 @@ enum Agent {
     },
     /// List agents in the host directory.
     Ls(agent_list::List),
-    Run(Run),
+    Run(Box<Run>),
     /// List or change an agent's mode.
     Mode(agent_mode::Mode),
     /// Update an agent's name, labels, or thinking option.

@@ -104,6 +104,31 @@ impl Store {
             .prepare_cached("SELECT 1 FROM operations WHERE kind='agent' AND key=?1")?
             .exists([key])?)
     }
+
+    /// Bind both phases of an isolated run before touching Git. Only the
+    /// digest is stored; retries after agent creation need no checkout work.
+    pub fn reserve_run_workspace(
+        &mut self,
+        key: &str,
+        request: &Value,
+    ) -> Result<(String, Option<String>)> {
+        let tx = self.0.transaction()?;
+        let (reservation, new) = receipt(&tx, "run_workspace", key, request, "run")?;
+        let workspace = tx
+            .query_row(
+                "SELECT a.workspace_id FROM operations o JOIN agents a ON a.id=o.resource_id
+             WHERE o.kind='agent' AND o.key=?1",
+                [key],
+                |row| row.get(0),
+            )
+            .optional()?;
+        ensure!(
+            !new || workspace.is_none(),
+            "operation key already used for a different run"
+        );
+        tx.commit()?;
+        Ok((reservation, workspace))
+    }
     pub fn timeline_binding(&self, id: &str) -> Result<(String, String)> {
         Ok(self.0.query_row(
             "SELECT provider,epoch FROM agents WHERE id=?1 AND internal=0",
@@ -326,6 +351,10 @@ impl Store {
             }
             tx.execute(
                 "UPDATE operations SET phase='created' WHERE kind='agent' AND key=?1",
+                [key],
+            )?;
+            tx.execute(
+                "UPDATE operations SET phase='created' WHERE kind='run_workspace' AND key=?1",
                 [key],
             )?;
         }

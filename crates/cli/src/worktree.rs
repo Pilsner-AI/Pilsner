@@ -7,7 +7,8 @@ use pilsner_client::Client;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
-#[derive(Clone, Copy, ValueEnum)]
+#[derive(Clone, Copy, ValueEnum, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
 pub(crate) enum Mode {
     BranchOff,
     CheckoutBranch,
