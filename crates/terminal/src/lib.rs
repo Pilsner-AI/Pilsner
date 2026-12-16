@@ -1,9 +1,15 @@
 //! A host-local PTY manager and versioned worker control protocol.
 
+mod activity;
+mod activity_http;
 mod keys;
 mod manager;
 mod wire;
 
+pub use activity::{
+    TerminalActivity, TerminalActivityAttentionReason, TerminalActivityState,
+    TerminalActivityUpdate,
+};
 pub use manager::{
     CreateTerminal, ScriptInfo, TerminalCapture, TerminalCaptureOptions, TerminalError,
     TerminalInfo, TerminalManager, TerminalOutput, TerminalReplay,

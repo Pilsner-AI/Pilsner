@@ -1,3 +1,7 @@
+use crate::{
+    TerminalActivity, TerminalActivityAttentionReason, TerminalActivityState,
+    TerminalActivityUpdate,
+};
 use portable_pty::{Child, ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -31,6 +35,8 @@ pub enum TerminalError {
     CaptureLimit,
     #[error("the running terminal worker does not support MCP terminal operations")]
     ToolsUnavailable,
+    #[error("the running terminal worker does not support terminal activity")]
+    ActivityUnavailable,
     #[error("invalid terminal workspace or name")]
     ToolRegistration,
     #[error("terminal quota exceeded")]
@@ -76,6 +82,8 @@ pub struct TerminalInfo {
     pub workspace: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity: Option<TerminalActivity>,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
@@ -230,6 +238,8 @@ struct Terminal {
     writer: Mutex<Box<dyn Write + Send>>,
     control: Control,
     output: broadcast::Sender<TerminalOutput>,
+    activity_updates: broadcast::Sender<TerminalActivityUpdate>,
+    activity_token: Option<String>,
 }
 
 type StopReply = oneshot::Sender<std::io::Result<()>>;
@@ -251,8 +261,69 @@ struct State {
     scripts: HashMap<(String, String), Script>,
 }
 
-#[derive(Clone, Default)]
-pub struct TerminalManager(Arc<Mutex<State>>);
+#[derive(Clone)]
+pub struct TerminalManager(
+    Arc<Mutex<State>>,
+    broadcast::Sender<TerminalActivityUpdate>,
+    Option<Arc<str>>,
+);
+
+impl Default for TerminalManager {
+    fn default() -> Self {
+        Self(Arc::default(), broadcast::channel(256).0, None)
+    }
+}
+
+impl Terminal {
+    fn announce_activity(&self, info: &TerminalInfo) {
+        let _ = self.activity_updates.send(TerminalActivityUpdate {
+            terminal_id: info.id.clone(),
+            activity: info.activity,
+        });
+    }
+
+    fn report_activity(
+        &self,
+        report: TerminalActivityState,
+        token: Option<&str>,
+    ) -> Result<(), TerminalError> {
+        if let Some(token) = token
+            && !self
+                .activity_token
+                .as_ref()
+                .is_some_and(|expected| crate::wire::token_matches(expected, token))
+        {
+            return Err(TerminalError::Authentication);
+        }
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.info.exit_code.is_some() {
+            return Err(TerminalError::Exited(state.info.id.clone()));
+        }
+        let (next, reason) = crate::activity::transition(state.info.activity, report);
+        self.replace_activity(&mut state.info, next, reason);
+        Ok(())
+    }
+
+    fn replace_activity(
+        &self,
+        info: &mut TerminalInfo,
+        state: TerminalActivityState,
+        reason: Option<TerminalActivityAttentionReason>,
+    ) {
+        if info
+            .activity
+            .is_some_and(|current| current.state == state && current.attention_reason == reason)
+        {
+            return;
+        }
+        info.activity = Some(TerminalActivity {
+            state,
+            attention_reason: reason,
+            changed_at: crate::activity::changed_at(),
+        });
+        self.announce_activity(info);
+    }
+}
 
 fn pty(err: impl std::fmt::Display) -> TerminalError {
     TerminalError::Pty(err.to_string())
@@ -283,6 +354,49 @@ fn blocking_result(error: tokio::task::JoinError) -> TerminalError {
 impl TerminalManager {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub(crate) fn with_activity_url(url: String) -> Self {
+        Self(Arc::default(), broadcast::channel(256).0, Some(url.into()))
+    }
+
+    pub(crate) fn subscribe_activity(&self) -> broadcast::Receiver<TerminalActivityUpdate> {
+        self.1.subscribe()
+    }
+
+    pub(crate) fn set_activity(
+        &self,
+        id: &str,
+        state: TerminalActivityState,
+    ) -> Result<(), TerminalError> {
+        self.get(id)?.report_activity(state, None)
+    }
+
+    pub(crate) fn report_activity(
+        &self,
+        id: &str,
+        token: &str,
+        state: TerminalActivityState,
+    ) -> Result<(), TerminalError> {
+        self.get(id)?.report_activity(state, Some(token))
+    }
+
+    pub(crate) fn clear_attention(&self, id: &str, finished_only: bool) -> bool {
+        let Ok(terminal) = self.get(id) else {
+            return false;
+        };
+        let mut state = terminal.state.lock().unwrap_or_else(|e| e.into_inner());
+        let reason = state
+            .info
+            .activity
+            .and_then(|activity| activity.attention_reason);
+        if reason.is_none()
+            || (finished_only && reason != Some(TerminalActivityAttentionReason::Finished))
+        {
+            return false;
+        }
+        terminal.replace_activity(&mut state.info, TerminalActivityState::Idle, None);
+        true
     }
 
     pub async fn create(&self, options: CreateTerminal) -> Result<TerminalInfo, TerminalError> {
@@ -358,12 +472,13 @@ impl TerminalManager {
                 format!("Terminal {}", count + 1)
             })
         });
-        let (info, terminal) = Self::open_terminal(options, false, workspace, name)?;
+        let (info, terminal) = self.open_terminal(options, false, workspace, name)?;
         state.terminals.insert(info.id.clone(), terminal);
         Ok(info)
     }
 
     fn open_terminal(
+        &self,
         options: CreateTerminal,
         script: bool,
         workspace: Option<String>,
@@ -380,6 +495,31 @@ impl TerminalManager {
             cmd.env(key, value);
         }
         let id = uuid::Uuid::new_v4().to_string();
+        let activity_token = self
+            .2
+            .as_ref()
+            .map(|_| uuid::Uuid::new_v4().simple().to_string());
+        for (id_key, token_key, url_key) in [
+            (
+                "PILSNER_TERMINAL_ID",
+                "PILSNER_ACTIVITY_TOKEN",
+                "PILSNER_TERMINAL_ACTIVITY_URL",
+            ),
+            (
+                "PASEO_TERMINAL_ID",
+                "PASEO_ACTIVITY_TOKEN",
+                "PASEO_TERMINAL_ACTIVITY_URL",
+            ),
+        ] {
+            cmd.env_remove(id_key);
+            cmd.env_remove(token_key);
+            cmd.env_remove(url_key);
+            if let (Some(token), Some(url)) = (&activity_token, &self.2) {
+                cmd.env(id_key, &id);
+                cmd.env(token_key, token);
+                cmd.env(url_key, url.as_ref());
+            }
+        }
         cmd.env("PILSNER_TERMINAL_ID", &id);
         let mut child = pair.slave.spawn_command(cmd).map_err(pty)?;
         drop(pair.slave);
@@ -393,6 +533,7 @@ impl TerminalManager {
             exit_code: None,
             workspace,
             name,
+            activity: None,
         };
         let (output, _) = broadcast::channel(256);
         let (control, stop) = if script {
@@ -416,6 +557,8 @@ impl TerminalManager {
             writer: Mutex::new(writer),
             control,
             output,
+            activity_updates: self.1.clone(),
+            activity_token,
         });
         let reader_owner = Arc::downgrade(&terminal);
         std::thread::spawn(move || {
@@ -494,6 +637,17 @@ impl TerminalManager {
         let terminal = self.get(id)?;
         tokio::task::spawn_blocking(move || {
             let mut writer = terminal.writer.lock().unwrap_or_else(|e| e.into_inner());
+            if matches!(bytes.as_slice(), [0x03] | [0x1b]) {
+                let mut state = terminal.state.lock().unwrap_or_else(|e| e.into_inner());
+                if state
+                    .info
+                    .activity
+                    .is_some_and(|activity| activity.state == TerminalActivityState::Working)
+                {
+                    state.info.activity = None;
+                    terminal.announce_activity(&state.info);
+                }
+            }
             writer.write_all(&bytes)?;
             writer.flush()?;
             Ok(())
@@ -600,7 +754,12 @@ impl TerminalManager {
 
     pub async fn close(&self, id: &str) -> Result<(), TerminalError> {
         let terminal = self.get(id)?;
-        stop_terminal(terminal).await?;
+        stop_terminal(terminal.clone()).await?;
+        {
+            let mut screen = terminal.state.lock().unwrap_or_else(|e| e.into_inner());
+            screen.info.activity = None;
+            terminal.announce_activity(&screen.info);
+        }
         let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
         state.terminals.remove(id);
         state.scripts.retain(|_, script| script.terminal_id != id);
@@ -618,9 +777,9 @@ impl TerminalManager {
         if port == Some(0) {
             return Err(TerminalError::ScriptRegistration);
         }
-        let state = self.clone();
+        let manager = self.clone();
         tokio::task::spawn_blocking(move || {
-            let mut state = state.0.lock().unwrap_or_else(|e| e.into_inner());
+            let mut state = manager.0.lock().unwrap_or_else(|e| e.into_inner());
             if state.retiring {
                 return Err(TerminalError::Retiring);
             }
@@ -636,7 +795,7 @@ impl TerminalManager {
                 return Err(TerminalError::Capacity);
             }
             let (info, terminal) =
-                Self::open_terminal(options, true, Some(key.0.clone()), Some(key.1.clone()))?;
+                manager.open_terminal(options, true, Some(key.0.clone()), Some(key.1.clone()))?;
             let script = Script {
                 terminal_id: info.id.clone(),
                 port,
@@ -732,12 +891,10 @@ fn exit_code(terminal: &Terminal) -> Option<u32> {
 
 fn record_exit(terminal: &Weak<Terminal>, code: u32) {
     if let Some(terminal) = terminal.upgrade() {
-        terminal
-            .state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .info
-            .exit_code = Some(code);
+        let mut state = terminal.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.info.exit_code = Some(code);
+        state.info.activity = None;
+        terminal.announce_activity(&state.info);
     }
 }
 
@@ -833,6 +990,7 @@ mod resize_tests {
                 exit_code: None,
                 workspace: None,
                 name: None,
+                activity: None,
             },
             parser: vt100::Parser::new_with_callbacks(
                 rows,

@@ -1,6 +1,7 @@
 use crate::{
-    CreateTerminal, ScriptInfo, TerminalCapture, TerminalCaptureOptions, TerminalError,
-    TerminalInfo, TerminalManager, TerminalOutput, TerminalReplay,
+    CreateTerminal, ScriptInfo, TerminalActivityState, TerminalActivityUpdate, TerminalCapture,
+    TerminalCaptureOptions, TerminalError, TerminalInfo, TerminalManager, TerminalOutput,
+    TerminalReplay,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -101,6 +102,8 @@ struct Hello {
     script_inventory_capability: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     terminal_tools_capability: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    terminal_activity_capability: bool,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -128,6 +131,15 @@ enum Request {
         literal: bool,
     },
     List,
+    SetActivity {
+        id: String,
+        state: TerminalActivityState,
+    },
+    ClearAttention {
+        id: String,
+        finished_only: bool,
+    },
+    ObserveActivity,
     Input {
         id: String,
         #[serde(with = "bytes")]
@@ -173,9 +185,17 @@ enum Response {
         script_inventory: bool,
         #[serde(default, skip_serializing_if = "is_false")]
         terminal_tools: bool,
+        #[serde(default, skip_serializing_if = "is_false")]
+        terminal_activity: bool,
     },
     Error {
         message: String,
+    },
+    AttentionCleared {
+        changed: bool,
+    },
+    ActivityUpdate {
+        update: TerminalActivityUpdate,
     },
     Created {
         terminal: TerminalInfo,
@@ -251,6 +271,7 @@ pub struct TerminalClient {
     scripts: bool,
     script_inventory: bool,
     terminal_tools: bool,
+    terminal_activity: bool,
 }
 
 impl TerminalClient {
@@ -315,9 +336,12 @@ impl TerminalClient {
             scripts: false,
             script_inventory: false,
             terminal_tools: false,
+            terminal_activity: false,
         };
-        let (_, scripts, script_inventory, terminal_tools) = client.authenticate(true).await?;
+        let (_, scripts, script_inventory, terminal_tools, terminal_activity) =
+            client.authenticate(true).await?;
         client.terminal_tools = terminal_tools;
+        client.terminal_activity = terminal_activity;
         client.scripts = scripts;
         client.script_inventory = script_inventory;
         Ok(client)
@@ -330,7 +354,7 @@ impl TerminalClient {
     async fn authenticate(
         &self,
         script_capability: bool,
-    ) -> Result<(Stream, bool, bool, bool), TerminalError> {
+    ) -> Result<(Stream, bool, bool, bool, bool), TerminalError> {
         #[cfg(unix)]
         let connection = Stream::connect(&self.descriptor.endpoint);
         #[cfg(windows)]
@@ -353,6 +377,7 @@ impl TerminalClient {
                 script_capability,
                 script_inventory_capability: script_capability,
                 terminal_tools_capability: script_capability,
+                terminal_activity_capability: script_capability,
             },
         )
         .await?;
@@ -364,7 +389,14 @@ impl TerminalClient {
                 scripts,
                 script_inventory,
                 terminal_tools,
-            }) => Ok((stream, scripts, script_inventory, terminal_tools)),
+                terminal_activity,
+            }) => Ok((
+                stream,
+                scripts,
+                script_inventory,
+                terminal_tools,
+                terminal_activity,
+            )),
             _ => Err(TerminalError::Authentication),
         }
     }
@@ -391,6 +423,86 @@ impl TerminalClient {
             Response::Created { terminal } => Ok(terminal),
             _ => Err(protocol("invalid create reply")),
         }
+    }
+
+    pub fn supports_terminal_activity(&self) -> bool {
+        self.terminal_activity
+    }
+
+    fn check_terminal_activity(&self) -> Result<(), TerminalError> {
+        if !self.terminal_activity {
+            return Err(TerminalError::ActivityUnavailable);
+        }
+        Ok(())
+    }
+
+    pub async fn set_activity(
+        &self,
+        id: &str,
+        state: TerminalActivityState,
+    ) -> Result<(), TerminalError> {
+        self.check_terminal_activity()?;
+        self.mutation(Request::SetActivity {
+            id: id.into(),
+            state,
+        })
+        .await
+    }
+
+    pub async fn clear_attention(&self, id: &str) -> Result<bool, TerminalError> {
+        self.clear_activity(id, false).await
+    }
+
+    pub async fn clear_finished_attention(&self, id: &str) -> Result<bool, TerminalError> {
+        self.clear_activity(id, true).await
+    }
+
+    async fn clear_activity(&self, id: &str, finished_only: bool) -> Result<bool, TerminalError> {
+        self.check_terminal_activity()?;
+        match self
+            .request(Request::ClearAttention {
+                id: id.into(),
+                finished_only,
+            })
+            .await?
+        {
+            Response::AttentionCleared { changed } => Ok(changed),
+            _ => Err(protocol("invalid clear attention reply")),
+        }
+    }
+
+    /// Subscribe before listing terminals to avoid missing changes during the list.
+    /// On closure (including lag), subscribe again and refresh the list.
+    pub async fn observe_activity(
+        &self,
+    ) -> Result<mpsc::Receiver<TerminalActivityUpdate>, TerminalError> {
+        self.check_terminal_activity()?;
+        let mut stream = self.open().await?;
+        send_frame(&mut stream, &Request::ObserveActivity).await?;
+        match timeout(NETWORK_DEADLINE, read_frame(&mut stream))
+            .await
+            .map_err(protocol)??
+        {
+            Response::Ok => {}
+            Response::Error { message } => return Err(protocol(message)),
+            _ => return Err(protocol("invalid observe activity reply")),
+        }
+        let (send, receive) = mpsc::channel(128);
+        tokio::spawn(async move {
+            loop {
+                let read = tokio::select! {
+                    _ = send.closed() => break,
+                    read = read_frame(&mut stream) => read,
+                };
+                let Ok(Response::ActivityUpdate { update }) = read else {
+                    break;
+                };
+                if send.send(update).await.is_err() {
+                    break;
+                }
+            }
+        });
+        Ok(receive)
     }
 
     pub fn supports_terminal_tools(&self) -> bool {
@@ -609,7 +721,7 @@ impl TerminalClient {
     }
 }
 
-fn token_matches(expected: &str, incoming: &str) -> bool {
+pub(crate) fn token_matches(expected: &str, incoming: &str) -> bool {
     if expected.len() != incoming.len() {
         return false;
     }
@@ -637,6 +749,7 @@ async fn handle(
             scripts: hello.script_capability,
             script_inventory: hello.script_inventory_capability,
             terminal_tools: hello.terminal_tools_capability,
+            terminal_activity: hello.terminal_activity_capability,
         },
     )
     .await?;
@@ -644,6 +757,27 @@ async fn handle(
         .await
         .map_err(protocol)??;
     let result = match request {
+        Request::ObserveActivity => {
+            let mut updates = terminals.subscribe_activity();
+            send_frame(&mut stream, &Response::Ok).await?;
+            let (mut reader, mut writer) = tokio::io::split(stream);
+            let mut sentinel = [0u8; 1];
+            loop {
+                tokio::select! {
+                    _ = reader.read(&mut sentinel) => return Ok(()),
+                    event = updates.recv() => match event {
+                        Ok(update) => send_frame(&mut writer, &Response::ActivityUpdate { update }).await?,
+                        Err(_) => return Ok(()),
+                    }
+                }
+            }
+        }
+        Request::SetActivity { id, state } => {
+            terminals.set_activity(&id, state).map(|()| Response::Ok)
+        }
+        Request::ClearAttention { id, finished_only } => Ok(Response::AttentionCleared {
+            changed: terminals.clear_attention(&id, finished_only),
+        }),
         Request::Observe { id } => match terminals.observe(&id).await {
             Ok((replay, mut updates)) => {
                 send_frame(&mut stream, &Response::Replay { replay }).await?;
@@ -884,7 +1018,7 @@ pub async fn serve_worker(
         REGISTRATION_INTERVAL,
     );
     registrations.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let manager = TerminalManager::new();
+    let (manager, _activity_server) = crate::activity_http::serve().await?;
     let connections = Arc::new(Semaphore::new(128));
     tokio::pin!(stop);
     loop {
@@ -969,6 +1103,21 @@ mod tests {
         assert!(matches!(
             client.script_inventory().await,
             Err(TerminalError::ScriptUnavailable)
+        ));
+        assert!(!client.supports_terminal_activity());
+        assert!(matches!(
+            client.clear_attention("terminal").await,
+            Err(TerminalError::ActivityUnavailable)
+        ));
+        assert!(matches!(
+            client
+                .set_activity("terminal", TerminalActivityState::Working)
+                .await,
+            Err(TerminalError::ActivityUnavailable)
+        ));
+        assert!(matches!(
+            client.observe_activity().await,
+            Err(TerminalError::ActivityUnavailable)
         ));
         assert!(!client.supports_terminal_tools());
         assert!(matches!(
