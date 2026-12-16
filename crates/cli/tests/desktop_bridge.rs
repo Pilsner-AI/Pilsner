@@ -1,12 +1,14 @@
 //! Exercise desktop bridge launch, attachment, and input transport in a disposable home.
 #![cfg(unix)]
 
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
+use futures_util::{SinkExt, StreamExt};
 use pilsner_client::{Auth, Client};
 use pilsner_daemon::read_endpoint;
 use serde_json::{Value, json};
 use std::{
     fs,
+    io::Write,
     path::Path,
     process::{Command, Output, Stdio},
 };
@@ -58,16 +60,40 @@ async fn desktop_bridge_does_not_start_for_invalid_targets_or_redirections() -> 
     Ok(())
 }
 
-fn check(output: Output, supported: bool, expected: Value, token: &str) -> Result<()> {
+fn check(output: Output, expected: Value, token: &str) -> Result<()> {
     assert!(!String::from_utf8_lossy(&output.stdout).contains(token));
     assert!(!String::from_utf8_lossy(&output.stderr).contains(token));
-    if supported {
-        ensure!(output.status.success(), "bridge failed: {output:?}");
-        assert_eq!(serde_json::from_slice::<Value>(&output.stdout)?, expected);
-        assert!(output.stderr.is_empty());
-    } else {
-        assert!(!output.status.success() && output.stdout.is_empty());
-        assert!(String::from_utf8_lossy(&output.stderr).contains("does not support"));
+    ensure!(output.status.success(), "bridge failed");
+    assert_eq!(serde_json::from_slice::<Value>(&output.stdout)?, expected);
+    assert!(output.stderr.is_empty());
+    Ok(())
+}
+
+async fn desktop_login(url: &str, ticket: &str) -> Result<()> {
+    use tokio_tungstenite::{connect_async, tungstenite::Message};
+    for first in [true, false] {
+        let (mut socket, _) = connect_async(url).await?;
+        let hello = json!({"type":"hello","clientId":"desktop-fixture","clientType":"browser",
+            "protocolVersion":1,"capabilities":{"hello_rejection":true},
+            "auth":{"kind":"localCredential","token":ticket}});
+        socket.send(Message::Text(hello.to_string().into())).await?;
+        let next = socket.next().await.context("no handshake reply")??;
+        let response: Value = serde_json::from_slice(&next.into_data())?;
+        if first {
+            let info = &response["message"]["payload"];
+            assert_eq!(info["status"], "server_info");
+            assert_eq!(info["localCredentialAuth"], true);
+            assert_ne!(info["features"]["pilsnerDesktopTickets"], true);
+            socket.send(Message::Text(json!({"type":"session","message":{
+                "type":"pilsner.request","action":"desktop.ticket","requestId":"nested","args":{}
+            }}).to_string().into())).await?;
+            let next = socket.next().await.context("missing decision")??;
+            let reply: Value = serde_json::from_slice(&next.into_data())?;
+            assert_eq!(reply["message"]["type"], "error");
+            assert_eq!(reply["message"]["payload"]["requestId"], "nested");
+        } else {
+            assert_eq!(response["type"], "hello.rejected");
+        }
     }
     Ok(())
 }
@@ -85,14 +111,26 @@ async fn desktop_bridge_reuses_the_verified_daemon_without_stopping_it() -> Resu
     )
     .await?;
     let result = async {
-        let supported = cleanup.info["features"]["pilsnerDesktopTickets"] == true;
+        assert_eq!(cleanup.info["features"]["pilsnerDesktopTickets"], true);
         let expected = json!({"type":"ready","serverId":ep.server_id,"listen":ep.listen,"pid":ep.pid,"started":true});
-        check(first, supported, expected.clone(), &token)?;
+        check(first, expected.clone(), &token)?;
         let second = bridge(&home).args(["--listen", "127.0.0.1:0"]).output()?;
         let mut expected = expected;
         expected["started"] = json!(false);
-        check(second, supported, expected, &token)?;
-        // EOF and failed feature negotiation must leave the daemon available.
+        check(second, expected, &token)?;
+        let mut child = bridge(&home).spawn()?;
+        child.stdin.take().unwrap().write_all(b"{\"type\":\"ticket\",\"id\":1}\n")?;
+        let issued = child.wait_with_output()?;
+        ensure!(issued.status.success() && issued.stderr.is_empty(), "ticket bridge failed");
+        let bytes = String::from_utf8(issued.stdout)?;
+        assert!(!bytes.contains(&token));
+        let receipt: Value = serde_json::from_str(bytes.lines().nth(1).context("no ticket response")?)?;
+        assert_eq!(receipt["type"], "ticket");
+        assert_eq!(receipt["id"], 1);
+        let ticket = receipt["ticket"].as_str().context("ticket missing")?;
+        tokio::time::timeout(std::time::Duration::from_secs(10),
+            desktop_login(&format!("ws://{}/ws",ep.listen), ticket)).await??;
+        // Closing every helper must leave the daemon available.
         assert_eq!(cleanup.request("status", json!({})).await?["pid"], ep.pid);
         Ok(())
     }.await;

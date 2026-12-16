@@ -164,7 +164,7 @@ impl Deployment {
         }
         if matches!(
             method,
-            "daemon.stop" | "daemon.diagnostics" | "diagnostics.request"
+            "daemon.stop" | "daemon.diagnostics" | "diagnostics.request" | "desktop.ticket"
         ) {
             ensure!(
                 matches!(origin, Origin::Local | Origin::ManagedLocal),

@@ -13,6 +13,7 @@ mod config;
 #[doc(hidden)]
 pub mod config_home;
 mod daemon_status;
+mod desktop_tickets;
 mod diagnostics;
 mod dictation;
 mod dispatch;
@@ -112,6 +113,7 @@ struct Host {
     server_id: String,
     home: PathBuf,
     token: String,
+    desktop_tickets: desktop_tickets::Tickets,
     config: tokio::sync::RwLock<config::Settings>,
     // Under a launch override only, remember the last successfully read listen value.
     reload_lock: Mutex<Option<String>>,
@@ -219,6 +221,7 @@ pub async fn serve_with_policy(
         home,
         server_id: server_id.clone(),
         token,
+        desktop_tickets: Default::default(),
         config: tokio::sync::RwLock::new(config),
         reload_lock: Mutex::new(overridden_listen),
         remote_listener: !addr.ip().is_loopback(),

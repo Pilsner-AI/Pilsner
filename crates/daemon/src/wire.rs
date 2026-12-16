@@ -131,13 +131,32 @@ async fn send(ws: &mut WebSocket, frame: Value) -> Result<()> {
     .await??;
     Ok(())
 }
-async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<(Value, Origin, Option<String>)> {
+struct Admission {
+    capabilities: Value,
+    origin: Origin,
+    identity: Option<String>,
+    desktop_issuer: bool,
+}
+
+async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<Admission> {
     let hello = hello::receive(ws).await?;
     let auth = &hello["auth"];
-    let local = auth["kind"] == "localCredential"
+    let runtime_owner = auth["kind"] == "localCredential"
         && auth["token"]
             .as_str()
             .is_some_and(|t| bool::from(t.as_bytes().ct_eq(host.token.as_bytes())));
+    let loopback = host.listen.ip().is_loopback();
+    let desktop_issuer = loopback && runtime_owner && hello["clientType"] == "cli";
+    let grant = if loopback && hello["clientType"] == "browser" && auth["kind"] == "localCredential"
+    {
+        auth["token"].as_str().and_then(|token| {
+            host.desktop_tickets
+                .consume(token, std::time::Instant::now())
+        })
+    } else {
+        None
+    };
+    let local = runtime_owner || grant.is_some();
     let pass = host.config.read().await.password()?;
     let password = auth["kind"] == "password"
         && pass
@@ -158,6 +177,7 @@ async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<(Value, Origin,
     };
     let origin = host.policy.bind(origin)?;
     let admitted = (local || password || session.is_some())
+        && grant.is_none_or(|issued_as| issued_as == origin)
         && host
             .policy
             .authorize(origin, session.as_deref(), "connect", &Value::Null)
@@ -188,6 +208,7 @@ async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<(Value, Origin,
         )
     };
     let mut features = json!({
+        "pilsnerDesktopTickets":desktop_issuer,
         "pilsnerVoiceOutput":voice_output,
         "uploadedImageAttachments":cfg!(unix),
         "timelineRewindOperations":hello["capabilities"]["timeline_rewind_operations"]==true,
@@ -254,7 +275,12 @@ async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<(Value, Origin,
         "hostname":"Pilsner","version":env!("CARGO_PKG_VERSION"),"localCredentialAuth":local,
         "passwordConfigured":pass.is_some(),"capabilities":capabilities,"features":features});
     send(ws, session_frame("status", info)).await?;
-    Ok((hello["capabilities"].clone(), origin, session))
+    Ok(Admission {
+        capabilities: hello["capabilities"].clone(),
+        origin,
+        identity: session,
+        desktop_issuer,
+    })
 }
 async fn handle(
     h: &Arc<Host>,
@@ -786,7 +812,13 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
     if *stop.borrow() {
         return;
     }
-    let Ok((capabilities, origin, identity)) = authenticate(&mut ws, &h).await else {
+    let Ok(Admission {
+        capabilities,
+        origin,
+        identity,
+        desktop_issuer,
+    }) = authenticate(&mut ws, &h).await
+    else {
         return;
     };
     let principal = access::Principal {
@@ -997,6 +1029,19 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
                                 let response=speaker.mode(&h,&principal,m).await;
                                 if m["requestId"].is_string()
                                     && send(&mut ws,session_frame("set_voice_mode_response",response)).await.is_err(){break;}
+                                continue;
+                            }
+                            Some("pilsner.request") if m["action"]=="desktop.ticket" => {
+                                let req = &m["requestId"];
+                                let ticket = if desktop_issuer && req.as_str().is_some_and(|s| !s.is_empty() && s.len() <= 512)
+                                    && authorized("desktop.ticket",&Value::Null).is_ok() {
+                                    h.desktop_tickets.issue(origin, std::time::Instant::now())
+                                } else { None };
+                                let reply = match ticket {
+                                    Some(ticket) => session_frame("pilsner.response",json!({"requestId":req,"result":{"ticket":ticket}})),
+                                    None => protocol_error(req,"Desktop ticket unavailable"),
+                                };
+                                if send(&mut ws,reply).await.is_err(){break;}
                                 continue;
                             }
                             Some("daemon.get_status.request") => {
