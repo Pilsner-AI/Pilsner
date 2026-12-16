@@ -5,6 +5,7 @@ mod change_request;
 pub mod config;
 pub mod config_edit;
 pub mod creation;
+pub mod duplicate;
 mod files;
 mod git;
 pub mod project_directory;
