@@ -1,5 +1,6 @@
 //! Pilsner host supervisor and command line client.
 mod agent_attach;
+mod agent_import;
 mod agent_inspect;
 mod agent_lifecycle;
 mod agent_list;
@@ -94,22 +95,8 @@ enum Command {
     Host(links::HostCommand),
     /// List projects, deploy workflows, and start runs on a self-hosted Hub.
     Hub(hub::Options),
-    /// Inspect or import a Paseo snapshot without invoking a provider.
-    Import {
-        #[arg(value_parser=["paseo"])]
-        format: String,
-        #[arg(long)]
-        source: Option<PathBuf>,
-        #[arg(long, conflicts_with = "rollback")]
-        dry_run: bool,
-        #[arg(long,conflicts_with_all=["rollback","dry_run"])]
-        report: bool,
-        /// Show safe imported configuration for review without applying it.
-        #[arg(long, conflicts_with_all=["report","rollback","dry_run"])]
-        configuration: bool,
-        #[arg(long)]
-        rollback: bool,
-    },
+    /// Import a provider session or inspect and import a Paseo snapshot.
+    Import(agent_import::TopLevel),
     #[command(subcommand)]
     Daemon(Daemon),
     #[command(subcommand)]
@@ -304,6 +291,8 @@ enum Agent {
     /// List agents in the host directory.
     Ls(agent_list::List),
     Run(Box<Run>),
+    /// Import an existing provider session as a Pilsner agent.
+    Import(agent_import::Options),
     /// List or change an agent's mode.
     Mode(agent_mode::Mode),
     /// Update an agent's name, labels, or thinking option.
@@ -546,6 +535,7 @@ async fn execute(mut cli: Cli) -> Result<()> {
                 | Command::Agent(
                     Agent::Ls(_)
                         | Agent::Run(_)
+                        | Agent::Import(_)
                         | Agent::Inspect(_)
                         | Agent::Open(_)
                         | Agent::Update(_)
@@ -557,7 +547,8 @@ async fn execute(mut cli: Cli) -> Result<()> {
                         | Agent::Wait(_)
                         | Agent::Detach { .. }
                 )
-        ) || (!cli.quiet && cli.output_format.is_none()),
+        ) || matches!(&command, Command::Import(options) if options.is_session())
+            || (!cli.quiet && cli.output_format.is_none()),
         "--format and --quiet require a supported view or action"
     );
     let lifecycle_format = agent_lifecycle::Format {
@@ -814,14 +805,22 @@ async fn execute(mut cli: Cli) -> Result<()> {
             )
             .await;
         }
-        Command::Import {
-            source,
-            dry_run,
-            report,
-            configuration,
-            rollback,
-            ..
-        } => {
+        Command::Agent(Agent::Import(options)) => {
+            return agent_import::execute(&home, options, &cli).await;
+        }
+        Command::Import(options) => {
+            let agent_import::Snapshot {
+                source,
+                dry_run,
+                report,
+                configuration,
+                rollback,
+            } = match options.resolve(cli.output())? {
+                agent_import::Mode::Session(options) => {
+                    return agent_import::execute(&home, options, &cli).await;
+                }
+                agent_import::Mode::Snapshot(snapshot) => snapshot,
+            };
             use fs2::FileExt;
             ensure!(!remote, "import is a local operation");
             let path = home.join("data/pilsner.db");
@@ -894,6 +893,19 @@ async fn execute(mut cli: Cli) -> Result<()> {
         Command::Send(send) => Command::Agent(Agent::Send(send)),
         cmd => cmd,
     };
+    match &command {
+        Command::Rpc { action, params } if action == "agent.import" => {
+            agent_import::require_owner(&cli)?;
+            ensure!(
+                params != "-",
+                "Agent import does not read arguments from stdin"
+            );
+        }
+        Command::Exec { action, .. } if action == "agent.import" => {
+            anyhow::bail!("Use agent import directly as the local owner");
+        }
+        _ => {}
+    }
     let stdin_rpc = match &command {
         Command::Rpc { params, .. } if params == "-" => {
             Some(rpc_input::read(std::io::stdin().lock())?)
@@ -1032,6 +1044,7 @@ async fn connected(
             Agent::Attach { .. } | Agent::Detach { .. } => unreachable!(),
             Agent::Wait(_) => unreachable!(),
             Agent::Run(r) => return r.execute(client, home, &cli).await,
+            Agent::Import(_) => unreachable!(),
         },
         Command::Provider(Provider::Usage {
             agent,

@@ -1,0 +1,228 @@
+//! Import an existing native session through the local owner connection.
+use crate::{
+    Cli, connect,
+    launch_scope::{Scope, valid_id},
+    output::{Output, RenderedError, structured},
+    path_arg,
+};
+use anyhow::{Result, ensure};
+use clap::Args;
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
+
+#[derive(Args)]
+pub(super) struct Options {
+    /// Provider session or thread ID.
+    #[arg(value_name = "SESSION")]
+    session: String,
+    /// Provider that owns the session.
+    #[arg(long, value_parser = ["codex"])]
+    provider: String,
+    /// Directory for the imported agent. Defaults to the current directory.
+    #[arg(long)]
+    cwd: Option<PathBuf>,
+    /// Add a label in KEY=VALUE form. Repeat for multiple labels.
+    #[arg(long = "label", value_name = "KEY=VALUE")]
+    labels: Vec<String>,
+}
+
+#[derive(Args)]
+pub(super) struct TopLevel {
+    /// Provider session ID, or "paseo" for a snapshot import.
+    #[arg(value_name = "SESSION-OR-PASEO")]
+    target: String,
+    /// Provider that owns the session (required for a provider session).
+    #[arg(long, value_parser = ["codex"], conflicts_with_all = ["source", "dry_run", "report", "configuration", "rollback"])]
+    provider: Option<String>,
+    /// Directory for the imported agent. Defaults to the current directory.
+    #[arg(long, requires = "provider")]
+    cwd: Option<PathBuf>,
+    /// Add a label in KEY=VALUE form. Repeat for multiple labels.
+    #[arg(long = "label", value_name = "KEY=VALUE", requires = "provider")]
+    labels: Vec<String>,
+    #[command(flatten)]
+    snapshot: Snapshot,
+}
+
+#[derive(Args)]
+pub(super) struct Snapshot {
+    #[arg(long)]
+    pub(super) source: Option<PathBuf>,
+    #[arg(long, conflicts_with = "rollback")]
+    pub(super) dry_run: bool,
+    #[arg(long, conflicts_with_all = ["rollback", "dry_run"])]
+    pub(super) report: bool,
+    /// Show safe imported configuration for review without applying it.
+    #[arg(long, conflicts_with_all = ["report", "rollback", "dry_run"])]
+    pub(super) configuration: bool,
+    #[arg(long)]
+    pub(super) rollback: bool,
+}
+
+pub(super) enum Mode {
+    Session(Options),
+    Snapshot(Snapshot),
+}
+
+impl TopLevel {
+    pub(super) fn is_session(&self) -> bool {
+        self.target != "paseo"
+    }
+
+    pub(super) fn resolve(self, output: Output) -> Result<Mode> {
+        match (self.target.as_str(), self.provider) {
+            ("paseo", None) => Ok(Mode::Snapshot(self.snapshot)),
+            ("paseo", Some(_)) => Err(failure(
+                output,
+                "INVALID_IMPORT_OPTIONS",
+                "Snapshot import uses 'pilsner import paseo'; use 'pilsner agent import' for a provider session.",
+            )),
+            (_, Some(provider)) => Ok(Mode::Session(Options {
+                session: self.target,
+                provider,
+                cwd: self.cwd,
+                labels: self.labels,
+            })),
+            (_, None) => Err(failure(
+                output,
+                "MISSING_PROVIDER",
+                "Specify --provider codex for a provider session, or use 'pilsner import paseo'.",
+            )),
+        }
+    }
+}
+
+pub(super) fn require_owner(cli: &Cli) -> Result<()> {
+    ensure!(
+        cli.host.is_none()
+            && !Scope::from_env()?.is_bound()
+            && std::env::var_os("PILSNER_AGENT_SERVER_ID").is_none(),
+        "Agent import requires a direct local owner; remove --host and run outside an agent launch context."
+    );
+    Ok(())
+}
+
+fn failure(output: Output, code: &str, message: &str) -> anyhow::Error {
+    let rendered = match output {
+        Output::Table => format!("Error: {message}"),
+        _ => structured(output, &json!({"error":{"code":code,"message":message}})),
+    };
+    RenderedError(rendered).into()
+}
+
+pub(super) async fn execute(home: &Path, options: Options, cli: &Cli) -> Result<()> {
+    let output = cli.output();
+    require_owner(cli).map_err(|_| failure(output, "AGENT_IMPORT_LOCAL_OWNER_REQUIRED",
+        "Agent import requires a direct local owner; run outside an agent launch context without --host."))?;
+    let session = options.session.trim();
+    if session == "-" || !valid_id(session, 256) || options.session.chars().any(char::is_control) {
+        return Err(failure(
+            output,
+            "INVALID_SESSION_ID",
+            "Supply a non-empty provider session ID of at most 256 bytes.",
+        ));
+    }
+    if options.cwd.as_ref().is_some_and(|cwd| {
+        cwd.as_os_str().is_empty() || cwd.to_str().is_some_and(|path| path.trim().is_empty())
+    }) {
+        return Err(failure(
+            output,
+            "INVALID_CWD",
+            "--cwd must be a non-empty working directory path.",
+        ));
+    }
+    let cwd = path_arg(options.cwd, false).map_err(|_| {
+        failure(
+            output,
+            "INVALID_CWD",
+            "Could not resolve the import working directory.",
+        )
+    })?;
+    let mut labels = BTreeMap::new();
+    for label in &options.labels {
+        let invalid = || {
+            failure(
+                output,
+                "INVALID_LABEL",
+                "Use --label KEY=VALUE with a non-empty, unreserved key.",
+            )
+        };
+        let (key, value) = label.split_once('=').ok_or_else(invalid)?;
+        let key = key.trim();
+        if !valid_id(key, 256)
+            || key.to_ascii_lowercase().starts_with("paseo.")
+            || value.chars().any(char::is_control)
+        {
+            return Err(invalid());
+        }
+        labels.insert(key, value);
+    }
+    if serde_json::to_vec(&labels)?.len() > 64 * 1024 {
+        return Err(failure(output, "INVALID_LABEL", "Labels exceed 64 KiB."));
+    }
+
+    let mut client = connect(home, None).await.map_err(|_| {
+        failure(
+            output,
+            "DAEMON_NOT_RUNNING",
+            "Could not connect to the local Pilsner daemon.",
+        )
+    })?;
+    let key = cli
+        .key
+        .clone()
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let args =
+        json!({"provider": options.provider, "sessionId": session, "cwd": cwd, "labels": labels});
+    let result = client.request_keyed("agent.import", args, &key).await
+        .map_err(|_| failure(output, "AGENT_IMPORT_FAILED",
+            "The host did not confirm the import. Check the provider session and directory, and inspect the host before retrying."))?;
+    let id = result["id"].as_str().filter(|id| valid_id(id, 256));
+    let status = result["status"]
+        .as_str()
+        .filter(|status| valid_id(status, 128));
+    let (Some(id), Some(status), Some(title)) = (id, status, result["title"].as_str()) else {
+        return Err(failure(
+            output,
+            "AGENT_IMPORT_INVALID_RECEIPT",
+            "The host returned an invalid import receipt.",
+        ));
+    };
+    if result["provider"] != options.provider || result["sessionId"] != session {
+        return Err(failure(
+            output,
+            "AGENT_IMPORT_INVALID_RECEIPT",
+            "The host returned a different provider session.",
+        ));
+    }
+    let status = if status == "running" {
+        "running"
+    } else {
+        "created"
+    };
+    if cli.quiet {
+        println!("{id}");
+    } else if matches!(output, Output::Table) {
+        fn cell(value: &str) -> String {
+            value
+                .chars()
+                .map(|c| if c.is_control() { ' ' } else { c })
+                .collect()
+        }
+        println!("AGENT ID  STATUS  PROVIDER  CWD  TITLE");
+        println!(
+            "{}  {status}  {}  {}  {}",
+            cell(id),
+            options.provider,
+            cell(&cwd),
+            cell(title)
+        );
+    } else {
+        let receipt: Value = json!({"agentId":id,"status":status,"provider":options.provider,"cwd":cwd,"title":title});
+        println!("{}", structured(output, &receipt));
+    }
+    Ok(())
+}
