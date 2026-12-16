@@ -368,8 +368,8 @@ export default defineConfig({
       {
         find: /^@floating-ui\/react-native$/,
         replacement: path.resolve(
-          rootNodeModules,
-          "@floating-ui/react-native/dist/floating-ui.react-native.esm.js",
+          resolvePackageEntry("@floating-ui/react-native"),
+          "dist/floating-ui.react-native.esm.js",
         ),
       },
       // Point to react-native-web's ESM build so Vite can transform its imports and apply the

@@ -85,7 +85,7 @@
   "dependencies": {
     "@agentclientprotocol/sdk": "1.4.0",
     "i18next": "27.2.12",
-    "use-sync-external-store": "1.6.0"
+    "use-sync-external-store": "1.7.0"
   },
   "devDependencies": {
     "@getpaseo/client": "0.21.3",
