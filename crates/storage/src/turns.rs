@@ -134,6 +134,13 @@ impl Store {
             !new || workspace.is_none(),
             "operation key already used for a different run"
         );
+        ensure!(
+            workspace.is_some()
+                || !tx
+                    .prepare("SELECT 1 FROM operations WHERE kind='agent' AND key=?1")?
+                    .exists([key])?,
+            "agent for creation receipt no longer exists"
+        );
         tx.commit()?;
         Ok((reservation, workspace))
     }
