@@ -1096,6 +1096,185 @@ async fn sqlite_project_routes_pin_destination_and_recheck_its_grant() {
     assert_project_routing(|| Store::open(&path, BOOTSTRAP).unwrap()).await;
 }
 
+async fn assert_composed_project_routing(open: impl Fn() -> Store) {
+    const VALIDATE: &str = "/api/v1/configurations/validate";
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("grants.json");
+    let store = open();
+    let org = format!("composed-routes-{}", uuid::Uuid::new_v4().simple());
+    store.create_org(&org, &org).unwrap();
+    let configure = store
+        .issue_key(&org, vec!["configure".into()])
+        .unwrap()
+        .token;
+    let dispatch = store
+        .issue_key(&org, vec!["runs:dispatch".into()])
+        .unwrap()
+        .token;
+    let worker = store
+        .enroll(&org, "primary", [WORKSPACE.into()].into())
+        .unwrap();
+    let names = [
+        "env-prod-east",
+        "env-prod-west",
+        "env-test-east",
+        "env-test-west",
+    ];
+    let mut hub = "name: payments\nenvironments:\n".to_owned();
+    for name in names {
+        hub.push_str(&format!(
+            "  {name}: {{kind: daemon, daemon: primary, cwd: /workspace/{name}}}\n"
+        ));
+    }
+    hub.push_str("agents:\n  agent-prod-prod: {provider: codex, model: prod-model}\n  agent-test-test: {provider: claude, model: test-model}\n");
+    let router = |store, revoked: bool| {
+        let environments: serde_json::Map<String, Value> = names
+            .into_iter()
+            .map(|name| {
+                let provider =
+                    if name.starts_with("env-prod") || (revoked && name == "env-test-west") {
+                        "codex"
+                    } else {
+                        "claude"
+                    };
+                (
+                    name.into(),
+                    json!({"daemon":"primary","cwd":format!("/workspace/{name}"),
+                                 "workspaceId":WORKSPACE,"providers":[provider]}),
+                )
+            })
+            .collect();
+        std::fs::write(
+            &path,
+            json!({"version":1,"projects":[{
+                "organization":org,"projectSlug":PROJECT,"environments":environments,
+            }]})
+            .to_string(),
+        )
+        .unwrap();
+        router_with_project_grants(
+            AppState {
+                store,
+                integration: None,
+            },
+            NativeIngress::default(),
+            ProjectGrants::open(&path).unwrap(),
+        )
+    };
+    let app = router(store.clone(), false);
+    let narrowed = router(store.clone(), true);
+    let flow = r#"
+name: deploy
+on: manual.run
+inputs:
+  stage: {type: string, required: true, choices: [prod, test]}
+  region: {type: string, default: west, choices: [east, west]}
+steps:
+  - id: deploy
+    environment: 'env-${{ paseo.inputs.stage }}-${{ paseo.inputs.region }}'
+    agent: 'agent-${{ paseo.inputs.stage }}-${{ pilsner.inputs.stage }}'
+    prompt: '${{ paseo.inputs.stage }} in ${{ paseo.inputs.region }}'
+"#;
+    let configuration = bundle(&hub, flow);
+    for route in [VALIDATE, INSTALL] {
+        expect_error(
+            request(&narrowed, route, &configure, Some(configuration.clone())).await,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_configuration",
+        );
+        for invalid in [
+            flow.replace("[east, west]", "[east, west, unknown]"),
+            flow.replace("default: west, ", ""),
+            flow.replace(", choices: [east, west]", ""),
+            flow.replacen(
+                "paseo.inputs.region }}",
+                "paseo.inputs.region + suffix }}",
+                1,
+            ),
+            flow.replacen("paseo.inputs.region }}", "paseo.inputs.not_declared }}", 1),
+        ] {
+            let result = request(&app, route, &configure, Some(bundle(&hub, &invalid))).await;
+            assert_eq!(result.0, StatusCode::UNPROCESSABLE_ENTITY, "{:?}", result.1);
+        }
+    }
+    let revision = install_reply(
+        request(&app, INSTALL, &configure, Some(configuration.clone())).await,
+        1,
+    );
+    assert_eq!(
+        install_reply(
+            request(&app, INSTALL, &configure, Some(configuration)).await,
+            1
+        ),
+        revision
+    );
+    assert_eq!(
+        project_catalog(&app, &configure, PROJECT).await.1["projectWorkflows"][0]["revisionId"],
+        revision["versionId"]
+    );
+    assert_eq!(
+        project_catalog(&narrowed, &configure, PROJECT).await.1["projectWorkflows"],
+        json!([])
+    );
+    assert!(claim(&app, &worker).await.is_none());
+
+    let mut run = manual(&revision["versionId"], "composed");
+    run["input"] = json!({"stage":"test","region":"unapproved"});
+    expect_error(
+        request(&app, MANUAL, &dispatch, Some(run.clone())).await,
+        StatusCode::BAD_REQUEST,
+        "invalid_input",
+    );
+    run["input"] = json!({"stage":"test"});
+    let accepted = request(&app, MANUAL, &dispatch, Some(run.clone())).await;
+    assert_eq!(accepted.0, StatusCode::OK, "{:?}", accepted.1);
+    drop(app);
+    drop(store);
+    let narrowed = router(open(), true);
+    let app = router(open(), false);
+    expect_error(
+        request(&narrowed, MANUAL, &dispatch, Some(run.clone())).await,
+        StatusCode::FORBIDDEN,
+        "project_grant_changed",
+    );
+    let mut changed = run.clone();
+    changed["input"] = json!({"stage":"prod"});
+    expect_error(
+        request(&app, MANUAL, &dispatch, Some(changed)).await,
+        StatusCode::CONFLICT,
+        "dispatch_conflict",
+    );
+    assert_eq!(request(&app, MANUAL, &dispatch, Some(run)).await, accepted);
+    let job = claim(&app, &worker).await.unwrap();
+    assert_eq!(job.run_id, accepted.1["triggerRunId"]);
+    assert_eq!(
+        job.expected_cwd.as_deref(),
+        Some("/workspace/env-test-west")
+    );
+    assert_eq!(job.agent.model.as_deref(), Some("test-model"));
+    assert_eq!(job.prompt, "test in west");
+    assert_eq!(
+        report(&narrowed, &worker, &job, "running").await,
+        StatusCode::FORBIDDEN
+    );
+    assert!(claim(&app, &worker).await.is_none());
+}
+
+#[tokio::test]
+async fn sqlite_project_composed_routes_validate_exact_pairs_and_replay() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("composed-routes.sqlite");
+    assert_composed_project_routing(|| Store::open(&path, BOOTSTRAP).unwrap()).await;
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL database and PILSNER_TEST_POSTGRES_URL"]
+async fn postgres_project_composed_routes_validate_exact_pairs_and_replay() {
+    let dsn =
+        std::env::var("PILSNER_TEST_POSTGRES_URL").expect("set an isolated test database URL");
+    assert_composed_project_routing(|| Store::open_postgres(&dsn, BOOTSTRAP).unwrap()).await;
+}
+
 #[tokio::test]
 async fn sqlite_project_install_and_manual_dispatch() {
     let temp = tempfile::tempdir().unwrap();

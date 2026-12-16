@@ -98,6 +98,9 @@ impl Binding {
     }
 
     fn routed(&self, routing: &Routing, environment: &str, agent: &str) -> Result<Self> {
+        if !routing.allows(environment, agent) {
+            return Err(Fault::Internal);
+        }
         let destination = routing
             .environments
             .get(environment)
@@ -274,8 +277,12 @@ impl Store {
             // The public catalog exposes all original choices at this exact revision.
             let permitted = if let Some(routing) = routing {
                 let routing: Routing = serde_json::from_str(&routing)?;
+                let mut pairs = routing.pairs().peekable();
+                if pairs.peek().is_none() {
+                    return Err(Fault::Internal);
+                }
                 let mut permitted = true;
-                for (environment, agent) in routing.pairs() {
+                for (environment, agent) in pairs {
                     if !binding
                         .routed(&routing, environment, agent)?
                         .permits(grants, org)

@@ -331,7 +331,7 @@ and supply the inputs directly. Hub validates the values before creating
 a run. A required field cannot also specify a default.
 
 A step can also choose an environment or a complete named agent using
-one string input with an explicit list of choices. For example, if
+string inputs with explicit lists of choices. For example, if
 `dev` and `reviewer` are defined in the project and both are allowed on
 `local`, deploy this workflow and use
 `pilsner hub run check --project atlas --input agent=reviewer`:
@@ -348,13 +348,21 @@ steps:
     prompt: 'Review the test results and list any cases worth repeating.'
 ~~~
 
-Use a required input or provide a default. Each selected environment must
-have a granted workspace ID. Hub validates every reachable environment
-and provider pair before installing the revision. When the same input
-selects both fields, only matching pairs can occur. If the operator revokes
-access, discovery hides the affected workflow and a run cannot use a
-revoked route. A retry keeps the original selection. Concatenation,
-computed expressions and prior step outputs are not supported.
+You can compose names with literal text and more than one reference, for
+example `runner-${{ paseo.inputs.stage }}-${{ paseo.inputs.region }}`.
+Each referenced input must be required or have a default, and must provide
+at most 16 distinct string choices. Literal text and choices may contain
+lowercase ASCII letters, digits, underscores and hyphens. Each expansion
+must be a valid, declared name of at most 64 bytes. A selector is limited
+to eight references and 1,024 bytes; a step is limited to 256 combinations
+across all distinct routing inputs. Repeated references use the same value,
+including across the environment and agent fields.
+
+Each selected environment must have a granted workspace ID. Hub validates
+every reachable environment and provider pair before installing the
+revision. If the operator revokes access, discovery hides the affected
+workflow and a run cannot use a revoked route. A retry keeps the original
+selection. Computed expressions and prior step outputs are not supported.
 
 Named agents may set `model`, `mode` and `thinkingOptionId` alongside
 `provider`. Each queued job keeps the settings of its installed revision.

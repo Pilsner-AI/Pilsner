@@ -8,7 +8,7 @@ use crate::{
         Fault,
         projects::{
             Bundle as ProjectBundle, Install,
-            routing::{Destination, Routing, Selector},
+            routing::{Destination, Routing, Selector, compile_pairs},
         },
     },
 };
@@ -525,7 +525,7 @@ fn compile_workflow(
         Selector::parse(source).ok_or_else(|| {
             issue(
                 json!(["files", flow_file.path, "steps", 0, field]),
-                "Use a declared name or a single reference to a finite string input.",
+                "Use a declared name or literal text with finite string input references.",
             )
         })
     };
@@ -568,35 +568,26 @@ fn workflow_routing(
     install: bool,
 ) -> Result<Routing, Issue> {
     let step = &workflow.steps[0];
-    let choices = |field, selector: &Selector| {
-        selector
-            .choices(&workflow.inputs)
-            .filter(|choices| !choices.is_empty() && choices.len() <= MAX_ENVIRONMENTS)
-            .map(|choices| choices.into_iter().map(str::to_owned).collect::<Vec<_>>())
-            .ok_or_else(|| {
-                issue(
-                    json!(["steps", 0, field]),
-                    "Routing inputs must be required or defaulted strings with finite named choices.",
-                )
-            })
-    };
-    let environment_names = choices("environment", &step.environment)?;
-    let agent_names = choices("agent", &step.agent)?;
+    let pairs = compile_pairs(&step.environment, &step.agent, &workflow.inputs)
+        .map_err(|message| issue(json!(["steps", 0]), message))?;
+    let environment_names: BTreeSet<_> = pairs.iter().map(|(name, _)| name).collect();
+    let agent_names: BTreeSet<_> = pairs.iter().map(|(_, name)| name).collect();
     let dynamic = step.environment.dynamic() || step.agent.dynamic();
     let mut routing = Routing {
         environment: step.environment.clone(),
         agent: step.agent.clone(),
         environments: BTreeMap::new(),
         agents: BTreeMap::new(),
+        reachable: None,
     };
     for name in environment_names {
-        if !hub.environments.contains_key(&name) {
+        if !hub.environments.contains_key(name) {
             return Err(issue(
                 json!(["steps", 0, "environment"]),
                 "The step must select only declared environments.",
             ));
         }
-        let grant = &project.environments[&name];
+        let grant = &project.environments[name];
         if (install || dynamic) && grant.workspace_id.is_none() {
             return Err(issue(
                 json!(["steps", 0, "environment"]),
@@ -604,7 +595,7 @@ fn workflow_routing(
             ));
         }
         routing.environments.insert(
-            name,
+            name.clone(),
             Destination {
                 daemon: grant.daemon.clone(),
                 workspace: grant.workspace_id.clone().unwrap_or_default(),
@@ -613,15 +604,15 @@ fn workflow_routing(
         );
     }
     for name in agent_names {
-        let agent = hub.agents.get(&name).ok_or_else(|| {
+        let agent = hub.agents.get(name).ok_or_else(|| {
             issue(
                 json!(["steps", 0, "agent"]),
                 "The step must select only declared agents.",
             )
         })?;
-        routing.agents.insert(name, agent.clone());
+        routing.agents.insert(name.clone(), agent.clone());
     }
-    if routing.pairs().any(|(environment, agent)| {
+    if pairs.iter().any(|(environment, agent)| {
         !project.environments[environment]
             .providers
             .contains(&routing.agents[agent].provider)
@@ -630,6 +621,9 @@ fn workflow_routing(
             json!(["steps", 0, "agent"]),
             "An agent provider is not granted for an environment the step can select.",
         ));
+    }
+    if step.environment.composed() || step.agent.composed() {
+        routing.reachable = Some(pairs);
     }
     Ok(routing)
 }
