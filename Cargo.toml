@@ -17,7 +17,8 @@ clap = { version = "4", features = ["derive", "env"] }
 futures-util = "0.3"
 rusqlite = { version = "0.44", default-features = false, features = ["bundled", "cache", "backup"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["raw_value"] }
+# Browser revision tokens include fractional milliseconds and require exact f64 decoding.
+serde_json = { version = "1", features = ["raw_value", "float_roundtrip"] }
 sha2 = "0.11.3"
 base16ct = { version = "1.0.0", features = ["alloc"] }
 tempfile = "3"

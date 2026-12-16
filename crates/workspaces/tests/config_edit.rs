@@ -4,6 +4,22 @@ use serde_json::json;
 use std::{fs, sync::Barrier};
 
 #[test]
+fn client_revision_keeps_the_exact_fractional_millisecond() -> anyhow::Result<()> {
+    // Browser clients send the shortest decimal that identifies the original f64.
+    let token = Revision {
+        mtime_ms: 1_797_384_592_169.082_3,
+        size: 545,
+    };
+    let wire = serde_json::to_string(&json!({"expectedRevision": token}))?;
+    let parsed: serde_json::Value = serde_json::from_str(&wire)?;
+    assert_eq!(
+        serde_json::from_value::<Revision>(parsed["expectedRevision"].clone())?,
+        token
+    );
+    Ok(())
+}
+
+#[test]
 fn raw_config_round_trips_and_migrates_legacy_without_editing_it() -> anyhow::Result<()> {
     let root = tempfile::tempdir()?;
     let dir = root.path().canonicalize()?;
