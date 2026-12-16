@@ -72,7 +72,7 @@ import {
   buildDesktopDaemonTransportUrl,
   createDesktopDaemonTransportFactory,
 } from "@/desktop/daemon/desktop-daemon-transport";
-import { readDesktopManagedLocalCredential } from "@/desktop/daemon/local-credential";
+import { pinDesktopLoopback, readDesktopManagedLocalCredential } from "@/desktop/daemon/local-credential";
 import { CLIENT_CAPS } from "@getpaseo/protocol/client-capabilities";
 import {
   useSessionStore,
@@ -642,7 +642,8 @@ function createDefaultDeps(
     : {};
 
   return {
-    createClient: ({ host, connection, clientId, runtimeGeneration }) => {
+    createClient: ({ host, connection: savedConnection, clientId, runtimeGeneration }) => {
+      const connection = pinDesktopLoopback(savedConnection);
       const desktopTransportFactory = createDesktopDaemonTransportFactory();
       const webSocketConfig = { webSocketFactory: createAppWebSocketFactory() };
       const appIdentity = resolveAppClientIdentity();
@@ -723,7 +724,8 @@ function createDefaultDeps(
         },
       });
     },
-    connectToDaemon: async ({ host, connection, timeoutMs }) => {
+    connectToDaemon: async ({ host, connection: savedConnection, timeoutMs }) => {
+      const connection = pinDesktopLoopback(savedConnection);
       if (connection.type === "routed") {
         const origin = resolveOrigin(connection.originServerId);
         if (!origin?.isConnected)
