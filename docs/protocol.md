@@ -500,6 +500,22 @@ for binary, directory and relay contracts. The Hub HTTP API is documented in
 crates/hub/README.md. The compatibility ledger records individual frame tests;
 passing one codec case does not qualify every client or the entire workflow.
 
+## Project runs in Hub
+
+`POST /api/v1/configurations/validate` is read-only. The corresponding
+`/install` endpoint returns the active version UUID for a two-file,
+single-step manual workflow. Both use an organization `configure` key.
+`POST /api/v1/manual-runs` requires a `dispatch` key, accepts that UUID
+as `expectedVersionId` and returns a receipt, run ID and workflow status.
+Reuse one delivery key across retries. A changed body conflicts.
+
+A connector advertises `x-pilsner-project-binding: 1` on its authenticated
+claim. Only such a worker can receive a project job. Hub sends the
+operator-provided `expected_cwd` in the job, and the connector compares it
+with daemon workspace inspection before executing. Older workers can
+still claim standalone work. A recent poll is a routing signal, not proof
+of a live provider or a successful turn.
+
 ## Scheduled run workspaces
 
 MCP `create_schedule` accepts a boolean `archiveOnFinish` (default `true`).

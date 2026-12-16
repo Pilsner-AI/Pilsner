@@ -124,6 +124,17 @@ target activity. Changed source snapshots cannot replace the destination.
 Automation, pairing and Hub use their own databases. Preserve these and the
 identities directory as part of a full backup.
 
+Hub schema 7 adds `project_revisions` and `project_worker_presence` on
+SQLite and PostgreSQL. Each project version references one immutable
+trigger revision and records the granted environment, daemon, workspace,
+absolute directory, provider and workflow name. The authored files are
+stored by path; file ordering does not affect identity. A run retains its
+original version and selected worker across later edits. Presence records
+the last authenticated poll by a connector that checks directory bindings;
+a legacy poll clears that evidence. This table does not confer authority.
+Back up the Hub database before upgrading and retain the operator grants
+file separately. Restore both together when rolling back to an older Hub.
+
 For graphical Git creation the operation row binds a workspace ID to the
 normalized request before touching Git. Its phase changes from reserved to
 created in the transaction publishing the workspace and its metadata. A

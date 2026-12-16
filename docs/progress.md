@@ -5,6 +5,23 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Hub schema 7 and the bounded manual project API passed 42 local Hub tests,
+11 isolated PostgreSQL cases and strict Clippy. Two connector tests verified
+workspace binding and lost acknowledgments. The end-to-end test installed
+one workflow, polled the enrolled connector, dispatched to a local Rust
+daemon using a synthetic Codex process, restarted the daemon and confirmed
+one prompt and one completion after replay. See evidence/hub-install-integrated-03.log,
+hub-install-pg-02.log, hub-project-binaries-01.log and hub-project-end-to-end-01.log.
+The test is now in the core CI and Community export suites.
+
+At 4f35f15 the fifth full CI run since runner repair passed 10/10
+(49712574328), and dependency submission passed 2/2 (49712574324).
+Independent export 32 passed 457 Rust tests, 58 offline journeys, all 6,658
+checksums and 27 local manifests. Twelve opt-in tests were skipped. See
+evidence/community-32-4f35f15.log. Expo 57.0.34 installed cleanly in an
+isolated fixture with all 14 patches and 16 config tests; other parent
+paths keep the alerts open (evidence/expo57-parent-review-02.log).
+
 Linux terminal activity passed the pinned codec with controlled PTY children.
 The two same-directory workspaces kept separate status, inputs and attention.
 Legacy and owned notifications, finished-only clear, visible focus, duplicate

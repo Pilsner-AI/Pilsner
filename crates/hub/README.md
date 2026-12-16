@@ -102,7 +102,7 @@ active revisions at each request; they do not hold a database snapshot.
 Use `POST .../dispatch` with `{delivery_key,prompt,actor?,inputs?}` for a manual
 run. Use `POST .../webhook` to obtain the trigger's path and bearer secret.
 
-For the standalone trigger compatibility API, a trusted caller with a
+For the manual run compatibility API, a trusted caller with a
 `dispatch` key can send `POST /api/v1/manual-runs` with JSON fields
 `projectSlug`, `trigger`, `actor`, `deliveryKey`, `input` and optionally
 `expectedVersionId` (the installation's revision UUID). The caller supplies
@@ -110,9 +110,10 @@ the actor; the key grants dispatch authority. Use one stable delivery key
 per request. The same delivery returns the original receipt, run ID and
 current status even after an edit. Changed input with that key conflicts.
 The compatibility response reports queued or leased work as running.
-Only standalone triggers are supported: `projectSlug` is required for the
-wire format, while the key and trigger name select the organization and
-trigger. This endpoint does not install or select a project configuration.
+For new deliveries a standalone organization trigger wins when names
+coincide. Otherwise Hub looks up the installed workflow by `projectSlug`
+and `trigger`. Pass the installation's `versionId` as `expectedVersionId`
+to prevent running a different revision.
 
 Project bundle validation is a separate dry run at
 `POST /api/v1/configurations/validate`. Start Hub with
@@ -120,7 +121,7 @@ Project bundle validation is a separate dry run at
 The startup-only JSON registry is controlled by the operator:
 
 ~~~json
-{"version":1,"projects":[{"organization":"acme","projectSlug":"payments","environments":{"runner":{"daemon":"build-server","cwd":"/workspace/payments","providers":["codex"]}}}]}
+{"version":1,"projects":[{"organization":"acme","projectSlug":"payments","environments":{"runner":{"daemon":"build-server","workspaceId":"ws_0123456789abcdef0123456789abcdef","cwd":"/workspace/payments","providers":["codex"]}}}]}
 ~~~
 
 Use an organization `configure` credential and a JSON body with
@@ -132,6 +133,23 @@ cwd and the step's provider must match the organization and project grants.
 Other workflow shapes are rejected. The dry run creates no project, revision,
 workflow, or run. It is unavailable without a registry.
 
+Send the same bundle to `POST /api/v1/configurations/install` to activate
+it. Installation also requires a granted `workspaceId` from the daemon
+and does not support `idle_timeout`. HTTP 201 returns `projectSlug`,
+`versionId`, `version` and `active`. Resubmitting the same files with
+the same binding keeps the active revision. An edit creates a new revision;
+replaying historical files returns 409. Keep the grants file with the
+deployment configuration and restart Hub to apply operator changes.
+
+Enroll a worker named `build-server` for the granted workspace in this
+example. Start a current connector with that workspace and provider allowed.
+It must have polled within the past 60 seconds before a new project run.
+Hub pins the job to this worker and rechecks the grant at pickup. The
+connector checks the local workspace directory against the pinned absolute
+path on each claim and immediately before submission. A mismatched or
+missing grant cannot silently redirect a queued job to another directory.
+Project workflows do not appear in the standalone trigger export and
+cannot be invoked through its generic event or dispatch routes.
 
 Webhook POSTs accept a 32 KiB UTF-8 body and an optional `Idempotency-Key`;
 its authentication is separate from the organization controls. A successful

@@ -36,10 +36,10 @@ Project icons: verify mobile acquisition and rendering, mixed trees beyond
 the automatic scan and cache budgets, supported vector formats and additional
 ICO, GIF and WebP layouts.
 
-Hub standalone triggers use Pilsner YAML. The project bundle dry run accepts
-one manual step with an operator-granted environment and provider. Durable
-project revisions, project-scoped install and dispatch, external catalogs,
-daemon validation and the full pinned lifecycle remain open.
+Hub standalone triggers use Pilsner YAML. Project installation and dispatch
+support one manual step with an operator-granted environment and provider.
+Finish multi-step workflows, multiple files, idle deadlines, external
+catalogs, live daemon validation and the remaining project lifecycle.
 
 Dependency remediation: preserve the historical measurements and use the
 separate patched-transport-3 track for new runs. The benchmark alerts cleared
@@ -55,7 +55,10 @@ upgrades, including platform tests, before changing these major versions.
 Rerun packaging and browser checks on the client lock changes.
 Vitest 5.1.2 and the shared graph passed. Dependabot #67 replaced #66 and still mixes React
 Native 0.89.0 with a Metro runtime pinned to 0.86.3. Retest independent
-updates separately. Six Expo 58 patches require porting and native checks;
+updates separately. Its zod-aot 0.21.9 upgrade previously failed 28 protocol
+cases. The 4f35f15 review found 22 high, 17 medium and one low alert. Expo
+57.0.34 passed the local config suite but closes no alerts. Clipboard and
+localization PRs #41 and #40 require Expo 58. Six patches need porting and native checks;
 do not bypass peer resolution or remove existing behavior to upgrade.
 
 The 22 remaining tar alerts require at least 8.0.2 across all three paths.

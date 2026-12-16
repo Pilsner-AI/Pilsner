@@ -5524,7 +5524,11 @@
     "evidence": [
       "crates/hub/src/http/public_manual.rs",
       "crates/hub/src/store/public_manual.rs",
-      "crates/hub/tests/public_triggers.rs"
+      "crates/hub/tests/public_triggers.rs",
+      "crates/hub/src/store/projects.rs",
+      "crates/hub/tests/project_install.rs",
+      "crates/hub-connector/tests/connector.rs",
+      "tests/hub_project_journey.py"
     ]
   },
   {
@@ -5549,7 +5553,8 @@
     "test": "API contract, auth and idempotency",
     "evidence": [
       "crates/hub/src/http/public_configuration.rs",
-      "crates/hub/tests/project_configuration.rs"
+      "crates/hub/tests/project_configuration.rs",
+      "crates/hub/src/project_grants.rs"
     ]
   },
   {
@@ -5584,9 +5589,15 @@
     "capability": "/api/v1/configurations/install",
     "source": "hub/src/public-api/operation-manifest.ts",
     "target": "hub",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "API contract, auth and idempotency",
-    "evidence": []
+    "evidence": [
+      "crates/hub/src/http/public_configuration.rs",
+      "crates/hub/src/store/projects.rs",
+      "crates/hub/tests/project_install.rs",
+      "scripts/ci/hub_postgres.py",
+      "tests/hub_project_journey.py"
+    ]
   },
   {
     "id": "HUB-CB23193ABF44",

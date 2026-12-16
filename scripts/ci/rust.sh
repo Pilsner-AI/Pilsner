@@ -55,8 +55,10 @@ case "$mode" in
             --ignored --exact paid_outbox_recovers_lost_reply_and_redelivers_verified_license
     fi
     if [[ "$workspace" == core ]]; then
-        cargo +1.100.1 build --locked -p pilsner-cli -p pilsner-terminal-worker -p pilsner-relay -p pilsner-mcp -p pilsner-automation
+        cargo +1.100.1 build --locked -p pilsner-cli -p pilsner-terminal-worker -p pilsner-relay \
+            -p pilsner-mcp -p pilsner-automation -p pilsner-hub -p pilsner-hub-connector
         python3 tests/host_journey.py target/debug/pilsner
+        python3 -B tests/hub_project_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/daemon_status_cli_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/daemon_config_cli_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/daemon_reload_cli_journey.py "$PWD/target/debug/pilsner"
