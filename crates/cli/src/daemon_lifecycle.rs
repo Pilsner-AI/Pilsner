@@ -178,7 +178,9 @@ pub(super) struct Ready {
 
 impl Ready {
     pub(super) fn still_current(&self, home: &Path) -> bool {
-        matches!(owned(home), Ok(true)) && matches_endpoint(home, &self.endpoint)
+        desktop_owner(home)
+            && matches!(owned(home), Ok(true))
+            && matches_endpoint(home, &self.endpoint)
     }
 }
 
@@ -214,6 +216,40 @@ pub(super) async fn desktop_start(
     start
         .await
         .map_err(|Failure(_, message)| anyhow!("{message}"))
+}
+
+/// Reconnect only to the original published host; never initialize or start it.
+pub(super) async fn desktop_reattach(home: &Path, server: &str) -> Option<Ready> {
+    let end = Instant::now() + PROBE;
+    if !desktop_owner(home) || !owned(home).ok()? {
+        return None;
+    }
+    let ready = probe(home, None, Some(server), end, Listener::Loopback).await?;
+    desktop_owner(home).then_some(ready)
+}
+
+fn desktop_owner(home: &Path) -> bool {
+    if !matches!(check_home(home), Ok(true)) {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        // SAFETY: geteuid has no arguments and cannot modify process state.
+        let uid = unsafe { libc::geteuid() };
+        for relative in [
+            "",
+            "runtime",
+            "runtime/host.lock",
+            "runtime/endpoint.json",
+            "runtime/local-credential",
+        ] {
+            if !matches!(metadata(&home.join(relative)), Ok(Some(meta)) if meta.uid() == uid) {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 async fn local(home: &Path, key: Option<&str>, op: Operation) -> Outcome<Report> {
@@ -372,7 +408,7 @@ async fn start_local(
             return Err(START_FAILED);
         }
         if owned(home)?
-            && let Some(ready) = probe(home, Some(pid), end, listener).await
+            && let Some(ready) = probe(home, Some(pid), None, end, listener).await
         {
             if previous
                 .is_some_and(|old| old.pid == pid || old.server_id != ready.endpoint.server_id)
@@ -401,7 +437,7 @@ async fn wait_ready(home: &Path, end: Instant, listener: Listener) -> Outcome<Op
         {
             return Err(DESKTOP_LISTENER);
         }
-        if let Some(ready) = probe(home, None, end, listener).await {
+        if let Some(ready) = probe(home, None, None, end, listener).await {
             return Ok(Some(ready));
         }
         pause(end).await;
@@ -484,10 +520,20 @@ async fn pause(end: Instant) {
     sleep(POLL.min(end.saturating_duration_since(Instant::now()))).await;
 }
 
-async fn probe(home: &Path, child: Option<u32>, end: Instant, listener: Listener) -> Option<Ready> {
+async fn probe(
+    home: &Path,
+    child: Option<u32>,
+    server: Option<&str>,
+    end: Instant,
+    listener: Listener,
+) -> Option<Ready> {
     timeout_at(end.min(Instant::now() + PROBE), async {
         let ep = endpoint(home).ok().flatten()?;
-        if ep.pid <= 1 || ep.server_id.is_empty() || child.is_some_and(|pid| pid != ep.pid) {
+        if ep.pid <= 1
+            || ep.server_id.is_empty()
+            || child.is_some_and(|pid| pid != ep.pid)
+            || server.is_some_and(|expected| expected != ep.server_id)
+        {
             return None;
         }
         let addr: SocketAddr = ep.listen.parse().ok()?;

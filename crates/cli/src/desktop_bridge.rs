@@ -1,4 +1,5 @@
 //! A local, ticket-only stdio bridge for the packaged desktop main process.
+use crate::daemon_lifecycle::{Ready, desktop_reattach, desktop_start};
 use anyhow::{Result, anyhow, ensure};
 use clap::Args;
 use serde::Deserialize;
@@ -13,6 +14,7 @@ use tokio::time::timeout;
 
 const MAX_LINE: u64 = 1024;
 const MAX_ID: u64 = (1 << 53) - 1;
+const TICKET_LIMIT: Duration = Duration::from_secs(1);
 
 #[derive(Args)]
 pub(super) struct Options {
@@ -38,10 +40,9 @@ pub(super) async fn execute(home: &Path, host: Option<&str>, options: Options) -
     #[cfg(unix)]
     isolate_desktop_descriptors()?;
 
-    let (mut ready, started) = crate::daemon_lifecycle::desktop_start(home, options.listen).await?;
+    let (ready, started) = desktop_start(home, options.listen).await?;
     ensure!(
-        ready.client.info["features"]["pilsnerDesktopTickets"] == true
-            && ready.client.info["localCredentialAuth"] == true,
+        supports_tickets(&ready),
         "The daemon does not support locally authenticated desktop tickets"
     );
     let server = &ready.endpoint.server_id;
@@ -57,40 +58,93 @@ pub(super) async fn execute(home: &Path, host: Option<&str>, options: Options) -
         "type":"ready","serverId":server,"listen":ready.endpoint.listen,
         "pid":ready.endpoint.pid,"started":started,
     }))?;
+    let mut bridge = Bridge {
+        server: server.clone(),
+        advertised: ready.endpoint.listen.parse()?,
+        ready: Some(ready),
+    };
     let stdin = io::stdin();
     let mut input = stdin.lock();
     while let Some(id) = ticket_id(&mut input)? {
-        if !ready.still_current(home) {
-            send(json!({"type":"error","id":id}))?;
-            return Err(anyhow!("Desktop daemon identity changed"));
-        }
-        let Ok(reply) = timeout(
-            Duration::from_secs(5),
-            ready.client.request("desktop.ticket", json!({})),
-        )
-        .await
-        else {
-            send(json!({"type":"error","id":id}))?;
-            return Err(anyhow!("Desktop ticket request timed out"));
-        };
-        if !ready.still_current(home) {
-            send(json!({"type":"error","id":id}))?;
-            return Err(anyhow!("Desktop daemon identity changed"));
-        }
-        let response = match reply
-            .as_ref()
-            .ok()
-            .and_then(|reply| reply["ticket"].as_str())
-        {
-            Some(ticket) if valid_ticket(ticket) => {
-                json!({"type":"ticket","id":id,"ticket":ticket})
-            }
-            _ => json!({"type":"error","id":id}),
-        };
-        send(response)?;
+        send(bridge.ticket(home, id).await)?;
     }
-    let _ = ready.client.close().await;
+    if let Some(ready) = bridge.ready {
+        let _ = ready.client.close().await;
+    }
     Ok(())
+}
+
+struct Bridge {
+    server: String,
+    advertised: SocketAddr,
+    ready: Option<Ready>,
+}
+
+fn supports_tickets(ready: &Ready) -> bool {
+    ready.client.info["features"]["pilsnerDesktopTickets"] == true
+        && ready.client.info["localCredentialAuth"] == true
+}
+
+impl Bridge {
+    async fn ticket(&mut self, home: &Path, id: u64) -> Value {
+        let error = || json!({"type":"error","id":id});
+        if let Some(ready) = &mut self.ready
+            && let Some(reply) = issue(ready, home, id).await
+        {
+            return reply;
+        }
+        self.ready = None;
+        let Some(mut ready) = desktop_reattach(home, &self.server)
+            .await
+            .filter(supports_tickets)
+        else {
+            return error();
+        };
+        let Ok(listen) = ready.endpoint.listen.parse::<SocketAddr>() else {
+            return error();
+        };
+        if listen != self.advertised {
+            // The renderer must select the new endpoint before a ticket is issued.
+            let reply = json!({"type":"endpoint","id":id,"serverId":self.server,
+                "listen":ready.endpoint.listen,"pid":ready.endpoint.pid});
+            self.advertised = listen;
+            self.ready = Some(ready);
+            return reply;
+        }
+        match issue(&mut ready, home, id).await {
+            Some(reply) => {
+                self.ready = Some(ready);
+                reply
+            }
+            None => error(),
+        }
+    }
+}
+
+/// A lost socket or a replaced endpoint gets one fresh verification attempt.
+async fn issue(ready: &mut Ready, home: &Path, id: u64) -> Option<Value> {
+    if !ready.still_current(home) {
+        return None;
+    }
+    let reply = timeout(
+        TICKET_LIMIT,
+        ready.client.request("desktop.ticket", json!({})),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    if !ready.still_current(home) {
+        return None;
+    }
+    Some(
+        match reply["ticket"]
+            .as_str()
+            .filter(|ticket| valid_ticket(ticket))
+        {
+            Some(ticket) => json!({"type":"ticket","id":id,"ticket":ticket}),
+            None => json!({"type":"error","id":id}),
+        },
+    )
 }
 
 fn ticket_id(input: &mut impl BufRead) -> Result<Option<u64>> {

@@ -159,3 +159,157 @@ async fn desktop_bridge_reuses_the_verified_daemon_without_stopping_it() -> Resu
     }
     result
 }
+
+async fn foreground(
+    home: &Path,
+    listen: &str,
+) -> Result<(tokio::process::Child, pilsner_daemon::Endpoint)> {
+    let mut child = tokio::process::Command::new(BIN)
+        .env_remove("PILSNER_HOST")
+        .env_remove("PILSNER_AGENT_ID")
+        .env_remove("PILSNER_WORKSPACE_ID")
+        .env("TOKIO_WORKER_THREADS", "2")
+        .arg("--home")
+        .arg(home)
+        .args(["daemon", "run", "--listen", listen])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::inherit())
+        .kill_on_drop(true)
+        .spawn()?;
+    let id = child.id().context("no daemon process ID")?;
+    let ep = tokio::time::timeout(std::time::Duration::from_secs(45), async {
+        loop {
+            if let Some(status) = child.try_wait()? {
+                anyhow::bail!("fixture daemon exited: {status}");
+            }
+            if let Ok(ep) = read_endpoint(home)
+                && ep.pid == id
+            {
+                return Ok(ep);
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await??;
+    Ok((child, ep))
+}
+
+async fn stop_fixture(home: &Path, child: &mut tokio::process::Child) -> Result<()> {
+    let ep = read_endpoint(home)?;
+    let token = fs::read_to_string(home.join("runtime/local-credential"))?;
+    let mut client = Client::connect(&format!("ws://{}/ws", ep.listen), Auth::Local(token)).await?;
+    assert_eq!(
+        client.request("daemon.stop", json!({})).await?["stopping"],
+        true
+    );
+    let status = tokio::time::timeout(std::time::Duration::from_secs(45), child.wait()).await??;
+    assert!(status.success(), "fixture daemon failed: {status}");
+    assert!(!home.join("runtime/endpoint.json").exists());
+    Ok(())
+}
+
+type BridgeOutput = tokio::io::Lines<tokio::io::BufReader<tokio::process::ChildStdout>>;
+
+async fn frame(output: &mut BridgeOutput) -> Result<Value> {
+    let line = tokio::time::timeout(std::time::Duration::from_secs(5), output.next_line())
+        .await??
+        .context("desktop bridge closed")?;
+    Ok(serde_json::from_str(&line)?)
+}
+
+async fn ask(
+    input: &mut tokio::process::ChildStdin,
+    output: &mut BridgeOutput,
+    id: u64,
+) -> Result<Value> {
+    use tokio::io::AsyncWriteExt;
+    input
+        .write_all(format!("{}\n", json!({"type":"ticket","id":id})).as_bytes())
+        .await?;
+    let reply = frame(output).await?;
+    assert_eq!(reply["id"], id);
+    Ok(reply)
+}
+
+#[tokio::test]
+async fn desktop_bridge_reattaches_only_to_the_original_host() -> Result<()> {
+    use tokio::io::AsyncBufReadExt;
+    let fixture = tempfile::tempdir()?;
+    let home = fixture.path().join("host");
+    let (mut host, original) = foreground(&home, "127.0.0.1:0").await?;
+    let mut command = tokio::process::Command::from(bridge(&home));
+    let mut child = command.kill_on_drop(true).spawn()?;
+    let mut input = child.stdin.take().context("no bridge input")?;
+    let mut output =
+        tokio::io::BufReader::new(child.stdout.take().context("no bridge output")?).lines();
+    assert_eq!(
+        frame(&mut output).await?,
+        json!({"type":"ready","serverId":original.server_id,
+        "listen":original.listen,"pid":original.pid,"started":false})
+    );
+    assert_eq!(ask(&mut input, &mut output, 1).await?["type"], "ticket");
+
+    stop_fixture(&home, &mut host).await?;
+    for id in [2, 3] {
+        assert_eq!(
+            ask(&mut input, &mut output, id).await?,
+            json!({"type":"error","id":id})
+        );
+        assert!(
+            !home.join("runtime/endpoint.json").exists(),
+            "bridge started an explicitly stopped host"
+        );
+    }
+    let (mut host, same) = foreground(&home, &original.listen).await?;
+    assert_eq!(same.server_id, original.server_id);
+    assert_ne!(same.pid, original.pid);
+    let ticket = ask(&mut input, &mut output, 4).await?;
+    assert_eq!(ticket["type"], "ticket");
+    desktop_login(
+        &format!("ws://{}/ws", same.listen),
+        ticket["ticket"].as_str().context("no ticket")?,
+    )
+    .await?;
+    stop_fixture(&home, &mut host).await?;
+
+    // Occupy the previous address briefly to force the ephemeral restart to move.
+    let previous = std::net::TcpListener::bind(&same.listen)?;
+    let (mut host, moved) = foreground(&home, "127.0.0.1:0").await?;
+    drop(previous);
+    assert_ne!(moved.listen, same.listen);
+    assert_eq!(
+        ask(&mut input, &mut output, 5).await?,
+        json!({"type":"endpoint","id":5,
+        "serverId":original.server_id,"listen":moved.listen,"pid":moved.pid})
+    );
+    let ticket = ask(&mut input, &mut output, 6).await?;
+    assert_eq!(ticket["type"], "ticket");
+    desktop_login(
+        &format!("ws://{}/ws", moved.listen),
+        ticket["ticket"].as_str().context("no ticket")?,
+    )
+    .await?;
+    stop_fixture(&home, &mut host).await?;
+
+    // Put a different real host identity at the selected home's published path.
+    fs::rename(home.join("data"), fixture.path().join("saved-data"))?;
+    let (mut substitute, impostor) = foreground(&home, &moved.listen).await?;
+    assert_ne!(impostor.server_id, original.server_id);
+    assert_eq!(
+        ask(&mut input, &mut output, 7).await?,
+        json!({"type":"error","id":7})
+    );
+    stop_fixture(&home, &mut substitute).await?;
+    fs::rename(home.join("data"), fixture.path().join("substitute-data"))?;
+    fs::rename(fixture.path().join("saved-data"), home.join("data"))?;
+
+    let (mut host, restored) = foreground(&home, &moved.listen).await?;
+    assert_eq!(restored.server_id, original.server_id);
+    assert_eq!(ask(&mut input, &mut output, 8).await?["type"], "ticket");
+    drop(input);
+    let status = tokio::time::timeout(std::time::Duration::from_secs(5), child.wait()).await??;
+    assert!(status.success());
+    assert_eq!(read_endpoint(&home)?.pid, restored.pid);
+    stop_fixture(&home, &mut host).await
+}
