@@ -277,7 +277,9 @@ async fn assert_project_install(open: impl Fn() -> Store) {
     assert_eq!(outcome["deliveryKey"], "delivery-one");
     assert_eq!(outcome["configuredTriggerName"], "deploy");
 
-    let revised = bundle(HUB, &FLOW.replace("Revision one", "Revision two"));
+    let controlled =
+        format!("{HUB}    model: vendor/review\n    mode: review\n    thinkingOptionId: high\n");
+    let revised = bundle(&controlled, &FLOW.replace("Revision one", "Revision two"));
     let second = install_reply(
         request(&peer, INSTALL, &configure, Some(revised.clone())).await,
         2,
@@ -341,6 +343,16 @@ async fn assert_project_install(open: impl Fn() -> Store) {
         assert_eq!(job.run_id, payload["triggerRunId"]);
         assert_eq!(job.workspace, WORKSPACE);
         assert_eq!(job.agent.provider, "codex");
+        let updated = payload == &second_run.1;
+        assert_eq!(
+            job.agent.model.as_deref(),
+            updated.then_some("vendor/review")
+        );
+        assert_eq!(job.agent.mode.as_deref(), updated.then_some("review"));
+        assert_eq!(
+            job.agent.thinking_option_id.as_deref(),
+            updated.then_some("high")
+        );
         assert!(job.prompt.contains(prompt));
         assert_eq!(
             report(&reopened, &correct, &job, "succeeded").await,

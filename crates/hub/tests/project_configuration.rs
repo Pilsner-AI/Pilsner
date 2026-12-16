@@ -211,6 +211,23 @@ async fn assert_contract(open: impl Fn() -> Store, counts: impl Fn() -> [i64; 5]
     assert_eq!(a, accepted);
     assert_eq!(b, accepted);
     assert_eq!(post(&app, &validator, content.clone()).await, accepted);
+    let selected =
+        format!("{HUB}    mode: review\n    model: vendor/review\n    thinkingOptionId: high\n");
+    assert_eq!(
+        post(&app, &validator, bundle(&selected, FLOW)).await,
+        accepted
+    );
+    for setting in [
+        "mode: --extra",
+        "thinkingOptionId: 'a b'",
+        "model: ../other",
+        "options: {unrecognized: true}",
+    ] {
+        let bad = format!("{HUB}    {setting}\n");
+        let denied = post(&app, &validator, bundle(&bad, FLOW)).await;
+        assert_eq!(denied.0, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(denied.1["code"], "invalid_bundle");
+    }
     assert_eq!(
         post(&app, &installer, content.clone()).await.0,
         StatusCode::FORBIDDEN

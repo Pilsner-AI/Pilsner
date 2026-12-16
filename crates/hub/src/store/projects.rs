@@ -10,7 +10,7 @@ pub(crate) struct Install {
     pub daemon: String,
     pub workspace: String,
     pub cwd: String,
-    pub provider: String,
+    pub agent: Agent,
     pub prompt: String,
     pub max_runtime: String,
     pub authored: String,
@@ -70,7 +70,7 @@ impl Binding {
             && self.daemon == source.daemon
             && self.workspace == source.workspace
             && self.cwd == source.cwd
-            && self.provider == source.provider
+            && self.provider == source.agent.provider
             && self.workflow == source.trigger
     }
 }
@@ -263,13 +263,7 @@ impl Store {
                 target: model::Target {
                     workspace: source.workspace.clone(),
                 },
-                agent: Agent {
-                    provider: source.provider.clone(),
-                    model: None,
-                    mode: None,
-                    thinking_option_id: None,
-                    options: Default::default(),
-                },
+                agent: source.agent,
                 prompt: source.prompt,
                 max_runtime: source.max_runtime,
                 reply: false,
@@ -295,7 +289,7 @@ impl Store {
                 source.daemon,
                 source.workspace,
                 source.cwd,
-                source.provider
+                trigger.run.agent.provider
             ],
         )?;
         audit(&tx, org, "install_project", &source.project, now_ms())?;

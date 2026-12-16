@@ -119,7 +119,10 @@ with tempfile.TemporaryDirectory(prefix="pilsner-hub-binding-") as temp:
                     timeout=75, check=True,
                 )
 
-            config = {"name": "atlas", "agents": {"dev": {"provider": "codex"}},
+            config = {"name": "atlas", "agents": {"dev": {
+                          "provider": "codex", "model": "fixture-model",
+                          "mode": "review", "thinkingOptionId": "high",
+                      }},
                       "environments": {"local": {"kind": "daemon", "daemon": "worker", "cwd": str(cwd)}}}
             workflow = {"name": "check", "on": "manual.run", "steps": [{
                 "id": "build", "environment": "local", "agent": "dev",
@@ -186,7 +189,7 @@ with tempfile.TemporaryDirectory(prefix="pilsner-hub-binding-") as temp:
             first = submitted
             assert first["workflowStatus"] == "running"
             assert request(origin, "/api/v1/manual-runs", key, job) == first
-            poll()
+            poll("--allow-mode", "codex=review", "--allow-thinking", "codex=high")
             host.restart()
             assert request(origin, "/api/v1/configurations/install", key,
                            {**bundle, "projectSlug": "atlas"}) == installed
@@ -195,6 +198,9 @@ with tempfile.TemporaryDirectory(prefix="pilsner-hub-binding-") as temp:
             poll()
             journal = root / "connector" / (first["triggerRunId"] + ".json")
             agent = json.loads(journal.read_text())["agent_id"]
+            selected = cli("agent", "inspect", agent)
+            assert selected["model"] == "fixture-model"
+            assert selected["modeId"] == "review" and selected["thinkingOptionId"] == "high"
             entries = cli("logs", agent, "--after", "0")
             assert [row["data"]["text"] for row in entries if row["kind"] == "user_message"] == [
                 "Review the project binding"

@@ -42,7 +42,8 @@ the automatic scan and cache budgets, supported vector formats and additional
 ICO, GIF and WebP layouts.
 
 Hub standalone triggers use Pilsner YAML. Project installation and dispatch
-support one manual step with an operator-granted environment and provider.
+support one manual step with an operator-granted environment and provider,
+including optional model, mode and thinking settings.
 Finish multi-step workflows, multiple files, idle deadlines, external
 catalog synchronization, live daemon validation and the remaining project
 lifecycle. Integration metadata currently comes from the operator, not
@@ -52,8 +53,8 @@ legacy project input handling and remote daemon enrollment. Guided setup
 can enroll a fresh local home with a running daemon. Qualify simultaneous
 workspace creation from separate clients; the preflight recheck and
 ordinary create request are separate operations. Qualify Slack and
-Discord against external integrations,
-provider execution modes and non-Unix terminal input. The local Unix
+Discord against external integrations, provider execution modes on
+live accounts and non-Unix terminal input. The local Unix
 CLI can enroll, inspect and revoke a polling connector. The upstream daemon
 socket and cross-platform private storage remain open. The current approval
 page uses a scoped organization key; browser membership sessions remain open.

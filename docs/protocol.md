@@ -549,6 +549,12 @@ check. Explicit version pins and delivery keys remain available to scripts.
 
 ## Project runs in Hub
 
+Named project agents may include a model, mode and thinking option ID.
+Installation includes them in the compiled trigger revision, and dispatch
+copies that revision's agent configuration to the run. A later installation
+cannot change a queued run's settings. A connector must independently
+allow the requested mode and thinking option for the provider.
+
 `POST /api/v1/configurations/validate` is read-only. The corresponding
 `/install` endpoint returns the active version UUID for a two-file,
 single-step manual workflow. Both use an organization `configure` key.

@@ -2,7 +2,7 @@
 use super::{AppState, background, bearer, public_validate as common};
 use crate::store::PublicScope;
 use crate::{
-    model::{MAX_PROMPT_BYTES, runtime_ms, valid_slug},
+    model::{Agent, MAX_PROMPT_BYTES, runtime_ms, valid_slug},
     project_grants::{MAX_ENVIRONMENTS, Project, ProjectGrants, bounded_aliases, valid_cwd},
     store::{Fault, projects::Install},
 };
@@ -61,10 +61,26 @@ struct Environment {
     cwd: String,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Agent {
-    provider: String,
+fn valid_agent(agent: &Agent) -> bool {
+    let setting = |id: &str| {
+        id.len() <= 128
+            && id.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+    };
+    valid_slug(&agent.provider)
+        && agent.options.is_empty()
+        && agent.mode.as_deref().is_none_or(setting)
+        && agent.thinking_option_id.as_deref().is_none_or(setting)
+        && agent.model.as_deref().is_none_or(|id| {
+            id.len() <= 256
+                && id.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_./:@+".contains(&b))
+                && id.split('/').all(|part| !matches!(part, "" | "." | ".."))
+        })
 }
 
 #[derive(Deserialize)]
@@ -318,7 +334,7 @@ fn install_spec(
         daemon: grant.daemon.clone(),
         workspace,
         cwd: grant.cwd.clone(),
-        provider: hub.agents[&step.agent].provider.clone(),
+        agent: hub.agents[&step.agent].clone(),
         prompt: step.prompt.clone(),
         max_runtime: step
             .max_runtime
@@ -371,7 +387,7 @@ fn compile(bundle: &Bundle) -> Result<(Hub, Workflow), Issue> {
         || hub
             .agents
             .iter()
-            .any(|(name, a)| !valid_slug(name) || !valid_slug(&a.provider))
+            .any(|(name, a)| !valid_slug(name) || !valid_agent(a))
     {
         return Err(issue(
             json!(["files", HUB_FILE]),

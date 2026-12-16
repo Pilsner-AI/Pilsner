@@ -275,6 +275,22 @@ Use an organization `configure` credential and a JSON body with
 grant. Supply `.paseo/hub.yml` and one direct `.paseo/workflows/<slug>.yml`
 with one `manual.run` step and a plain prompt. Environment aliases, daemon,
 cwd and the step's provider must match the organization and project grants.
+Named agents may set `model`, `mode` and `thinkingOptionId` alongside
+`provider`. Each queued job keeps the settings of its installed revision.
+For example, this agent requires a connector that allows Codex, the
+`review` mode and the `high` thinking option:
+
+~~~yaml
+agents:
+  reviewer:
+    provider: codex
+    model: vendor/review
+    mode: review
+    thinkingOptionId: high
+~~~
+
+Use identifiers configured on the execution host. The validation endpoint
+checks their format and the provider grant, not the live model catalog.
 Other workflow shapes are rejected. The dry run creates no project, revision,
 workflow, or run. It is unavailable without a registry.
 

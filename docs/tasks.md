@@ -9,13 +9,13 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | --- | --- | --- | --- |
 | M5.16 Hub CLI | Pending | Coordinator | Local sign-in, interactive runs, guided mode selection, exact connector grants and restart passed. Qualify native providers, legacy workflows and live services. |
 | M5.03, M5.04 Hub enrollment | Pending | Coordinator | One-use tokens, permission revisions, job interruption, stale connector exit and lost replies passed on Linux. Qualify remote targets, upstream daemon socket and other OS credential stores. |
-| M5.05 Public API | Pending | Coordinator | Add provider-backed resource discovery and wider configuration support. Keep grants independent from catalog labels. |
+| M5.05 Public API | Pending | Coordinator | Project model, mode and thinking choices passed across revisions, restart and dispatch on SQLite and PostgreSQL. Provider-backed resource discovery remains open. |
 | M3.11, M9.02 Terminal response | Pending | Coordinator | Loaded browser DOM p95 33.9 ms and instrumented repeat 33.1 ms; all 2,020 deltas preserved on each. Qualify installed desktop presentation. |
 | M9.12 App branding | Pending | Coordinator | Approved glass assets passed 27 client checks and deterministic regeneration. Check native Windows/macOS packaging and Xcode compilation. |
 | M3.11 Terminal attention | Pending | Coordinator | Linux controlled PTYs and surviving worker passed. Verify installed provider hooks, other native platforms and OS notifications. |
 | M0.09 Dependency remediation | Active | Coordinator | At 725bfca, 40 alerts remain, 22 high from tar. Keep #67 and #40/#41 unmerged pending compatible parent and client upgrades. |
 | M3.18 Project icons | Pending | Coordinator | Automatic revision, cached absence, paired bytes, custom priority and restart passed. Verify larger trees, mobile UI and remaining formats. |
-| M9.10 Community export | Active | Coordinator | Export 40 at 5ee7e42 passed: 496 tests, 64 journeys and 6,713 source checksums. Repeat after fresh-home setup. |
+| M9.10 Community export | Active | Coordinator | Export 41 at e99881b passed: 497 tests, 65 journeys and 6,716 source checksums. Repeat after project provider controls. |
 | M2.01 Graphical project registration | Pending | Coordinator | Exact roots, concurrent registration, Git initialization and policy replay passed. Desktop folder dialog, other platforms and clone remain. |
 | M2.19, M3.18 Project settings | Pending | Coordinator | Linux Chromium and Rust checks passed. Verify mobile and other native platforms. |
 | M2.01 Project suggestions | Pending | Coordinator | Opt-in Unix Codex snapshot passed. Other providers, native catalogs and non-Unix hosts remain open. |
@@ -47,6 +47,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 ## Recently verified
 
+- M5.05: project provider settings, revision isolation, three SQLite contracts, real connector delivery and 18 PostgreSQL tests passed. See evidence/hub-bundle-options-01.log and evidence/hub-bundle-options-postgres-01.log.
 - M5.07, M5.16: 40 Rust tests and four journeys passed with exact mode and thinking grants. See evidence/hub-runtime-controls-01.log and evidence/hub-runtime-controls-02.log.
 - M5.16: a dropped response left exactly one POST. Explicit retry recovered the original receipt. See evidence/hub-run-retry-01.log and evidence/hub-run-retry-02.log.
 - M0.08: CI 49739943090 passed 10/10 at 5ee7e42, including the cross-browser-capable website test in its default Chromium configuration.

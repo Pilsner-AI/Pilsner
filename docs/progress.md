@@ -5,6 +5,18 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Project workflows retained model, mode and thinking settings through
+installation, dispatch and restart. A queued job kept its older revision's
+settings when a new revision was installed. Three SQLite contracts, the
+full Linux connector journey with synthetic Codex, strict Clippy and
+formatting passed, followed by 18 isolated PostgreSQL tests. The temporary
+engine was stopped. See hub-bundle-options-01.log and
+hub-bundle-options-postgres-01.log.
+
+At e99881b, Community export 41 passed 497 Rust tests with 20 opt-in
+skips, 65 offline journeys and 6,716 source checksums. See
+community-41-e99881b.log.
+
 Hub provider controls passed 40 Rust tests, strict Clippy, formatting and
 four CLI journeys. The wizard offered a cached mode and omitted explicit
 settings for the default choice. Missing either connector grant stopped
