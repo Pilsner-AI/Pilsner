@@ -8,6 +8,9 @@ pub(crate) enum Outcome {
         status: &'static str,
     },
     ProjectMissing,
+    ConfigurationMissing,
+    GrantChanged,
+    DaemonOffline,
     TriggerMissing,
     ConfigurationChanged,
     ActorForbidden,
@@ -16,6 +19,8 @@ pub(crate) enum Outcome {
 }
 
 pub(crate) struct Dispatch<'a> {
+    pub project: &'a str,
+    pub grants: &'a crate::project_grants::ProjectGrants,
     pub org: &'a str,
     pub auth: &'a str,
     pub name: &'a str,
@@ -31,19 +36,26 @@ impl Store {
     }
 
     pub(crate) fn public_manual_dispatch(&self, input: Dispatch<'_>) -> Result<Outcome> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
+        if Self::public_org_from(&tx, input.auth, "dispatch")? != input.org {
+            return Err(Fault::Unauthorized);
+        }
+        if !model::valid_slug(input.name)
+            || Self::trigger_head(&tx, input.org, input.name, "")?.is_none()
+        {
+            let outcome = Self::dispatch_project(&tx, &input)?;
+            tx.commit()?;
+            return Ok(outcome);
+        }
         let Dispatch {
             org,
-            auth,
             name,
             expected,
             delivery,
             event,
+            ..
         } = input;
-        let mut conn = self.lock()?;
-        let tx = conn.transaction()?;
-        if Self::public_org_from(&tx, auth, "dispatch")? != org {
-            return Err(Fault::Unauthorized);
-        }
         // Prefixes containing ':' cannot occur in a native trigger name.
         let route = format!("public-manual:{name}");
         let delivery = base16ct::lower::encode_string(&digest(delivery));
@@ -118,7 +130,7 @@ impl Store {
     }
 }
 
-fn outcome(receipt: String, run: String, state: &str) -> Result<Outcome> {
+pub(super) fn outcome(receipt: String, run: String, state: &str) -> Result<Outcome> {
     let status = match state {
         "queued" | "leased" | "running" => "running",
         "succeeded" => "succeeded",

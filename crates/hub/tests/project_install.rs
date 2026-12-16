@@ -7,7 +7,7 @@ use pilsner_hub::{
     http::{AppState, router_with_project_grants},
     ingress::NativeIngress,
     project_grants::ProjectGrants,
-    store::{Report, Store, now_ms},
+    store::{Job, NewCredential, Report, Store, now_ms},
 };
 use serde_json::{Value, json};
 use std::path::Path;
@@ -110,6 +110,24 @@ fn manual(version: &Value, delivery: &str) -> Value {
         "actor":"fixture-user","deliveryKey":delivery,"input":null})
 }
 
+async fn claim(app: &Router, worker: &NewCredential) -> Option<Job> {
+    let result = app
+        .clone()
+        .oneshot(
+            Request::post(format!("/v1/workers/{}/claim", worker.id))
+                .header(header::AUTHORIZATION, format!("Bearer {}", worker.token))
+                .header("x-pilsner-project-binding", "1")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.status(), StatusCode::OK);
+    let body: Value =
+        serde_json::from_slice(&to_bytes(result.into_body(), 128 * 1024).await.unwrap()).unwrap();
+    serde_json::from_value(body["job"].clone()).unwrap()
+}
+
 async fn assert_project_install(open: impl Fn() -> Store) {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("grants.json");
@@ -180,13 +198,15 @@ async fn assert_project_install(open: impl Fn() -> Store) {
         )
         .unwrap();
     for worker in [&wrong_daemon, &wrong_workspace] {
-        assert!(
-            store
-                .claim(&worker.id, &worker.token, now_ms())
-                .unwrap()
-                .is_none()
-        );
+        assert!(claim(&app, worker).await.is_none());
     }
+    // A poll from a legacy connector is not proof it checks a project binding.
+    assert!(
+        store
+            .claim(&correct.id, &correct.token, now_ms())
+            .unwrap()
+            .is_none()
+    );
     expect_error(
         request(
             &app,
@@ -198,12 +218,7 @@ async fn assert_project_install(open: impl Fn() -> Store) {
         StatusCode::CONFLICT,
         "daemon_offline",
     );
-    assert!(
-        store
-            .claim(&correct.id, &correct.token, now_ms())
-            .unwrap()
-            .is_none()
-    );
+    assert!(claim(&app, &correct).await.is_none());
 
     let input = manual(&first["versionId"], "delivery-one");
     assert_eq!(
@@ -280,21 +295,21 @@ async fn assert_project_install(open: impl Fn() -> Store) {
     assert_ne!(second_run.1["triggerRunId"], outcome["triggerRunId"]);
 
     for worker in [&wrong_daemon, &wrong_workspace] {
-        assert!(
-            store
-                .claim(&worker.id, &worker.token, now_ms())
-                .unwrap()
-                .is_none()
-        );
+        assert!(claim(&app, worker).await.is_none());
     }
+    // A legacy connector does not enforce the operator's cwd binding.
+    assert!(
+        store
+            .claim(&correct.id, &correct.token, now_ms())
+            .unwrap()
+            .is_none()
+    );
     for (payload, prompt) in [
         (&outcome, "Revision one fixture"),
         (&second_run.1, "Revision two fixture"),
     ] {
-        let job = store
-            .claim(&correct.id, &correct.token, now_ms())
-            .unwrap()
-            .unwrap();
+        let job = claim(&reopened, &correct).await.unwrap();
+        assert_eq!(job.expected_cwd.as_deref(), Some("/workspace/payments"));
         assert_eq!(job.run_id, payload["triggerRunId"]);
         assert_eq!(job.workspace, WORKSPACE);
         assert_eq!(job.agent.provider, "codex");
@@ -337,6 +352,66 @@ async fn assert_project_install(open: impl Fn() -> Store) {
         outcome["providerEventReceiptId"]
     );
     assert_eq!(replay.1["workflowStatus"], "succeeded");
+
+    expect_error(
+        request(
+            &reopened,
+            MANUAL,
+            &dispatch,
+            Some(manual(&second["versionId"], "legacy-poll")),
+        )
+        .await,
+        StatusCode::CONFLICT,
+        "daemon_offline",
+    );
+    assert!(claim(&reopened, &correct).await.is_none());
+
+    // A queued job is still subject to the operator grant at pickup.
+    let queued = request(
+        &reopened,
+        MANUAL,
+        &dispatch,
+        Some(manual(&second["versionId"], "revoked-before-claim")),
+    )
+    .await;
+    assert_eq!(queued.0, StatusCode::OK);
+    assert!(claim(&changed_grants, &correct).await.is_none());
+    assert!(claim(&reopened, &correct).await.is_none());
+    let interrupted = request(
+        &reopened,
+        MANUAL,
+        &dispatch,
+        Some(manual(&second["versionId"], "revoked-before-claim")),
+    )
+    .await;
+    assert_eq!(interrupted.1["triggerRunId"], queued.1["triggerRunId"]);
+    assert_eq!(interrupted.1["workflowStatus"], "failed");
+
+    // Internal execution keys must never be callable as standalone triggers.
+    let direct = store.ingest(
+        &org,
+        Some("project:payments"),
+        "private-route",
+        pilsner_hub::model::Event::manual(
+            Some("fixture-user".into()),
+            String::new(),
+            Default::default(),
+        ),
+    );
+    assert!(matches!(direct, Err(pilsner_hub::store::Fault::NotFound)));
+    let broadcast = store
+        .ingest(
+            &org,
+            None,
+            "all-rules",
+            pilsner_hub::model::Event::manual(
+                Some("fixture-user".into()),
+                String::new(),
+                Default::default(),
+            ),
+        )
+        .unwrap();
+    assert!(broadcast.run_ids.is_empty());
 
     // An organization trigger of the same name wins over the project revision.
     let standalone = "name: deploy\non:\n  manual.run: {}\nrun:\n  target: { workspace: ws_0123456789abcdef0123456789abcdef }\n  agent: { provider: codex }\n  prompt: Standalone fixture\n";

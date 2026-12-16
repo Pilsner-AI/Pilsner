@@ -12,7 +12,7 @@ use crate::{
     },
 };
 use axum::{
-    Json,
+    Extension, Json,
     body::{Body, to_bytes},
     extract::State,
     http::{Request, StatusCode, header},
@@ -37,7 +37,11 @@ fn valid(value: &str, max: usize) -> bool {
     !value.is_empty() && value.chars().count() <= max && !value.chars().any(char::is_control)
 }
 
-pub(super) async fn dispatch(State(state): State<AppState>, request: Request<Body>) -> Response {
+pub(super) async fn dispatch(
+    State(state): State<AppState>,
+    Extension(grants): Extension<crate::project_grants::ProjectGrants>,
+    request: Request<Body>,
+) -> Response {
     let (parts, body) = request.into_parts();
     let id = correlation(&parts.headers);
     let auth = match bearer(&parts.headers) {
@@ -128,6 +132,8 @@ pub(super) async fn dispatch(State(state): State<AppState>, request: Request<Bod
     };
     let result = background(move || {
         let outcome = state.store.public_manual_dispatch(Dispatch {
+            grants: &grants,
+            project: input.project_slug.trim(),
             org: &org,
             auth: &auth,
             name: &name,
@@ -162,6 +168,24 @@ pub(super) async fn dispatch(State(state): State<AppState>, request: Request<Bod
             "project_not_found",
             "Project not found",
             "No active project with that slug exists in the credential's organization.",
+        ),
+        Ok((Outcome::ConfigurationMissing, _, _)) => (
+            StatusCode::NOT_FOUND,
+            "configuration_not_found",
+            "Configuration not found",
+            "The requested configuration revision is not available.",
+        ),
+        Ok((Outcome::DaemonOffline, _, _)) => (
+            StatusCode::CONFLICT,
+            "daemon_offline",
+            "Daemon offline",
+            "The selected daemon is not connected. Reconnect it before retrying.",
+        ),
+        Ok((Outcome::GrantChanged, _, _)) => (
+            StatusCode::FORBIDDEN,
+            "project_grant_changed",
+            "Project grant changed",
+            "The selected configuration no longer matches the operator's grant.",
         ),
         Ok((Outcome::TriggerMissing, _, _)) => (
             StatusCode::NOT_FOUND,

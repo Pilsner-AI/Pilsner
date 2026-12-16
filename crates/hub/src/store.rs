@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 pub(crate) mod activity;
 mod events;
+pub(crate) mod projects;
 pub(crate) mod public_manual;
 pub(crate) use events::provider_source;
 
@@ -30,7 +31,7 @@ type ExistingLease = (
     bool,
 );
 pub const LEASE_MS: i64 = 30_000;
-const VERSION: i64 = 6;
+const VERSION: i64 = 7;
 const WEBHOOK_LIMIT: i64 = 60;
 const SCOPES: [&str; 4] = ["configure", "dispatch", "workers", "activity"];
 
@@ -140,6 +141,8 @@ pub(crate) struct PublicTrigger {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Job {
     pub run_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_cwd: Option<String>,
     pub lease_token: String,
     pub workspace: String,
     pub agent: Agent,
@@ -252,7 +255,10 @@ impl Store {
             }
             if version < 6 {
                 migrate_trigger_ids(&migration)?;
-                migration.batch("PRAGMA user_version = 6")?;
+            }
+            if version < 7 {
+                migration.batch(include_str!("project_revisions.sql"))?;
+                migration.batch("PRAGMA user_version = 7")?;
             }
         } else {
             // Schema installation can flush many new relations. Keep the
@@ -286,6 +292,9 @@ impl Store {
             }
             if version < 6 {
                 migrate_trigger_ids(&migration)?;
+            }
+            if version < 7 {
+                migration.batch(include_str!("project_revisions.sql"))?;
                 migration.execute(
                     "UPDATE pilsner_hub_schema_version SET version=?1 WHERE singleton=TRUE",
                     params![VERSION],
@@ -469,7 +478,7 @@ impl Store {
         }
         // A revoked worker cannot report old jobs. An in-flight execution might already have
         // caused side effects, so do not move it onto a different machine.
-        tx.execute("UPDATE runs SET state='interrupted',status_changed_ms=?2,details='worker revoked' WHERE worker=?1 AND state IN ('leased','running')", params![worker,now])?;
+        tx.execute("UPDATE runs SET state='interrupted',status_changed_ms=?2,details='worker revoked' WHERE worker=?1 AND state IN ('queued','leased','running')", params![worker,now])?;
         audit(&tx, org, "revoke_worker", worker, now)?;
         tx.commit()?;
         Ok(())
@@ -630,7 +639,7 @@ impl Store {
         let conn = self.lock()?;
         require_org(&conn, org)?;
         Ok(conn.query("SELECT t.name,t.active_revision,t.enabled,r.authored FROM triggers t JOIN trigger_revisions r
-            ON r.org=t.org AND r.name=t.name AND r.version=t.active_revision WHERE t.org=?1 ORDER BY t.name",
+            ON r.org=t.org AND r.name=t.name AND r.version=t.active_revision WHERE t.org=?1 AND t.name NOT LIKE 'project:%' ORDER BY t.name",
             params![org], |r| Ok(TriggerRevision { name: r.get(0)?, version: r.get(1)?, enabled: r.get(2)?, authored: r.get(3)? }))?)
     }
 
@@ -644,7 +653,7 @@ impl Store {
         Ok(conn.query(
             "SELECT t.public_id,t.name,t.enabled,r.authored FROM triggers t
              JOIN trigger_revisions r ON r.org=t.org AND r.name=t.name AND r.version=t.active_revision
-             WHERE t.org=?1 AND t.name>?2 ORDER BY t.name LIMIT ?3",
+             WHERE t.org=?1 AND t.name>?2 AND t.name NOT LIKE 'project:%' ORDER BY t.name LIMIT ?3",
             params![org, after, limit],
             |row| Ok(PublicTrigger {
                 id: row.get(0)?,
@@ -780,20 +789,43 @@ impl Store {
     }
 
     pub fn claim(&self, worker: &str, auth: &str, now: i64) -> Result<Option<Job>> {
+        self.claim_with_projects(worker, auth, now, None)
+    }
+
+    pub(crate) fn claim_with_projects(
+        &self,
+        worker: &str,
+        auth: &str,
+        now: i64,
+        grants: Option<&crate::project_grants::ProjectGrants>,
+    ) -> Result<Option<Job>> {
         let mut conn = self.lock()?;
         let tx = conn.transaction()?;
         let (org, workspaces) = worker_grant(&tx, worker, auth)?;
         expire(&tx, now)?;
+        if grants.is_some() {
+            tx.execute(
+                "INSERT INTO project_worker_presence(worker,last_poll_ms) VALUES(?1,?2)
+                 ON CONFLICT(worker) DO UPDATE SET last_poll_ms=excluded.last_poll_ms",
+                params![worker, now],
+            )?;
+        } else {
+            tx.execute(
+                "DELETE FROM project_worker_presence WHERE worker=?1",
+                params![worker],
+            )?;
+        }
         tx.execute(
             "UPDATE workers SET last_seen_ms=?2 WHERE id=?1",
             params![worker, now],
         )?;
         // Jobs never move to a different daemon once claimed. The pinned worker may recover
         // an expired lease and must remember the stable run ID before sending the prompt.
-        let mut result: Option<Job> = tx.query_row(
+        let mut result = tx.query_row(
             "SELECT r.id,r.workspace,r.agent,r.prompt,r.deadline_ms,r.attempts,
                  CASE WHEN r.state='queued' AND p.state='succeeded' AND pw.id IS NOT NULL
-                      AND p.session_available=TRUE THEN p.local_agent_id ELSE r.resume_agent_id END
+                      AND p.session_available=TRUE THEN p.local_agent_id ELSE r.resume_agent_id END,
+                 r.trigger_name LIKE 'project:%'
              FROM runs r
              LEFT JOIN runs p ON r.continue_session=TRUE AND p.run_order=(
                SELECT q.run_order FROM runs q WHERE q.org=r.org AND q.trigger_name=r.trigger_name
@@ -801,24 +833,35 @@ impl Store {
              )
              LEFT JOIN workers pw ON pw.id=p.worker AND pw.revoked_ms IS NULL
              WHERE r.org=?1 AND r.workspace IN (SELECT value FROM json_each(?2))
+               AND (r.trigger_name NOT LIKE 'project:%' OR (?5 AND r.worker=?3))
                AND ((r.state='queued'
                  AND (p.state IS NULL OR p.state NOT IN ('queued','leased','running'))
                  AND (p.state IS DISTINCT FROM 'succeeded' OR p.session_available=FALSE OR pw.id IS NULL OR pw.id=?3))
                  OR (r.state IN ('leased','running') AND r.worker=?3 AND r.lease_until_ms<=?4))
              ORDER BY CASE WHEN r.state='queued' THEN 1 ELSE 0 END,r.run_order LIMIT 1",
-            params![org,workspaces,worker,now], |r| Ok((
-              r.get::<String>(0)?,r.get::<String>(1)?,r.get::<String>(2)?,r.get::<String>(3)?,r.get::<i64>(4)?,r.get::<i64>(5)?,r.get::<Option<String>>(6)?
+            params![org,workspaces,worker,now,grants.is_some()], |r| Ok((
+              r.get::<String>(0)?,r.get::<String>(1)?,r.get::<String>(2)?,r.get::<String>(3)?,r.get::<i64>(4)?,r.get::<i64>(5)?,r.get::<Option<String>>(6)?,r.get::<bool>(7)?
             ))
-        ).optional()?.map(|(run_id,workspace,agent,prompt,deadline_ms,attempts,agent_id)| -> Result<Job> {
-            Ok(Job{run_id,workspace,agent:serde_json::from_str(&agent)?,prompt,deadline_ms,
-                lease_token:token(),attempt:attempts+1,agent_id})
+        ).optional()?.map(|(run_id,workspace,agent,prompt,deadline_ms,attempts,agent_id,project)| -> Result<_> {
+            Ok((Job{run_id,expected_cwd:None,workspace,agent:serde_json::from_str(&agent)?,prompt,deadline_ms,
+                lease_token:token(),attempt:attempts+1,agent_id},project))
         }).transpose()?;
-        if let Some(job) = result.as_mut() {
+        if let Some((job, project)) = result.as_mut() {
+            if *project {
+                let binding = projects::for_run(&tx, &org, &job.run_id)?.ok_or(Fault::Internal)?;
+                if !grants.is_some_and(|g| binding.permits_job(g, &org, job)) {
+                    tx.execute("UPDATE runs SET state='interrupted',status_changed_ms=?2,lease_verifier=NULL,lease_until_ms=NULL WHERE id=?1",params![job.run_id,now])?;
+                    audit(&tx, &org, "project_grant_changed", &job.run_id, now)?;
+                    tx.commit()?;
+                    return Ok(None);
+                }
+                job.expected_cwd = Some(binding.cwd);
+            }
             tx.execute("UPDATE runs SET state='leased',worker=?2,lease_verifier=?3,lease_until_ms=?4,attempts=?5,status_changed_ms=?6,resume_agent_id=?7 WHERE id=?1",
                 params![job.run_id,worker,digest(&job.lease_token).as_slice(),(now+LEASE_MS).min(job.deadline_ms),job.attempt,now,job.agent_id])?;
         }
         tx.commit()?;
-        Ok(result)
+        Ok(result.map(|(job, _)| job))
     }
 
     pub fn report(
@@ -1096,6 +1139,9 @@ fn expire(conn: &Connection, now: i64) -> Result<()> {
 }
 
 fn active_trigger(conn: &Connection, org: &str, name: &str) -> Result<Option<(i64, Trigger)>> {
+    if name.starts_with("project:") {
+        return Ok(None);
+    }
     conn.query_row("SELECT t.active_revision,r.compiled FROM triggers t JOIN trigger_revisions r
         ON r.org=t.org AND r.name=t.name AND r.version=t.active_revision WHERE t.org=?1 AND t.name=?2",
         params![org,name], |r| Ok((r.get::<i64>(0)?,r.get::<String>(1)?))
@@ -1185,7 +1231,7 @@ fn admit_with_reply(
         vec![(revision, trigger)]
     } else {
         tx.query("SELECT t.active_revision,r.compiled FROM triggers t JOIN trigger_revisions r
-            ON t.org=r.org AND t.name=r.name AND t.active_revision=r.version WHERE t.org=?1 AND t.enabled=TRUE ORDER BY t.name",
+            ON t.org=r.org AND t.name=r.name AND t.active_revision=r.version WHERE t.org=?1 AND t.enabled=TRUE AND t.name NOT LIKE 'project:%' ORDER BY t.name",
             params![org], |r| Ok((r.get::<i64>(0)?, r.get::<String>(1)?)))?
             .into_iter()
             .map(|(v, data)| Ok((v, serde_json::from_str(&data)?)))

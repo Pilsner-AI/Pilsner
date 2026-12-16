@@ -1,0 +1,257 @@
+//! Installed project workflows are never matched by organization-wide intake.
+use super::*;
+use crate::project_grants::ProjectGrants;
+use public_manual::{Dispatch, Outcome};
+
+pub(crate) struct Install {
+    pub project: String,
+    pub trigger: String,
+    pub environment: String,
+    pub daemon: String,
+    pub workspace: String,
+    pub cwd: String,
+    pub provider: String,
+    pub prompt: String,
+    pub max_runtime: String,
+    pub authored: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct InstalledProject {
+    project_slug: String,
+    version_id: String,
+    version: i64,
+    active: bool,
+}
+
+pub(super) struct Binding {
+    project: String,
+    environment: String,
+    daemon: String,
+    workspace: String,
+    pub cwd: String,
+    provider: String,
+    workflow: String,
+}
+
+impl Binding {
+    pub fn permits_job(&self, grants: &ProjectGrants, org: &str, job: &Job) -> bool {
+        self.workspace == job.workspace
+            && self.provider == job.agent.provider
+            && self.permits(grants, org)
+    }
+    fn read(row: database::Row<'_>) -> database::Result<Self> {
+        Ok(Self {
+            project: row.get(0)?,
+            environment: row.get(1)?,
+            daemon: row.get(2)?,
+            workspace: row.get(3)?,
+            cwd: row.get(4)?,
+            provider: row.get(5)?,
+            workflow: row.get(6)?,
+        })
+    }
+
+    pub fn permits(&self, grants: &ProjectGrants, org: &str) -> bool {
+        grants
+            .get(org, &self.project)
+            .and_then(|p| p.environments.get(&self.environment))
+            .is_some_and(|grant| {
+                grant.daemon == self.daemon
+                    && grant.cwd == self.cwd
+                    && grant.workspace_id.as_ref() == Some(&self.workspace)
+                    && grant.providers.contains(&self.provider)
+            })
+    }
+
+    fn matches(&self, source: &Install) -> bool {
+        self.environment == source.environment
+            && self.daemon == source.daemon
+            && self.workspace == source.workspace
+            && self.cwd == source.cwd
+            && self.provider == source.provider
+            && self.workflow == source.trigger
+    }
+}
+
+pub(super) fn for_run(conn: &Connection, org: &str, run: &str) -> Result<Option<Binding>> {
+    Ok(conn
+        .query_row(
+            "SELECT p.project,p.environment,p.daemon,p.workspace,p.cwd,p.provider,p.workflow
+        FROM project_revisions p JOIN runs r ON r.org=p.org AND r.trigger_name=p.runtime_name
+         AND r.trigger_revision=p.version WHERE r.org=?1 AND r.id=?2",
+            params![org, run],
+            Binding::read,
+        )
+        .optional()?)
+}
+
+fn binding(conn: &Connection, org: &str, project: &str, version: i64) -> Result<Binding> {
+    Ok(conn.query_row(
+        "SELECT project,environment,daemon,workspace,cwd,provider,workflow
+        FROM project_revisions WHERE org=?1 AND project=?2 AND version=?3",
+        params![org, project, version],
+        Binding::read,
+    )?)
+}
+
+impl Store {
+    pub(super) fn dispatch_project(tx: &Transaction<'_>, input: &Dispatch<'_>) -> Result<Outcome> {
+        let org = input.org;
+        if input.grants.get(org, input.project).is_none() {
+            return Ok(Outcome::ProjectMissing);
+        }
+        let name = format!("project:{}", input.project);
+        let Some(head) = Self::trigger_head(tx, org, &name, "")? else {
+            return Ok(Outcome::ConfigurationMissing);
+        };
+        let route = format!("project-manual:{}:{}", input.project, input.name);
+        let delivery = base16ct::lower::encode_string(&digest(input.delivery));
+        let original=tx.query_row("SELECT t.id,t.request,r.id,r.trigger_revision,r.state
+            FROM receipts t JOIN runs r ON t.org=r.org AND t.id=r.receipt
+            WHERE t.org=?1 AND t.route=?2 AND t.source='manual.run' AND t.delivery_key=?3 AND r.trigger_name=?4",
+            params![org,route,delivery,name], |row|Ok((row.get::<String>(0)?,row.get::<String>(1)?,row.get::<String>(2)?,row.get::<i64>(3)?,row.get::<String>(4)?))).optional()?;
+        let version = original.as_ref().map_or(head.version, |o| o.3);
+        let bound = binding(tx, org, input.project, version)?;
+        if !bound.permits(input.grants, org) {
+            return Ok(Outcome::GrantChanged);
+        }
+        if bound.workflow != input.name {
+            return Ok(Outcome::TriggerMissing);
+        }
+        if input
+            .expected
+            .is_some_and(|guard| guard != revision_id(&head.id, version))
+        {
+            return Ok(Outcome::ConfigurationChanged);
+        }
+        let body = serde_json::to_string(&input.event)?;
+        if let Some((receipt, previous, run, _, state)) = original {
+            if previous != body {
+                return Ok(Outcome::Conflict);
+            }
+            return public_manual::outcome(receipt, run, &state);
+        }
+        let now = now_ms();
+        let worker = tx
+            .query_row(
+                "SELECT w.id,w.workspaces FROM workers w JOIN project_worker_presence p
+                 ON p.worker=w.id WHERE w.org=?1 AND w.name=?2 AND w.revoked_ms IS NULL AND p.last_poll_ms>=?3",
+                params![org, bound.daemon, now - 60_000],
+                |row| Ok((row.get::<String>(0)?, row.get::<String>(1)?)),
+            )
+            .optional()?;
+        let Some((worker, allowed)) = worker else {
+            return Ok(Outcome::DaemonOffline);
+        };
+        if !serde_json::from_str::<BTreeSet<String>>(&allowed)?.contains(&bound.workspace) {
+            return Ok(Outcome::GrantChanged);
+        }
+        let trigger: Trigger = serde_json::from_str(&head.compiled)?;
+        let Ok(prompt) = trigger.render(&input.event) else {
+            return Ok(Outcome::InvalidInput);
+        };
+        if trigger.run.target.workspace != bound.workspace
+            || trigger.run.agent.provider != bound.provider
+            || trigger.name != name
+            || !trigger.matches(&input.event)
+        {
+            return Err(Fault::Internal);
+        }
+        let receipt = id();
+        let run = id();
+        let deadline = now + model::runtime_ms(&trigger.run.max_runtime).map_err(Fault::Invalid)?;
+        tx.execute(
+            "INSERT INTO receipts(id,org,source,route,delivery_key,received_ms,request)
+            VALUES(?1,?2,'manual.run',?3,?4,?5,?6)",
+            params![receipt, org, route, delivery, now, body],
+        )?;
+        tx.execute("INSERT INTO runs(id,org,receipt,trigger_name,trigger_revision,workspace,agent,prompt,state,
+            created_ms,deadline_ms,status_changed_ms,worker,continue_session,run_order)
+            VALUES(?1,?2,?3,?4,?5,?6,?7,?8,'queued',?9,?10,?9,?11,FALSE,
+                (SELECT COALESCE(MAX(run_order),0)+1 FROM runs))",
+            params![run,org,receipt,name,version,bound.workspace,serde_json::to_string(&trigger.run.agent)?,prompt,now,deadline,worker])?;
+        audit(tx, org, "project_dispatch", &run, now)?;
+        public_manual::outcome(receipt, run, "queued")
+    }
+
+    pub(crate) fn install_project(
+        &self,
+        org: &str,
+        auth: &str,
+        source: Install,
+    ) -> Result<InstalledProject> {
+        let mut db = self.lock()?;
+        let tx = db.transaction()?;
+        if Self::public_org_from(&tx, auth, "configure")? != org {
+            return Err(Fault::Unauthorized);
+        }
+        let name = format!("project:{}", source.project);
+        let head = Self::trigger_head(&tx, org, &name, &source.authored)?;
+        let reply = |key: &str, version| InstalledProject {
+            project_slug: source.project.clone(),
+            version_id: revision_id(key, version).to_string(),
+            version,
+            active: true,
+        };
+        if let Some(old) = &head
+            && old.same_document
+            && binding(&tx, org, &source.project, old.version)?.matches(&source)
+        {
+            return Ok(reply(&old.id, old.version));
+        }
+        // An unguarded retry of an older revision must not silently roll back edits.
+        if tx.query_row("SELECT 1 FROM trigger_revisions WHERE org=?1 AND name=?2 AND authored=?3 AND version<>?4 LIMIT 1",
+            params![org,name,source.authored,head.as_ref().map_or(0,|h|h.version)], |_|Ok(())).optional()?.is_some() {
+            return Err(Fault::Conflict("stale configuration".into()));
+        }
+        let trigger = Trigger {
+            name,
+            enabled: true,
+            on: BTreeMap::from([("manual.run".into(), model::EventRule::default())]),
+            inputs: BTreeMap::new(),
+            run: model::RunSpec {
+                target: model::Target {
+                    workspace: source.workspace.clone(),
+                },
+                agent: Agent {
+                    provider: source.provider.clone(),
+                    model: None,
+                    mode: None,
+                    thinking_option_id: None,
+                    options: Default::default(),
+                },
+                prompt: source.prompt,
+                max_runtime: source.max_runtime,
+                reply: false,
+                continuation: model::Continuation::New,
+            },
+        };
+        trigger
+            .render(&Event::manual(None, String::new(), BTreeMap::new()))
+            .map_err(Fault::Invalid)?;
+        let (version, key) =
+            Self::save_trigger_revision(&tx, org, &trigger, &source.authored, head)?;
+        tx.execute(
+            "INSERT INTO project_revisions
+            (org,project,version,runtime_name,workflow,environment,daemon,workspace,cwd,provider)
+            VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+            params![
+                org,
+                source.project,
+                version,
+                trigger.name,
+                source.trigger,
+                source.environment,
+                source.daemon,
+                source.workspace,
+                source.cwd,
+                source.provider
+            ],
+        )?;
+        audit(&tx, org, "install_project", &source.project, now_ms())?;
+        tx.commit()?;
+        Ok(reply(&key, version))
+    }
+}

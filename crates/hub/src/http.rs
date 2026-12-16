@@ -611,10 +611,19 @@ async fn replay_event(
 async fn worker_claim(
     State(s): State<AppState>,
     Path(id): Path<String>,
+    Extension(grants): Extension<ProjectGrants>,
     h: HeaderMap,
 ) -> Result<impl IntoResponse, Fault> {
     background(move || {
-        let job = s.store.claim(&id, bearer(&h)?, store::now_ms())?;
+        let verified = h
+            .get("x-pilsner-project-binding")
+            .is_some_and(|value| value == "1");
+        let job = s.store.claim_with_projects(
+            &id,
+            bearer(&h)?,
+            store::now_ms(),
+            verified.then_some(&grants),
+        )?;
         Ok(Json(json!({"job":job})))
     })
     .await
