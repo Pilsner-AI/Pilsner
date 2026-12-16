@@ -10,8 +10,8 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
-    fs::{self, OpenOptions},
-    path::Path,
+    fs::{self, File, OpenOptions, TryLockError},
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -100,6 +100,7 @@ struct OwnerState {
 
 pub struct Registry {
     db: Arc<Mutex<Connection>>,
+    private_dir: PathBuf,
 }
 
 pub(crate) struct Observation {
@@ -234,6 +235,51 @@ fn private_database(info: &fs::Metadata) -> Result<()> {
         );
     }
     Ok(())
+}
+
+fn registration_lock(private_dir: &Path) -> Result<File> {
+    let directory = fs::symlink_metadata(private_dir)?;
+    private_directory(&directory)?;
+    let path = private_dir.join("registry-registration.lock");
+    let mut create = OpenOptions::new();
+    create.read(true).write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        create.mode(0o600);
+    }
+    let file = match create.open(&path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            private_database(&fs::symlink_metadata(&path)?)?;
+            OpenOptions::new().read(true).write(true).open(&path)?
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let opened = file.metadata()?;
+    let named = fs::symlink_metadata(&path)?;
+    private_database(&opened)?;
+    private_database(&named)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        ensure!(
+            opened.ino() == named.ino()
+                && opened.dev() == named.dev()
+                && opened.nlink() == 1
+                && opened.uid() == directory.uid(),
+            "invalid host registration lock file"
+        );
+    }
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(TryLockError::WouldBlock) => {
+            anyhow::bail!(
+                "another host registration is in progress; retry with the same invitation"
+            )
+        }
+        Err(TryLockError::Error(error)) => Err(error.into()),
+    }
 }
 
 fn initialize(db: &mut Connection, schema: &str) -> Result<()> {
@@ -533,6 +579,7 @@ impl Registry {
         tx.commit()?;
         Ok(Self {
             db: Arc::new(Mutex::new(db)),
+            private_dir: private_dir.canonicalize()?,
         })
     }
 
@@ -676,6 +723,11 @@ impl Registry {
         check_label(label)?;
         let invite = Invitation::decode(token)?;
         ensure!(invite.expires > now()?, "invitation has expired");
+        // Keep this inode in place. The OS releases its lock on close or process exit,
+        // and no SQLite transaction needs to live across redemption.
+        let directory = self.private_dir.clone();
+        let _admission =
+            tokio::task::spawn_blocking(move || registration_lock(&directory)).await??;
         {
             let db = lock(&self.db)?;
             check_registration(&db, &invite, new_metadata.is_some())?;
@@ -827,6 +879,62 @@ fn check_registration(db: &Connection, invite: &Invitation, new_only: bool) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "spawned by registration_lock_survives_process_exit"]
+    fn registration_lock_child() {
+        use std::io::Write;
+        let dir = std::env::var_os("PILSNER_TEST_HOST_REGISTRY").unwrap();
+        let _lock = registration_lock(Path::new(&dir)).unwrap();
+        let mut out = std::io::stdout().lock();
+        writeln!(out, "REGISTRATION_LOCK_READY").unwrap();
+        out.flush().unwrap();
+        drop(out);
+        loop {
+            std::thread::park();
+        }
+    }
+
+    #[tokio::test]
+    async fn registration_lock_survives_process_exit() {
+        use tokio::io::{AsyncBufReadExt, BufReader};
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("registry");
+        let _registry = Registry::open(&dir).unwrap();
+        let mut child = tokio::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                "state::tests::registration_lock_child",
+                "--nocapture",
+            ])
+            .env("PILSNER_TEST_HOST_REGISTRY", &dir)
+            .stdout(std::process::Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let stdout = BufReader::new(child.stdout.take().unwrap());
+        let mut lines = stdout.lines();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while let Some(line) = lines.next_line().await.unwrap() {
+                if line == "REGISTRATION_LOCK_READY" {
+                    return;
+                }
+            }
+            panic!("child exited before acquiring registration lock")
+        })
+        .await
+        .unwrap();
+        let competing = registration_lock(&dir).unwrap_err();
+        assert!(
+            competing
+                .to_string()
+                .contains("another host registration is in progress")
+        );
+        child.kill().await.unwrap();
+        assert!(dir.join("registry-registration.lock").is_file());
+        assert!(registration_lock(&dir).is_ok());
+    }
 
     #[test]
     fn directory_reads_legacy_registry_without_writing_or_fetching_connection_details() {

@@ -1,11 +1,16 @@
+use axum::{
+    extract::Request,
+    middleware::{self, Next},
+};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use pilsner_host_links::{
-    Operation, Owner, Reachability, Registry, RelayEndpoint, RelayHost, RequestContext, Scope,
+    MetadataPatch, Operation, Owner, Reachability, Registry, RelayEndpoint, RelayHost,
+    RequestContext, Scope,
 };
 use serde_json::{Value, json};
 use std::{
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
     time::Duration,
@@ -56,12 +61,111 @@ impl Running {
 }
 
 async fn relay() -> (RelayEndpoint, JoinHandle<()>) {
+    serve_relay(pilsner_relay::relay()).await
+}
+
+async fn serve_relay(router: axum::Router) -> (RelayEndpoint, JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let task = tokio::spawn(async move {
-        axum::serve(listener, pilsner_relay::relay()).await.unwrap();
+        axum::serve(listener, router).await.unwrap();
     });
     (RelayEndpoint::parse(&format!("ws://{addr}")).unwrap(), task)
+}
+
+#[tokio::test]
+async fn overlapping_add_does_not_redeem_the_second_invitation() {
+    let (entered, wait_for_first) = oneshot::channel();
+    let (resume, paused) = oneshot::channel();
+    let gate = Arc::new(Mutex::new(Some((entered, paused))));
+    let app = pilsner_relay::relay().layer(middleware::from_fn(move |req: Request, next: Next| {
+        let gate = gate.clone();
+        async move {
+            if req
+                .uri()
+                .query()
+                .is_some_and(|query| query.split('&').any(|pair| pair == "role=client"))
+            {
+                let first = gate.lock().unwrap().take();
+                if let Some((entered, paused)) = first {
+                    entered.send(()).unwrap();
+                    paused.await.unwrap();
+                }
+            }
+            next.run(req).await
+        }
+    }));
+    let (endpoint, relay) = serve_relay(app).await;
+    let root = TempDir::new().unwrap();
+    let path = root.path().join("registry");
+    let owner = Owner::open(&root.path().join("owner"), "srv_overlap").unwrap();
+    let service = Running::start(owner.clone(), endpoint.clone(), Arc::default());
+    let invite = |scope| {
+        owner
+            .invite(&endpoint, scope, Duration::from_secs(600))
+            .unwrap()
+    };
+    let first_token = invite(Scope::Observe);
+    let second_token = invite(Scope::Interact);
+    let first = Registry::open(&path).unwrap();
+    let second = Registry::open(&path).unwrap();
+    let add = tokio::spawn(async move {
+        first
+            .add(
+                &first_token,
+                "first",
+                Some("First"),
+                MetadataPatch::default(),
+            )
+            .await
+    });
+    timeout(Duration::from_secs(5), wait_for_first)
+        .await
+        .unwrap()
+        .unwrap();
+
+    // A writer can still use the SQLite database while redemption is paused.
+    assert!(!second.remove("srv_unknown").unwrap());
+    let busy = second
+        .add(&second_token, "second", None, MetadataPatch::default())
+        .await
+        .unwrap_err();
+    assert!(
+        busy.to_string()
+            .contains("another host registration is in progress")
+    );
+    let busy = second.pair(&second_token, "second").await.unwrap_err();
+    assert!(
+        busy.to_string()
+            .contains("another host registration is in progress")
+    );
+    assert!(owner.devices().unwrap().is_empty());
+
+    resume.send(()).unwrap();
+    let accepted = add.await.unwrap().unwrap();
+    assert_eq!(accepted.registration.scope, Scope::Observe);
+    let duplicate = second
+        .add(&second_token, "second", None, MetadataPatch::default())
+        .await
+        .unwrap_err();
+    assert!(duplicate.to_string().contains("already registered"));
+    assert_eq!(owner.devices().unwrap().len(), 1);
+    assert_eq!(
+        Registry::inspect(&path, "srv_overlap").unwrap(),
+        Some(accepted)
+    );
+    let spare = Registry::open(&root.path().join("spare")).unwrap();
+    assert_eq!(
+        spare
+            .add(&second_token, "second", None, MetadataPatch::default())
+            .await
+            .unwrap()
+            .registration
+            .scope,
+        Scope::Interact
+    );
+    service.stop().await;
+    relay.abort();
 }
 
 #[tokio::test]
