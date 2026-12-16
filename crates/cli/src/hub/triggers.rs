@@ -11,19 +11,23 @@ struct Page {
 }
 
 #[derive(Deserialize)]
-struct Trigger {
+pub(super) struct Trigger {
     id: Uuid,
-    name: String,
-    yaml: String,
+    pub name: String,
+    pub enabled: bool,
+    pub format: String,
+    #[serde(rename = "revisionId")]
+    pub revision: Option<Uuid>,
+    pub yaml: String,
 }
 
-pub(super) async fn list(hub: &Hub) -> Result<Vec<(String, String)>> {
+pub(super) async fn list(hub: &Hub) -> Result<Vec<Trigger>> {
     tokio::time::timeout(Duration::from_secs(90), fetch(hub))
         .await
         .context("Hub trigger listing timed out")?
 }
 
-async fn fetch(hub: &Hub) -> Result<Vec<(String, String)>> {
+async fn fetch(hub: &Hub) -> Result<Vec<Trigger>> {
     let mut output = Vec::new();
     let mut cursor = None;
     let mut ids = BTreeSet::new();
@@ -36,17 +40,17 @@ async fn fetch(hub: &Hub) -> Result<Vec<(String, String)>> {
             bytes += row.yaml.len();
             ensure!(
                 output.len() < 512 && bytes <= 8 * 1024 * 1024,
-                "Hub trigger listing exceeds the export budget"
+                "Hub trigger listing exceeds the size limit"
             );
             ensure!(
                 ids.insert(row.id) && names.insert(row.name.clone()),
-                "Hub returned duplicate trigger identities; retry the export"
+                "Hub returned duplicate trigger identities; retry the listing"
             );
             ensure!(
                 !row.yaml.is_empty() && !row.yaml.contains('\0'),
                 "Hub returned invalid trigger YAML"
             );
-            output.push((row.name, row.yaml));
+            output.push(row);
         }
         cursor = continuation;
         if cursor.is_none() {

@@ -121,6 +121,18 @@ installation is independent; an error identifies the first unconfirmed
 file and how many installs succeeded. With `--project`, deploy reads
 the two-file bundle described below. A dry run only needs validation.
 
+In an interactive terminal, run `pilsner hub run` without a name to choose
+an enabled manual trigger. The menu requires `configuration:validate`.
+When Hub can list the trigger, the CLI asks for missing required values.
+It skips fields with defaults and accepts values supplied through `-i`
+or at the beginning of the prompt. Choose by number, or type `q` to
+cancel before dispatch. For scripts, a dispatch-only key, or project
+workflows, pass the name and all required inputs explicitly. Quiet,
+structured and piped commands never prompt. Pilsner Hub checks the revision
+you selected before starting the run. If a teammate edited the trigger
+while you were answering, review the changes and run the command again.
+Older Hub servers without revision metadata cannot perform this check.
+
 For a manual run, use `--expected-version-id` to pin the UUID returned
 by deploy. The default actor is `pilsner-cli`; set `--actor` for a named
 caller. A retry must use the original delivery key, actor and input.

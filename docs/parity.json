@@ -515,9 +515,12 @@
     "capability": "hub/run/internal/manual-trigger.ts",
     "source": "paseo/packages/cli/src/commands/hub/run/internal/manual-trigger.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/hub/run/inputs.rs",
+      "tests/hub_run_journey.py"
+    ]
   },
   {
     "id": "CLI-0B5FA2A4F1E1",
@@ -1061,9 +1064,13 @@
     "capability": "hub/run/internal/prompts.ts",
     "source": "paseo/packages/cli/src/commands/hub/run/internal/prompts.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/hub/prompt.rs",
+      "crates/cli/src/hub/run/inputs.rs",
+      "tests/hub_run_journey.py"
+    ]
   },
   {
     "id": "CLI-6CAFF9FAE92F",
@@ -1459,12 +1466,14 @@
     "capability": "hub/run/internal/inputs.ts",
     "source": "paseo/packages/cli/src/commands/hub/run/internal/inputs.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/hub/run.rs",
       "tests/hub_project_journey.py",
-      "crates/hub/src/model/manual.rs"
+      "crates/hub/src/model/manual.rs",
+      "crates/cli/src/hub/run/inputs.rs",
+      "tests/hub_run_journey.py"
     ]
   },
   {
@@ -1586,7 +1595,9 @@
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/hub/run.rs",
-      "tests/hub_project_journey.py"
+      "tests/hub_project_journey.py",
+      "crates/cli/src/hub/run/inputs.rs",
+      "tests/hub_run_journey.py"
     ]
   },
   {
@@ -4059,7 +4070,8 @@
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/hub/run.rs",
-      "tests/hub_project_journey.py"
+      "tests/hub_project_journey.py",
+      "tests/hub_run_journey.py"
     ]
   },
   {
@@ -4146,7 +4158,8 @@
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/hub/run.rs",
-      "tests/hub_project_journey.py"
+      "tests/hub_project_journey.py",
+      "tests/hub_run_journey.py"
     ]
   },
   {

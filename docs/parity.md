@@ -30,6 +30,10 @@ Run `python3 -B tests/hub_init_journey.py target/debug/pilsner` to exercise
 interactive setup through a Linux PTY with a local repository and a
 configured fixture model. It verifies that deployment is opt-in, a changed
 file blocks installation, and an existing Hub definition is preserved.
+The same fixture checks authorized and unauthorized Slack and Discord
+actors using local normalized events. Run `python3 -B tests/hub_run_journey.py
+target/debug/pilsner` for the interactive manual trigger menu, missing inputs,
+cancellation, script output and deduplication against a disposable Hub.
 
 Install the client with `npm --prefix apps/workspace ci`, then
 `npm --prefix apps/workspace run build:web`. From the repository root run:

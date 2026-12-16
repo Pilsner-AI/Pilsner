@@ -7,13 +7,13 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
-| M5.16 Hub CLI | Active | Coordinator, log_activity, hub_filters, graphical_deps | Add interactive manual runs and input completion, a PTY journey, and Slack/Discord starter coverage. Fresh-home guidance and remote interoperability remain open. |
+| M5.16 Hub CLI | Active | Coordinator | Interactive manual runs, revision checks and local chat actor filters passed. Finish fresh-home setup, mode selection and live service qualification. |
 | M5.03, M5.04 Hub enrollment | Pending | Coordinator | One-use tokens, permission revisions, job interruption, stale connector exit and lost replies passed on Linux. Qualify remote targets, upstream daemon socket and other OS credential stores. |
 | M5.05 Public API | Pending | Coordinator | Add provider-backed resource discovery and wider configuration support. Keep grants independent from catalog labels. |
 | M3.11, M9.02 Terminal response | Pending | Coordinator | Loaded browser DOM p95 33.9 ms and instrumented repeat 33.1 ms; all 2,020 deltas preserved on each. Qualify installed desktop presentation. |
 | M9.12 App branding | Pending | Coordinator | Approved glass assets passed 27 client checks and deterministic regeneration. Check native Windows/macOS packaging and Xcode compilation. |
 | M3.11 Terminal attention | Pending | Coordinator | Linux controlled PTYs and surviving worker passed. Verify installed provider hooks, other native platforms and OS notifications. |
-| M0.09 Dependency remediation | Active | Coordinator | At 4f35f15, 40 alerts remain, 22 high from tar. Keep #67 and #40/#41 unmerged pending compatible parent and client upgrades. |
+| M0.09 Dependency remediation | Active | Coordinator | At 725bfca, 40 alerts remain, 22 high from tar. Keep #67 and #40/#41 unmerged pending compatible parent and client upgrades. |
 | M3.18 Project icons | Pending | Coordinator | Automatic revision, cached absence, paired bytes, custom priority and restart passed. Verify larger trees, mobile UI and remaining formats. |
 | M9.10 Community export | Active | Coordinator | Export 39 at 725bfca passed: 493 tests, 63 journeys and 6,710 source checksums. Repeat after interactive manual runs. |
 | M2.01 Graphical project registration | Pending | Coordinator | Exact roots, concurrent registration, Git initialization and policy replay passed. Desktop folder dialog, other platforms and clone remain. |
@@ -47,6 +47,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 ## Recently verified
 
+- M5.16: the local Hub and CLI passed 95 Rust tests and four journeys, including cancelling a run and replacing a trigger during input. See evidence/hub-run-integrated-02.log and evidence/hub-run-integrated-03.log.
 - M5.16: matched logout at `6188034` and interactive GitHub trigger setup passed. See evidence/hub-logout-matched-02.log and evidence/hub-init-integrated-02.log.
 - M8.09: LAN verification matched the preview bytes, exercised the demo and checked mobile code scrolling. See evidence/site-matrix-05-lan.log and evidence/site-preview-test-05-01.log.
 

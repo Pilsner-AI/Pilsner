@@ -188,6 +188,8 @@ pub(crate) struct PublicTrigger {
     pub enabled: bool,
     pub format: &'static str,
     pub yaml: String,
+    #[serde(rename = "revisionId", skip_serializing_if = "Option::is_none")]
+    pub revision: Option<Uuid>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -744,20 +746,26 @@ impl Store {
         org: &str,
         after: &str,
         limit: i64,
+        include_revision: bool,
     ) -> Result<Vec<PublicTrigger>> {
         let conn = self.lock()?;
         Ok(conn.query(
-            "SELECT t.public_id,t.name,t.enabled,r.authored FROM triggers t
+            "SELECT t.public_id,t.name,t.enabled,r.authored,t.active_revision FROM triggers t
              JOIN trigger_revisions r ON r.org=t.org AND r.name=t.name AND r.version=t.active_revision
              WHERE t.org=?1 AND t.name>?2 AND t.name NOT LIKE 'project:%' ORDER BY t.name LIMIT ?3",
             params![org, after, limit],
-            |row| Ok(PublicTrigger {
-                id: row.get(0)?,
-                name: row.get(1)?,
-                enabled: row.get(2)?,
-                format: "single_run",
-                yaml: row.get(3)?,
-            }),
+            |row| {
+                let id: String = row.get(0)?;
+                let version: i64 = row.get(4)?;
+                Ok(PublicTrigger {
+                    revision: include_revision.then(|| revision_id(&id, version)),
+                    id,
+                    name: row.get(1)?,
+                    enabled: row.get(2)?,
+                    format: "single_run",
+                    yaml: row.get(3)?,
+                })
+            },
         )?)
     }
 

@@ -165,8 +165,14 @@ impl Hub {
                 .append_pair("limit", "25")
                 .append_pair("after", cursor);
         }
-        self.request(self.client.get(url), StatusCode::OK, MAX_TRIGGER_PAGE)
-            .await
+        self.request(
+            self.client
+                .get(url)
+                .header("x-pilsner-trigger-revisions", "1"),
+            StatusCode::OK,
+            MAX_TRIGGER_PAGE,
+        )
+        .await
     }
 
     pub async fn post<T: DeserializeOwned>(

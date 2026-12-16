@@ -536,6 +536,17 @@ an empty set. A stale revision returns 409 before consuming the token.
 Success returns the updated worker. Only actual changes increment the
 revision. The saved connector pauses while a change is unconfirmed.
 
+## Manual trigger selection
+
+`GET /api/v1/triggers` accepts the optional header
+`x-pilsner-trigger-revisions: 1`. With it, each entry includes the
+`revisionId` of the exact YAML returned by that query. The ordinary
+response retains the upstream shape. The CLI uses this UUID as
+`expectedVersionId` when a user selects a trigger or supplies answers
+interactively. A changed definition returns a conflict before Hub accepts
+the run. Servers without this extension cannot provide that automatic
+check. Explicit version pins and delivery keys remain available to scripts.
+
 ## Project runs in Hub
 
 `POST /api/v1/configurations/validate` is read-only. The corresponding

@@ -5,7 +5,22 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
-Export 39 at 725bfca passed 493 Rust tests with 20 opt-in cases skipped,
+Interactive manual Hub runs passed 95 Rust tests, strict Clippy, formatting
+and four Linux CLI journeys. The first unit run had a single-quoted YAML
+escape instead of a control character. The first PTY check conflated
+persisted invalid submissions with cancellations. After correcting those
+fixtures, cancelled and stale selections wrote no receipts, a valid retry
+returned the original run and rejected submissions never queued work.
+Local Slack and Discord starter setup also passed actor matching and exact
+export. This did not contact the providers. See hub-run-integrated-02.log
+for Rust tests and hub-run-integrated-03.log for the completed journeys.
+The 18 opt-in PostgreSQL cases passed separately, including trigger
+pagination and durable manual dispatch. See hub-run-postgres-01.log.
+The temporary database engine was stopped afterwards.
+Parity inventory: 428 verified, 126 implemented, 984 inventoried and 85 excluded.
+
+At 725bfca, CI 49736090660 passed all ten jobs. The matching Community
+export 39 passed 493 Rust tests with 20 opt-in cases skipped,
 63 offline journeys, 27 independent manifests and 6,710 exact source
 checksums with two Cargo build jobs. See community-39-725bfca.log.
 

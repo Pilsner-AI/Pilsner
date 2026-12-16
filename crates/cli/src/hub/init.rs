@@ -2,7 +2,11 @@
 mod catalog;
 mod runtime;
 
-use super::{connection, export, http::Hub};
+use super::{
+    connection, export,
+    http::Hub,
+    prompt::{Cancelled, ask, choose},
+};
 use anyhow::{Context, Result, bail, ensure};
 use catalog::Choice;
 use pilsner_hub_connector::{Registration, load};
@@ -10,45 +14,9 @@ use reqwest::StatusCode;
 use runtime::Runtime;
 use serde_json::{Value, json};
 use std::{
-    io::{self, BufRead, IsTerminal, Read, Write},
+    io::{self, IsTerminal},
     path::Path,
 };
-
-#[derive(Debug)]
-struct Cancelled;
-impl std::fmt::Display for Cancelled {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Setup cancelled.")
-    }
-}
-impl std::error::Error for Cancelled {}
-
-fn ask(prompt: &str) -> Result<String> {
-    print!("{prompt}: ");
-    io::stdout().flush()?;
-    let mut line = String::new();
-    let count = io::stdin().lock().take(1025).read_line(&mut line)?;
-    ensure!(count <= 1024, "Setup input is too long");
-    if count == 0 || line.trim().eq_ignore_ascii_case("q") {
-        return Err(Cancelled.into());
-    }
-    Ok(line.trim().to_owned())
-}
-
-fn choose<'a, T>(items: &'a [T], name: &str, label: impl Fn(&T) -> String) -> Result<&'a T> {
-    ensure!(!items.is_empty(), "No {name} choices are available");
-    for (index, item) in items.iter().enumerate() {
-        println!("  {}. {}", index + 1, label(item));
-    }
-    loop {
-        if let Ok(index) = ask(name)?.parse::<usize>()
-            && let Some(item) = index.checked_sub(1).and_then(|i| items.get(i))
-        {
-            return Ok(item);
-        }
-        println!("Enter a number from 1 to {}, or q to cancel.", items.len());
-    }
-}
 
 fn confirm(prompt: &str) -> Result<bool> {
     loop {

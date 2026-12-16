@@ -182,20 +182,29 @@ pub(super) async fn list(State(s): State<AppState>, request: Request<Body>) -> R
         return list_query_problem(id);
     }
     let after = query.after.unwrap_or_default();
-    let mut triggers =
-        match background(move || s.store.public_list_triggers(&org, &after, limit + 1)).await {
-            Ok(triggers) => triggers,
-            Err(_) => {
-                return problem(
-                    id,
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "infrastructure_unavailable",
-                    "Service unavailable",
-                    "The operation could not reach durable storage. Retry the request later.",
-                    None,
-                );
-            }
-        };
+    // Keep the upstream listing shape for clients that do not request revision pins.
+    let revisions = request
+        .headers()
+        .get("x-pilsner-trigger-revisions")
+        .is_some_and(|v| v == "1");
+    let mut triggers = match background(move || {
+        s.store
+            .public_list_triggers(&org, &after, limit + 1, revisions)
+    })
+    .await
+    {
+        Ok(triggers) => triggers,
+        Err(_) => {
+            return problem(
+                id,
+                StatusCode::SERVICE_UNAVAILABLE,
+                "infrastructure_unavailable",
+                "Service unavailable",
+                "The operation could not reach durable storage. Retry the request later.",
+                None,
+            );
+        }
+    };
     let link = if triggers.len() > limit as usize {
         triggers.pop();
         let after = &triggers.last().expect("nonempty page").name;

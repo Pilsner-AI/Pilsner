@@ -7,6 +7,7 @@ mod export;
 mod http;
 mod init;
 mod login;
+mod prompt;
 mod run;
 mod triggers;
 
@@ -165,7 +166,7 @@ impl Rows {
     }
 }
 
-async fn request(home: &std::path::Path, options: Options) -> Result<Rows> {
+async fn request(home: &std::path::Path, options: Options, interactive: bool) -> Result<Rows> {
     match options.command {
         Command::Permissions(action) => {
             ensure!(
@@ -263,7 +264,11 @@ async fn request(home: &std::path::Path, options: Options) -> Result<Rows> {
         }
         Command::Export { directory, force } => {
             let directory = std::path::absolute(directory)?;
-            let files = triggers::list(&hub).await?;
+            let files: Vec<_> = triggers::list(&hub)
+                .await?
+                .into_iter()
+                .map(|row| (row.name, row.yaml))
+                .collect();
             let (exported, unchanged) = export::write(&directory, &files, force)?;
             Ok(Rows {
                 data: json!({"origin":hub.origin,"directory":directory,"exported":exported,"unchanged":unchanged}),
@@ -277,7 +282,7 @@ async fn request(home: &std::path::Path, options: Options) -> Result<Rows> {
             })
         }
         Command::Deploy(options) => deploy::execute(&hub, options).await,
-        Command::Run(options) => run::execute(&hub, options).await,
+        Command::Run(options) => run::execute(&hub, options, interactive).await,
     }
 }
 
@@ -294,7 +299,12 @@ pub(super) async fn execute(
         );
         return init::execute(home, options.hub, options.api_key).await;
     }
-    match request(home, options).await {
+    use std::io::IsTerminal;
+    let interactive = !quiet
+        && matches!(output, Output::Table)
+        && std::io::stdin().is_terminal()
+        && std::io::stdout().is_terminal();
+    match request(home, options, interactive).await {
         Ok(result) => {
             result.render(output, quiet);
             Ok(())

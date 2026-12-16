@@ -117,14 +117,17 @@ def main(binary, root):
                        stdin=subprocess.DEVNULL, capture_output=True, check=True,
                        timeout=remaining(deadline, 8))
 
-    bootstrap, hook_secret = secrets.token_hex(32), secrets.token_hex(32)
-    credentials = [bootstrap, hook_secret]
+    bootstrap, hook_secret, slack_secret = (secrets.token_hex(32) for _ in range(3))
+    credentials = [bootstrap, hook_secret, slack_secret]
     catalog = root / "integrations.json"
-    catalog.write_text(json.dumps({"version": 1, "connections": [{
-        "organization": ORGANIZATION, "provider": "github", "slug": "github",
-        "accountLogin": "fixture", "accountType": "Organization",
-        "repositories": ["fixture/review"],
-    }]}), encoding="utf-8")
+    catalog.write_text(json.dumps({"version": 1, "connections": [
+        {"organization": ORGANIZATION, "provider": "github", "slug": "github",
+         "accountLogin": "fixture", "accountType": "Organization", "repositories": ["fixture/review"]},
+        {"organization": ORGANIZATION, "provider": "slack", "slug": "fixture-slack",
+         "teamId": "T0FIXTURE", "teamName": "Fixture Slack"},
+        {"organization": ORGANIZATION, "provider": "discord", "slug": "fixture-discord",
+         "guildId": "123456789012345678", "guildName": "Fixture Discord"},
+    ]}), encoding="utf-8")
 
     def run(*args, settings=env, success=True):
         result = subprocess.run(
@@ -144,12 +147,14 @@ def main(binary, root):
         assert not marker.exists(), "The wizard ran the local provider"
         return output
 
-    def exported(settings, directory):
+    def export_files(settings, directory, *names):
         output = run("--json", "hub", "export", str(directory), settings=settings)
-        assert json_payload(output.stdout)["exported"] == 1
-        path = directory / "github-help.yml"
-        assert path.is_file(), "Hub did not export the authored trigger"
-        return path.read_bytes()
+        assert json_payload(output.stdout)["exported"] == len(names)
+        assert {path.name for path in directory.iterdir()} == set(names)
+        return {name: (directory / name).read_bytes() for name in names}
+
+    def exported(settings, directory):
+        return export_files(settings, directory, "github-help.yml")["github-help.yml"]
 
     with FixtureHost(binary, home, env) as host:
         host.start()
@@ -158,7 +163,15 @@ def main(binary, root):
             [hub, "--database", root / "hub.sqlite", "--bind", "127.0.0.1:0",
              "--github-org", ORGANIZATION, "--integration-catalog", catalog],
             root, {**env, "PILSNER_HUB_BOOTSTRAP_TOKEN": bootstrap,
-                   "PILSNER_HUB_GITHUB_SECRET": hook_secret}, credentials,
+                   "PILSNER_HUB_GITHUB_SECRET": hook_secret,
+                   "PILSNER_HUB_SLACK_ORG": ORGANIZATION,
+                   "PILSNER_HUB_SLACK_CONNECTION": "fixture-slack",
+                   "PILSNER_HUB_SLACK_SIGNING_SECRET": slack_secret,
+                   "PILSNER_HUB_DISCORD_ORG": ORGANIZATION,
+                   "PILSNER_HUB_DISCORD_CONNECTION": "fixture-discord",
+                   "PILSNER_HUB_DISCORD_PUBLIC_KEY":
+                       "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"},
+            credentials,
         ) as service:
             ready = await_stderr_line(service, deadline)
             check_no_secrets(ready, credentials)
@@ -239,6 +252,58 @@ def main(binary, root):
             wizard(settings, (*MENU, (REPLACE, b"y")), success=False, allow_early_exit=True)
             assert authored.is_symlink(), "Wizard replaced a symlink destination"
             assert outside.read_bytes() == b"outside fixture must not be changed\n"
+            expected_exports = {"github-help.yml": original}
+            dispatch = issue(["dispatch"])
+            event_path = f"/v1/organizations/{ORGANIZATION}/events"
+            for chat, choice, label, actor, other_actor, invalid_actors in [
+                ("slack", b"2", b"Slack - Fixture Slack", "U0FIXTURE", "U0OTHER",
+                 (b"@fixture", b"u0fixture", b"T0FIXTURE")),
+                ("discord", b"3", b"Discord - Fixture Discord", "234567890123456789",
+                 "345678901234567890", (b"Fixture User", b"0", b"18446744073709551616")),
+            ]:
+                name = f"{chat}-help.yml"
+                path = authored.with_name(name)
+                source, slug = f"{chat}.mention", f"fixture-{chat}"
+                select = ((WORKSPACE, b"1"), (CONNECTION, choice), (AGENT, b"1"))
+                for invalid in invalid_actors:
+                    wizard(settings, (*select, (AUTHORIZED_USER, invalid)), success=False)
+                    assert not path.exists(), f"Invalid {chat} actor wrote a trigger"
+
+                output = wizard(settings, (*select, (AUTHORIZED_USER, actor.encode()), (DEPLOY, b"y")))
+                assert label in output, f"Wizard did not list {chat} connection"
+                assert path.is_file() and not path.is_symlink()
+                expected_exports[name] = path.read_bytes()
+                document = expected_exports[name].decode("utf-8")
+                for pattern in [
+                    rf"(?m)^  {re.escape(source)}:\s*$",
+                    rf"(?m)^    connection:\s*{re.escape(slug)}\s*$",
+                    rf"""(?m)^      from_users:\s*\n      - (?:'{actor}'|"{actor}"|{actor})$""",
+                    rf"(?m)^    workspace:\s*['\"]?{re.escape(workspace)}['\"]?\s*$",
+                ]:
+                    assert re.search(pattern, document), f"{chat} trigger does not match wizard choices"
+                assert not re.search(r"(?m)^\s*(repo|contains):", document), (
+                    f"{chat} trigger has a GitHub filter"
+                )
+
+                # Send normalized provider events locally without starting a worker or connector.
+                for candidate in (other_actor, actor):
+                    receipt = request(origin, event_path, dispatch, {
+                        "delivery_key": f"{chat}-{candidate}",
+                        "event": {"source": source, "connection": slug, "actor": candidate,
+                                  "body": "Fixture message"},
+                    }, deadline, expected=202)
+                    if candidate == actor:
+                        assert len(receipt["run_ids"]) == 1 and receipt["disposition"] is None, (
+                            f"{chat} trigger did not match the authorized actor"
+                        )
+                    else:
+                        assert (receipt["run_ids"], receipt["disposition"]) == ([], "trigger_filters_rejected"), (
+                            f"{chat} trigger did not reject the other actor"
+                        )
+
+            assert export_files(settings, root / "export-chat", *expected_exports) == expected_exports, (
+                "Hub export differs from the authored GitHub, Slack or Discord YAML"
+            )
             assert not marker.exists(), "The wizard or deploy started a local provider"
             assert json_payload(run("--json", "agent", "list").stdout) == [], (
                 "Trigger setup submitted a prompt"
@@ -248,4 +313,4 @@ def main(binary, root):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="pilsner-hub-init-") as temp:
         main(Path(sys.argv[1]).resolve(strict=True), Path(temp).resolve())
-    print("PASS: Hub init terminal prompts, cancellation, protected authoring and exact export")
+    print("PASS: Hub init terminal prompts, cancellation, protected authoring, chat actor matching and exact export")

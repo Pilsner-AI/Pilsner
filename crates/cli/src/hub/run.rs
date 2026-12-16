@@ -1,18 +1,22 @@
+mod inputs;
 use super::{
     Rows,
     http::{Hub, InsufficientScope},
+    prompt::choose,
     triggers,
 };
 use anyhow::{Context, Result, ensure};
+use inputs::Manual;
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{io::Read, path::PathBuf};
+use std::{collections::BTreeSet, io::Read, path::PathBuf};
 use uuid::Uuid;
 
 #[derive(clap::Args)]
 pub(super) struct Options {
-    trigger: String,
+    /// Omit in an interactive terminal to choose a manual trigger.
+    trigger: Option<String>,
     /// Optional prompt text, supplied as one argument.
     prompt: Option<String>,
     #[arg(long, conflicts_with = "prompt")]
@@ -41,7 +45,16 @@ struct Receipt {
     provider_event_receipt_id: Uuid,
 }
 
-pub(super) async fn execute(hub: &Hub, options: Options) -> Result<Rows> {
+pub(super) async fn execute(hub: &Hub, options: Options, interactive: bool) -> Result<Rows> {
+    let requested = options.trigger.as_deref().map(str::trim);
+    ensure!(
+        requested.is_none_or(|s| !s.is_empty()),
+        "Empty trigger name"
+    );
+    ensure!(
+        interactive || requested.is_some(),
+        "Name the trigger to run: pilsner hub run <trigger>"
+    );
     let prompt = if let Some(path) = options.prompt_file {
         let file = std::fs::File::open(path).context("cannot open Hub prompt file")?;
         ensure!(file.metadata()?.is_file(), "use a regular prompt file");
@@ -64,12 +77,45 @@ pub(super) async fn execute(hub: &Hub, options: Options) -> Result<Rows> {
             && !delivery.chars().any(char::is_control),
         "invalid Hub delivery key"
     );
-    let (input, names) = invocation(options.input, prompt.trim())?;
-    let trigger = options.trigger.trim();
-    let checked = names.is_empty() || check_names(hub, trigger, &names).await?;
+    let prompt = prompt.trim();
+    let mut flags = options.input;
+    let names = validate_flags(&flags)?;
+    let candidates = if interactive || !names.is_empty() {
+        available(hub, requested).await?
+    } else {
+        Vec::new()
+    };
+    let (trigger, selected) = if let Some(name) = requested {
+        (name, candidates.first())
+    } else {
+        ensure!(
+            !candidates.is_empty(),
+            "No enabled manual triggers are available on this Hub"
+        );
+        println!("Run a trigger on {}. Enter q to cancel.", hub.origin);
+        let picked = choose(&candidates, "Trigger", |item| item.name.clone())?;
+        (picked.name.as_str(), Some(picked))
+    };
+    let mut expected_revision = options.expected_version_id;
+    if let Some(selected) = selected {
+        let answers = selected.manual.complete(&names, prompt, interactive)?;
+        // A definition can change while the terminal is waiting for an answer.
+        if (requested.is_none() || !answers.is_empty())
+            && let Some(revision) = selected.revision
+        {
+            ensure!(
+                expected_revision.is_none_or(|id| id == revision),
+                "Selected trigger differs from the expected revision. Review its configuration and retry."
+            );
+            expected_revision = Some(revision);
+        }
+        flags.extend(answers);
+    }
+    let checked = names.is_empty() || selected.is_some();
+    let input = invocation(flags, prompt)?;
     let mut body = json!({"trigger":trigger,"projectSlug":options.project,"actor":options.actor,
         "deliveryKey":delivery,"input":input});
-    if let Some(revision) = options.expected_version_id {
+    if let Some(revision) = expected_revision {
         body["expectedVersionId"] = json!(revision);
     }
     let result: Receipt = hub
@@ -102,62 +148,58 @@ pub(super) async fn execute(hub: &Hub, options: Options) -> Result<Rows> {
     })
 }
 
-async fn check_names(
-    hub: &Hub,
-    trigger: &str,
-    names: &std::collections::BTreeSet<String>,
-) -> Result<bool> {
-    let listings = match triggers::list(hub).await {
-        Ok(list) => list,
-        Err(error) if error.is::<InsufficientScope>() => return Ok(false),
-        Err(error) => return Err(error),
-    };
-    let Some((_, yaml)) = listings.into_iter().find(|(name, _)| name == trigger) else {
-        return Ok(false);
-    };
-    #[derive(Deserialize)]
-    struct Definition {
-        on: std::collections::BTreeMap<String, serde::de::IgnoredAny>,
-        #[serde(default)]
-        inputs: std::collections::BTreeMap<String, serde::de::IgnoredAny>,
-    }
-    let Ok(definition) = serde_yaml::from_str::<Definition>(&yaml) else {
-        return Ok(false);
-    };
-    if !definition.on.contains_key("manual.run") {
-        return Ok(false);
-    }
-    for name in names {
-        ensure!(
-            definition.inputs.contains_key(name),
-            "manual trigger has no input named {name}"
-        );
-    }
-    Ok(true)
+struct Candidate {
+    name: String,
+    manual: Manual,
+    revision: Option<Uuid>,
 }
 
-fn invocation(
-    mut flags: Vec<String>,
-    prompt: &str,
-) -> Result<(Value, std::collections::BTreeSet<String>)> {
-    let mut names = std::collections::BTreeSet::new();
+async fn available(hub: &Hub, requested: Option<&str>) -> Result<Vec<Candidate>> {
+    let listing = match triggers::list(hub).await {
+        Ok(list) => list,
+        Err(error) if error.is::<InsufficientScope>() => {
+            ensure!(
+                requested.is_some(),
+                "Name the trigger with pilsner hub run <trigger>; listing requires configuration:validate"
+            );
+            return Ok(Vec::new());
+        }
+        Err(error) => return Err(error),
+    };
+    let mut candidates = Vec::new();
+    for row in listing {
+        if row.enabled
+            && requested.is_none_or(|name| name == row.name)
+            && inputs::safe_name(&row.name)
+            && let Some(manual) = Manual::parse(&row.yaml, &row.format)
+        {
+            candidates.push(Candidate {
+                name: row.name,
+                manual,
+                revision: row.revision,
+            });
+        }
+    }
+    candidates.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(candidates)
+}
+
+fn validate_flags(flags: &[String]) -> Result<BTreeSet<String>> {
+    let mut names = BTreeSet::new();
     ensure!(flags.len() <= 128, "too many named inputs");
-    for flag in &flags {
+    for flag in flags {
         let (name, value) = flag.split_once('=').context("use --input name=value")?;
-        ensure!(
-            name.len() <= 64
-                && name.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
-                && name
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-_".contains(&b)),
-            "invalid input name"
-        );
+        ensure!(inputs::safe_name(name), "invalid input name");
         ensure!(
             !value.chars().any(|c| c.is_whitespace() || c == '\u{feff}'),
             "named input values cannot contain whitespace"
         );
         ensure!(names.insert(name.to_owned()), "duplicate input name");
     }
+    Ok(names)
+}
+
+fn invocation(mut flags: Vec<String>, prompt: &str) -> Result<Value> {
     if !prompt.is_empty() {
         flags.push(prompt.to_owned());
     }
@@ -166,12 +208,9 @@ fn invocation(
         invocation.len() <= 65_536,
         "prompt and inputs exceed 64 KiB"
     );
-    Ok((
-        if invocation.is_empty() {
-            Value::Null
-        } else {
-            Value::String(invocation)
-        },
-        names,
-    ))
+    Ok(if invocation.is_empty() {
+        Value::Null
+    } else {
+        Value::String(invocation)
+    })
 }
