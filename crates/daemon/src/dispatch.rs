@@ -65,6 +65,12 @@ pub(super) fn discovery_context(cwd: PathBuf) -> pilsner_catalog::DiscoveryConte
     ctx
 }
 
+pub(super) fn workspace_context(cwd: PathBuf) -> pilsner_catalog::DiscoveryContext {
+    let mut ctx = discovery_context(cwd);
+    ctx.workspace_scoped = true;
+    ctx
+}
+
 impl Host {
     pub(super) async fn rename_project(&self, args: &Value) -> Result<Option<String>> {
         let id = string(args, "projectId")?;
@@ -82,27 +88,34 @@ impl Host {
             .await
     }
 
-    pub(super) async fn provider_directory(&self, args: &Value) -> Result<PathBuf> {
-        let cwd = if let Some(wid) = args["workspaceId"].as_str() {
+    pub(super) async fn provider_context(
+        &self,
+        args: &Value,
+    ) -> Result<pilsner_catalog::DiscoveryContext> {
+        if let Some(wid) = args["workspaceId"].as_str() {
             let id = wid.to_owned();
             let ws = self.db.call(move |db| db.workspace(&id)).await?;
             ensure!(!ws.archived, "workspace archived");
-            PathBuf::from(ws.cwd)
+            Ok(workspace_context(ws.cwd.into()))
         } else if let Some(path) = args["cwd"].as_str().filter(|p| !p.is_empty()) {
             let target = path.to_owned();
-            let known = self
+            let workspace = self
                 .db
                 .call(move |db| {
-                    Ok(db.workspaces(false)?.iter().any(|w| w.cwd == target)
-                        || db.projects()?.iter().any(|p| p.root == target))
+                    let active = db.workspaces(false)?.iter().any(|w| w.cwd == target);
+                    ensure!(
+                        active || db.projects()?.iter().any(|p| p.root == target),
+                        "provider directory not registered"
+                    );
+                    Ok(active)
                 })
                 .await?;
-            ensure!(known, "provider directory not registered");
-            PathBuf::from(path)
+            let mut ctx = discovery_context(path.into());
+            ctx.workspace_scoped = workspace;
+            Ok(ctx)
         } else {
-            self.home.clone()
-        };
-        Ok(cwd)
+            Ok(discovery_context(self.home.clone()))
+        }
     }
 
     pub(super) async fn provider_snapshot(
@@ -110,8 +123,7 @@ impl Host {
         args: &Value,
         discovery: Discovery,
     ) -> Result<pilsner_catalog::ProviderSnapshot> {
-        let cwd = self.provider_directory(args).await?;
-        let mut ctx = discovery_context(cwd);
+        let mut ctx = self.provider_context(args).await?;
         let request = args["requestId"].as_str().unwrap_or_default().to_owned();
         let settings = self.config.read().await;
         let catalog = settings.catalog.clone();

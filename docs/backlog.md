@@ -18,6 +18,11 @@ are not a percent-complete estimate.
 | M8 | Connect independent automatic fulfillment, customer onboarding/recovery and invoice workflows. Verify paid revisions and machine replacement across offline installations, Stripe test mode and end-to-end renewal/cancellation. No live purchases. |
 | M9 | Run all performance and durability gates, native OS/device qualification and signed update rehearsal. Close remaining parity and licensing evidence; verify the chosen glass branding, confirm pricing, seller and distribution before publishing. |
 
+Bundled ACP: qualify Hoplite installation and provisioning on a dedicated
+test workspace. Verify Antigravity version reporting, status, skill loading,
+approval modes, subagent activities, delayed tool completion and manual
+quota refresh on a test account. Its native usage command is Unix only.
+
 Muse Code: qualify the native MSP transport on a separate test account.
 Interactive approvals and questions, full access, steering, image input,
 skills, MCP configuration, child sessions, tool history and live quota

@@ -144,7 +144,7 @@ impl Host {
         if let (Some(provider), Some(cwd)) =
             (snapshot["provider"].as_str(), snapshot["cwd"].as_str())
         {
-            let context = crate::dispatch::discovery_context(cwd.into());
+            let context = crate::dispatch::workspace_context(cwd.into());
             let catalog = self.config.read().await.catalog.clone();
             let modes = catalog.cached_modes(provider, &context);
             let controls = catalog.cached_controls(provider, &context, snapshot["model"].as_str());

@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     access::Principal,
-    dispatch::{discovery_context, string},
+    dispatch::{discovery_context, string, workspace_context},
 };
 use pilsner_catalog::{Catalog, CodexControls, DiscoveryContext};
 use std::collections::BTreeMap;
@@ -116,17 +116,16 @@ impl Host {
         if options.is_empty() {
             return Ok(());
         }
-        let cwd = if location["workspaceId"].is_string() {
-            self.provider_directory(location).await?
+        let ctx = if location["workspaceId"].is_string() {
+            self.provider_context(location).await?
         } else {
             let path = PathBuf::from(string(location, "cwd")?);
             ensure!(
                 path.is_absolute() && tokio::fs::metadata(&path).await.is_ok_and(|m| m.is_dir()),
                 "invalid working directory"
             );
-            path
+            discovery_context(path)
         };
-        let ctx = discovery_context(cwd);
         let catalog = self.config.read().await.catalog.clone();
         ensure!(
             catalog.is_codex(provider),
@@ -143,7 +142,7 @@ impl Host {
         validate(options, &available)
     }
 
-    async fn command_target(&self, m: &Value) -> Result<(String, PathBuf)> {
+    async fn command_target(&self, m: &Value) -> Result<(String, DiscoveryContext)> {
         let id = string(m, "agentId")?;
         let target = self
             .db
@@ -159,30 +158,26 @@ impl Host {
                 Ok(Some((agent.provider, PathBuf::from(workspace.cwd))))
             })
             .await?;
-        if let Some(target) = target {
-            return Ok(target);
+        if let Some((provider, cwd)) = target {
+            return Ok((provider, workspace_context(cwd)));
         }
         self.draft_target(&m["draftConfig"]).await
     }
 
-    async fn draft_target(&self, m: &Value) -> Result<(String, PathBuf)> {
+    async fn draft_target(&self, m: &Value) -> Result<(String, DiscoveryContext)> {
         let provider = string(m, "provider")?;
         let cwd = string(m, "cwd")?;
-        Ok((
-            provider,
-            self.provider_directory(&json!({"cwd":cwd})).await?,
-        ))
+        Ok((provider, self.provider_context(&json!({"cwd":cwd})).await?))
     }
 
     async fn query(&self, actor: &Principal, m: &Value) -> Result<Value> {
         let command = m["type"] == "list_commands_request";
         let draft = &m["draftConfig"];
-        let (provider, cwd) = if command {
+        let (provider, ctx) = if command {
             self.command_target(m).await?
         } else {
             self.draft_target(draft).await?
         };
-        let ctx = discovery_context(cwd);
         let catalog = self.config.read().await.catalog.clone();
         let scope = json!({"provider":provider,"cwd":ctx.cwd,"agentId":m["agentId"]});
         actor.check(

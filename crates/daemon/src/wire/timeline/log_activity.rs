@@ -69,6 +69,36 @@ fn claude_results<'a>(
     )
 }
 
+/// Only the two normalized event types are safe to show in ordinary timelines.
+pub(super) fn bundled_tool(data: &Value, provider: &str, show_detail: bool) -> Option<Value> {
+    let payload = &data["payload"];
+    let id = payload["callId"].as_str()?;
+    let status = payload["status"].as_str()?;
+    match data["kind"].as_str()? {
+        "hoplite_workspace_phase" if id.starts_with("hoplite-run-phase:") => {
+            let mut row = tool(provider, id, "Workspace", status)?;
+            row["name"] = json!("Hoplite workspace");
+            if show_detail {
+                let label = payload["label"].as_str()?;
+                if label.len() <= 512 && !label.chars().any(char::is_control) {
+                    row["detail"]["label"] = json!(label);
+                }
+                row["detail"]["icon"] = json!("wrench");
+            }
+            Some(row)
+        }
+        "muse_tool_call" => {
+            let mut row = tool(provider, id, payload["name"].as_str()?, status)?;
+            if show_detail && row["status"] == "failed" {
+                // The graphical codec requires a non-null error for failed calls.
+                row["error"] = json!("The tool failed");
+            }
+            Some(row)
+        }
+        _ => None,
+    }
+}
+
 fn tool(provider: &str, id: &str, name: &str, state: &str) -> Option<Value> {
     let status = match state {
         "running" | "inProgress" | "in_progress" | "pending" => "running",

@@ -28,7 +28,9 @@ fn provider_summary(entry: &Entry) -> Value {
     });
     // Probe errors can come from native providers. Publish stable diagnostic text.
     if entry.enabled && entry.error.is_some() {
-        result["error"] = json!(if entry.status == Status::Unavailable {
+        result["error"] = json!(if entry.requires_workspace() {
+            "Select an active workspace to inspect this provider"
+        } else if entry.status == Status::Unavailable {
             "Provider executable not found"
         } else {
             "Provider catalog refresh failed"
@@ -38,7 +40,10 @@ fn provider_summary(entry: &Entry) -> Value {
 }
 
 impl Host {
-    async fn inspect_provider_directory(&self, args: &Value) -> Result<PathBuf> {
+    async fn inspect_provider_context(
+        &self,
+        args: &Value,
+    ) -> Result<pilsner_catalog::DiscoveryContext> {
         let requested = args.get("cwd").map(|v| get_text(v, 4096)).transpose()?;
         let workspace = args
             .get("workspaceId")
@@ -48,9 +53,10 @@ impl Host {
             requested.is_some() || workspace.is_some(),
             "cwd is required without a launch workspace"
         );
-        let cwd = self.provider_directory(args).await?;
+        let ctx = self.provider_context(args).await?;
+        let cwd = &ctx.cwd;
         ensure!(
-            cwd.is_absolute() && tokio::fs::metadata(&cwd).await.is_ok_and(|m| m.is_dir()),
+            cwd.is_absolute() && tokio::fs::metadata(cwd).await.is_ok_and(|m| m.is_dir()),
             "invalid provider directory"
         );
         if let (Some(_), Some(requested)) = (workspace, requested) {
@@ -59,7 +65,7 @@ impl Host {
                 "cwd does not match the launch workspace"
             );
         }
-        Ok(cwd)
+        Ok(ctx)
     }
 
     pub(super) async fn provider_tool(
@@ -81,12 +87,11 @@ impl Host {
             "unknown provider tool argument"
         );
         let inspecting = action == "provider.tools.inspect";
-        let cwd = if inspecting {
-            self.inspect_provider_directory(args).await?
+        let ctx = if inspecting {
+            self.inspect_provider_context(args).await?
         } else {
-            self.home.clone()
+            discovery_context(self.home.clone())
         };
-        let ctx = discovery_context(cwd);
         let settings = self.config.read().await;
         let catalog = settings.catalog.clone();
         if action == "provider.tools.list" {

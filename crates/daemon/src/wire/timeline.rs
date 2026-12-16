@@ -31,9 +31,10 @@ pub(super) async fn fork(h: &Host, principal: &access::Principal, m: &Value) -> 
     Ok(result)
 }
 
-fn item(ev: &Event, provider_switches: bool) -> Option<Value> {
+fn item(ev: &Event, provider_switches: bool, provider: &str, log: bool) -> Option<Value> {
     let data = &ev.data;
     Some(match ev.kind.as_str() {
+        "native" => log_activity::bundled_tool(data, provider, !log)?,
         "user_message" => {
             let mut item = json!({"type":"user_message","text":data["text"]});
             if let Some(images) = data["images"].as_array().filter(|v| !v.is_empty()) {
@@ -211,7 +212,7 @@ fn history_entries(
                     json!({"type":"user_message","text":event.data["text"]}),
                     Vec::new(),
                 )
-            } else if let Some(it) = item(event, provider_switches) {
+            } else if let Some(it) = item(event, provider_switches, provider, log_activity) {
                 (it, Vec::new())
             } else if log_activity {
                 log_activity::item(event, provider)?
@@ -276,7 +277,7 @@ pub(super) fn as_frame(
             json!({"type":"turn_failed","provider":provider,"error":e.data["message"]})
         }
         _ => {
-            let Some(it) = item(&e, provider_switches) else {
+            let Some(it) = item(&e, provider_switches, provider, false) else {
                 return Ok(None);
             };
             json!({"type":"timeline","provider":provider,"item":it})

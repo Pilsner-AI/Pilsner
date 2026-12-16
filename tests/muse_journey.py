@@ -3,11 +3,13 @@
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tempfile
 
 from mcp_fixture import FixtureHost
+from mcp_voice_journey import Wire
 
 FINGERPRINT = "sha256:e0e163db6ccf00dbe68402ce55d6319b3edc33c421f31e9583b587b2de8a118f"
 MODEL = "fixture/muse"
@@ -80,6 +82,15 @@ def peer():
     record("turn/start", text=turn, command=params["commandId"])
     reply(request, commandId=params["commandId"], turnId=turn, status="accepted", disposition="started")
     notify("turn/started", commandId=params["commandId"], turnId=turn)
+    notify("session/contextUsage", usedTokens=12, windowTokens=64000)
+    notify("session/tokenUsage", turnId=turn, promptTokens=9, totalTokens=11,
+           usage={"outputTokens": 2}, cumulative={"promptTokens": 41, "outputTokens": 7,
+           "cacheReadTokens": 24, "cost": {"partial": False, "usd": 0.25}})
+    tool = {"itemId": "reader", "turnId": turn, "kind": "toolCall", "tool": "Read",
+            "callId": "native-" + turn, "args": "PRIVATE-ARGS", "visibleOutput": "PRIVATE-RESULT"}
+    notify("item/started", item={**tool, "revision": 1, "status": "inProgress"})
+    notify("item/completed", item={**tool, "revision": 2, "status": "failed" if turn == "next" else "completed",
+                                  "failureReason": "PRIVATE-DETAIL"})
     item = {"itemId": "answer", "kind": "agentMessage", "revision": 1, "turnId": turn}
     notify("item/started", item=item)
     notify("item/delta", itemId="answer", field="text", delta="reply:")
@@ -92,7 +103,8 @@ def exercise(binary, root):
     for path in (home, cwd):
         path.mkdir(mode=0o700)
     wrapper = root / "muse"
-    wrapper.write_text(f"#!/bin/sh\nexec {sys.executable} -B \"{Path(__file__).resolve()}\" --peer \"$@\"\n")
+    launch = shlex.join([sys.executable, "-B", str(Path(__file__).resolve()), "--peer"])
+    wrapper.write_text(f'#!/bin/sh\nexec {launch} "$@"\n')
     wrapper.chmod(0o700)
     env = {"HOME": str(root), "PATH": str(root) + os.pathsep + os.defpath, "LANG": "C.UTF-8",
            "TMPDIR": str(root), "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
@@ -139,7 +151,8 @@ def exercise(binary, root):
         agent = cli(*create)
         assert agent["status"] == "idle" and agent["sessionId"] == SESSION, agent
         aid = agent["id"]
-        assert host.restart()["serverId"] == before["serverId"]
+        endpoint = host.restart()
+        assert endpoint["serverId"] == before["serverId"]
         assert cli(*create)["id"] == aid
         assert cli("agent", "inspect", aid)["thinkingOptionId"] == "high"
         cli("send", aid, "next")
@@ -149,6 +162,22 @@ def exercise(binary, root):
         assert "".join(e["data"]["text"] for e in history if e["kind"] == "text_delta") == "reply:firstreply:next"
         assert len([e for e in history if e["kind"] == "user_message"]) == 2
         assert "MUST NOT REPLAY" not in json.dumps(history)
+        assert "PRIVATE-" not in json.dumps(history)
+        token = (home / "runtime/local-credential").read_text().strip()
+        with Wire(endpoint["listen"], token, "muse-activity") as wire:
+            wire.send("fetch_agent_timeline_request", requestId="history", agentId=aid,
+                      projection="canonical", direction="tail", limit=80)
+            page = wire.receive("fetch_agent_timeline_response", "history")
+        assert page["error"] is None and "PRIVATE-" not in json.dumps(page)
+        assert page["agent"]["lastUsage"] == {
+            "inputTokens": 41, "cachedInputTokens": 24, "outputTokens": 7, "totalCostUsd": 0.25,
+            "contextWindowUsedTokens": 12, "contextWindowMaxTokens": 64000,
+        }, page["agent"].get("lastUsage")
+        tools = [e["item"] for e in page["entries"] if e["item"]["type"] == "tool_call"]
+        assert [t["status"] for t in tools] == ["running", "completed", "running", "failed"], tools
+        assert tools[0]["callId"] == tools[1]["callId"] != tools[2]["callId"] == tools[3]["callId"]
+        assert all(t["name"] == "Read" and "native-" not in t["callId"] for t in tools)
+        assert tools[-1]["error"] and all(t["error"] is None for t in tools[:-1])
 
         (root / "invalid").touch()
         rejected = cli("run", "--no-wait", *opts, "must not submit")

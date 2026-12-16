@@ -388,7 +388,8 @@ impl Host {
             )
             .await?;
         let config = self.config.read().await;
-        let context = discovery_context(path.clone());
+        let mut context = discovery_context(path.clone());
+        context.workspace_scoped = target.is_some();
         let mode = child_mode(
             &config,
             &context,
@@ -592,7 +593,8 @@ impl Host {
                 "system prompts are supported only by Codex"
             );
         }
-        let context = discovery_context(path.clone());
+        let mut context = discovery_context(path.clone());
+        context.workspace_scoped = target.is_some();
         let mode = child_mode(
             &config,
             &context,

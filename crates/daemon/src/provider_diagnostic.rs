@@ -73,6 +73,9 @@ fn diagnostic(entry: &Entry, generated_at: &str, max_age: Duration) -> Value {
     let (status, installation, cache) = if !entry.enabled {
         recommendation = Some("Enable this provider in the host configuration, then reload it.");
         ("Disabled", "Not reported while disabled", "Not applicable")
+    } else if entry.requires_workspace() {
+        recommendation = Some("Select an active workspace before refreshing this provider.");
+        ("Workspace required", "Not checked", "Not applicable")
     } else {
         let installed = entry.status != Status::Unavailable;
         let freshness = entry.fetched_at.as_deref().map(|at| {

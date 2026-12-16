@@ -5,6 +5,29 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Bundled ACP and Muse activity passed the locked workspace build, strict
+Clippy and 276 Rust tests (muse-and-acp-integration-30-01.log). Six journeys
+passed on that binary, including native quota refresh and both graphical
+provider fixtures (native-provider-wire-30-01.log). Earlier related checks
+covered 275 tests and 12 journeys including MCP, modes and schedules
+(bundled-acp-29-01.log and bundled-agent-journeys-29-01.log).
+
+Hoplite remained idle for host, project-only and opted-out queries. Its
+workspace setup kept a single opaque identity in the graphical timeline.
+Antigravity returned separate model controls, classified skills, and
+recognized a fragmented terminal diagnostic while retaining quoted prose.
+One exact manual quota refresh ran a synthetic CLI; broad refresh did not.
+Muse reported thread totals, last context usage and tool status across
+restart. No tool payloads, native errors or provider accounts were used
+outside the disposable fixtures. The separate managed host passed all
+six tests, strict Clippy and formatting (managed-bundled-30-01.log).
+
+Independent Community export 59 at 72a3bb1 passed 622 Rust tests
+(23 ignored), all 81 offline journeys and the exact 6,794-file source
+inventory (community-59-72a3bb1.log). This covers offline upload
+maintenance and predates the native Muse changes. All ten GitHub
+jobs passed at 7125846 (49927340018).
+
 Muse Code now uses MSP instead of ACP. At e40cdf8 the locked workspace
 build, strict Clippy, formatting and 265 tests in six crates passed
 (native-muse-28-01.log). Five CLI journeys passed (muse-cli-28-01.log).

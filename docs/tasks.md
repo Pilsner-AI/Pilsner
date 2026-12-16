@@ -9,8 +9,12 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | --- | --- | --- | --- |
 | M2.12 Upload retention | Verified locally | Coordinator | Stopped-home lock, live and backup references, aggregate dry runs, explicit pruning, malformed snapshots and repeat verified. See upload-retention-27-02.log. |
 | M2.11, M2.16 Muse Code | Verified locally | Coordinator and provider, catalog and usage workers | Native MSP opt-in, model discovery, effort, text, resume, duplicate prevention and synthetic quota reports. See native-muse-28-01.log and muse-cli-28-01.log. Interactive permissions and live qualification remain. |
-| M2.08, M2.11 Bundled ACP adapters | In progress | Coordinator, runtime and catalog workers | Hoplite workspace-only discovery and progress; Antigravity skills, model-scoped effort and terminal errors. Verify against generic ACP and isolated host fixtures. |
-| M2.16 Antigravity usage | In progress | Usage worker and coordinator | Verify explicit private manual refresh, no discovery, fixed arguments, output budgets, redacted failures and profile isolation. |
+| M2.08, M2.11 Bundled ACP adapters | Verified locally | Coordinator, runtime and catalog workers | Hoplite workspace-scoped discovery and progress, Antigravity skills, per-model effort and terminal errors passed synthetic peers and CLI/graphical checks. |
+| M2.16 Antigravity usage | Verified locally | Usage worker and coordinator | Only one named manual refresh starts the configured executable. No discovery or inherited sign-in. Timeout, output, diagnostics and cache covered by native-provider-wire-30-01.log and Rust tests. |
+| M2.11, M2.16 Muse activity | Verified locally | Coordinator and provider worker | Merged token and context totals, redacted tools, graphical and CLI timeline across restart. See native-provider-wire-30-01.log. |
+| M2.11, M2.13 Muse approvals | In progress | Coordinator and runtime worker | Bind one-use decisions to the current session, turn and stage. Verify replay, stale and unknown outcomes. |
+| M2.11, M2.12 Muse images | In progress | Image worker and coordinator | Verify mixed and image-only submission and no accidental image echo. |
+| M5.05 Composed Hub routes | In progress | Hub worker and coordinator | Validate every bounded choice combination before deployment, enforce current grants, preserve replay. |
 | M1.06, M2.17 Daemon password | Verified locally | Coordinator | Hidden PTY, rotation, restart, file replacement, cancellation and competing edits passed. Unix only. See password-conflict-usage-23-01.log. |
 | M2.08 ACP effort selector | Verified locally | Coordinator | Discover and set the advertised level while preserving older toggle requests. See daemon-password-integration-23-02.log. |
 | M2.16 MiniMax quota | Verified locally | Coordinator | Consumed counters, missing plan and output redaction passed synthetic native fixtures and CLI checks. |
@@ -19,8 +23,8 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M2.17 Local onboarding | Verified locally | Coordinator | Fresh private home, dynamic loopback listener, reuse, preserved settings and refusal of unsafe starts. Unix implementation, Linux fixtures. |
 | M2.16 OpenCode Go and OpenRouter | Verified locally | Coordinator | Fractional usage, fallback and separate credit and key projections passed with synthetic responses. |
 | M4.01 Manual Git schedules | Verified locally | Coordinator | Late receipt and restart replay retained a single invocation. See onboarding-schedule-25-01.log. |
-| M9.10 Community export | Verified locally | Coordinator | Export 58 at 7125846 passed 616 Rust tests, 80 offline journeys and 6,790 source checksums. |
-| M0.08 GitHub Actions | In progress | Coordinator | All ten jobs passed in 49922656392 at 955054c. Follow 49927340018 for the deletion changes at 7125846. |
+| M9.10 Community export | Verified locally | Coordinator | Export 59 at 72a3bb1 passed 622 Rust tests, 81 offline journeys and 6,794 source checksums. |
+| M0.08 GitHub Actions | In progress | Coordinator | All ten jobs passed in 49927340018 at 7125846. Follow 49931598726 for upload maintenance and native Muse at 657b173. |
 | M2.17 Single-agent deletion | Verified locally | Coordinator | Local owner grants, live and replayed removal, heartbeat references, queued/active work and operation keys. See delete-receipts-26-01.log. |
 | M2.14 Codex history | Verified locally | Coordinator | Up to six public summaries with ordered IDs and part boundaries. Concurrent import and divergent reload passed, history-journeys-24-01.log. |
 | M2.14, M3.07 Shared checkout selection | Verified locally | Coordinator | A third session attached to the selected one of two workspaces with matching directories in Chrome. See workspace-scope-chrome-24-01.log. |

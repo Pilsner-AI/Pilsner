@@ -5,7 +5,7 @@ use pilsner_usage::AgentScope;
 /// The app displays the latest sample, never the sum of cumulative reports.
 pub(super) fn agent_usage(sample: &ProviderUsage) -> Option<Value> {
     let tokens = match sample.provider {
-        Provider::Claude => sample.total.as_ref(),
+        Provider::Claude | Provider::Muse => sample.total.as_ref(),
         _ => sample.last.as_ref(),
     };
     let mut fields = json!({

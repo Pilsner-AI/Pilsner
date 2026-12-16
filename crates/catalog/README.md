@@ -59,6 +59,21 @@ its base and mode arguments. An explicit or profile-default model is
 required to verify a variant, including on resume. Default and cleared
 choices send no variant flag and do not require the inventory check.
 
+For a Hoplite profile, set `"adapter": "hoplite"` in the daemon's
+`providers` object. Its default command is `hoplite acp`. Even when
+`probe` is enabled, model and command discovery require an active
+workspace. A registered project on its own is insufficient. Catalog
+callers should set `workspace_scoped` only after checking membership.
+Provisioning progress appears on one timeline item for each run.
+
+For Antigravity, `"adapter": "antigravity"` defaults to `agy acp`.
+A probe selects each advertised model in a temporary session to read its
+own thinking settings. A failed readback cannot replace a good catalog.
+Built-in slash commands and skills are listed separately. If a turn ends
+with an executor diagnostic, Pilsner marks it failed without recording the
+diagnostic in the timeline. See the [usage guide](../usage/README.md) for
+manual subscription refresh.
+
 An owner can specify `"acpBooleanOptions": {"fast": true}` on an ACP
 profile if the peer advertises that exact boolean setting. This is an
 example ID, not a built-in option. At most 16 settings are allowed.

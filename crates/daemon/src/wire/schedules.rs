@@ -895,7 +895,7 @@ async fn change_new_agent(
                 "agent caller cannot schedule a different mode"
             );
         } else {
-            let context = crate::dispatch::discovery_context(destination.cwd.clone().into());
+            let context = crate::dispatch::workspace_context(destination.cwd.clone().into());
             ensure!(
                 caller_mode.is_none()
                     && mode.is_none()

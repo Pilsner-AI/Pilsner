@@ -143,6 +143,12 @@ pub struct Entry {
     pub fetched_at: Option<String>,
 }
 
+impl Entry {
+    pub fn requires_workspace(&self) -> bool {
+        self.status == Status::Unavailable && self.error.as_deref() == Some(WORKSPACE_REQUIRED)
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderSnapshot {

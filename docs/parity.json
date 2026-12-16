@@ -16,9 +16,15 @@
     "capability": "antigravity-provider",
     "source": "paseo/packages/server/src/server/plugins/builtin/index.ts",
     "target": "providers/workspaces",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "First-party path with plugin loading disabled",
-    "evidence": []
+    "evidence": [
+      "crates/providers/src/acp_dialects.rs",
+      "crates/catalog/tests/acp_dialects.rs",
+      "crates/usage/src/antigravity_cli.rs",
+      "tests/acp_bundled_journey.py",
+      "tests/usage_cli_journey.py"
+    ]
   },
   {
     "id": "BUNDLE-237466EB6F41",
@@ -43,7 +49,9 @@
       "crates/catalog/src/probe/muse.rs",
       "crates/usage/tests/usage.rs",
       "crates/providers/tests/muse.rs",
-      "tests/muse_journey.py"
+      "tests/muse_journey.py",
+      "crates/providers/src/usage.rs",
+      "crates/daemon/src/wire/timeline/log_activity.rs"
     ]
   },
   {
@@ -60,9 +68,13 @@
     "capability": "hoplite-provider",
     "source": "paseo/packages/server/src/server/plugins/builtin/index.ts",
     "target": "providers/workspaces",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "First-party path with plugin loading disabled",
-    "evidence": []
+    "evidence": [
+      "crates/providers/src/acp_dialects.rs",
+      "crates/catalog/tests/acp_dialects.rs",
+      "tests/acp_bundled_journey.py"
+    ]
   },
   {
     "id": "BUNDLE-709F440E90EB",
