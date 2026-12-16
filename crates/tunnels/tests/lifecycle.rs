@@ -67,10 +67,15 @@ test "$5" = --url
 test "$6" = http://127.0.0.1:3001
 test "$HOME" = /nonexistent
 printf '%s\n' "$$" > '{}'
-trap 'printf stopped > "{}"; exit 0' TERM
+# Block in the shell itself. A foreground sleep can defer its TERM trap
+# until the same one-second deadline the process manager uses for SIGKILL.
+/usr/bin/mkfifo "$0.wait"
+exec 3<>"$0.wait"
+exec 4>"{}"
+trap 'printf stopped >&4; exit 0' TERM
 printf '%s\n' 'https://api.trycloudflare.com https://ignored.trycloudflare.com.evil.test'
 printf '%s\n' 'fixture tunnel: https://first.trycloudflare.com'
-while :; do /bin/sleep 1; done
+read -r line <&3
 "#,
             history.display(),
             marker.display()
@@ -126,7 +131,7 @@ while :; do /bin/sleep 1; done
         .unwrap();
     manager.close_workspace("w_fixture").await;
     stopped(&manager, "quick").await;
-    assert!(marker.exists());
+    assert_eq!(fs::read_to_string(marker).unwrap(), "stopped");
     assert_ne!(unsafe { libc::kill(pid, 0) }, 0);
 }
 
