@@ -4,6 +4,7 @@ use super::{
 };
 use crate::{Adapter, DiscoveryContext, Profile, SlashCommand, SlashCommandKind};
 use anyhow::{Context, Result, ensure};
+use pilsner_providers::AcpDialect;
 use serde_json::{Value, json};
 use std::{collections::HashSet, path::Path, time::Duration};
 use tokio::time::{Instant, timeout_at};
@@ -25,7 +26,7 @@ pub(crate) async fn commands(
     let mut rpc = Rpc::open(&mut child, output)?;
     let result = match profile.adapter {
         Adapter::Codex => codex(&mut rpc, &context.cwd).await,
-        Adapter::Acp => acp(&mut rpc, &context.cwd, deadline).await,
+        Adapter::Acp => acp(&mut rpc, profile.acp_dialect, &context.cwd, deadline).await,
         Adapter::Pi | Adapter::Omp => pi(&mut rpc, profile.adapter).await,
         _ => unreachable!(),
     };
@@ -151,7 +152,12 @@ fn acp_update(frame: &Value) -> Option<(&str, &Value)> {
     }
 }
 
-async fn acp(rpc: &mut Rpc, cwd: &Path, deadline: Instant) -> Result<Vec<SlashCommand>> {
+async fn acp(
+    rpc: &mut Rpc,
+    dialect: AcpDialect,
+    cwd: &Path,
+    deadline: Instant,
+) -> Result<Vec<SlashCommand>> {
     let init = init_acp(rpc).await?;
     rpc.send(
         json!({"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":cwd,"mcpServers":[]}}),
@@ -168,7 +174,7 @@ async fn acp(rpc: &mut Rpc, cwd: &Path, deadline: Instant) -> Result<Vec<SlashCo
         .await?;
     let session_id = text(&response["result"], "sessionId")
         .context("ACP command probe returned no session ID")?;
-    let result = acp_inventory(rpc, early, session_id, deadline).await;
+    let result = acp_inventory(rpc, dialect, early, session_id, deadline).await;
     if supports_acp_close(&init) {
         close_acp(rpc, session_id, deadline).await;
     }
@@ -177,6 +183,7 @@ async fn acp(rpc: &mut Rpc, cwd: &Path, deadline: Instant) -> Result<Vec<SlashCo
 
 async fn acp_inventory(
     rpc: &mut Rpc,
+    dialect: AcpDialect,
     early: Vec<Value>,
     session_id: &str,
     deadline: Instant,
@@ -187,13 +194,18 @@ async fn acp_inventory(
     let hard_stop = (Instant::now() + COMMAND_WAIT).min(deadline - acp_cleanup_reserve(deadline));
     let mut quiet_stop = (Instant::now() + ACP_QUIET).min(hard_stop);
     loop {
-        if let Some(frame) = &inventory
-            && command_list(acp_update(frame).expect("matching command update").1)?.is_empty()
-        {
+        let empty = inventory
+            .as_ref()
+            .map(|frame| {
+                command_list(acp_update(frame).expect("matching command update").1)
+                    .map(<[Value]>::is_empty)
+            })
+            .transpose()?;
+        if empty == Some(true) && dialect == AcpDialect::Standard {
             break;
         }
         // Providers can publish complete replacement inventories as skills load.
-        let stop = if inventory.is_some() {
+        let stop = if empty == Some(false) {
             quiet_stop
         } else {
             hard_stop
@@ -226,8 +238,30 @@ async fn acp_inventory(
                 item,
                 field(&item["description"]),
                 field(&item["input"]["hint"]),
-                SlashCommandKind::Command,
+                acp_kind(dialect, item["name"].as_str()?),
             )
         })
         .collect())
+}
+
+fn acp_kind(dialect: AcpDialect, name: &str) -> SlashCommandKind {
+    // The pinned agy versions advertise commands and invocable skills together.
+    if dialect == AcpDialect::Antigravity
+        && !matches!(
+            name,
+            "goal"
+                | "compact"
+                | "schedule"
+                | "browser"
+                | "plan"
+                | "grill-me"
+                | "teamwork"
+                | "learn"
+                | "boost"
+        )
+    {
+        SlashCommandKind::Skill
+    } else {
+        SlashCommandKind::Command
+    }
 }

@@ -1,7 +1,7 @@
 use crate::{Adapter, Discovered, DiscoveryContext, Mode, Model, Profile, ThinkingOption};
 use anyhow::{Context, Result, ensure};
 use pilsner_providers::{
-    acp_model_selector, acp_thinking_selector,
+    AcpDialect, acp_model_selector, acp_thinking_selector,
     opencode::{InventoryModel, read_models},
 };
 use serde_json::{Value, json};
@@ -75,7 +75,7 @@ pub(crate) async fn run(
     rpc.strict_msp = profile.adapter == Adapter::Muse;
     let result = match profile.adapter {
         Adapter::Codex => codex(id, &mut rpc, deadline).await,
-        Adapter::Acp => acp(id, &mut rpc, &context.cwd, deadline).await,
+        Adapter::Acp => acp(id, &mut rpc, profile.acp_dialect, &context.cwd, deadline).await,
         Adapter::Pi | Adapter::Omp => pi(id, &mut rpc).await,
         Adapter::Muse => {
             let reserve = Duration::from_millis(400)
@@ -128,6 +128,10 @@ async fn spawn(
     deadline: Instant,
     kind: ProbeKind,
 ) -> Result<Child> {
+    ensure!(
+        crate::scope_allows(profile, context),
+        crate::WORKSPACE_REQUIRED
+    );
     ensure!(
         context.cwd.is_absolute(),
         "Provider probe requires an absolute working directory"
@@ -570,20 +574,49 @@ async fn init_acp(rpc: &mut Rpc) -> Result<Value> {
     Ok(init)
 }
 
-async fn acp(id: &str, rpc: &mut Rpc, cwd: &Path, deadline: Instant) -> Result<Discovered> {
+async fn acp(
+    id: &str,
+    rpc: &mut Rpc,
+    dialect: AcpDialect,
+    cwd: &Path,
+    deadline: Instant,
+) -> Result<Discovered> {
     let init = init_acp(rpc).await?;
     let result = rpc
         .request(2, "session/new", json!({"cwd":cwd,"mcpServers":[]}))
         .await?;
     let session_id = text(&result, "sessionId").context("ACP catalog returned no session ID")?;
+    let discovery = async {
+        let per_model = dialect == AcpDialect::Antigravity;
+        let mut discovered = acp_catalog(id, &result, per_model)?;
+        if per_model && !discovered.models.is_empty() {
+            let stop = deadline - acp_cleanup_reserve(deadline);
+            timeout_at(
+                stop,
+                antigravity_thinking(rpc, session_id, &result, &mut discovered.models),
+            )
+            .await
+            .context("Antigravity model discovery timed out")??;
+        }
+        Ok(discovered)
+    }
+    .await;
     if supports_acp_close(&init) {
         close_acp(rpc, session_id, deadline).await;
     }
+    discovery
+}
+
+fn acp_catalog(id: &str, result: &Value, per_model: bool) -> Result<Discovered> {
     let model_state = &result["models"];
     let mode_state = &result["modes"];
-    let (model_select, model_options) = options(&result, "model")?;
-    let (mode_select, mode_options) = options(&result, "mode")?;
-    let (thinking_default, thinking_options) = options(&result, "thought_level")?;
+    let (model_select, model_options) = options(result, "model")?;
+    let (mode_select, mode_options) = options(result, "mode")?;
+    let (thinking_default, thinking_options) = if per_model {
+        (None, Vec::new())
+    } else {
+        options(result, "thought_level")?
+    };
     let default_model;
     let mut models: Vec<_> = if let Some(available) = model_state["availableModels"]
         .as_array()
@@ -601,12 +634,14 @@ async fn acp(id: &str, rpc: &mut Rpc, cwd: &Path, deadline: Instant) -> Result<D
                 let mut model = Model::basic(id, model_id, text(item, "name").unwrap_or(model_id));
                 model.description = text(item, "description").map(str::to_owned);
                 model.is_default = Some(model_id) == default_model;
-                apply_acp_thinking(
-                    &mut model,
-                    &item["_meta"],
-                    thinking_default,
-                    &thinking_options,
-                );
+                if !per_model {
+                    apply_acp_thinking(
+                        &mut model,
+                        &item["_meta"],
+                        thinking_default,
+                        &thinking_options,
+                    );
+                }
                 Some(model)
             })
             .collect()
@@ -618,7 +653,14 @@ async fn acp(id: &str, rpc: &mut Rpc, cwd: &Path, deadline: Instant) -> Result<D
                 let mut model = Model::basic(id, choice.id, choice.name);
                 model.description = choice.desc.map(str::to_owned);
                 model.is_default = Some(choice.id) == default_model;
-                apply_acp_thinking(&mut model, choice.meta, thinking_default, &thinking_options);
+                if !per_model {
+                    apply_acp_thinking(
+                        &mut model,
+                        choice.meta,
+                        thinking_default,
+                        &thinking_options,
+                    );
+                }
                 model
             })
             .collect()
@@ -681,6 +723,73 @@ async fn acp(id: &str, rpc: &mut Rpc, cwd: &Path, deadline: Instant) -> Result<D
             .map(str::to_owned),
         modes,
     })
+}
+
+async fn antigravity_thinking(
+    rpc: &mut Rpc,
+    session: &str,
+    opening: &Value,
+    models: &mut [Model],
+) -> Result<()> {
+    ensure!(
+        models.len() <= 32,
+        "Antigravity model probe exceeded selection limit"
+    );
+    let model_selector = acp_model_selector(&opening["configOptions"])
+        .context("Antigravity did not advertise a model selector")?;
+    let config_id = text(model_selector, "id").context("Antigravity model selector has no ID")?;
+    let original = text(model_selector, "currentValue")
+        .context("Antigravity did not report its current model")?;
+    ensure!(
+        models.iter().any(|model| model.id == original),
+        "Antigravity current model is not advertised"
+    );
+    let mut state = opening.clone();
+    let mut current = original.to_owned();
+    let mut seen = HashSet::new();
+    let mut next_id = 10;
+    for model in models {
+        ensure!(
+            seen.insert(model.id.clone()),
+            "Antigravity repeated a model ID"
+        );
+        if current != model.id {
+            state = antigravity_select(rpc, next_id, session, config_id, &model.id).await?;
+            next_id += 1;
+            current.clone_from(&model.id);
+        }
+        let (selected, choices) = options(&state, "thought_level")?;
+        apply_acp_thinking(model, &Value::Null, selected, &choices);
+    }
+    if current != original {
+        antigravity_select(rpc, next_id, session, config_id, original).await?;
+    }
+    Ok(())
+}
+
+async fn antigravity_select(
+    rpc: &mut Rpc,
+    id: u64,
+    session: &str,
+    config_id: &str,
+    model: &str,
+) -> Result<Value> {
+    let result = rpc
+        .request(
+            id,
+            "session/set_config_option",
+            json!({
+                "sessionId":session,"configId":config_id,"value":model
+            }),
+        )
+        .await?;
+    let selector = acp_model_selector(&result["configOptions"])
+        .context("Antigravity did not return its model selector")?;
+    ensure!(
+        selector["id"] == config_id && selector["currentValue"] == model,
+        "Antigravity did not confirm the selected model"
+    );
+    Ok(result)
 }
 
 struct Choice<'a> {

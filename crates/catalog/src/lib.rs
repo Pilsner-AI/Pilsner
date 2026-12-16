@@ -12,7 +12,7 @@ pub use config::{
     acp_templates,
 };
 use futures_util::{StreamExt, stream};
-use pilsner_providers::{LaunchRequest, resolve_command};
+use pilsner_providers::{AcpDialect, LaunchRequest, resolve_command};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -30,6 +30,8 @@ const MAX_CACHE: usize = 192;
 #[derive(Clone)]
 pub struct DiscoveryContext {
     pub cwd: PathBuf,
+    /// The caller has authorized this working directory as a known workspace.
+    pub workspace_scoped: bool,
     pub search_path: OsString,
     /// The only inherited environment for probe processes. Profile values
     /// override these values. The caller selects any provider credentials.
@@ -42,12 +44,19 @@ impl DiscoveryContext {
     pub fn new(cwd: impl Into<PathBuf>, search_path: impl Into<OsString>) -> Self {
         Self {
             cwd: cwd.into(),
+            workspace_scoped: false,
             search_path: search_path.into(),
             env: BTreeMap::new(),
             timeout: Duration::from_secs(5),
             max_age: Duration::from_secs(60),
         }
     }
+}
+
+const WORKSPACE_REQUIRED: &str = "Hoplite discovery requires a known workspace";
+
+fn scope_allows(profile: &Profile, context: &DiscoveryContext) -> bool {
+    profile.acp_dialect != AcpDialect::Hoplite || context.workspace_scoped
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -404,6 +413,7 @@ impl Catalog {
                     if profiles.is_some_and(|ids| !ids.contains(id))
                         || !p.enabled
                         || !p.probe
+                        || !scope_allows(p, context)
                         || p.adapter == Adapter::Claude
                     {
                         return None;
@@ -568,6 +578,12 @@ impl Catalog {
         if profile.enabled && !resolved {
             error = Some("Provider executable not found".into());
         }
+        let status = if profile.enabled && !scope_allows(profile, context) {
+            error = Some(WORKSPACE_REQUIRED.into());
+            Status::Unavailable
+        } else {
+            status
+        };
         for model in &profile.models {
             if let Some(existing) = catalog.models.iter_mut().find(|m| m.id == model.id) {
                 if let Some(label) = &model.label {
@@ -628,6 +644,7 @@ fn fingerprint(context: &DiscoveryContext) -> [u8; 32] {
         hash.update(bytes);
     }
     let mut hash = Sha256::new();
+    field(&mut hash, &[u8::from(context.workspace_scoped)]);
     field(&mut hash, context.cwd.as_os_str().as_encoded_bytes());
     field(&mut hash, context.search_path.as_encoded_bytes());
     for (k, v) in &context.env {

@@ -1,6 +1,6 @@
 use super::{
-    Adapter, Catalog, DiscoveryContext, ExecutableStamp, MAX_CACHE, fingerprint, probe,
-    resolved_for_probe,
+    Adapter, Catalog, DiscoveryContext, ExecutableStamp, MAX_CACHE, WORKSPACE_REQUIRED,
+    fingerprint, probe, resolved_for_probe, scope_allows,
 };
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -98,6 +98,7 @@ impl Catalog {
         {
             return Ok(Vec::new());
         }
+        anyhow::ensure!(scope_allows(profile, context), WORKSPACE_REQUIRED);
         let deadline = Deadline::now() + context.timeout.min(Duration::from_secs(30));
         let key = (provider.to_owned(), fingerprint(context));
         let resolve = || {
