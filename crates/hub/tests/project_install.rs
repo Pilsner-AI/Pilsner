@@ -1,0 +1,397 @@
+use axum::{
+    Router,
+    body::{Body, to_bytes},
+    http::{Method, Request, StatusCode, header},
+};
+use pilsner_hub::{
+    http::{AppState, router_with_project_grants},
+    ingress::NativeIngress,
+    project_grants::ProjectGrants,
+    store::{Report, Store, now_ms},
+};
+use serde_json::{Value, json};
+use std::path::Path;
+use tower::ServiceExt;
+
+const BOOTSTRAP: &str = "synthetic-project-install-bootstrap";
+const INSTALL: &str = "/api/v1/configurations/install";
+const MANUAL: &str = "/api/v1/manual-runs";
+const PUBLIC_LIST: &str = "/api/v1/triggers";
+const PROJECT: &str = "payments";
+const WORKSPACE: &str = "ws_0123456789abcdef0123456789abcdef";
+const HUB: &str = "name: payments\nenvironments:\n  runner:\n    kind: daemon\n    daemon: primary\n    cwd: /workspace/payments\nagents:\n  default:\n    provider: codex\n";
+const FLOW: &str = "name: deploy\non: manual.run\nmax_runtime: 1h\nsteps:\n  - id: deploy\n    environment: runner\n    max_runtime: 30m\n    agent: default\n    prompt: Revision one fixture\n";
+
+fn bundle(hub: &str, flow: &str) -> Value {
+    json!({"projectSlug":PROJECT,"files":[
+        {"path":".paseo/hub.yml","content":hub},
+        {"path":".paseo/workflows/deploy.yml","content":flow},
+    ]})
+}
+
+fn application(store: Store, grants_path: &Path, org: &str, workspace: &str) -> Router {
+    std::fs::write(
+        grants_path,
+        json!({"version":1,"projects":[{
+            "organization":org,"projectSlug":PROJECT,"environments":{
+                "runner":{"daemon":"primary","cwd":"/workspace/payments",
+                    "workspaceId":workspace,"providers":["codex"]},
+            },
+        }]})
+        .to_string(),
+    )
+    .unwrap();
+    router_with_project_grants(
+        AppState {
+            store,
+            integration: None,
+        },
+        NativeIngress::default(),
+        ProjectGrants::open(grants_path).unwrap(),
+    )
+}
+
+async fn request(app: &Router, path: &str, key: &str, body: Option<Value>) -> (StatusCode, Value) {
+    let method = if body.is_some() {
+        Method::POST
+    } else {
+        Method::GET
+    };
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(method)
+                .uri(path)
+                .header(header::AUTHORIZATION, format!("Bearer {key}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("x-request-id", "project-install-fixture")
+                .body(body.map_or_else(Body::empty, |value| Body::from(value.to_string())))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let (parts, body) = response.into_parts();
+    assert_eq!(parts.headers["x-request-id"], "project-install-fixture");
+    assert_eq!(parts.headers[header::CACHE_CONTROL], "no-store");
+    if !parts.status.is_success() {
+        assert_eq!(
+            parts.headers[header::CONTENT_TYPE],
+            "application/problem+json"
+        );
+    }
+    (
+        parts.status,
+        serde_json::from_slice(&to_bytes(body, 64 * 1024).await.unwrap()).unwrap(),
+    )
+}
+
+fn install_reply(result: (StatusCode, Value), version: u64) -> Value {
+    assert_eq!(result.0, StatusCode::CREATED, "{:?}", result.1);
+    let id = &result.1["versionId"];
+    assert!(
+        id.as_str()
+            .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok())
+    );
+    assert_eq!(
+        result.1,
+        json!({"projectSlug":PROJECT,"versionId":id,"version":version,"active":true})
+    );
+    result.1
+}
+
+fn expect_error(result: (StatusCode, Value), status: StatusCode, code: &str) {
+    assert_eq!(result.0, status, "{:?}", result.1);
+    assert_eq!(result.1["code"], code, "{:?}", result.1);
+}
+
+fn manual(version: &Value, delivery: &str) -> Value {
+    json!({"projectSlug":PROJECT,"expectedVersionId":version,"trigger":"deploy",
+        "actor":"fixture-user","deliveryKey":delivery,"input":null})
+}
+
+async fn assert_project_install(open: impl Fn() -> Store) {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("grants.json");
+    let store = open();
+    let suffix = uuid::Uuid::new_v4().simple();
+    let org = format!("project-install-{suffix}");
+    let other = format!("project-foreign-{suffix}");
+    for id in [&org, &other] {
+        store.create_org(id, id).unwrap();
+    }
+    let key = |org: &str, scope: &str| store.issue_key(org, vec![scope.into()]).unwrap().token;
+    let configure = key(&org, "configure");
+    let dispatch = key(&org, "dispatch");
+    let foreign_configure = key(&other, "configure");
+    let foreign_dispatch = key(&other, "dispatch");
+    let app = application(store.clone(), &path, &org, WORKSPACE);
+    let peer = application(open(), &path, &org, WORKSPACE);
+
+    let content = bundle(HUB, FLOW);
+    assert_eq!(
+        request(&app, INSTALL, &dispatch, Some(content.clone()))
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        request(&app, INSTALL, &foreign_configure, Some(content.clone()))
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    expect_error(
+        request(
+            &app,
+            INSTALL,
+            &configure,
+            Some(bundle(
+                &HUB.replace("/workspace/payments", "/workspace/ungranted"),
+                FLOW,
+            )),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "invalid_configuration",
+    );
+    let (a, b) = tokio::join!(
+        request(&app, INSTALL, &configure, Some(content.clone())),
+        request(&peer, INSTALL, &configure, Some(content))
+    );
+    let first = install_reply(a, 1);
+    assert_eq!(install_reply(b, 1), first);
+    assert_eq!(
+        request(&app, PUBLIC_LIST, &configure, None).await,
+        (StatusCode::OK, json!({"triggers":[]}))
+    );
+
+    let correct = store
+        .enroll(&org, "primary", [WORKSPACE.into()].into())
+        .unwrap();
+    let wrong_daemon = store
+        .enroll(&org, "unrelated", [WORKSPACE.into()].into())
+        .unwrap();
+    let wrong_workspace = store
+        .enroll(
+            &org,
+            "wrong-workspace",
+            ["ws_fedcba9876543210fedcba9876543210".into()].into(),
+        )
+        .unwrap();
+    for worker in [&wrong_daemon, &wrong_workspace] {
+        assert!(
+            store
+                .claim(&worker.id, &worker.token, now_ms())
+                .unwrap()
+                .is_none()
+        );
+    }
+    expect_error(
+        request(
+            &app,
+            MANUAL,
+            &dispatch,
+            Some(manual(&first["versionId"], "before-heartbeat")),
+        )
+        .await,
+        StatusCode::CONFLICT,
+        "daemon_offline",
+    );
+    assert!(
+        store
+            .claim(&correct.id, &correct.token, now_ms())
+            .unwrap()
+            .is_none()
+    );
+
+    let input = manual(&first["versionId"], "delivery-one");
+    assert_eq!(
+        request(&app, MANUAL, &configure, Some(input.clone()))
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    expect_error(
+        request(&app, MANUAL, &foreign_dispatch, Some(input.clone())).await,
+        StatusCode::NOT_FOUND,
+        "project_not_found",
+    );
+    let (a, b) = tokio::join!(
+        request(&app, MANUAL, &dispatch, Some(input.clone())),
+        request(&peer, MANUAL, &dispatch, Some(input.clone()))
+    );
+    assert_eq!(a.0, StatusCode::OK, "{:?}", a.1);
+    assert_eq!(a, b);
+    let outcome = a.1;
+    for field in ["triggerRunId", "providerEventReceiptId"] {
+        assert!(
+            outcome[field]
+                .as_str()
+                .is_some_and(|value| uuid::Uuid::parse_str(value).is_ok())
+        );
+    }
+    assert_eq!(outcome["deliveryKey"], "delivery-one");
+    assert_eq!(outcome["configuredTriggerName"], "deploy");
+
+    let revised = bundle(HUB, &FLOW.replace("Revision one", "Revision two"));
+    let second = install_reply(
+        request(&peer, INSTALL, &configure, Some(revised.clone())).await,
+        2,
+    );
+    assert_ne!(second["versionId"], first["versionId"]);
+    let reopened = application(open(), &path, &org, WORKSPACE);
+    assert_eq!(
+        install_reply(
+            request(&reopened, INSTALL, &configure, Some(revised)).await,
+            2
+        ),
+        second
+    );
+    expect_error(
+        request(
+            &reopened,
+            MANUAL,
+            &dispatch,
+            Some(manual(&first["versionId"], "stale-delivery")),
+        )
+        .await,
+        StatusCode::CONFLICT,
+        "configuration_changed",
+    );
+    let mut different = input.clone();
+    different["input"] = json!("different");
+    expect_error(
+        request(&reopened, MANUAL, &dispatch, Some(different)).await,
+        StatusCode::CONFLICT,
+        "dispatch_conflict",
+    );
+    let retry = request(&reopened, MANUAL, &dispatch, Some(input.clone())).await;
+    assert_eq!(retry, (StatusCode::OK, outcome.clone()));
+
+    let second_run = request(
+        &reopened,
+        MANUAL,
+        &dispatch,
+        Some(manual(&second["versionId"], "delivery-two")),
+    )
+    .await;
+    assert_eq!(second_run.0, StatusCode::OK, "{:?}", second_run.1);
+    assert_ne!(second_run.1["triggerRunId"], outcome["triggerRunId"]);
+
+    for worker in [&wrong_daemon, &wrong_workspace] {
+        assert!(
+            store
+                .claim(&worker.id, &worker.token, now_ms())
+                .unwrap()
+                .is_none()
+        );
+    }
+    for (payload, prompt) in [
+        (&outcome, "Revision one fixture"),
+        (&second_run.1, "Revision two fixture"),
+    ] {
+        let job = store
+            .claim(&correct.id, &correct.token, now_ms())
+            .unwrap()
+            .unwrap();
+        assert_eq!(job.run_id, payload["triggerRunId"]);
+        assert_eq!(job.workspace, WORKSPACE);
+        assert_eq!(job.agent.provider, "codex");
+        assert!(job.prompt.contains(prompt));
+        store
+            .report(
+                &correct.id,
+                &job.run_id,
+                &correct.token,
+                Report {
+                    lease_token: job.lease_token,
+                    status: "succeeded".into(),
+                    output: None,
+                    agent_id: None,
+                    session_available: false,
+                },
+                now_ms(),
+            )
+            .unwrap();
+    }
+    assert!(
+        store
+            .claim(&correct.id, &correct.token, now_ms())
+            .unwrap()
+            .is_none()
+    );
+    let changed_grants = application(open(), &path, &org, "ws_fedcba9876543210fedcba9876543210");
+    for body in [input.clone(), manual(&second["versionId"], "changed-grant")] {
+        expect_error(
+            request(&changed_grants, MANUAL, &dispatch, Some(body)).await,
+            StatusCode::FORBIDDEN,
+            "project_grant_changed",
+        );
+    }
+    let replay = request(&reopened, MANUAL, &dispatch, Some(input)).await;
+    assert_eq!(replay.0, StatusCode::OK);
+    assert_eq!(replay.1["triggerRunId"], outcome["triggerRunId"]);
+    assert_eq!(
+        replay.1["providerEventReceiptId"],
+        outcome["providerEventReceiptId"]
+    );
+    assert_eq!(replay.1["workflowStatus"], "succeeded");
+
+    // An organization trigger of the same name wins over the project revision.
+    let standalone = "name: deploy\non:\n  manual.run: {}\nrun:\n  target: { workspace: ws_0123456789abcdef0123456789abcdef }\n  agent: { provider: codex }\n  prompt: Standalone fixture\n";
+    let installed = request(
+        &reopened,
+        "/api/v1/triggers/install",
+        &configure,
+        Some(json!({"yaml":standalone})),
+    )
+    .await;
+    assert_eq!(installed.0, StatusCode::CREATED, "{:?}", installed.1);
+    let listed = request(&reopened, PUBLIC_LIST, &configure, None).await;
+    assert_eq!(listed.0, StatusCode::OK);
+    let entries = listed.1["triggers"].as_array().unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["name"], "deploy");
+    assert_eq!(entries[0]["yaml"], standalone);
+    expect_error(
+        request(
+            &reopened,
+            MANUAL,
+            &dispatch,
+            Some(manual(&second["versionId"], "shadowed-project")),
+        )
+        .await,
+        StatusCode::CONFLICT,
+        "configuration_changed",
+    );
+    let standalone_run = request(
+        &reopened,
+        MANUAL,
+        &dispatch,
+        Some(manual(&installed.1["revisionId"], "standalone-precedence")),
+    )
+    .await;
+    assert_eq!(standalone_run.0, StatusCode::OK, "{:?}", standalone_run.1);
+    let job = store
+        .claim(&correct.id, &correct.token, now_ms())
+        .unwrap()
+        .unwrap();
+    assert_eq!(job.run_id, standalone_run.1["triggerRunId"]);
+    assert!(job.prompt.contains("Standalone fixture"));
+}
+
+#[tokio::test]
+async fn sqlite_project_install_and_manual_dispatch() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("project-install.sqlite");
+    assert_project_install(|| Store::open(&path, BOOTSTRAP).unwrap()).await;
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL database and PILSNER_TEST_POSTGRES_URL"]
+async fn postgres_project_install_and_manual_dispatch() {
+    let dsn =
+        std::env::var("PILSNER_TEST_POSTGRES_URL").expect("set an isolated test database URL");
+    assert_project_install(|| Store::open_postgres(&dsn, BOOTSTRAP).unwrap()).await;
+}
