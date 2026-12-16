@@ -1,4 +1,7 @@
-use super::{LaunchRequest, PermissionListener, Provider, ProviderError, ProviderEvent};
+use super::{
+    AcpDialect, LaunchRequest, PermissionListener, Provider, ProviderError, ProviderEvent,
+};
+use crate::acp_dialects::{ANTIGRAVITY_FAILURE, AntigravityText, HopliteWorkspace};
 use crate::acp_selection::Selection;
 use crate::codex_instructions;
 use crate::images::{LocalImages, inline_images, inline_prompt};
@@ -41,6 +44,8 @@ pub struct Session {
     opencode_cost_complete: bool,
     acp_selection: Option<Selection>,
     acp_prompt_sent: bool,
+    hoplite_workspace: HopliteWorkspace,
+    antigravity_text: AntigravityText,
     pi_thinking_phase: u8,
     codex_setup: Option<CodexSetup>,
 }
@@ -129,6 +134,8 @@ impl Session {
             opencode_cost_complete: true,
             acp_selection: None,
             acp_prompt_sent: false,
+            hoplite_workspace: HopliteWorkspace::default(),
+            antigravity_text: AntigravityText::default(),
             pi_thinking_phase: 0,
             codex_setup,
         }
@@ -446,6 +453,16 @@ impl Session {
                     }
                     _ => {}
                 }
+            } else if method == "_hoplite/run_phase"
+                && self.request.acp_dialect == AcpDialect::Hoplite
+            {
+                if self.acp_prompt_sent
+                    && let Some(session) = self.session_id.as_deref()
+                    && let Some(event) = self.hoplite_workspace.phase(p, session)
+                {
+                    next.events.push(event);
+                }
+                return Ok(None);
             } else if method == "session/update" {
                 // session/load can replay existing history. Keep setup updates out of
                 // the new turn; Pilsner already owns the stored timeline.
@@ -461,7 +478,18 @@ impl Session {
                 if let Some(text) = str_at(update, &["/content/text"]) {
                     match str_at(update, &["/sessionUpdate"]) {
                         Some("agent_message_chunk") => {
-                            self.text(text, next);
+                            if self.request.acp_dialect == AcpDialect::Antigravity {
+                                if self.acp_prompt_sent
+                                    && self.session_id.as_deref().is_some_and(|session| {
+                                        str_at(p, &["/sessionId"]) == Some(session)
+                                    })
+                                {
+                                    let ready = self.antigravity_text.push(text);
+                                    self.text(&ready, next);
+                                }
+                            } else {
+                                self.text(text, next);
+                            }
                             return Ok(None);
                         }
                         Some("agent_thought_chunk") => {
@@ -654,7 +682,16 @@ impl Session {
                 }
             }
             4 if !codex => {
-                next.terminal = Some(match str_at(r, &["/stopReason"]) {
+                let stop = str_at(r, &["/stopReason"]);
+                if self.request.acp_dialect == AcpDialect::Antigravity && self.acp_prompt_sent {
+                    let (tail, executor_failed) = self.antigravity_text.finish();
+                    self.text(&tail, next);
+                    if executor_failed && stop == Some("end_turn") {
+                        next.terminal = Some(failure(ANTIGRAVITY_FAILURE));
+                        return Ok(None);
+                    }
+                }
+                next.terminal = Some(match stop {
                     Some("cancelled") | Some("canceled") => ProviderEvent::Cancelled,
                     Some("end_turn")
                     | Some("max_tokens")
