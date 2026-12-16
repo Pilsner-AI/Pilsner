@@ -39,7 +39,11 @@ ICO, GIF and WebP layouts.
 Hub standalone triggers use Pilsner YAML. Project installation and dispatch
 support one manual step with an operator-granted environment and provider.
 Finish multi-step workflows, multiple files, idle deadlines, external
-catalogs, live daemon validation and the remaining project lifecycle.
+catalog synchronization, live daemon validation and the remaining project
+lifecycle. Integration metadata currently comes from the operator, not
+provider OAuth discovery. Qualify Hub login, logout, trigger export,
+interactive trigger selection, named input discovery and enrollment.
+CLI deployment is sequential after validation and is not a batch transaction.
 
 Dependency remediation: preserve the historical measurements and use the
 separate patched-transport-3 track for new runs. The benchmark alerts cleared

@@ -832,9 +832,12 @@
     "capability": "hub/deploy.ts",
     "source": "paseo/packages/cli/src/commands/hub/deploy.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/hub/deploy.rs",
+      "tests/hub_project_journey.py"
+    ]
   },
   {
     "id": "CLI-49A5303B3EDC",
@@ -900,9 +903,12 @@
     "capability": "hub/deploy-triggers.ts",
     "source": "paseo/packages/cli/src/commands/hub/deploy-triggers.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/hub/discover.rs",
+      "tests/hub_project_journey.py"
+    ]
   },
   {
     "id": "CLI-557CC3D414D2",
@@ -1407,9 +1413,12 @@
     "capability": "hub/run/internal/inputs.ts",
     "source": "paseo/packages/cli/src/commands/hub/run/internal/inputs.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/hub/run.rs",
+      "tests/hub_project_journey.py"
+    ]
   },
   {
     "id": "CLI-AE23E8990A9B",
@@ -1522,9 +1531,12 @@
     "capability": "hub/run/index.ts",
     "source": "paseo/packages/cli/src/commands/hub/run/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/hub/run.rs",
+      "tests/hub_project_journey.py"
+    ]
   },
   {
     "id": "CLI-BDA7ACAABE1C",
@@ -1562,9 +1574,12 @@
     "capability": "hub/deploy-bundle.ts",
     "source": "paseo/packages/cli/src/commands/hub/deploy-bundle.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/hub/discover.rs",
+      "tests/hub_project_journey.py"
+    ]
   },
   {
     "id": "CLI-C63FC4B41804",
@@ -1614,9 +1629,12 @@
     "capability": "hub/authority.ts",
     "source": "paseo/packages/cli/src/commands/hub/authority.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/hub/http.rs",
+      "tests/hub_project_journey.py"
+    ]
   },
   {
     "id": "CLI-D05B7408B7D4",
@@ -1635,9 +1653,12 @@
     "capability": "hub/origin.ts",
     "source": "paseo/packages/cli/src/commands/hub/origin.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/hub/http.rs",
+      "tests/hub_project_journey.py"
+    ]
   },
   {
     "id": "CLI-D886CE0D6510",
@@ -1727,9 +1748,12 @@
     "capability": "hub/projects.ts",
     "source": "paseo/packages/cli/src/commands/hub/projects.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/hub/mod.rs",
+      "tests/hub_project_journey.py"
+    ]
   },
   {
     "id": "CLI-DE77CA7D8F19",
@@ -3661,9 +3685,12 @@
     "capability": "hub/run/index.ts: --api-key <secret>",
     "source": "paseo/packages/cli/src/commands/hub/run/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/hub/run.rs",
+      "tests/hub_project_journey.py"
+    ]
   },
   {
     "id": "FLAG-0768B367C939",
@@ -3725,9 +3752,12 @@
     "capability": "hub/deploy.ts: -p, --project <slug>",
     "source": "paseo/packages/cli/src/commands/hub/deploy.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/hub/deploy.rs",
+      "tests/hub_project_journey.py"
+    ]
   },
   {
     "id": "FLAG-0EDF2A832C20",
@@ -3773,9 +3803,12 @@
     "capability": "hub/deploy.ts: --dry-run",
     "source": "paseo/packages/cli/src/commands/hub/deploy.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/hub/deploy.rs",
+      "tests/hub_project_journey.py"
+    ]
   },
   {
     "id": "FLAG-145094E1281E",
@@ -3961,9 +3994,12 @@
     "capability": "hub/run/index.ts: --delivery-key <key>",
     "source": "paseo/packages/cli/src/commands/hub/run/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/hub/run.rs",
+      "tests/hub_project_journey.py"
+    ]
   },
   {
     "id": "FLAG-38FAF0A8B09F",
@@ -4045,9 +4081,12 @@
     "capability": "hub/run/index.ts: -i, --input <name=value>",
     "source": "paseo/packages/cli/src/commands/hub/run/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/hub/run.rs",
+      "tests/hub_project_journey.py"
+    ]
   },
   {
     "id": "FLAG-48EC27EA2E7C",
@@ -4067,9 +4106,12 @@
     "capability": "hub/projects.ts: --hub <origin>",
     "source": "paseo/packages/cli/src/commands/hub/projects.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/hub/mod.rs",
+      "tests/hub_project_journey.py"
+    ]
   },
   {
     "id": "FLAG-4C2899825A50",
@@ -4155,9 +4197,12 @@
     "capability": "hub/run/index.ts: --actor <name>",
     "source": "paseo/packages/cli/src/commands/hub/run/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/hub/run.rs",
+      "tests/hub_project_journey.py"
+    ]
   },
   {
     "id": "FLAG-5772E4147894",
@@ -4510,9 +4555,12 @@
     "capability": "hub/run/index.ts: --hub <origin>",
     "source": "paseo/packages/cli/src/commands/hub/run/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/hub/run.rs",
+      "tests/hub_project_journey.py"
+    ]
   },
   {
     "id": "FLAG-8EB37AE9A01E",
@@ -4733,9 +4781,12 @@
     "capability": "hub/run/index.ts: --prompt-file <path>",
     "source": "paseo/packages/cli/src/commands/hub/run/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/hub/run.rs",
+      "tests/hub_project_journey.py"
+    ]
   },
   {
     "id": "FLAG-AE8520A96452",
@@ -4843,9 +4894,12 @@
     "capability": "hub/deploy.ts: --api-key <secret>",
     "source": "paseo/packages/cli/src/commands/hub/deploy.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/hub/deploy.rs",
+      "tests/hub_project_journey.py"
+    ]
   },
   {
     "id": "FLAG-C4550BE50B19",
@@ -5007,9 +5061,12 @@
     "capability": "hub/deploy.ts: --hub <origin>",
     "source": "paseo/packages/cli/src/commands/hub/deploy.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/hub/deploy.rs",
+      "tests/hub_project_journey.py"
+    ]
   },
   {
     "id": "FLAG-D8F7A0093C55",
@@ -5100,9 +5157,12 @@
     "capability": "hub/projects.ts: --api-key <secret>",
     "source": "paseo/packages/cli/src/commands/hub/projects.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/hub/mod.rs",
+      "tests/hub_project_journey.py"
+    ]
   },
   {
     "id": "FLAG-E3AFA9DFE44C",
@@ -5194,9 +5254,12 @@
     "capability": "hub/run/index.ts: -p, --project <slug>",
     "source": "paseo/packages/cli/src/commands/hub/run/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/hub/run.rs",
+      "tests/hub_project_journey.py"
+    ]
   },
   {
     "id": "FLAG-EC74726240BA",
@@ -5528,7 +5591,9 @@
       "crates/hub/src/store/projects.rs",
       "crates/hub/tests/project_install.rs",
       "crates/hub-connector/tests/connector.rs",
-      "tests/hub_project_journey.py"
+      "tests/hub_project_journey.py",
+      "crates/hub/src/model/manual.rs",
+      "scripts/ci/hub_postgres.py"
     ]
   },
   {
@@ -5571,18 +5636,27 @@
     "capability": "/api/v1/triggers/webhook-secret",
     "source": "hub/src/public-api/operation-manifest.ts",
     "target": "hub",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "API contract, auth and idempotency",
-    "evidence": []
+    "evidence": [
+      "crates/hub/src/http/public_webhook.rs",
+      "crates/hub/tests/public_webhook.rs",
+      "scripts/ci/hub_postgres.py"
+    ]
   },
   {
     "id": "HUB-80FAB3C04A7D",
     "capability": "/api/v1/projects",
     "source": "hub/src/public-api/operation-manifest.ts",
     "target": "hub",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "API contract, auth and idempotency",
-    "evidence": []
+    "evidence": [
+      "crates/hub/src/project_grants.rs",
+      "crates/hub/src/http/public_configuration.rs",
+      "crates/hub/tests/project_configuration.rs",
+      "scripts/ci/hub_postgres.py"
+    ]
   },
   {
     "id": "HUB-89382B4C36D5",
@@ -5604,18 +5678,28 @@
     "capability": "/api/v1/setup-resources",
     "source": "hub/src/public-api/operation-manifest.ts",
     "target": "hub",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "API contract, auth and idempotency",
-    "evidence": []
+    "evidence": [
+      "crates/hub/src/catalog.rs",
+      "crates/hub/src/http/public_resources.rs",
+      "crates/hub/tests/public_resources.rs",
+      "scripts/ci/hub_postgres.py"
+    ]
   },
   {
     "id": "HUB-D6ED81195BF8",
     "capability": "/api/v1/configuration-resources",
     "source": "hub/src/public-api/operation-manifest.ts",
     "target": "hub",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "API contract, auth and idempotency",
-    "evidence": []
+    "evidence": [
+      "crates/hub/src/catalog.rs",
+      "crates/hub/src/http/public_resources.rs",
+      "crates/hub/tests/public_resources.rs",
+      "scripts/ci/hub_postgres.py"
+    ]
   },
   {
     "id": "HUB-D9A3A96C6DF8",

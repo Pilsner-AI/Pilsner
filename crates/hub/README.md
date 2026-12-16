@@ -35,8 +35,54 @@ All control API calls use `Authorization: Bearer …`. The bootstrap credential
 creates organizations via `POST /v1/organizations` (`{id,title}`) and issues
 scoped credentials via `POST /v1/organizations/{org}/keys` (`{scopes: [...]}`).
 A key can hold `configure`, `dispatch`, `workers`, and `activity` independently.
+For public compatibility routes, grant only what each client needs:
+
+| Scope | Public operations |
+| --- | --- |
+| `projects:read` | List projects in this organization |
+| `configuration:validate` | Inspect resources, export triggers and validate configuration |
+| `configuration:install` | Install configuration and rotate a webhook secret |
+| `runs:dispatch` | Submit and replay manual runs |
+
+The existing `configure` key covers validation and installation, and
+`dispatch` covers manual runs. These aliases work in one direction: a
+public-only scope does not grant access to the native administration API.
 One-time key responses are not cached. The stored API, worker and webhook keys
 are verifiers, not bearer credentials.
+
+## Rust CLI
+
+Set `PILSNER_HUB_URL` to your Hub origin and supply an organization key
+through `PILSNER_HUB_API_KEY`. These commands run without a local daemon.
+Only loopback addresses may use plain HTTP. An explicit `--hub` pointing to
+a different origin requires its own `--api-key`. Redirects are rejected.
+
+~~~sh
+pilsner hub projects
+pilsner hub deploy --dry-run
+pilsner hub deploy
+pilsner hub deploy --project payments --dry-run
+pilsner --json hub deploy --project payments
+pilsner hub run deploy --project payments --delivery-key check-42
+pilsner hub run review -i stage=test --prompt-file review.txt --delivery-key review-42
+~~~
+
+Run deploy from the checkout root. Without `--project`, deploy discovers
+direct `.yml` files in `.paseo/triggers` and validates the entire batch
+before installing each file. This needs both configuration scopes. Each
+installation is independent; an error identifies the first unconfirmed
+file and how many installs succeeded. With `--project`, deploy reads
+the two-file bundle described below. A dry run only needs validation.
+
+For a manual run, use `--expected-version-id` to pin the UUID returned
+by deploy. The default actor is `pilsner-cli`; set `--actor` for a named
+caller. A retry must use the original delivery key, actor and input.
+The CLI prints an automatically generated delivery key when submission
+is uncertain. Named inputs precede the prompt and cannot contain spaces.
+The Hub parses leading declared names and keeps the full text in the prompt.
+The first unrecognized name ends parsing. Use the declared names exactly.
+
+## Triggers
 
 Save a single run trigger with `PUT /v1/organizations/{org}/triggers/{name}`
 and YAML in the body. Send `If-Match: 0` for an expected new trigger, or the
@@ -101,6 +147,11 @@ active revisions at each request; they do not hold a database snapshot.
 
 Use `POST .../dispatch` with `{delivery_key,prompt,actor?,inputs?}` for a manual
 run. Use `POST .../webhook` to obtain the trigger's path and bearer secret.
+Alternatively, POST `{"triggerId":"<UUID>"}` to
+`/api/v1/triggers/webhook-secret` with installation authority. The response
+contains `path` and `secret`. Each rotation immediately replaces the old
+secret, including for retries. A trigger without an active webhook rule
+returns 404.
 
 For the manual run compatibility API, a trusted caller with a
 `dispatch` key can send `POST /api/v1/manual-runs` with JSON fields
@@ -123,6 +174,13 @@ The startup-only JSON registry is controlled by the operator:
 ~~~json
 {"version":1,"projects":[{"organization":"acme","projectSlug":"payments","environments":{"runner":{"daemon":"build-server","workspaceId":"ws_0123456789abcdef0123456789abcdef","cwd":"/workspace/payments","providers":["codex"]}}}]}
 ~~~
+
+Use `GET /api/v1/projects` to list registered projects in the key's
+organization, ordered by display name and ID. A grant may add `name`;
+otherwise the slug is shown. The UUID derives from the organization and
+slug and survives a display name or workspace change. The list contains
+no grants, workspace paths or credentials. Removing a grant removes the
+project from this directory at the next Hub startup.
 
 Use an organization `configure` credential and a JSON body with
 `projectSlug` and `files`, each with `path` and `content`. When
@@ -174,6 +232,36 @@ For a calendar schedule, replace `every_seconds` with a recurrence:
 Calendar schedules follow local time across daylight saving transitions.
 See [Hub scheduling](../../docs/hub-scheduling.md) for rule examples, supported
 fields, timing behavior and upgrade compatibility.
+
+## Integration directory
+
+The read-only `GET /api/v1/configuration-resources` directory includes the
+UUID and slug of each unrevoked worker in the organization. It does not
+return worker workspaces or credentials. Enrollment does not imply that
+a worker is online. The directory rejects results over 10,000 workers
+instead of silently truncating them.
+
+To publish integration labels, set `--integration-catalog /path/to/catalog.json`
+or `PILSNER_HUB_INTEGRATION_CATALOG`. Use a regular file up to 256 KiB.
+Each entry must match a configured native integration's organization,
+provider and connection slug. The catalog supplies display metadata only;
+it cannot establish a connection or grant authority. For example:
+
+~~~json
+{"version":1,"connections":[
+  {"organization":"acme","provider":"github","slug":"github","accountLogin":"acme","accountType":"Organization","repositories":["acme/payments"]}
+]}
+~~~
+
+For Slack supply `teamId` and `teamName`, for Discord `guildId` and
+`guildName`, and for Linear `organizationName`. Use the common
+`organization`, `provider` and `slug` fields on every entry. Do not add
+secrets. Restart Hub to apply changes. Setup clients can request
+`GET /api/v1/setup-resources` for GitHub repository labels and the native
+team or guild IDs. Both routes require configuration validation authority.
+Without a catalog the provider lists are empty.
+
+## Native intake
 
 For native GitHub intake, set `PILSNER_HUB_GITHUB_ORG` and
 `PILSNER_HUB_GITHUB_SECRET` and configure the sender at

@@ -7,16 +7,17 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
-| M5.05, M5.13 Public API | Active | Coordinator and Hub worker | Add organization-scoped project listings and webhook rotation by trigger ID. Test scope isolation, restart and existing hook deliveries. |
+| M5.16 Hub CLI | Active | Coordinator | Project listing, deploy and noninteractive manual runs passed. Qualify trigger export, input discovery, origin-bound login and logout, and connection management. |
+| M5.03, M5.05 Public API | Pending | Coordinator | Add single-use enrollment, provider-backed resource discovery and wider configuration support. Keep grants independent from catalog labels. |
 | M9.12 App branding | Pending | Coordinator | Approved glass assets passed 27 client checks and deterministic regeneration. Check native Windows/macOS packaging and Xcode compilation. |
 | M3.11 Terminal attention | Pending | Coordinator | Linux controlled PTYs and surviving worker passed. Verify installed provider hooks, other native platforms and OS notifications. |
 | M0.09 Dependency remediation | Active | Coordinator | At 4f35f15, 40 alerts remain, 22 high from tar. Keep #67 and #40/#41 unmerged pending compatible parent and client upgrades. |
 | M3.18 Project icons | Pending | Coordinator | Automatic revision, cached absence, paired bytes, custom priority and restart passed. Verify larger trees, mobile UI and remaining formats. |
-| M9.10 Community export | Active | Coordinator | Qualify the new project workflow in export 33. |
+| M9.10 Community export | Active | Coordinator | Qualify the Rust Hub CLI, public catalog and manual inputs in export 34. |
 | M2.01 Graphical project registration | Pending | Coordinator | Exact roots, concurrent registration, Git initialization and policy replay passed. Desktop folder dialog, other platforms and clone remain. |
 | M2.19, M3.18 Project settings | Pending | Coordinator | Linux Chromium and Rust checks passed. Verify mobile and other native platforms. |
 | M2.01 Project suggestions | Pending | Coordinator | Opt-in Unix Codex snapshot passed. Other providers, native catalogs and non-Unix hosts remain open. |
-| M0.09 Expo 58 | Active | Client worker | Six patch ports, 36 focused tests and Android and iOS source prebuild passed in an isolated fixture. Verify web export, browser gestures, native builds and devices before adoption. |
+| M0.09 Expo 58 | Active | Client worker | Isolated typecheck, production web export, navigation, 29 unit and 8 browser tests passed. Resolve the layout test fixture, review the migration diff and qualify native builds and devices before adoption. |
 | M4.13 Large host import | Pending | Coordinator | Forced-interruption fixture passed. Qualify supported native handles and additional source formats. |
 | M4.05 SSH command parity | Pending | Coordinator | Test the negotiated terminal extension and live log follow on a real remote account before claiming OpenSSH interoperability. |
 | M0.09 Private dependency scope | Pending | Coordinator | Monitor the remaining OpenID Connect parent for RSA 0.10 support and qualify on the management identity suite. |
@@ -43,6 +44,10 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
+
+- M5.16 `6cc973d`: 72 CLI and Hub tests passed, plus the offline project and typed manual journey. See evidence/hub-typed-integrated-01.log and evidence/hub-typed-delivery-01.log.
+- M5.05, M5.13 `ad1853d`: 49 local Hub tests and all 14 separate PostgreSQL cases passed. See evidence/hub-resources-01.log and evidence/hub-resources-pg-01.log.
+- M0.08, M9.10 `9b45e9a`: [CI 49717555863](https://github.com/Pilsner-AI/Pilsner-Private/actions/runs/49717555863) passed 10/10. Export 33 passed 460 Rust tests, 59 journeys, 27 manifests and 6,663 source checksums. See evidence/community-33-9b45e9a.log.
 
 - M5.06, M5.07, M5.15 `43b7bd0` through `edd6ce8`: replay after a trigger name collision, revocation during active leases and historical project activity passed on SQLite and PostgreSQL. Chrome passed project filtering and credential changes. See evidence/hub-grant-activity-integrated-01.log and evidence/hub-lease-activity-pg-01.log.
 

@@ -5,6 +5,34 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+At 6cc973d the Rust CLI, Hub, connector, daemon and a synthetic Codex
+process exercised project listing, dry run, standalone and project
+installation, a denied install, revision selection, restart and replay.
+A second delivery passed a prompt file plus three typed inputs and checked
+the actual agent message. All 72 local CLI and Hub tests, formatting and
+strict Clippy passed. During the first heavily loaded build a desktop
+fixture read a missing endpoint without reporting the launch result. The
+three desktop tests passed on their own and in the normal combined run.
+The test now reports launch failure first. The cause of the original
+missing endpoint is not confirmed. See evidence/hub-rust-cli-01.log,
+hub-rust-cli-02.log, hub-typed-delivery-01.log and hub-typed-integrated-01.log.
+
+At ad1853d the full Hub suite passed 49 local tests (one was also run
+separately) and all 14 disposable PostgreSQL tests. Directory access, key
+revocation, integration metadata, webhook rotation, restart and organization
+isolation passed. See evidence/hub-scoped-api-01.log, hub-resources-01.log
+and hub-resources-pg-01.log. The temporary engine was stopped.
+
+At 9b45e9a CI run 49717555863 passed all ten jobs. Independent Community
+export 33 passed 460 Rust tests, 59 offline journeys, 27 local manifests
+and all 6,663 source checksums before and after the run. Fourteen opt-in
+tests were skipped. See evidence/community-33-9b45e9a.log.
+
+The Expo 58 fixture now passes typecheck, production web export, Chrome
+navigation, the delayed History API probe, 29 focused unit tests and eight
+Chromium tests. See evidence/expo58-web-qualification-02.md. The private
+fixture is separate from the production graph and native qualification.
+
 The Expo 58 fixture passed 36 focused checks, pointer capture probes,
 clean application and reversal of six ported patches, and offline iOS
 and Android source generation using the SDK 58 template. See
