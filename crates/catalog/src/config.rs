@@ -11,6 +11,7 @@ pub enum Adapter {
     Acp,
     Pi,
     Omp,
+    Muse,
     Opencode,
 }
 
@@ -22,6 +23,7 @@ impl From<Adapter> for Provider {
             Adapter::Acp => Self::Acp,
             Adapter::Pi => Self::Pi,
             Adapter::Omp => Self::Omp,
+            Adapter::Muse => Self::Muse,
             Adapter::Opencode => Self::OpenCode,
         }
     }
@@ -150,6 +152,10 @@ impl Profile {
         let mut modes = std::collections::HashSet::new();
         for mode in &self.modes {
             validate_value(&mode.id, "mode id")?;
+            ensure!(
+                self.adapter != Adapter::Muse || crate::valid_muse_mode(&mode.id),
+                "unsupported Muse approval mode"
+            );
             ensure!(modes.insert(&mode.id), "duplicate configured mode");
             validate_args(&mode.args)?;
         }
@@ -158,6 +164,10 @@ impl Profile {
         }
         if let Some(id) = &self.default_mode_id {
             validate_value(id, "default mode")?;
+            ensure!(
+                self.adapter != Adapter::Muse || crate::valid_muse_mode(id),
+                "unsupported Muse approval mode"
+            );
         }
         Ok(())
     }

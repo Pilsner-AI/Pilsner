@@ -27,6 +27,187 @@ fn context(root: &Path) -> DiscoveryContext {
     context
 }
 
+#[tokio::test]
+async fn muse_catalog_probes_only_opted_in_profiles_and_never_opens_a_session() {
+    let root = TempDir::new().unwrap();
+    fixture(
+        root.path(),
+        "muse",
+        r#"
+import json, sys
+from pathlib import Path
+assert sys.argv[1:] == ['wrapper-arg', 'probe-arg', 'serve', '--sandbox-network', 'proxy-only']
+def read(): return json.loads(sys.stdin.readline())
+def emit(frame): print(json.dumps({'jsonrpc':'2.0', **frame}), flush=True)
+with Path('muse-requests').open('a') as log: log.write('start\n')
+init = read()
+assert init['method'] == 'initialize' and init['params']['clientInfo']['name'] == 'pilsner'
+assert init['params']['capabilities'] == {'experimentalApi':True, 'requestedCapabilities':[]}
+fingerprint = 'sha256:e0e163db6ccf00dbe68402ce55d6319b3edc33c421f31e9583b587b2de8a118f'
+if Path('bad-fingerprint').exists():
+    emit({'id':init['id'], 'result':{'schema':{'fingerprint':'private-diagnostic'}}})
+    assert sys.stdin.readline() == ''
+    sys.exit(0)
+emit({'id':init['id'], 'result':{'schema':{'fingerprint':fingerprint, 'version':1}}})
+assert read() == {'jsonrpc':'2.0', 'method':'initialized', 'params':{}}
+request = read()
+assert request['method'] == 'model/list' and request['params'] == {}
+emit({'id':'unsolicited', 'method':'approval/request', 'params':{}})
+denial = read()
+assert denial['id'] == 'unsolicited' and denial['error']['code'] == -32601
+first = {'modelId':'meta/fixture', 'providerId':'meta', 'displayLabel':'Fixture',
+         'isDefault':True, 'contextLimit':32768, 'defaultReasoningEffort':'high',
+         'variants':['minimal', 'high'], 'reasoningEffortVariants':{'additive':'ignored'}}
+second = {'modelId':'other/test', 'providerId':'other', 'displayLabel':'Other',
+          'isDefault':False, 'contextLimit':None, 'variants':'unknown'}
+if Path('bad-variants').exists(): first['variants'] = ['private-diagnostic']
+emit({'id':request['id'], 'result':{'models':[first, second]}})
+assert sys.stdin.readline() == ''
+with Path('muse-requests').open('a') as log: log.write('eof\n')
+"#,
+    );
+    let mut ctx = context(root.path());
+    ctx.max_age = Duration::ZERO;
+    let marker = root.path().join("muse-requests");
+    let defaults = Catalog::new(CatalogConfig::default()).unwrap();
+    assert!(!defaults.enabled("muse"));
+    assert!(
+        !defaults
+            .refresh(&ctx, "default")
+            .await
+            .entries
+            .iter()
+            .any(|item| item.provider == "muse")
+    );
+    assert!(!marker.exists());
+
+    let mut config = CatalogConfig::default();
+    let mut profile = Profile::new(Adapter::Muse, "muse");
+    profile.args.push("wrapper-arg".into());
+    profile.probe_args.push("probe-arg".into());
+    config.profiles.insert("team-muse".into(), profile.clone());
+    let unprobed = Catalog::new(config.clone()).unwrap();
+    unprobed.refresh(&ctx, "unprobed").await;
+    assert!(
+        unprobed
+            .commands("team-muse", &ctx)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(!marker.exists());
+
+    profile.probe = true;
+    config.profiles.insert("team-muse".into(), profile);
+    let catalog = Catalog::new(config).unwrap();
+    let entry = |snapshot: pilsner_catalog::ProviderSnapshot| {
+        snapshot
+            .entries
+            .into_iter()
+            .find(|e| e.provider == "team-muse")
+            .unwrap()
+    };
+    let before = entry(catalog.snapshot(&ctx, "before"));
+    assert_eq!(before.status, Status::Loading);
+    assert_eq!(before.default_mode_id.as_deref(), Some("onRequest"));
+    let found = entry(catalog.refresh(&ctx, "probe").await);
+    assert_eq!(found.status, Status::Ready, "{:?}", found.error);
+    assert_eq!(
+        found
+            .modes
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect::<Vec<_>>(),
+        ["onRequest", "promptUnmatched", "denyUnmatched", "allowAll"]
+    );
+    assert_eq!(found.models[0].provider, "team-muse");
+    assert_eq!(found.models[0].id, "meta/fixture");
+    assert_eq!(found.models[0].label, "Fixture");
+    assert!(found.models[0].is_default);
+    assert_eq!(found.models[0].context_window_max_tokens, Some(32768));
+    assert_eq!(
+        found.models[0].default_thinking_option_id.as_deref(),
+        Some("high")
+    );
+    assert_eq!(
+        found.models[0]
+            .thinking_options
+            .iter()
+            .map(|o| o.id.as_str())
+            .collect::<Vec<_>>(),
+        ["minimal", "high"]
+    );
+    assert_eq!(
+        found.models[1]
+            .thinking_options
+            .iter()
+            .map(|o| o.id.as_str())
+            .collect::<Vec<_>>(),
+        ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"]
+    );
+    assert_eq!(fs::read_to_string(&marker).unwrap(), "start\neof\n");
+    assert!(
+        catalog
+            .commands("team-muse", &ctx)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(fs::read_to_string(&marker).unwrap(), "start\neof\n");
+
+    for error in ["bad-fingerprint", "bad-variants"] {
+        let flag = root.path().join(error);
+        fs::write(&flag, "").unwrap();
+        let previous = entry(catalog.refresh(&ctx, error).await);
+        assert_eq!(previous.status, Status::Ready);
+        assert_eq!(previous.models.len(), 2);
+        assert!(
+            previous
+                .error
+                .is_some_and(|e| !e.contains("private-diagnostic"))
+        );
+        fs::remove_file(flag).unwrap();
+    }
+}
+
+#[test]
+fn muse_launch_maps_known_approval_modes_without_inserting_trust_or_sandbox_flags() {
+    let profile = serde_json::from_value(json!({
+        "adapter":"muse","command":"muse","args":["--owner-wrapper"],
+        "probeArgs":["--probe-only"],"defaultModeId":"denyUnmatched",
+        "modes":[{"id":"promptUnmatched","label":"Ask first","args":["--owner-mode-arg"]}]
+    }))
+    .unwrap();
+    let catalog = Catalog::new(CatalogConfig {
+        profiles: [("muse".into(), profile)].into(),
+        ..Default::default()
+    })
+    .unwrap();
+    let root = TempDir::new().unwrap();
+    let launch = |mode_id| {
+        catalog.launch(
+            "muse",
+            root.path(),
+            "fixture",
+            &LaunchOptions {
+                model: Some("meta/fixture".into()),
+                mode_id,
+                ..Default::default()
+            },
+        )
+    };
+    let default = launch(None).unwrap();
+    assert_eq!(default.provider, Provider::Muse);
+    assert_eq!(default.command.as_deref(), Some(Path::new("muse")));
+    assert_eq!(default.muse_mode.as_deref(), Some("denyUnmatched"));
+    assert_eq!(default.model.as_deref(), Some("meta/fixture"));
+    assert_eq!(default.args, ["--owner-wrapper"]);
+    let ask = launch(Some("promptUnmatched".into())).unwrap();
+    assert_eq!(ask.muse_mode.as_deref(), Some("promptUnmatched"));
+    assert_eq!(ask.args, ["--owner-wrapper", "--owner-mode-arg"]);
+    assert!(launch(Some("invented".into())).is_err());
+}
+
 #[test]
 fn installation_uses_profile_search_path_without_executing_or_caching_the_binary() {
     let root = TempDir::new().unwrap();

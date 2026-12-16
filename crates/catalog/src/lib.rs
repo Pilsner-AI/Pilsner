@@ -525,11 +525,15 @@ impl Catalog {
             .or(profile.default_mode_id.as_ref())
         {
             config::validate_value(mode, "mode ID")?;
+            if profile.adapter == Adapter::Muse {
+                ensure!(valid_muse_mode(mode), "unsupported Muse approval mode");
+                request.muse_mode = Some(mode.clone());
+            }
             if let Some(config) = profile.modes.iter().find(|m| m.id == *mode) {
                 request.args.extend_from_slice(&config.args);
             } else if profile.adapter == Adapter::Acp {
                 request.acp_mode = Some(mode.clone());
-            } else {
+            } else if profile.adapter != Adapter::Muse {
                 add_native_mode(profile.adapter, mode, &mut request.args)?;
             }
         }
@@ -602,7 +606,11 @@ impl Catalog {
             description: profile.description.clone(),
             models: catalog.models,
             modes: catalog.modes,
-            default_mode_id: profile.default_mode_id.clone().or(catalog.default_mode),
+            default_mode_id: profile
+                .default_mode_id
+                .clone()
+                .or(catalog.default_mode)
+                .or_else(|| (profile.adapter == Adapter::Muse).then(|| "onRequest".into())),
             error,
             fetched_at: success.map(|(_, at)| at.clone()),
         }
@@ -659,6 +667,9 @@ fn builtins() -> BTreeMap<String, Configured> {
 }
 
 fn merge_modes(profile: &Profile, modes: &mut Vec<Mode>) {
+    if modes.is_empty() && (profile.modes.is_empty() || profile.adapter == Adapter::Muse) {
+        *modes = native_modes(profile.adapter);
+    }
     if !profile.modes.is_empty() {
         for mode in &profile.modes {
             if let Some(item) = modes.iter_mut().find(|m| m.id == mode.id) {
@@ -672,13 +683,23 @@ fn merge_modes(profile: &Profile, modes: &mut Vec<Mode>) {
                 });
             }
         }
-    } else if modes.is_empty() {
-        *modes = native_modes(profile.adapter);
     }
+}
+
+const MUSE_MODES: &[(&str, &str)] = &[
+    ("onRequest", "Default"),
+    ("promptUnmatched", "Ask"),
+    ("denyUnmatched", "Strict"),
+    ("allowAll", "Full access"),
+];
+
+fn valid_muse_mode(mode: &str) -> bool {
+    MUSE_MODES.iter().any(|(id, _)| *id == mode)
 }
 
 fn native_modes(adapter: Adapter) -> Vec<Mode> {
     let pairs: &[(&str, &str)] = match adapter {
+        Adapter::Muse => MUSE_MODES,
         Adapter::Claude => &[
             ("plan", "Plan Mode"),
             ("default", "Always Ask"),

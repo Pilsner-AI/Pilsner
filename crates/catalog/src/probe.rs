@@ -7,6 +7,7 @@ use pilsner_providers::{
 use serde_json::{Value, json};
 use std::{collections::HashSet, path::Path, process::Stdio, time::Duration};
 mod commands;
+mod muse;
 pub(crate) use commands::commands;
 
 use tokio::{
@@ -71,13 +72,32 @@ pub(crate) async fn run(
         .take()
         .context("Provider stdout could not be opened")?;
     let mut rpc = Rpc::open(&mut child, output)?;
+    rpc.strict_msp = profile.adapter == Adapter::Muse;
     let result = match profile.adapter {
         Adapter::Codex => codex(id, &mut rpc, deadline).await,
         Adapter::Acp => acp(id, &mut rpc, &context.cwd, deadline).await,
         Adapter::Pi | Adapter::Omp => pi(id, &mut rpc).await,
+        Adapter::Muse => {
+            let reserve = Duration::from_millis(400)
+                .min(deadline.saturating_duration_since(Instant::now()) / 3);
+            timeout_at(deadline - reserve, muse::catalog(id, &mut rpc))
+                .await
+                .unwrap_or_else(|_| Err(anyhow::anyhow!("Muse catalog probe timed out")))
+        }
         _ => unreachable!(),
     };
-    reap(&mut child, rpc, profile.adapter == Adapter::Acp, deadline).await;
+    let reap_deadline = if profile.adapter == Adapter::Muse {
+        deadline.min(Instant::now() + Duration::from_millis(400))
+    } else {
+        deadline
+    };
+    reap(
+        &mut child,
+        rpc,
+        matches!(profile.adapter, Adapter::Acp | Adapter::Muse),
+        reap_deadline,
+    )
+    .await;
     finish(result?)
 }
 
@@ -128,6 +148,9 @@ async fn spawn(
     match profile.adapter {
         Adapter::Codex => {
             command.arg("app-server");
+        }
+        Adapter::Muse => {
+            command.args(["serve", "--sandbox-network", "proxy-only"]);
         }
         Adapter::Acp => {
             command.env("NO_BROWSER", "true");
@@ -253,6 +276,7 @@ struct Rpc {
     scratch: Vec<u8>,
     bytes: usize,
     lines: usize,
+    strict_msp: bool,
 }
 
 impl Rpc {
@@ -265,6 +289,7 @@ impl Rpc {
             output: BufReader::new(output),
             bytes: 0,
             lines: 0,
+            strict_msp: false,
             scratch: Vec::new(),
         })
     }
@@ -306,8 +331,31 @@ impl Rpc {
                 "Provider catalog output exceeded frame limit"
             );
             let Ok(value) = serde_json::from_slice::<Value>(&self.scratch) else {
+                ensure!(!self.strict_msp, "Muse returned malformed MSP JSON");
                 continue;
             };
+            if self.strict_msp {
+                ensure!(
+                    value["jsonrpc"] == "2.0",
+                    "Muse returned an invalid MSP frame"
+                );
+                if let Some(method) = value.get("method") {
+                    ensure!(
+                        method.as_str().is_some_and(|s| !s.is_empty()),
+                        "Muse returned an invalid MSP method"
+                    );
+                } else {
+                    ensure!(
+                        value.get("id").is_some()
+                            && (value.get("result").is_some() ^ value.get("error").is_some()),
+                        "Muse returned an invalid MSP reply"
+                    );
+                    ensure!(
+                        !value["id"].is_null(),
+                        "Muse returned an uncorrelated MSP reply"
+                    );
+                }
+            }
             if value.get("method").is_some()
                 && let Some(request_id) = value.get("id")
             {

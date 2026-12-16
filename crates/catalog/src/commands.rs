@@ -93,7 +93,8 @@ impl Catalog {
             .profile;
         if !profile.enabled
             || !profile.probe
-            || matches!(profile.adapter, Adapter::Claude | Adapter::Opencode)
+            // Muse's skill/list is scoped to a session; a catalog query must not create one.
+            || matches!(profile.adapter, Adapter::Claude | Adapter::Opencode | Adapter::Muse)
         {
             return Ok(Vec::new());
         }
