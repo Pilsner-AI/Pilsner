@@ -19,8 +19,31 @@ pub(super) struct Connect {
     pub workspaces: Vec<String>,
 }
 
+#[derive(clap::Subcommand)]
+pub(super) enum Permissions {
+    /// Show verified permissions for the registered worker.
+    List,
+    /// Set the complete workspace allowlist with a fresh organization approval.
+    Grant {
+        #[arg(value_parser = ["hub.execute"])]
+        permission: String,
+        #[arg(long = "allow-workspace", required = true)]
+        workspaces: Vec<String>,
+    },
+    /// Remove all execution grants but preserve worker identity.
+    Revoke {
+        #[arg(value_parser = ["hub.execute"])]
+        permission: String,
+    },
+}
+
 #[cfg(unix)]
-pub(super) use unix::{connect, manage};
+pub(super) use unix::{connect, manage, permissions};
+
+#[cfg(not(unix))]
+pub(super) async fn permissions(_: &Path, _: Permissions, _: Option<String>) -> Result<Rows> {
+    anyhow::bail!("Private Hub worker storage is unavailable on this platform")
+}
 
 #[cfg(not(unix))]
 pub(super) async fn connect(
@@ -71,10 +94,13 @@ mod unix {
         id: Uuid,
         name: String,
         workspaces: BTreeSet<String>,
+        #[serde(default)]
+        grant_revision: i64,
         last_seen_ms: Option<i64>,
     }
 
     const UNKNOWN: &str = "Enrollment may have succeeded. Check the worker name on Hub and revoke any abandoned registration before clearing local state with hub disconnect --force.";
+    const UNCERTAIN: &str = "Worker polling is paused. Repeat the same permission command to reconcile with Hub, or disconnect this worker.";
     const LOCAL_ONLY: &str =
         "Local registration removed without contacting Hub. Revoke the worker on Hub separately.";
 
@@ -94,6 +120,10 @@ mod unix {
             Some(Record::Pending(d)) => (Some(&d.origin), None, Some(&d.name), Some(&d.workspaces)),
             None => (None, None, None, None),
         };
+        let revision = match worker {
+            Some(Record::Registered(w)) => Some(w.grant_revision),
+            _ => None,
+        };
         let permissions = if state == "registered" && grants.is_some_and(|s| !s.is_empty()) {
             "hub.execute"
         } else {
@@ -102,7 +132,7 @@ mod unix {
         Rows {
             data: json!([{"state":state, "hub":origin, "daemonId":id, "name":name,
                 "permissions":permissions, "workspaces":grants, "lastSeenMs":last_seen,
-                "warning":warning}]),
+                "grantRevision":revision, "warning":warning}]),
             id: "state",
             columns: &[
                 ("STATE", "state"),
@@ -142,15 +172,7 @@ mod unix {
             storage.current()?.is_none(),
             "A Hub registration already exists; check hub status before reconnecting"
         );
-        let grant: Grant = hub.enrollment().await?;
-        ensure!(
-            chrono::DateTime::parse_from_rfc3339(&grant.expires_at)
-                .is_ok_and(|ts| ts.timestamp_millis() > now_ms())
-                && (32..=1024).contains(&grant.token.len())
-                && grant.token.bytes().all(|b| b.is_ascii_graphic()),
-            "Invalid or expired Hub enrollment grant"
-        );
-        let exchange = Hub::worker(&hub.origin, grant.token)?;
+        let exchange = Hub::worker(&hub.origin, grant_token(&hub).await?)?;
         let draft = Pending {
             version: 1,
             name,
@@ -175,6 +197,8 @@ mod unix {
         };
         let worker = Registration {
             version: 1,
+            grant_revision: 0,
+            pending_workspaces: None,
             id: issued.id,
             token: issued.token,
             name: draft.name,
@@ -200,6 +224,21 @@ mod unix {
             .as_millis() as i64
     }
 
+    async fn grant_token(hub: &Hub) -> Result<String> {
+        let grant: Grant = hub.enrollment().await?;
+        ensure!(
+            chrono::DateTime::parse_from_rfc3339(&grant.expires_at)
+                .is_ok_and(|ts| ts.timestamp_millis() > now_ms())
+                && (32..=1024).contains(&grant.token.len())
+                && grant.token.bytes().all(|b| b.is_ascii_graphic()),
+            "Invalid or expired Hub enrollment grant"
+        );
+        Ok(grant.token)
+    }
+
+    mod permissions;
+    pub(in crate::hub) use permissions::permissions;
+
     async fn verify(worker: &Registration) -> Result<Inspection> {
         worker.validate()?;
         let hub = Hub::worker(&worker.origin, worker.token.clone())?;
@@ -208,12 +247,17 @@ mod unix {
             .await
             .context("Could not verify worker on Hub")?;
         ensure!(
-            status.id == worker.id
-                && status.name == worker.name
-                && status.workspaces == worker.workspaces,
+            matches_worker(&status, worker),
             "Hub returned a different worker identity or workspace grant"
         );
         Ok(status)
+    }
+
+    fn matches_worker(status: &Inspection, worker: &Registration) -> bool {
+        status.id == worker.id
+            && status.name == worker.name
+            && status.grant_revision == worker.grant_revision
+            && status.workspaces == worker.workspaces
     }
 
     pub(in crate::hub) async fn manage(home: &Path, disconnect: Option<bool>) -> Result<Rows> {
@@ -221,6 +265,9 @@ mod unix {
             return match record(home)? {
                 None => Ok(row(None, "disconnected", None, None)),
                 Some(saved) => match &saved {
+                    Record::Registered(worker) if worker.pending_workspaces.is_some() => {
+                        Ok(row(Some(&saved), "unknown", None, Some(UNCERTAIN)))
+                    }
                     Record::Registered(worker) => {
                         let status = verify(worker).await?;
                         Ok(row(Some(&saved), "registered", status.last_seen_ms, None))

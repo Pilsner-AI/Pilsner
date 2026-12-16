@@ -33,7 +33,10 @@ impl Options {
     pub(super) fn uses_local_worker(&self) -> bool {
         matches!(
             self.command,
-            Command::Connect(_) | Command::Status | Command::Disconnect { .. }
+            Command::Connect(_)
+                | Command::Status
+                | Command::Disconnect { .. }
+                | Command::Permissions(_)
         )
     }
 }
@@ -48,6 +51,9 @@ enum Command {
     Connect(connection::Connect),
     /// Verify this home's worker registration without claiming work.
     Status,
+    /// Inspect or update this worker's workspace grants.
+    #[command(subcommand)]
+    Permissions(connection::Permissions),
     /// Revoke the worker and forget its local registration.
     Disconnect {
         /// Only remove local authority. The registration will remain on the Hub.
@@ -146,6 +152,13 @@ impl Rows {
 
 async fn request(home: &std::path::Path, options: Options) -> Result<Rows> {
     match options.command {
+        Command::Permissions(action) => {
+            ensure!(
+                options.hub.is_none(),
+                "permissions use only the saved worker origin"
+            );
+            return connection::permissions(home, action, options.api_key).await;
+        }
         Command::Connect(args) => {
             return connection::connect(home, args, options.hub, options.api_key).await;
         }
@@ -199,6 +212,7 @@ async fn request(home: &std::path::Path, options: Options) -> Result<Rows> {
         Command::Login { .. }
         | Command::Logout
         | Command::Connect(_)
+        | Command::Permissions(_)
         | Command::Status
         | Command::Disconnect { .. } => unreachable!(),
         Command::Projects => {

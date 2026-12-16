@@ -35,7 +35,7 @@ type ExistingLease = (
     bool,
 );
 pub const LEASE_MS: i64 = 30_000;
-const VERSION: i64 = 9;
+const VERSION: i64 = 10;
 const WEBHOOK_LIMIT: i64 = 60;
 const SCOPES: &[&str] = &[
     "configure",
@@ -316,7 +316,10 @@ impl Store {
             }
             if version < 9 {
                 migration.batch(include_str!("enrollment.sql"))?;
-                migration.batch("PRAGMA user_version = 9")?;
+            }
+            if version < 10 {
+                migration.batch(include_str!("worker_grants.sql"))?;
+                migration.batch("PRAGMA user_version = 10")?;
             }
         } else {
             // Schema installation can flush many new relations. Keep the
@@ -359,6 +362,9 @@ impl Store {
             }
             if version < 9 {
                 migration.batch(include_str!("enrollment.sql"))?;
+            }
+            if version < 10 {
+                migration.batch(include_str!("worker_grants.sql"))?;
                 migration.execute(
                     "UPDATE pilsner_hub_schema_version SET version=?1 WHERE singleton=TRUE",
                     params![VERSION],

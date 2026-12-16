@@ -5,6 +5,19 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Hub schema 10 and worker permissions passed 91 Linux tests, strict
+Clippy, formatting and all 18 isolated PostgreSQL cases. A running connector
+stopped after revocation, and a lost acknowledgement was reconciled after
+restart with exactly one PUT. The project dispatch and restart journey
+passed. See hub-grant-suite-01.log, hub-worker-grants-pg-01.log,
+hub-grant-journeys-01.log and hub-grants-lost-reply-01.log. The private
+engine was stopped. The ledger has 427 verified, 119 implemented, 992
+inventoried and 85 excluded entries.
+
+Community export 37 at 74c93f0 passed 489 Rust tests (19 opt-in cases
+skipped), 62 offline journeys, 27 independent manifests and 6,702 checked
+source files. See community-37-74c93f0.log.
+
 At `293a5b0` the Unix CLI and connector passed 90 local Hub, CLI and
 connector tests, formatting and strict Clippy. All 17 isolated PostgreSQL
 tests passed, including authenticated self-revocation and job interruption.

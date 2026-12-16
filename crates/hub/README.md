@@ -348,6 +348,22 @@ turn may finish. If status reports `unknown`, inspect the recorded name in
 the Hub directory before clearing the local reservation. A revoked name
 remains reserved; choose a new name when registering again.
 
+To change execution permission while retaining the worker ID:
+
+~~~sh
+pilsner hub permissions list
+pilsner hub permissions grant hub.execute --allow-workspace ws_example
+pilsner hub permissions revoke hub.execute
+~~~
+
+Grant replaces the complete workspace set. Pass one `--allow-workspace` per
+workspace and use a `daemons:enroll` login or key from the worker's own
+organization. Revoke returns the worker to presence only and requires no
+organization key. A change stops the saved connector. Restart it with the
+new local allowlists. Removed workspaces lose their outstanding leases.
+If the CLI loses the response, repeat the same command to check the stored
+revision before retrying. Until then the saved connector cannot poll.
+
 An organization key or explicitly approved CLI login with `daemons:enroll`
 can call `POST /api/v1/daemons/enrollment-tokens` without a request body.
 The 201 response contains `token` and `expiresAt` (UTC, ten minutes after

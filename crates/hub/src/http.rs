@@ -27,6 +27,7 @@ mod public_manual;
 mod public_resources;
 mod public_validate;
 mod public_webhook;
+mod worker_permissions;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -163,6 +164,10 @@ pub fn router_with_catalog(
         .route(
             "/v1/workers/{id}",
             get(worker_inspect).delete(worker_revoke),
+        )
+        .route(
+            "/v1/workers/{id}/permissions",
+            axum::routing::put(worker_permissions::update),
         )
         .route("/v1/workers/{id}/claim", post(worker_claim))
         .route("/v1/workers/{id}/runs/{run}", post(worker_report))

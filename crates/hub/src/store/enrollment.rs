@@ -64,6 +64,13 @@ impl Store {
         let tx = db.transaction()?;
         // Check expiry after acquiring the writer lock, including waits on another Hub.
         let now = clock();
+        let org = Self::consume_enrollment(&tx, auth, now)?;
+        let worker = Self::insert_worker(&tx, &org, name, workspaces, now)?;
+        tx.commit()?;
+        Ok(worker)
+    }
+
+    pub(super) fn consume_enrollment(tx: &Transaction<'_>, auth: &str, now: i64) -> Result<String> {
         let key = verifier(auth);
         let org: String = tx
             .query_row(
@@ -82,8 +89,6 @@ impl Store {
         {
             return Err(Fault::Unauthorized);
         }
-        let worker = Self::insert_worker(&tx, &org, name, workspaces, now)?;
-        tx.commit()?;
-        Ok(worker)
+        Ok(org)
     }
 }

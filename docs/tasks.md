@@ -8,14 +8,14 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
 | M5.16 Hub CLI | Pending | Coordinator | Linux login, logout, connection management, trigger export and typed inputs passed. Complete guided setup, interactive selection, upstream interop and protected non-Unix storage. |
-| M5.03 Hub enrollment | Pending | Coordinator | Saved connector, one-use tokens, project dispatch and interrupted enrollment passed on Linux. Qualify remote targets, upstream daemon socket and other OS credential stores. |
+| M5.03, M5.04 Hub enrollment | Pending | Coordinator | One-use tokens, permission revisions, job interruption, stale connector exit and lost replies passed on Linux. Qualify remote targets, upstream daemon socket and other OS credential stores. |
 | M5.05 Public API | Pending | Coordinator | Add provider-backed resource discovery and wider configuration support. Keep grants independent from catalog labels. |
 | M3.11, M9.02 Terminal response | Pending | Coordinator | Loaded browser DOM p95 33.9 ms and instrumented repeat 33.1 ms; all 2,020 deltas preserved on each. Qualify installed desktop presentation. |
 | M9.12 App branding | Pending | Coordinator | Approved glass assets passed 27 client checks and deterministic regeneration. Check native Windows/macOS packaging and Xcode compilation. |
 | M3.11 Terminal attention | Pending | Coordinator | Linux controlled PTYs and surviving worker passed. Verify installed provider hooks, other native platforms and OS notifications. |
 | M0.09 Dependency remediation | Active | Coordinator | At 4f35f15, 40 alerts remain, 22 high from tar. Keep #67 and #40/#41 unmerged pending compatible parent and client upgrades. |
 | M3.18 Project icons | Pending | Coordinator | Automatic revision, cached absence, paired bytes, custom priority and restart passed. Verify larger trees, mobile UI and remaining formats. |
-| M9.10 Community export | Active | Coordinator | Export 36 passed: 488 tests, 61 journeys and 6,696 source checksums. Repeat with the new saved connector and recovery journey. |
+| M9.10 Community export | Active | Coordinator | Export 37 passed: 489 tests, 62 journeys and 6,702 source checksums. Repeat with Hub schema 10 and permission recovery. |
 | M2.01 Graphical project registration | Pending | Coordinator | Exact roots, concurrent registration, Git initialization and policy replay passed. Desktop folder dialog, other platforms and clone remain. |
 | M2.19, M3.18 Project settings | Pending | Coordinator | Linux Chromium and Rust checks passed. Verify mobile and other native platforms. |
 | M2.01 Project suggestions | Pending | Coordinator | Opt-in Unix Codex snapshot passed. Other providers, native catalogs and non-Unix hosts remain open. |

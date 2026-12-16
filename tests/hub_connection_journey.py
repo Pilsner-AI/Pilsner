@@ -160,9 +160,56 @@ def main(binary, root):
             assert json_payload(out) == {"origin": origin, "status": "logged_in"}
             assert not err.strip(), "Unexpected output after browser approval"
 
+    saved_connector = [connector, "--saved", "--pilsner-home", home,
+                       "--state", root / "connector-state"]
+
     def poll(*args, success=True):
-        run([connector, "--saved", "--pilsner-home", home, "--state", root / "connector-state",
-             "--once", *args], "saved connector poll", success=success)
+        run([*saved_connector, "--once", *args], "saved connector poll", success=success)
+
+    def permissions(origin, worker_id, token, supplier, unrelated):
+        assert cli("permissions", "list") == []
+        local_grant = ("--allow-workspace", WORKSPACE)
+        grant = ("permissions", "grant", "hub.execute")
+        cli(*grant, enrollment_key=supplier, success=False)
+        cli(*grant, *local_grant, enrollment_key=unrelated, success=False)
+        assert cli("permissions", "list") == []
+        assert saved() == token
+        granted = connection_row(*grant, *local_grant, enrollment_key=supplier)
+        assert granted["state"] == "registered" and granted["hub"] == origin
+        assert granted["daemonId"] == worker_id and granted["grantRevision"] == 1
+        assert "hub.execute" in granted["permissions"]
+        rows = cli("permissions", "list")
+        assert isinstance(rows, list) and len(rows) == 1
+        assert rows[0]["permission"] == "hub.execute" and rows[0]["description"].strip()
+        assert saved() == token
+
+        args = (*local_grant, "--allow-provider", "codex")
+        poll(success=False)
+        poll(*local_grant, success=False)
+        poll(*args, "--hub", origin, success=False)
+        poll("--allow-workspace", "ws_unrelated", "--allow-provider", "codex", success=False)
+        poll(*args)
+
+        previous = connection_row("status")["lastSeenMs"]
+        assert isinstance(previous, int), "The grant-matched connector did not poll"
+        with child([*saved_connector, *args], root, env, credentials) as stale:
+            while True:
+                assert stale.poll() is None, "Connector exited before revocation"
+                seen = connection_row("status")["lastSeenMs"]
+                if isinstance(seen, int) and seen > previous:
+                    break
+                time.sleep(min(0.05, remaining(deadline, 5)))
+            revoked = connection_row("permissions", "revoke", "hub.execute")
+            assert revoked["state"] == "registered" and revoked["hub"] == origin
+            assert revoked["daemonId"] == worker_id and revoked["grantRevision"] == 2
+            assert "hub.execute" not in revoked["permissions"]
+            out, err = stale.communicate(timeout=remaining(deadline, 10))
+            check_no_secrets(out + err, credentials)
+            assert stale.returncode is not None, "Stale connector did not stop"
+        assert cli("permissions", "list") == []
+        assert saved() == token
+        poll(*args, success=False)
+        poll()
 
     def reject_redirect(enrollment_key):
         source_requests = []
@@ -237,6 +284,53 @@ def main(binary, root):
         assert calls == [MINT, "/v1/workers/enroll"]
         assert not registration.exists()
 
+    def lost_revocation_reply():
+        worker_id = "7311cb85-ffbd-42a5-8f08-a857570a9001"
+        token = secrets.token_hex(32)
+        credentials.append(token)
+        path = f"/v1/workers/{worker_id}"
+        changes = []
+
+        class LoseReply(BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def do_GET(self):
+                if self.path != path or self.headers.get("Authorization") != f"Bearer {token}":
+                    self.send_error(401)
+                    return
+                body = json.dumps({
+                    "id": worker_id, "name": "recover", "workspaces": [] if changes else [WORKSPACE],
+                    "grantRevision": len(changes), "lastSeenMs": None,
+                }).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_PUT(self):
+                if self.path != path + "/permissions" or self.headers.get("Authorization") != f"Bearer {token}":
+                    self.send_error(401)
+                    return
+                changes.append(json_payload(self.rfile.read(int(self.headers["Content-Length"]))))
+                self.close_connection = True
+
+        with redirect_server(LoseReply) as origin:
+            with registration.open("x") as file:
+                os.fchmod(file.fileno(), 0o600)
+                json.dump({"id": worker_id, "origin": origin, "token": token, "name": "recover",
+                           "workspaces": [WORKSPACE], "version": 1}, file)
+            revoke = ("permissions", "revoke", "hub.execute")
+            cli(*revoke, success=False)
+            assert connection_row("status")["state"] == "unknown"
+            poll("--allow-workspace", WORKSPACE, "--allow-provider", "codex", success=False)
+            cli("permissions", "grant", "hub.execute", "--allow-workspace", WORKSPACE, success=False)
+            recovered = connection_row(*revoke)
+            assert recovered["grantRevision"] == 1 and recovered["permissions"] == ""
+            assert changes == [{"expectedRevision": 0, "workspaces": []}]
+            assert saved() == token
+            assert connection_row("disconnect", "--force")["warning"]
+
     with hub_server(hub, root, env, credentials, deadline, database, bootstrap) as (origin, address):
         request(origin, "/v1/organizations", bootstrap,
                 {"id": ORGANIZATION, "title": "Connection fixture"}, deadline, expected=201)
@@ -244,10 +338,16 @@ def main(binary, root):
                            {"scopes": ["daemons:enroll"]}, deadline, expected=201)["token"]
         approval = request(origin, f"/v1/organizations/{ORGANIZATION}/keys", bootstrap,
                            {"scopes": ["cli:authorize", "projects:read"]}, deadline, expected=201)["token"]
-        credentials.extend([supplier, approval])
+        foreign_org = "unrelated-fixture"
+        request(origin, "/v1/organizations", bootstrap,
+                {"id": foreign_org, "title": "Unrelated fixture"}, deadline, expected=201)
+        unrelated = request(origin, f"/v1/organizations/{foreign_org}/keys", bootstrap,
+                            {"scopes": ["daemons:enroll"]}, deadline, expected=201)["token"]
+        credentials.extend([supplier, approval, unrelated])
 
         reject_redirect(supplier)
         interrupted_enrollment(supplier)
+        lost_revocation_reply()
         cli("connect", origin, "--name", "remote", "--host", "127.0.0.1:1",
             enrollment_key=supplier, success=False)
         assert connection_row("status")["state"] == "disconnected"
@@ -259,6 +359,7 @@ def main(binary, root):
 
         poll()
         poll("--allow-workspace", WORKSPACE, "--allow-provider", "codex", success=False)
+        permissions(origin, worker_id, worker_token, supplier, unrelated)
 
         login(origin, approval)
         projects = cli("projects")
@@ -300,4 +401,4 @@ def main(binary, root):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="pilsner-hub-connection-") as temp:
         main(Path(sys.argv[1]).resolve(strict=True), Path(temp).resolve())
-    print("PASS: Hub worker registration, saved polling, login isolation, and disconnect")
+    print("PASS: Hub worker registration, permission changes, stale polling, login isolation, and disconnect")

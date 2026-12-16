@@ -524,9 +524,13 @@
     "capability": "hub/permissions.ts",
     "source": "paseo/packages/cli/src/commands/hub/permissions.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/hub/connection/unix/permissions.rs",
+      "crates/hub/tests/worker_permissions.rs",
+      "tests/hub_connection_journey.py"
+    ]
   },
   {
     "id": "CLI-0B972E037B0B",

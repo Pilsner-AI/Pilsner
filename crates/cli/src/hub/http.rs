@@ -80,6 +80,21 @@ impl Hub {
         Ok(())
     }
 
+    #[cfg(unix)]
+    pub(super) async fn permissions<T: DeserializeOwned>(
+        &self,
+        id: uuid::Uuid,
+        body: &Value,
+    ) -> Result<T> {
+        let request = self
+            .client
+            .put(format!("{}/v1/workers/{id}/permissions", self.origin))
+            .json(body);
+        self.request(request, StatusCode::OK, MAX_RESPONSE)
+            .await
+            .map(|(body, _)| body)
+    }
+
     pub fn new(
         home: &std::path::Path,
         selected: Option<String>,
@@ -184,7 +199,8 @@ impl Hub {
             .map_err(|_| anyhow::anyhow!("Hub request failed; check connectivity and TLS"))?;
         let status = response.status();
         #[cfg(unix)]
-        if response.url().path() == "/v1/workers/enroll"
+        if (response.url().path() == "/v1/workers/enroll"
+            || (response.url().path().ends_with("/permissions") && status != StatusCode::CONFLICT))
             && matches!(
                 status,
                 StatusCode::BAD_REQUEST

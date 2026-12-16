@@ -62,7 +62,7 @@ async fn exercise(store: Store) -> String {
         call(&app, Method::GET, &worker.id, &worker.token).await,
         (
             StatusCode::OK,
-            json!({"id":worker.id,"name":"one","workspaces":["fixture"],"lastSeenMs":null})
+            json!({"id":worker.id,"name":"one","workspaces":["fixture"],"grantRevision":0,"lastSeenMs":null})
         )
     );
     store.save_trigger("demo", "check",

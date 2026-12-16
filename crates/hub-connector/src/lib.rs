@@ -17,6 +17,14 @@ pub struct Registration {
     pub name: String,
     pub token: String,
     pub workspaces: BTreeSet<String>,
+    #[serde(default, rename = "grantRevision")]
+    pub grant_revision: i64,
+    #[serde(
+        default,
+        rename = "pendingWorkspaces",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub pending_workspaces: Option<BTreeSet<String>>,
 }
 
 pub fn origin(raw: &str) -> Result<String> {
@@ -60,12 +68,16 @@ impl Registration {
     pub fn validate(&self) -> Result<()> {
         ensure!(
             self.version == 1
+                && self.grant_revision >= 0
                 && !self.id.is_nil()
                 && origin(&self.origin)? == self.origin
                 && self.token.len() == 64
                 && self.token.bytes().all(|b| b.is_ascii_hexdigit()),
             "Invalid saved Hub worker registration"
         );
+        if let Some(target) = &self.pending_workspaces {
+            validate_grant(&self.name, target)?;
+        }
         validate_grant(&self.name, &self.workspaces)
     }
 }
@@ -120,7 +132,12 @@ mod local {
 
     pub fn load(home: &Path) -> Result<Option<Registration>> {
         match record(home)? {
-            Some(Record::Registered(active)) => Ok(Some(active)),
+            Some(Record::Registered(active)) if active.pending_workspaces.is_none() => {
+                Ok(Some(active))
+            }
+            Some(Record::Registered(_)) => {
+                anyhow::bail!("Hub permission change needs reconciliation")
+            }
             Some(Record::Pending(_)) => anyhow::bail!("Hub enrollment needs reconciliation"),
             None => Ok(None),
         }
@@ -163,6 +180,20 @@ mod local {
                 "Hub enrollment reservation changed"
             );
             private::write(&self.dir, FILE, worker)
+        }
+
+        pub fn update_grant(&self, before: &Registration, after: &Registration) -> Result<()> {
+            after.validate()?;
+            ensure!(
+                before.id == after.id
+                    && before.name == after.name
+                    && before.origin == after.origin
+                    && before.token == after.token
+                    && matches!(self.current()?,
+                    Some(Record::Registered(current)) if &current == before),
+                "Hub worker changed"
+            );
+            private::write(&self.dir, FILE, after)
         }
 
         pub fn remove(&self, worker: &Record) -> Result<()> {

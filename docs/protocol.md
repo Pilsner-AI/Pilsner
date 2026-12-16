@@ -523,11 +523,18 @@ spending the token. The Pilsner connector polls for leases; this does not
 implement the upstream persistent daemon socket.
 
 An authenticated worker can inspect its own registration with
-`GET /v1/workers/{id}`. The response contains `id`, `name`, `workspaces`
-and nullable `lastSeenMs`. Reading does not refresh presence. A matching
+`GET /v1/workers/{id}`. The response contains `id`, `name`, `workspaces`,
+`grantRevision` and nullable `lastSeenMs`. Reading does not refresh presence. A matching
 worker credential can repeat `DELETE /v1/workers/{id}` after a lost reply:
 it returns 204 without duplicating the audit event. Revocation interrupts
 pending or active jobs assigned to this worker without reassigning them.
+
+`PUT /v1/workers/{id}/permissions` requires the matching worker credential,
+`expectedRevision` and an exact `workspaces` array. For a nonempty set
+include a fresh `enrollmentToken` from the same organization; omit it for
+an empty set. A stale revision returns 409 before consuming the token.
+Success returns the updated worker. Only actual changes increment the
+revision. The saved connector pauses while a change is unconfirmed.
 
 ## Project runs in Hub
 

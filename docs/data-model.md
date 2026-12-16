@@ -149,6 +149,12 @@ and creates the worker in one transaction. Failures roll back both writes.
 The next issuance prunes expired entries. Up to 100 live grants per
 organization may be outstanding.
 
+Hub schema 10 adds `worker_grant_revisions`. Existing workers start at
+revision zero without rewriting their workspace grants. A changed grant
+increments the revision, clears project presence and interrupts assigned
+jobs outside the new set. Those writes and one-time token consumption
+share a single transaction. A stale revision rolls them all back.
+
 For graphical Git creation the operation row binds a workspace ID to the
 normalized request before touching Git. Its phase changes from reserved to
 created in the transaction publishing the workspace and its metadata. A
