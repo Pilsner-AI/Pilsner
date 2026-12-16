@@ -21,6 +21,7 @@ JOURNEYS = (
     "permit_cli_journey", "provider_cli_journey", "opencode_variant_journey",
     "agent_mode_cli_journey", "usage_cli_journey", "terminal_cli_journey",
     "agent_list_cli_journey", "project_cli_journey",
+    "project_suggestions_journey",
     "agent_inspect_cli_journey",
     "agent_open_cli_journey",
     "worktree_cli_journey",

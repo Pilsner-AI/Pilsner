@@ -56,6 +56,7 @@ case "$mode" in
         TMPDIR=/tmp python3 -B tests/dictation_journey.py "$CARGO_TARGET_DIR/debug/pilsner" --voice-codec apps/workspace/packages/protocol/dist/messages.js
         TMPDIR=/tmp python3 -B tests/live_voice_journey.py "$CARGO_TARGET_DIR/debug/pilsner" --voice-codec apps/workspace/packages/protocol/dist/messages.js
         TMPDIR=/tmp python3 -B tests/home_recovery_journey.py "$CARGO_TARGET_DIR/debug/pilsner"
+        TMPDIR=/tmp python3 -B tests/project_suggestions_journey.py "$CARGO_TARGET_DIR/debug/pilsner"
         TMPDIR=/tmp python3 -B tests/schedule_wire_journey.py "$CARGO_TARGET_DIR/debug/pilsner"
         TMPDIR=/tmp node apps/workspace/scripts/smoke-host.mjs "$CARGO_TARGET_DIR/debug/pilsner"
         TMPDIR=/tmp node apps/workspace/scripts/smoke-queue.mjs "$CARGO_TARGET_DIR/debug/pilsner"
