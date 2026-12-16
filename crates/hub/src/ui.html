@@ -27,7 +27,7 @@
 <details class="schedule-presets">
 <summary>Schedule presets</summary>
 <div class="schedule-fields">
-<label>Repeat<select id="schedule-preset"><option value="daily">Every day</option><option value="weekdays">Weekdays</option><option value="weekly">Every week</option><option value="monthly">Every month</option><option value="yearly">Every year</option></select></label>
+<label>Repeat<select id="schedule-preset"><option value="daily">Every day</option><option value="minutely">Every minute</option><option value="hourly">Every hour</option><option value="weekdays">Weekdays</option><option value="weekly">Every week</option><option value="monthly">Every month</option><option value="yearly">Every year</option></select></label>
 <fieldset id="schedule-weekdays" hidden>
 <legend>Days of the week</legend>
 <label><input type="checkbox" value="monday" checked> Monday</label>
@@ -70,8 +70,9 @@
 <option value="sunday">Sunday</option>
 </select></label>
 <p id="schedule-calendar-note" class="hint" hidden>Dates that do not occur are skipped.</p>
-<label>Local time<input id="schedule-time" type="time" value="09:00"></label>
+<label id="schedule-time-label">Local time<input id="schedule-time" type="time" value="09:00"></label>
 <label id="schedule-additional-times-label">Additional local times<input id="schedule-additional-times" placeholder="16:45, 18:00" autocomplete="off" maxlength="160"></label>
+<p id="schedule-clock-note" class="hint" hidden>Runs on the selected time zone&#39;s clock boundaries.</p>
 <label>Time zone<input id="schedule-zone" value="UTC" placeholder="America/New_York" autocomplete="off" maxlength="64"></label>
 </div>
 <button type="button" id="schedule-preview" class="quiet">Preview schedule</button>

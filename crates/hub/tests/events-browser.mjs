@@ -298,7 +298,33 @@ run:
     const insert = page.getByRole("button", { name: "Add schedule to draft" });
     const draft = (await editor.inputValue()).replace("on:\n", "on: # Preserve this comment\n");
     await editor.fill(draft);
+    await page.getByLabel("Local time", { exact: true }).fill("08:15");
+    await page.getByLabel("Additional local times").fill("16:45");
+    await zone.fill("Asia/Kathmandu");
+    for (const [preset, interval] of [["minutely", 60000], ["hourly", 3600000]]) {
+      await choosePreset.selectOption(preset);
+      assert.equal(await page.getByLabel("Local time", { exact: true }).isVisible(), false);
+      assert.equal(await page.getByLabel("Additional local times").isVisible(), false);
+      await preview.click();
+      await page.getByRole("heading", { name: "Next occurrences in Asia/Kathmandu", exact: true }).waitFor();
+      const fragment = await page.locator("#schedule-fragment").textContent();
+      assert.match(fragment, /start: "1970-01-01T00:00:00"/);
+      assert.ok(fragment.includes('rule: "FREQ=' + preset.toUpperCase() + '"'));
+      const times = await page.locator("#schedule-occurrences time").evaluateAll(items => items.map(item => item.dateTime));
+      assert.equal(times.length, 3);
+      for (let i = 0; i < times.length; i++) {
+        assert.match(times[i], preset === "hourly" ? /T\d\d:15:00Z$/ : /:00Z$/);
+        if (i) assert.equal(Date.parse(times[i]) - Date.parse(times[i - 1]), interval);
+      }
+      assert.equal(await editor.inputValue(), draft);
+    }
+    const subdaily = await page.locator("#schedule-fragment").textContent();
+    await insert.click();
+    assert.equal((await editor.inputValue()).replace(subdaily, ""), draft);
+    await editor.fill(draft);
     await choosePreset.selectOption("monthly");
+    assert.equal(await page.getByLabel("Local time", { exact: true }).isVisible(), true);
+    await page.getByLabel("Local time", { exact: true }).fill("09:00");
     const calendarKind = page.getByLabel("Calendar date");
     await calendarKind.selectOption("weekday");
     await page.getByLabel("Which week").selectOption("-1");

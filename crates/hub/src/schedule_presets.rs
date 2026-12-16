@@ -11,11 +11,23 @@ use std::collections::BTreeSet;
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Preset {
+    Minutely,
+    Hourly,
     Daily,
     Weekdays,
     Weekly,
     Monthly,
     Yearly,
+}
+
+impl Preset {
+    fn simple_frequency(&self) -> Option<&'static str> {
+        match self {
+            Self::Minutely => Some("FREQ=MINUTELY"),
+            Self::Hourly => Some("FREQ=HOURLY"),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Deserialize, Eq, Ord, PartialEq, PartialOrd)]
@@ -56,7 +68,7 @@ enum CalendarDay {
 #[serde(deny_unknown_fields)]
 pub(crate) struct PresetInput {
     preset: Preset,
-    time: String,
+    time: Option<String>,
     timezone: String,
     weekday: Option<Weekday>,
     weekdays: Option<Vec<Weekday>>,
@@ -221,14 +233,40 @@ fn calendar_rule(input: &PresetInput) -> Result<Option<String>, String> {
 
 pub(crate) fn preview(input: PresetInput, now: i64) -> Result<PresetPreview, String> {
     let calendar = calendar_rule(&input)?;
-    let times = preset_times(&input.time, &input.additional_times)?;
+    let simple = input.preset.simple_frequency();
+    let times = if simple.is_some() {
+        if input.time.is_some()
+            || !input.additional_times.is_empty()
+            || input.weekday.is_some()
+            || input.weekdays.is_some()
+        {
+            return Err("Minute and hour presets do not take local times or weekdays.".into());
+        }
+        Vec::new()
+    } else {
+        preset_times(
+            input
+                .time
+                .as_deref()
+                .ok_or("Enter a time in HH:MM format.")?,
+            &input.additional_times,
+        )?
+    };
     let zone = input
         .timezone
         .parse::<Tz>()
         .map_err(|_| "Enter a valid IANA time zone, such as America/New_York.")?;
     let now_utc = DateTime::from_timestamp_millis(now).ok_or("Invalid preview clock")?;
-    let start = now_utc.with_timezone(&zone).date_naive().and_time(times[0]);
+    // A stable midnight anchor keeps these two presets on local clock
+    // boundaries, independent of when a draft was previewed.
+    let start = times
+        .first()
+        .map(|time| now_utc.with_timezone(&zone).date_naive().and_time(*time))
+        .unwrap_or_else(|| DateTime::UNIX_EPOCH.naive_utc());
     let (mut rule, days) = match (calendar, input.preset, input.weekday, input.weekdays) {
+        (None, Preset::Minutely | Preset::Hourly, None, None) => {
+            (simple.expect("subdaily rule").into(), 1)
+        }
         (Some(rule), _, _, _) => (rule, 1),
         (None, Preset::Daily, None, None) => ("FREQ=DAILY".into(), 1),
         (None, Preset::Weekdays, None, None) => ("FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR".into(), 5),
@@ -247,7 +285,9 @@ pub(crate) fn preview(input: PresetInput, now: i64) -> Result<PresetPreview, Str
         (None, Preset::Weekly, None, _) => return Err("Choose a day for the weekly preset.".into()),
         _ => return Err("Choose a day only for the weekly preset.".into()),
     };
-    add_time_pairs(&mut rule, &times, days)?;
+    if times.len() > 1 {
+        add_time_pairs(&mut rule, &times, days)?;
+    }
     let recurrence = ScheduleRecurrence {
         start: start.format("%Y-%m-%dT%H:%M:%S").to_string(),
         timezone: zone.name().into(),
@@ -336,6 +376,64 @@ mod tests {
             .timestamp_millis();
         preview(serde_json::from_value(input).unwrap(), now)
             .map(|result| serde_json::to_value(result).unwrap())
+    }
+
+    #[test]
+    fn subdaily_presets_use_stable_local_clock_boundaries() {
+        let minute = at(
+            json!({"preset":"minutely","timezone":"Asia/Kathmandu"}),
+            "2026-09-09T09:17:38Z",
+        )
+        .unwrap();
+        assert_eq!(
+            minute["recurrence"],
+            json!({"start":"1970-01-01T00:00:00","timezone":"Asia/Kathmandu","rule":"FREQ=MINUTELY"})
+        );
+        assert_eq!(
+            minute["occurrences"][0],
+            json!({"local":"2026-09-09T15:03:00+05:45","utc":"2026-09-09T09:18:00Z"})
+        );
+        assert_eq!(minute["occurrences"][2]["utc"], "2026-09-09T09:20:00Z");
+
+        let hour = at(
+            json!({"preset":"hourly","timezone":"Asia/Kathmandu"}),
+            "2026-09-09T09:17:38Z",
+        )
+        .unwrap();
+        assert_eq!(hour["recurrence"]["rule"], "FREQ=HOURLY");
+        assert_eq!(
+            hour["occurrences"][0],
+            json!({"local":"2026-09-09T16:00:00+05:45","utc":"2026-09-09T10:15:00Z"})
+        );
+        let later = at(
+            json!({"preset":"hourly","timezone":"Asia/Kathmandu"}),
+            "2026-09-10T10:15:00Z",
+        )
+        .unwrap();
+        assert_eq!(later["recurrence"], hour["recurrence"]);
+        assert_eq!(later["occurrences"][0]["utc"], "2026-09-10T11:15:00Z");
+    }
+
+    #[test]
+    fn subdaily_presets_skip_spring_gaps_and_use_the_earlier_fall_fold() {
+        let hour = json!({"preset":"hourly","timezone":"America/New_York"});
+        let spring = at(hour.clone(), "2026-03-08T06:00:00Z").unwrap();
+        assert_eq!(
+            spring["occurrences"][0]["local"],
+            "2026-03-08T03:00:00-04:00"
+        );
+        let fold = at(hour, "2026-11-01T04:00:00Z").unwrap();
+        assert_eq!(fold["occurrences"][0]["local"], "2026-11-01T01:00:00-04:00");
+        assert_eq!(fold["occurrences"][1]["local"], "2026-11-01T02:00:00-05:00");
+        let minute = at(
+            json!({"preset":"minutely","timezone":"America/New_York"}),
+            "2026-11-01T06:15:15Z",
+        )
+        .unwrap();
+        assert_eq!(
+            minute["occurrences"][0]["local"],
+            "2026-11-01T02:00:00-05:00"
+        );
     }
 
     #[test]
@@ -547,6 +645,11 @@ mod tests {
     #[test]
     fn rejects_invalid_preset_inputs() {
         for input in [
+            json!({"preset":"minutely","time":"09:00","timezone":"UTC"}),
+            json!({"preset":"hourly","weekday":"monday","timezone":"UTC"}),
+            json!({"preset":"hourly","additional_times":["09:00"],"timezone":"UTC"}),
+            json!({"preset":"hourly","calendar":{"kind":"last_day"},"timezone":"UTC"}),
+            json!({"preset":"daily","timezone":"UTC"}),
             json!({"preset":"daily","time":"24:00","timezone":"UTC"}),
             json!({"preset":"daily","time":"09:00","timezone":"UTC-0400"}),
             json!({"preset":"weekly","time":"09:00","timezone":"UTC"}),

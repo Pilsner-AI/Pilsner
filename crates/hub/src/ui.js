@@ -478,6 +478,9 @@ function clearSchedule() {
 for (const id of ["schedule-preset", "schedule-weekdays", "schedule-time", "schedule-additional-times", "schedule-zone", "schedule-month", "schedule-calendar-kind", "schedule-calendar-day", "schedule-calendar-ordinal", "schedule-calendar-weekday", "yaml", "org", "token"]) {
   field(id).addEventListener("input", clearSchedule);
 }
+function subdailyPreset(preset) {
+  return preset === "minutely" || preset === "hourly";
+}
 function paintScheduleCalendar() {
   const preset = field("schedule-preset").value;
   const monthly = preset === "monthly";
@@ -493,7 +496,10 @@ function paintScheduleCalendar() {
   field("schedule-calendar-ordinal-label").hidden = !monthly || kind.value !== "weekday";
   field("schedule-calendar-weekday-label").hidden = !monthly || kind.value !== "weekday";
   field("schedule-calendar-note").hidden = !calendar;
-  field("schedule-additional-times-label").hidden = calendar;
+  const subdaily = subdailyPreset(preset);
+  field("schedule-time-label").hidden = subdaily;
+  field("schedule-additional-times-label").hidden = calendar || subdaily;
+  field("schedule-clock-note").hidden = !subdaily;
 }
 field("schedule-preset").addEventListener("change", paintScheduleCalendar);
 field("schedule-calendar-kind").addEventListener("change", paintScheduleCalendar);
@@ -502,7 +508,9 @@ handle("schedule-preview","click",async () => {
   const version = scheduleVersion;
   const preset = field("schedule-preset").value;
   const draft = field("yaml").value;
-  const input = { preset, draft, time: field("schedule-time").value, timezone: field("schedule-zone").value.trim() };
+  const subdaily = subdailyPreset(preset);
+  const input = { preset, draft, timezone: field("schedule-zone").value.trim() };
+  if (!subdaily) input.time = field("schedule-time").value;
   if (preset === "weekly") input.weekdays = checkedValues("schedule-weekdays");
   const additional = field("schedule-additional-times").value.trim();
   if (preset === "monthly" || preset === "yearly") {
@@ -514,7 +522,7 @@ handle("schedule-preview","click",async () => {
       input.calendar.ordinal = Number(field("schedule-calendar-ordinal").value);
       input.calendar.weekday = field("schedule-calendar-weekday").value;
     }
-  } else if (additional) input.additional_times = additional.split(",").map(time => time.trim());
+  } else if (!subdaily && additional) input.additional_times = additional.split(",").map(time => time.trim());
   text("schedule-status", "Calculating the next occurrences...");
   try {
     const preview = await request(withinOrg("/schedule-presets/preview"), {
