@@ -5,6 +5,20 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Independent Community export 50 at 92c07b1 matched all 6,741 source
+checksums before and after testing. All 28 manifests resolved in the
+export; 542 Rust tests passed with 22 ignored. All 68 offline journeys
+passed, including watch unsubscribe, without retry. See
+community-50-92c07b1.log. This snapshot predates the scoped agent run.
+
+At 9d9701e, usage, Hub and CLI passed 132 Rust tests with 20 ignored,
+strict Clippy, formatting and the list, inspect and run journeys. See
+agent-run-hub-usage-01.log. The separate Hub Chrome run exercised minute
+and hour previews, saved occurrence review and preserving unsaved YAML.
+The 18 schedule tests cover DST and overdue interval phase. Grok native
+request handling used a loopback fixture only. Kimi remains fixture-only.
+CLI presentation trims model names consistently without changing raw IDs.
+
 Scoped `agent.run` passed five CLI journeys: inherited placement and
 parent attribution, model conflicts, labels, quiet and raw receipts, held
 turn timeout, keyed replay, OpenCode variants, image prompts, restart and

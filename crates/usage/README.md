@@ -68,7 +68,8 @@ Each account specifies exactly one input:
   variable, never in the JSON file. OpenRouter supports `key` (default) and
   `credits` for the usage and account credit APIs respectively. MiniMax
   supports `global` (default) and `china` for its coding plan API. OpenCode
-  Go accepts a Go workspace key and does not take a meter. Z.ai accepts a
+  Go accepts a Go workspace key and does not take a meter. Grok reads
+  the credit report with the configured host token; omit `meter`. Z.ai accepts a
   coding plan API key and does not take a meter. Its subscription endpoint
   reports the plan, status, and validity information; it does not return
   usage percentages, balances, or reset windows. The client uses fixed
@@ -80,7 +81,10 @@ Each account specifies exactly one input:
   windows; Copilot fixtures include premium request quotas. OMP and Amp take
   individual report snapshots with a `limits` array, or an envelope with one
   applicable report. Amp also understands a `credits` balance with numeric
-  `used`, `remaining`, or `limit`. The fixture input never makes a request.
+  `used`, `remaining`, or `limit`. Kimi fixtures derive labels from explicit
+  durations, including nested detail fields; 300 minutes becomes a 5-hour
+  limit. Missing or unknown periods keep a generic name. The fixture input
+  never makes a request.
 
 Automatic accounts refresh when listed after five minutes (fifteen for Claude).
 Set `manual` to fetch only on Refresh. Failed fetches expose a diagnostic and

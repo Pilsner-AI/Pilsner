@@ -4,9 +4,12 @@
     "capability": "grok-usage-source",
     "source": "paseo/packages/server/src/server/plugins/builtin/index.ts",
     "target": "providers/workspaces",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "First-party path with plugin loading disabled",
-    "evidence": []
+    "evidence": [
+      "crates/usage/src/transport.rs",
+      "crates/usage/tests/usage.rs"
+    ]
   },
   {
     "id": "BUNDLE-19D7EAF188DF",
@@ -69,9 +72,12 @@
     "capability": "kimi-usage-source",
     "source": "paseo/packages/server/src/server/plugins/builtin/index.ts",
     "target": "providers/workspaces",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "First-party path with plugin loading disabled",
-    "evidence": []
+    "evidence": [
+      "crates/usage/src/normalize.rs",
+      "crates/usage/tests/usage.rs"
+    ]
   },
   {
     "id": "BUNDLE-833532F738DF",
@@ -1836,9 +1842,13 @@
     "capability": "agent/display-model.ts",
     "source": "paseo/packages/cli/src/commands/agent/display-model.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/agent_inspect.rs",
+      "tests/agent_inspect_cli_journey.py",
+      "tests/agent_list_cli_journey.py"
+    ]
   },
   {
     "id": "CLI-DD94AC30B026",

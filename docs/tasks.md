@@ -50,12 +50,17 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | Operations: Hermes | Deferred | Owner | Provision bot access on a separate machine when requested. No agent or Send As grant is currently required. |
 | M8.09 Website | Live | Coordinator | Production 05: 49 pages and 13 assets matched on both domains. LAN preview 12 verified on port 47862. GA4 deferred by owner. |
 | M8.09 Operations guides | Verified | Coordinator | Four guides, linked breadcrumbs, mobile column switching, prompt copy/fallback and the branded social preview shipped in production 05. |
-| M5.14 Calendar presets | Active | Hub worker | Verify minute and hour choices against the pinned form, timezone boundaries and saved trigger behavior. |
-| M2.16 Grok account usage | Active | Usage worker | Complete the fixed endpoint adapter with a synthetic local fixture and explicit host configuration. |
+| M5.14 Calendar presets | Verified locally | Coordinator | Minute and hour previews, DST gaps and folds, interval phase and saved schedule review passed 18 Rust tests and Chromium. |
+| M2.16 Grok and Kimi usage | Pending | Coordinator | Native Grok transport and Kimi fixture durations passed offline. Dedicated account verification and Kimi native support remain. |
+| M2.17 Run isolation and output | Active | Coordinator and CLI workers | Test explicit local and isolated launches, retained receipts after restart, and output schema handling. |
 | M2.13, M2.17 Permission options | Pending | Coordinator | Qualify live vendors and additional providers. Protect secret entries; Claude interactive permission support is separate. |
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified
+
+- M9.10: Community export 50 at 92c07b1 passed 542 Rust tests (22 ignored), all 68 offline journeys and pre/post checksum validation in community-50-92c07b1.log.
+
+- M2.16, M2.17, M5.14: merged native Grok reports, Kimi duration labels, model display rules and subdaily and saved schedule review. 132 tests passed, 20 ignored and all three real-binary CLI journeys passed in agent-run-hub-usage-01.log.
 
 - M8.09: production 05 passed 49 routes in Chromium, Firefox and WebKit at five widths, plus the separate 51-route service check. See site-live-05-both.log, site-build-12.log, site-matrix-12.log and site-integrated-billing-12.log.
 

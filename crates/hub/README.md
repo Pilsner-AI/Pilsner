@@ -663,8 +663,9 @@ The PostgreSQL outbox test requires an isolated local test database:
 `cargo test --locked -p pilsner-hub postgres_reply_claim -- --ignored`.
 ## Schedule presets
 
-Open **Schedule presets** above the trigger YAML editor and choose every day,
-weekdays, or one day each week. Enter a local time and an IANA time zone.
+Open **Schedule presets** above the trigger YAML editor and choose a frequency.
+Every minute and every hour run on the next local clock boundary. Choose an
+IANA time zone; daily and longer presets also need a local time.
 Preview shows the next three occurrences with local UTC offsets and UTC
 times. The same calendar rules used to dispatch a run apply to the preview:
 skipped local times do not run, and repeated local times run once.
@@ -676,8 +677,9 @@ insertion is unavailable, the panel still shows YAML for manual use. Custom
 and existing rules stay in the editor.
 
 The preview endpoint is `POST /v1/organizations/{org}/schedule-presets/preview`
-with `configure` access. It takes `preset` (`daily`, `weekdays`, `weekly`, `monthly`, or `yearly`),
-`time` (`HH:MM`), an IANA `timezone`, and `weekday` (for example `monday`)
+with `configure` access. For `minutely` or `hourly`, supply only `preset`,
+`timezone` and the optional draft. For `daily`, `weekdays`, `weekly`,
+`monthly` or `yearly`, supply `time` (`HH:MM`), an IANA `timezone`, and `weekday` (for example `monday`)
 or a `weekdays` array (for example, `["monday", "friday"]`) for a weekly preset.
 Optional `additional_times` lists up to 23 more distinct local times. The
 preview keeps the exact HH:MM pairs on each selected day. Optional `draft`
@@ -690,3 +692,11 @@ preset, also provide `month` from 1 through 12. Nonexistent dates are skipped:
 the 31st does not run in shorter months, and February 29 runs only in leap
 years. Dates that can never occur, such as February 30, are rejected.
 The endpoint never saves a trigger.
+
+Select an existing trigger and click **Review saved schedule** to see the
+active revision without applying the draft. The first entry is the actual
+stored tick. An overdue tick is marked, then Hub skips missed slots while
+preserving interval alignment. Up to three times are shown. A disabled
+trigger, an exhausted calendar and a trigger without a schedule each have
+a separate status. The same read-only view is available with `configure`
+access via `GET /v1/organizations/{org}/triggers/{name}/schedule`.
