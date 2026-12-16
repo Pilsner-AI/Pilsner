@@ -703,10 +703,10 @@ impl Store {
                     "UPDATE send_outcomes SET state=?2 WHERE agent_id=?1 AND state='running'",
                     params![agent, kind],
                 )?;
-                tx.execute(
+                let started = tx.execute(
                     "DELETE FROM queue WHERE agent_id=?1 AND dispatch='started'",
                     [agent],
-                )?;
+                )? > 0;
                 if kind != "completed" && !(kind == "cancelled" && replacing) {
                     tx.execute("UPDATE queue SET held=1,dispatch='pending' WHERE agent_id=?1 AND (dispatch='steering' OR (dispatch='pending' AND held=0))", [agent])?;
                 }
@@ -724,6 +724,23 @@ impl Store {
                     "UPDATE agents SET status=?1 WHERE id=?2",
                     params![status, agent],
                 )?;
+                // A stopped turn counts as finished once it actually ran. A ready
+                // continuation or a restart repair does not publish an unread finish.
+                let reason = match (status, kind) {
+                    ("idle", "completed") if started => Some("finished"),
+                    ("idle", "cancelled") if started && !replacing => Some("finished"),
+                    ("error", "failed") => Some("error"),
+                    _ => None,
+                };
+                if let Some(reason) = reason {
+                    tx.execute(
+                        "UPDATE agents SET attention_reason=?2, attention_at=?3
+                         WHERE id=?1 AND archived=0 AND internal=0 AND background=0
+                           AND EXISTS(SELECT 1 FROM workspaces WHERE id=agents.workspace_id AND archived=0)
+                           AND (attention_reason IS NULL OR (attention_reason='finished' AND ?2='error'))",
+                        params![agent, reason, ev.at],
+                    )?;
+                }
             }
             _ => {}
         }

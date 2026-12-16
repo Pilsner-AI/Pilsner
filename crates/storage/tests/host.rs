@@ -462,6 +462,104 @@ fn provider_options_are_durable_and_part_of_create_and_edit_identity() -> anyhow
 }
 
 #[test]
+fn automatic_attention_survives_reopen_and_can_be_dismissed() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("host.db");
+    let mut db = Store::open(&path)?;
+    let id = prepare(&mut db)?.id;
+    assert!(db.claim(&id)?.is_some());
+    let done = db.record(&id, "completed", json!({}))?;
+    drop(db);
+
+    let mut db = Store::open(&path)?;
+    let agent = db.agent(&id)?;
+    assert_eq!(agent.attention_reason.as_deref(), Some("finished"));
+    assert_eq!(agent.attention_timestamp.as_deref(), Some(done.at.as_str()));
+    assert_eq!(
+        db.clear_agent_attention(std::slice::from_ref(&id), &[])?,
+        [id.clone()]
+    );
+    db.record(&id, "text_delta", json!({"text":"late log output"}))?;
+    db.record(&id, "completed", json!({}))?;
+    assert!(db.agent(&id)?.attention_reason.is_none());
+    drop(db);
+
+    let mut db = Store::open(&path)?;
+    assert_eq!(db.recover()?, 0);
+    assert!(db.agent(&id)?.attention_timestamp.is_none());
+    db.enqueue(&id, "try-again", "Continue")?;
+    assert!(db.claim(&id)?.is_some());
+    db.record(&id, "failed", json!({"message":"Provider failed"}))?;
+    assert_eq!(db.agent(&id)?.attention_reason.as_deref(), Some("error"));
+    db.enqueue(&id, "try-once-more", "Continue again")?;
+    assert!(db.agent(&id)?.attention_reason.is_none());
+    assert!(db.claim(&id)?.is_some());
+    db.record(&id, "cancelled", json!({}))?;
+    assert_eq!(db.agent(&id)?.attention_reason.as_deref(), Some("finished"));
+    Ok(())
+}
+
+#[test]
+fn automatic_attention_waits_for_ready_follow_ups_and_replacements() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut db = Store::open(&dir.path().join("host.db"))?;
+    let id = prepare(&mut db)?.id;
+    assert!(db.claim(&id)?.is_some());
+    db.enqueue(&id, "follow-up", "Continue")?;
+    db.record(&id, "completed", json!({}))?;
+    let agent = db.agent(&id)?;
+    assert_eq!(agent.status, "initializing");
+    assert!(agent.attention_reason.is_none());
+    assert!(db.claim(&id)?.is_some());
+
+    db.enqueue(&id, "replacement", "Start over")?;
+    db.record_turn(&id, "cancelled", json!({}), true)?;
+    assert!(db.agent(&id)?.attention_reason.is_none());
+    assert!(db.claim(&id)?.is_some());
+
+    db.enqueue(&id, "held-after-error", "Later")?;
+    db.record(&id, "failed", json!({"message":"Provider failed"}))?;
+    assert_eq!(db.agent(&id)?.attention_reason.as_deref(), Some("error"));
+    let pending = db.pending(&id)?;
+    assert_eq!(pending.len(), 1);
+    assert!(pending[0].held);
+    Ok(())
+}
+
+#[test]
+fn automatic_attention_ignores_background_and_restart_repairs() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("host.db");
+    let mut db = Store::open(&path)?;
+    let agent = prepare(&mut db)?;
+    let foreground = agent.id.clone();
+    let (background, _) = db.create_agent(
+        "create-background",
+        Agent {
+            background: true,
+            ..agent
+        },
+        Some("background"),
+    )?;
+    assert!(db.claim(&background.id)?.is_some());
+    db.record(&background.id, "completed", json!({}))?;
+    assert!(db.agent(&background.id)?.attention_reason.is_none());
+    db.enqueue(&background.id, "background-retry", "Continue")?;
+    db.record(&background.id, "failed", json!({"message":"Launch failed"}))?;
+    assert!(db.agent(&background.id)?.attention_reason.is_none());
+
+    assert!(db.claim(&foreground)?.is_some());
+    drop(db);
+    let mut db = Store::open(&path)?;
+    assert_eq!(db.recover()?, 1);
+    let interrupted = db.agent(&foreground)?;
+    assert_eq!(interrupted.status, "error");
+    assert!(interrupted.attention_reason.is_none());
+    assert_eq!(db.recover()?, 0);
+    Ok(())
+}
+
+#[test]
 fn accepted_work_is_never_automatically_resent_after_crash() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     let dbfile = dir.path().join("host.db");
