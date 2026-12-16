@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check activity and mode via a local daemon and the MCP stdio companion."""
 
+from contextlib import closing
 import json
 import os
 from pathlib import Path
@@ -203,7 +204,7 @@ def exercise(binary: Path, root: Path) -> None:
         # Add normalized lifecycle and retirement records to the fixture database while stopped.
         # The synthetic provider emits real text but does not emit canonical tool rows.
         daemon.stop()
-        with sqlite3.connect(home / "data/pilsner.db") as db:
+        with closing(sqlite3.connect(home / "data/pilsner.db")) as db, db:
             # Seed an already enabled native planning option without model discovery.
             db.execute("UPDATE agents SET provider_options=? WHERE id=?",
                        (json.dumps({"plan_mode": True}, separators=(",", ":")), planned))

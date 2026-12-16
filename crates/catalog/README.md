@@ -29,8 +29,11 @@ probed. Probes are subprocesses, not a security sandbox.
   workspace trust or sandbox disable flag is added. Discovery checks the
   pinned schema fingerprint and asks for models without starting a session.
   Text and image turns support `onRequest` (default), `promptUnmatched` and
-  `denyUnmatched`. Interactive requests stop the turn without granting access.
-  Full access, steering and interactive approvals are unavailable.
+  `denyUnmatched`. Use `pilsner permit ls` to review an action, then
+  `pilsner permit allow AGENT REQUEST` or `pilsner permit deny AGENT REQUEST`.
+  Each decision applies to one stage only; the provider must acknowledge
+  the command and confirm the resolution or next stage. Full access,
+  child approvals, steering and interactive questions are unavailable.
 - OpenCode reads model-specific thinking variants from `models --verbose`.
   Plain `models` remains available when verbose inventory fails or times out.
   Only models with selectable variants offer a Default choice, which leaves

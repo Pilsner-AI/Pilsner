@@ -7,6 +7,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import time
 
 from mcp_fixture import FixtureHost
 from mcp_voice_journey import Wire
@@ -116,10 +117,13 @@ def exercise(binary, root):
         settings.write_text(json.dumps({"listen": "127.0.0.1:0", "providers": profiles}))
         settings.chmod(0o600)
 
-    def cli(*args):
+    def cli(*args, fail=False):
         proc = subprocess.run([binary, "--home", home, "--json", *args], cwd=cwd, env=env,
                               capture_output=True, text=True, timeout=60)
-        assert not proc.returncode, (args, proc.stdout, proc.stderr)
+        assert "fixture-private-" not in proc.stdout + proc.stderr
+        assert (proc.returncode != 0) == fail, (args, proc.stdout, proc.stderr)
+        if fail:
+            return proc.stderr
         return json.loads(proc.stdout)
 
     def calls():
@@ -190,7 +194,55 @@ def exercise(binary, root):
         ], records
         turns = [r for r in records if r["method"] == "turn/start"]
         assert [r["text"] for r in turns] == ["first", "next"] and turns[0]["command"] != turns[1]["command"]
+        exercise_approvals(cli, endpoint, token, profiles, configure, wid, aid)
     print("PASS: Muse opt-in, native catalog, mode and effort, durable resume, replay and invalid cursor")
+
+
+def exercise_approvals(cli, endpoint, token, profiles, configure, wid, other_agent):
+    fixture = Path(__file__).resolve().parents[1] / "crates/providers/tests/muse_permissions.py"
+    for case in ("stages", "reject"):
+        profiles[case] = {"adapter": "muse", "command": sys.executable, "args": ["-B", str(fixture)],
+                          "env": {"MUSE_PERMIT_FIXTURE": case}}
+    configure()
+    assert cli("daemon", "reload")["reloaded"]
+
+    def pending(agent, previous=None):
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            rows = cli("permission", "list", agent)
+            if len(rows) == 1 and rows[0]["id"] != previous:
+                assert set(rows[0]["choices"]) == {"allow_once", "deny", "cancel"}
+                return rows[0]["id"]
+            time.sleep(.05)
+        raise AssertionError("Muse did not present the active approval stage")
+
+    def start(provider):
+        return cli("run", "--no-wait", "--workspace", wid, "--provider", provider, "ask")["id"]
+
+    agent = start("stages")
+    first = pending(agent)
+    with Wire(endpoint["listen"], token, "muse-permissions") as wire:
+        wire.send("fetch_agent_timeline_request", requestId="pending", agentId=agent,
+                  projection="canonical", direction="tail", limit=15)
+        page = wire.receive("fetch_agent_timeline_response", "pending")
+        request, = page["agent"]["pendingPermissions"]
+        assert request["id"] == first and "fixture_tool" in request["description"]
+        assert "fixture-private-" not in json.dumps(page)
+    resolve = ("permission", "resolve")
+    cli(*resolve, other_agent, first, "allow-once", fail=True)
+    assert cli(*resolve, agent, first, "allow-once")["resolved"]
+    second = pending(agent, first)
+    cli(*resolve, agent, first, "allow-once", fail=True)
+    assert cli(*resolve, agent, second, "deny")["resolved"]
+    assert cli("wait", agent, "--timeout", "30s")["status"] == "idle"
+    assert not cli("permission", "list", agent)
+    assert "fixture_tool" not in json.dumps(cli("logs", agent))
+
+    rejected = start("reject")
+    cli(*resolve, rejected, pending(rejected), "allow-once", fail=True)
+    assert cli("wait", rejected, "--timeout", "30s")["status"] == "error"
+    assert not cli("permission", "list", rejected)
+    print("PASS: Muse live approvals, stage rollover, wrong-agent and stale decisions, provider rejection")
 
 
 if __name__ == "__main__":

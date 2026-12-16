@@ -8,7 +8,7 @@ class FixtureHost:
     def __init__(self, binary, home, env, *, run_args=()):
         self.argv = [binary, "--home", home]
         self.run_args = run_args
-        self.env = env
+        self.env = {"TOKIO_WORKER_THREADS": "2", **env}
         self.endpoint = home / "runtime/endpoint.json"
         self.log = home / "fixture.log"
         self.child = None
@@ -47,9 +47,14 @@ class FixtureHost:
             return
         try:
             assert child.poll() is None and self.endpoint.exists(), self.log.read_text()
-            subprocess.run([*self.argv, "--json", "daemon", "stop"], env=self.env,
+            # Cleanup covers clone and worker draining plus the final WAL checkpoint.
+            # Keep the CLI's lock-release check inside our subprocess deadline.
+            started = time.monotonic()
+            subprocess.run([*self.argv, "--json", "daemon", "stop", "--timeout", "55"], env=self.env,
                            check=True, stdout=subprocess.DEVNULL, timeout=65)
-            # The stop RPC acknowledges shutdown before the final WAL checkpoint.
+            elapsed = time.monotonic() - started
+            if elapsed > 15:
+                print(f"Slow fixture shutdown: {elapsed:.1f}s", flush=True)
             assert child.wait(timeout=90) == 0, self.log.read_text()
             assert not self.endpoint.exists()
         finally:

@@ -24,10 +24,10 @@ approval modes, subagent activities, delayed tool completion and manual
 quota refresh on a test account. Its native usage command is Unix only.
 
 Muse Code: qualify the native MSP transport on a separate test account.
-Interactive approvals and questions, full access, steering, native image qualification,
+Interactive questions, child approvals, full access, steering, native image qualification,
 skills, MCP configuration, child sessions, tool history and live quota
-collection are open. A session needing interaction currently stops without
-granting access. Resume uses Pilsner's own persisted history.
+collection are open. A request without a supported one-use choice or a
+matching active stage cannot grant access. Resume uses Pilsner's own persisted history.
 
 Onboarding: qualify Windows and native installers. The Unix local command
 does not configure hosted pairing, enroll a device or download models.
@@ -112,8 +112,9 @@ operator-granted environment and provider,
 including optional model, mode and thinking settings. The CLI includes
 referenced prompt files and Hub resolves them at deployment.
 Typed inputs and interactive discovery are available for project prompts.
-Direct references to finite choices can select a complete named agent
-or registered environment. Finish composed routing expressions, multi-step workflows, external
+Direct references and bounded concatenations of finite choices can select
+a complete named agent or registered environment. General computed
+expressions and prior-step outputs remain unsupported. Finish multi-step workflows, external
 catalog synchronization, live daemon validation and the remaining project
 lifecycle. Integration metadata currently comes from the operator, not
 provider OAuth discovery. Qualify Hub login, logout and trigger export on

@@ -76,14 +76,15 @@ def worker_status(origin, worker_id, token, deadline, expected):
 
 
 def main(binary, root):
-    deadline = time.monotonic() + 125
+    deadline = time.monotonic() + 200
     hub = binary.with_name("pilsner-hub")
     connector = binary.with_name("pilsner-hub-connector")
     assert hub.is_file() and connector.is_file(), "Missing sibling Hub/connector binaries"
     home = root / "host"
     home.mkdir(mode=0o700)
     registration = home / "hub-worker.json"
-    env = {"HOME": str(root), "PATH": os.defpath, "TMPDIR": str(root), "LANG": "C.UTF-8"}
+    env = {"HOME": str(root), "PATH": os.defpath, "TMPDIR": str(root), "LANG": "C.UTF-8",
+           "TOKIO_WORKER_THREADS": "2"}
     bootstrap = secrets.token_hex(32)
     credentials = [bootstrap]
     database = root / "hub.sqlite"
@@ -94,9 +95,12 @@ def main(binary, root):
 
     def run(args, label, *, enrollment_key=None, success=True):
         settings = env if enrollment_key is None else {**env, "PILSNER_HUB_API_KEY": enrollment_key}
+        # Connect mints, enrolls and verifies with three separate 30-second
+        # HTTP deadlines. Give the CLI time to report an uncertain outcome.
+        limit = 95 if label == "hub connect" else 40
         result = subprocess.run(
             args, cwd=root, env=settings, stdin=subprocess.DEVNULL,
-            capture_output=True, timeout=remaining(deadline, 15),
+            capture_output=True, timeout=remaining(deadline, limit),
         )
         check_no_secrets(result.stdout + result.stderr, credentials)
         assert (result.returncode == 0) == success, f"Unexpected outcome for {label}"

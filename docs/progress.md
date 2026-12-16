@@ -5,6 +5,29 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+The Hub CLI, login and enrollment journeys passed, together with 256
+Rust tests and strict Clippy (approvals-and-hub-32-01.log). All 21
+database cases, ignored by the offline suite, passed against PostgreSQL
+16.16, including the composed route and revoked grant tests
+(composed-pg-32-01.log). The temporary engine stopped after cleanup.
+CLI validation, deployment and replay exercised the shared routing
+choice with disjoint grants; invalid choices reached no provider
+(hub-compose-cli-32-01.log).
+The Muse live approval fixture, image regression, CLI permits, MCP
+permissions and log checks passed (muse-permit-host-32-01.log).
+Changing stages invalidated the first request. A rejected decision could
+not return a successful resolution. This used no live vendor account.
+
+At 657b173 CI 49931598726 stopped the Hub enrollment test after 15
+seconds. It must allow three separate HTTP operations to finish. Export
+60 at afe9dfa stopped on an unconfirmed daemon shutdown after the MCP
+activity assertions. The fixture now allows up to 55 seconds to release
+the host lock, reports stops over 15 seconds and checks the child's exit
+and endpoint removal. The same exported binary passed with one observed
+18.3-second shutdown. The integrated binary and lifecycle, host and Muse
+journeys also passed (fixture-shutdown-32-01.log). This focused rerun
+does not qualify the entire export.
+
 Muse image support at 63c8947 passed the locked workspace build, six
 provider tests and four offline journeys (native-images-31-01.log).
 The native peer received the mixed and image-only inputs in order. The
