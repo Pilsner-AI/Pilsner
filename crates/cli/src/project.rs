@@ -16,6 +16,8 @@ pub(crate) enum Project {
     List,
     /// Register a project directory (default: current directory).
     Create { path: Option<PathBuf> },
+    /// Remove a local project registration with no workspaces; keep its files.
+    Delete { id: String },
     /// Set a display name or return to the original project name.
     Rename {
         id: String,
@@ -43,6 +45,13 @@ impl Row {
         };
         json!({"projectId":self.id,"name":self.name,"kind":kind,"path":self.root})
     }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Removed {
+    project_id: String,
+    removed_workspace_ids: Vec<String>,
 }
 
 struct Request {
@@ -91,6 +100,14 @@ impl Project {
                 error_code: "PROJECT_CREATE_FAILED",
                 args: json!({"cwd":project_path(path.clone(), remote)?}),
             }),
+            Self::Delete { id } => {
+                ensure!(!remote, "project deletion requires a local owner");
+                Ok(Request {
+                    action: "project.delete",
+                    error_code: "PROJECT_DELETE_FAILED",
+                    args: json!({"projectId":id}),
+                })
+            }
             Self::Rename { id, name, reset } => {
                 ensure!(
                     *reset || name.as_deref().is_some_and(|s| !s.trim().is_empty()),
@@ -176,6 +193,33 @@ fn render(
                 println!("{}", structured(output, &row.value()));
             }
         }
+        Project::Delete { .. } => {
+            let result: Removed =
+                serde_json::from_value(result).context("invalid deleted project from host")?;
+            if matches!(output, Output::Table) {
+                if quiet {
+                    println!("{}", result.project_id);
+                } else {
+                    println!("{:<36}  REMOVED WORKSPACES", "PROJECT ID");
+                    println!(
+                        "{:<36}  {}",
+                        result.project_id,
+                        result.removed_workspace_ids.len()
+                    );
+                }
+            } else {
+                println!(
+                    "{}",
+                    structured(
+                        output,
+                        &json!({
+                            "projectId": result.project_id,
+                            "removedWorkspaceIds": result.removed_workspace_ids,
+                        })
+                    )
+                );
+            }
+        }
         Project::Rename { .. } => {
             if matches!(output, Output::Table) {
                 let id = result["projectId"]
@@ -208,6 +252,7 @@ pub(crate) async fn execute(
         Project::Create { path: None } if host.is_some() => "MISSING_PATH",
         Project::Create { .. } => "PROJECT_CREATE_FAILED",
         Project::Rename { .. } => "MISSING_NAME",
+        Project::Delete { .. } => "PROJECT_DELETE_FAILED",
         _ => "PROJECT_LIST_FAILED",
     };
     let request = op

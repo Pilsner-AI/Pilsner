@@ -84,6 +84,55 @@ impl Store {
     }
 }
 
+impl Store {
+    /// Remove only a registration with no workspaces. Keep creation receipts
+    /// pointing at the original ID so retries cannot re-register the same path.
+    pub fn delete_empty_project(&mut self, key: &str, id: &str) -> Result<()> {
+        const DELETE: &str = "project_delete";
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (resource, fresh) = receipt(&tx, DELETE, key, &json!(id), "prj")?;
+        if !fresh {
+            ensure!(resource == id, "invalid project deletion receipt");
+            tx.commit()?;
+            return Ok(());
+        }
+        project_by_id(&tx, id).context("project not found")?;
+        // Every supported schedule target belongs to a workspace (directly
+        // or through an agent). Archived workspaces continue to own history.
+        ensure!(
+            !tx.prepare("SELECT 1 FROM workspaces WHERE project_id=?1")?
+                .exists([id])?,
+            "project still has workspaces or workspace-linked automation"
+        );
+        // Accepted clone and directory receipts carry only an input digest.
+        // Without a trustworthy root, any unsettled reservation can conflict.
+        ensure!(
+            !tx.prepare(
+                "SELECT 1 FROM operations WHERE
+                 (kind IN ('project_clone','project_directory') AND phase='accepted')
+                 OR (kind IN ('workspace','scheduled_workspace') AND phase='reserved')"
+            )?
+            .exists([])?,
+            "project creation or checkout setup is unsettled"
+        );
+        ensure!(
+            tx.execute("DELETE FROM projects WHERE id=?1", [id])? == 1,
+            "project not found"
+        );
+        ensure!(
+            tx.execute(
+                "UPDATE operations SET resource_id=?3,phase='removed' WHERE kind=?1 AND key=?2",
+                params![DELETE, key, id],
+            )? == 1,
+            "missing project deletion receipt"
+        );
+        tx.commit()?;
+        Ok(())
+    }
+}
+
 fn registration_receipt(
     tx: &Transaction<'_>,
     kind: &str,
@@ -186,6 +235,100 @@ mod tests {
             params![workspace, project, cwd, kind, archived],
         )?;
         Ok(workspace)
+    }
+
+    #[test]
+    fn deleting_empty_project_preserves_files_and_prevents_creation_receipt_rebinding() -> Result<()>
+    {
+        let temp = tempfile::tempdir()?;
+        let db = temp.path().join("host.db");
+        let dir = temp.path().join("checkout");
+        std::fs::create_dir_all(dir.join(".git"))?;
+        std::fs::write(dir.join("keep.txt"), "fixture")?;
+        let root = dir.to_str().context("fixture root")?;
+
+        let mut store = Store::open(&db)?;
+        assert!(matches!(
+            store.reserve_project_directory("mkdir", root)?,
+            crate::DirectoryClaim::Create
+        ));
+        let project = store.publish_project_directory("mkdir", root)?;
+        assert_eq!(
+            store.add_project("create", root, "checkout", true)?.0.id,
+            project.id
+        );
+        store.delete_empty_project("delete", &project.id)?;
+        assert!(store.projects()?.is_empty());
+        assert!(store.add_project("create", root, "checkout", true).is_err());
+        assert!(store.reserve_project_directory("mkdir", root).is_err());
+        drop(store);
+
+        let mut store = Store::open(&db)?;
+        let replacement = store.add_project("replacement", root, "checkout", true)?.0;
+        assert_ne!(project.id, replacement.id);
+        store.delete_empty_project("delete", &project.id)?;
+        assert!(
+            store
+                .delete_empty_project("delete", &replacement.id)
+                .is_err()
+        );
+        assert!(store.add_project("create", root, "checkout", true).is_err());
+        assert!(store.reserve_project_directory("mkdir", root).is_err());
+        assert_eq!(store.projects()?, [replacement]);
+        assert_eq!(std::fs::read_to_string(dir.join("keep.txt"))?, "fixture");
+        assert!(dir.join(".git").is_dir());
+        Ok(())
+    }
+
+    #[test]
+    fn deletion_refuses_unsettled_setup_and_all_workspace_dependencies() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("checkout");
+        let path = root.to_str().context("fixture root")?;
+        let mut store = Store::open(&temp.path().join("host.db"))?;
+        let remote = "https://example.invalid/demo/synthetic.git";
+        assert!(matches!(
+            store.reserve_project_clone("clone", path, remote)?,
+            crate::DirectoryClaim::Create
+        ));
+        let project = store.add_project("existing", path, "checkout", true)?.0;
+        assert!(
+            store
+                .delete_empty_project("same-attempt", &project.id)
+                .unwrap_err()
+                .to_string()
+                .contains("unsettled")
+        );
+        store.fail_project_clone("clone", "directory_exists")?;
+        store.reserve_worktree("reserved-worktree", &json!({"projectId":project.id}), None)?;
+        assert!(
+            store
+                .delete_empty_project("same-attempt", &project.id)
+                .unwrap_err()
+                .to_string()
+                .contains("unsettled")
+        );
+        store.0.execute(
+            "UPDATE operations SET phase='failed:fixture' WHERE key='reserved-worktree'",
+            [],
+        )?;
+        let _workspace = add_workspace(&mut store, &project.id, path, "local_checkout", true)?;
+        assert!(
+            store
+                .delete_empty_project("same-attempt", &project.id)
+                .unwrap_err()
+                .to_string()
+                .contains("workspaces")
+        );
+        assert_eq!(store.project(&project.id)?, project);
+        assert_eq!(store.workspaces(true)?.len(), 1);
+        let count: i64 = store.0.query_row(
+            "SELECT COUNT(*) FROM operations WHERE kind='project_delete'",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(count, 0);
+        Ok(())
     }
 
     #[test]

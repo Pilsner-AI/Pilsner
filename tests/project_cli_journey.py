@@ -41,7 +41,7 @@ def exercise(binary, root):
         assert decoded("project", "ls", "--json") == []
         assert decoded("project", "list", "--json") == []
         assert call("-q", "project", "ls").stdout == ""
-        created = decoded("project", "create", "--json")
+        created = decoded("--key", "initial-project", "project", "create", "--json")
         assert created["kind"] == "directory" and created["root"] == str(plain)
         row = {"projectId": created["id"], "name": plain.name,
                "kind": "non_git", "path": str(plain)}
@@ -51,7 +51,7 @@ def exercise(binary, root):
         assert call("-q", "project", "create", ".").stdout == row["projectId"] + "\n"
         assert call("-q", "project", "ls").stdout == row["projectId"] + "\n"
 
-        git = decoded("project", "create", "--format", "json", cwd=checkout)
+        git = decoded("--key", "initial-repo", "project", "create", "--format", "json", cwd=checkout)
         assert git["path"] == str(checkout) and git["kind"] == "git"
         table = call("project", "ls").stdout
         assert all(value in table for value in ("PROJECT ID", "KIND", plain.name, git["projectId"]))
@@ -67,11 +67,32 @@ def exercise(binary, root):
         assert json.loads(failure.stderr)["error"]["code"] == "MISSING_PATH"
         failure = call("--json", "project", "create", "../missing", ok=False)
         assert json.loads(failure.stderr)["error"]["code"] == "PROJECT_CREATE_FAILED"
-        call("project", "delete", row["projectId"], ok=False)
+        failure = call("--host", "127.0.0.1:9", "--json", "project", "delete", row["projectId"], ok=False)
+        assert json.loads(failure.stderr)["error"]["code"] == "PROJECT_DELETE_FAILED"
+        assert "local owner" in failure.stderr
+        kept_workspace = decoded("workspace", "create", "--json", cwd=plain)
+        assert decoded("workspace", "inspect", kept_workspace["id"], "--json")["projectId"] == row["projectId"]
+        failure = call("--json", "project", "delete", row["projectId"], ok=False)
+        assert json.loads(failure.stderr)["error"]["code"] == "PROJECT_DELETE_FAILED"
+        assert "workspaces" in failure.stderr
         assert decoded("project", "ls", "--json") == [row, git]
+        git_id = git["projectId"]
+        removed = {"projectId": git_id, "removedWorkspaceIds": []}
+        assert decoded("--key", "remove-repo", "--json", "project", "delete", git_id) == removed
+        assert decoded("project", "ls", "--json") == [row]
+        assert (checkout / ".git").is_dir()
+        call("daemon", "restart")
+        assert decoded("--key", "remove-repo", "--json", "project", "delete", git_id) == removed
+        replacement = decoded("--format", "json", "project", "create", cwd=checkout)
+        assert replacement["projectId"] != git_id
+        failure = call("--key", "initial-repo", "--json", "project", "create", cwd=checkout, ok=False)
+        assert json.loads(failure.stderr)["error"]["code"] == "PROJECT_CREATE_FAILED"
+        assert decoded("--key", "remove-repo", "--json", "project", "delete", git_id) == removed
+        call("--key", "remove-repo", "--json", "project", "delete", replacement["projectId"], ok=False)
+        assert decoded("project", "ls", "--json") == [row, replacement]
         assert (plain / "original.txt").read_text(encoding="utf-8") == "keep me\n"
         assert (checkout / ".git").is_dir()
-        print("PASS: project registration, output formats, exact rename, and filesystem preservation")
+        print("PASS: project registration, local empty-project removal, dependency refusal, replay and filesystem preservation")
     finally:
         if (home / "runtime" / "endpoint.json").exists():
             call("daemon", "stop")

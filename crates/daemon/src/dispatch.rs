@@ -305,6 +305,7 @@ impl Host {
                     .await
             }
             "project.list" => Ok(json!(self.db.call(|db| db.projects()).await?)),
+            "project.delete" => self.delete_project(&principal, &args, &key).await,
             "project.rename" => {
                 let name = self.rename_project(&args).await?;
                 Ok(json!({"projectId":args["projectId"],"name":name}))
@@ -524,7 +525,12 @@ impl Host {
                     .db
                     .call(move |db| {
                         if project {
-                            return Ok(json!(register_project(db, &events, &cwd, git)?));
+                            let (project, new) = db.add_project(&key, &cwd, &name(&cwd), git)?;
+                            if new {
+                                let _ = events
+                                    .send(json!({"projectChanged":project.id,"registered":true}));
+                            }
+                            return Ok(json!(project));
                         }
                         let directory_name = name(&cwd);
                         let ws = Workspace {

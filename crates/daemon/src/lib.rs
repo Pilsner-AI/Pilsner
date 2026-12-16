@@ -33,6 +33,7 @@ pub use operational_log::{install_operational_tracing, operational_failure};
 mod permissions;
 mod profiles;
 mod project_clone;
+mod project_delete;
 pub use project_clone::validate_clone_repository;
 mod project_icon_image;
 mod prompts;
