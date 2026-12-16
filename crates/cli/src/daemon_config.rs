@@ -156,6 +156,9 @@ async fn local(path: &Path, op: Operation) -> std::result::Result<Value, Failure
     })?;
     let mut config = read(Some(&home))?;
     let parts = parts.as_deref().expect("set and unset have a path");
+    if parts.first() == Some(&"passwordVerifier") {
+        return Err("Use daemon set-password to manage the daemon password.".into());
+    }
     let changed = modify(&mut config, parts, edit)
         .map_err(|_| "The configuration path must traverse objects.")?;
     if !changed {
@@ -292,7 +295,7 @@ async fn apply_saved(
             "message":"Saved; restart the daemon to apply this setting."
         }));
     }
-    reload(&runtime).await.map_err(|_| failed())?;
+    reload(&runtime, false).await.map_err(|_| failed())?;
     Ok(json!({
         "action":"saved","applied":true,"status":"applied","reloaded":true,
         "message":"Saved and reloaded."
@@ -300,7 +303,10 @@ async fn apply_saved(
 }
 
 #[cfg(unix)]
-async fn reload(runtime: &pilsner_daemon::config_home::Runtime) -> anyhow::Result<()> {
+pub(super) async fn reload(
+    runtime: &pilsner_daemon::config_home::Runtime,
+    details: bool,
+) -> anyhow::Result<Value> {
     use anyhow::{Context, ensure};
     use pilsner_client::{Auth, Client};
     use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -329,7 +335,7 @@ async fn reload(runtime: &pilsner_daemon::config_home::Runtime) -> anyhow::Resul
     let token = runtime.credential()?;
     ensure!(!token.is_empty(), "missing local credential");
 
-    timeout(Duration::from_millis(1500), async {
+    let report = timeout(Duration::from_millis(1500), async {
         let mut client = Client::connect(&format!("ws://{socket}/ws"), Auth::Local(token)).await?;
         let result = async {
             ensure!(
@@ -343,9 +349,14 @@ async fn reload(runtime: &pilsner_daemon::config_home::Runtime) -> anyhow::Resul
                     && status["serverId"] == endpoint.server_id,
                 "unexpected daemon status"
             );
-            let reply = client.request("reload", json!({})).await?;
+            let args = if details {
+                json!({"details":true})
+            } else {
+                json!({})
+            };
+            let reply = client.request("reload", args).await?;
             ensure!(reply["reloaded"] == true, "daemon did not confirm reload");
-            Ok(())
+            Ok(reply)
         }
         .await;
         let _ = client.close().await;
@@ -361,5 +372,5 @@ async fn reload(runtime: &pilsner_daemon::config_home::Runtime) -> anyhow::Resul
             }),
         "daemon changed during reload"
     );
-    Ok(())
+    Ok(report)
 }

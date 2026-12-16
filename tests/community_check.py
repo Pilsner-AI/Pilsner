@@ -14,6 +14,7 @@ JOURNEYS = (
     "hub_connection_journey", "hub_help_journey", "hub_init_journey", "hub_run_journey",
     "hub_onboarding_journey",
     "daemon_status_cli_journey", "daemon_config_cli_journey",
+    "daemon_password_journey", "hooks_cli_journey",
     "daemon_reload_cli_journey", "daemon_lifecycle_cli_journey", "workspace_setup_cli_journey",
     "workspace_annotations", "mcp_workspace_journey",
     "mcp_scripts_journey", "script_cli_journey", "mcp_provider_journey", "mcp_activity_journey",

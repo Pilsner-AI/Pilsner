@@ -179,9 +179,14 @@ struct Admission {
     origin: Origin,
     identity: Option<String>,
     desktop_issuer: bool,
+    password_lease: Option<password::Lease>,
 }
 
-async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<Admission> {
+async fn authenticate(
+    ws: &mut WebSocket,
+    host: &Host,
+    upgrade: Option<password::Lease>,
+) -> Result<Admission> {
     let hello = hello::receive(ws).await?;
     let auth = &hello["auth"];
     let runtime_owner = auth["kind"] == "localCredential"
@@ -200,12 +205,23 @@ async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<Admission> {
         None
     };
     let local = runtime_owner || grant.is_some();
-    let pass = host.config.read().await.password()?;
-    let password = auth["kind"] == "password"
-        && pass
-            .as_ref()
-            .zip(auth["password"].as_str())
-            .is_some_and(|(a, b)| bool::from(a.as_bytes().ct_eq(b.as_bytes())));
+    let configured = host.config.read().await.password_configured();
+    let password_lease = if auth["kind"] == "password"
+        && let Some(input) = auth["password"].as_str()
+    {
+        if let Some(lease) = upgrade {
+            let matches = ws
+                .protocol()
+                .and_then(|p| p.to_str().ok())
+                .and_then(|p| p.strip_prefix("paseo.bearer."))
+                .is_some_and(|p| bool::from(p.as_bytes().ct_eq(input.as_bytes())));
+            (matches && matches!(lease.has_changed(), Ok(false))).then_some(lease)
+        } else {
+            host.password_login(input).await
+        }
+    } else {
+        None
+    };
     let session = if auth["kind"] == "organization" {
         auth["token"].as_str().map(str::to_owned)
     } else {
@@ -219,7 +235,7 @@ async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<Admission> {
         Origin::Password
     };
     let origin = host.policy.bind(origin)?;
-    let admitted = (local || password || session.is_some())
+    let admitted = (local || password_lease.is_some() || session.is_some())
         && grant.is_none_or(|issued_as| issued_as == origin)
         && host
             .policy
@@ -231,7 +247,7 @@ async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<Admission> {
         } else {
             "incorrect_password"
         };
-        hello::reject(ws, &hello, reason, pass.is_some()).await;
+        hello::reject(ws, &hello, reason, configured).await;
         anyhow::bail!("admission refused");
     }
     if hello.get("sessionPermissions").is_some()
@@ -341,13 +357,14 @@ async fn authenticate(ws: &mut WebSocket, host: &Host) -> Result<Admission> {
     }});
     let info = json!({"status":"server_info","protocolVersion":1,"serverId":host.server_id,
         "hostname":"Pilsner","version":env!("CARGO_PKG_VERSION"),"localCredentialAuth":local,
-        "passwordConfigured":pass.is_some(),"capabilities":capabilities,"features":features});
+        "passwordConfigured":configured,"capabilities":capabilities,"features":features});
     send(ws, session_frame("status", info)).await?;
     Ok(Admission {
         capabilities: hello["capabilities"].clone(),
         origin,
         identity: session,
         desktop_issuer,
+        password_lease,
     })
 }
 async fn handle(
@@ -942,7 +959,7 @@ async fn handle(
     }
 }
 
-pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
+pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>, upgrade: Option<password::Lease>) {
     let mut stop = h.stop.subscribe();
     if *stop.borrow() {
         return;
@@ -952,7 +969,8 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
         origin,
         identity,
         desktop_issuer,
-    }) = authenticate(&mut ws, &h).await
+        mut password_lease,
+    }) = authenticate(&mut ws, &h, upgrade).await
     else {
         return;
     };
@@ -1000,8 +1018,19 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>) {
         ..Default::default()
     };
     loop {
+        if password_lease
+            .as_ref()
+            .is_some_and(|lease| lease.has_changed().unwrap_or(true))
+        {
+            hello::close(&mut ws, 4401, "Password changed").await;
+            break;
+        }
         tokio::select! {
             _=stop.changed()=>break,
+            _=password::revoked(&mut password_lease)=>{
+                hello::close(&mut ws, 4401, "Password changed").await;
+                break;
+            },
             transcript=dictation.next()=>{
                 if let Some(reply)=transcript.response(&h,&principal).await
                     && send(&mut ws,reply).await.is_err(){break;}

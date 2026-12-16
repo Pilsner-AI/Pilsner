@@ -242,6 +242,10 @@ impl Host {
                 let mut report = self.reload_config().await?;
                 if args["details"] == true {
                     report["reloaded"] = json!(true);
+                    if principal.origin == access::Origin::Local {
+                        report["passwordConfigured"] =
+                            json!(self.config.read().await.password_configured());
+                    }
                     Ok(report)
                 } else {
                     Ok(json!({"reloaded":true}))

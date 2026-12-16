@@ -44,13 +44,21 @@ impl Host {
             restart.push("relayUrl");
         }
         // Never remove the password from an already-bound remote listener.
-        if self.remote_listener && next.password_file.is_none() {
+        if self.remote_listener && !next.password_configured() {
             ensure!(
-                current.password_file.is_some(),
+                current.password_configured(),
                 "remote authentication unavailable"
             );
-            restart.push("passwordFile");
+            restart.push(if current.password_file.is_some() {
+                "passwordFile"
+            } else {
+                "passwordVerifier"
+            });
             next.config.password_file.clone_from(&current.password_file);
+            next.file_revision.clone_from(&current.file_revision);
+            next.config
+                .password_verifier
+                .clone_from(&current.password_verifier);
         }
         let saved_listen = std::mem::replace(&mut next.config.listen, current.listen.clone());
         next.config.allow_remote = current.allow_remote;
@@ -66,7 +74,15 @@ impl Host {
                 next.dictation_partials != current.dictation_partials,
             ),
             ("forge", next.config.forge != current.config.forge),
-            ("passwordFile", next.password_file != current.password_file),
+            (
+                "passwordFile",
+                next.password_file != current.password_file
+                    || next.file_revision != current.file_revision,
+            ),
+            (
+                "passwordVerifier",
+                next.password_verifier != current.password_verifier,
+            ),
             ("providers", next.providers != current.providers),
             (
                 "trustedWorkspaces",
@@ -82,14 +98,29 @@ impl Host {
         for id in &current.trusted_workspaces {
             current.tunnels.close_workspace(id).await;
         }
+        let changed = next.password_file != current.password_file
+            || next.file_revision != *self.password_sessions.borrow()
+            || next.password_verifier != current.password_verifier;
         *current = next;
+        let disconnected = if changed {
+            let count = self.password_sessions.receiver_count();
+            self.password_sessions
+                .send_replace(current.file_revision.clone());
+            count
+        } else {
+            0
+        };
         if let Some(previous) = overridden_listen.as_mut() {
             *previous = saved_listen;
         }
-        Ok(json!({
+        let mut report = json!({
             "appliedPaths":applied,
             "overrideControlledPaths":overrides,
             "restartRequiredPaths":restart,
-        }))
+        });
+        if changed {
+            report["disconnectedSessionCount"] = json!(disconnected);
+        }
+        Ok(report)
     }
 }

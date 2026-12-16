@@ -30,6 +30,8 @@ mod mcp_hosts;
 mod mcp_permissions;
 mod operational_log;
 pub use operational_log::{install_operational_tracing, operational_failure};
+mod password;
+pub use password::create_password_verifier;
 mod permissions;
 mod profiles;
 mod project_clone;
@@ -128,6 +130,8 @@ struct Host {
     // Under a launch override only, remember the last successfully read listen value.
     reload_lock: Mutex<Option<String>>,
     remote_listener: bool,
+    password_checks: Arc<tokio::sync::Semaphore>,
+    password_sessions: watch::Sender<password::FileRevision>,
     stop: watch::Sender<bool>,
     events: broadcast::Sender<Value>,
     presence: attention::Presence,
@@ -155,22 +159,26 @@ impl Host {
 async fn upgrade(State(host): State<Arc<Host>>, ws: WebSocketUpgrade) -> impl IntoResponse {
     // Browser clients offer a bearer subprotocol for legacy servers. Admission still
     // requires a matching hello credential; only negotiate the configured password.
-    let protocol = host
-        .config
-        .read()
-        .await
-        .password()
-        .ok()
-        .flatten()
+    let offered = ws
+        .requested_protocols()
+        .filter_map(|value| value.to_str().ok())
+        .find_map(|value| value.strip_prefix("paseo.bearer."))
         .filter(|pw| {
             pw.bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_|~".contains(&b))
         })
+        .map(str::to_owned);
+    let lease = match offered.as_deref() {
+        Some(candidate) => host.password_login(candidate).await,
+        None => None,
+    };
+    let protocol = offered
+        .filter(|_| lease.is_some())
         .map(|pw| format!("paseo.bearer.{pw}"));
     ws.protocols(protocol)
         .max_message_size(100 * 1024 * 1024)
         .max_frame_size(100 * 1024 * 1024)
-        .on_upgrade(move |socket| wire::session(socket, host))
+        .on_upgrade(move |socket| wire::session(socket, host, lease))
 }
 
 pub async fn serve(home: PathBuf, listen: Option<String>, web: Option<PathBuf>) -> Result<()> {
@@ -234,6 +242,8 @@ pub async fn serve_with_policy(
         server_id: server_id.clone(),
         token,
         desktop_tickets: Default::default(),
+        password_checks: Arc::new(tokio::sync::Semaphore::new(4)),
+        password_sessions: watch::channel(config.file_revision.clone()).0,
         config: tokio::sync::RwLock::new(config),
         reload_lock: Mutex::new(overridden_listen),
         remote_listener: !addr.ip().is_loopback(),

@@ -104,6 +104,8 @@ pub struct Config {
     #[serde(default, skip_serializing)]
     pub(crate) agent_profiles: Vec<super::profiles::AgentProfile>,
     pub password_file: Option<PathBuf>,
+    #[serde(default, skip_serializing)]
+    pub(crate) password_verifier: Option<super::password::Verifier>,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -120,6 +122,7 @@ impl Default for Config {
             providers: BTreeMap::new(),
             agent_profiles: Vec::new(),
             password_file: None,
+            password_verifier: None,
         }
     }
 }
@@ -130,15 +133,20 @@ impl Config {
     }
 
     pub fn read(home: &Path) -> Result<Self> {
+        Self::read_with_revision(home).map(|(config, _)| config)
+    }
+
+    fn read_with_revision(home: &Path) -> Result<(Self, super::password::FileRevision)> {
         let file = home.join("config.json");
         if !file.try_exists()? {
-            return Ok(Self::default());
+            return Ok((Self::default(), None));
         }
         let config = Self::parse(&fs::read(&file)?)?;
-        if config.password_file.is_some() {
-            config.password()?;
-        }
-        Ok(config)
+        let revision = config
+            .password()?
+            .as_deref()
+            .map(|s| super::password::revision(s));
+        Ok((config, revision))
     }
 
     fn parse(bytes: &[u8]) -> Result<Self> {
@@ -164,18 +172,27 @@ impl Config {
                 .validate_agent_mode_transitions()
                 .with_context(|| InvalidModeTransitions(id.clone()))?;
         }
+        ensure!(
+            config.password_file.is_none() || config.password_verifier.is_none(),
+            "configure only one password source"
+        );
         if config.allow_remote {
             ensure!(
-                config.password_file.is_some(),
-                "configure passwordFile for remote access"
+                config.password_configured(),
+                "configure a password for remote access"
             );
         }
         Ok(config)
     }
-    pub(crate) fn password(&self) -> Result<Option<String>> {
+    pub(crate) fn password_configured(&self) -> bool {
+        self.password_file.is_some() || self.password_verifier.is_some()
+    }
+    pub(crate) fn password(&self) -> Result<Option<zeroize::Zeroizing<String>>> {
         if let Some(path) = &self.password_file {
             ensure!(path.is_absolute(), "passwordFile must be absolute");
-            let s = fs::read_to_string(path)?.trim_end().to_owned();
+            let mut s = zeroize::Zeroizing::new(fs::read_to_string(path)?);
+            let len = s.trim_end().len();
+            s.truncate(len);
             ensure!(
                 s.len() >= 12 && s.len() <= 256,
                 "passwordFile must contain 12 to 256 bytes"
@@ -280,6 +297,7 @@ pub(crate) fn publish(runtime: &Path, ep: &Endpoint) -> Result<()> {
 // Replace configuration and its derived catalog together on reload.
 pub(crate) struct Settings {
     pub(super) config: Config,
+    pub(super) file_revision: super::password::FileRevision,
     pub(super) launch_revision: Arc<()>,
     pub tunnels: pilsner_tunnels::TunnelManager,
     pub catalog: Catalog,
@@ -307,12 +325,13 @@ impl Settings {
     }
 
     pub fn read(home: &Path) -> Result<Self> {
-        let config = Config::read(home)?;
+        let (config, file_revision) = Config::read_with_revision(home)?;
         let catalog = config.catalog()?;
         let forge = pilsner_forge::ForgeBridge::new(config.forge.clone())?;
         let tunnels = pilsner_tunnels::TunnelManager::load(home)?;
         Ok(Self {
             config,
+            file_revision,
             launch_revision: Arc::new(()),
             catalog,
             forge,

@@ -31,6 +31,8 @@ pilsner-storage = {path="../storage"}
 pilsner-domain = {path="../domain"}
 fs2 = "0.4"
 subtle = "2"
+ring = "0.17.14"
+zeroize = "1"
 tower-http = { version = "0.7.1", features = ["fs", "trace"] }
 tracing-subscriber = { version="0.3", features=["env-filter"] }
 pilsner-providers = {path="../providers"}

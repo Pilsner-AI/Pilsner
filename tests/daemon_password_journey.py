@@ -8,9 +8,11 @@ import json
 import os
 from pathlib import Path
 import socket
+import select
 import subprocess
 import sys
 import tempfile
+import termios
 import time
 from uuid import uuid4
 
@@ -196,17 +198,79 @@ def exercise(binary, root):
     assert json.loads((foreign / "config.json").read_bytes()) == foreign_config
     assert password_file.read_text() == wrong
 
+    # Replacing the contents of an external file does not change its path.
+    with FixtureHost(binary, foreign, env) as external:
+        listen = external.start()["listen"]
+        local = (foreign / "runtime/local-credential").read_text().strip()
+        values.append(local)
+        with Wire(listen, local, str(uuid4())) as owner, PasswordWire(listen, wrong) as visitor:
+            reload_external = [binary, "--home", foreign, "--json"]
+            cli("daemon", "reload", argv=reload_external)
+            ping(visitor)
+            password_file.write_text(first + "\n")
+            cli("daemon", "reload", argv=reload_external)
+            visitor.expect_closed()
+            ping(owner)
+            with PasswordWire(listen, wrong, accepted=False):
+                pass
+            with PasswordWire(listen, first, protocol=True) as current:
+                ping(current)
+    check_no_secrets(external.log.read_bytes(), values)
+
+    # A Ctrl-C byte in a hidden prompt must leave the caller's terminal usable.
+    master, slave = os.openpty()
+    try:
+        before = termios.tcgetattr(slave)
+        with subprocess.Popen([*base, *command], cwd=root, env=env, stdin=slave,
+                              stdout=slave, stderr=slave) as child:
+            try:
+                output = bytearray()
+                while PROMPTS[0] not in output:
+                    assert select.select([master], [], [], 10)[0], "Missing password prompt"
+                    output.extend(os.read(master, 4096))
+                    assert len(output) < 8192
+                assert not termios.tcgetattr(slave)[3] & termios.ECHO
+                os.write(master, b"\x03")
+                assert child.wait(timeout=10) != 0
+                assert termios.tcgetattr(slave) == before, "Terminal modes changed on cancellation"
+            finally:
+                if child.poll() is None:
+                    child.kill()
+    finally:
+        os.close(master)
+        os.close(slave)
+    assert config.read_bytes() == initial
+
     for rejected in (short, oversize):
         set_password(rejected, rejected, False, ok=False, early=True)
         assert config.read_bytes() == initial
     set_password(first, wrong, False, ok=False)
     assert config.read_bytes() == initial
     set_password(minimum, minimum, False)
-    verifier()
+    alternate = verifier()
     set_password(maximum, maximum, False)
     verifier()
+    # The first operator must not overwrite a second operator's edit while typing.
+    def replace_during_prompt():
+        configure(home, {**original, "passwordVerifier": alternate})
+        return first.encode()
+
+    status, output = terminal(
+        [*base, *command], root, env, values, time.monotonic() + 35,
+        [(PROMPTS[0], first.encode()), (PROMPTS[1], replace_during_prompt)],
+    )
+    assert status != 0 and b"PASSWORD_CHANGED" in output
+    assert verifier() == alternate
     set_password(first, first, False)
     saved = verifier()
+    cli("daemon", "config", "unset", "passwordVerifier", expected=False)
+    cli("daemon", "config", "set", "passwordVerifier", "invalid", expected=False)
+    assert verifier() == saved
+    saved_config = json.loads(config.read_bytes())
+    configure(home, {**saved_config, "allowRemote": True})
+    cli(*command, "--remove", expected=False)
+    assert verifier() == saved
+    configure(home, saved_config)
     assert not (home / "runtime" / "endpoint.json").exists()
 
     with FixtureHost(binary, home, env) as daemon:
@@ -219,6 +283,14 @@ def exercise(binary, root):
             first_browser = connections.enter_context(PasswordWire(endpoint["listen"], first, protocol=True))
             for connection in (owner, first_plain, first_browser):
                 ping(connection)
+            for changed in ({"passwordVerifier": "malformed"}, {"passwordFile": str(password_file)}):
+                configure(home, {**saved_config, **changed})
+                cli("daemon", "reload", expected=False)
+                ping(first_plain)
+                ping(owner)
+            configure(home, saved_config)
+            cli("daemon", "reload")
+            ping(first_browser)
             with PasswordWire(endpoint["listen"], wrong, protocol=True, accepted=False):
                 pass
             set_password(second, wrong, True, ok=False)

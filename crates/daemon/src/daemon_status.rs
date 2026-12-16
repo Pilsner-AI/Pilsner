@@ -92,7 +92,7 @@ pub(super) async fn reply(host: &Host, principal: &Principal, request: &Value) -
             .collect();
     }
 
-    let password_configured = host.config.read().await.password_file.is_some();
+    let password_configured = host.config.read().await.password_configured();
     if !readable(host, principal, request) {
         return error(request, "access_denied", "Daemon status denied");
     }
