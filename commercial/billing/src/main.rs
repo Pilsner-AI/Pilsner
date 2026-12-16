@@ -82,6 +82,15 @@ enum Command {
         #[arg(long, default_value_t = 0)]
         after: i64,
     },
+    /// Read private contact inquiries as JSON lines from the local billing database.
+    ///
+    /// Each call prints at most 100 records in ID order. Use --after with the last ID
+    /// to continue. Output contains personal data; keep access and any copy private.
+    Contacts {
+        /// Continue after this record ID.
+        #[arg(long, default_value_t = 0)]
+        after: i64,
+    },
 }
 
 #[derive(Deserialize)]
@@ -305,6 +314,11 @@ async fn main() -> Result<()> {
         Command::Sales { after } => {
             for record in db.sales(after)? {
                 println!("{record}");
+            }
+        }
+        Command::Contacts { after } => {
+            for record in db.contacts(after)? {
+                println!("{}", serde_json::to_string(&record)?);
             }
         }
     }

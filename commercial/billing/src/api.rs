@@ -1,12 +1,13 @@
 use crate::{
     Db, Interval,
+    contact::Submission,
     stripe::{Client, Pricing, verified_event},
     stripe_id,
 };
 use axum::{
     Json, Router,
     body::Bytes,
-    extract::{DefaultBodyLimit, State},
+    extract::{DefaultBodyLimit, State, rejection::JsonRejection},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -169,6 +170,17 @@ pub fn router(state: Arc<App>) -> Router {
         .route("/api/portal", post(portal))
         .route("/api/quantity", post(quantity))
         .route("/api/sales", post(sales))
+        .route(
+            "/api/contact",
+            post(contact)
+                .fallback(|| async {
+                    fail(
+                        StatusCode::METHOD_NOT_ALLOWED,
+                        "Use POST to submit a contact request.",
+                    )
+                })
+                .layer(DefaultBodyLimit::max(48 * 1024)),
+        )
         .route("/api/stripe/webhook", post(webhook))
         .layer(DefaultBodyLimit::max(512 * 1024))
         .with_state(state)
@@ -470,6 +482,32 @@ async fn sales(State(app): State<Arc<App>>, Json(body): Json<Inquiry>) -> Respon
         return unavailable();
     }
     (StatusCode::ACCEPTED, Json(json!({"accepted":true}))).into_response()
+}
+
+async fn contact(
+    State(app): State<Arc<App>>,
+    input: Result<Json<Submission>, JsonRejection>,
+) -> Response {
+    const INVALID: &str = "Invalid contact submission.";
+    let submission = match input {
+        Ok(Json(submission)) => submission,
+        Err(err) => {
+            let status = match err.status() {
+                StatusCode::PAYLOAD_TOO_LARGE => StatusCode::PAYLOAD_TOO_LARGE,
+                StatusCode::UNSUPPORTED_MEDIA_TYPE => StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                _ => StatusCode::BAD_REQUEST,
+            };
+            return fail(status, INVALID);
+        }
+    };
+    let Some(inquiry) = submission.validate() else {
+        return fail(StatusCode::BAD_REQUEST, INVALID);
+    };
+    match tokio::task::spawn_blocking(move || app.db.record_contact(inquiry, utc_seconds())).await {
+        Ok(Ok(true)) => ok(json!({"ok":true})),
+        Ok(Ok(false)) => conflict("Contact request ID has already been used."),
+        _ => unavailable(),
+    }
 }
 
 async fn webhook(State(app): State<Arc<App>>, headers: HeaderMap, body: Bytes) -> Response {

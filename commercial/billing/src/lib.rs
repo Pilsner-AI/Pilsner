@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 
 pub mod api;
+mod contact;
+pub use contact::ContactRecord;
 pub mod fulfillment;
 pub mod stripe;
 
@@ -126,6 +128,7 @@ impl Db {
                 id INTEGER PRIMARY KEY, created_at INTEGER NOT NULL, email TEXT NOT NULL, message TEXT NOT NULL
             ) STRICT;"
         )?;
+        db.execute_batch(contact::SCHEMA)?;
         Ok(Self(Mutex::new(db)))
     }
 
