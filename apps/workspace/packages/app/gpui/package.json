@@ -2,6 +2,11 @@
   "name": "paseo-gpui",
   "version": "0.0.0",
   "private": true,
+  "overrides": {
+    "css-select@5.2.2": {
+      "css-what": "8.1.0"
+    }
+  },
   "dependencies": {
     "@formatjs/intl-datetimeformat": "7.9.0",
     "@formatjs/intl-displaynames": "7.4.0",
