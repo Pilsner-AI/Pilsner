@@ -47,8 +47,8 @@ while raw := sys.stdin.buffer.read(4):
     agent = {
         "id": new_id, "title": "Fixture", "status": "idle" if not continued else "running",
         "createdAt": date, "updatedAt": "2026-10-09T00:00:00.000Z",
-        "cwd": "/fixture", "provider": "codex", "model": "default",
-        "runtimeInfo": {"model": "runtime-model"} if continued else {},
+        "cwd": "/fixture", "provider": "codex", "model": " \ufeffDeFaUlT\t ",
+        "runtimeInfo": {"model": " \ufeffruntime-model\t "} if continued else {},
         "effectiveThinkingOptionId": "high" if continued else None,
         "waitingOn": 0, "backgroundWork": {"count": 1, "runningCount": 1},
     }
@@ -166,6 +166,7 @@ def exercise(binary, root):
         raw = structured("agent", "list")
         assert ids(raw) == standard | {background, workspace_background}, raw
         assert all("title" in item and "shortId" not in item for item in raw)
+        assert next(item for item in raw if item["id"] == beta)["model"] == "default"
         assert raw == structured("list")
         archived_raw = structured("agent", "list", "--archived")
         assert ids(archived_raw) == {archived}
@@ -186,6 +187,7 @@ def exercise(binary, root):
     result = json.loads(peer("pages"))
     assert [row["id"] for row in result] == ["2345678-old", "1234567-new"]
     assert result[0]["provider"] == "codex/runtime-model" and result[0]["thinking"] == "high"
+    assert result[1]["provider"] == "codex"
     assert result[0]["waitingOn"] == 0 and result[0]["backgroundWork"]["count"] == 1
     requests = [json.loads(line) for line in log.read_text().splitlines()]
     assert requests == [

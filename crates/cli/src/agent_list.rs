@@ -304,9 +304,7 @@ fn thinking_id(agent: &Value) -> Option<&str> {
 fn list_item(agent: &Value, home: Option<&Path>, now: i64) -> Value {
     let id = agent["id"].as_str().unwrap_or_default();
     let provider = agent["provider"].as_str().unwrap_or("-");
-    let model = nonempty(&agent["runtimeInfo"]["model"]).or_else(|| {
-        nonempty(&agent["model"]).filter(|model| !model.eq_ignore_ascii_case("default"))
-    });
+    let model = crate::agent_inspect::display_model(agent);
     let cwd = agent["cwd"].as_str().unwrap_or("-");
     let shortened = home
         .and_then(|home| Path::new(cwd).strip_prefix(home).ok())

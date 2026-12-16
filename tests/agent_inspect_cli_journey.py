@@ -90,6 +90,7 @@ def exercise(binary, root):
         outside = create(other, "Other workspace agent")
         raw = data("agent", "inspect", agent, raw=True)
         assert raw["id"] == agent and raw["modeId"] == "review" and raw["metadata"]["private"] == PRIVATE
+        assert raw["model"] == "fixture-model"
         assert "Id" not in raw and raw == data("agent", "inspect", agent[:-4], raw=True)
 
         view = formatted(agent[:-4].upper())
@@ -137,7 +138,7 @@ def exercise(binary, root):
     peer.chmod(0o700)
     snapshot = {
         "id": PEER_ID, "provider": "codex", "title": "Peer fixture", "status": "running",
-        "cwd": "/fixture/peer", "model": "default", "runtimeInfo": {"model": "runtime-model"},
+        "cwd": "/fixture/peer", "model": "default", "runtimeInfo": {"model": " \ufeffruntime-model\t "},
         "effectiveThinkingOptionId": "high", "createdAt": "2026-01-01T00:00:00Z",
         "updatedAt": "2026-01-01T01:00:00Z",
         "lastUsage": {"inputTokens": 7, "cachedInputTokens": 3, "totalCostUsd": 0.0025},

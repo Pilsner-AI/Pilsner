@@ -264,6 +264,21 @@ fn nonempty(value: &Value) -> Option<&str> {
     value.as_str().map(str::trim).filter(|s| !s.is_empty())
 }
 
+pub(super) fn display_model(entry: &Value) -> Option<&str> {
+    fn trim(value: &Value) -> Option<&str> {
+        // Match JavaScript's trim: it includes BOM but excludes NEXT LINE.
+        value
+            .as_str()
+            .map(|text| {
+                text.trim_matches(|c: char| c == '\u{feff}' || (c.is_whitespace() && c != '\u{85}'))
+            })
+            .filter(|text| !text.is_empty())
+    }
+
+    trim(&entry["runtimeInfo"]["model"])
+        .or_else(|| trim(&entry["model"]).filter(|model| !model.eq_ignore_ascii_case("default")))
+}
+
 fn text<'a>(value: &'a Value, default: &'a str) -> &'a str {
     value.as_str().unwrap_or(default)
 }
@@ -278,9 +293,7 @@ fn token(value: &Value) -> Option<&str> {
 }
 
 fn project(entry: &Value) -> Value {
-    let model = nonempty(&entry["runtimeInfo"]["model"]).or_else(|| {
-        nonempty(&entry["model"]).filter(|model| !model.eq_ignore_ascii_case("default"))
-    });
+    let model = display_model(entry);
     let thinking = if let Some(effective) = entry.get("effectiveThinkingOptionId") {
         nonempty(effective)
     } else {
@@ -446,4 +459,35 @@ fn table(out: &mut io::StdoutLock<'_>, item: &Value, options: &Inspect) -> Resul
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn display_model_prefers_runtime_and_filters_only_the_saved_default() {
+        for (snapshot, expected) in [
+            (
+                json!({"runtimeInfo":{"model":" \t runtime/id\u{feff} "},"model":"saved"}),
+                Some("runtime/id"),
+            ),
+            (
+                json!({"runtimeInfo":{"model":" default "},"model":"saved"}),
+                Some("default"),
+            ),
+            (
+                json!({"runtimeInfo":{"model":" \u{feff}\n"},"model":" saved/id "}),
+                Some("saved/id"),
+            ),
+            (json!({"model":" \u{feff}DeFaUlT\t "}), None),
+            (
+                json!({"runtimeInfo":{"model":null},"model":"\u{85}model\u{85}"}),
+                Some("\u{85}model\u{85}"),
+            ),
+            (json!({}), None),
+        ] {
+            assert_eq!(display_model(&snapshot), expected, "{snapshot}");
+        }
+    }
 }
