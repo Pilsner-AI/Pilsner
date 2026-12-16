@@ -1,11 +1,12 @@
 use crate::{
     ingress::{NativeIngress, parse_hex},
     model::{Event, Trigger},
+    project_grants::ProjectGrants,
     schedule_presets::{PresetInput, preview},
     store::{self, Fault, Report, Store},
 };
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     body::{Body, Bytes},
     extract::{DefaultBodyLimit, Path, Query, State},
     http::{HeaderMap, HeaderValue, Request, StatusCode, header},
@@ -17,6 +18,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod public_configuration;
 mod public_manual;
 mod public_validate;
 
@@ -38,6 +40,14 @@ pub fn router(state: AppState) -> Router {
 }
 
 pub fn router_with_integrations(state: AppState, native: NativeIngress) -> Router {
+    router_with_project_grants(state, native, ProjectGrants::default())
+}
+
+pub fn router_with_project_grants(
+    state: AppState,
+    native: NativeIngress,
+    grants: ProjectGrants,
+) -> Router {
     let routes = Router::new()
         .route("/", get(home))
         .route("/hub.css", get(stylesheet))
@@ -58,6 +68,10 @@ pub fn router_with_integrations(state: AppState, native: NativeIngress) -> Route
         .route(
             "/api/v1/manual-runs",
             post(public_manual::dispatch).fallback(public_validate::method_not_allowed),
+        )
+        .route(
+            "/api/v1/configurations/validate",
+            post(public_configuration::validate).fallback(public_validate::method_not_allowed),
         )
         .route("/v1/organizations", post(create_org))
         .route("/v1/organizations/{org}/keys", post(issue_key))
@@ -108,6 +122,7 @@ pub fn router_with_integrations(state: AppState, native: NativeIngress) -> Route
         .route("/integrations/github/events", post(github_event));
     native
         .route(routes)
+        .layer(Extension(grants))
         .layer(DefaultBodyLimit::max(256 * 1024))
         .layer(middleware::from_fn(response_headers))
         .with_state(state)

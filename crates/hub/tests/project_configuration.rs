@@ -1,0 +1,195 @@
+use axum::{
+    Router,
+    body::{Body, to_bytes},
+    http::{Request, StatusCode, header},
+};
+use pilsner_hub::{
+    http::{AppState, router, router_with_project_grants},
+    ingress::NativeIngress,
+    project_grants::ProjectGrants,
+    store::Store,
+};
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+const URL: &str = "/api/v1/configurations/validate";
+const HUB: &str = "name: payments\nenvironments:\n  runner:\n    kind: daemon\n    daemon: primary\n    cwd: /workspace/payments\nagents:\n  default:\n    provider: codex\n";
+const FLOW: &str = "name: deploy\non: manual.run\nmax_runtime: 1h\nsteps:\n  - id: deploy\n    environment: runner\n    max_runtime: 30m\n    idle_timeout: 5m\n    agent: default\n    prompt: Review the fixture\n";
+
+fn bundle(hub: &str, flow: &str) -> Value {
+    json!({"projectSlug":"payments","files":[
+        {"path":".paseo/hub.yml","content":hub},
+        {"path":".paseo/workflows/deploy.yml","content":flow}
+    ]})
+}
+
+async fn post(app: &Router, key: &str, body: Value) -> (StatusCode, Value) {
+    let response = app
+        .clone()
+        .oneshot(
+            Request::post(URL)
+                .header(header::AUTHORIZATION, format!("Bearer {key}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("x-request-id", "project-fixture")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.headers()["x-request-id"], "project-fixture");
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    let (parts, body) = response.into_parts();
+    let value = serde_json::from_slice(&to_bytes(body, 256 * 1024).await.unwrap()).unwrap();
+    (parts.status, value)
+}
+
+#[tokio::test]
+async fn validates_project_bundle_only_against_current_organization_grants_without_writes() {
+    let temp = tempfile::tempdir().unwrap();
+    let db_path = temp.path().join("hub.sqlite");
+    let store = Store::open(&db_path, "synthetic-project-bootstrap-fixture").unwrap();
+    for org in ["primary", "other", "empty"] {
+        store.create_org(org, org).unwrap();
+    }
+    let configure = |org: &str| {
+        store
+            .issue_key(org, vec!["configure".into()])
+            .unwrap()
+            .token
+    };
+    let key = configure("primary");
+    let foreign = configure("other");
+    let no_project = configure("empty");
+    let read_only = store
+        .issue_key("primary", vec!["activity".into()])
+        .unwrap()
+        .token;
+    let revoked = store
+        .issue_key("primary", vec!["configure".into()])
+        .unwrap();
+    store.revoke_key("primary", &revoked.id).unwrap();
+    let state = AppState {
+        store,
+        integration: None,
+    };
+    let config = temp.path().join("grants.json");
+    std::fs::write(
+        &config,
+        json!({"version":1,"projects":[
+            {"organization":"primary","projectSlug":"payments","environments":{
+                "runner":{"daemon":"primary","cwd":"/workspace/payments","providers":["codex"]}}},
+            {"organization":"other","projectSlug":"payments","environments":{
+                "runner":{"daemon":"foreign","cwd":"/hidden/foreign","providers":["fixture"]}}}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    let unconfigured = router(state.clone());
+    let (status, body) = post(&unconfigured, &key, bundle(HUB, FLOW)).await;
+    assert_eq!(
+        (status, &body["code"]),
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            &json!("project_grants_unavailable")
+        )
+    );
+    let app = router_with_project_grants(
+        state,
+        NativeIngress::default(),
+        ProjectGrants::open(&config).unwrap(),
+    );
+    // Files are loaded at startup. A request cannot replace the operator's active grants.
+    std::fs::write(&config, "{}").unwrap();
+
+    let db = rusqlite::Connection::open(db_path).unwrap();
+    let counts = || {
+        ["triggers", "trigger_revisions", "receipts", "runs", "audit"].map(|table| {
+            db.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| {
+                r.get::<_, i64>(0)
+            })
+            .unwrap()
+        })
+    };
+    let baseline = counts();
+    let content = bundle(HUB, FLOW);
+    let accepted = (
+        StatusCode::OK,
+        json!({"projectSlug":"payments","valid":true}),
+    );
+    let (a, b) = tokio::join!(
+        post(&app, &key, content.clone()),
+        post(&app, &key, content.clone())
+    );
+    assert_eq!(a, accepted);
+    assert_eq!(b, accepted);
+    let mut inferred = content.clone();
+    inferred.as_object_mut().unwrap().remove("projectSlug");
+    assert_eq!(post(&app, &key, inferred).await, accepted);
+
+    assert_eq!(
+        post(&app, &read_only, content.clone()).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        post(&app, &revoked.token, content.clone()).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        post(&app, &no_project, content.clone()).await.0,
+        StatusCode::NOT_FOUND
+    );
+    let (status, denial) = post(&app, &foreign, content.clone()).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(denial["code"], "invalid_configuration");
+    assert!(!denial.to_string().contains("/hidden/foreign"));
+
+    for body in [
+        bundle(
+            &HUB.replace("/workspace/payments", "/workspace/another"),
+            FLOW,
+        ),
+        bundle(&HUB.replace("daemon: primary", "daemon: foreign"), FLOW),
+        bundle(&HUB.replace("provider: codex", "provider: fixture"), FLOW),
+        bundle(
+            HUB,
+            &FLOW.replace("environment: runner", "environment: missing"),
+        ),
+    ] {
+        let result = post(&app, &key, body).await;
+        assert_eq!(result.0, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(result.1["code"], "invalid_configuration");
+    }
+    for bad in [
+        bundle(&HUB.replace("kind: daemon", "kind: docker"), FLOW),
+        bundle(
+            &HUB.replace("provider: codex", "provider: codex\n    command: never"),
+            FLOW,
+        ),
+        bundle(
+            &HUB.replace("/workspace/payments", "/workspace/../payments"),
+            FLOW,
+        ),
+        bundle(HUB, &FLOW.replace("on: manual.run", "on: schedule.tick")),
+        bundle(
+            HUB,
+            &FLOW.replace(
+                "prompt: Review the fixture",
+                "prompt: [{include: other.md}]",
+            ),
+        ),
+        bundle(HUB, &FLOW.replace("idle_timeout: 5m", "idle_timeout: 2h")),
+        bundle(
+            HUB,
+            &FLOW.replace("name: deploy", "name: deploy\nname: duplicate"),
+        ),
+        json!({"projectSlug":"payments","files":[
+            {"path":".paseo/hub.yml","content":HUB},
+            {"path":".paseo/workflows/../deploy.yml","content":FLOW}
+        ]}),
+    ] {
+        let result = post(&app, &key, bad).await;
+        assert_eq!(result.0, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(result.1["code"], "invalid_bundle");
+    }
+    assert_eq!(counts(), baseline);
+}

@@ -114,6 +114,25 @@ Only standalone triggers are supported: `projectSlug` is required for the
 wire format, while the key and trigger name select the organization and
 trigger. This endpoint does not install or select a project configuration.
 
+Project bundle validation is a separate dry run at
+`POST /api/v1/configurations/validate`. Start Hub with
+`--project-grants /absolute/path/to/grants.json` or `PILSNER_HUB_PROJECT_GRANTS`.
+The startup-only JSON registry is controlled by the operator:
+
+~~~json
+{"version":1,"projects":[{"organization":"acme","projectSlug":"payments","environments":{"runner":{"daemon":"build-server","cwd":"/workspace/payments","providers":["codex"]}}}]}
+~~~
+
+Use an organization `configure` credential and a JSON body with
+`projectSlug` and `files`, each with `path` and `content`. When
+`projectSlug` is omitted, the name in `.paseo/hub.yml` selects an existing
+grant. Supply `.paseo/hub.yml` and one direct `.paseo/workflows/<slug>.yml`
+with one `manual.run` step and a plain prompt. Environment aliases, daemon,
+cwd and the step's provider must match the organization and project grants.
+Other workflow shapes are rejected. The dry run creates no project, revision,
+workflow, or run. It is unavailable without a registry.
+
+
 Webhook POSTs accept a 32 KiB UTF-8 body and an optional `Idempotency-Key`;
 its authentication is separate from the organization controls. A successful
 admission returns an original receipt and run IDs on redispatch of the same key.

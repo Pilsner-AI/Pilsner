@@ -2,6 +2,7 @@ use clap::Parser;
 use pilsner_hub::{
     http::{self, AppState, GitHubIngress},
     ingress::NativeIngress,
+    project_grants::ProjectGrants,
     replies::ReplyWorker,
     store::{self, Store},
 };
@@ -20,6 +21,8 @@ struct Settings {
     github_connection: String,
     #[arg(long, env = "PILSNER_HUB_REPLY_CONFIG")]
     reply_config: Option<PathBuf>,
+    #[arg(long, env = "PILSNER_HUB_PROJECT_GRANTS")]
+    project_grants: Option<PathBuf>,
 }
 
 #[tokio::main]
@@ -62,6 +65,12 @@ async fn main() -> anyhow::Result<()> {
         _ => anyhow::bail!("configure both the GitHub organization and webhook secret"),
     };
     let native = NativeIngress::from_env()?;
+    let grants = settings
+        .project_grants
+        .as_deref()
+        .map(ProjectGrants::open)
+        .transpose()?
+        .unwrap_or_default();
     let outbound = settings
         .reply_config
         .as_deref()
@@ -100,7 +109,7 @@ async fn main() -> anyhow::Result<()> {
     eprintln!("Pilsner Hub listening on {}", listener.local_addr()?);
     axum::serve(
         listener,
-        http::router_with_integrations(AppState { store, integration }, native),
+        http::router_with_project_grants(AppState { store, integration }, native, grants),
     )
     .with_graceful_shutdown(shutdown())
     .await?;
