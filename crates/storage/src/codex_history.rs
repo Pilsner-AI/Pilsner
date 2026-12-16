@@ -1,9 +1,13 @@
 //! Reconcile saved text and public summaries only when they extend a proven local prefix.
-use super::{Connection, Event, OptionalExtension, Result, Store, Value, params, turns};
+use super::{
+    Agent, Connection, Context, Digest, Event, OptionalExtension, Result, Sha256, Store,
+    Transaction, Value, ensure, params, receipt, records, turns,
+};
 use rusqlite::TransactionBehavior;
 use serde_json::json;
 use std::collections::BTreeSet;
 
+const IMPORT_KIND: &str = "codex_import";
 const MAX_TURNS: usize = 512;
 const MAX_ROWS: usize = 4096;
 const MAX_ROW_BYTES: usize = 512 * 1024;
@@ -37,6 +41,84 @@ impl CodexHistoryCursor {
 }
 
 impl Store {
+    /// Recover the original attachment without reading provider history again.
+    pub fn codex_import_receipt(&self, key: &str, candidate: &Agent) -> Result<Option<Agent>> {
+        let identity = import_identity(key, candidate)?;
+        let tx = self.0.unchecked_transaction()?;
+        let result = saved_import(&tx, key, &identity)?;
+        tx.commit()?;
+        Ok(result)
+    }
+
+    /// Attach a previously read, validated Codex history to a new idle agent.
+    /// The receipt, session attachment, and timeline commit together.
+    pub fn import_codex_history(
+        &mut self,
+        key: &str,
+        candidate: Agent,
+        saved: &[SavedCodexTurn],
+    ) -> Result<(Agent, bool)> {
+        let identity = import_identity(key, &candidate)?;
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if let Some(agent) = saved_import(&tx, key, &identity)? {
+            tx.commit()?;
+            return Ok((agent, false));
+        }
+
+        ensure!(valid_saved(saved), "invalid or incomplete Codex history");
+        ensure!(
+            tx.query_row(
+                "SELECT 1 FROM workspaces WHERE id=?1 AND archived=0",
+                [&candidate.workspace_id],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some(),
+            "unknown or archived workspace"
+        );
+
+        let session = candidate
+            .session_id
+            .as_deref()
+            .expect("validated session ID");
+        ensure!(
+            !session_was_attached(&tx, session)?,
+            "Codex session is already attached"
+        );
+        let title = super::normalized_title(&json!(candidate.title))?.unwrap_or_else(|| {
+            let prompt = saved[0].prompt.trim();
+            prompt[..prompt.floor_char_boundary(4096)].to_owned()
+        });
+        let (id, new) = receipt(&tx, IMPORT_KIND, key, &identity, "agt")?;
+        ensure!(new, "Codex import receipt unexpectedly exists");
+        tx.execute(
+            "INSERT INTO agents(id,workspace_id,provider,title,status,session_id,background,labels)
+             VALUES(?1,?2,'codex',?3,'idle',?4,0,?5)",
+            params![
+                id,
+                candidate.workspace_id,
+                title,
+                session,
+                identity["labels"].to_string()
+            ],
+        )?;
+        project_turns(&tx, &id, session, saved)?;
+        let cursor = snapshot(&tx, &id)?.context("imported Codex agent is unavailable")?;
+        ensure!(
+            active_turns(&tx, &cursor)?.as_deref() == Some(saved),
+            "Codex history cannot be reconciled after import"
+        );
+        tx.execute(
+            "UPDATE operations SET phase='created' WHERE kind=?1 AND key=?2",
+            params![IMPORT_KIND, key],
+        )?;
+        let agent = read_import_agent(&tx, &id)?;
+        tx.commit()?;
+        Ok((agent, true))
+    }
+
     pub fn codex_history_cursor(&self, id: &str) -> Result<Option<CodexHistoryCursor>> {
         let tx = self.0.unchecked_transaction()?;
         let Some(cursor) = snapshot(&tx, id)? else {
@@ -69,41 +151,127 @@ impl Store {
         if local.is_empty() || !saved.starts_with(&local) {
             return Ok(None);
         }
-        let mut appended = Vec::with_capacity(4 * (saved.len() - local.len()));
-        for turn in &saved[local.len()..] {
-            let mut append = |kind, data| -> Result<()> {
-                appended.push(turns::append(&tx, &cursor.agent, kind, &data)?);
-                Ok(())
-            };
-            append("user_message", json!({"text":turn.prompt}))?;
-            append(
-                "native",
-                json!({"type":"native","kind":"turn/started","payload":{
-                    "method":"turn/started","params":{"threadId":cursor.session,"turn":{"id":turn.id}}
-                }}),
-            )?;
-            if let Some((id, summary)) = &turn.summary {
-                append(
-                    "reasoning_delta",
-                    json!({"type":"reasoning_delta","text":summary}),
-                )?;
-                append(
-                    "native",
-                    json!({"type":"native","kind":"item/completed","payload":{
-                        "method":"item/completed","params":{"threadId":cursor.session,"turnId":turn.id,
-                            "item":{"type":"reasoning","id":id,"summary":[summary],"content":[]}}
-                    }}),
-                )?;
-            }
-            append(
-                "text_delta",
-                json!({"type":"text_delta","text":turn.response}),
-            )?;
-            append("completed", json!({"type":"completed"}))?;
-        }
+        let appended = project_turns(&tx, &cursor.agent, &cursor.session, &saved[local.len()..])?;
         tx.commit()?;
         Ok(Some(appended))
     }
+}
+
+fn import_identity(key: &str, candidate: &Agent) -> Result<Value> {
+    ensure!(valid_id(key), "invalid Codex import key");
+    ensure!(
+        candidate.provider == "codex"
+            && candidate.status == "idle"
+            && candidate.parent_id.is_none()
+            && !candidate.archived
+            && !candidate.background
+            && valid_id(&candidate.workspace_id)
+            && candidate.session_id.as_deref().is_some_and(valid_id),
+        "invalid Codex import candidate"
+    );
+    let labels = json!(candidate.labels);
+    super::agent_labels(&labels)?;
+    ensure!(
+        candidate.labels.iter().all(|(name, value)| {
+            valid_id(name)
+                && !name.to_ascii_lowercase().starts_with("paseo.")
+                && !value.chars().any(char::is_control)
+        }),
+        "invalid or reserved Codex import labels"
+    );
+    Ok(json!({
+        "workspaceId":candidate.workspace_id, "provider":candidate.provider,
+        "sessionId":candidate.session_id, "labels":labels,
+    }))
+}
+
+fn saved_import(db: &Connection, key: &str, identity: &Value) -> Result<Option<Agent>> {
+    let row = db
+        .query_row(
+            "SELECT digest,resource_id,phase FROM operations WHERE kind=?1 AND key=?2",
+            params![IMPORT_KIND, key],
+            |row| {
+                Ok((
+                    row.get::<_, Vec<u8>>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            },
+        )
+        .optional()?;
+    let Some((digest, id, phase)) = row else {
+        return Ok(None);
+    };
+    ensure!(
+        Sha256::digest(serde_json::to_vec(identity)?).to_vec() == digest,
+        "Codex import key already used for different input"
+    );
+    ensure!(phase == "created", "Codex import receipt is incomplete");
+    read_import_agent(db, &id).map(Some)
+}
+
+fn read_import_agent(db: &Connection, id: &str) -> Result<Agent> {
+    db.query_row(
+        "SELECT * FROM agents WHERE id=?1 AND internal=0",
+        [id],
+        records::agent,
+    )
+    .context("agent for Codex import receipt not found")
+}
+
+fn session_was_attached(db: &Connection, session: &str) -> Result<bool> {
+    // Archived agents, pre-rewind sessions, and provider switches still own
+    // their history. A new import must never silently reattach that thread.
+    Ok(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM agents WHERE session_id=?1)
+             OR EXISTS(SELECT 1 FROM rewinds WHERE original_session=?1 OR replacement_session=?1)
+             OR EXISTS(SELECT 1 FROM timeline WHERE
+                 (kind='provider_switch' AND json_extract(data,'$.fromSessionId')=?1)
+                 OR (kind='session_started' AND json_extract(data,'$.session_id')=?1))",
+        [session],
+        |row| row.get(0),
+    )?)
+}
+
+fn project_turns(
+    tx: &Transaction<'_>,
+    agent: &str,
+    session: &str,
+    saved: &[SavedCodexTurn],
+) -> Result<Vec<Event>> {
+    let mut appended = Vec::with_capacity(4 * saved.len());
+    for turn in saved {
+        let mut append = |kind, data| -> Result<()> {
+            appended.push(turns::append(tx, agent, kind, &data)?);
+            Ok(())
+        };
+        append("user_message", json!({"text":turn.prompt}))?;
+        append(
+            "native",
+            json!({"type":"native","kind":"turn/started","payload":{
+                "method":"turn/started","params":{"threadId":session,"turn":{"id":turn.id}}
+            }}),
+        )?;
+        if let Some((id, summary)) = &turn.summary {
+            append(
+                "reasoning_delta",
+                json!({"type":"reasoning_delta","text":summary}),
+            )?;
+            append(
+                "native",
+                json!({"type":"native","kind":"item/completed","payload":{
+                    "method":"item/completed","params":{"threadId":session,"turnId":turn.id,
+                        "item":{"type":"reasoning","id":id,"summary":[summary],"content":[]}}
+                }}),
+            )?;
+        }
+        append(
+            "text_delta",
+            json!({"type":"text_delta","text":turn.response}),
+        )?;
+        append("completed", json!({"type":"completed"}))?;
+    }
+    Ok(appended)
 }
 
 fn snapshot(db: &Connection, id: &str) -> Result<Option<CodexHistoryCursor>> {
@@ -477,6 +645,167 @@ mod tests {
         db.record(AGENT, "reasoning_delta", json!({"text":"ancillary"}))?;
         db.record(AGENT, "text_delta", json!({"text":"answer"}))?;
         db.record(AGENT, "completed", json!({}))?;
+        Ok(())
+    }
+
+    fn candidate(db: &Store, session: &str) -> Result<Agent> {
+        let mut agent = db.agent(AGENT)?;
+        agent.id = "ignored-candidate-id".into();
+        agent.session_id = Some(session.into());
+        agent.title.clear();
+        agent.labels.insert("team".into(), "maps".into());
+        Ok(agent)
+    }
+
+    #[test]
+    fn import_receipt_recovers_the_same_agent_after_follow_up_and_rejects_changed_identity()
+    -> Result<()> {
+        let (_dir, mut db) = fixture()?;
+        let candidate = candidate(&db, "imported-thread")?;
+        assert!(db.codex_import_receipt("attach", &candidate)?.is_none());
+
+        let mut historic = turn("historic");
+        historic.summary = Some(("historic-summary".into(), "Compare outcomes.".into()));
+        let initial = [historic];
+        let (agent, created) = db.import_codex_history("attach", candidate.clone(), &initial)?;
+        assert!(created);
+        assert_ne!(agent.id, candidate.id);
+        assert_eq!(agent.workspace_id, candidate.workspace_id);
+        assert_eq!(agent.session_id, candidate.session_id);
+        assert_eq!(agent.labels, candidate.labels);
+        assert_eq!(agent.title, "Same prompt");
+        assert_eq!(agent.status, "idle");
+        assert!(db.pending(&agent.id)?.is_empty());
+        let cursor = db.codex_history_cursor(&agent.id)?.unwrap();
+        assert!(
+            db.reconcile_codex_history(&cursor, &initial)?
+                .unwrap()
+                .is_empty()
+        );
+
+        // User changes and more messages belong to the original agent.
+        db.0.execute("UPDATE agents SET title='Renamed' WHERE id=?1", [&agent.id])?;
+        db.record(&agent.id, "user_message", json!({"text":"Follow up"}))?;
+        let head = db.timeline_head(&agent.id)?.unwrap();
+        let mut retry = candidate.clone();
+        retry.id = "different-candidate-id".into();
+        retry.title = "Regenerated title".into();
+        let receipt = db.codex_import_receipt("attach", &retry)?.unwrap();
+        assert_eq!(receipt.id, agent.id);
+        assert_eq!(receipt.title, "Renamed");
+        assert_eq!(
+            db.import_codex_history("attach", retry.clone(), &[])?,
+            (receipt, false)
+        );
+        assert_eq!(db.timeline_head(&agent.id)?.unwrap().seq, head.seq);
+
+        retry.labels.insert("team".into(), "other".into());
+        assert!(db.codex_import_receipt("attach", &retry).is_err());
+        assert!(db.import_codex_history("attach", retry, &initial).is_err());
+        assert!(db.codex_import_receipt("other-key", &candidate)?.is_none());
+        assert!(
+            db.import_codex_history("other-key", candidate, &initial)
+                .is_err()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn imports_refuse_archived_and_rewound_attachments_across_workspaces() -> Result<()> {
+        let (_dir, mut db) = fixture()?;
+        let mut request = candidate(&db, SESSION)?;
+        let project = db.workspace(&request.workspace_id)?.project_id;
+        let another = db.create_workspace(
+            "other-workspace",
+            Workspace {
+                id: String::new(),
+                project_id: project,
+                name: "other".into(),
+                cwd: db.workspace(&request.workspace_id)?.cwd,
+                kind: "directory".into(),
+                archived: false,
+                background: false,
+            },
+        )?;
+        request.workspace_id = another.id.clone();
+
+        db.archive_agent(AGENT, true)?;
+        assert!(
+            db.import_codex_history("attempt", request.clone(), &[turn("one")])
+                .is_err()
+        );
+        db.0.execute(
+            "UPDATE agents SET session_id='replacement' WHERE id=?1",
+            [AGENT],
+        )?;
+        db.0.execute(
+            "INSERT INTO rewinds(agent_id, request_key, target, head, original_session, turns_before,
+                turns_removed, status, replacement_session) VALUES(?1,'rewound',1,2,?2,2,1,'confirmed','replacement')",
+            params![AGENT, SESSION],
+        )?;
+        assert!(
+            db.import_codex_history("attempt", request.clone(), &[turn("one")])
+                .is_err()
+        );
+        assert!(db.codex_import_receipt("attempt", &request)?.is_none());
+
+        request.session_id = Some("switched-thread".into());
+        db.record(AGENT, "native", json!({"kind":"other"}))?;
+        db.record(
+            AGENT,
+            "provider_switch",
+            json!({"fromSessionId":"switched-thread"}),
+        )?;
+        assert!(
+            db.import_codex_history("attempt", request.clone(), &[turn("one")])
+                .is_err()
+        );
+
+        db.0.execute(
+            "UPDATE workspaces SET archived=1 WHERE id=?1",
+            [&another.id],
+        )?;
+        request.session_id = Some("unclaimed-session".into());
+        assert!(
+            db.import_codex_history("attempt", request.clone(), &[turn("one")])
+                .is_err()
+        );
+        assert!(db.codex_import_receipt("attempt", &request)?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn import_rolls_back_the_receipt_and_agent_when_timeline_fails() -> Result<()> {
+        let (_dir, mut db) = fixture()?;
+        let candidate = candidate(&db, "rollback-thread")?;
+        let valid = [turn("one"), turn("two")];
+        assert!(
+            db.import_codex_history("rollback", candidate.clone(), &[turn("one"), turn("one")])
+                .is_err()
+        );
+        assert!(db.codex_import_receipt("rollback", &candidate)?.is_none());
+
+        db.0.execute_batch(
+            "CREATE TRIGGER fixture_reject_second
+          BEFORE INSERT ON timeline WHEN NEW.seq=5
+          BEGIN SELECT RAISE(ABORT, 'fixture rejects a later timeline write'); END;",
+        )?;
+        assert!(
+            db.import_codex_history("rollback", candidate.clone(), &valid)
+                .is_err()
+        );
+        assert!(db.codex_import_receipt("rollback", &candidate)?.is_none());
+        assert!(!session_was_attached(&db.0, "rollback-thread")?);
+        assert_eq!(
+            db.0.query_row("SELECT count(*) FROM timeline", [], |row| row
+                .get::<_, i64>(0))?,
+            0
+        );
+
+        db.0.execute_batch("DROP TRIGGER fixture_reject_second")?;
+        let (agent, created) = db.import_codex_history("rollback", candidate, &valid)?;
+        assert!(created);
+        assert_eq!(db.legacy_timeline(&agent.id, 0, 100)?.len(), 8);
         Ok(())
     }
 
