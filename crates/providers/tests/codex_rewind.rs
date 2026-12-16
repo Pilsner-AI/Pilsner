@@ -187,6 +187,7 @@ async fn reads_complete_text_turns_from_legacy_and_paginated_history_without_a_p
                 id: format!("turn-{i}"),
                 prompt: format!(" Prompt {i}\n"),
                 response: format!("Reply {i}\r\n"),
+                summary: None,
             })
             .collect::<Vec<_>>();
         assert_eq!(actual, expected);
@@ -210,11 +211,32 @@ async fn reads_complete_text_turns_from_legacy_and_paginated_history_without_a_p
 }
 
 #[tokio::test]
+async fn reads_the_public_summary_between_user_and_final_reply() {
+    for mode in ["history-summary-legacy", "history-summary-pages"] {
+        let dir = tempfile::tempdir().unwrap();
+        let turns = read_codex_history(fixture(mode, dir.path())).await.unwrap();
+        assert_eq!(turns.len(), 2);
+        assert_eq!(turns[0].summary, None);
+        assert_eq!(
+            turns[1].summary,
+            Some(("summary-2".into(), "Public summary.".into()))
+        );
+        assert_eq!(turns[1].response, "Reply 2\r\n");
+        assert_history_only(&requests(dir.path()));
+    }
+}
+
+#[tokio::test]
 async fn refuses_incomplete_ambiguous_or_oversized_history_without_writes() {
     for mode in [
         "history-other-thread",
         "history-incomplete",
         "history-tool",
+        "history-raw-reasoning",
+        "history-summary-order",
+        "history-summary-commentary",
+        "history-summary-duplicate-id",
+        "history-split-summary",
         "history-text-limit",
         "history-cursor",
         "history-missing-item",

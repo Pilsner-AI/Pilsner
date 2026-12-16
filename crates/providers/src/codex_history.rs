@@ -7,7 +7,8 @@ use std::collections::HashSet;
 use tokio::time::{Instant, timeout_at};
 
 const TURN_LIMIT: usize = 256;
-const ITEM_LIMIT: usize = 2 * TURN_LIMIT;
+const ITEMS_PER_TURN: usize = 3;
+const ITEM_LIMIT: usize = ITEMS_PER_TURN * TURN_LIMIT;
 const PAGE_SIZE: usize = 64;
 const PAGE_LIMIT: usize = 32;
 const TEXT_LIMIT: usize = 64 * 1024;
@@ -19,10 +20,12 @@ pub struct CodexHistoryTurn {
     pub id: String,
     pub prompt: String,
     pub response: String,
+    /// Native item ID and the one public reasoning summary before the reply.
+    pub summary: Option<(String, String)>,
 }
 
 /// Read a saved Codex thread without resuming it or submitting a turn.
-/// A result contains only complete, unambiguous plain text turns, oldest first.
+/// A result contains only complete text exchanges with optional public summaries, oldest first.
 pub async fn read_codex_history(
     request: LaunchRequest,
 ) -> std::result::Result<Vec<CodexHistoryTurn>, ProviderError> {
@@ -67,29 +70,33 @@ async fn read(rpc: &mut Rpc, id: &str) -> Result<Vec<CodexHistoryTurn>> {
         let turns = entries(&thread["turns"], TURN_LIMIT)?;
         for turn in turns {
             let turn_id = completed_turn(turn)?;
-            let items = entries(&turn["items"], 2)?;
-            collector.push(turn_id, items)?;
+            let items = entries(&turn["items"], ITEMS_PER_TURN)?;
+            collector.push(turn_id, items.iter())?;
         }
     } else {
         let turns = pages(rpc, id, "thread/turns/list", TURN_LIMIT).await?;
         let items = pages(rpc, id, "thread/items/list", ITEM_LIMIT).await?;
-        // Every declared turn must have exactly its two complete items, in order.
-        // Cross-checking both lists also detects omitted turns and partial pages.
-        let (pairs, remainder) = items.as_chunks::<2>();
-        if !remainder.is_empty() || pairs.len() != turns.len() {
-            return Err(Failure::new("Codex history has unmatched turn items"));
-        }
-        for (turn, pair) in turns.iter().zip(pairs) {
+        // Match each declared turn with its own consecutive, complete items.
+        let mut remaining = items.as_slice();
+        for turn in &turns {
             let turn_id = completed_turn(turn)?;
-            if pair.iter().any(|row| {
-                row["turnId"].as_str() != Some(turn_id)
-                    || row["completedAtMs"].as_i64().is_none_or(|at| at < 0)
-            }) {
-                return Err(Failure::new(
-                    "Codex returned unmatched or incomplete turn items",
-                ));
+            let count = remaining
+                .iter()
+                .take(ITEMS_PER_TURN + 1)
+                .take_while(|row| row["turnId"].as_str() == Some(turn_id))
+                .count();
+            let (group, rest) = remaining.split_at(count);
+            if group
+                .iter()
+                .any(|row| row["completedAtMs"].as_i64().is_none_or(|at| at < 0))
+            {
+                return Err(Failure::new("Codex returned incomplete turn items"));
             }
-            collector.push_pair(turn_id, &pair[0]["item"], &pair[1]["item"])?;
+            collector.push(turn_id, group.iter().map(|row| &row["item"]))?;
+            remaining = rest;
+        }
+        if !remaining.is_empty() {
+            return Err(Failure::new("Codex history has unmatched turn items"));
         }
     }
     if metadata(rpc, id).await? != mode {
@@ -194,23 +201,47 @@ struct Collector {
 }
 
 impl Collector {
-    fn push(&mut self, id: &str, items: &[Value]) -> Result<()> {
-        let [user, assistant] = items else {
-            return Err(Failure::new(
-                "Codex history turn is not one plain text exchange",
-            ));
+    fn push<'a>(&mut self, id: &str, mut items: impl Iterator<Item = &'a Value>) -> Result<()> {
+        let invalid = || Failure::new("Codex history has unmatched or unsupported turn items");
+        let user = items.next().ok_or_else(invalid)?;
+        let second = items.next().ok_or_else(invalid)?;
+        let (summary, assistant) = match items.next() {
+            Some(assistant) if items.next().is_none() => (Some(second), assistant),
+            None => (None, second),
+            _ => return Err(invalid()),
         };
-        self.push_pair(id, user, assistant)
-    }
-
-    fn push_pair(&mut self, id: &str, user: &Value, assistant: &Value) -> Result<()> {
         if !self.turn_ids.insert(id.into())
             || !self.item_ids.insert(item_id(user)?.into())
             || !self.item_ids.insert(item_id(assistant)?.into())
         {
             return Err(Failure::new("Codex history repeated a native ID"));
         }
-        if user["type"] != "userMessage" || assistant["type"] != "agentMessage" {
+        let summary = if let Some(item) = summary {
+            let item_id = item_id(item)?;
+            if !self.item_ids.insert(item_id.into()) {
+                return Err(Failure::new("Codex history repeated a native ID"));
+            }
+            let [summary] = entries(&item["summary"], 1)? else {
+                return Err(invalid());
+            };
+            if item["type"] != "reasoning"
+                || !item["content"].as_array().is_some_and(Vec::is_empty)
+                || !item.as_object().is_some_and(|fields| fields.len() == 4)
+            {
+                return Err(invalid());
+            }
+            let summary = text(summary)?;
+            self.bytes += item_id.len() + summary.len();
+            Some((item_id.to_owned(), summary.to_owned()))
+        } else {
+            None
+        };
+        if user["type"] != "userMessage"
+            || assistant["type"] != "agentMessage"
+            || (summary.is_some()
+                && !assistant["phase"].is_null()
+                && assistant["phase"] != "final_answer")
+        {
             return Err(Failure::new("Codex history has unsupported turn items"));
         }
         let [part] = entries(&user["content"], 1)? else {
@@ -229,6 +260,7 @@ impl Collector {
             id: id.into(),
             prompt: prompt.into(),
             response: response.into(),
+            summary,
         });
         Ok(())
     }

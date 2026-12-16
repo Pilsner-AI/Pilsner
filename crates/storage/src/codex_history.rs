@@ -1,4 +1,4 @@
-//! Reconcile saved text turns only when they extend a proven local prefix.
+//! Reconcile saved text and public summaries only when they extend a proven local prefix.
 use super::{Connection, Event, OptionalExtension, Result, Store, Value, params, turns};
 use rusqlite::TransactionBehavior;
 use serde_json::json;
@@ -15,6 +15,8 @@ pub struct SavedCodexTurn {
     pub id: String,
     pub prompt: String,
     pub response: String,
+    /// Native item ID and the public summary before the reply.
+    pub summary: Option<(String, String)>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -69,22 +71,35 @@ impl Store {
         }
         let mut appended = Vec::with_capacity(4 * (saved.len() - local.len()));
         for turn in &saved[local.len()..] {
-            for (kind, data) in [
-                ("user_message", json!({"text":turn.prompt})),
-                (
-                    "native",
-                    json!({"type":"native","kind":"turn/started","payload":{
-                        "method":"turn/started","params":{"threadId":cursor.session,"turn":{"id":turn.id}}
-                    }}),
-                ),
-                (
-                    "text_delta",
-                    json!({"type":"text_delta","text":turn.response}),
-                ),
-                ("completed", json!({"type":"completed"})),
-            ] {
+            let mut append = |kind, data| -> Result<()> {
                 appended.push(turns::append(&tx, &cursor.agent, kind, &data)?);
+                Ok(())
+            };
+            append("user_message", json!({"text":turn.prompt}))?;
+            append(
+                "native",
+                json!({"type":"native","kind":"turn/started","payload":{
+                    "method":"turn/started","params":{"threadId":cursor.session,"turn":{"id":turn.id}}
+                }}),
+            )?;
+            if let Some((id, summary)) = &turn.summary {
+                append(
+                    "reasoning_delta",
+                    json!({"type":"reasoning_delta","text":summary}),
+                )?;
+                append(
+                    "native",
+                    json!({"type":"native","kind":"item/completed","payload":{
+                        "method":"item/completed","params":{"threadId":cursor.session,"turnId":turn.id,
+                            "item":{"type":"reasoning","id":id,"summary":[summary],"content":[]}}
+                    }}),
+                )?;
             }
+            append(
+                "text_delta",
+                json!({"type":"text_delta","text":turn.response}),
+            )?;
+            append("completed", json!({"type":"completed"}))?;
         }
         tx.commit()?;
         Ok(Some(appended))
@@ -128,6 +143,7 @@ fn valid_saved(saved: &[SavedCodexTurn]) -> bool {
         return false;
     }
     let mut seen = BTreeSet::new();
+    let mut summary_ids = BTreeSet::new();
     let mut bytes = 0;
     for turn in saved {
         if !valid_id(&turn.id)
@@ -137,12 +153,25 @@ fn valid_saved(saved: &[SavedCodexTurn]) -> bool {
         {
             return false;
         }
+        if let Some((id, text)) = &turn.summary {
+            if !valid_id(id) || !summary_ids.insert(id) || !valid_text(text) {
+                return false;
+            }
+            bytes += id.len() + text.len();
+        }
         bytes += turn.id.len() + turn.prompt.len() + turn.response.len();
         if bytes > MAX_TOTAL_BYTES {
             return false;
         }
     }
     true
+}
+
+#[derive(Default)]
+struct LocalReasoning {
+    started: Option<String>,
+    text: String,
+    before_reply: bool,
 }
 
 fn active_turns(
@@ -167,6 +196,7 @@ fn active_turns(
     let mut complete = Vec::new();
     let mut current: Option<SavedCodexTurn> = None;
     let mut seen = BTreeSet::new();
+    let mut reasoning = LocalReasoning::default();
     while let Some(row) = rows.next()? {
         count += 1;
         let kind = row.get_ref(0)?.as_str()?;
@@ -190,10 +220,15 @@ fn active_turns(
                     id: String::new(),
                     prompt: prompt.to_owned(),
                     response: String::new(),
+                    summary: None,
                 });
+                reasoning = LocalReasoning {
+                    before_reply: true,
+                    ..Default::default()
+                };
             }
             "native" => {
-                if !native(&data, cursor, current.as_mut()) {
+                if !native(&data, cursor, current.as_mut(), &mut reasoning) {
                     return Ok(None);
                 }
             }
@@ -209,6 +244,19 @@ fn active_turns(
                 }
                 turn.response.push_str(text);
             }
+            "reasoning_delta" => {
+                if let Some(turn) = &current {
+                    let Some(text) = data["text"].as_str() else {
+                        return Ok(None);
+                    };
+                    if reasoning.text.len() + text.len() > MAX_TEXT_BYTES {
+                        return Ok(None);
+                    }
+                    reasoning.before_reply &=
+                        !turn.id.is_empty() && turn.response.is_empty() && turn.summary.is_none();
+                    reasoning.text.push_str(text);
+                }
+            }
             "completed" => {
                 let Some(turn) = current.take() else {
                     return Ok(None);
@@ -216,13 +264,18 @@ fn active_turns(
                 if !valid_id(&turn.id)
                     || !seen.insert(turn.id.clone())
                     || !valid_text(&turn.response)
+                    || (reasoning.started.is_some() && turn.summary.is_none())
+                    || turn
+                        .summary
+                        .as_ref()
+                        .is_some_and(|(_, text)| !reasoning.before_reply || *text != reasoning.text)
                 {
                     return Ok(None);
                 }
                 complete.push(turn);
             }
             "session_started" if data["session_id"] == cursor.session => {}
-            "usage_updated" | "reasoning_delta" | "rewind" => {}
+            "usage_updated" | "rewind" => {}
             _ => return Ok(None),
         }
     }
@@ -243,7 +296,12 @@ fn plain_prompt(data: &Value) -> Option<&str> {
     data["text"].as_str().filter(|text| valid_text(text))
 }
 
-fn native(data: &Value, cursor: &CodexHistoryCursor, current: Option<&mut SavedCodexTurn>) -> bool {
+fn native(
+    data: &Value,
+    cursor: &CodexHistoryCursor,
+    current: Option<&mut SavedCodexTurn>,
+    reasoning: &mut LocalReasoning,
+) -> bool {
     let args = &data["payload"]["params"];
     match data["kind"].as_str() {
         Some("turn/started") => {
@@ -253,7 +311,7 @@ fn native(data: &Value, cursor: &CodexHistoryCursor, current: Option<&mut SavedC
             let Some(id) = args["turn"]["id"].as_str().filter(|id| valid_id(id)) else {
                 return false;
             };
-            if args["threadId"] != cursor.session || !plain_items(&args["turn"]["items"]) {
+            if args["threadId"] != cursor.session || !plain_items(&args["turn"]["items"], None) {
                 return false;
             }
             turn.id = id.to_owned();
@@ -264,8 +322,43 @@ fn native(data: &Value, cursor: &CodexHistoryCursor, current: Option<&mut SavedC
                 && args["threadId"] == cursor.session
                 && args["turn"]["id"] == turn.id
                 && args["turn"]["status"] == "completed"
-                && plain_items(&args["turn"]["items"])
+                && plain_items(&args["turn"]["items"], turn.summary.as_ref())
         }),
+        Some(kind @ ("item/started" | "item/completed")) if args["item"]["type"] == "reasoning" => {
+            let Some(turn) = current.filter(|turn| {
+                !turn.id.is_empty() && turn.response.is_empty() && turn.summary.is_none()
+            }) else {
+                return false;
+            };
+            if args["threadId"] != cursor.session || args["turnId"] != turn.id {
+                return false;
+            }
+            let item = &args["item"];
+            let Some(id) = reasoning_item_id(item) else {
+                return false;
+            };
+            if kind == "item/started" {
+                if reasoning.started.is_some()
+                    || !item["summary"].as_array().is_some_and(Vec::is_empty)
+                {
+                    return false;
+                }
+                reasoning.started = Some(id.to_owned());
+            } else {
+                let Some(summary) = reasoning_item_summary(item) else {
+                    return false;
+                };
+                if reasoning
+                    .started
+                    .as_deref()
+                    .is_some_and(|started| started != id)
+                {
+                    return false;
+                }
+                turn.summary = Some((id.to_owned(), summary.to_owned()));
+            }
+            true
+        }
         Some("item/started" | "item/completed") => plain_item(&args["item"]),
         Some(kind) if kind.starts_with("item/") => matches!(
             kind,
@@ -278,16 +371,45 @@ fn native(data: &Value, cursor: &CodexHistoryCursor, current: Option<&mut SavedC
     }
 }
 
-fn plain_items(items: &Value) -> bool {
+fn reasoning_item_id(item: &Value) -> Option<&str> {
+    if item["type"] != "reasoning"
+        || !item["content"].as_array().is_some_and(Vec::is_empty)
+        || !item.as_object().is_some_and(|fields| fields.len() == 4)
+    {
+        return None;
+    }
+    item["id"].as_str().filter(|id| valid_id(id))
+}
+
+fn reasoning_item_summary(item: &Value) -> Option<&str> {
+    let [summary] = item["summary"].as_array()?.as_slice() else {
+        return None;
+    };
+    summary.as_str().filter(|text| valid_text(text))
+}
+
+fn plain_items(items: &Value, summary: Option<&(String, String)>) -> bool {
     items.is_null()
-        || items
-            .as_array()
-            .is_some_and(|items| items.iter().all(plain_item))
+        || items.as_array().is_some_and(|items| {
+            let mut seen_summary = false;
+            items.iter().all(|item| {
+                if item["type"] != "reasoning" {
+                    return plain_item(item);
+                }
+                let found = !seen_summary
+                    && summary.is_some_and(|(id, text)| {
+                        reasoning_item_id(item) == Some(id)
+                            && reasoning_item_summary(item) == Some(text)
+                    });
+                seen_summary = true;
+                found
+            })
+        })
 }
 
 fn plain_item(item: &Value) -> bool {
     match item["type"].as_str() {
-        Some("agentMessage" | "reasoning") => true,
+        Some("agentMessage") => true,
         Some("userMessage") => {
             item["content"].is_null()
                 || item["content"].as_array().is_some_and(|parts| {
@@ -338,6 +460,7 @@ mod tests {
             id: id.into(),
             prompt: "Same prompt".into(),
             response: "Same answer".into(),
+            summary: None,
         }
     }
 
@@ -417,6 +540,38 @@ mod tests {
         db.0.execute("DELETE FROM queue WHERE id='queued'", [])?;
         assert!(db.reconcile_codex_history(&cursor, &saved)?.is_none());
         assert_eq!(db.timeline_head(AGENT)?.unwrap().seq, original + 1);
+        Ok(())
+    }
+
+    #[test]
+    fn summary_must_have_one_matching_native_completion_before_reply() -> Result<()> {
+        for (stream, native, summary_turn, accepts) in [
+            ("Summary", "Summary", "local", true),
+            ("Changed", "Summary", "local", false),
+            ("Summary", "Summary", "other-turn", false),
+        ] {
+            let (_dir, mut db) = fixture()?;
+            db.record(AGENT, "user_message", json!({"text":"Same prompt"}))?;
+            db.record(
+                AGENT,
+                "native",
+                json!({"kind":"turn/started","payload":{"params":{
+                    "threadId":SESSION,"turn":{"id":"local"}
+                }}}),
+            )?;
+            db.record(AGENT, "reasoning_delta", json!({"text":stream}))?;
+            db.record(
+                AGENT,
+                "native",
+                json!({"kind":"item/completed","payload":{"params":{
+                    "threadId":SESSION,"turnId":summary_turn,
+                    "item":{"type":"reasoning","id":"reason","summary":[native],"content":[]}
+                }}}),
+            )?;
+            db.record(AGENT, "text_delta", json!({"text":"Same answer"}))?;
+            db.record(AGENT, "completed", json!({}))?;
+            assert_eq!(db.codex_history_cursor(AGENT)?.is_some(), accepts);
+        }
         Ok(())
     }
 

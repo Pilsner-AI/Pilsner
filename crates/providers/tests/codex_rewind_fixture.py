@@ -10,7 +10,8 @@ turns = [{"id": f"turn-{i}", "status": "completed"} for i in range(1, 4)]
 threads = {source: turns}
 history_mode = mode.startswith("history-")
 paged_history = mode in ("history-pages", "history-cursor", "history-missing-item",
-                         "history-open-item", "history-undated-item")
+                         "history-open-item", "history-undated-item", "history-summary-pages",
+                         "history-split-summary")
 if history_mode:
     turns = [
         {
@@ -28,6 +29,16 @@ if history_mode:
         turns[1]["status"] = "inProgress"
     if mode == "history-tool":
         turns[1]["items"][1]["type"] = "commandExecution"
+    if mode in ("history-summary-legacy", "history-summary-pages", "history-raw-reasoning",
+                "history-summary-order", "history-summary-duplicate-id", "history-split-summary",
+                "history-summary-commentary"):
+        summary = {"type": "reasoning", "id": "summary-2", "summary": ["Public summary."], "content": []}
+        if mode == "history-raw-reasoning":
+            summary["content"] = ["Unsupported raw content"]
+        if mode == "history-summary-duplicate-id":
+            summary["id"] = "reply-2"
+        turns[1]["items"][1]["phase"] = "commentary" if mode == "history-summary-commentary" else "final_answer"
+        turns[1]["items"].insert(2 if mode == "history-summary-order" else 1, summary)
     if mode == "history-text-limit":
         turns[1]["items"][1]["text"] = "x" * (64 * 1024 + 1)
 
@@ -83,6 +94,8 @@ with open(os.environ["CODEX_REWIND_FIXTURE_LOG"], "a", encoding="utf-8") as jour
                 items[-1]["completedAtMs"] = None
             elif mode == "history-undated-item":
                 del items[-1]["completedAtMs"]
+            elif mode == "history-split-summary":
+                items[3]["turnId"] = "turn-1"
             cursor = str(offset + 1) if offset + 1 < len(items) else None
             if mode == "history-cursor":
                 cursor = "1"

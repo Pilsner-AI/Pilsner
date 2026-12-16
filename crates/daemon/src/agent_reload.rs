@@ -302,6 +302,7 @@ impl Host {
                 id: turn.id,
                 prompt: turn.prompt,
                 response: turn.response,
+                summary: turn.summary,
             })
             .collect();
         let policy = self.policy.clone();
