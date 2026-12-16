@@ -29,8 +29,8 @@ pub(super) struct Inspect {
 }
 
 #[derive(Debug)]
-struct InspectError {
-    code: &'static str,
+pub(super) struct InspectError {
+    pub(super) code: &'static str,
     message: String,
 }
 
@@ -193,7 +193,7 @@ fn lookup_error(message: &str, target: &str) -> anyhow::Error {
     }
 }
 
-async fn snapshot(
+pub(super) async fn snapshot(
     client: &mut Client,
     deadline: Instant,
     target: &str,

@@ -5,6 +5,7 @@ mod agent_lifecycle;
 mod agent_list;
 mod agent_logs;
 mod agent_mode;
+mod agent_open;
 mod agent_send;
 mod agent_update;
 mod daemon_config;
@@ -347,6 +348,8 @@ enum Agent {
     Rewind(Rewind),
     /// Show detailed information about an agent.
     Inspect(agent_inspect::Inspect),
+    /// Open an existing agent in Pilsner Desktop.
+    Open(agent_open::Open),
     Stop(agent_lifecycle::Stop),
     Archive(agent_lifecycle::Archive),
     Restore {
@@ -553,6 +556,7 @@ async fn execute(mut cli: Cli) -> Result<()> {
                 | Command::Agent(
                     Agent::Ls(_)
                         | Agent::Inspect(_)
+                        | Agent::Open(_)
                         | Agent::Update(_)
                         | Agent::Stop(_)
                         | Agent::Archive(_)
@@ -654,6 +658,16 @@ async fn execute(mut cli: Cli) -> Result<()> {
                 agent_lifecycle::Command::Archive(op),
                 lifecycle_format,
                 cli.key.as_deref(),
+            )
+            .await;
+        }
+        Command::Agent(Agent::Open(options)) => {
+            return agent_open::execute(
+                &home,
+                cli.host.as_deref(),
+                options,
+                cli.output(),
+                cli.quiet,
             )
             .await;
         }
@@ -923,7 +937,7 @@ async fn connected(
         Command::Agent(a) => match a {
             Agent::List { archived } => ("agent.list", json!({"archived":archived})),
             Agent::Ls(_) => unreachable!(),
-            Agent::Inspect(_) => unreachable!(),
+            Agent::Inspect(_) | Agent::Open(_) => unreachable!(),
             Agent::Mode(options) => {
                 return agent_mode::execute(client, options, cli.json, cli.key.as_deref()).await;
             }
