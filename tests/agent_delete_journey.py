@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+"""Exercise local single-agent deletion through the CLI and graphical wire."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+from uuid import uuid4
+
+from daemon_password_journey import PasswordWire
+from hub_login_journey import check_no_secrets
+from mcp_fixture import FixtureHost
+from mcp_voice_journey import Wire
+from service_journey import eventually
+
+
+def exercise(binary, root):
+    home, checkout, other = (root / name for name in ("home", "checkout", "other"))
+    for directory in (home, checkout, other):
+        directory.mkdir(mode=0o700)
+    tracked = checkout / "fixture.txt"
+    tracked.write_text("Synthetic workspace contents\n")
+    unrelated = other / "unrelated.txt"
+    unrelated.write_text("Unrelated checkout contents\n")
+    files = {file: file.read_bytes() for file in (tracked, unrelated)}
+    password = "fixture-delete-" + uuid4().hex
+    credentials = [password]
+    password_file = home / "password"
+    password_file.touch(mode=0o600)
+    password_file.write_text(password)
+    lifecycle = Path(__file__).resolve().with_name("agent_lifecycle_cli_journey.py")
+    config = home / "config.json"
+    config.touch(mode=0o600)
+    config.write_text(json.dumps({
+        "listen": "127.0.0.1:0", "passwordFile": str(password_file),
+        "providers": {
+            **{name: {"disabled": True, "probe": False}
+               for name in ("claude", "copilot", "omp", "opencode", "pi")},
+            "codex": {
+                "command": sys.executable, "probe": False,
+                "args": ["-B", str(lifecycle), "--provider", str(root)],
+            },
+        },
+    }))
+    env = {
+        "HOME": str(root), "PATH": os.defpath, "TMPDIR": str(root), "LANG": "C.UTF-8",
+        "TOKIO_WORKER_THREADS": "2", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
+    }
+
+    def cli(*words, fail=False, scope=None):
+        out = subprocess.run(
+            [binary, "--home", home, "--json", *words],
+            cwd=checkout, env=env | (scope or {}),
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=30,
+        )
+        check_no_secrets(out.stdout + out.stderr, credentials)
+        if fail:
+            assert out.returncode != 0 and not out.stdout and out.stderr, f"Expected refusal for {words!r}"
+            return out.stderr.decode("utf-8").lower()
+        assert out.returncode == 0 and not out.stderr, f"Unexpected CLI outcome for {words!r}"
+        return json.loads(out.stdout)
+
+    def rpc(method, args, *, key=None, **options):
+        flags = ("--key", key) if key else ()
+        return cli(*flags, "rpc", method, json.dumps(args), **options)
+
+    def delete(selector, key, **options):
+        return cli("--key", key, "agent", "delete", selector, **options)
+
+    def receipt(ident):
+        return {"deletedCount": 1, "agentIds": [ident]}
+
+    def ids():
+        return {row["id"] for row in rpc("agent.list", {"archived": True})}
+
+    def agent(ident):
+        return rpc("agent.get", {"id": ident})
+
+    def reject_wire(wire, selector, request_id):
+        wire.send("delete_agent_request", agentId=selector, requestId=request_id)
+        payload = wire.receive("rpc_error", request_id, timeout=10)
+        assert payload["requestId"] == request_id, "Uncorrelated delete refusal"
+        check_no_secrets(json.dumps(payload).encode(), credentials)
+
+    def connect(endpoint):
+        token = (home / "runtime/local-credential").read_text().strip()
+        credentials.append(token)
+        return Wire(endpoint["listen"], token, str(uuid4()))
+
+    with FixtureHost(binary, home, env) as host:
+        endpoint = host.start()
+        first = cli("workspace", "create", checkout, "--name", "Deletion fixture")["id"]
+        second = cli("workspace", "create", other, "--name", "Unrelated fixture")["id"]
+
+        create_args = {"workspaceId": first, "provider": "codex", "title": "Archived fixture"}
+        archived = rpc("agent.create", create_args, key="fixture-before-delete")["id"]
+        idle = rpc("agent.create", {**create_args, "title": "Idle fixture"})["id"]
+        graphical = rpc("agent.create", {**create_args, "title": "Graphical fixture"})["id"]
+        peer = rpc("agent.create", {**create_args, "workspaceId": second, "title": "Unchanged"})["id"]
+        active = rpc("agent.create", {**create_args, "title": "Running fixture",
+                                      "prompt": "Hold the synthetic turn"})["id"]
+        eventually("synthetic turn was started", (root / f"{active}.starts").exists, bool)
+        eventually("active state published", lambda: agent(active)["status"], lambda state: state == "running")
+        cli("agent", "archive", archived)
+        assert agent(archived)["archived"] is True
+        assert agent(idle)["status"] == "idle"
+        clean_peer = agent(peer)
+        initial = ids()
+        assert {archived, idle, graphical, peer, active} <= initial
+
+        assert "ambiguous" in delete("agt_", "ambiguous", fail=True)
+        delete("unregistered-fixture", "not-found", fail=True)
+        delete(" ", "empty-selector", fail=True)
+        for binding, value in (("PILSNER_AGENT_ID", archived), ("PILSNER_WORKSPACE_ID", first)):
+            scope = {binding: value, "PILSNER_AGENT_SERVER_ID": endpoint["serverId"]}
+            delete(archived, "scoped-" + binding, scope=scope, fail=True)
+            rpc("agent.delete", {"id": archived}, key="raw-" + binding, scope=scope, fail=True)
+
+        remote = f'ws://{endpoint["listen"]}/ws'
+        cli("--host", remote, "agent", "delete", idle, fail=True,
+            scope={"PILSNER_PASSWORD": password})
+        cli("--host", remote, "rpc", "agent.delete", json.dumps({"id": idle}), fail=True,
+            scope={"PILSNER_PASSWORD": password})
+        with PasswordWire(endpoint["listen"], password) as foreign:
+            reject_wire(foreign, graphical, "password-denied")
+        delete(active, "running-refused", fail=True)
+        assert agent(active)["status"] == "running"
+        assert not (root / f"{active}.interrupts").exists(), "Delete interrupted a running turn"
+        assert ids() == initial, "A refused request changed inventory"
+
+        before = archived[:-8]
+        assert delete(before, "archive-delete") == receipt(archived)
+        assert delete(before, "archive-delete") == receipt(archived)
+        assert rpc("agent.delete", {"id": idle}, key="idle-delete") == receipt(idle)
+        assert rpc("agent.delete", {"id": idle}, key="idle-delete") == receipt(idle)
+        delete(peer, "archive-delete", fail=True)
+
+        with connect(endpoint) as wire:
+            reject_wire(wire, "unknown-agent", "unknown-owner-lookup")
+            wire.send("delete_agent_request", agentId=graphical, requestId="graphical-delete")
+            result = wire.receive("agent_deleted", "graphical-delete", timeout=10)
+            assert result.get("agentId") == graphical and result.get("requestId") == "graphical-delete"
+
+        rpc("agent.create", create_args, key="fixture-before-delete", fail=True)
+        assert ids() == {peer, active}
+        assert agent(peer) == clean_peer
+        for file, body in files.items():
+            assert file.read_bytes() == body, "Agent deletion changed a checkout file"
+
+        cli("agent", "stop", active)
+        eventually("synthetic turn stopped", lambda: agent(active)["status"], lambda state: state != "running")
+        assert delete(active, "now-inactive") == receipt(active)
+        endpoint = host.restart()
+        assert delete(before, "archive-delete") == receipt(archived)
+        assert rpc("agent.delete", {"id": idle}, key="idle-delete") == receipt(idle)
+        rpc("agent.create", create_args, key="fixture-before-delete", fail=True)
+        assert ids() == {peer}
+        assert agent(peer) == clean_peer
+        for file, body in files.items():
+            assert file.read_bytes() == body, "Checkout data did not survive deletion and restart"
+    check_no_secrets(host.log.read_bytes(), credentials)
+    print("PASS: owner-only single-agent deletion, CLI/graphical receipts, active refusal, and restart replay")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2 or not sys.platform.startswith("linux"):
+        sys.exit(f"usage on Linux: {Path(sys.argv[0]).name} /absolute/path/to/pilsner")
+    binary = Path(sys.argv[1])
+    if not binary.is_absolute():
+        sys.exit("Pass an absolute path to the integrated Pilsner binary")
+    with tempfile.TemporaryDirectory(prefix="pilsner-agent-delete-") as directory:
+        exercise(binary.resolve(strict=True), Path(directory).resolve())
