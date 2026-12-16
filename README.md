@@ -125,6 +125,15 @@ without creating an agent. Retry with the same key and options after a lost
 reply. Import does not send a prompt. The shorter `pilsner import THREAD_ID
 --provider codex` also works. Use `pilsner import paseo` for a Paseo snapshot.
 
+To open a thread in its own workspace at the same registered project
+root, use `--new-workspace` instead of `--workspace-id`. The **New workspace**
+screen offers the same placement through **Import session**. This shares
+the existing files and does not create a Git worktree.
+
+Use `pilsner project delete PROJECT_ID` to forget an empty registration.
+The host refuses projects that still have active or archived workspaces.
+It leaves files and Git history in place.
+
 Use `pilsner agent update ID --name "Review" --label team=qa` to rename an
 agent and merge labels. Set `--thinking ID` in a separate update.
 `pilsner logs ID --tail 20 --follow` shows recent history and follows new

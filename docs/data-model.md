@@ -101,6 +101,12 @@ and rewound references), inserts an idle agent, projects the completed
 turns, verifies the resulting history and marks the receipt created.
 Any failed append rolls back the entire attachment. A retry with the same
 key and input returns the current agent without launching the provider.
+Fresh-workspace placement replaces the workspace ID in the digest with
+the placement intent, project ID and exact checkout root. The provisional
+workspace ID is not an input. The new workspace commits in the same
+transaction as its agent, history and receipt. An implicit existing
+workspace retry resolves the original workspace from the receipt before
+checking its directory, authorization and input digest.
 One public summary per turn may be retained with its native item ID and
 up to 16 ordered parts. Reload compares the exact parts, including their
 boundaries. Private reasoning content is not imported. A single lookup

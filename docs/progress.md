@@ -5,6 +5,26 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+At 0e129a8, the integrated CLI, daemon and storage passed strict Clippy,
+the workspace build, both authorization tests, three CLI/daemon journeys,
+the Chrome picker and the pinned project and directory contracts
+(project-removal-integration-22-02.log). The earlier combined suite passed
+263 tests before Clippy rejected a deprecated atomic method in a new test
+(import-workspace-22-01.log); the rerun uses the current Rust API.
+Fresh placement verified a failed history read leaves no extra workspace,
+two racing imports return a single agent, and restart recovers both
+ordinary and fresh receipts with the provider disabled. The Chrome
+fixture opened the selected history in a separate workspace without
+submitting a turn. Project removal covered a delayed snapshot, denial at
+admission or commit, stable replay, live subscription and reconnect cursor.
+Only an empty project registration can be removed.
+
+One OpenCode variant inventory fixture timed out during the first combined
+provider run. The same binary passed separately without deadline changes.
+With two test threads, 167 usage, storage and provider tests passed plus
+strict Clippy on six crates (picker-hostwide-21-02.log). The owner policy
+fixture also passed for host-wide discovery (picker-grants-21-02.log).
+
 At 53ce186, the scoped and host-wide picker journeys passed against
 the freshly exported application and a synthetic Codex provider. The
 CLI and Chrome checks include an unregistered path, an archived path,

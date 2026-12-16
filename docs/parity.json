@@ -865,9 +865,13 @@
     "capability": "project/delete.ts",
     "source": "paseo/packages/cli/src/commands/project/delete.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/project.rs",
+      "crates/daemon/src/project_delete.rs",
+      "tests/project_cli_journey.py"
+    ]
   },
   {
     "id": "CLI-46271D73395A",
@@ -8061,9 +8065,12 @@
     "capability": "new-workspace/import-session-button.tsx",
     "source": "paseo/packages/app/src/screens/new-workspace/import-session-button.tsx",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Interactive screen, keyboard, theme and viewport",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/src/screens/new-workspace/import-session-button.tsx",
+      "apps/workspace/scripts/smoke-import-session.mjs"
+    ]
   },
   {
     "id": "UI-98CEE27A2A1E",
@@ -12801,9 +12808,12 @@
     "capability": "project.remove.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "crates/daemon/src/wire.rs",
+      "crates/daemon/tests/project_remove_wire.rs"
+    ]
   },
   {
     "id": "WIRE-61744042FF48",
@@ -13618,9 +13628,12 @@
     "capability": "project.remove.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "crates/daemon/src/wire.rs",
+      "crates/daemon/tests/project_remove_wire.rs"
+    ]
   },
   {
     "id": "WIRE-84C4BBCCFE19",
@@ -13991,7 +14004,8 @@
     "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
-      "apps/workspace/scripts/contract-directory-sync.mjs"
+      "apps/workspace/scripts/contract-directory-sync.mjs",
+      "crates/daemon/tests/project_remove_wire.rs"
     ]
   },
   {

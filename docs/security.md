@@ -19,8 +19,9 @@ On Unix, the helper marks inherited desktop descriptors close-on-exec
 before starting a daemon, so the host cannot retain desktop control sockets.
 
 Native Codex import requires local owner authentication on a loopback host.
-The provider's saved working directory must match an active, registered
-workspace. The daemon checks policy on the resolved workspace before the
+The provider's saved working directory must match an active workspace,
+or an active registered project root when creating a workspace. Creation
+requires a separate workspace grant. The daemon checks policy before the
 provider read and again before committing. An owner password alone does
 not grant this access. The graphical failure response omits private
 provider, storage and policy diagnostics.

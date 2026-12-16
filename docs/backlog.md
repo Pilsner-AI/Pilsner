@@ -37,10 +37,15 @@ steered turns, older imports without an acknowledged ID, native
 child sessions and other providers require separate mapping and tests.
 
 Session import: the local owner can list scoped or host-wide Codex metadata
-and attach supported threads to an existing workspace. New workspace
-placement, additional providers, older sessions beyond the bounded scan,
+and attach supported threads to an existing workspace or a fresh one at
+an active registered project root. Additional providers, unregistered
+roots, shared-directory picker disambiguation, sessions beyond the bounded scan,
 native mobile/desktop builds and live provider tests remain. A native
 attachment is separate from a whole-installation Paseo snapshot import.
+
+Project removal currently forgets empty registrations only. Upstream
+multi-workspace archival, live remote administration and recovery of
+interrupted project teardown require separate design and qualification.
 
 Paired hosts: qualify live remote grants, upstream descriptor compatibility,
 explicit connection replacement and recovery after a lost remote grant reply.

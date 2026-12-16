@@ -38,9 +38,14 @@ before any synthetic provider can be launched.
 Run `node apps/workspace/scripts/smoke-import-session.mjs target/debug/pilsner`
 after building the workspace web app. It uses disposable owner tickets,
 two registered directories and synthetic Codex responses. It checks
-scoped selection, restoration after reload, the host-wide picker and
-title search without a new turn. A Playwright preload implements the
+scoped selection, restoration after reload, the host-wide picker, title
+search and fresh-workspace placement without a new turn. A Playwright preload implements the
 desktop ticket bridge for the test only.
+
+`tests/project_cli_journey.py` covers removal refusal on a project with a
+workspace, preservation of checkout files and replay after re-registering
+the same path. Run the daemon test `project_remove_wire` for sequenced
+deletion, a delayed snapshot, revocation at commit and reconnect.
 
 `python3 -B tests/project_clone_journey.py target/debug/pilsner` checks
 the CLI and graphical GitHub clone contracts against a disposable Git

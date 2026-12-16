@@ -43,6 +43,16 @@ it never chooses an archived or ambiguous match. Aliases resolve to one
 canonical path, but a repository subdirectory is distinct from its parent.
 Neither operation starts a provider, runs scripts or grants workspace trust.
 
+Use `project.delete` with an exact `projectId` or the graphical
+`project.remove.request` to remove an empty project registration. This
+requires a local owner and a loopback listener. Any workspace, including
+an archived one, prevents removal. Unsettled checkout creation also
+blocks removal until reconciled. A successful response identifies the
+project and has an empty `removedWorkspaceIds` list. A retry cannot
+remove a new registration at the same path. Subscribers that observed
+the project receive a sequenced `project.update` with `kind: "remove"`;
+older cursors can learn the removal at the next directory sync.
+
 `projectCreateDirectory` enables `project.create_directory.request` with
 `parentPath` and one plain `name`. The parent must already exist and cannot
 contain symlinks. Only the requested child is created. Supply a unique
@@ -379,10 +389,14 @@ external activity.
 The local owner can use `agent.import` with `provider: "codex"`, `sessionId`,
 an absolute `cwd`, and optional `labels` or a matching `workspaceId`. The
 graphical `import_agent_request` also accepts `providerId` and
-`providerHandleId`. An existing, active workspace must match the checkout
-exactly. Multiple matches require a specific workspace. The first import
-does not create a workspace, fall back to an alternate provider, or send
-a prompt. New workspace requests and non-owner connections are refused.
+`providerHandleId`. By default an active workspace must match the checkout
+exactly. Multiple matches require a specific workspace on first attachment.
+For a new workspace, set `newWorkspace: true` instead of `workspaceId`.
+This requires workspace creation permission and the exact root of an
+active, registered project. It adds a local workspace record without
+changing the checkout or starting setup. A retry returns the same agent
+and workspace, even if the directory now has multiple workspaces.
+Import does not fall back to an alternate provider or send a prompt.
 Up to four imports can read provider history at once. The historical
 thread must have the same working directory at both metadata checks and
 on any full-thread response. Only the completed exchanges described above
