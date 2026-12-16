@@ -16,7 +16,8 @@ pub use usage::{PROVIDER_USAGE_EVENT, ProviderUsage, TokenUsage, UsageScope};
 
 pub use codex_rewind::{
     CodexHistoryTurn, CodexRewindEvidence, CodexRewindOutcome, CodexSessionSummary,
-    list_codex_sessions, read_codex_history, read_codex_import, rewind_codex, verify_codex_source,
+    list_codex_sessions, list_codex_sessions_in_workspaces, read_codex_history, read_codex_import,
+    rewind_codex, verify_codex_source,
 };
 
 pub use permission::{

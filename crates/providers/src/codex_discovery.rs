@@ -1,17 +1,18 @@
-//! Read-only discovery of saved Codex threads for one workspace.
+//! Read-only discovery of saved Codex threads for exact workspace paths.
 use super::{
     Failure, LaunchRequest, Provider, ProviderError, Result, Rpc, connect, deadline, initialize,
 };
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
-    path::Path,
+    path::{Path, PathBuf},
 };
 use tokio::time::{Instant, timeout_at};
 
 const PAGE_SIZE: usize = 64;
 const MAX_PAGES: usize = 8;
 const MAX_RESULTS: usize = 200;
+const MAX_WORKSPACES: usize = 256;
 const RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 const ID_BYTES: usize = 256;
 const PATH_BYTES: usize = 8192;
@@ -22,6 +23,7 @@ const MAX_TIMESTAMP: i64 = 253_402_300_799; // 9999-12-31T23:59:59Z
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CodexSessionSummary {
     pub id: String,
+    pub cwd: PathBuf,
     pub title: Option<String>,
     /// Unix seconds from updatedAt or, when absent, createdAt.
     pub updated_at: Option<i64>,
@@ -33,25 +35,42 @@ pub async fn list_codex_sessions(
     request: LaunchRequest,
     limit: usize,
 ) -> std::result::Result<Vec<CodexSessionSummary>, ProviderError> {
-    if request.provider != Provider::Codex {
-        return Err(ProviderError::Unsupported("Codex session discovery"));
-    }
-    if !(1..=MAX_RESULTS).contains(&limit) {
+    check_request(&request, limit)?;
+    let cwd = workspace_path(&request.cwd)?;
+    list(&request, Some(cwd), &HashSet::from([cwd]), limit).await
+}
+
+/// Scan the configured provider once, returning only paths explicitly allowed by the caller.
+/// The provider starts in `request.cwd`; no workspace on the allowlist is opened or probed.
+pub async fn list_codex_sessions_in_workspaces(
+    request: LaunchRequest,
+    workspaces: &[PathBuf],
+    limit: usize,
+) -> std::result::Result<Vec<CodexSessionSummary>, ProviderError> {
+    check_request(&request, limit)?;
+    if !(1..=MAX_WORKSPACES).contains(&workspaces.len()) {
         return Err(ProviderError::Protocol(
-            "Invalid Codex session discovery limit".into(),
+            "Invalid Codex discovery workspace count".into(),
         ));
     }
-    let cwd = request
-        .cwd
-        .to_str()
-        .filter(|cwd| absolute(cwd))
-        .ok_or_else(|| {
-            ProviderError::Protocol("Codex discovery requires an absolute workspace path".into())
-        })?;
-    let expires = Instant::now() + deadline(&request);
-    let (mut child, mut rpc) = connect(&request)?;
+    workspace_path(&request.cwd)?;
+    let allowed = workspaces
+        .iter()
+        .map(|path| workspace_path(path))
+        .collect::<std::result::Result<HashSet<_>, _>>()?;
+    list(&request, None, &allowed, limit).await
+}
+
+async fn list(
+    request: &LaunchRequest,
+    cwd: Option<&str>,
+    allowed: &HashSet<&str>,
+    limit: usize,
+) -> std::result::Result<Vec<CodexSessionSummary>, ProviderError> {
+    let expires = Instant::now() + deadline(request);
+    let (mut child, mut rpc) = connect(request)?;
     rpc.history_budget = Some(RESPONSE_BYTES);
-    let result = timeout_at(expires, read(&mut rpc, cwd, limit)).await;
+    let result = timeout_at(expires, read(&mut rpc, cwd, allowed, limit)).await;
     drop(rpc);
     let _ = child.start_kill();
     let _ = timeout_at(expires, child.wait()).await;
@@ -60,7 +79,12 @@ pub async fn list_codex_sessions(
         .map_err(|error| ProviderError::Protocol(error.reason.into()))
 }
 
-async fn read(rpc: &mut Rpc, cwd: &str, limit: usize) -> Result<Vec<CodexSessionSummary>> {
+async fn read(
+    rpc: &mut Rpc,
+    cwd: Option<&str>,
+    allowed: &HashSet<&str>,
+    limit: usize,
+) -> Result<Vec<CodexSessionSummary>> {
     initialize(rpc)
         .await
         .map_err(|_| Failure::new("Could not initialize Codex session discovery"))?;
@@ -69,7 +93,10 @@ async fn read(rpc: &mut Rpc, cwd: &str, limit: usize) -> Result<Vec<CodexSession
     let mut cursors = HashSet::new();
     let mut cursor = None;
     for _ in 0..MAX_PAGES {
-        let mut params = json!({"cwd":cwd,"limit":PAGE_SIZE,"sortKey":"updated_at"});
+        let mut params = json!({"limit":PAGE_SIZE,"sortKey":"updated_at"});
+        if let Some(cwd) = cwd {
+            params["cwd"] = json!(cwd);
+        }
         if let Some(cursor) = cursor.take() {
             params["cursor"] = Value::String(cursor);
         }
@@ -105,9 +132,12 @@ async fn read(rpc: &mut Rpc, cwd: &str, limit: usize) -> Result<Vec<CodexSession
                 continue;
             }
             seen.insert(id.to_owned(), row_cwd.map(str::to_owned));
-            if row_cwd == Some(cwd) && sessions.len() < limit {
+            if let Some(path) = row_cwd.filter(|path| allowed.contains(path))
+                && sessions.len() < limit
+            {
                 sessions.push(CodexSessionSummary {
                     id: id.to_owned(),
+                    cwd: PathBuf::from(path),
                     title: name.and_then(display_title),
                     updated_at: updated_at.or(created_at),
                 });
@@ -159,6 +189,24 @@ fn bounded_token(value: &str, limit: usize) -> bool {
         && value.len() <= limit
         && value.trim() == value
         && !value.chars().any(char::is_control)
+}
+
+fn check_request(request: &LaunchRequest, limit: usize) -> std::result::Result<(), ProviderError> {
+    if request.provider != Provider::Codex {
+        return Err(ProviderError::Unsupported("Codex session discovery"));
+    }
+    if !(1..=MAX_RESULTS).contains(&limit) {
+        return Err(ProviderError::Protocol(
+            "Invalid Codex session discovery limit".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn workspace_path(path: &Path) -> std::result::Result<&str, ProviderError> {
+    path.to_str().filter(|cwd| absolute(cwd)).ok_or_else(|| {
+        ProviderError::Protocol("Codex discovery requires an absolute workspace path".into())
+    })
 }
 
 fn absolute(value: &str) -> bool {

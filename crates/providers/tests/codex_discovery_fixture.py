@@ -25,7 +25,8 @@ with open("discovery.jsonl", "a", encoding="utf-8") as journal:
         if method == "initialized":
             continue
         assert method == "thread/list", req
-        assert req["params"] == ({"cwd": cwd, "limit": 64, "sortKey": "updated_at"}
+        assert req["params"] == ({"limit": 64, "sortKey": "updated_at"}
+                                 | ({} if mode.startswith("host-") else {"cwd": cwd})
                                  | ({"cursor": str(page)} if page else {})), req
         page += 1
         if mode == "reject":
@@ -46,6 +47,21 @@ with open("discovery.jsonl", "a", encoding="utf-8") as journal:
                     row("same", name="Duplicate"),
                     row("later", name="\u754c" * 400, createdAt=21),
                 ]}
+        elif mode == "host-allowed":
+            if page == 1:
+                data = [row("first", cwd + "/first"),
+                        row("anchor-with-private-name", name="private fixture detail"),
+                        row("alias", cwd + "/first/."),
+                        {"id": "no-path", "name": "private fixture detail"}]
+                result = {"data": data, "nextCursor": "1"}
+            else:
+                result = {"data": [
+                    row("second", cwd + "/second", createdAt=7, preview="private fixture detail"),
+                    row("first", cwd + "/first"),
+                    row("other", cwd + "/first-neighbor", name="private fixture detail"),
+                ]}
+        elif mode == "host-page-cap":
+            result = {"data": [row(str(page), cwd + "/unrelated")], "nextCursor": str(page)}
         elif mode == "many":
             result = {"data": [row(str(64 * (page - 1) + i)) for i in range(64)],
                       "nextCursor": str(page)}

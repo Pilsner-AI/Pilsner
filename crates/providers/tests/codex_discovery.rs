@@ -1,7 +1,12 @@
 #![cfg(unix)]
 
-use pilsner_providers::{LaunchRequest, Provider, ProviderError, list_codex_sessions};
-use std::{path::Path, time::Duration};
+use pilsner_providers::{
+    LaunchRequest, Provider, ProviderError, list_codex_sessions, list_codex_sessions_in_workspaces,
+};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 fn request(cwd: &Path, mode: &str) -> LaunchRequest {
     let mut req = LaunchRequest::new(Provider::Codex, cwd, "Never send this prompt");
@@ -35,6 +40,7 @@ async fn list_returns_only_exact_matches_and_never_uses_preview_text() {
             .collect::<Vec<_>>(),
         ["same", "unnamed", "later"]
     );
+    assert!(sessions.iter().all(|session| session.cwd == temp.path()));
     assert_eq!(sessions[0].title.as_deref(), Some("Visible name"));
     assert_eq!(sessions[0].updated_at, Some(42));
     assert_eq!(sessions[1].title, None);
@@ -116,4 +122,62 @@ async fn rejects_invalid_requests_and_malformed_pages_without_diagnostics() {
                 .all(|m| matches!(m, "initialize" | "initialized" | "thread/list"))
         );
     }
+}
+
+#[tokio::test]
+async fn host_scan_uses_one_process_and_only_returns_exact_allowlisted_paths() {
+    let temp = tempfile::tempdir().unwrap();
+    // Allowlisted paths are only compared as strings; they need not be opened.
+    let allowed = [temp.path().join("first"), temp.path().join("second")];
+    let sessions =
+        list_codex_sessions_in_workspaces(request(temp.path(), "host-allowed"), &allowed, 10)
+            .await
+            .unwrap();
+    assert_eq!(sessions.len(), 2);
+    assert_eq!(sessions[0].id, "first");
+    assert_eq!(sessions[0].cwd, allowed[0]);
+    assert_eq!(sessions[1].id, "second");
+    assert_eq!(sessions[1].cwd, allowed[1]);
+    assert_eq!(sessions[1].title, None);
+    assert_eq!(sessions[1].updated_at, Some(7));
+    assert_eq!(
+        journal(temp.path()),
+        "initialize\ninitialized\nthread/list\nthread/list\n"
+    );
+}
+
+#[tokio::test]
+async fn host_scan_validates_the_whole_allowlist_before_spawning() {
+    let temp = tempfile::tempdir().unwrap();
+    let req = || request(temp.path(), "host-page-cap");
+    for invalid in [
+        vec![],
+        vec![temp.path().to_owned(); 257],
+        vec![temp.path().to_owned(), PathBuf::from("relative")],
+        vec![temp.path().join("path\nwith-control")],
+        vec![temp.path().join("x".repeat(8193))],
+    ] {
+        assert!(matches!(
+            list_codex_sessions_in_workspaces(req(), &invalid, 1).await,
+            Err(ProviderError::Protocol(_))
+        ));
+    }
+    assert!(!temp.path().join("discovery.jsonl").exists());
+    let at_max = (0..256)
+        .map(|i| temp.path().join(i.to_string()))
+        .collect::<Vec<_>>();
+    assert!(
+        list_codex_sessions_in_workspaces(req(), &at_max, 200)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(journal(temp.path()).matches("thread/list").count(), 8);
+    assert_eq!(
+        journal(temp.path())
+            .lines()
+            .filter(|line| *line == "initialize")
+            .count(),
+        1
+    );
 }

@@ -1,6 +1,6 @@
 #[path = "codex_discovery.rs"]
 mod discovery;
-pub use discovery::{CodexSessionSummary, list_codex_sessions};
+pub use discovery::{CodexSessionSummary, list_codex_sessions, list_codex_sessions_in_workspaces};
 #[path = "codex_history.rs"]
 mod history_read;
 pub use history_read::{CodexHistoryTurn, read_codex_history, read_codex_import};
