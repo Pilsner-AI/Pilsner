@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import subprocess
 import sys
@@ -26,6 +27,58 @@ COMPOSE = [
 
 def docker(*args, check=True, **options):
     return subprocess.run(["docker", *map(str, args)], cwd=ROOT, check=check, **options)
+
+
+LEGACY_BUILD_TAIL = 8192
+MISSING_INTERMEDIATE = re.compile(
+    rb'(?:Error response from daemon: )?(?:'
+    rb'NotFound: content digest sha256:[0-9a-f]{64}: not found'
+    rb'|unable to find image "sha256:[0-9a-f]{64}")'
+)
+
+
+def legacy_build(args, env):
+    """Forward diagnostics live and keep only enough for a final error line."""
+    command = ["docker", *map(str, args)]
+    tail = bytearray()
+    clipped = False
+    with subprocess.Popen(command, cwd=ROOT, env=env, stderr=subprocess.PIPE) as process:
+        while block := process.stderr.read1(LEGACY_BUILD_TAIL):
+            stream = getattr(sys.stderr, "buffer", None)
+            if stream is None:
+                sys.stderr.write(block.decode("utf-8", errors="replace"))
+                sys.stderr.flush()
+            else:
+                stream.write(block)
+                stream.flush()
+            tail.extend(block)
+            if len(tail) > LEGACY_BUILD_TAIL:
+                clipped = True
+                del tail[:-LEGACY_BUILD_TAIL]
+        status = process.wait()
+    if status == 0:
+        return
+    original = subprocess.CalledProcessError(status, command)
+    # A retained partial line cannot qualify. An earlier matching line may
+    # have come from build output rather than the final daemon failure.
+    complete = tail.partition(b"\n")[2] if clipped else tail
+    final_line = complete.rstrip(b" \t\r\n").rpartition(b"\n")[2].strip(b" \t\r")
+    if status < 0 or not MISSING_INTERMEDIATE.fullmatch(final_line):
+        raise original
+    print("Legacy Docker lost an intermediate image; rebuilding once without cache.",
+          file=sys.stderr, flush=True)
+    try:
+        docker("build", "--no-cache", *args[1:], env=env)
+    except (subprocess.CalledProcessError, OSError) as retry:
+        raise retry from original
+
+
+def build_image(tree, file, target, image, env):
+    args = ("build", "--network", "host", "--target", target, "-f", tree / file, "-t", image, tree)
+    if env.get("DOCKER_BUILDKIT") == "0":
+        legacy_build(args, env)
+    else:
+        docker(*args, env=env)
 
 
 def validate():
@@ -146,7 +199,7 @@ def images(root):
     def build(kind, tree, file, target):
         image = f"{prefix}:{kind}"
         tags[kind] = image
-        docker("build", "--network", "host", "--target", target, "-f", tree / file, "-t", image, tree, env=build_env)
+        build_image(tree, file, target, image, build_env)
         return image
 
     def config(directory, name, value):
