@@ -26,6 +26,9 @@ with procfs. Folder duplication and nonempty deletion require Linux with
 `openat2` and no-replace rename. Other platforms, larger trees and
 copying symbolic links still need work. Confirm recovery of interrupted
 staging on the supported filesystems.
+Qualify the 128 MiB content guard for both operations on the runner
+and native Linux filesystems. The last digest check cannot prevent an
+external process from continuing to write through an open descriptor.
 
 Git: qualify larger commit histories, multiple remotes on live checkouts
 and patches above the 256 KiB display limit. Verify the installed UI and multi-root
@@ -34,6 +37,10 @@ Verify stash selection in installed clients and concurrent external
 Git changes. The wire format specifies a mutable reflog index, not
 an immutable object ID. Larger stash lists and external filter setups
 remain unsupported.
+Branch rename and managed base selection passed both pinned SDKs
+locally. Check remote tracking, concurrent external edits and installed
+clients. Refresh currently updates local Git and subscribed diffs; a
+live forge refresh still needs integration with the configured host.
 
 Bundled ACP: qualify Hoplite installation and provisioning on a dedicated
 test workspace. Qualify Goose configured inventory, switching and native

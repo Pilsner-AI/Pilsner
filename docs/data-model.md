@@ -62,6 +62,15 @@ A failed creation keeps its error code. After a crash, an `accepted` operation
 without a confirmed outcome never repeats mkdir or silently adopts an
 existing path. Inspect the directory and add it explicitly if appropriate.
 
+The `stash` and `checkout_rename` operation kinds record a digest of
+the selected workspace and requested edit. Each moves from `accepted`
+to `completed` or a fixed failure code. A remaining `accepted` row
+represents an unknown Git outcome on replay. Never retry the command
+automatically or infer success from the current branch or stash index.
+The active managed worktree comparison base lives in `metadata.baseBranch`.
+All active descriptors for the same checkout and project change together.
+The original worktree creation journal continues to describe setup.
+
 The workspace settings object keeps user metadata in a nested field separate
 from branch, setup, label assignments, title and pin state. Renaming or
 deleting a label updates the catalog, journal and all matching assignments,

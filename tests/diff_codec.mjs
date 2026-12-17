@@ -314,10 +314,10 @@ async function checkBase(label, client, sent, incoming, features) {
   };
   await classify(oldBase, false);
   await set(local.id, newBase, false);
-  await set(managed.id, newBase, true);
+  await set(managed.workspaceId, newBase, true);
   await classify(newBase, true);
-  await set(managed.id, "refs/heads/missing", false);
-  await set(managed.id, "HEAD~1", false);
+  await set(managed.workspaceId, "refs/heads/missing", false);
+  await set(managed.workspaceId, "HEAD~1", false);
   await classify(newBase, true);
   assert.equal(worktree("branch", "--show-current"), branch);
   assert.equal(worktree("rev-parse", "HEAD"), feature);

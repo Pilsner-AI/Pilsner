@@ -28,3 +28,19 @@ a local branch at that commit without fetching. Git refuses to switch if the
 target is already active in another worktree or switching would overwrite
 tracked, untracked, or ignored files. The worktree list shows only live
 checkouts that are independently granted to the session.
+
+Use the branch picker's rename action to move the current local branch.
+It preserves the index, worktree edits, untracked files and commit ID.
+It refuses an existing destination, a detached or unborn HEAD, or a
+checkout with a Git operation in progress. The host records the request
+before calling Git. Retry a lost response with the same request ID. If
+the operation was interrupted, inspect the current branch and status
+before issuing a new request.
+
+In a managed worktree, change the comparison base without switching
+branches. Use an exact ref to distinguish local and remote branches with
+the same name. Bare names prefer the tracked or cached remote branch.
+A tag or unambiguous commit ID is also accepted. The host stores the
+resolved value on the active workspace records, independently of the
+original creation journal. This changes history classification without
+changing HEAD or contacting a remote.

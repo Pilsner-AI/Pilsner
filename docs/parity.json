@@ -11578,7 +11578,7 @@
       "tests/diff_codec.mjs",
       "tests/checkout_stash_journey.py",
       "crates/workspaces/tests/stash.rs",
-      "crates/storage/src/stash.rs"
+      "crates/storage/src/checkout_edits.rs"
     ]
   },
   {
@@ -13320,9 +13320,14 @@
     "capability": "checkout.rename_branch.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/diff_codec.mjs",
+      "tests/checkout_branch_journey.py",
+      "crates/daemon/src/wire/branches.rs",
+      "crates/workspaces/tests/rename.rs"
+    ]
   },
   {
     "id": "WIRE-6DA3DA53CEDE",
@@ -14164,7 +14169,7 @@
       "tests/diff_codec.mjs",
       "tests/checkout_stash_journey.py",
       "crates/workspaces/tests/stash.rs",
-      "crates/storage/src/stash.rs"
+      "crates/storage/src/checkout_edits.rs"
     ]
   },
   {
@@ -14586,9 +14591,14 @@
     "capability": "workspace.base_branch.set.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/diff_codec.mjs",
+      "tests/checkout_branch_journey.py",
+      "crates/daemon/src/wire/branches.rs",
+      "crates/storage/tests/base_branch.rs"
+    ]
   },
   {
     "id": "WIRE-A5564CECA5D9",
@@ -14725,7 +14735,7 @@
       "tests/diff_codec.mjs",
       "tests/checkout_stash_journey.py",
       "crates/workspaces/tests/stash.rs",
-      "crates/storage/src/stash.rs"
+      "crates/storage/src/checkout_edits.rs"
     ]
   },
   {
@@ -15195,7 +15205,7 @@
       "tests/diff_codec.mjs",
       "tests/checkout_stash_journey.py",
       "crates/workspaces/tests/stash.rs",
-      "crates/storage/src/stash.rs"
+      "crates/storage/src/checkout_edits.rs"
     ]
   },
   {
@@ -15459,7 +15469,7 @@
       "tests/diff_codec.mjs",
       "tests/checkout_stash_journey.py",
       "crates/workspaces/tests/stash.rs",
-      "crates/storage/src/stash.rs"
+      "crates/storage/src/checkout_edits.rs"
     ]
   },
   {
@@ -15755,9 +15765,14 @@
     "capability": "checkout.rename_branch.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/diff_codec.mjs",
+      "tests/checkout_branch_journey.py",
+      "crates/daemon/src/wire/branches.rs",
+      "crates/workspaces/tests/rename.rs"
+    ]
   },
   {
     "id": "WIRE-D17971524AFC",
@@ -15807,9 +15822,14 @@
     "capability": "workspace.base_branch.set.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/diff_codec.mjs",
+      "tests/checkout_branch_journey.py",
+      "crates/daemon/src/wire/branches.rs",
+      "crates/storage/tests/base_branch.rs"
+    ]
   },
   {
     "id": "WIRE-D583CB32114D",
@@ -16132,7 +16152,7 @@
       "tests/diff_codec.mjs",
       "tests/checkout_stash_journey.py",
       "crates/workspaces/tests/stash.rs",
-      "crates/storage/src/stash.rs"
+      "crates/storage/src/checkout_edits.rs"
     ]
   },
   {
@@ -16696,9 +16716,13 @@
     "capability": "checkout.refresh.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/diff_codec.mjs",
+      "tests/checkout_branch_journey.py",
+      "crates/daemon/src/wire/branches.rs"
+    ]
   },
   {
     "id": "WIRE-FDCF847EA155",
@@ -16725,9 +16749,13 @@
     "capability": "checkout.refresh.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/diff_codec.mjs",
+      "tests/checkout_branch_journey.py",
+      "crates/daemon/src/wire/branches.rs"
+    ]
   },
   {
     "id": "WIRE-FECB346C2D00",

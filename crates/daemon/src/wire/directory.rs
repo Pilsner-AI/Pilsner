@@ -108,10 +108,7 @@ pub(super) async fn checkout(h: &Host, m: &Value) -> Result<Value> {
                 .iter()
                 .find(|w| w.cwd == target && w.kind == "worktree")
             {
-                let fields = db.worktree_descriptors()?;
-                fields
-                    .get(&w.id)
-                    .and_then(|f| f["baseBranch"].as_str())
+                db.checkout_base(&w.id)?
                     .map(|base| {
                         Ok::<_, anyhow::Error>((db.project(&w.project_id)?.root, base.to_owned()))
                     })
@@ -131,6 +128,7 @@ pub(super) async fn checkout(h: &Host, m: &Value) -> Result<Value> {
     if is_git {
         if let Some((main, base)) = managed {
             status["isPaseoOwnedWorktree"] = json!(true);
+            status["baseRefExact"] = json!(base);
             status["baseRef"] = json!(base);
             status["mainRepoRoot"] = json!(main);
         }

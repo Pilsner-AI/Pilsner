@@ -5,6 +5,28 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Both pinned SDKs passed branch rename, manual checkout refresh and
+changing the comparison base of a managed worktree. Staged, unstaged
+and untracked edits survived the rename. Changing the base reclassified
+commits without moving HEAD, and unavailable bases were rejected. The
+initial test expected the local command's `id`; managed creation returns
+`workspaceId`. Both corrected fixtures passed (branch-wire-41-02.log),
+as did a restart replay after selecting a different current branch
+(branch-replay-41-01.log). Six managed-host tests passed (managed-trees-41-01.log).
+
+Export 64 at 0ae5142 passed 680 Rust tests (24 ignored), 90 offline
+journeys and 6,833 source checksums (community-64-0ae5142.log).
+CI 49945771831 at fa51b4d got past the prior Community image and
+download failure. Both core and Community found the same failure in
+interrupted directory isolation: three replacement bytes could have
+the same stat fields as three original bytes. Both folder operations
+now compare file contents as well as names and metadata.
+The integrated build passed the explorer journey, strict Clippy and
+306 daemon, bridge, storage and workspace tests (integrated-trees-41-01.log).
+The tests simulate equal timestamps and sizes, check the pre-unlink
+digest, and preserve a concurrently recreated destination. Preflight
+refuses more than 128 MiB of content before moving a folder.
+
 The session transfer passed 126 daemon and bridge tests, strict Clippy,
 and both pinned SDKs (large-transfer-39-01.log). Clients received a
 byte-for-byte match beyond the 8 MiB editor limit. The raw socket test

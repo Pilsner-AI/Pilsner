@@ -3,6 +3,7 @@ use crate::access::Origin;
 use crate::dispatch::Discovery;
 mod archive;
 mod attention;
+mod branches;
 mod checkout;
 pub(super) mod directory;
 mod directory_live;
@@ -278,6 +279,8 @@ async fn authenticate(
         "uploadedImageAttachments":cfg!(unix),
         "diffSubscription":hello["capabilities"]["binary_chunking_v1"]==true,
         "checkoutDiffAll":true,
+        "checkoutRefresh":true,
+        "workspaceBaseBranch":true,
         "commitsList":true,
         "commitBaseClassification":true,
         "fileByteWrites":true,
@@ -1169,6 +1172,7 @@ pub(super) async fn session(
                 let Ok(ev)=next else{break};
                 if let Some(status)=ev.get("checkoutChanged"){
                     if authorized("checkout_status_request",status).is_ok(){
+                        if !files.is_idle() || !managed_files.is_idle() {refresh.reset_immediately();}
                         for sub in subs.listeners("checkout_status_update"){
                             if subscriptions::deliver(&mut ws,session_frame("checkout_status_update",status.clone()),sub).await.is_err(){return;}
                         }
@@ -1312,6 +1316,16 @@ pub(super) async fn session(
                             continue;
                         }
                         match m["type"].as_str() {
+                            Some(branches::REFRESH | branches::RENAME | branches::BASE) => {
+                                if !m["requestId"].as_str().is_some_and(|id| !id.is_empty() && id.len()<=256) || text.len()>16*1024 {
+                                    if send(&mut ws,protocol_error(&Value::Null,"Invalid checkout request")).await.is_err(){break;}
+                                } else if project_requests.len()>=4 {
+                                    if send(&mut ws,branches::problem(m,"Checkout requests are busy")).await.is_err(){break;}
+                                } else {
+                                    project_requests.spawn(branches::reply(h.clone(), principal.clone(), password_lease.clone(), m.clone()));
+                                }
+                                continue;
+                            }
                             Some(stash::LIST | stash::SAVE | stash::POP) => {
                                 if !m["requestId"].as_str().is_some_and(|id| !id.is_empty() && id.len()<=256) || text.len()>16384 {
                                     if send(&mut ws, protocol_error(&Value::Null,"Invalid stash request")).await.is_err(){break;}

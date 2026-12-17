@@ -680,6 +680,15 @@ passing one codec case does not qualify every client or the entire workflow.
 
 ## Checkout history
 
+Hosts advertising `checkoutRefresh` accept `checkout.refresh.request`
+for a registered checkout. A local status read notifies subscribers and
+schedules a new diff observation. `checkout.rename_branch.request` takes
+`cwd`, `branch` and a stable `requestId`; its reply includes `currentBranch`.
+The `workspaceBaseBranch` capability enables `workspace.base_branch.set.request`
+with `workspaceId`, `baseRef` and `requestId`. Successful replies contain
+`accepted: true` and the resolved reference. Checkout status exposes the
+saved selection as `baseRefExact`. See [Git operations](git-bridge.md).
+
 `commitsList` and `commitBaseClassification` enable the history view.
 Send `checkout.commits.list.request` with a registered active workspace
 `cwd` and `requestId`. The matching response includes `baseRef` and

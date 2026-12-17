@@ -2,7 +2,7 @@
 use super::{Host, directory, session_frame};
 use crate::{access::Principal, checkout_scope::Scope, password};
 use anyhow::{Context, Result, ensure};
-use pilsner_storage::StashClaim;
+use pilsner_storage::{CheckoutClaim, CheckoutEdit};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -104,10 +104,10 @@ async fn run(
     let claim_key = key.clone();
     let claim = host
         .db
-        .call(move |db| db.reserve_stash(&claim_key, &intent))
+        .call(move |db| db.reserve_checkout_edit(CheckoutEdit::Stash, &claim_key, &intent))
         .await?;
     match claim {
-        StashClaim::Completed(error) => {
+        CheckoutClaim::Completed(error) => {
             check()?;
             return Ok(outcome(
                 &request,
@@ -115,8 +115,8 @@ async fn run(
                 "The original stash operation failed",
             ));
         }
-        StashClaim::Uncertain => return Ok(uncertain(&request)),
-        StashClaim::Execute => {}
+        CheckoutClaim::Uncertain => return Ok(uncertain(&request)),
+        CheckoutClaim::Execute => {}
     }
     let current = Scope::resolve(&host, cwd, Some(scope.id.clone())).await?;
     let payload = if current == scope && check().is_ok() {
@@ -133,7 +133,7 @@ async fn run(
     let code = payload["error"]["code"].as_str().map(str::to_owned);
     if host
         .db
-        .call(move |db| db.finish_stash(&key, code.as_deref()))
+        .call(move |db| db.finish_checkout_edit(CheckoutEdit::Stash, &key, code.as_deref()))
         .await
         .is_err()
     {

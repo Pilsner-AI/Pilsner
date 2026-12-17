@@ -405,6 +405,7 @@ fn classify(method: &str) -> Option<Action> {
         | "workspace.create"
         | "workspace.create.request"
         | "workspace.update"
+        | "workspace.base_branch.set.request"
         | "agent.update"
         | "workspace.rename"
         | "workspace.pin"
@@ -457,6 +458,7 @@ fn classify(method: &str) -> Option<Action> {
         | "git.switch"
         | "git.commit"
         | "checkout_commit_request"
+        | "checkout.rename_branch.request"
         | "stash_save_request"
         | "stash_pop_request"
         | "checkout_switch_branch_request"
@@ -561,6 +563,7 @@ fn classify(method: &str) -> Option<Action> {
         | "agent.timeline.search.request"
         | "agent.timeline.list_prompts.request"
         | "checkout_status_request"
+        | "checkout.refresh.request"
         | "stash_list_request"
         | "branch_suggestions_request"
         | "validate_branch_request"
@@ -662,6 +665,7 @@ mod tests {
             "workspace.inspect",
             "file_download_token_request",
             "stash_list_request",
+            "checkout.refresh.request",
             "checkout.commits.list.request",
             "checkout.commits.file_diff.request",
             "agent.status",
@@ -671,6 +675,7 @@ mod tests {
         }
         for method in [
             "workspace.update",
+            "workspace.base_branch.set.request",
             "agent.update",
             "project.clone",
             "project.github.clone.request",
@@ -679,6 +684,10 @@ mod tests {
         }
         assert_eq!(classify("agent.close"), Some(Action::AgentCancel));
         assert_eq!(classify("stash_save_request"), Some(Action::GitChange));
+        assert_eq!(
+            classify("checkout.rename_branch.request"),
+            Some(Action::GitChange)
+        );
         assert_eq!(classify("stash_pop_request"), Some(Action::GitChange));
         assert_eq!(classify("agent.detach.request"), Some(Action::AgentDetach));
         assert_eq!(

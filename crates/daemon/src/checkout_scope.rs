@@ -38,10 +38,7 @@ impl Scope {
                     blocked.push(home);
                 }
                 let base = if selected.kind == "worktree" {
-                    db.worktree_descriptors()?
-                        .get(&selected.id)
-                        .and_then(|fields| fields["baseBranch"].as_str())
-                        .map(str::to_owned)
+                    db.checkout_base(&selected.id)?
                 } else {
                     None
                 };

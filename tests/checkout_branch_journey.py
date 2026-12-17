@@ -18,7 +18,7 @@ SET_BASE = "workspace.base_branch.set"
 HISTORY = "checkout.commits.list"
 
 
-def exercise(binary, root, baseline, require_base):
+def exercise(binary, root, baseline):
     home, repo, plain, outside = (root / name for name in ("home", "repo", "plain", "outside"))
     for directory in (home, repo, plain, outside):
         directory.mkdir(mode=0o700)
@@ -64,8 +64,8 @@ def exercise(binary, root, baseline, require_base):
         assert result.returncode == 0, (args, result.stderr)
         return json.loads(result.stdout)
 
-    def request(wire, method, **fields):
-        request_id = str(uuid4())
+    def request(wire, method, request_id=None, **fields):
+        request_id = request_id or str(uuid4())
         wire.send(method + ".request", requestId=request_id, **fields)
         if baseline:
             error = wire.receive("error", request_id, timeout=15)
@@ -132,7 +132,8 @@ def exercise(binary, root, baseline, require_base):
             assert status(wire, repo)["currentBranch"] == "topic/original"
             head = git("rev-parse", "HEAD")
             (repo / "note.txt").write_text("leave dirty\n", encoding="utf-8")
-            renamed = request(wire, RENAME, cwd=str(repo), branch="topic/renamed")
+            rename_id = str(uuid4())
+            renamed = request(wire, RENAME, request_id=rename_id, cwd=str(repo), branch="topic/renamed")
             expect_checkout(renamed, True, branch="topic/renamed", renamed=True)
             assert git("branch", "--show-current") == "topic/renamed"
             assert git("branch", "--list", "topic/original") == ""
@@ -150,36 +151,38 @@ def exercise(binary, root, baseline, require_base):
             assert status(wire, plain)["isGit"] is False
             expect_checkout(request(wire, REFRESH, cwd=str(outside)), False)
 
-            if require_base:
-                project = cli("workspace", "inspect", anchor["id"])["projectId"]
-                made = cli("workspace", "create", "--isolation", "worktree", "--project", project,
-                           "--new-branch", "feature/review", "--worktree-slug", "base-fixture",
-                           "--base", "refs/heads/main")
-                cwd = Path(made["cwd"])
-                assert cwd.is_relative_to(home) and cwd != repo and made["isolation"] == "worktree"
-                git("merge", "-q", "--ff-only", "release", cwd=cwd)
-                feature_sha = commit(cwd, "feature.txt", "feature", "Feature commit")
-                classify(wire, cwd, "refs/heads/main", feature_sha, False)
-                base(wire, anchor["id"], "refs/heads/release", ok=False)
-                base(wire, made["id"], "refs/heads/release")
-                classify(wire, cwd, "refs/heads/release", feature_sha, True)
-                base(wire, made["id"], "refs/heads/missing", ok=False)
-                base(wire, made["id"], "HEAD~1", ok=False)
-                classify(wire, cwd, "refs/heads/release", feature_sha, True)
-                assert git("rev-parse", "HEAD", cwd=cwd) == feature_sha and not git("status", "--porcelain", cwd=cwd)
-        if require_base:
-            with connect(daemon, daemon.restart()) as wire:
-                assert status(wire, cwd)["baseRef"] in {"release", "refs/heads/release"}
-                classify(wire, cwd, "refs/heads/release", feature_sha, True)
-    print("PASS: branch rename and manual refresh" + ("; managed base changes and restart" if require_base else ""))
+            project = cli("workspace", "inspect", anchor["id"])["projectId"]
+            made = cli("workspace", "create", "--isolation", "worktree", "--project", project,
+                       "--new-branch", "feature/review", "--worktree-slug", "base-fixture",
+                       "--base", "refs/heads/main")
+            cwd = Path(made["cwd"])
+            assert cwd.is_relative_to(home) and cwd != repo and made["isolation"] == "worktree"
+            git("merge", "-q", "--ff-only", "release", cwd=cwd)
+            feature_sha = commit(cwd, "feature.txt", "feature", "Feature commit")
+            classify(wire, cwd, "refs/heads/main", feature_sha, False)
+            base(wire, anchor["id"], "refs/heads/release", ok=False)
+            base(wire, made["workspaceId"], "refs/heads/release")
+            classify(wire, cwd, "refs/heads/release", feature_sha, True)
+            base(wire, made["workspaceId"], "refs/heads/missing", ok=False)
+            base(wire, made["workspaceId"], "HEAD~1", ok=False)
+            classify(wire, cwd, "refs/heads/release", feature_sha, True)
+            assert git("rev-parse", "HEAD", cwd=cwd) == feature_sha and not git("status", "--porcelain", cwd=cwd)
+        with connect(daemon, daemon.restart()) as wire:
+            assert status(wire, cwd)["baseRef"] in {"release", "refs/heads/release"}
+            classify(wire, cwd, "refs/heads/release", feature_sha, True)
+            # An old success must not rename the currently selected branch.
+            git("branch", "--move", "topic/later")
+            assert request(wire, RENAME, request_id=rename_id, cwd=str(repo), branch="topic/renamed") == renamed
+            expect_checkout(request(wire, RENAME, request_id=rename_id, cwd=str(repo), branch="topic/different"),
+                            False, renamed=True)
+            assert git("branch", "--show-current") == "topic/later" and git("rev-parse", "HEAD") == head
+    print("PASS: branch rename replay, manual refresh, managed base changes and restart")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
-    flags = parser.add_mutually_exclusive_group()
-    flags.add_argument("--expect-unsupported", action="store_true")
-    flags.add_argument("--require-base", action="store_true")
+    parser.add_argument("--expect-unsupported", action="store_true")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="pilsner-checkout-branch-") as directory:
-        exercise(args.binary.resolve(strict=True), Path(directory).resolve(), args.expect_unsupported, args.require_base)
+        exercise(args.binary.resolve(strict=True), Path(directory).resolve(), args.expect_unsupported)
