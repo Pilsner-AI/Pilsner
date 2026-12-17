@@ -13,7 +13,15 @@ includes the session envelope. Send the returned frames in order, with
 `Frame::Binary` as native WebSocket binary frames. Use `Bridge::refresh` on a
 bounded polling interval, such as two seconds, to report changes. Pass fresh
 grants on each call. `Session::release` handles the shared release command;
-dropping a session releases all of its subscriptions.
+dropping a session releases all of its subscriptions. Use `release_typed`
+for legacy file and diff unsubscribe frames; their caller-assigned IDs can overlap.
+
+`download::inspect` records a regular file's metadata and directory identities
+without retaining an open descriptor. At redemption, pass fresh roots and
+exclusions to `Download::reopen` and stream no more than the size in the grant.
+The reader is independent of the editor's 8 MiB preview limit. It requires
+Linux x86_64 or aarch64 with procfs. It cannot freeze concurrent edits to an
+already open file.
 
 Editor file content is bounded to 8 MiB. On Linux the explorer can duplicate
 a folder and delete a nonempty folder. Both operations reject links, special

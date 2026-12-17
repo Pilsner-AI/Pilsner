@@ -579,6 +579,7 @@ fn classify(method: &str) -> Option<Action> {
         | "workspace.label.list.request"
         | "workspace.label.delete.inspect.request"
         | "file_explorer_request"
+        | "file_download_token_request"
         | "fs.file.subscribe.request"
         | "fs.file.unsubscribe.request"
         | "checkout.diff.get.request"
@@ -654,6 +655,7 @@ mod tests {
             "provider.tools.profiles",
             "host.directory",
             "workspace.inspect",
+            "file_download_token_request",
             "agent.status",
             "agent.discover",
         ] {

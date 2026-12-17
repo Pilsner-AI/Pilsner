@@ -678,6 +678,26 @@ for binary, directory and relay contracts. The Hub HTTP API is documented in
 crates/hub/README.md. The compatibility ledger records individual frame tests;
 passing one codec case does not qualify every client or the entire workflow.
 
+## Workspace downloads
+
+An authenticated session sends `file_download_token_request` with
+`requestId`, the registered checkout's absolute `cwd` and a relative
+`path`. Its `file_download_token_response` echoes these fields and returns
+`token`, `fileName`, `mimeType`, `size` and a null `error`. On refusal the
+metadata and token are null and the error is safe to display. The host
+derives the workspace ID from the checkout, ignoring caller assertions.
+
+Use `GET /api/files/download?token=...` within 60 seconds. Success returns
+an attachment with a UTF-8 filename and private, no-store caching. GETs
+without a token return 400; spent, expired and revoked grants return 403;
+an unavailable or replaced file returns 404. A busy reader pool returns
+429 without spending the token. A HEAD request does not redeem a grant.
+There are at most 64 pending grants per host and eight concurrent inspections
+or transfers. The host reads in chunks up to 64 KiB. Pending grants are
+not persisted. There is no partial or resumed download; request a fresh
+grant after an interruption. Linux x86_64 and aarch64 with procfs are
+supported by the reader. Other platforms refuse issuance.
+
 ## Hub CLI authorization
 
 `POST /api/v1/cli-authorizations` starts a ten-minute request. The CLI

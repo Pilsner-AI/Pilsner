@@ -21,6 +21,7 @@ mod desktop_tickets;
 mod diagnostics;
 mod dictation;
 mod dispatch;
+mod downloads;
 mod execution;
 mod health;
 mod index;
@@ -129,6 +130,7 @@ struct Host {
     home: PathBuf,
     token: String,
     desktop_tickets: desktop_tickets::Tickets,
+    downloads: downloads::Downloads,
     config: tokio::sync::RwLock<config::Settings>,
     // Under a launch override only, remember the last successfully read listen value.
     reload_lock: Mutex<Option<String>>,
@@ -160,7 +162,15 @@ impl Host {
         self.stop.send_replace(true);
     }
 }
-async fn upgrade(State(host): State<Arc<Host>>, ws: WebSocketUpgrade) -> impl IntoResponse {
+async fn upgrade(
+    State(host): State<Arc<Host>>,
+    headers: axum::http::HeaderMap,
+    ws: WebSocketUpgrade,
+) -> impl IntoResponse {
+    let browser_origin = headers
+        .get(axum::http::header::ORIGIN)
+        .filter(|value| value.len() <= 2048)
+        .cloned();
     // Browser clients offer a bearer subprotocol for legacy servers. Admission still
     // requires a matching hello credential; only negotiate the configured password.
     let offered = ws
@@ -185,7 +195,7 @@ async fn upgrade(State(host): State<Arc<Host>>, ws: WebSocketUpgrade) -> impl In
     ws.protocols(protocol)
         .max_message_size(100 * 1024 * 1024)
         .max_frame_size(100 * 1024 * 1024)
-        .on_upgrade(move |socket| wire::session(socket, host, upgrade))
+        .on_upgrade(move |socket| wire::session(socket, host, upgrade, browser_origin))
 }
 
 pub async fn serve(home: PathBuf, listen: Option<String>, web: Option<PathBuf>) -> Result<()> {
@@ -249,6 +259,7 @@ pub async fn serve_with_policy(
         server_id: server_id.clone(),
         token,
         desktop_tickets: Default::default(),
+        downloads: Default::default(),
         password_checks: Arc::new(tokio::sync::Semaphore::new(4)),
         password_sessions: watch::channel(config.file_revision.clone()).0,
         config: tokio::sync::RwLock::new(config),
@@ -318,6 +329,7 @@ pub async fn serve_with_policy(
     };
     let mut router = Router::new()
         .route("/ws", get(upgrade))
+        .route("/api/files/download", get(downloads::serve))
         .route(
             "/healthz",
             get(|| async { axum::Json(json!({"status":"ok"})) }),

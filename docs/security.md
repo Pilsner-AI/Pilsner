@@ -39,6 +39,15 @@ provider read and again before committing. An owner password alone does
 not grant this access. The graphical failure response omits private
 provider, storage and policy diagnostics.
 
+Download links are bearer credentials. Exclude query strings from reverse
+proxy logs. The host stores only token hashes and spends each grant on the
+first admitted GET, even if the file or its authorization has changed.
+A browser Origin, when sent, must match the requesting socket's Origin;
+an ordinary attachment navigation can omit it. The host rechecks the
+principal, password lease, active workspace, protected roots and file
+identity before streaming. Password rotation and host shutdown also stop
+further reads. An already open file can still be edited by other processes.
+
 Uploads are private to the host and authentication authority. Local-owner
 and shared-password connections are distinct authorities. Organization
 uploads also bind to the authenticated session; the receipt stores only

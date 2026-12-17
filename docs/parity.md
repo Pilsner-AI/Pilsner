@@ -13,6 +13,19 @@ are out of scope; stock capabilities remain required.
 
 ## Running contract checks
 
+With the pinned source checkouts and installed workspace dependencies,
+run these against the Rust CLI. The fixture verifies each checkout revision.
+
+    node tests/explorer_codec.mjs target/debug/pilsner apps/workspace PASEO_0201 PASEO_0213 --live-download
+    node tests/diff_codec.mjs target/debug/pilsner apps/workspace PASEO_0201 PASEO_0213 --require-modern
+    node tests/provider_catalog_codec.mjs target/debug/pilsner apps/workspace PASEO_0201 PASEO_0213
+
+The explorer checks create, rename, duplicate and delete for files and
+folders, downloads and browser Origin. The diff check runs the actual
+client stream parsers, including empty and binary files. The catalog uses
+synthetic provider discovery and usage sources. The standalone Community
+journeys below do not require an upstream source tree.
+
 `tests/upload_retention_journey.py` takes the CLI binary and checks
 reference protection and pruning in a synthetic Linux home. The storage
 tests also check malformed databases and a committed, uncheckpointed WAL.
@@ -147,6 +160,8 @@ Install the client with `npm --prefix apps/workspace ci`, then
     python3 -B tests/acp_bundled_journey.py "$PWD/target/debug/pilsner"
     python3 -B tests/acp_models_journey.py "$PWD/target/debug/pilsner"
     python3 -B tests/explorer_entries_journey.py "$PWD/target/debug/pilsner"
+    python3 -B tests/file_download_journey.py "$PWD/target/debug/pilsner"
+    python3 -B tests/file_watch_journey.py "$PWD/target/debug/pilsner"
     python3 -B tests/muse_journey.py "$PWD/target/debug/pilsner"
     python3 -B tests/muse_images_journey.py "$PWD/target/debug/pilsner"
     python3 -B tests/permit_cli_journey.py "$PWD/target/debug/pilsner"

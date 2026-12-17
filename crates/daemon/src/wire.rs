@@ -273,6 +273,9 @@ async fn authenticate(
         "pilsnerDesktopTickets":desktop_issuer,
         "pilsnerVoiceOutput":voice_output,
         "uploadedImageAttachments":cfg!(unix),
+        "diffSubscription":hello["capabilities"]["binary_chunking_v1"]==true,
+        "checkoutDiffAll":true,
+        "fileByteWrites":true,
         "timelineRewindOperations":hello["capabilities"]["timeline_rewind_operations"]==true,
     });
     for name in [
@@ -997,7 +1000,12 @@ async fn handle(
     }
 }
 
-pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>, upgrade: password::Upgrade) {
+pub(super) async fn session(
+    mut ws: WebSocket,
+    h: Arc<Host>,
+    upgrade: password::Upgrade,
+    browser_origin: Option<axum::http::HeaderValue>,
+) {
     let mut stop = h.stop.subscribe();
     if *stop.borrow() {
         return;
@@ -1295,6 +1303,19 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>, upgrade: password::
                             continue;
                         }
                         match m["type"].as_str() {
+                            Some(downloads::REQUEST) => {
+                                let id = &m["requestId"];
+                                if !id.as_str().is_some_and(|id| !id.is_empty() && id.len() <= 512) {
+                                    if send(&mut ws, protocol_error(&Value::Null,"Invalid download request ID")).await.is_err(){break;}
+                                } else if text.len() > 32 * 1024 || project_requests.len() >= 4 {
+                                    if send(&mut ws, protocol_error(id,"Download request too large or busy")).await.is_err(){break;}
+                                } else {
+                                    project_requests.spawn(downloads::reply(
+                                        h.clone(), principal.clone(), password_lease.clone(), browser_origin.clone(), m.clone()
+                                    ));
+                                }
+                                continue;
+                            }
                             Some("set_voice_mode") => {
                                 let response=speaker.mode(&h,&principal,m).await;
                                 if m["requestId"].is_string()
@@ -1592,9 +1613,9 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>, upgrade: password::
                             }
                             if kind=="subscription.release.request"{queues.release(id);}
                             if kind=="subscription.release.request"{archives.release(id);}
-                            if matches!(kind,"subscription.release.request"|"fs.file.unsubscribe.request"|"diff.unsubscribe.request"|"unsubscribe_checkout_diff_request"){
-                                files.release(id);managed_files.release(id);
-                            }
+                            // Typed unsubscribe frames omit cwd, so check both root sets.
+                            files.release_typed(kind,id);
+                            managed_files.release_typed(kind,id);
                         }
                         if kind=="file_explorer_request" && m["path"].as_str().is_some_and(|path|
                             std::path::Path::new(path).starts_with(h.home.join("uploads"))) {

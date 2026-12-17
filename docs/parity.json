@@ -11156,9 +11156,11 @@
     "capability": "diff.subscribe.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/diff_codec.mjs"
+    ]
   },
   {
     "id": "WIRE-0342CFB80E4C",
@@ -11342,12 +11344,13 @@
     "capability": "fs.entry.delete.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "implemented",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
       "crates/workspace-bridge/src/files.rs",
       "tests/explorer_entries_journey.py",
-      "crates/workspaces/tests/remove_tree.rs"
+      "crates/workspaces/tests/remove_tree.rs",
+      "tests/explorer_codec.mjs"
     ]
   },
   {
@@ -11481,11 +11484,12 @@
     "capability": "fs.entry.rename.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "implemented",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
       "crates/workspace-bridge/src/files.rs",
-      "tests/explorer_entries_journey.py"
+      "tests/explorer_entries_journey.py",
+      "tests/explorer_codec.mjs"
     ]
   },
   {
@@ -11561,11 +11565,12 @@
     "capability": "fs.entry.create.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "implemented",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
       "crates/workspace-bridge/src/files.rs",
-      "tests/explorer_entries_journey.py"
+      "tests/explorer_entries_journey.py",
+      "tests/explorer_codec.mjs"
     ]
   },
   {
@@ -12026,21 +12031,24 @@
     "capability": "provider.usage.list.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/provider_catalog_codec.mjs"
+    ]
   },
   {
     "id": "WIRE-35446DC79B0A",
     "capability": "fs.entry.duplicate.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "implemented",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
       "crates/workspace-bridge/src/files.rs",
       "tests/explorer_entries_journey.py",
-      "crates/workspaces/tests/duplicate.rs"
+      "crates/workspaces/tests/duplicate.rs",
+      "tests/explorer_codec.mjs"
     ]
   },
   {
@@ -12189,9 +12197,11 @@
     "capability": "list_available_providers_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/provider_catalog_codec.mjs"
+    ]
   },
   {
     "id": "WIRE-406D489334A7",
@@ -12359,7 +12369,8 @@
     "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
-      "apps/workspace/scripts/contract-host.mjs"
+      "apps/workspace/scripts/contract-host.mjs",
+      "tests/diff_codec.mjs"
     ]
   },
   {
@@ -12698,12 +12709,13 @@
     "capability": "fs.entry.delete.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "implemented",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
       "crates/workspace-bridge/src/files.rs",
       "tests/explorer_entries_journey.py",
-      "crates/workspaces/tests/remove_tree.rs"
+      "crates/workspaces/tests/remove_tree.rs",
+      "tests/explorer_codec.mjs"
     ]
   },
   {
@@ -12996,9 +13008,14 @@
     "capability": "file_download_token_response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "crates/daemon/src/downloads.rs",
+      "tests/explorer_codec.mjs",
+      "tests/file_download_journey.py",
+      "crates/daemon/tests/download_policy.rs"
+    ]
   },
   {
     "id": "WIRE-636DE862CA47",
@@ -13023,9 +13040,11 @@
     "capability": "diff.subscribe.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/diff_codec.mjs"
+    ]
   },
   {
     "id": "WIRE-637D8C5C7F6F",
@@ -13055,9 +13074,11 @@
     "capability": "unsubscribe_checkout_diff_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/diff_codec.mjs"
+    ]
   },
   {
     "id": "WIRE-6407AC05B2CD",
@@ -13175,9 +13196,11 @@
     "capability": "diff.unsubscribe.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/diff_codec.mjs"
+    ]
   },
   {
     "id": "WIRE-6944EF55F02A",
@@ -13215,11 +13238,12 @@
     "capability": "fs.entry.rename.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "implemented",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
       "crates/workspace-bridge/src/files.rs",
-      "tests/explorer_entries_journey.py"
+      "tests/explorer_entries_journey.py",
+      "tests/explorer_codec.mjs"
     ]
   },
   {
@@ -13276,9 +13300,11 @@
     "capability": "fs.file.update",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/file_watch_journey.py"
+    ]
   },
   {
     "id": "WIRE-6E2E8C8BFBD7",
@@ -13305,9 +13331,11 @@
     "capability": "checkout.diff.get.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/diff_codec.mjs"
+    ]
   },
   {
     "id": "WIRE-6F1634FBE5DB",
@@ -14025,9 +14053,11 @@
     "capability": "checkout.diff.get.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/diff_codec.mjs"
+    ]
   },
   {
     "id": "WIRE-8E8CD22A0F35",
@@ -14043,9 +14073,11 @@
     "capability": "subscribe_checkout_diff_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/diff_codec.mjs"
+    ]
   },
   {
     "id": "WIRE-8F04D68E2AC7",
@@ -14077,7 +14109,8 @@
     "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
-      "apps/workspace/scripts/contract-host.mjs"
+      "apps/workspace/scripts/contract-host.mjs",
+      "tests/file_watch_journey.py"
     ]
   },
   {
@@ -14383,9 +14416,14 @@
     "capability": "file_download_token_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "crates/daemon/src/downloads.rs",
+      "tests/explorer_codec.mjs",
+      "tests/file_download_journey.py",
+      "crates/daemon/tests/download_policy.rs"
+    ]
   },
   {
     "id": "WIRE-9E97C042E23B",
@@ -14686,9 +14724,11 @@
     "capability": "checkout_diff_update",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/diff_codec.mjs"
+    ]
   },
   {
     "id": "WIRE-AC3F1747D7E0",
@@ -14706,11 +14746,12 @@
     "capability": "fs.entry.create.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "implemented",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
       "crates/workspace-bridge/src/files.rs",
-      "tests/explorer_entries_journey.py"
+      "tests/explorer_entries_journey.py",
+      "tests/explorer_codec.mjs"
     ]
   },
   {
@@ -14730,12 +14771,13 @@
     "capability": "fs.entry.duplicate.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "implemented",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
       "crates/workspace-bridge/src/files.rs",
       "tests/explorer_entries_journey.py",
-      "crates/workspaces/tests/duplicate.rs"
+      "crates/workspaces/tests/duplicate.rs",
+      "tests/explorer_codec.mjs"
     ]
   },
   {
@@ -15117,9 +15159,11 @@
     "capability": "list_available_providers_response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/provider_catalog_codec.mjs"
+    ]
   },
   {
     "id": "WIRE-B9EC4A421742",
@@ -15313,7 +15357,8 @@
     "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
-      "apps/workspace/scripts/contract-host.mjs"
+      "apps/workspace/scripts/contract-host.mjs",
+      "tests/diff_codec.mjs"
     ]
   },
   {
@@ -15511,9 +15556,11 @@
     "capability": "provider.usage.list.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/provider_catalog_codec.mjs"
+    ]
   },
   {
     "id": "WIRE-CB3837E2C313",
@@ -16253,9 +16300,11 @@
     "capability": "subscribe_checkout_diff_response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/diff_codec.mjs"
+    ]
   },
   {
     "id": "WIRE-F19F38D41201",
@@ -16370,9 +16419,11 @@
     "capability": "fs.file.unsubscribe.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/file_watch_journey.py"
+    ]
   },
   {
     "id": "WIRE-F515300C819C",
@@ -16448,7 +16499,8 @@
     "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
-      "apps/workspace/scripts/contract-host.mjs"
+      "apps/workspace/scripts/contract-host.mjs",
+      "tests/file_watch_journey.py"
     ]
   },
   {
@@ -16591,9 +16643,11 @@
     "capability": "fs.file.unsubscribe.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/file_watch_journey.py"
+    ]
   },
   {
     "id": "WIRE-FDE6346E2D36",

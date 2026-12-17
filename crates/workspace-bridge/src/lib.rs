@@ -37,6 +37,19 @@ impl Session {
         self.files.remove(id);
         self.diffs.remove(id);
     }
+    /// Legacy clients may choose the same identifier for different watch types.
+    pub fn release_typed(&mut self, kind: &str, id: &str) {
+        match kind {
+            "fs.file.unsubscribe.request" => {
+                self.files.remove(id);
+            }
+            "diff.unsubscribe.request" | "unsubscribe_checkout_diff_request" => {
+                self.diffs.remove(id);
+            }
+            "subscription.release.request" => self.release(id),
+            _ => {}
+        }
+    }
 }
 
 const MAX_WATCHES: usize = 16;

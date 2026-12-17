@@ -18,11 +18,17 @@ are not a percent-complete estimate.
 | M8 | Connect independent automatic fulfillment, customer onboarding/recovery and invoice workflows. Verify paid revisions and machine replacement across offline installations, Stripe test mode and end-to-end renewal/cancellation. No live purchases. |
 | M9 | Run all performance and durability gates, native OS/device qualification and signed update rehearsal. Close remaining parity and licensing evidence; verify the chosen glass branding, confirm pricing, seller and distribution before publishing. |
 
-Explorer: verify pinned request and response codecs and native desktop
-behavior. Folder duplication and nonempty deletion require Linux with
+Explorer: qualify the installed desktop and mobile flows. The two pinned
+protocols passed file, folder and download frames. Verify remote delivery
+through SSH and relay and implement downloads beyond Linux x86_64/aarch64
+with procfs. Folder duplication and nonempty deletion require Linux with
 `openat2` and no-replace rename. Other platforms, larger trees and
 copying symbolic links still need work. Confirm recovery of interrupted
 staging on the supported filesystems.
+
+Git: qualify commit history and single-file patches, remote-aware base
+selection and larger diffs. Verify the installed UI and multi-root
+binary stream routing beyond the two pinned SDK fixtures.
 
 Bundled ACP: qualify Hoplite installation and provisioning on a dedicated
 test workspace. Qualify Goose configured inventory, switching and native

@@ -111,7 +111,7 @@ pub(crate) async fn handle(
         "unsubscribe_checkout_diff_request" | "diff.unsubscribe.request"
     ) {
         if let Some(sub) = m["subscriptionId"].as_str() {
-            session.diffs.remove(sub);
+            session.release_typed(kind, sub);
         }
         return vec![];
     }

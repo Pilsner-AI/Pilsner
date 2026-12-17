@@ -142,15 +142,19 @@ try {
     daemon.once("exit", resolve);
     daemon.once("error", () => resolve(-1));
   });
-  const deadline = Date.now() + 20_000;
-  while (!existsSync(endpoint) && Date.now() < deadline && daemon.pid && daemon.exitCode === null) await delay(50);
-  assert.ok(existsSync(endpoint), "Fixture daemon did not publish an endpoint");
+  // Allow a cold database the same startup window as the Rust daemon fixtures.
+  const deadline = Date.now() + 120_000;
+  while (!existsSync(endpoint) && Date.now() < deadline && daemon.pid &&
+    daemon.exitCode === null && daemon.signalCode === null) await delay(50);
+  assert.ok(existsSync(endpoint), "Fixture daemon did not publish an endpoint: " +
+    (daemon.signalCode ?? daemon.exitCode ?? (daemon.pid ? "startup timeout" : "spawn failed")));
   const { listen, pid } = JSON.parse(readFileSync(endpoint, "utf8"));
   assert.equal(pid, daemon.pid);
   assert.match(listen, /^127\.0\.0\.1:\d+$/);
   cli("workspace", "create", cwd);
 
-  ws = new WebSocket("ws://" + listen + "/ws", { handshakeTimeout: 5000 });
+  const origin = "https://workspace.example";
+  ws = new WebSocket("ws://" + listen + "/ws", { handshakeTimeout: 5000, origin });
   await once(ws, "open");
   ws.on("error", () => {});
   const hello = validate("inbound", {
@@ -199,6 +203,22 @@ try {
     assert.ok(typeof reply.token === "string" && reply.token.length > 0, "Expected a download token");
     assert.equal(reply.fileName, "draft.bin");
     assert.equal(reply.size, bytes.length);
+    const retrieve = (token, from) => fetch("http://" + listen + "/api/files/download?token=" +
+      encodeURIComponent(token), { headers: { Origin: from }, signal: AbortSignal.timeout(10_000) });
+    const allowed = await retrieve(reply.token, origin);
+    assert.equal(allowed.status, 200);
+    assert.equal(allowed.headers.get("access-control-allow-origin"), origin);
+    assert.equal(allowed.headers.get("vary"), "Origin");
+    assert.deepEqual(Buffer.from(await allowed.arrayBuffer()), bytes);
+    const other = await request(download + "_request", download + "_response", { path: "draft.bin" });
+    assert.ok(other.token);
+    const denied = await retrieve(other.token, "https://unrelated.example");
+    assert.equal(denied.status, 403);
+    assert.equal(denied.headers.get("access-control-allow-origin"), null);
+    assert.equal((await retrieve(other.token, origin)).status, 403, "A refused token was reusable");
+    const missing = await request(download + "_request", download + "_response", { path: "missing.bin" });
+    assert.equal(missing.token, null);
+    assert.ok(missing.error);
   }
 } finally {
   ws?.terminate();

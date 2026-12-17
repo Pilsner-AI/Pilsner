@@ -16,9 +16,14 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M2.11, M2.12 Muse images | Verified locally | Image worker and coordinator | Mixed image turn, image-only resume, early SVG rejection and private history passed. See native-images-31-01.log. |
 | M2.08, M2.11 Goose and Hermes | Verified locally | Coordinator and provider workers | Opt-in model namespaces, provider-first selection, restart and legacy Hermes modes passed. See bundled-final-33-01.log. |
 | M3.09 Explorer folders | Verified locally | Coordinator and workspace workers | Linux graphical copy, nonempty deletion, collision handling and active/archived nested workspace protection passed. See explorer-wire-34-01.log. |
-| M3.09 Browser downloads | In progress | Coordinator and workspace workers | Match file download ticket and HTTP contracts with revocation, bounds, safe filenames and single-use retrieval. |
+| M3.09 Browser downloads | Verified locally | Coordinator and workspace workers | Both pins, HTTP origin, identity, password and scoped policy revocation passed. See browser-download-35-01.log and download-policy-36-01.log. |
+| M3.09 File subscriptions | Verified locally | Coordinator and file watch worker | Two-socket ownership, same-ID typed release, deletion and recreation passed. See subscription-live-36-01.log. |
+| M3.10 Diff subscriptions | Verified locally | Coordinator and diff worker | Both pinned SDKs negotiated the binary stream and passed legacy and modern changes, empty files and release. See workspace-wire-36-01.log. |
+| M3.10 Commit history | In progress | Coordinator and history workers | Both routes unsupported on baseline. Verify native list, first-parent file diffs, workspace boundaries and pinned clients. |
+| M2.16 Provider wire contracts | Verified locally | Coordinator and catalog worker | Real catalog and usage responses passed both pinned schemas with synthetic sources. See subscription-live-36-01.log. |
+| M9.06 Managed image | In progress | Coordinator | Run 49935855783: other images started; managed runtime apt rejected Debian signatures. Verify the image without weakening package verification. |
 | M5.05 Composed Hub routes | Verified locally | Hub worker and coordinator | SQLite and all 21 isolated PostgreSQL cases passed, including grants, exact pairs and replay. CLI and connector passed hub-compose-cli-32-01.log. |
-| M0.08, M9.10 Isolated fixture deadlines | In progress | Coordinator | CI Community passed on 6b1006d. Export 61 hit the Hub wizard's startup deadline. Five journeys passed after sharing the Hub listener check. Verify a fresh export. |
+| M0.08, M9.10 Isolated fixture deadlines | Verified locally | Coordinator | Export 62 at 05e3ee9 passed 664 Rust tests, 86 journeys and 6,818 checksums. |
 | M1.06, M2.17 Daemon password | Verified locally | Coordinator | Hidden PTY, rotation, restart, file replacement, cancellation and competing edits passed. Unix only. See password-conflict-usage-23-01.log. |
 | M2.08 ACP effort selector | Verified locally | Coordinator | Discover and set the advertised level while preserving older toggle requests. See daemon-password-integration-23-02.log. |
 | M2.16 MiniMax quota | Verified locally | Coordinator | Consumed counters, missing plan and output redaction passed synthetic native fixtures and CLI checks. |

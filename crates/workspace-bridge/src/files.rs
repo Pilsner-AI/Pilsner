@@ -191,7 +191,7 @@ pub(crate) async fn handle(
         }
         "fs.file.unsubscribe.request" => {
             let sub = m["subscriptionId"].as_str().unwrap_or("");
-            session.files.remove(sub);
+            session.release_typed(kind, sub);
             one(
                 "fs.file.unsubscribe.response",
                 json!({"requestId":request,"subscriptionId":sub}),

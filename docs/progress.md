@@ -5,6 +5,34 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Both pinned SDKs negotiated binary diff subscriptions and consumed
+legacy JSON and binary updates (workspace-wire-36-01.log). Previously
+the SDK rejected a full revision missing the body of an empty text file.
+The two-socket test reproduced a separate bug: legacy cancellation of a
+file watch also stopped an unrelated diff with the same ID. Typed release
+now keeps both namespaces separate. Both directions passed, along with
+same-size edits, recreation and socket ownership. The same run validated
+the provider catalog and usage frames against both pinned versions with
+no vendor calls (subscription-live-36-01.log).
+
+The Rust download handler passed 118 daemon and bridge tests and six
+managed-host tests (browser-download-35-01.log, managed-download-35-01.log).
+The live codec and HTTP tests passed for both pins, including refusal
+of a different Origin, one-use retrieval, zero bytes, an 8 MiB-plus
+file, replaced files, restart, archive and password rotation. The policy
+fixture verified that denying the resolved workspace invalidates the
+grant and that restoring access cannot revive it. See
+explorer-codec-live-35-02.log and download-policy-36-01.log.
+
+Export 62 at 05e3ee9 passed 664 Rust tests (24 ignored), 86 offline
+journeys and 6,818 checksums (community-62-05e3ee9.log). This is the
+first complete export after the Hub fixture changes. It predates downloads.
+In CI 49935855783, eight jobs passed before the final managed image
+build rejected Debian repository signatures. The managed host now
+uses the same signed package layers as Community. Package and routing
+checks passed locally (package-layers-36-01.log); the image still needs
+an independent smoke run.
+
 The Linux explorer passed 276 Rust tests, strict Clippy and the locked
 build (folder-integration-34-01.log). The final private-stage guards passed
 52 workspace and bridge tests plus explorer, workspace, project and upload
