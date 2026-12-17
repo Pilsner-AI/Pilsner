@@ -18,6 +18,79 @@ const CONVENTIONAL: [&str; 4] = ["main", "master", "trunk", "develop"];
 const HEADS: &str = "refs/heads/";
 const REMOTES: &str = "refs/remotes/";
 
+/// Resolve a base selection to a stable branch or tag spelling, or a full
+/// commit ID, using local Git data only. The caller authorizes the checkout.
+pub async fn resolve_base(root: &Path, requested: &str) -> Result<String> {
+    let requested = requested.trim();
+    ensure!(
+        valid_ref(requested) && requested != "@",
+        "Invalid checkout base reference"
+    );
+    tokio::time::timeout(Duration::from_secs(15), select_base(root, requested))
+        .await
+        .context("Git base selection took too long")?
+}
+
+async fn select_base(root: &Path, requested: &str) -> Result<String> {
+    crate::diff::require_checkout(root).await?;
+    let refs = Refs::read(root).await?;
+    if requested.starts_with(HEADS) || requested.starts_with(REMOTES) {
+        ensure!(
+            refs.find(requested).is_some(),
+            "Checkout base reference is unavailable"
+        );
+        return Ok(requested.into());
+    }
+    if requested.starts_with("refs/tags/") {
+        resolve(root, requested)
+            .await
+            .context("Checkout base reference is unavailable")?;
+        return Ok(requested.into());
+    }
+    ensure!(
+        !requested.starts_with("refs/"),
+        "Invalid checkout base reference"
+    );
+    let remote = format!("{REMOTES}{requested}");
+    if refs.remotes.iter().any(|name| {
+        requested
+            .strip_prefix(name.as_str())
+            .is_some_and(|suffix| suffix.starts_with('/'))
+    }) && refs.find(&remote).is_some()
+    {
+        return Ok(remote);
+    }
+    if let Some(reference) = refs
+        .tracked(requested)
+        .or_else(|| refs.any_remote(requested).map(|(reference, _)| reference))
+    {
+        return Ok(reference.into());
+    }
+    let local = format!("{HEADS}{requested}");
+    if refs.find(&local).is_some() {
+        return Ok(local);
+    }
+    let tag = format!("refs/tags/{requested}");
+    if resolve(root, &tag).await.is_ok() {
+        return Ok(tag);
+    }
+    if (4..=64).contains(&requested.len()) && requested.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        // Resolve an object prefix separately from Git's symbolic rev parser.
+        let prefix = format!("--disambiguate={}", requested.to_ascii_lowercase());
+        let objects = git(root, &["rev-parse", &prefix]).await?;
+        let mut candidates = objects.lines();
+        if let Some(oid) = candidates.next()
+            && is_oid(oid)
+            && candidates.next().is_none()
+            && let Ok(commit) = resolve(root, oid).await
+        {
+            return Ok(commit);
+        }
+    }
+    bail!("Checkout base reference is unavailable")
+}
+
 /// Read history from an already authorized checkout. Only the saved workspace
 /// descriptor supplies a base; the wire request cannot choose another root.
 pub async fn read(
@@ -197,7 +270,7 @@ impl Refs {
             remote_heads: BTreeMap::new(),
             remotes: remotes
                 .lines()
-                .filter(|name| valid_ref(name) && !name.starts_with("paseo-pr-"))
+                .filter(|name| valid_ref(name))
                 .map(str::to_owned)
                 .collect(),
         };
@@ -272,6 +345,7 @@ impl Refs {
         let mut candidates = self
             .remotes
             .iter()
+            .filter(|remote| !remote.starts_with("paseo-pr-"))
             .filter_map(|remote| self.track_ref(remote, branch));
         let one = candidates.next()?;
         candidates.next().is_none().then_some(one)
@@ -707,6 +781,84 @@ mod tests {
         assert_eq!(exact["commits"].as_array().unwrap().len(), 12);
         assert_eq!(exact["commits"][11]["sha"], base);
         assert!(list(root, &[], Some("refs/heads/unknown")).await.is_err());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn resolves_saved_base_inputs_with_remote_and_qualified_precedence() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?;
+        init(&root)?;
+        let initial = run(&root, &["rev-parse", "HEAD"])?;
+        for name in ["origin", "upstream", "paseo-pr-fixture"] {
+            run(&root, &["remote", "add", name, "/missing-fixture-remote"])?;
+            run(
+                &root,
+                &["update-ref", &format!("refs/remotes/{name}/main"), &initial],
+            )?;
+        }
+        let local = commit(&root, "another", b"later\n", "Later local change")?;
+        run(&root, &["branch", "origin/main", &local])?;
+        run(&root, &["tag", "release", &initial])?;
+        assert_eq!(
+            resolve_base(&root, " main ").await?,
+            "refs/remotes/origin/main"
+        );
+        assert_eq!(
+            resolve_base(&root, "refs/heads/main").await?,
+            "refs/heads/main"
+        );
+        assert_eq!(
+            resolve_base(&root, "origin/main").await?,
+            "refs/remotes/origin/main"
+        );
+        assert_eq!(
+            resolve_base(&root, "refs/heads/origin/main").await?,
+            "refs/heads/origin/main"
+        );
+        assert_eq!(
+            resolve_base(&root, "refs/remotes/upstream/main").await?,
+            "refs/remotes/upstream/main"
+        );
+        assert_eq!(
+            resolve_base(&root, "paseo-pr-fixture/main").await?,
+            "refs/remotes/paseo-pr-fixture/main"
+        );
+
+        run(
+            &root,
+            &["branch", "--set-upstream-to=upstream/main", "main"],
+        )?;
+        assert_eq!(
+            resolve_base(&root, "main").await?,
+            "refs/remotes/upstream/main"
+        );
+        assert_eq!(resolve_base(&root, "release").await?, "refs/tags/release");
+        assert_eq!(
+            resolve_base(&root, "refs/tags/release").await?,
+            "refs/tags/release"
+        );
+        assert_eq!(resolve_base(&root, &local).await?, local);
+        assert_eq!(resolve_base(&root, &initial[..16]).await?, initial);
+        for input in [
+            "",
+            "@",
+            "HEAD",
+            "origin",
+            "origin/HEAD",
+            "main~1",
+            "main^",
+            "main..release",
+            "main@{1}",
+            "refs/heads/missing",
+            "refs/remotes/origin/missing",
+            "refs/tags/missing",
+            "missing",
+            "--help",
+            "00",
+        ] {
+            assert!(resolve_base(&root, input).await.is_err(), "{input}");
+        }
         Ok(())
     }
 }
