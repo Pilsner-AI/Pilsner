@@ -1,0 +1,304 @@
+#!/usr/bin/env node
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
+
+const [binaryArg, depsArg, releaseArg, mainArg, flag, ...extra] = process.argv.slice(2);
+assert.ok(binaryArg && depsArg && releaseArg && mainArg && (!flag || flag === "--require-modern") && !extra.length,
+  "Usage: tests/diff_codec.mjs PILSNER WORKSPACE_WITH_NODE_MODULES PASEO_0_20_1 PASEO_MAIN_PIN [--require-modern]");
+const pins = [
+  ["0.20.1", "ccec0727196aa4790a681349656ac01bdd51100e", resolve(releaseArg)],
+  ["main", "78ce8ef31e010c3aaa8045b946b644d2a57e6db1", resolve(mainArg)],
+];
+const binary = resolve(binaryArg);
+const deps = resolve(depsArg, "node_modules");
+const require = createRequire(resolve(depsArg, "package.json"));
+const { build } = require("esbuild");
+const { WebSocket } = require("ws");
+const fixture = mkdtempSync(join(tmpdir(), "pilsner-diff-codec-"));
+symlinkSync(deps, join(fixture, "node_modules"), "dir");
+const home = join(fixture, "home");
+const cwd = join(fixture, "Fixture checkout");
+const plain = join(fixture, "Not a checkout");
+const endpoint = join(home, "runtime/endpoint.json");
+const env = { HOME: home, TMPDIR: fixture, PATH: "/usr/bin:/bin", LANG: "C.UTF-8",
+  GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", TOKIO_WORKER_THREADS: "2" };
+const file = "note.txt";
+const empty = "empty.txt";
+const opaque = "opaque.bin";
+let daemon;
+let stopped;
+
+function exec(program, args) {
+  return execFileSync(program, args, { env, cwd, encoding: "utf8", timeout: 20_000 }).trim();
+}
+const git = (...args) => exec("git", args);
+const cli = (...args) => exec(binary, ["--home", home, "--json", ...args]);
+const edit = (text) => {
+  const next = join(fixture, "next-note");
+  writeFileSync(next, text + "\n");
+  renameSync(next, join(cwd, file));
+};
+
+async function waitFor(label, read, timeout = 10_000) {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    const result = read();
+    if (result) return result;
+    await delay(25);
+  }
+  throw new Error("Timed out waiting for " + label);
+}
+
+async function loadPin([label, sha, repo]) {
+  const packages = ["client", "protocol", "relay"].map((name) => "packages/" + name);
+  assert.equal(git("-C", repo, "rev-parse", "HEAD"), sha);
+  assert.equal(git("-C", repo, "status", "--porcelain", "--untracked-files=all", "--", ...packages), "");
+  const entry = (...path) => join(repo, "packages", ...path);
+  // The pinned clients need generated validators. Stage the generator and its writable dependency.
+  const protocol = join(fixture, label + "-protocol");
+  cpSync(entry("protocol"), protocol, { recursive: true,
+    filter: (path) => !/\/(?:dist|node_modules)(?:\/|$)/.test(path) });
+  mkdirSync(join(protocol, "node_modules"));
+  cpSync(join(deps, "zod-aot"), join(protocol, "node_modules/zod-aot"), { recursive: true, dereference: true });
+  execFileSync(process.execPath, [join(protocol, "scripts/generate-validation-aot.mjs")], { cwd: protocol, timeout: 60_000 });
+  const outfile = join(fixture, label + ".mjs");
+  await build({
+    stdin: {
+      resolveDir: repo,
+      contents: [entry("client/src/daemon-client.ts"), join(protocol, "src/messages.ts"),
+        join(protocol, "src/binary-frames/diff.ts")].map((source) => "export * from " + JSON.stringify(source)).join("\n"),
+    },
+    outfile, bundle: true, platform: "node", format: "esm", nodePaths: [deps],
+    banner: { js: "import { createRequire as bundleRequire } from 'node:module'; const require = bundleRequire(import.meta.url);" },
+    plugins: [{
+      name: "pinned-workspace-imports",
+      setup(builder) {
+        builder.onResolve({ filter: /^@getpaseo\/(protocol|relay)(\/|$)/ }, ({ path }) => {
+          const [, name, ...subpath] = path.split("/");
+          const source = join(name === "protocol" ? protocol : entry(name), "src", ...subpath);
+          const target = source + ".ts";
+          return { path: existsSync(target) ? target : join(source, "index.ts") };
+        });
+      },
+    }],
+  });
+  return import(pathToFileURL(outfile));
+}
+
+async function checkPin(pin, codec, listen, credential, headSha) {
+  const [label] = pin;
+  const { DaemonClient, WSInboundMessageSchema, WSOutboundMessageSchema, decodeDiffFrame, DiffOpcode } = codec;
+  const shas = { baseSha: headSha, headSha, mergeBaseSha: "" };
+  const compare = { mode: "uncommitted" };
+  const modernCompare = { cwd, base: { kind: "rev", rev: "HEAD" }, head: { kind: "worktree" }, highlight: false };
+  const compared = (files, marker) => {
+    const tracked = files.find(({ path }) => path === file);
+    assert.ok(tracked, "Tracked edit missing");
+    assert.deepEqual([tracked.additions, tracked.deletions], [1, 1]);
+    assert.ok(tracked.hunks.flatMap(({ lines }) => lines)
+      .some(({ type, content }) => type === "add" && content === marker));
+    const added = files.find(({ path }) => path === empty);
+    assert.ok(added?.isNew);
+    assert.deepEqual(added.hunks, []);
+    assert.equal(files.find(({ path }) => path === opaque)?.status, "binary");
+  };
+
+  async function connect(owned) {
+    const incoming = [];
+    const sent = [];
+    const issues = [];
+    let socket;
+    function validate(schema, data) {
+      const result = schema.safeParse(data);
+      if (!result.success) issues.push((data.message?.type ?? data.type) + ": " +
+        result.error.issues.map(({ path, code }) => code + " at " + path.join(".")).join(", "));
+    }
+    class Wire extends WebSocket {
+      send(data, ...args) {
+        if (typeof data === "string") {
+          const frame = JSON.parse(data);
+          validate(WSInboundMessageSchema, frame);
+          if (frame.type === "session") sent.push(frame.message);
+        }
+        return super.send(data, ...args);
+      }
+    }
+    const client = new DaemonClient({
+      url: "ws://" + listen + "/ws", clientId: randomUUID(), clientType: "browser",
+      localCredential: () => credential, capabilities: owned ? undefined : { owned_subscriptions: false },
+      reconnect: { enabled: false }, livenessHeartbeat: false,
+      logger: { debug() {}, info() {}, warn() {}, error() {} },
+      webSocketFactory: (url) => {
+        socket = new Wire(url, { handshakeTimeout: 5000 });
+        socket.on("message", (raw, binaryFrame) => {
+          if (binaryFrame) {
+            const bytes = new Uint8Array(raw);
+            if (Object.values(DiffOpcode).includes(bytes[0])) {
+              try { incoming.push(decodeDiffFrame(bytes)); }
+              catch { issues.push("Undecodable diff frame"); }
+            }
+            return;
+          }
+          const frame = JSON.parse(raw.toString());
+          if (frame.type === "session" && /diff|checkout_status|^status$|^subscription\.release/.test(frame.message.type)) {
+            validate(WSOutboundMessageSchema, frame);
+            incoming.push(frame.message);
+          }
+        });
+        return socket;
+      },
+    });
+    try {
+      await client.connect();
+      return { client, get socket() { return socket; }, incoming, sent,
+        verify: () => assert.deepEqual(issues, [], label + " validator failures") };
+    } catch (error) {
+      socket?.terminate();
+      throw error;
+    }
+  }
+
+  edit("first edit");
+  const legacy = await connect(false);
+  try {
+    const { client, sent, incoming } = legacy;
+    const status = await client.getCheckoutStatus(cwd);
+    assert.deepEqual([status.cwd, status.repoRoot, status.currentBranch, status.isGit, status.isDirty],
+      [cwd, cwd, "main", true, true]);
+    const notGit = await client.getCheckoutStatus(plain);
+    assert.deepEqual([notGit.cwd, notGit.repoRoot, notGit.isGit, notGit.isDirty], [plain, null, false, null]);
+    const observation = client.observeCheckoutDiff(cwd, compare);
+    const initial = await observation.ready;
+    assert.equal(initial.error, null);
+    compared(initial.files, "first edit");
+    edit("legacy update");
+    const pushed = await waitFor("legacy update", () => incoming.find(({ type, payload }) =>
+      type === "checkout_diff_update" && payload.subscriptionId === initial.subscriptionId));
+    compared(pushed.payload.files, "legacy update");
+    await observation.release();
+    assert.ok(sent.some(({ type, subscriptionId }) =>
+      type === "unsubscribe_checkout_diff_request" && subscriptionId === initial.subscriptionId));
+    const control = client.observeCheckoutDiff(cwd, compare);
+    const active = await control.ready;
+    edit("after legacy release");
+    const live = await waitFor("other legacy watcher update", () => incoming.find(({ type, payload }) =>
+      type === "checkout_diff_update" && payload.subscriptionId === active.subscriptionId));
+    compared(live.payload.files, "after legacy release");
+    assert.equal(incoming.filter(({ type, payload }) =>
+      type === "checkout_diff_update" && payload.subscriptionId === initial.subscriptionId).length, 1);
+    await control.release();
+    for (const type of ["checkout_status_request", "subscribe_checkout_diff_request"])
+      assert.ok(sent.some((frame) => frame.type === type), "Missing client frame " + type);
+    legacy.verify();
+  } finally {
+    await legacy.client.close();
+  }
+
+  const modern = await connect(true);
+  try {
+    const { client, incoming, sent, socket } = modern;
+    const diff = await client.getCheckoutDiff(cwd, compare);
+    assert.equal(diff.error, null);
+    assert.equal(diff.diffTooLarge, false);
+    compared(diff.files, "after legacy release");
+    assert.equal((await client.getCheckoutDiff(plain, compare)).error?.code, "NOT_GIT_REPO");
+    assert.ok(sent.some(({ type }) => type === "checkout.diff.get.request"));
+    const serverInfo = incoming.find(({ type, payload }) => type === "status" && payload.status === "server_info");
+    if (!serverInfo?.payload.features?.diffSubscription) {
+      assert.ok(!flag, "Daemon did not advertise modern diffs");
+      // The bridge predates its advertised feature. Exercise it with the pinned SDK's real stream router.
+      client.diffStreams.connected(true);
+      console.log(label + ": modern stream selected explicitly; daemon did not advertise it");
+    }
+    const observation = client.observeDiff(modernCompare);
+    const states = [];
+    observation.subscribe({ snapshot: (state) => states.push(state), update: () => {} });
+    const settled = () => states.findLast(({ phase }) => phase !== "loading");
+    const initial = await waitFor("modern snapshot", settled);
+    assert.equal(initial.phase, "ready", JSON.stringify(initial.error));
+    assert.deepEqual(initial.resolved, shas);
+    assert.equal(initial.diffTooLarge, false);
+    compared(initial.files, "after legacy release");
+    const ack = incoming.find(({ type }) => type === "diff.subscribe.response").payload;
+    assert.equal(ack.error, null);
+    assert.equal(ack.subscriptionId, initial.subscriptionId);
+    const frames = incoming.filter(({ slot }) => slot === ack.slot);
+    assert.equal(frames[0].opcode, DiffOpcode.Begin);
+    assert.equal(frames.at(-1).opcode, DiffOpcode.End);
+    const bodies = frames.filter(({ opcode }) => opcode === DiffOpcode.Bodies).flatMap(({ files }) => files);
+    assert.deepEqual(bodies.find(({ path }) => path === empty)?.hunks, []);
+    edit("modern update");
+    const pushed = await waitFor("modern update", () => settled()?.revision > initial.revision && settled());
+    assert.equal(pushed.phase, "ready");
+    compared(pushed.files, "modern update");
+    await observation.release();
+    assert.ok(sent.some(({ type, subscriptionId }) =>
+      type === "subscription.release.request" && subscriptionId === ack.subscriptionId));
+    const control = client.observeDiff(modernCompare);
+    const active = await waitFor("other modern watcher's slot", () => incoming.findLast(({ type, payload }) =>
+      type === "diff.subscribe.response" && payload.subscriptionId !== ack.subscriptionId));
+    assert.equal(active.payload.slot, ack.slot, "Released binary slot was not reused");
+    const explicit = { type: "diff.unsubscribe.request", subscriptionId: active.payload.subscriptionId };
+    socket.send(JSON.stringify({ type: "session", message: explicit }));
+    const barrier = client.observeDiff(modernCompare);
+    const reuse = await waitFor("explicitly released slot", () => incoming.findLast(({ type, payload }) =>
+      type === "diff.subscribe.response" && ![ack.subscriptionId, active.payload.subscriptionId].includes(payload.subscriptionId)));
+    assert.equal(reuse.payload.slot, ack.slot);
+    await control.release();
+    await barrier.release();
+    assert.ok(sent.some(({ type }) => type === "diff.subscribe.request"));
+    const invalid = await client.readDiff({ ...modernCompare, base: { kind: "rev", rev: "absent" } });
+    assert.deepEqual([invalid.phase, invalid.error?.code], ["error", "REF_NOT_FOUND"]);
+    modern.verify();
+  } finally {
+    await modern.client.close();
+  }
+  console.log("PASS: " + label + " SDK checkout status, JSON diff and binary diff lifecycle");
+}
+
+try {
+  for (const path of [home, cwd, plain]) mkdirSync(path, { mode: 0o700 });
+  git("init", "-q", "-b", "main");
+  git("config", "user.email", "fixture@example.invalid");
+  git("config", "user.name", "Fixture");
+  edit("original");
+  git("add", "--", file);
+  git("commit", "-qm", "Fixture");
+  const headSha = git("rev-parse", "HEAD");
+  writeFileSync(join(cwd, empty), "");
+  writeFileSync(join(cwd, opaque), Buffer.from([0, 255]));
+  const providers = Object.fromEntries(["claude", "codex", "copilot", "opencode", "pi", "omp"]
+    .map((name) => [name, { disabled: true }]));
+  writeFileSync(join(home, "config.json"), JSON.stringify({ listen: "127.0.0.1:0", providers }), { mode: 0o600 });
+  daemon = spawn(binary, ["--home", home, "daemon", "run"], { env, cwd, stdio: "ignore" });
+  stopped = new Promise((resolve) => {
+    daemon.once("exit", resolve);
+    daemon.once("error", () => resolve(-1));
+  });
+  await waitFor("fixture daemon endpoint", () => {
+    assert.ok(daemon.pid && daemon.exitCode === null, "Fixture daemon exited");
+    return existsSync(endpoint);
+  }, 120_000);
+  const { listen, pid } = JSON.parse(readFileSync(endpoint, "utf8"));
+  assert.equal(pid, daemon.pid);
+  assert.match(listen, /^127\.0\.0\.1:\d+$/);
+  cli("workspace", "create", cwd);
+  cli("workspace", "create", plain);
+  const credential = readFileSync(join(home, "runtime/local-credential"), "utf8").trim();
+  for (const pin of pins) await checkPin(pin, await loadPin(pin), listen, credential, headSha);
+} finally {
+  if (daemon?.pid && daemon.exitCode === null && daemon.signalCode === null) {
+    daemon.kill("SIGTERM");
+    const forced = setTimeout(() => daemon.kill("SIGKILL"), 5000);
+    await stopped;
+    clearTimeout(forced);
+  }
+  rmSync(fixture, { recursive: true, force: true });
+}

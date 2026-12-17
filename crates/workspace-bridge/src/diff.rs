@@ -71,6 +71,13 @@ struct File {
     status: Option<&'static str>,
 }
 
+impl File {
+    fn sends_body(&self) -> bool {
+        // A full revision needs a body for every text entry, even an empty one.
+        !matches!(self.status, Some("binary" | "too_large"))
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Hunk {
@@ -275,10 +282,10 @@ impl Snapshot {
             begin.byte(u8::from(f.status == Some("binary")));
             begin.uint(f.additions);
             begin.uint(f.deletions);
-            begin.byte(u8::from(!f.hunks.is_empty()));
+            begin.byte(u8::from(f.sends_body()));
         }
         let mut frames = vec![Frame::Binary(begin.0)];
-        for f in self.files.iter().filter(|f| !f.hunks.is_empty()) {
+        for f in self.files.iter().filter(|f| f.sends_body()) {
             let mut body = Writer::new(0x41, slot, revision);
             body.uint(1);
             body.string(&f.path);
