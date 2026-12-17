@@ -583,6 +583,8 @@ fn classify(method: &str) -> Option<Action> {
         | "fs.file.subscribe.request"
         | "fs.file.unsubscribe.request"
         | "checkout.diff.get.request"
+        | "checkout.commits.list.request"
+        | "checkout.commits.file_diff.request"
         | "subscribe_checkout_diff_request"
         | "unsubscribe_checkout_diff_request"
         | "diff.subscribe.request"
@@ -656,6 +658,8 @@ mod tests {
             "host.directory",
             "workspace.inspect",
             "file_download_token_request",
+            "checkout.commits.list.request",
+            "checkout.commits.file_diff.request",
             "agent.status",
             "agent.discover",
         ] {

@@ -12,6 +12,7 @@ mod agent_switch;
 mod attachments;
 mod attention;
 mod change_request_watches;
+mod checkout_scope;
 mod config;
 #[cfg(unix)]
 #[doc(hidden)]
@@ -131,6 +132,7 @@ struct Host {
     token: String,
     desktop_tickets: desktop_tickets::Tickets,
     downloads: downloads::Downloads,
+    history_reads: tokio::sync::Semaphore,
     config: tokio::sync::RwLock<config::Settings>,
     // Under a launch override only, remember the last successfully read listen value.
     reload_lock: Mutex<Option<String>>,
@@ -260,6 +262,7 @@ pub async fn serve_with_policy(
         token,
         desktop_tickets: Default::default(),
         downloads: Default::default(),
+        history_reads: tokio::sync::Semaphore::new(4),
         password_checks: Arc::new(tokio::sync::Semaphore::new(4)),
         password_sessions: watch::channel(config.file_revision.clone()).0,
         config: tokio::sync::RwLock::new(config),

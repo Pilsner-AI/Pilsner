@@ -11780,9 +11780,13 @@
     "capability": "checkout.commits.file_diff.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "crates/workspace-bridge/src/history.rs",
+      "tests/checkout_history_journey.py",
+      "tests/diff_codec.mjs"
+    ]
   },
   {
     "id": "WIRE-296F86F08F51",
@@ -12988,9 +12992,13 @@
     "capability": "checkout.commits.list.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "crates/workspace-bridge/src/history.rs",
+      "tests/checkout_history_journey.py",
+      "tests/diff_codec.mjs"
+    ]
   },
   {
     "id": "WIRE-62C0DA595268",
@@ -15261,9 +15269,13 @@
     "capability": "checkout.commits.list.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "crates/workspace-bridge/src/history.rs",
+      "tests/checkout_history_journey.py",
+      "tests/diff_codec.mjs"
+    ]
   },
   {
     "id": "WIRE-BF122D5AB1CE",
@@ -16441,9 +16453,13 @@
     "capability": "checkout.commits.file_diff.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "crates/workspace-bridge/src/history.rs",
+      "tests/checkout_history_journey.py",
+      "tests/diff_codec.mjs"
+    ]
   },
   {
     "id": "WIRE-F56E05DFA2FF",

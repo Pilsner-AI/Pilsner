@@ -18,6 +18,76 @@ const CONVENTIONAL: [&str; 4] = ["main", "master", "trunk", "develop"];
 const HEADS: &str = "refs/heads/";
 const REMOTES: &str = "refs/remotes/";
 
+/// Read history from an already authorized checkout. Only the saved workspace
+/// descriptor supplies a base; the wire request cannot choose another root.
+pub async fn read(
+    checkout: &Path,
+    blocked: &[PathBuf],
+    base_hint: Option<&str>,
+    file: Option<(&str, &str)>,
+) -> Result<Value> {
+    let cwd = checkout.to_str().context("Invalid checkout path")?;
+    let root = crate::root(std::slice::from_ref(&checkout.to_owned()), blocked, cwd).await?;
+    crate::diff::require_checkout(&root).await?;
+    match file {
+        Some((sha, path)) => Ok(json!({"file":file_diff(&root, blocked, sha, path).await?})),
+        None => list(&root, blocked, base_hint).await,
+    }
+}
+
+async fn file_diff(root: &Path, blocked: &[PathBuf], reference: &str, path: &str) -> Result<Value> {
+    ensure!(allowed(root, blocked, path), "Unavailable commit path");
+    ensure!(
+        reference == "HEAD" || valid_ref(reference),
+        "Invalid commit reference"
+    );
+    let sha = resolve(root, reference).await?;
+    let mut command = vec![
+        "show",
+        "--format=",
+        "--no-show-signature",
+        "--no-notes",
+        "--diff-merges=first-parent",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-color",
+        "--no-relative",
+        "--ignore-submodules=all",
+        "-M",
+        "-l500",
+        &sha,
+    ];
+    // Identify renames before restricting the patch. Otherwise Git reports
+    // the destination as a new file and loses its first-parent context.
+    let mut scan = command.clone();
+    scan.extend(["--name-status", "--diff-filter=R", "-z", "--"]);
+    let renames = git(root, &scan).await?;
+    let mut parts = renames.split_terminator('\0');
+    let mut source = None;
+    while let Some(status) = parts.next() {
+        ensure!(status.starts_with('R'), "Invalid Git rename");
+        let old = parts.next().context("Missing rename source")?;
+        let new = parts.next().context("Missing rename target")?;
+        if new == path {
+            ensure!(allowed(root, blocked, old), "Unavailable rename source");
+            source = Some(format!(":(literal){old}"));
+            break;
+        }
+    }
+    let target = format!(":(literal){path}");
+    command.extend([
+        "--patch",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        "--",
+        &target,
+    ]);
+    if let Some(old) = &source {
+        command.push(old);
+    }
+    crate::diff::commit_file(&git(root, &command).await?, path)
+}
+
 pub(crate) async fn list(
     root: &Path,
     blocked: &[PathBuf],

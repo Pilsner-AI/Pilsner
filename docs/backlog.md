@@ -26,8 +26,8 @@ with procfs. Folder duplication and nonempty deletion require Linux with
 copying symbolic links still need work. Confirm recovery of interrupted
 staging on the supported filesystems.
 
-Git: qualify commit history and single-file patches, remote-aware base
-selection and larger diffs. Verify the installed UI and multi-root
+Git: qualify larger commit histories, multiple remotes on live checkouts
+and patches above the 256 KiB display limit. Verify the installed UI and multi-root
 binary stream routing beyond the two pinned SDK fixtures.
 
 Bundled ACP: qualify Hoplite installation and provisioning on a dedicated

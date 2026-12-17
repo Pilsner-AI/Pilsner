@@ -1,4 +1,5 @@
 //! Short-lived download grants. Only the authenticated WebSocket can issue one.
+use crate::checkout_scope::Scope;
 use crate::{Host, access::Principal, password, wire};
 use anyhow::{Context, Result, ensure};
 use axum::{
@@ -17,7 +18,6 @@ use std::{
     collections::HashMap,
     fmt::Write,
     io,
-    path::PathBuf,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -91,42 +91,7 @@ fn permitted(
     actor.check(host.policy.as_ref(), REQUEST, input)
 }
 
-struct Scope {
-    id: String,
-    root: PathBuf,
-    blocked: Vec<PathBuf>,
-}
-
 impl Scope {
-    async fn resolve(host: &Host, cwd: String, workspace: Option<String>) -> Result<Self> {
-        let home = host.home.clone();
-        host.db
-            .call(move |db| {
-                let selected = match workspace {
-                    Some(id) => db.workspace(&id)?,
-                    None => db
-                        .index_scopes(Some(&cwd), 1)?
-                        .pop()
-                        .context("No active checkout")?,
-                };
-                ensure!(
-                    !selected.archived && selected.cwd == cwd,
-                    "Workspace changed"
-                );
-                let root = PathBuf::from(&cwd);
-                let mut blocked = db.nested_checkout_roots(&root)?;
-                if !wire::managed::is_managed(&home, &selected) {
-                    blocked.push(home);
-                }
-                Ok(Self {
-                    id: selected.id,
-                    root,
-                    blocked,
-                })
-            })
-            .await
-    }
-
     fn input(&self, path: &str) -> Value {
         json!({"type":REQUEST,"cwd":self.root,"path":path,"workspaceId":self.id})
     }

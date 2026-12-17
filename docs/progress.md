@@ -5,6 +5,16 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Git history passed both pinned SDKs and a separate loopback fixture,
+11 bridge tests and strict Clippy (checkout-history-37-01.log). Six
+managed-host tests also passed (managed-checkout-37-01.log). The SDKs
+verified the commit groups, renamed file and first-parent merge patch.
+The independent fixture exercised an initial commit, a divergent base,
+unknown refs, rejected paths, binary-only changes and unregistered roots.
+The native tests cover cached remotes and protected renames. No live
+Git service was contacted. The previous integrated daemon and bridge
+run passed all 119 tests (workspace-wire-36-01.log).
+
 Both pinned SDKs negotiated binary diff subscriptions and consumed
 legacy JSON and binary updates (workspace-wire-36-01.log). Previously
 the SDK rejected a full revision missing the body of an empty text file.

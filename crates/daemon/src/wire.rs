@@ -3,6 +3,7 @@ use crate::access::Origin;
 use crate::dispatch::Discovery;
 mod archive;
 mod attention;
+mod checkout;
 pub(super) mod directory;
 mod directory_live;
 pub(super) mod directory_sync;
@@ -275,6 +276,8 @@ async fn authenticate(
         "uploadedImageAttachments":cfg!(unix),
         "diffSubscription":hello["capabilities"]["binary_chunking_v1"]==true,
         "checkoutDiffAll":true,
+        "commitsList":true,
+        "commitBaseClassification":true,
         "fileByteWrites":true,
         "timelineRewindOperations":hello["capabilities"]["timeline_rewind_operations"]==true,
     });
@@ -1303,6 +1306,16 @@ pub(super) async fn session(
                             continue;
                         }
                         match m["type"].as_str() {
+                            Some(checkout::LIST | checkout::FILE) => {
+                                if !m["requestId"].as_str().is_some_and(|id| !id.is_empty() && id.len()<=512) || text.len()>32*1024 {
+                                    if send(&mut ws, protocol_error(&Value::Null,"Invalid history request")).await.is_err(){break;}
+                                } else if project_requests.len()>=4 {
+                                    if send(&mut ws,checkout::unavailable(m, "Checkout history is busy")).await.is_err(){break;}
+                                } else {
+                                    project_requests.spawn(checkout::history(h.clone(), principal.clone(), m.clone()));
+                                }
+                                continue;
+                            }
                             Some(downloads::REQUEST) => {
                                 let id = &m["requestId"];
                                 if !id.as_str().is_some_and(|id| !id.is_empty() && id.len() <= 512) {

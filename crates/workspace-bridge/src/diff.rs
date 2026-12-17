@@ -653,7 +653,7 @@ async fn default_base(root: &Path) -> Result<String> {
     Err(GitError::Ref.into())
 }
 
-async fn resolve(root: &Path, reference: &str) -> Result<String> {
+pub(crate) async fn resolve(root: &Path, reference: &str) -> Result<String> {
     ensure!(
         !reference.is_empty() && reference.len() <= 512 && !reference.contains('\0'),
         GitError::Ref
@@ -677,13 +677,13 @@ async fn resolve(root: &Path, reference: &str) -> Result<String> {
     Ok(sha.into())
 }
 
-async fn git(root: &Path, args: &[&str]) -> Result<String> {
+pub(crate) async fn git(root: &Path, args: &[&str]) -> Result<String> {
     let (status, output) = git_result(root, args).await?;
     ensure!(status == Some(0), "Git could not complete the comparison");
     Ok(output)
 }
 
-async fn git_result(root: &Path, args: &[&str]) -> Result<(Option<i32>, String)> {
+pub(crate) async fn git_result(root: &Path, args: &[&str]) -> Result<(Option<i32>, String)> {
     let mut command = Command::new("git");
     for (name, _) in std::env::vars_os() {
         if name.to_string_lossy().starts_with("GIT_") {
@@ -723,6 +723,21 @@ async fn git_result(root: &Path, args: &[&str]) -> Result<(Option<i32>, String)>
     })
     .await
     .context("Git comparison took too long")?
+}
+
+pub(crate) fn commit_file(patch: &str, name: &str) -> Result<Value> {
+    ensure!(
+        patch.len() <= 256 * 1024,
+        "Commit file diff exceeds display limit"
+    );
+    let Some(mut file) = parse(patch).into_iter().find(|file| file.path == name) else {
+        return Ok(Value::Null);
+    };
+    if file.status == Some("binary") {
+        return Ok(Value::Null);
+    }
+    file.status = Some("ok");
+    Ok(serde_json::to_value(file)?)
 }
 
 fn parse(patch: &str) -> Vec<File> {

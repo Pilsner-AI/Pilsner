@@ -678,6 +678,23 @@ for binary, directory and relay contracts. The Hub HTTP API is documented in
 crates/hub/README.md. The compatibility ledger records individual frame tests;
 passing one codec case does not qualify every client or the entire workflow.
 
+## Checkout history
+
+`commitsList` and `commitBaseClassification` enable the history view.
+Send `checkout.commits.list.request` with a registered active workspace
+`cwd` and `requestId`. The matching response includes `baseRef` and
+`commits`, with `isOnBase` and `isOnRemote` on each entry. The host uses
+the saved base where available and only local Git refs. It includes up
+to 512 workspace commits and ten context commits starting at the merge
+base. Over-limit requests return an error rather than a partial list.
+
+`checkout.commits.file_diff.request` adds `sha` and a workspace-relative
+`path`. The response contains a first-parent patch, including the source
+of a rename. A missing path or a binary-only change returns a null file
+without an error. Text patches are limited to 256 KiB. Four history reads
+can run on a host at once. Changes to the active registration, exclusions
+or policy during a read invalidate its result.
+
 ## Workspace downloads
 
 An authenticated session sends `file_download_token_request` with

@@ -4,6 +4,7 @@ pub mod download;
 mod files;
 pub use files::image_preview;
 mod git;
+pub mod history;
 
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};

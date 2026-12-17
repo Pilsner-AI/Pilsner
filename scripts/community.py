@@ -37,6 +37,7 @@ ALLOW = [
     "tests/explorer_entries_journey.py",
     "tests/file_download_journey.py",
     "tests/file_watch_journey.py",
+    "tests/checkout_history_journey.py",
     "tests/mcp_workspace_journey.py", "tests/mcp_provider_journey.py", "tests/mcp_scripts_journey.py",
     "tests/mcp_activity_journey.py", "tests/mcp_schedules_journey.py", "tests/mcp_terminal_journey.py",
     "tests/mcp_create_journey.py", "tests/mcp_actions_journey.py", "tests/mcp_workspace_actions_journey.py",
