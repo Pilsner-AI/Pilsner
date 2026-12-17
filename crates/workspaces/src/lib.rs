@@ -13,6 +13,7 @@ pub mod project_icons;
 pub mod remove_tree;
 mod scripts;
 pub mod setup_status;
+pub mod stash;
 
 pub use git::{commit_checkout, suggestion_root};
 
