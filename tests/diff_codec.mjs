@@ -5,18 +5,19 @@ import { randomUUID } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 
 const [binaryArg, depsArg, releaseArg, mainArg, ...flags] = process.argv.slice(2);
 assert.ok(binaryArg && depsArg && releaseArg && mainArg &&
-  flags.every((flag) => ["--require-modern", "--require-history", "--require-stash", "--require-branches"].includes(flag)),
-  "Usage: tests/diff_codec.mjs PILSNER WORKSPACE_WITH_NODE_MODULES PASEO_0_20_1 PASEO_MAIN_PIN [--require-modern] [--require-history] [--require-stash] [--require-branches]");
+  flags.every((flag) => ["--require-modern", "--require-history", "--require-stash", "--require-branches", "--require-base"].includes(flag)),
+  "Usage: tests/diff_codec.mjs PILSNER WORKSPACE_WITH_NODE_MODULES PASEO_0_20_1 PASEO_MAIN_PIN [--require-modern] [--require-history] [--require-stash] [--require-branches] [--require-base]");
 const requireModern = flags.includes("--require-modern");
 const requireHistory = flags.includes("--require-history");
 const requireStash = flags.includes("--require-stash");
 const requireBranches = flags.includes("--require-branches");
+const requireBase = flags.includes("--require-base");
 const pins = [
   ["0.20.1", "ccec0727196aa4790a681349656ac01bdd51100e", resolve(releaseArg)],
   ["main", "78ce8ef31e010c3aaa8045b946b644d2a57e6db1", resolve(mainArg)],
@@ -41,8 +42,8 @@ const opaque = "opaque.bin";
 let daemon;
 let stopped;
 
-function exec(program, args) {
-  return execFileSync(program, args, { env, cwd, encoding: "utf8", timeout: 20_000 }).trim();
+function exec(program, args, timeout = 20_000) {
+  return execFileSync(program, args, { env, cwd, encoding: "utf8", timeout }).trim();
 }
 const git = (...args) => exec("git", args);
 const cli = (...args) => exec(binary, ["--home", home, "--json", ...args]);
@@ -256,6 +257,75 @@ async function checkBranches(label, client, sent, incoming, features) {
   }
 }
 
+async function checkBase(label, client, sent, incoming, features) {
+  assert.equal(features?.workspaceBaseBranch, true, "Daemon did not advertise workspace base branches");
+  const root = join(fixture, label + " base repository");
+  mkdirSync(root, { mode: 0o700 });
+  const run = (...args) => git("-C", root, ...args);
+  const commit = (path, name) => {
+    const at = (...args) => git("-C", path, ...args);
+    writeFileSync(join(path, name + ".txt"), name + "\n");
+    at("add", "--", name + ".txt");
+    at("commit", "-qm", name);
+    return at("rev-parse", "HEAD");
+  };
+  run("init", "-q", "-b", "main");
+  run("config", "user.email", "fixture@example.invalid");
+  run("config", "user.name", "Fixture");
+  const main = commit(root, "main");
+  run("switch", "-qc", "release");
+  const release = commit(root, "release");
+  run("switch", "-q", "main");
+  const local = JSON.parse(cli("workspace", "create", root));
+  const { projectId } = JSON.parse(cli("workspace", "inspect", local.id));
+  const branch = "feature/review";
+  const oldBase = "refs/heads/main";
+  const newBase = "refs/heads/release";
+  const managed = JSON.parse(exec(binary, ["--home", home, "--json", "workspace", "create",
+    "--isolation", "worktree", "--project", projectId, "--new-branch", branch,
+    "--worktree-slug", "base-" + label.replaceAll(".", "-"), "--base", oldBase], 60_000));
+  assert.equal(managed.isolation, "worktree");
+  const inside = relative(home, managed.cwd);
+  assert.ok(inside && !inside.startsWith("..") && join(home, inside) === managed.cwd);
+  const worktree = (...args) => git("-C", managed.cwd, ...args);
+  worktree("merge", "-q", "--ff-only", "release");
+  const feature = commit(managed.cwd, "feature");
+
+  const classify = async (baseRef, releaseOnBase) => {
+    const status = await client.getCheckoutStatus(managed.cwd);
+    assert.deepEqual([status.error, status.currentBranch, status.baseRefExact], [null, branch, baseRef]);
+    const history = await client.listCheckoutCommits(managed.cwd);
+    assert.equal(history.baseRef, baseRef);
+    assert.deepEqual(history.commits.map(({ sha, isOnBase }) => [sha, isOnBase]),
+      [[feature, false], [release, releaseOnBase], [main, true]]);
+  };
+  const set = async (workspaceId, baseRef, accepted) => {
+    const requestId = randomUUID();
+    const result = client.setWorkspaceBaseBranch({ workspaceId, baseRef, requestId });
+    if (accepted) assert.deepEqual(await result, { baseRef });
+    else await assert.rejects(result);
+    assert.ok(sent.some(({ type, requestId: id }) => type === "workspace.base_branch.set.request" && id === requestId));
+    const reply = incoming.find(({ type, payload }) => type === "workspace.base_branch.set.response" &&
+      payload.requestId === requestId)?.payload;
+    assert.deepEqual([reply?.workspaceId, reply?.accepted, reply?.baseRef],
+      [workspaceId, accepted, accepted ? baseRef : null]);
+    if (accepted) assert.equal(reply.error, null);
+    else assert.ok(typeof reply.error === "string" && reply.error.trim());
+  };
+  await classify(oldBase, false);
+  await set(local.id, newBase, false);
+  await set(managed.id, newBase, true);
+  await classify(newBase, true);
+  await set(managed.id, "refs/heads/missing", false);
+  await set(managed.id, "HEAD~1", false);
+  await classify(newBase, true);
+  assert.equal(worktree("branch", "--show-current"), branch);
+  assert.equal(worktree("rev-parse", "HEAD"), feature);
+  assert.equal(worktree("status", "--porcelain"), "");
+  assert.equal(run("branch", "--show-current"), "main");
+  assert.equal(run("rev-parse", "HEAD"), main);
+}
+
 async function waitFor(label, read, timeout = 10_000) {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
@@ -357,7 +427,7 @@ async function checkPin(pin, codec, listen, credential, headSha, history) {
             return;
           }
           const frame = JSON.parse(raw.toString());
-          if (frame.type === "session" && /diff|checkout_status|^checkout\.(commits\.|rename_branch\.|refresh\.)|^stash_|^status$|^subscription\.release/.test(frame.message.type)) {
+          if (frame.type === "session" && /diff|checkout_status|^checkout\.(commits\.|rename_branch\.|refresh\.)|^workspace\.base_branch\.|^stash_|^status$|^subscription\.release/.test(frame.message.type)) {
             validate(WSOutboundMessageSchema, frame);
             incoming.push(frame.message);
           }
@@ -469,6 +539,7 @@ async function checkPin(pin, codec, listen, credential, headSha, history) {
     if (history) await checkHistory(client, history, sent, incoming, serverInfo?.payload.features);
     if (requireStash) await checkStash(label, client, sent, incoming);
     if (requireBranches) await checkBranches(label, client, sent, incoming, serverInfo?.payload.features);
+    if (requireBase) await checkBase(label, client, sent, incoming, serverInfo?.payload.features);
     modern.verify();
   } finally {
     await modern.client.close();
@@ -477,6 +548,7 @@ async function checkPin(pin, codec, listen, credential, headSha, history) {
   if (history) console.log("PASS: " + label + " SDK commit classification, rename and first-parent file diff");
   if (requireStash) console.log("PASS: " + label + " SDK stash list, save and indexed pop");
   if (requireBranches) console.log("PASS: " + label + " SDK branch rename and checkout refresh");
+  if (requireBase) console.log("PASS: " + label + " SDK managed base branch and commit reclassification");
 }
 
 try {
