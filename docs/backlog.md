@@ -20,7 +20,8 @@ are not a percent-complete estimate.
 
 Explorer: qualify the installed desktop and mobile flows. The two pinned
 protocols passed file, folder and download frames. Verify remote delivery
-through SSH and relay and implement downloads beyond Linux x86_64/aarch64
+through SSH and relay beyond the two local session SDK checks. Implement
+downloads beyond Linux x86_64/aarch64
 with procfs. Folder duplication and nonempty deletion require Linux with
 `openat2` and no-replace rename. Other platforms, larger trees and
 copying symbolic links still need work. Confirm recovery of interrupted

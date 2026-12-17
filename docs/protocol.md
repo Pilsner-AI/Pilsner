@@ -715,6 +715,18 @@ Other Git clients can still reorder the reflog.
 
 ## Workspace downloads
 
+On Linux x86_64 and aarch64 with procfs, a client without an HTTP
+endpoint can request a larger read over the session. Negotiate
+`binary_chunking_v1` and send `file_explorer_request` with `mode: "file"`,
+`acceptBinary: true` and an explicit `maxBytes` above 8 MiB. The lower of
+64 MiB and the requested limit applies. The default editor preview limit
+remains 8 MiB. The session owns up to two reads. Each sends FileBegin,
+up to 64 KiB per FileChunk and FileEnd after verifying the final digest.
+The request ID distinguishes interleaved transfers. A matching
+`ifRevision` returns a JSON `notModified` response. On a truncated or
+changed read discard the partial bytes; the error response has the same
+request ID and no FileEnd follows. Disconnect releases the stream.
+
 An authenticated session sends `file_download_token_request` with
 `requestId`, the registered checkout's absolute `cwd` and a relative
 `path`. Its `file_download_token_response` echoes these fields and returns

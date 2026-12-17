@@ -65,7 +65,7 @@ impl<T> Pending<T> {
 
 pub(super) struct Downloads {
     pending: Mutex<Pending<Ticket>>,
-    readers: Arc<Semaphore>,
+    pub(crate) readers: Arc<Semaphore>,
 }
 
 impl Default for Downloads {

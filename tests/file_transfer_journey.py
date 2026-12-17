@@ -159,6 +159,16 @@ def exercise(binary, root, baseline):
         assert result.returncode == 0 and json.loads(result.stdout)["id"], "Fixture workspace registration failed"
         token = (home / "runtime/local-credential").read_text().strip()
 
+        # acceptBinary alone cannot opt a legacy connection into binary frames.
+        with Wire(endpoint["listen"], token, "transfer-legacy") as wire:
+            start(wire, workspace, "legacy", "small.bin")
+            reply = wire.receive("file_explorer_response", "legacy", timeout=DEADLINE)
+            assert reply["error"] is None and reply["file"]["encoding"] == "none"
+            assert reply["file"]["size"] == len(small)
+            start(wire, workspace, "legacy-large", "first.bin")
+            reply = wire.receive("file_explorer_response", "legacy-large", timeout=DEADLINE)
+            assert reply["file"] is None and "large" in reply["error"].lower()
+
         with BinaryWire(endpoint["listen"], token, "transfer-journey") as wire:
             start(wire, workspace, "small", "small.bin")
             collect(wire, {"small": small})

@@ -5,6 +5,23 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+The session transfer passed 126 daemon and bridge tests, strict Clippy,
+and both pinned SDKs (large-transfer-39-01.log). Clients received a
+byte-for-byte match beyond the 8 MiB editor limit. The raw socket test
+read 9 and 10 MiB files concurrently, checked conditional revisions,
+reconnected after a partial read, and truncated a 63 MiB file after
+FileBegin. The daemon rejected the short read without FileEnd and served
+another file on the same socket. A client without binary negotiation
+kept its original JSON behavior (large-transfer-negotiation-39-01.log).
+The integrated tests include checkout policy revocation before stash replay.
+
+In run 49941379209 the browser and private checks passed. The legacy
+packaging builder lost a content digest after compiling the managed
+application. Package recovery recognizes only the two observed missing
+intermediate signatures and rebuilds once without the cache. Seven
+simulated package tests and routing checks passed (legacy-package-recovery-39-01.log).
+This is not a successful container smoke run.
+
 Both pinned SDKs listed, saved and restored a stash at its original Git
 index. The integrated build, strict Clippy and 292 daemon, storage,
 workspaces and bridge tests passed (checkout-stash-38-01.log). Six managed

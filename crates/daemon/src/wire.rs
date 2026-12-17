@@ -8,6 +8,7 @@ pub(super) mod directory;
 mod directory_live;
 pub(super) mod directory_sync;
 mod directory_versions;
+mod file_stream;
 mod finish;
 mod hello;
 mod labels;
@@ -1030,6 +1031,7 @@ pub(super) async fn session(
     };
     let mut terminals: Option<TerminalBridge> = None;
     let mut files = pilsner_workspace_bridge::Session::default();
+    let mut transfers = file_stream::Transfers::default();
     let mut managed_files = pilsner_workspace_bridge::Session::default();
     let mut queues = queue::Queues::default();
     let mut incoming = upload_frames::Uploads::default();
@@ -1077,6 +1079,9 @@ pub(super) async fn session(
         }
         tokio::select! {
             _=stop.changed()=>break,
+            Some(frame)=transfers.next(),if !transfers.idle()=>{
+                if output(&mut ws,frame).await.is_err(){break;}
+            },
             _=password::revoked(&mut password_lease)=>{
                 hello::close(&mut ws, 4401, "Password changed").await;
                 break;
@@ -1648,6 +1653,12 @@ pub(super) async fn session(
                                     json!({"requestId":m["requestId"],"cwd":m["cwd"],"path":m["path"],"mode":m["mode"],
                                         "directory":null,"file":null,"error":"Uploaded image unavailable"})))]);
                             if file_frames(&mut ws,frames).await.is_err(){break;}
+                            continue;
+                        }
+                        if kind=="file_explorer_request" && capabilities["binary_chunking_v1"]==true
+                            && file_stream::requested(m) {
+                            if let Some(frame)=transfers.start(&h,&principal,m,text.len())
+                                && send(&mut ws,frame).await.is_err(){break;}
                             continue;
                         }
                         if kind.starts_with("fs.")||kind.starts_with("diff.")||kind.contains("checkout_diff")||matches!(kind,"file_explorer_request"|"checkout.diff.get.request"|"checkout_commit_request"|"branch_suggestions_request"|"validate_branch_request"|"checkout.worktrees.list.request"|"checkout_switch_branch_request"){

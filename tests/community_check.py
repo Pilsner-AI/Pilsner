@@ -22,6 +22,7 @@ JOURNEYS = (
     "workspace_annotations", "mcp_workspace_journey",
     "explorer_entries_journey",
     "file_download_journey",
+    "file_transfer_journey",
     "file_watch_journey",
     "checkout_history_journey",
     "checkout_stash_journey",

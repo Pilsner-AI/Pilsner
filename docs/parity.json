@@ -299,9 +299,13 @@
     "capability": "binary_chunking_v1",
     "source": "paseo/packages/protocol/src/client-capabilities.ts",
     "target": "transport",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Old and new handshake",
-    "evidence": []
+    "evidence": [
+      "tests/file_transfer_codec.mjs",
+      "tests/file_transfer_journey.py",
+      "crates/daemon/src/wire/file_stream.rs"
+    ]
   },
   {
     "id": "CAP-3F705CCC4191",
@@ -5843,7 +5847,10 @@
     "evidence": [
       "crates/daemon/src/upload_frames.rs",
       "apps/workspace/scripts/contract-uploads.mjs",
-      "apps/workspace/scripts/contract-upload-preview.mjs"
+      "apps/workspace/scripts/contract-upload-preview.mjs",
+      "tests/file_transfer_codec.mjs",
+      "tests/file_transfer_journey.py",
+      "crates/daemon/src/wire/file_stream.rs"
     ]
   },
   {
@@ -5920,7 +5927,10 @@
     "evidence": [
       "crates/daemon/src/upload_frames.rs",
       "apps/workspace/scripts/contract-uploads.mjs",
-      "apps/workspace/scripts/contract-upload-preview.mjs"
+      "apps/workspace/scripts/contract-upload-preview.mjs",
+      "tests/file_transfer_codec.mjs",
+      "tests/file_transfer_journey.py",
+      "crates/daemon/src/wire/file_stream.rs"
     ]
   },
   {
@@ -11148,7 +11158,10 @@
     "test": "Cross-version codec roundtrip",
     "evidence": [
       "apps/workspace/scripts/contract-host.mjs",
-      "apps/workspace/scripts/contract-upload-preview.mjs"
+      "apps/workspace/scripts/contract-upload-preview.mjs",
+      "tests/file_transfer_codec.mjs",
+      "tests/file_transfer_journey.py",
+      "crates/daemon/src/wire/file_stream.rs"
     ]
   },
   {
@@ -11443,7 +11456,10 @@
     "test": "Cross-version codec roundtrip",
     "evidence": [
       "apps/workspace/scripts/contract-host.mjs",
-      "apps/workspace/scripts/contract-upload-preview.mjs"
+      "apps/workspace/scripts/contract-upload-preview.mjs",
+      "tests/file_transfer_codec.mjs",
+      "tests/file_transfer_journey.py",
+      "crates/daemon/src/wire/file_stream.rs"
     ]
   },
   {

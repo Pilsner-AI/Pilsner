@@ -36,6 +36,7 @@ ALLOW = [
     "tests/workspace_annotations.py", "tests/mcp_fixture.py",
     "tests/explorer_entries_journey.py",
     "tests/file_download_journey.py",
+    "tests/file_transfer_journey.py",
     "tests/file_watch_journey.py",
     "tests/checkout_history_journey.py",
     "tests/checkout_stash_journey.py",
