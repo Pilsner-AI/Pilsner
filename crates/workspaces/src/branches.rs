@@ -242,6 +242,104 @@ pub async fn switch(root: &Path, blocked: &[PathBuf], name: &str) -> Result<Bran
     Ok(branch.source)
 }
 
+/// Rename the current local branch without switching or rewriting the checkout.
+/// The caller authorizes the workspace and serializes writes to the repository.
+pub async fn rename_current(root: &Path, blocked: &[PathBuf], name: &str) -> Result<String> {
+    ensure!(
+        !name.is_empty()
+            && name.len() <= 100
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'/'))
+            && !name.starts_with('-')
+            && !name.ends_with('-')
+            && !name.contains("--"),
+        "Invalid branch name"
+    );
+    let blocked: Vec<_> = blocked.iter().map(|path| root.join(path)).collect();
+    git::check_checkout(root, &blocked)
+        .await
+        .map_err(|_| anyhow::anyhow!("Checkout or Git metadata is restricted or unavailable"))?;
+    git::check_branch(root, name)
+        .await
+        .map_err(|_| anyhow::anyhow!("Invalid branch name"))?;
+    git::reject_external_filters(root).await?;
+    let keys = git::git_text(root, &["config", "--null", "--name-only", "--list"])
+        .await
+        .map_err(|_| anyhow::anyhow!("Git configuration is unavailable"))?;
+    ensure!(
+        !keys.split('\0').any(|key| {
+            let key = key.to_ascii_lowercase();
+            (key.starts_with("merge.") && key.ends_with(".driver"))
+                || (key.starts_with("diff.")
+                    && (key.ends_with(".command") || key.ends_with(".textconv")))
+                || matches!(key.as_str(), "diff.external" | "core.alternaterefscommand")
+        }),
+        "Branch rename is unavailable with external Git commands configured"
+    );
+    let previous = current_branch(root).await?;
+    let original_oid = current_oid(root).await?;
+    let git_dir = git::git_text(root, &["rev-parse", "--absolute-git-dir"])
+        .await
+        .map_err(|_| anyhow::anyhow!("Git metadata is unavailable"))?;
+    let git_dir = Path::new(git_dir.trim_end_matches(['\r', '\n']));
+    for marker in [
+        "MERGE_HEAD",
+        "CHERRY_PICK_HEAD",
+        "REVERT_HEAD",
+        "BISECT_START",
+        "rebase-merge",
+        "rebase-apply",
+        "sequencer",
+    ] {
+        match tokio::fs::symlink_metadata(git_dir.join(marker)).await {
+            Ok(_) => anyhow::bail!("Complete or abort the current Git operation before renaming"),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => anyhow::bail!("Git operation state is unavailable"),
+        }
+    }
+    if previous == name {
+        return Ok(previous);
+    }
+    ensure!(
+        current_branch(root).await? == previous && current_oid(root).await? == original_oid,
+        "The current branch changed before it could be renamed"
+    );
+    // Name both refs so a concurrent checkout cannot select a different source.
+    // The non-force form performs the destination check inside Git.
+    git::git_text(root, &["branch", "--move", "--", &previous, name])
+        .await
+        .map_err(|_| {
+            anyhow::anyhow!(
+                "Git could not rename the current branch; the destination may already exist"
+            )
+        })?;
+    let result = current_branch(root).await?;
+    ensure!(
+        result == name && current_oid(root).await? == original_oid,
+        "Git did not confirm the renamed branch"
+    );
+    Ok(result)
+}
+
+async fn current_branch(root: &Path) -> Result<String> {
+    let current = git::git_text(root, &["symbolic-ref", "--quiet", "HEAD"])
+        .await
+        .map_err(|_| anyhow::anyhow!("Cannot rename a branch in detached HEAD state"))?;
+    Ok(current
+        .trim_end_matches(['\r', '\n'])
+        .strip_prefix(HEADS)
+        .filter(|name| !name.is_empty())
+        .context("Git HEAD does not name a local branch")?
+        .to_owned())
+}
+
+async fn current_oid(root: &Path) -> Result<String> {
+    git::git_text(root, &["rev-parse", "--verify", "HEAD^{commit}"])
+        .await
+        .map_err(|_| anyhow::anyhow!("Cannot rename a branch before its first commit"))
+}
+
 pub async fn worktrees(root: &Path) -> Result<serde_json::Value> {
     git::list(root).await
 }
