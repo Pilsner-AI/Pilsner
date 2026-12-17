@@ -108,6 +108,61 @@ impl Store {
         tx.commit()?;
         Ok(ids)
     }
+
+    /// Persist a resolved Git base without changing checkout contents or other metadata.
+    pub fn update_checkout_base(&mut self, target: &Workspace, exact: &str) -> Result<Vec<String>> {
+        ensure!(exact_checkout_base(exact), "invalid exact checkout base");
+        ensure!(
+            target.kind == "worktree" && !target.archived,
+            "managed worktree unavailable"
+        );
+        let tx = self
+            .0
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        ensure!(
+            tx.prepare(
+                "SELECT 1 FROM workspaces WHERE id=?1 AND project_id=?2 AND cwd=?3
+                 AND kind='worktree' AND archived=0"
+            )?
+            .exists(params![target.id, target.project_id, target.cwd])?,
+            "managed worktree unavailable"
+        );
+        ensure!(
+            !tx.prepare(
+                "SELECT 1 FROM workspaces WHERE project_id=?1 AND cwd=?2
+                 AND kind='worktree' AND archived=0 AND json_type(metadata)!='object'"
+            )?
+            .exists(params![target.project_id, target.cwd])?,
+            "invalid managed worktree metadata"
+        );
+        let mut ids = tx
+            .prepare(
+                "UPDATE workspaces SET metadata=json_set(metadata,'$.baseBranch',?3,
+                 '$.updatedAt',strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+                 WHERE project_id=?1 AND cwd=?2 AND kind='worktree' AND archived=0 RETURNING id",
+            )?
+            .query_map(params![target.project_id, target.cwd, exact], |row| {
+                row.get(0)
+            })?
+            .collect::<rusqlite::Result<Vec<String>>>()?;
+        tx.commit()?;
+        ids.sort_unstable();
+        Ok(ids)
+    }
+
+    pub fn checkout_base(&self, workspace_id: &str) -> Result<Option<String>> {
+        self.0
+            .query_row(
+                "SELECT json_extract(metadata,'$.baseBranch') FROM workspaces
+                 WHERE id=?1 AND kind='worktree' AND archived=0
+                 AND json_type(metadata,'$.baseBranch')='text'",
+                [workspace_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(Into::into)
+    }
+
     pub fn reserve_worktree(
         &mut self,
         key: &str,
@@ -153,6 +208,37 @@ impl Store {
             })
             .collect()
     }
+}
+
+fn exact_checkout_base(value: &str) -> bool {
+    if matches!(value.len(), 40 | 64)
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return true;
+    }
+    let tail = value
+        .strip_prefix("refs/heads/")
+        .or_else(|| value.strip_prefix("refs/tags/"))
+        .or_else(|| {
+            value
+                .strip_prefix("refs/remotes/")
+                .filter(|tail| tail.contains('/'))
+        });
+    let Some(tail) = tail else {
+        return false;
+    };
+    value.len() <= 512
+        && !tail.ends_with('.')
+        && !tail.contains("..")
+        && !tail.contains("@{")
+        && !tail
+            .bytes()
+            .any(|b| b.is_ascii_control() || b" ~^:?*[\\".contains(&b))
+        && tail
+            .split('/')
+            .all(|part| !part.is_empty() && !part.starts_with('.') && !part.ends_with(".lock"))
 }
 
 pub(super) fn reserve_worktree(
