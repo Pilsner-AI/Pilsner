@@ -26,8 +26,14 @@ python3 -B scripts/community.py "$work/community" --ref HEAD
     sha256sum --quiet -c SOURCE.sha256
     test ! -e enterprise && test ! -e enterprise-host && test ! -e commercial && test ! -e .git
 )
-if ! docker buildx version >/dev/null 2>&1; then export DOCKER_BUILDKIT=0; fi
-docker build --force-rm --network none -f scripts/ci/Dockerfile.community -t "$image" scripts/ci
+builder_flags=()
+if ! docker buildx version >/dev/null 2>&1; then
+    export DOCKER_BUILDKIT=0
+    # The legacy builder can reuse an intermediate Node copy that another
+    # job removes during the build. Only two cheap offline layers follow FROM.
+    builder_flags+=(--no-cache)
+fi
+docker build "${builder_flags[@]}" --force-rm --network none -f scripts/ci/Dockerfile.community -t "$image" scripts/ci
 source_volume="$tag-source"
 docker volume create "$source_volume" >/dev/null
 source_mount="type=volume,source=$source_volume,target=/source,volume-nocopy"

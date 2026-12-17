@@ -45,7 +45,9 @@ first admitted GET, even if the file or its authorization has changed.
 A browser Origin, when sent, must match the requesting socket's Origin;
 an ordinary attachment navigation can omit it. The host rechecks the
 principal, password lease, active workspace, protected roots and file
-identity before streaming. Password rotation and host shutdown also stop
+identity and full SHA-256 digest before streaming. Each digest pass uses
+a 64 KiB buffer and checks a 30-second deadline between reads. Password
+rotation and host shutdown also stop
 further reads. An already open file can still be edited by other processes.
 
 Uploads are private to the host and authentication authority. Local-owner

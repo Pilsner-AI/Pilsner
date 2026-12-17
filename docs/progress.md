@@ -5,6 +5,17 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Export 63 at eb36dfa passed 670 Rust tests (24 ignored), all 88
+offline journeys and 6,824 checksums (community-63-eb36dfa.log).
+On the separate CI filesystem, the same-size edit test returned an
+unchanged timestamp and file identity. Downloads now compare a SHA-256
+digest at issue and redemption. The full bridge suite, HTTP journey and
+strict Clippy passed, as did a deterministic equal-stamp regression
+that changes the final byte outside the MIME sample (content-download-38-01.log,
+content-stamp-38-01.log). The CI Community job lost an intermediate Docker
+image during the legacy build. That builder now skips the intermediate
+cache for its two offline steps. A runner repeat remains required.
+
 Git history passed both pinned SDKs and a separate loopback fixture,
 11 bridge tests and strict Clippy (checkout-history-37-01.log). Six
 managed-host tests also passed (managed-checkout-37-01.log). The SDKs

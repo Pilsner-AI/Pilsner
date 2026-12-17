@@ -24,6 +24,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M3.09 Large session transfers | In progress | Coordinator and client worker | Exercise large binary downloads on the session-only path, including limits, cancellation and interleaved control replies. |
 | M2.16 Provider wire contracts | Verified locally | Coordinator and catalog worker | Real catalog and usage responses passed both pinned schemas with synthetic sources. See subscription-live-36-01.log. |
 | M9.06 Managed image | In progress | Coordinator | Run 49935855783: other images started; managed runtime apt rejected Debian signatures. Verify the image without weakening package verification. |
+| M0.08, M9.10 Download qualification | In progress | Coordinator | Export 63 passed all 88 journeys. Runner 49941379209 exposed a same-size edit on coarse timestamps and a missing Docker cache image. Content check passed locally. Verify both fixes remotely. |
 | M5.05 Composed Hub routes | Verified locally | Hub worker and coordinator | SQLite and all 21 isolated PostgreSQL cases passed, including grants, exact pairs and replay. CLI and connector passed hub-compose-cli-32-01.log. |
 | M0.08, M9.10 Isolated fixture deadlines | Verified locally | Coordinator | Export 62 at 05e3ee9 passed 664 Rust tests, 86 journeys and 6,818 checksums. |
 | M1.06, M2.17 Daemon password | Verified locally | Coordinator | Hidden PTY, rotation, restart, file replacement, cancellation and competing edits passed. Unix only. See password-conflict-usage-23-01.log. |

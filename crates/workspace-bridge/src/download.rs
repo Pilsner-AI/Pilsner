@@ -72,9 +72,10 @@ mod linux {
         ambient_authority,
         fs::{Dir, OpenOptions, OpenOptionsExt},
     };
+    use sha2::{Digest, Sha256};
     use std::{
         fs::{File, Metadata},
-        io::{ErrorKind, Read},
+        io::{ErrorKind, Read, Seek},
         os::{fd::AsRawFd, unix::fs::MetadataExt},
         path::{Component, Path, PathBuf},
     };
@@ -90,6 +91,7 @@ mod linux {
         cwd: PathBuf,
         path: PathBuf,
         stamp: Stamp,
+        digest: [u8; 32],
     }
 
     #[derive(Clone, PartialEq, Eq)]
@@ -132,8 +134,12 @@ mod linux {
             authorize(roots, blocked, &self.cwd, &self.path)?;
             let source = self.clone();
             let file = tokio::task::spawn_blocking(move || {
-                let (file, current) = open(&source.cwd, &source.path)?;
+                let (mut file, current) = open(&source.cwd, &source.path)?;
                 ensure!(current == source.stamp, "Workspace download file changed");
+                ensure!(
+                    content_digest(&mut file, &current.file)? == source.digest,
+                    "Workspace download contents changed"
+                );
                 Ok::<_, anyhow::Error>(file)
             })
             .await??;
@@ -156,6 +162,7 @@ mod linux {
         authorize(roots, blocked, &cwd, &path)?;
         tokio::task::spawn_blocking(move || {
             let (mut file, stamp) = open(&cwd, &path)?;
+            let digest = content_digest(&mut file, &stamp.file)?;
             let mime_type = mime(&path, &mut file)?;
             ensure!(
                 FileStamp::of(&file.metadata()?)? == stamp.file,
@@ -170,10 +177,41 @@ mod linux {
                 file_name: file_name.into(),
                 mime_type: mime_type.into(),
                 size: stamp.file.size,
-                source: Source { cwd, path, stamp },
+                source: Source {
+                    cwd,
+                    path,
+                    stamp,
+                    digest,
+                },
             })
         })
         .await?
+    }
+
+    // A same-size edit can share both timestamps on a coarse filesystem.
+    // Bind the grant to all bytes, without caching the file or reading past EOF
+    // if another process appends to it during inspection.
+    fn content_digest(file: &mut File, expected: &FileStamp) -> Result<[u8; 32]> {
+        let mut digest = Sha256::new();
+        let mut left = expected.size;
+        let mut block = [0; 64 * 1024];
+        let start = std::time::Instant::now();
+        while left != 0 {
+            ensure!(
+                start.elapsed().as_secs() < 30,
+                "Download inspection timed out"
+            );
+            let n = left.min(block.len() as u64) as usize;
+            file.read_exact(&mut block[..n])?;
+            digest.update(&block[..n]);
+            left -= n as u64;
+        }
+        ensure!(
+            FileStamp::of(&file.metadata()?)? == *expected,
+            "Workspace download file changed"
+        );
+        file.rewind()?;
+        Ok(digest.finalize().into())
     }
 
     fn canonical_grant(cwd: &str) -> Result<PathBuf> {
@@ -201,6 +239,24 @@ mod linux {
             normalized.push(component);
         }
         Ok(normalized)
+    }
+
+    #[tokio::test]
+    async fn equal_timestamps_and_size_do_not_hide_edits_beyond_the_mime_sample() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?;
+        let roots = std::slice::from_ref(&root);
+        let target = root.join("file.bin");
+        let mut contents = vec![1; 128 * 1024];
+        std::fs::write(&target, &contents)?;
+        let mut ticket = inspect(roots, &[], root.to_str().unwrap(), "file.bin").await?;
+        *contents.last_mut().unwrap() = 2;
+        std::fs::write(&target, &contents)?;
+        // Model a low-resolution filesystem deterministically, even on hosts
+        // that expose distinct nanosecond timestamps for the two writes.
+        ticket.source.stamp.file = FileStamp::of(&target.metadata()?)?;
+        assert!(ticket.reopen(roots, &[]).await.is_err());
+        Ok(())
     }
 
     fn authorize(roots: &[PathBuf], blocked: &[PathBuf], cwd: &Path, path: &Path) -> Result<()> {
