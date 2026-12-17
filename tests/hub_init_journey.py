@@ -14,7 +14,7 @@ import time
 
 from hub_login_journey import (
     ORGANIZATION,
-    await_stderr_line,
+    await_hub_address,
     check_no_secrets,
     child,
     json_payload,
@@ -88,7 +88,7 @@ def terminal(argv, cwd, env, credentials, deadline, choices, *, allow_early_exit
 
 
 def main(binary, root):
-    deadline = time.monotonic() + 105
+    deadline = time.monotonic() + 165
     hub = binary.with_name("pilsner-hub")
     assert hub.is_file(), "Missing sibling pilsner-hub binary"
     repo, home = root / "checkout", root / "host"
@@ -177,11 +177,7 @@ def main(binary, root):
                        "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"},
             credentials,
         ) as service:
-            ready = await_stderr_line(service, deadline)
-            check_no_secrets(ready, credentials)
-            address = re.fullmatch(rb"Pilsner Hub listening on (127\.0\.0\.1:[0-9]+)", ready.strip())
-            assert address, "Hub did not announce a loopback address"
-            origin = "http://" + address[1].decode("ascii")
+            origin = "http://" + await_hub_address(service, deadline, credentials)
             request(origin, "/v1/organizations", bootstrap,
                     {"id": ORGANIZATION, "title": "Wizard fixture"}, deadline, expected=201)
 

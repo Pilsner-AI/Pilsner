@@ -21,6 +21,7 @@ from hub_login_journey import (
     ORGANIZATION,
     PROMPT,
     NoRedirect,
+    await_hub_address,
     await_stderr_line,
     check_no_secrets,
     child,
@@ -41,11 +42,7 @@ def hub_server(binary, root, env, credentials, deadline, database, bootstrap, bi
         [binary, "--database", database, "--bind", bind],
         root, {**env, "PILSNER_HUB_BOOTSTRAP_TOKEN": bootstrap}, credentials,
     ) as process:
-        ready = await_stderr_line(process, deadline, timeout=60)
-        check_no_secrets(ready, credentials)
-        match = re.fullmatch(rb"Pilsner Hub listening on (127\.0\.0\.1:[0-9]+)", ready.strip())
-        assert match, "Hub did not announce a loopback address"
-        address = match[1].decode("ascii")
+        address = await_hub_address(process, deadline, credentials)
         yield "http://" + address, address
 
 

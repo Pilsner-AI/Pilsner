@@ -89,10 +89,19 @@ def await_stderr_line(process, deadline, *, stdout_must_be_empty=False, timeout=
     return bytes(line)
 
 
+def await_hub_address(process, deadline, credentials):
+    # Fresh database migrations run before the listener announces its address.
+    ready = await_stderr_line(process, deadline, timeout=60)
+    check_no_secrets(ready, credentials)
+    match = re.fullmatch(rb"Pilsner Hub listening on (127\.0\.0\.1:[0-9]+)", ready.strip())
+    assert match, "Hub did not announce a loopback address"
+    return match[1].decode("ascii")
+
+
 @contextmanager
 def child(args, root, env, credentials):
     with subprocess.Popen(
-        args, cwd=root, env=env, stdin=subprocess.DEVNULL,
+        args, cwd=root, env={"TOKIO_WORKER_THREADS": "2", **env}, stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     ) as process:
         try:
@@ -120,12 +129,7 @@ def start_hub(binary, root, env, credentials, deadline, name):
          "--bind", "127.0.0.1:0"],
         root, {**env, "PILSNER_HUB_BOOTSTRAP_TOKEN": bootstrap}, credentials,
     ) as hub:
-        # A new database must commit its schema before Hub can bind.
-        ready = await_stderr_line(hub, deadline, timeout=60)
-        check_no_secrets(ready, credentials)
-        match = re.fullmatch(rb"Pilsner Hub listening on (127\.0\.0\.1:[0-9]+)", ready.strip())
-        assert match, "Hub did not announce a loopback address"
-        origin = "http://" + match[1].decode("ascii")
+        origin = "http://" + await_hub_address(hub, deadline, credentials)
         request(origin, "/v1/organizations", bootstrap,
                 {"id": ORGANIZATION, "title": "Fixture organization"}, deadline, expected=201)
         request(origin, "/v1/organizations", bootstrap,

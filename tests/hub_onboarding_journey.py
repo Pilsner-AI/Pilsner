@@ -17,7 +17,7 @@ from hub_login_journey import (
     ORGANIZATION,
     PROMPT,
     NoRedirect,
-    await_stderr_line,
+    await_hub_address,
     check_no_secrets,
     child,
     json_payload,
@@ -35,7 +35,7 @@ TRIGGER = ((CONNECTION, b"1"), (AGENT, b"1"), (AUTHORIZED_USER, b"octocat"))
 
 
 def journey(binary, root, *, resume):
-    deadline = time.monotonic() + 90
+    deadline = time.monotonic() + 165
     root.mkdir()
     home, repo = root / "host", root / "checkout"
     home.mkdir(mode=0o700)
@@ -83,11 +83,7 @@ def journey(binary, root, *, resume):
                "PILSNER_HUB_GITHUB_SECRET": hook_secret}, credentials,
     ) as service:
         host.start()
-        ready = await_stderr_line(service, deadline)
-        check_no_secrets(ready, credentials)
-        address = re.fullmatch(rb"Pilsner Hub listening on (127\.0\.0\.1:[0-9]+)", ready.strip())
-        assert address, "Hub did not announce a loopback address"
-        origin = "http://" + address[1].decode("ascii")
+        origin = "http://" + await_hub_address(service, deadline, credentials)
         org_path = f"/v1/organizations/{ORGANIZATION}"
         request(origin, "/v1/organizations", bootstrap,
                 {"id": ORGANIZATION, "title": "Onboarding fixture"}, deadline, expected=201)

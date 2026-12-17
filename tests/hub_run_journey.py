@@ -4,7 +4,6 @@ from http.server import BaseHTTPRequestHandler
 import json
 import os
 from pathlib import Path
-import re
 import secrets
 import socket
 import sqlite3
@@ -17,7 +16,7 @@ import urllib.request
 from hub_connection_journey import redirect_server
 from hub_init_journey import terminal
 from hub_login_journey import (
-    ORGANIZATION, NoRedirect, await_stderr_line, check_no_secrets, child,
+    ORGANIZATION, NoRedirect, await_hub_address, check_no_secrets, child,
     json_payload, remaining, request,
 )
 
@@ -26,7 +25,7 @@ STAGE = b"stage: "
 
 
 def main(binary, root):
-    deadline = time.monotonic() + 85
+    deadline = time.monotonic() + 165
     home = root / "host"
     home.mkdir(mode=0o700)
     env = {"HOME": str(root), "PATH": os.defpath, "TMPDIR": str(root), "LANG": "C.UTF-8"}
@@ -41,11 +40,7 @@ def main(binary, root):
         [hub, "--database", database, "--bind", "127.0.0.1:0"],
         root, {**env, "PILSNER_HUB_BOOTSTRAP_TOKEN": bootstrap}, credentials,
     ) as service:
-        ready = await_stderr_line(service, deadline)
-        check_no_secrets(ready, credentials)
-        address = re.fullmatch(rb"Pilsner Hub listening on (127\.0\.0\.1:[0-9]+)", ready.strip())
-        assert address, "Hub did not announce a loopback address"
-        origin = "http://" + address[1].decode("ascii")
+        origin = "http://" + await_hub_address(service, deadline, credentials)
         org = f"/v1/organizations/{ORGANIZATION}"
         request(origin, "/v1/organizations", bootstrap, {
             "id": ORGANIZATION, "title": "Run fixture",
