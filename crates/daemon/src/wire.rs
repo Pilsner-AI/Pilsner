@@ -1610,6 +1610,17 @@ pub(super) async fn session(mut ws: WebSocket, h: Arc<Host>, upgrade: password::
                             let (session,roots,blocked)=if m["cwd"].as_str().is_some_and(|s|managed.contains(&PathBuf::from(s))){
                                 (&mut managed_files,&managed,&[] as &[PathBuf])
                             }else{(&mut files,&roots,std::slice::from_ref(&h.home))};
+                            let protected;
+                            let blocked = if kind.starts_with("fs.entry.") {
+                                let cwd = PathBuf::from(m["cwd"].as_str().unwrap_or_default());
+                                let Ok(mut nested) = h.db.call(move |db| db.nested_checkout_roots(&cwd)).await else {
+                                    if send(&mut ws,protocol_error(&m["requestId"],"Could not verify workspace boundaries")).await.is_err(){break;}
+                                    continue;
+                                };
+                                nested.extend_from_slice(blocked);
+                                protected = nested;
+                                protected.as_slice()
+                            } else { blocked };
                             if let Some(frames)=h.files.handle(session,roots,blocked,m,capabilities["binary_chunking_v1"]==true).await{
                                 let changed=matches!(kind,"checkout_commit_request"|"checkout_switch_branch_request") && matches!(frames.first(),Some(pilsner_workspace_bridge::Frame::Json(v)) if v["message"]["payload"]["success"]==true);
                                 if file_frames(&mut ws,frames).await.is_err(){break;}

@@ -141,10 +141,7 @@ fn relative(value: &str) -> Result<PathBuf> {
             Component::Normal(segment) => {
                 let segment = segment.to_str().context("Invalid workspace path")?;
                 ensure!(
-                    !segment
-                        .trim_end_matches(['.', ' '])
-                        .eq_ignore_ascii_case(".git")
-                        && !segment.contains(':'),
+                    !pilsner_workspaces::reserved_entry(segment) && !segment.contains(':'),
                     "Workspace path uses reserved metadata"
                 );
                 result.push(segment);

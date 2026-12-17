@@ -15,8 +15,16 @@ bounded polling interval, such as two seconds, to report changes. Pass fresh
 grants on each call. `Session::release` handles the shared release command;
 dropping a session releases all of its subscriptions.
 
-File content is bounded to 8 MiB. Directory duplication and recursive deletion,
-upload and HTTP download tickets are outside this bridge. Git diffs use
+Editor file content is bounded to 8 MiB. On Linux the explorer can duplicate
+a folder and delete a nonempty folder. Both operations reject links, special
+files, nested mounts, private staging paths and Git metadata, with a depth
+limit of 32 and a 10,000-entry budget. Copies also have a 128 MiB budget
+and publish under the first free sibling name (`folder copy`, `folder copy 2`,
+and so on) without replacing another entry. Other platforms retain file
+operations and empty-folder deletion. The host supplies nested project and
+workspace roots, including archived registrations, as protected paths.
+
+Git diffs use
 bounded read-only commands, suppress external diff and text conversion drivers,
 and refuse worktree diffs when the repository config defines a content filter.
 Diff output is plain text; binary files are identified without text hunks.

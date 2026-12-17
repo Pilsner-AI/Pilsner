@@ -34,6 +34,7 @@ ALLOW = [
     "tests/prompt_journey.py", "tests/prompt_provider.py",
     "tests/wait_cli_journey.py", "tests/send_cli_journey.py", "tests/agent_attach_cli_journey.py",
     "tests/workspace_annotations.py", "tests/mcp_fixture.py",
+    "tests/explorer_entries_journey.py",
     "tests/mcp_workspace_journey.py", "tests/mcp_provider_journey.py", "tests/mcp_scripts_journey.py",
     "tests/mcp_activity_journey.py", "tests/mcp_schedules_journey.py", "tests/mcp_terminal_journey.py",
     "tests/mcp_create_journey.py", "tests/mcp_actions_journey.py", "tests/mcp_workspace_actions_journey.py",

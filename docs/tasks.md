@@ -15,9 +15,10 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M2.11, M2.13 Muse approvals | Verified locally | Coordinator and runtime worker | One-use actions, stage rollover, rejection, permission scope and history redaction. See muse-permit-host-32-01.log. |
 | M2.11, M2.12 Muse images | Verified locally | Image worker and coordinator | Mixed image turn, image-only resume, early SVG rejection and private history passed. See native-images-31-01.log. |
 | M2.08, M2.11 Goose and Hermes | Verified locally | Coordinator and provider workers | Opt-in model namespaces, provider-first selection, restart and legacy Hermes modes passed. See bundled-final-33-01.log. |
-| M3.09 Explorer folders | In progress | Coordinator and workspace workers | Verify copy naming and contents, nonempty deletion, protected descendants, collisions and cleanup across the graphical protocol. |
+| M3.09 Explorer folders | Verified locally | Coordinator and workspace workers | Linux graphical copy, nonempty deletion, collision handling and active/archived nested workspace protection passed. See explorer-wire-34-01.log. |
+| M3.09 Browser downloads | In progress | Coordinator and workspace workers | Match file download ticket and HTTP contracts with revocation, bounds, safe filenames and single-use retrieval. |
 | M5.05 Composed Hub routes | Verified locally | Hub worker and coordinator | SQLite and all 21 isolated PostgreSQL cases passed, including grants, exact pairs and replay. CLI and connector passed hub-compose-cli-32-01.log. |
-| M0.08, M9.10 Isolated fixture deadlines | In progress | Coordinator | GitHub 49931598726 hit the enrollment fixture deadline. Export 60 failed at stop confirmation. Both passed focused reruns; verify a fresh export and CI. |
+| M0.08, M9.10 Isolated fixture deadlines | In progress | Coordinator | CI Community passed on 6b1006d. Export 61 hit the Hub wizard's startup deadline. Five journeys passed after sharing the Hub listener check. Verify a fresh export. |
 | M1.06, M2.17 Daemon password | Verified locally | Coordinator | Hidden PTY, rotation, restart, file replacement, cancellation and competing edits passed. Unix only. See password-conflict-usage-23-01.log. |
 | M2.08 ACP effort selector | Verified locally | Coordinator | Discover and set the advertised level while preserving older toggle requests. See daemon-password-integration-23-02.log. |
 | M2.16 MiniMax quota | Verified locally | Coordinator | Consumed counters, missing plan and output redaction passed synthetic native fixtures and CLI checks. |
@@ -27,7 +28,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M2.16 OpenCode Go and OpenRouter | Verified locally | Coordinator | Fractional usage, fallback and separate credit and key projections passed with synthetic responses. |
 | M4.01 Manual Git schedules | Verified locally | Coordinator | Late receipt and restart replay retained a single invocation. See onboarding-schedule-25-01.log. |
 | M9.10 Community export | Verified locally | Coordinator | Export 59 at 72a3bb1 passed 622 Rust tests, 81 offline journeys and 6,794 source checksums. |
-| M0.08 GitHub Actions | In progress | Coordinator | All ten jobs passed in 49927340018 at 7125846. Follow 49931598726 for upload maintenance and native Muse at 657b173. |
+| M0.08 GitHub Actions | In progress | Coordinator | Community and core passed in 49935855783 at 6b1006d. Check the remaining jobs and the next integrated build. |
 | M2.17 Single-agent deletion | Verified locally | Coordinator | Local owner grants, live and replayed removal, heartbeat references, queued/active work and operation keys. See delete-receipts-26-01.log. |
 | M2.14 Codex history | Verified locally | Coordinator | Up to six public summaries with ordered IDs and part boundaries. Concurrent import and divergent reload passed, history-journeys-24-01.log. |
 | M2.14, M3.07 Shared checkout selection | Verified locally | Coordinator | A third session attached to the selected one of two workspaces with matching directories in Chrome. See workspace-scope-chrome-24-01.log. |

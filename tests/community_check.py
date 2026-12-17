@@ -20,6 +20,7 @@ JOURNEYS = (
     "daemon_reload_cli_journey", "daemon_lifecycle_cli_journey", "workspace_setup_cli_journey",
     "onboard_cli_journey",
     "workspace_annotations", "mcp_workspace_journey",
+    "explorer_entries_journey",
     "mcp_scripts_journey", "script_cli_journey", "mcp_provider_journey", "mcp_activity_journey",
     "mcp_schedules_journey", "mcp_terminal_journey", "prompt_journey",
     "wait_cli_journey", "send_cli_journey", "agent_attach_cli_journey",

@@ -49,17 +49,21 @@ fn decode<T: DeserializeOwned>(args: Value) -> Result<T> {
     serde_json::from_value(args).context("invalid workspace arguments")
 }
 
+/// Live and interrupted folder operations have private staging directories.
+pub fn reserved_entry(name: &str) -> bool {
+    name.trim_end_matches(['.', ' '])
+        .eq_ignore_ascii_case(".git")
+        || name.starts_with(".pilsner-copy-")
+        || name.starts_with(".pilsner-remove-")
+}
+
 fn relative(path: &Path, allow_root: bool) -> Result<PathBuf> {
     let mut relative = PathBuf::new();
     for component in path.components() {
         match component {
             Component::Normal(segment) => {
                 let text = segment.to_string_lossy();
-                if text
-                    .trim_end_matches(['.', ' '])
-                    .eq_ignore_ascii_case(".git")
-                    || (cfg!(windows) && text.contains(':'))
-                {
+                if reserved_entry(&text) || (cfg!(windows) && text.contains(':')) {
                     bail!("workspace path addresses reserved metadata");
                 }
                 relative.push(segment);

@@ -18,6 +18,12 @@ are not a percent-complete estimate.
 | M8 | Connect independent automatic fulfillment, customer onboarding/recovery and invoice workflows. Verify paid revisions and machine replacement across offline installations, Stripe test mode and end-to-end renewal/cancellation. No live purchases. |
 | M9 | Run all performance and durability gates, native OS/device qualification and signed update rehearsal. Close remaining parity and licensing evidence; verify the chosen glass branding, confirm pricing, seller and distribution before publishing. |
 
+Explorer: verify pinned request and response codecs and native desktop
+behavior. Folder duplication and nonempty deletion require Linux with
+`openat2` and no-replace rename. Other platforms, larger trees and
+copying symbolic links still need work. Confirm recovery of interrupted
+staging on the supported filesystems.
+
 Bundled ACP: qualify Hoplite installation and provisioning on a dedicated
 test workspace. Qualify Goose configured inventory, switching and native
 model fallback on a vendor CLI. Verify Hermes legacy aliases, terminal

@@ -1,5 +1,22 @@
 # Recovery
 
+## Interrupted explorer operations
+
+On Linux, duplicating a directory prepares a private sibling under
+`.pilsner-copy-*` before publishing the copy. A crash may leave a partial
+copy there. The original is not moved. A folder deletion first isolates
+the directory under `.pilsner-remove-*` after inspecting its contents.
+If cleanup is interrupted, `tree/` contains what remains and `entry` may
+hold a file that was being checked. This is not an undo history.
+
+Stop edits and the daemon, back up the parent directory including hidden
+entries, and inspect the staging folder locally. Restore remaining files
+into a fresh directory for comparison. Never replace an entry recreated
+at the old path. The explorer hides these staging names and never sweeps
+them on retry. Recover already removed files from a workspace backup.
+
+## Host database
+
 `pilsner --json daemon backup` takes a consistent snapshot of the local
 host database while the daemon is running or stopped. Keep the returned
 file in private storage. The host also saves an automatic snapshot in

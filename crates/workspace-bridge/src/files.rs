@@ -442,6 +442,26 @@ async fn entry(
     let root = root(roots, blocked, cwd).await?;
     let target = relative(path)?;
     permit(&root, &target, blocked)?;
+    let directory = if kind == "fs.entry.create.request" {
+        false
+    } else {
+        ensure!(
+            !target.as_os_str().is_empty(),
+            "Cannot change the workspace root"
+        );
+        let meta = stat(&root, &target)?;
+        ensure!(
+            meta.is_file() || meta.is_dir(),
+            "Unsupported workspace entry"
+        );
+        ensure!(
+            !blocked
+                .iter()
+                .any(|base| base.starts_with(root.join(&target))),
+            "Entry contains a protected directory"
+        );
+        meta.is_dir()
+    };
     match kind {
         "fs.entry.create.request" => {
             let created = relative(string(m, "parentPath")?)?.join(name(string(m, "name")?)?);
@@ -463,14 +483,20 @@ async fn entry(
             ensure!(
                 !blocked
                     .iter()
-                    .any(|base| base.starts_with(root.join(&target))),
-                "Directory contains a restricted path"
+                    .any(|base| base.starts_with(root.join(&renamed))),
+                "Destination contains a protected directory"
             );
             pilsner_workspaces::execute(&root, "file.rename", json!({"from":target,"to":renamed}))
                 .await?;
             Ok(Some(client_path(&renamed)))
         }
         "fs.entry.duplicate.request" => {
+            if directory {
+                let copied =
+                    pilsner_workspaces::duplicate::duplicate_directory(&root, &target, blocked)
+                        .await?;
+                return Ok(Some(client_path(&copied)));
+            }
             let data = read(&root, &target, MAX_BYTES).await?;
             let stem = target
                 .file_stem()
@@ -509,16 +535,15 @@ async fn entry(
             }
             anyhow::bail!("No available file name")
         }
-        _ => {
-            ensure!(
-                !blocked
-                    .iter()
-                    .any(|base| base.starts_with(root.join(&target))),
-                "Directory contains a restricted path"
-            );
+        "fs.entry.delete.request" => {
+            if cfg!(target_os = "linux") && directory {
+                pilsner_workspaces::remove_tree::remove_directory(&root, &target, blocked).await?;
+                return Ok(None);
+            }
             pilsner_workspaces::execute(&root, "file.remove", json!({"path":target})).await?;
             Ok(None)
         }
+        _ => anyhow::bail!("Unknown entry operation"),
     }
 }
 

@@ -240,6 +240,17 @@ pub fn execute(root: &Path, action: &str, args: Value) -> Result<Value> {
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                 Err(error) => return Err(error.into()),
             }
+            // If another writer creates a destination after the preflight,
+            // the final rename must leave it intact.
+            #[cfg(target_os = "linux")]
+            rustix::fs::renameat_with(
+                &source,
+                &source_leaf,
+                &target,
+                &destination_leaf,
+                rustix::fs::RenameFlags::NOREPLACE,
+            )?;
+            #[cfg(not(target_os = "linux"))]
             source.rename(source_leaf, &target, destination_leaf)?;
             Ok(json!({"ok":true}))
         }

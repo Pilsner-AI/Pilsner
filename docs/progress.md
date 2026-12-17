@@ -1,9 +1,24 @@
 # Integration evidence
 
-Development snapshot: 2026-12-16 UTC. The repository is a working development
+Development snapshot: 2026-12-17 UTC. The repository is a working development
 build. Do not describe it as release-qualified. See backlog.md for remaining gates.
 
 ## What has run
+
+The Linux explorer passed 276 Rust tests, strict Clippy and the locked
+build (folder-integration-34-01.log). The final private-stage guards passed
+52 workspace and bridge tests plus explorer, workspace, project and upload
+journeys (explorer-wire-34-01.log). The WebSocket fixture failed at the
+missing directory copy on the baseline. It now copies nested files and
+dotfiles, preserves siblings, removes a nonempty copy and refuses operations
+on protected parents even after the nested workspace is archived.
+
+GitHub's Community and core jobs passed at 6b1006d (49935855783).
+The separate local export 61 passed Hub connection but stopped at the
+setup wizard's 12-second wait for the initial Hub schema. Five Hub journeys
+now share the 60-second listener deadline and passed on that same binary
+(hub-setup-startup-34-01.log). The shorter interactive prompt deadline is
+unchanged. This is not an independent full pass for export 61.
 
 At e018947 the locked build, formatting, strict Clippy and 286 Rust tests
 passed (bundled-final-33-01.log). Eight integrated journeys exercised the

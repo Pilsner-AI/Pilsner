@@ -81,6 +81,7 @@ case "$mode" in
         python3 -B tests/send_cli_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/agent_attach_cli_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/workspace_annotations.py "$PWD/target/debug/pilsner"
+        python3 -B tests/explorer_entries_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/mcp_workspace_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/mcp_provider_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/mcp_scripts_journey.py "$PWD/target/debug/pilsner"

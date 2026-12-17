@@ -294,12 +294,8 @@ mod linux {
     }
 
     fn check_name(name: &std::ffi::OsStr) -> Result<()> {
-        let text = name.to_string_lossy();
         ensure!(
-            !text
-                .trim_end_matches(['.', ' '])
-                .eq_ignore_ascii_case(".git")
-                && !text.starts_with(PREFIX),
+            !crate::reserved_entry(&name.to_string_lossy()),
             "directory includes reserved metadata"
         );
         Ok(())

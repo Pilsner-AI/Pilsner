@@ -271,6 +271,22 @@ impl Store {
         Ok(q.query_map([], records::project)?
             .collect::<rusqlite::Result<_>>()?)
     }
+    /// Archived workspaces still own their files. A folder operation in
+    /// a parent checkout must not move or remove a nested registration.
+    pub fn nested_checkout_roots(&self, root: &Path) -> Result<Vec<std::path::PathBuf>> {
+        let mut statement = self
+            .0
+            .prepare("SELECT root FROM projects UNION SELECT cwd FROM workspaces")?;
+        let mut rows = statement.query([])?;
+        let mut paths = Vec::new();
+        while let Some(row) = rows.next()? {
+            let path = Path::new(row.get_ref(0)?.as_str()?);
+            if path != root && path.starts_with(root) {
+                paths.push(path.to_owned());
+            }
+        }
+        Ok(paths)
+    }
     pub fn project(&self, id: &str) -> Result<Project> {
         self.0
             .query_row("SELECT * FROM projects WHERE id=?1", [id], records::project)
