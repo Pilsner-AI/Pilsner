@@ -13,15 +13,24 @@ COPY enterprise/ enterprise/
 COPY enterprise-host/ enterprise-host/
 RUN cargo build --locked --release --manifest-path enterprise-host/Cargo.toml
 
-FROM ${DEBIAN_IMAGE} AS managed-host
-RUN apt-get update && apt-get install --yes --no-install-recommends ca-certificates curl libssl3 git openssh-client tini \
+# Keep the signed runtime layers identical to the Community host. Both
+# builds can reuse them even when only the Rust applications have changed.
+FROM ${DEBIAN_IMAGE} AS common
+RUN apt-get update && apt-get install --yes --no-install-recommends ca-certificates curl libssl3 tini \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 pilsner && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin pilsner \
     && install -d -m 0700 -o 10001 -g 10001 /var/lib/pilsner
-COPY --from=build /src/target/release/pilsner /src/target/release/pilsner-terminal-worker /src/enterprise-host/target/release/pilsner-managed-host /usr/local/bin/
 COPY --from=build /src/LICENSE /src/LICENSE-APACHE /src/NOTICE /usr/share/doc/pilsner/
-ENV HOME=/var/lib/pilsner PILSNER_HOME=/var/lib/pilsner
+ENV HOME=/var/lib/pilsner
 USER 10001:10001
-EXPOSE 7878
 ENTRYPOINT ["/usr/bin/tini", "-g", "--"]
+
+FROM common AS managed-host
+USER root
+RUN apt-get update && apt-get install --yes --no-install-recommends git openssh-client \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=build /src/target/release/pilsner /src/target/release/pilsner-terminal-worker /src/enterprise-host/target/release/pilsner-managed-host /usr/local/bin/
+USER 10001:10001
+ENV PILSNER_HOME=/var/lib/pilsner
+EXPOSE 7878
 CMD ["pilsner-managed-host", "--home", "/var/lib/pilsner", "--deployment", "/run/pilsner/deployment.json"]
