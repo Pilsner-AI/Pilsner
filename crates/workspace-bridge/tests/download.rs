@@ -3,7 +3,7 @@
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
 
-use pilsner_workspace_bridge::download::inspect;
+use pilsner_workspace_bridge::download::{inspect, open_transfer};
 use std::{fs, os::unix::fs::symlink};
 use tokio::io::AsyncReadExt;
 
@@ -139,5 +139,86 @@ async fn redemption_rechecks_grants_and_refuses_edits_and_replacements() -> anyh
     fs::rename(&target, root.join("old"))?;
     symlink("old", &target)?;
     assert!(ticket.reopen(&roots, &[]).await.is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn transfer_rewinds_and_hashes_the_full_utf8_stream() -> anyhow::Result<()> {
+    use sha2::{Digest, Sha256};
+
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().canonicalize()?;
+    let roots = std::slice::from_ref(&root);
+    let cwd = root.to_str().unwrap();
+    let mut data = vec![b'a'; 64 * 1024 - 3];
+    data.extend_from_slice("\u{1f642} crosses the read boundary\n".as_bytes());
+    fs::create_dir(root.join("nested"))?;
+    fs::write(root.join("nested/note"), &data)?;
+    let mut transfer = open_transfer(roots, &[], cwd, "./nested//note", data.len() as u64).await?;
+    assert_eq!(transfer.path, "nested/note");
+    assert_eq!(transfer.file_name, "note");
+    assert_eq!(transfer.size, data.len() as u64);
+    assert_eq!(transfer.mime_type, "text/plain");
+    assert!(transfer.is_text);
+    assert!(chrono::DateTime::parse_from_rfc3339(&transfer.modified_at).is_ok());
+    assert_eq!(
+        transfer.revision,
+        format!(
+            "sha256:{}",
+            base16ct::lower::encode_string(&Sha256::digest(&data))
+        )
+    );
+    let mut read = Vec::new();
+    transfer.file.read_to_end(&mut read).await?;
+    assert_eq!(read, data);
+
+    let error = open_transfer(roots, &[], cwd, "nested/note", data.len() as u64 - 1)
+        .await
+        .err()
+        .expect("oversized transfer must fail");
+    assert_eq!(error.to_string(), "File is too large to display");
+    Ok(())
+}
+
+#[tokio::test]
+async fn transfer_checks_the_tail_for_invalid_utf8_and_nuls_and_rejects_aliases()
+-> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().canonicalize()?;
+    let roots = std::slice::from_ref(&root);
+    let cwd = root.to_str().unwrap();
+    let mut data = vec![b'a'; 128 * 1024];
+    for suffix in [&[0][..], &[0xff][..], &[0xf0, 0x9f][..]] {
+        data.extend_from_slice(suffix);
+        fs::write(root.join("no-extension"), &data)?;
+        let transfer = open_transfer(roots, &[], cwd, "no-extension", data.len() as u64).await?;
+        assert!(!transfer.is_text, "{suffix:?}");
+        assert_eq!(transfer.mime_type, "application/octet-stream");
+        data.truncate(data.len() - suffix.len());
+    }
+    symlink("no-extension", root.join("alias"))?;
+    assert!(
+        open_transfer(roots, &[], cwd, "alias", 1024 * 1024)
+            .await
+            .is_err()
+    );
+    assert!(
+        open_transfer(
+            roots,
+            &[root.join("no-extension")],
+            cwd,
+            "no-extension",
+            1024 * 1024
+        )
+        .await
+        .is_err()
+    );
+
+    fs::File::create(root.join("oversized"))?.set_len(64 * 1024 * 1024 + 1)?;
+    let error = open_transfer(roots, &[], cwd, "oversized", u64::MAX)
+        .await
+        .err()
+        .expect("hard transfer ceiling");
+    assert_eq!(error.to_string(), "File is too large to display");
     Ok(())
 }

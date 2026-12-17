@@ -9,7 +9,7 @@ use std::path::PathBuf;
     target_os = "linux",
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
-pub use linux::inspect;
+pub use linux::{inspect, open_transfer};
 
 #[cfg(not(all(
     target_os = "linux",
@@ -22,6 +22,33 @@ pub async fn inspect(
     _path: &str,
 ) -> Result<Download> {
     anyhow::bail!("Workspace downloads are unavailable on this platform")
+}
+
+#[cfg(not(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+)))]
+pub async fn open_transfer(
+    _roots: &[PathBuf],
+    _blocked: &[PathBuf],
+    _cwd: &str,
+    _path: &str,
+    _max: u64,
+) -> Result<Transfer> {
+    anyhow::bail!("Workspace file streaming is unavailable on this platform")
+}
+
+/// Checked metadata and a reader positioned at the first byte. Stream at
+/// most size bytes, and compare a digest of the delivered bytes to revision.
+pub struct Transfer {
+    pub file: tokio::fs::File,
+    pub size: u64,
+    pub mime_type: String,
+    pub modified_at: String,
+    pub revision: String,
+    pub is_text: bool,
+    pub file_name: String,
+    pub path: String,
 }
 
 #[derive(Clone)]
@@ -65,13 +92,14 @@ impl Download {
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
 mod linux {
-    use super::Download;
+    use super::{Download, Transfer};
     use anyhow::{Context, Result, bail, ensure};
     use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
     use cap_std::{
         ambient_authority,
         fs::{Dir, OpenOptions, OpenOptionsExt},
     };
+    use chrono::{DateTime, SecondsFormat, Utc};
     use sha2::{Digest, Sha256};
     use std::{
         fs::{File, Metadata},
@@ -186,6 +214,105 @@ mod linux {
             })
         })
         .await?
+    }
+
+    pub async fn open_transfer(
+        roots: &[PathBuf],
+        blocked: &[PathBuf],
+        cwd: &str,
+        path: &str,
+        max: u64,
+    ) -> Result<Transfer> {
+        let cwd = canonical_grant(cwd)?;
+        let path = crate::relative(path)?;
+        ensure!(
+            path.components().count() <= MAX_COMPONENTS && !path.as_os_str().is_empty(),
+            "Workspace transfer path is invalid"
+        );
+        authorize(roots, blocked, &cwd, &path)?;
+        tokio::task::spawn_blocking(move || {
+            let (mut file, stamp) = open(&cwd, &path)?;
+            ensure!(
+                stamp.file.size <= max.min(64 * 1024 * 1024),
+                "File is too large to display"
+            );
+            let (digest, is_text) = transfer_metadata(&mut file, &stamp.file)?;
+            let (_, current) = open(&cwd, &path)?;
+            ensure!(
+                current == stamp,
+                "Workspace file changed while preparing the transfer"
+            );
+            let mime_type = match mime_guess::from_path(&path).first_raw() {
+                None | Some("application/octet-stream") if is_text => "text/plain",
+                Some(mime) => mime,
+                None => "application/octet-stream",
+            };
+            let (seconds, nanos) = stamp.file.modified;
+            let modified_at = DateTime::<Utc>::from_timestamp(seconds, nanos.try_into()?)
+                .context("Invalid workspace file timestamp")?
+                .to_rfc3339_opts(SecondsFormat::Nanos, true);
+            let file_name = path
+                .file_name()
+                .and_then(|leaf| leaf.to_str())
+                .context("Missing workspace transfer file name")?;
+            Ok(Transfer {
+                file: tokio::fs::File::from_std(file),
+                size: stamp.file.size,
+                mime_type: mime_type.into(),
+                modified_at,
+                revision: format!("sha256:{}", base16ct::lower::encode_string(&digest)),
+                is_text,
+                file_name: file_name.into(),
+                path: crate::client_path(&path),
+            })
+        })
+        .await?
+    }
+
+    fn transfer_metadata(file: &mut File, expected: &FileStamp) -> Result<([u8; 32], bool)> {
+        const CHUNK: usize = 64 * 1024;
+        let start = std::time::Instant::now();
+        let mut hash = Sha256::new();
+        let mut left = expected.size;
+        let mut block = [0; CHUNK + 3];
+        let mut carry = 0;
+        let mut text = true;
+        while left > 0 {
+            ensure!(
+                start.elapsed().as_secs() < 30,
+                "Workspace file inspection timed out"
+            );
+            let n = left.min(CHUNK as u64) as usize;
+            let end = carry + n;
+            file.read_exact(&mut block[carry..end])?;
+            hash.update(&block[carry..end]);
+            left -= n as u64;
+
+            if text && !block[..end].contains(&0) {
+                carry = match std::str::from_utf8(&block[..end]) {
+                    Ok(_) => 0,
+                    Err(error) if error.error_len().is_none() => {
+                        // Keep only the unfinished character for the next read.
+                        let start = error.valid_up_to();
+                        block.copy_within(start..end, 0);
+                        end - start
+                    }
+                    Err(_) => {
+                        text = false;
+                        0
+                    }
+                };
+            } else {
+                text = false;
+                carry = 0;
+            }
+        }
+        ensure!(
+            FileStamp::of(&file.metadata()?)? == *expected,
+            "Workspace file changed while preparing the transfer"
+        );
+        file.rewind()?;
+        Ok((hash.finalize().into(), text && carry == 0))
     }
 
     // A same-size edit can share both timestamps on a coarse filesystem.
