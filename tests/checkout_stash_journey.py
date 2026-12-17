@@ -5,6 +5,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
 import tempfile
 from uuid import uuid4
@@ -59,8 +60,8 @@ def exercise(binary, root, expect_unsupported):
         assert proc.returncode == 0, (args, proc.stderr)
         return json.loads(proc.stdout)
 
-    def request(wire, action, cwd=workspace, ok=True, **fields):
-        request_id = str(uuid4())
+    def request(wire, action, cwd=workspace, ok=True, request_id=None, **fields):
+        request_id = request_id or str(uuid4())
         method = f"stash_{action}"
         wire.send(method + "_request", cwd=str(cwd), requestId=request_id, **fields)
         if expect_unsupported:
@@ -81,7 +82,7 @@ def exercise(binary, root, expect_unsupported):
             error = reply["error"]
             assert error["code"] in {"NOT_ALLOWED", "NOT_GIT_REPO", "MERGE_CONFLICT", "UNKNOWN"}, reply
             assert error["message"].strip(), reply
-        return reply.get("entries")
+        return reply.get("entries") if action == "list" else reply["error"]
 
     def stashes(cwd=workspace):
         return git("stash", "list", "--format=%H", cwd=cwd).splitlines()
@@ -112,10 +113,14 @@ def exercise(binary, root, expect_unsupported):
             put(tracked, "first tracked change")
             git("add", "--", "tracked.txt")
             untracked.write_bytes(b"\x00\xfffirst untracked bytes")
-            request(wire, "save", branch="  feature/older  ")
+            saved = str(uuid4())
+            request(wire, "save", branch="  feature/older  ", request_id=saved)
             assert tracked.read_text() == "base\n" and not untracked.exists()
             older, = stashes()
             put(tracked, "manual git stash")
+            request(wire, "save", branch="  feature/older  ", request_id=saved)
+            request(wire, "save", branch="different", request_id=saved, ok=False)
+            assert stashes() == [older] and tracked.read_text() == "manual git stash\n"
             git("stash", "push", "--quiet", "-m", "manual fixture")
             manual, _ = stashes()
             put(tracked, "stash side of conflict")
@@ -136,7 +141,10 @@ def exercise(binary, root, expect_unsupported):
                 assert (outside / "tracked.txt").read_text() == "unregistered change\n"
                 assert stashes() == [newer, manual, older] and not git("status", "--porcelain")
 
-            request(wire, "pop", stashIndex=2)
+            popped = str(uuid4())
+            request(wire, "pop", stashIndex=2, request_id=popped)
+            request(wire, "pop", stashIndex=2, request_id=popped)
+            request(wire, "pop", stashIndex=1, request_id=popped, ok=False)
             assert tracked.read_text() == "first tracked change\n"
             assert untracked.read_bytes() == b"\x00\xfffirst untracked bytes"
             assert stashes() == [newer, manual]
@@ -149,13 +157,34 @@ def exercise(binary, root, expect_unsupported):
             git("add", "--", "tracked.txt")
             git("commit", "--quiet", "-m", "divergent tracked edit")
             head = git("rev-parse", "HEAD")
-            request(wire, "pop", stashIndex=0, ok=False)
+            conflicted = str(uuid4())
+            conflict = request(wire, "pop", stashIndex=0, request_id=conflicted, ok=False)
+            assert conflict["code"] == "MERGE_CONFLICT"
             assert git("diff", "--name-only", "--diff-filter=U") == "tracked.txt"
             assert "committed side of conflict" in tracked.read_text()
             assert "stash side of conflict" in tracked.read_text()
             assert stashes() == [newer, manual] and git("rev-parse", "HEAD") == head
             assert request(wire, "list") == [entry(0, "unnamed")]
-    print("PASS: stash save, filtered order, indexed pop, refusal, and conflict retention")
+        daemon.stop()
+        # Model an interrupted publication after Git changed its reflog.
+        db = sqlite3.connect(home / "data/pilsner.db")
+        try:
+            with db:
+                assert db.execute("UPDATE operations SET phase='accepted' WHERE kind='stash' AND key=?",
+                                  (saved,)).rowcount == 1
+        finally:
+            db.close()
+        endpoint = daemon.start()
+        credential = (home / "runtime/local-credential").read_text().strip()
+        with Wire(endpoint["listen"], credential, "checkout-stash-retry") as wire:
+            request(wire, "pop", stashIndex=2, request_id=popped)
+            denied = request(wire, "pop", stashIndex=0, request_id=conflicted, ok=False)
+            assert denied["code"] == "MERGE_CONFLICT"
+            unknown = request(wire, "save", branch="  feature/older  ", request_id=saved, ok=False)
+            assert unknown["code"] == "UNKNOWN" and "outcome unknown" in unknown["message"]
+            assert stashes() == [newer, manual] and git("rev-parse", "HEAD") == head
+            assert git("diff", "--name-only", "--diff-filter=U") == "tracked.txt"
+    print("PASS: stash save, filtered order, indexed pop, conflict retention and restart replay")
 
 
 if __name__ == "__main__":

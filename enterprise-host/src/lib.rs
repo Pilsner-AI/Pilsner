@@ -457,6 +457,8 @@ fn classify(method: &str) -> Option<Action> {
         | "git.switch"
         | "git.commit"
         | "checkout_commit_request"
+        | "stash_save_request"
+        | "stash_pop_request"
         | "checkout_switch_branch_request"
         | "forge.edit"
         | "forge.close"
@@ -559,6 +561,7 @@ fn classify(method: &str) -> Option<Action> {
         | "agent.timeline.search.request"
         | "agent.timeline.list_prompts.request"
         | "checkout_status_request"
+        | "stash_list_request"
         | "branch_suggestions_request"
         | "validate_branch_request"
         | "checkout.worktrees.list.request"
@@ -658,6 +661,7 @@ mod tests {
             "host.directory",
             "workspace.inspect",
             "file_download_token_request",
+            "stash_list_request",
             "checkout.commits.list.request",
             "checkout.commits.file_diff.request",
             "agent.status",
@@ -674,6 +678,8 @@ mod tests {
             assert_eq!(classify(method), Some(Action::WorkspaceCreate), "{method}");
         }
         assert_eq!(classify("agent.close"), Some(Action::AgentCancel));
+        assert_eq!(classify("stash_save_request"), Some(Action::GitChange));
+        assert_eq!(classify("stash_pop_request"), Some(Action::GitChange));
         assert_eq!(classify("agent.detach.request"), Some(Action::AgentDetach));
         assert_eq!(
             classify("provider.installation.update.request"),

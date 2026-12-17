@@ -11556,9 +11556,14 @@
     "capability": "stash_pop_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/diff_codec.mjs",
+      "tests/checkout_stash_journey.py",
+      "crates/workspaces/tests/stash.rs",
+      "crates/storage/src/stash.rs"
+    ]
   },
   {
     "id": "WIRE-17C2B45CB78D",
@@ -14137,9 +14142,14 @@
     "capability": "stash_list_response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/diff_codec.mjs",
+      "tests/checkout_stash_journey.py",
+      "crates/workspaces/tests/stash.rs",
+      "crates/storage/src/stash.rs"
+    ]
   },
   {
     "id": "WIRE-91026705E085",
@@ -14693,9 +14703,14 @@
     "capability": "stash_save_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/diff_codec.mjs",
+      "tests/checkout_stash_journey.py",
+      "crates/workspaces/tests/stash.rs",
+      "crates/storage/src/stash.rs"
+    ]
   },
   {
     "id": "WIRE-AB3EF4BE3909",
@@ -15158,9 +15173,14 @@
     "capability": "stash_list_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/diff_codec.mjs",
+      "tests/checkout_stash_journey.py",
+      "crates/workspaces/tests/stash.rs",
+      "crates/storage/src/stash.rs"
+    ]
   },
   {
     "id": "WIRE-B86BF95550F1",
@@ -15417,9 +15437,14 @@
     "capability": "stash_pop_response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/diff_codec.mjs",
+      "tests/checkout_stash_journey.py",
+      "crates/workspaces/tests/stash.rs",
+      "crates/storage/src/stash.rs"
+    ]
   },
   {
     "id": "WIRE-C42B2353E0CB",
@@ -16085,9 +16110,14 @@
     "capability": "stash_save_response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/diff_codec.mjs",
+      "tests/checkout_stash_journey.py",
+      "crates/workspaces/tests/stash.rs",
+      "crates/storage/src/stash.rs"
+    ]
   },
   {
     "id": "WIRE-E677500F65DB",

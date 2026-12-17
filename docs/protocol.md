@@ -695,6 +695,24 @@ without an error. Text patches are limited to 256 KiB. Four history reads
 can run on a host at once. Changes to the active registration, exclusions
 or policy during a read invalidate its result.
 
+## Stash operations
+
+`stash_list_request` defaults to entries labeled `paseo-auto-stash:` for
+compatibility. Pass `paseoOnly: false` to include manual entries. Always
+use the original zero-based `index` as `stashIndex` in `stash_pop_request`,
+even in a filtered list. `stash_save_request` includes untracked files
+and accepts an optional branch label. Pop applies the worktree changes
+without reinstating the original staging state. A merge conflict keeps
+the stash and reports `MERGE_CONFLICT`. Listing is limited to 256 entries.
+Whole-checkout operations refuse protected descendants and unsupported
+external filters. Mutations share the graphical editor and Git write lock.
+
+Retry a lost reply with the original `requestId` and parameters. The
+daemon checks access again and returns a completed operation's recorded
+outcome. It refuses to repeat an unresolved save or pop. If the outcome
+is unknown, inspect the stash list and Git status before taking action.
+Other Git clients can still reorder the reflog.
+
 ## Workspace downloads
 
 An authenticated session sends `file_download_token_request` with

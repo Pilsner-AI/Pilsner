@@ -20,6 +20,7 @@ mod project_suggestions;
 mod queue;
 mod repository_picker;
 mod schedules;
+mod stash;
 mod subscriptions;
 mod timeline;
 use axum::extract::ws::{Message, WebSocket};
@@ -1306,6 +1307,16 @@ pub(super) async fn session(
                             continue;
                         }
                         match m["type"].as_str() {
+                            Some(stash::LIST | stash::SAVE | stash::POP) => {
+                                if !m["requestId"].as_str().is_some_and(|id| !id.is_empty() && id.len()<=256) || text.len()>16384 {
+                                    if send(&mut ws, protocol_error(&Value::Null,"Invalid stash request")).await.is_err(){break;}
+                                } else if project_requests.len()>=4 {
+                                    if send(&mut ws,stash::busy(m)).await.is_err(){break;}
+                                } else {
+                                    project_requests.spawn(stash::reply(h.clone(), principal.clone(), password_lease.clone(), m.clone()));
+                                }
+                                continue;
+                            }
                             Some(checkout::LIST | checkout::FILE) => {
                                 if !m["requestId"].as_str().is_some_and(|id| !id.is_empty() && id.len()<=512) || text.len()>32*1024 {
                                     if send(&mut ws, protocol_error(&Value::Null,"Invalid history request")).await.is_err(){break;}

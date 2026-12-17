@@ -20,7 +20,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M3.09 File subscriptions | Verified locally | Coordinator and file watch worker | Two-socket ownership, same-ID typed release, deletion and recreation passed. See subscription-live-36-01.log. |
 | M3.10 Diff subscriptions | Verified locally | Coordinator and diff worker | Both pinned SDKs negotiated the binary stream and passed legacy and modern changes, empty files and release. See workspace-wire-36-01.log. |
 | M3.10 Commit history | Verified locally | Coordinator and history workers | Both SDKs loaded base/local/pushed groups, rename and first-parent patches. Independent journey and native tests passed. See checkout-history-37-01.log. |
-| M3.10 Git stash | In progress | Coordinator and Git workers | Verify list, tracked/untracked save, pop, durable replay, conflicts, scoped access and both clients. |
+| M3.10 Git stash | Verified locally | Coordinator and Git workers | Both SDKs, native and untracked changes, conflicts, scoped denial and durable replay passed. See checkout-stash-38-01.log and stash-replay-38-01.log. |
 | M3.09 Large session transfers | In progress | Coordinator and client worker | Exercise large binary downloads on the session-only path, including limits, cancellation and interleaved control replies. |
 | M2.16 Provider wire contracts | Verified locally | Coordinator and catalog worker | Real catalog and usage responses passed both pinned schemas with synthetic sources. See subscription-live-36-01.log. |
 | M9.06 Managed image | In progress | Coordinator | Run 49935855783: other images started; managed runtime apt rejected Debian signatures. Verify the image without weakening package verification. |

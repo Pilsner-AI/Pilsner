@@ -56,6 +56,11 @@ impl Session {
 const MAX_WATCHES: usize = 16;
 
 impl Bridge {
+    /// Serialize whole-checkout changes with commits, branch switches and editor writes.
+    pub fn try_edit(&self) -> Result<tokio::sync::MutexGuard<'_, ()>> {
+        self.writes.try_lock().context("Workspace edit in progress")
+    }
+
     /// Handle an inner session message using explicitly granted, registered workspace roots.
     /// Excluded roots are hidden even when nested inside a granted workspace.
     pub async fn handle(

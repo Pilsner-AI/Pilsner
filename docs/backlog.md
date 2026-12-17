@@ -29,6 +29,10 @@ staging on the supported filesystems.
 Git: qualify larger commit histories, multiple remotes on live checkouts
 and patches above the 256 KiB display limit. Verify the installed UI and multi-root
 binary stream routing beyond the two pinned SDK fixtures.
+Verify stash selection in installed clients and concurrent external
+Git changes. The wire format specifies a mutable reflog index, not
+an immutable object ID. Larger stash lists and external filter setups
+remain unsupported.
 
 Bundled ACP: qualify Hoplite installation and provisioning on a dedicated
 test workspace. Qualify Goose configured inventory, switching and native

@@ -5,6 +5,15 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Both pinned SDKs listed, saved and restored a stash at its original Git
+index. The integrated build, strict Clippy and 292 daemon, storage,
+workspaces and bridge tests passed (checkout-stash-38-01.log). Six managed
+host tests also passed (managed-stash-38-01.log). The extended journey
+used only disposable Git repositories and verified a tracked edit,
+untracked bytes, conflicting pop, index preservation, mismatched request
+IDs and restart after completed, failed and uncertain operations
+(stash-replay-38-01.log).
+
 Export 63 at eb36dfa passed 670 Rust tests (24 ignored), all 88
 offline journeys and 6,824 checksums (community-63-eb36dfa.log).
 On the separate CI filesystem, the same-size edit test returned an

@@ -17,7 +17,7 @@ With the pinned source checkouts and installed workspace dependencies,
 run these against the Rust CLI. The fixture verifies each checkout revision.
 
     node tests/explorer_codec.mjs target/debug/pilsner apps/workspace PASEO_0201 PASEO_0213 --live-download
-    node tests/diff_codec.mjs target/debug/pilsner apps/workspace PASEO_0201 PASEO_0213 --require-modern --require-history
+    node tests/diff_codec.mjs target/debug/pilsner apps/workspace PASEO_0201 PASEO_0213 --require-modern --require-history --require-stash
     node tests/provider_catalog_codec.mjs target/debug/pilsner apps/workspace PASEO_0201 PASEO_0213
 
 The explorer checks create, rename, duplicate and delete for files and
@@ -163,6 +163,7 @@ Install the client with `npm --prefix apps/workspace ci`, then
     python3 -B tests/file_download_journey.py "$PWD/target/debug/pilsner"
     python3 -B tests/file_watch_journey.py "$PWD/target/debug/pilsner"
     python3 -B tests/checkout_history_journey.py "$PWD/target/debug/pilsner"
+    python3 -B tests/checkout_stash_journey.py "$PWD/target/debug/pilsner"
     python3 -B tests/muse_journey.py "$PWD/target/debug/pilsner"
     python3 -B tests/muse_images_journey.py "$PWD/target/debug/pilsner"
     python3 -B tests/permit_cli_journey.py "$PWD/target/debug/pilsner"
