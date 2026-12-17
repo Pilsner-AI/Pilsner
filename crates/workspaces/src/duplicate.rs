@@ -6,7 +6,8 @@ pub async fn duplicate_directory(root: &Path, path: &Path, blocked: &[PathBuf]) 
     #[cfg(target_os = "linux")]
     {
         let (root, path, blocked) = (root.to_owned(), path.to_owned(), blocked.to_vec());
-        tokio::task::spawn_blocking(move || linux::duplicate(&root, &path, &blocked)).await?
+        tokio::task::spawn_blocking(move || linux::duplicate(&root, &path, &blocked, || Ok(())))
+            .await?
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -24,9 +25,11 @@ mod linux {
         fs::{self, AtFlags, Dir, FileType, Mode, OFlags, RenameFlags, ResolveFlags, Stat},
         io::Errno,
     };
+    use sha2::{Digest, Sha256};
     use std::{
-        ffi::OsStr,
-        io::{self, Read},
+        collections::HashMap,
+        ffi::{OsStr, OsString},
+        io::{self, Read, Write},
         os::unix::ffi::OsStrExt,
         path::{Component, Path, PathBuf},
     };
@@ -42,7 +45,12 @@ mod linux {
         .union(ResolveFlags::NO_SYMLINKS)
         .union(ResolveFlags::NO_XDEV);
 
-    pub(super) fn duplicate(root: &Path, path: &Path, blocked: &[PathBuf]) -> Result<PathBuf> {
+    pub(super) fn duplicate(
+        root: &Path,
+        path: &Path,
+        blocked: &[PathBuf],
+        before_verify: impl FnOnce() -> Result<()>,
+    ) -> Result<PathBuf> {
         ensure!(root.is_absolute(), "workspace root must be absolute");
         let source = crate::relative(path, false)?;
         ensure!(
@@ -58,7 +66,12 @@ mod linux {
         let original = open_dir(&parent, Path::new(leaf)).context("source must be a directory")?;
         let stage = Stage::new(&parent)?;
         let mut budget = Budget::default();
-        copy_tree(&original, &stage.copy, &mut budget, 1)?;
+        let snapshot = copy_tree(&original, &stage.copy, &mut budget, 1)?;
+        let snapshot_stat = snapshot.stat;
+        before_verify()?;
+        // Re-read at most the original byte and entry budgets, regardless of
+        // how many destination names collide.
+        snapshot.verify(&original)?;
 
         // Reopen the paths and compare identities before using the pinned
         // parent, so a move observed during the copy is a failure.
@@ -79,7 +92,7 @@ mod linux {
             ensure!(
                 same(&fs::fstat(&root_dir)?, &fs::fstat(&live_root)?)
                     && same(&fs::fstat(&parent)?, &fs::fstat(&live_parent)?)
-                    && same(&fs::fstat(&original)?, &fs::fstat(&live_source)?),
+                    && unchanged(&snapshot_stat, &fs::fstat(&live_source)?),
                 "workspace folder changed during copy"
             );
             stage.verify()?;
@@ -173,6 +186,8 @@ mod linux {
     fn unchanged(before: &Stat, after: &Stat) -> bool {
         same(before, after)
             && before.st_size == after.st_size
+            && before.st_mode == after.st_mode
+            && before.st_nlink == after.st_nlink
             && before.st_mtime == after.st_mtime
             && before.st_mtime_nsec == after.st_mtime_nsec
             && before.st_ctime == after.st_ctime
@@ -249,14 +264,89 @@ mod linux {
         bytes: u64,
     }
 
+    struct Tree {
+        stat: Stat,
+        entries: HashMap<OsString, Node>,
+    }
+
+    enum Node {
+        Directory(Tree),
+        File(Stat, [u8; 32]),
+    }
+
+    impl Tree {
+        fn verify(mut self, source: &OwnedFd) -> Result<()> {
+            ensure!(
+                unchanged(&self.stat, &fs::fstat(source)?),
+                "source folder changed during copy"
+            );
+            for entry in Dir::read_from(source)? {
+                let entry = entry?;
+                let bytes = entry.file_name().to_bytes();
+                if matches!(bytes, b"." | b"..") {
+                    continue;
+                }
+                let name = OsStr::from_bytes(bytes);
+                let expected = self
+                    .entries
+                    .remove(name)
+                    .context("source folder changed during copy")?;
+                let node = open_node(source, name)?;
+                match expected {
+                    Node::Directory(tree) => {
+                        let stat = tree.stat;
+                        tree.verify(&open_dir(&node, Path::new("."))?)?;
+                        ensure!(
+                            unchanged(&stat, &fs::statat(source, name, AtFlags::SYMLINK_NOFOLLOW)?),
+                            "source folder changed during copy"
+                        );
+                    }
+                    Node::File(stat, digest) => {
+                        let file = open_file(&node, &stat)?;
+                        ensure!(
+                            digest_file(file, io::sink(), u64::try_from(stat.st_size)?)? == digest,
+                            "source file contents changed during copy"
+                        );
+                        ensure!(
+                            unchanged(&stat, &fs::fstat(&node)?)
+                                && unchanged(
+                                    &stat,
+                                    &fs::statat(source, name, AtFlags::SYMLINK_NOFOLLOW)?,
+                                ),
+                            "source file changed during copy"
+                        );
+                    }
+                }
+            }
+            ensure!(
+                self.entries.is_empty() && unchanged(&self.stat, &fs::fstat(source)?),
+                "source folder changed during copy"
+            );
+            Ok(())
+        }
+    }
+
+    // Classify a pinned entry before opening it for data. A replacement
+    // device or FIFO is never opened for I/O.
+    fn open_node(source: &OwnedFd, name: &OsStr) -> rustix::io::Result<OwnedFd> {
+        fs::openat2(
+            source,
+            name,
+            OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+            RESOLVE_TREE,
+        )
+    }
+
     fn copy_tree(
         source: &OwnedFd,
         dest: &OwnedFd,
         budget: &mut Budget,
         depth: usize,
-    ) -> Result<()> {
+    ) -> Result<Tree> {
         ensure!(depth <= MAX_DEPTH, "folder exceeds copy depth");
         let before = fs::fstat(source)?;
+        let mut entries = HashMap::new();
         for entry in Dir::read_from(source)? {
             let entry = entry?;
             let bytes = entry.file_name().to_bytes();
@@ -271,32 +361,67 @@ mod linux {
             let name = OsStr::from_bytes(bytes);
             crate::relative(Path::new(name), false)?;
 
-            // Classify a pinned entry before opening it for data. No device or
-            // FIFO is ever opened for I/O, even if it replaced a regular file.
-            let node = fs::openat2(
-                source,
-                name,
-                OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-                Mode::empty(),
-                RESOLVE_TREE,
-            )?;
+            let node = open_node(source, name)?;
             let stat = fs::fstat(&node)?;
-            match FileType::from_raw_mode(stat.st_mode) {
+            let copied = match FileType::from_raw_mode(stat.st_mode) {
                 FileType::Directory => {
                     fs::mkdirat(dest, name, Mode::RWXU)?;
                     let target = open_dir(dest, Path::new(name))?;
                     let directory = open_dir(&node, Path::new("."))?;
-                    copy_tree(&directory, &target, budget, depth + 1)?;
+                    Node::Directory(copy_tree(&directory, &target, budget, depth + 1)?)
                 }
-                FileType::RegularFile => copy_file(&node, &stat, dest, name, budget)?,
+                FileType::RegularFile => {
+                    Node::File(stat, copy_file(&node, &stat, dest, name, budget)?)
+                }
                 _ => bail!("folder contains a link or unsupported file type"),
-            }
+            };
+            ensure!(
+                entries.insert(name.to_owned(), copied).is_none(),
+                "source folder changed during copy"
+            );
         }
         ensure!(
             unchanged(&before, &fs::fstat(source)?),
             "source folder changed during copy"
         );
-        Ok(())
+        Ok(Tree {
+            stat: before,
+            entries,
+        })
+    }
+
+    fn open_file(node: &OwnedFd, stat: &Stat) -> Result<std::fs::File> {
+        ensure!(
+            unchanged(stat, &fs::fstat(node)?),
+            "source file changed during copy"
+        );
+        let pid_fd = format!("/proc/self/fd/{}", node.as_raw_fd());
+        let source = fs::open(pid_fd, OFlags::RDONLY | OFlags::CLOEXEC, Mode::empty())?;
+        ensure!(
+            unchanged(stat, &fs::fstat(&source)?),
+            "source file changed during copy"
+        );
+        Ok(source.into())
+    }
+
+    fn digest_file(data: impl Read, mut output: impl Write, size: u64) -> Result<[u8; 32]> {
+        let mut data = data.take(size + 1);
+        let mut digest = Sha256::new();
+        let mut buffer = [0; 16 * 1024];
+        loop {
+            let count = match data.read(&mut buffer) {
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                result => result?,
+            };
+            if count == 0 {
+                break;
+            }
+            ensure!(data.limit() != 0, "source file grew during copy");
+            output.write_all(&buffer[..count])?;
+            digest.update(&buffer[..count]);
+        }
+        ensure!(data.limit() == 1, "source file shrank during copy");
+        Ok(digest.finalize().into())
     }
 
     fn copy_file(
@@ -305,38 +430,87 @@ mod linux {
         dest: &OwnedFd,
         name: &OsStr,
         budget: &mut Budget,
-    ) -> Result<()> {
+    ) -> Result<[u8; 32]> {
         ensure!(stat.st_nlink == 1, "folder contains a hard-linked file");
-        let remaining = MAX_BYTES - budget.bytes;
+        let size = u64::try_from(stat.st_size)?;
         ensure!(
-            u64::try_from(stat.st_size)? <= remaining,
+            size <= MAX_BYTES - budget.bytes,
             "folder exceeds copy byte limit"
         );
-        let pid_fd = format!("/proc/self/fd/{}", node.as_raw_fd());
-        let source = fs::open(pid_fd, OFlags::RDONLY | OFlags::CLOEXEC, Mode::empty())?;
-        ensure!(
-            unchanged(stat, &fs::fstat(&source)?),
-            "source file changed during copy"
-        );
+        let source = open_file(node, stat)?;
         let target = fs::openat(
             dest,
             name,
             OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
             Mode::RUSR | Mode::WUSR,
         )?;
-        let mut data = std::fs::File::from(source).take(remaining + 1);
         let mut output = std::fs::File::from(target);
-        let bytes = io::copy(&mut data, &mut output)?;
-        ensure!(bytes <= remaining, "folder exceeds copy byte limit");
+        let digest = digest_file(source, &mut output, size)?;
         ensure!(
             unchanged(stat, &fs::fstat(node)?),
             "source file changed during copy"
         );
-        budget.bytes += bytes;
+        budget.bytes += size;
         fs::fchmod(
             &output,
             Mode::RUSR | Mode::WUSR | Mode::from_bits_truncate(stat.st_mode & 0o111),
         )?;
-        Ok(())
+        Ok(digest)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::fs as disk;
+
+        #[test]
+        fn change_after_copy_prevents_publication_and_cleans_stage() -> Result<()> {
+            let temp = tempfile::tempdir()?;
+            let root = temp.path().canonicalize()?;
+            let source = root.join("source");
+            disk::create_dir_all(source.join("nested"))?;
+            let edited = source.join("nested/entry");
+            disk::write(&edited, b"old")?;
+            let time = disk::metadata(&edited)?.modified()?;
+            let failure = duplicate(&root, Path::new("source"), &[], || {
+                disk::write(&edited, b"new")?;
+                disk::File::open(&edited)?.set_times(disk::FileTimes::new().set_modified(time))?;
+                Ok(())
+            });
+            assert!(failure.is_err());
+            assert_eq!(disk::read(edited)?, b"new");
+            assert_eq!(
+                disk::read_dir(&root)?.count(),
+                1,
+                "copy or staging directory leaked"
+            );
+            Ok(())
+        }
+
+        #[test]
+        fn digest_catches_same_size_changes_when_metadata_matches() -> Result<()> {
+            let temp = tempfile::tempdir()?;
+            let root = temp.path().canonicalize()?;
+            disk::create_dir(root.join("source"))?;
+            let name = OsStr::new("entry");
+            let path = root.join("source").join(name);
+            disk::write(&path, b"old")?;
+            let root_fd = open_root(&root)?;
+            let source = open_dir(&root_fd, Path::new("source"))?;
+            let stage = Stage::new(&root_fd)?;
+            let mut snapshot = copy_tree(&source, &stage.copy, &mut Budget::default(), 1)?;
+            disk::write(path, b"new")?;
+            let Some(Node::File(stat, _)) = snapshot.entries.get_mut(name) else {
+                bail!("missing fixture file stamp");
+            };
+            // Simulate a filesystem where timestamps did not record the write.
+            *stat = fs::fstat(open_node(&source, name)?)?;
+            let error = snapshot.verify(&source).unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                "source file contents changed during copy"
+            );
+            Ok(())
+        }
     }
 }
