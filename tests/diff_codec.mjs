@@ -11,10 +11,11 @@ import { pathToFileURL } from "node:url";
 
 const [binaryArg, depsArg, releaseArg, mainArg, ...flags] = process.argv.slice(2);
 assert.ok(binaryArg && depsArg && releaseArg && mainArg &&
-  flags.every((flag) => ["--require-modern", "--require-history"].includes(flag)),
-  "Usage: tests/diff_codec.mjs PILSNER WORKSPACE_WITH_NODE_MODULES PASEO_0_20_1 PASEO_MAIN_PIN [--require-modern] [--require-history]");
+  flags.every((flag) => ["--require-modern", "--require-history", "--require-stash"].includes(flag)),
+  "Usage: tests/diff_codec.mjs PILSNER WORKSPACE_WITH_NODE_MODULES PASEO_0_20_1 PASEO_MAIN_PIN [--require-modern] [--require-history] [--require-stash]");
 const requireModern = flags.includes("--require-modern");
 const requireHistory = flags.includes("--require-history");
+const requireStash = flags.includes("--require-stash");
 const pins = [
   ["0.20.1", "ccec0727196aa4790a681349656ac01bdd51100e", resolve(releaseArg)],
   ["main", "78ce8ef31e010c3aaa8045b946b644d2a57e6db1", resolve(mainArg)],
@@ -107,6 +108,77 @@ async function checkHistory(client, history, sent, incoming, features) {
     const reply = incoming.find(({ type, payload }) =>
       type === method + ".response" && payload.requestId === request.requestId);
     assert.equal(reply?.payload.cwd, historyCwd, "Missing correlated response for " + method);
+  }
+}
+
+async function checkStash(label, client, sent, incoming) {
+  const root = join(fixture, label + " stash checkout");
+  mkdirSync(root, { mode: 0o700 });
+  const run = (...args) => git("-C", root, ...args);
+  const tracked = join(root, "tracked.txt");
+  const untracked = join(root, "untracked.bin");
+  const original = "original\n";
+  const older = "older work\n";
+  const bytes = Buffer.from([0, 255, 42]);
+  run("init", "-q", "-b", "main");
+  run("config", "user.email", "fixture@example.invalid");
+  run("config", "user.name", "Fixture");
+  writeFileSync(tracked, original);
+  run("add", "--", "tracked.txt");
+  run("commit", "-qm", "Fixture");
+  const head = run("rev-parse", "HEAD");
+  cli("workspace", "create", root);
+
+  const list = async (options) => {
+    const reply = await client.stashList(root, options);
+    assert.equal(reply.error, null);
+    return reply.entries;
+  };
+  const save = async (branch) => {
+    const reply = await client.stashSave(root, { branch });
+    assert.equal(reply.error, null);
+    assert.equal(reply.success, true);
+    assert.equal(run("status", "--porcelain"), "");
+  };
+  assert.deepEqual(await list({ paseoOnly: true }), []);
+  writeFileSync(tracked, older);
+  writeFileSync(untracked, bytes);
+  await save("feature/older");
+  assert.equal(readFileSync(tracked, "utf8"), original);
+  assert.ok(!existsSync(untracked));
+  writeFileSync(tracked, "manual work\n");
+  run("stash", "push", "--quiet", "-m", "Manual fixture");
+  writeFileSync(tracked, "newer work\n");
+  await save("feature/newer");
+
+  const shape = (entries) => entries.map(({ index, branch, isPaseo }) => [index, branch, isPaseo]);
+  const filtered = await list({ paseoOnly: true });
+  assert.deepEqual(shape(filtered), [[0, "feature/newer", true], [2, "feature/older", true]]);
+  const all = await list({ paseoOnly: false });
+  assert.deepEqual(shape(all), [[0, "feature/newer", true], [1, null, false], [2, "feature/older", true]]);
+  assert.match(all[1].message, /Manual fixture$/);
+  const hashes = () => run("stash", "list", "--format=%H").split("\n");
+  const before = hashes();
+  const invalid = await client.stashPop(root, 17);
+  assert.equal(invalid.success, false);
+  assert.equal(invalid.error?.code, "NOT_ALLOWED");
+  assert.deepEqual(hashes(), before);
+
+  const pop = await client.stashPop(root, filtered[1].index);
+  assert.equal(pop.error, null);
+  assert.equal(pop.success, true);
+  assert.equal(readFileSync(tracked, "utf8"), older);
+  assert.deepEqual(readFileSync(untracked), bytes);
+  assert.deepEqual(hashes(), before.slice(0, 2));
+  assert.equal(run("rev-parse", "HEAD"), head);
+  for (const method of ["stash_list", "stash_save", "stash_pop"]) {
+    const requests = sent.filter(({ type, cwd }) => type === method + "_request" && cwd === root);
+    assert.ok(requests.length, "Missing SDK request for " + method);
+    for (const request of requests) {
+      const reply = incoming.find(({ type, payload }) =>
+        type === method + "_response" && payload.requestId === request.requestId);
+      assert.equal(reply?.payload.cwd, root, "Missing correlated response for " + method);
+    }
   }
 }
 
@@ -211,7 +283,7 @@ async function checkPin(pin, codec, listen, credential, headSha, history) {
             return;
           }
           const frame = JSON.parse(raw.toString());
-          if (frame.type === "session" && /diff|checkout_status|^checkout\.commits\.|^status$|^subscription\.release/.test(frame.message.type)) {
+          if (frame.type === "session" && /diff|checkout_status|^checkout\.commits\.|^stash_|^status$|^subscription\.release/.test(frame.message.type)) {
             validate(WSOutboundMessageSchema, frame);
             incoming.push(frame.message);
           }
@@ -321,12 +393,14 @@ async function checkPin(pin, codec, listen, credential, headSha, history) {
     const invalid = await client.readDiff({ ...modernCompare, base: { kind: "rev", rev: "absent" } });
     assert.deepEqual([invalid.phase, invalid.error?.code], ["error", "REF_NOT_FOUND"]);
     if (history) await checkHistory(client, history, sent, incoming, serverInfo?.payload.features);
+    if (requireStash) await checkStash(label, client, sent, incoming);
     modern.verify();
   } finally {
     await modern.client.close();
   }
   console.log("PASS: " + label + " SDK checkout status, JSON diff and binary diff lifecycle");
   if (history) console.log("PASS: " + label + " SDK commit classification, rename and first-parent file diff");
+  if (requireStash) console.log("PASS: " + label + " SDK stash list, save and indexed pop");
 }
 
 try {
