@@ -26,8 +26,9 @@ already open file.
 Editor file content is bounded to 8 MiB. On Linux the explorer can duplicate
 a folder and delete a nonempty folder. Both operations reject links, special
 files, nested mounts, private staging paths and Git metadata, with a depth
-limit of 32 and a 10,000-entry budget. Copies also have a 128 MiB budget
-and publish under the first free sibling name (`folder copy`, `folder copy 2`,
+limit of 32, a 10,000-entry budget and 128 MiB of file contents. Both
+recheck SHA-256 digests to detect edits even when file timestamps are
+indistinguishable. Copies publish under the first free sibling name (`folder copy`, `folder copy 2`,
 and so on) without replacing another entry. Other platforms retain file
 operations and empty-folder deletion. The host supplies nested project and
 workspace roots, including archived registrations, as protected paths.
