@@ -9,9 +9,12 @@ import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 
-const [binaryArg, depsArg, releaseArg, mainArg, flag, ...extra] = process.argv.slice(2);
-assert.ok(binaryArg && depsArg && releaseArg && mainArg && (!flag || flag === "--require-modern") && !extra.length,
-  "Usage: tests/diff_codec.mjs PILSNER WORKSPACE_WITH_NODE_MODULES PASEO_0_20_1 PASEO_MAIN_PIN [--require-modern]");
+const [binaryArg, depsArg, releaseArg, mainArg, ...flags] = process.argv.slice(2);
+assert.ok(binaryArg && depsArg && releaseArg && mainArg &&
+  flags.every((flag) => ["--require-modern", "--require-history"].includes(flag)),
+  "Usage: tests/diff_codec.mjs PILSNER WORKSPACE_WITH_NODE_MODULES PASEO_0_20_1 PASEO_MAIN_PIN [--require-modern] [--require-history]");
+const requireModern = flags.includes("--require-modern");
+const requireHistory = flags.includes("--require-history");
 const pins = [
   ["0.20.1", "ccec0727196aa4790a681349656ac01bdd51100e", resolve(releaseArg)],
   ["main", "78ce8ef31e010c3aaa8045b946b644d2a57e6db1", resolve(mainArg)],
@@ -26,6 +29,7 @@ symlinkSync(deps, join(fixture, "node_modules"), "dir");
 const home = join(fixture, "home");
 const cwd = join(fixture, "Fixture checkout");
 const plain = join(fixture, "Not a checkout");
+const historyCwd = join(fixture, "History checkout");
 const endpoint = join(home, "runtime/endpoint.json");
 const env = { HOME: home, TMPDIR: fixture, PATH: "/usr/bin:/bin", LANG: "C.UTF-8",
   GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", TOKIO_WORKER_THREADS: "2" };
@@ -45,6 +49,66 @@ const edit = (text) => {
   writeFileSync(next, text + "\n");
   renameSync(next, join(cwd, file));
 };
+
+function makeHistory() {
+  mkdirSync(historyCwd, { mode: 0o700 });
+  const run = (...args) => git("-C", historyCwd, ...args);
+  const sha = () => run("rev-parse", "HEAD");
+  const commit = (path, text, subject) => {
+    writeFileSync(join(historyCwd, path), text + "\n");
+    run("add", "--", path);
+    run("commit", "-qm", subject);
+    return sha();
+  };
+  run("init", "-q", "-b", "main");
+  run("config", "user.email", "fixture@example.invalid");
+  run("config", "user.name", "Fixture");
+  const base = commit("base.txt", "base", "Base");
+  run("switch", "-qc", "feature");
+  const pushed = commit("before.txt", "renamed contents", "Pushed");
+  run("update-ref", "refs/remotes/origin/feature", pushed);
+  run("switch", "-qc", "side");
+  const side = commit("side note.txt", "from second parent", "Side");
+  run("switch", "-q", "feature");
+  run("mv", "--", "before.txt", "after.txt");
+  run("commit", "-qm", "Rename");
+  const renamed = sha();
+  run("merge", "-q", "--no-ff", "side", "-m", "Merge");
+  return { base, pushed, side, renamed, merge: sha() };
+}
+
+async function checkHistory(client, history, sent, incoming, features) {
+  assert.equal(features?.commitsList, true, "Daemon did not advertise commit history");
+  assert.equal(features?.commitBaseClassification, true, "Daemon did not advertise commit classification");
+  const { baseRef, commits } = await client.listCheckoutCommits(historyCwd);
+  assert.equal(baseRef, "main");
+  assert.equal(commits[0]?.sha, history.merge);
+  const bySha = new Map(commits.map((commit) => [commit.sha, commit]));
+  const classification = (sha) => {
+    const row = bySha.get(sha);
+    return [row?.isOnBase, row?.isOnRemote];
+  };
+  assert.deepEqual(classification(history.base), [true, true]);
+  assert.deepEqual(classification(history.pushed), [false, true]);
+  for (const local of [history.side, history.renamed, history.merge])
+    assert.deepEqual(classification(local), [false, false]);
+  assert.deepEqual(bySha.get(history.renamed).files,
+    [{ path: "after.txt", additions: 0, deletions: 0, status: "renamed" }]);
+  const path = "side note.txt";
+  assert.deepEqual(bySha.get(history.merge).files, [{ path, additions: 1, deletions: 0, status: "added" }]);
+  const { file: committed } = await client.getCommitFileDiff(historyCwd, history.merge, path);
+  assert.deepEqual([committed?.path, committed?.isNew, committed?.additions, committed?.deletions],
+    [path, true, 1, 0]);
+  assert.deepEqual(committed.hunks.flatMap(({ lines }) => lines.map(({ type, content }) => [type, content])),
+    [["add", "from second parent"]]);
+  for (const method of ["checkout.commits.list", "checkout.commits.file_diff"]) {
+    const request = sent.find(({ type }) => type === method + ".request");
+    assert.ok(request, "Missing SDK request for " + method);
+    const reply = incoming.find(({ type, payload }) =>
+      type === method + ".response" && payload.requestId === request.requestId);
+    assert.equal(reply?.payload.cwd, historyCwd, "Missing correlated response for " + method);
+  }
+}
 
 async function waitFor(label, read, timeout = 10_000) {
   const deadline = Date.now() + timeout;
@@ -92,7 +156,7 @@ async function loadPin([label, sha, repo]) {
   return import(pathToFileURL(outfile));
 }
 
-async function checkPin(pin, codec, listen, credential, headSha) {
+async function checkPin(pin, codec, listen, credential, headSha, history) {
   const [label] = pin;
   const { DaemonClient, WSInboundMessageSchema, WSOutboundMessageSchema, decodeDiffFrame, DiffOpcode } = codec;
   const shas = { baseSha: headSha, headSha, mergeBaseSha: "" };
@@ -147,7 +211,7 @@ async function checkPin(pin, codec, listen, credential, headSha) {
             return;
           }
           const frame = JSON.parse(raw.toString());
-          if (frame.type === "session" && /diff|checkout_status|^status$|^subscription\.release/.test(frame.message.type)) {
+          if (frame.type === "session" && /diff|checkout_status|^checkout\.commits\.|^status$|^subscription\.release/.test(frame.message.type)) {
             validate(WSOutboundMessageSchema, frame);
             incoming.push(frame.message);
           }
@@ -212,7 +276,7 @@ async function checkPin(pin, codec, listen, credential, headSha) {
     assert.ok(sent.some(({ type }) => type === "checkout.diff.get.request"));
     const serverInfo = incoming.find(({ type, payload }) => type === "status" && payload.status === "server_info");
     if (!serverInfo?.payload.features?.diffSubscription) {
-      assert.ok(!flag, "Daemon did not advertise modern diffs");
+      assert.ok(!requireModern, "Daemon did not advertise modern diffs");
       // The bridge predates its advertised feature. Exercise it with the pinned SDK's real stream router.
       client.diffStreams.connected(true);
       console.log(label + ": modern stream selected explicitly; daemon did not advertise it");
@@ -256,11 +320,13 @@ async function checkPin(pin, codec, listen, credential, headSha) {
     assert.ok(sent.some(({ type }) => type === "diff.subscribe.request"));
     const invalid = await client.readDiff({ ...modernCompare, base: { kind: "rev", rev: "absent" } });
     assert.deepEqual([invalid.phase, invalid.error?.code], ["error", "REF_NOT_FOUND"]);
+    if (history) await checkHistory(client, history, sent, incoming, serverInfo?.payload.features);
     modern.verify();
   } finally {
     await modern.client.close();
   }
   console.log("PASS: " + label + " SDK checkout status, JSON diff and binary diff lifecycle");
+  if (history) console.log("PASS: " + label + " SDK commit classification, rename and first-parent file diff");
 }
 
 try {
@@ -272,6 +338,7 @@ try {
   git("add", "--", file);
   git("commit", "-qm", "Fixture");
   const headSha = git("rev-parse", "HEAD");
+  const history = requireHistory ? makeHistory() : null;
   writeFileSync(join(cwd, empty), "");
   writeFileSync(join(cwd, opaque), Buffer.from([0, 255]));
   const providers = Object.fromEntries(["claude", "codex", "copilot", "opencode", "pi", "omp"]
@@ -291,8 +358,9 @@ try {
   assert.match(listen, /^127\.0\.0\.1:\d+$/);
   cli("workspace", "create", cwd);
   cli("workspace", "create", plain);
+  if (history) cli("workspace", "create", historyCwd);
   const credential = readFileSync(join(home, "runtime/local-credential"), "utf8").trim();
-  for (const pin of pins) await checkPin(pin, await loadPin(pin), listen, credential, headSha);
+  for (const pin of pins) await checkPin(pin, await loadPin(pin), listen, credential, headSha, history);
 } finally {
   if (daemon?.pid && daemon.exitCode === null && daemon.signalCode === null) {
     daemon.kill("SIGTERM");
