@@ -3,7 +3,7 @@
 //! The caller supplies an absolute root and all protected paths. The operation
 //! never follows symbolic links or crosses a mount below root. It refuses
 //! linked files, special files and Git metadata. Limits are 32 levels and
-//! 10,000 entries, including the selected directory.
+//! 10,000 entries, including the selected directory, and 128 MiB of file bytes.
 //!
 //! An interruption can leave a private sibling named `.pilsner-remove-*`.
 //! Inspect it with the workspace inactive before manually recovering remaining
@@ -37,16 +37,18 @@ mod linux {
     use super::*;
     use anyhow::{Context, ensure};
     use rustix::{
-        fd::OwnedFd,
+        fd::{AsRawFd, OwnedFd},
         fs::{self, AtFlags, Dir, FileType, Mode, OFlags, RenameFlags, ResolveFlags, Stat},
     };
-    use std::{ffi::OsString, os::unix::ffi::OsStrExt, path::Component};
+    use sha2::{Digest, Sha256};
+    use std::{ffi::OsString, io::Read, os::unix::ffi::OsStrExt, path::Component};
 
     const PREFIX: &str = ".pilsner-remove-";
     const TREE: &str = "tree";
     const ENTRY: &str = "entry";
     const MAX_DEPTH: usize = 32;
     const MAX_ENTRIES: usize = 10_000;
+    const MAX_BYTES: u64 = 128 * 1024 * 1024;
     const OPEN_DIR: OFlags = OFlags::RDONLY
         .union(OFlags::DIRECTORY)
         .union(OFlags::CLOEXEC);
@@ -127,6 +129,34 @@ mod linux {
     struct Tree {
         stamp: Stamp,
         children: Vec<(OsString, Tree)>,
+        digest: Option<[u8; 32]>,
+    }
+
+    #[derive(Default)]
+    struct Budget {
+        entries: usize,
+        bytes: u64,
+    }
+
+    impl Budget {
+        fn entry(&mut self) -> Result<()> {
+            self.entries += 1;
+            ensure!(
+                self.entries <= MAX_ENTRIES,
+                "directory exceeds removal entry limit"
+            );
+            Ok(())
+        }
+
+        fn file(&mut self, stamp: &Stamp) -> Result<()> {
+            let size = u64::try_from(stamp.size)?;
+            ensure!(
+                size <= MAX_BYTES - self.bytes,
+                "directory exceeds removal byte limit"
+            );
+            self.bytes += size;
+            Ok(())
+        }
     }
 
     pub(super) fn remove(
@@ -181,10 +211,10 @@ mod linux {
             },
         )?;
         let source = open_dir(&parent, name)?;
-        let planned = scan(&source, 1, &mut 0)?;
+        let planned = scan(&source, 1, &mut Budget::default())?;
         before_move();
         ensure!(
-            scan(&source, 1, &mut 0)? == planned,
+            scan(&source, 1, &mut Budget::default())? == planned,
             "directory changed before removal"
         );
         check_parent(root, &root_dir, parent_path, &parent)?;
@@ -226,7 +256,7 @@ mod linux {
                 matches_inode(&parent, staged.as_str(), &staged_stamp)?,
                 "private staging moved"
             );
-            let found = scan(&open_dir(&staging, TREE)?, 1, &mut 0)?;
+            let found = scan(&open_dir(&staging, TREE)?, 1, &mut Budget::default())?;
             ensure!(
                 planned.stamp.after_move(&found.stamp) && planned.children == found.children,
                 "directory changed during isolation"
@@ -319,15 +349,11 @@ mod linux {
         Ok(())
     }
 
-    fn scan(dir: &OwnedFd, depth: usize, count: &mut usize) -> Result<Tree> {
+    fn scan(dir: &OwnedFd, depth: usize, budget: &mut Budget) -> Result<Tree> {
         ensure!(depth <= MAX_DEPTH, "directory exceeds removal depth limit");
         let stamp = Stamp::read(dir)?;
         let mut children = Vec::new();
-        *count += 1;
-        ensure!(
-            *count <= MAX_ENTRIES,
-            "directory exceeds removal entry limit"
-        );
+        budget.entry()?;
         for entry in Dir::read_from(dir)? {
             let entry = entry?;
             let bytes = entry.file_name().to_bytes();
@@ -336,23 +362,23 @@ mod linux {
             }
             let name = std::ffi::OsStr::from_bytes(bytes);
             check_name(name)?;
-            let meta = Stamp::read(&open_entry(dir, name)?)?;
+            let pinned = open_entry(dir, name)?;
+            let meta = Stamp::read(&pinned)?;
             let child = match meta.kind {
                 FileType::Directory => {
                     let fd = open_dir(dir, name)?;
-                    let child = scan(&fd, depth + 1, count)?;
+                    let child = scan(&fd, depth + 1, budget)?;
                     ensure!(child.stamp == meta, "directory changed during inspection");
                     child
                 }
                 FileType::RegularFile if meta.links == 1 => {
-                    *count += 1;
-                    ensure!(
-                        *count <= MAX_ENTRIES,
-                        "directory exceeds removal entry limit"
-                    );
+                    budget.entry()?;
+                    budget.file(&meta)?;
+                    let digest = digest_file(&pinned, &meta)?;
                     Tree {
                         stamp: meta,
                         children: Vec::new(),
+                        digest: Some(digest),
                     }
                 }
                 _ => anyhow::bail!("directory contains a link or special file"),
@@ -364,7 +390,48 @@ mod linux {
             "directory changed during inspection"
         );
         children.sort_unstable_by(|a, b| a.0.cmp(&b.0));
-        Ok(Tree { stamp, children })
+        Ok(Tree {
+            stamp,
+            children,
+            digest: None,
+        })
+    }
+
+    fn digest_file(pinned: &OwnedFd, expected: &Stamp) -> Result<[u8; 32]> {
+        ensure!(
+            expected.kind == FileType::RegularFile && expected.links == 1,
+            "directory contains a link or special file"
+        );
+        let mut remaining = u64::try_from(expected.size)?;
+        ensure!(
+            remaining <= MAX_BYTES,
+            "directory exceeds removal byte limit"
+        );
+        // Open for reading only after classifying the O_PATH descriptor. The
+        // workspace name cannot race this open into a device, FIFO, or link.
+        let data = fs::open(
+            format!("/proc/self/fd/{}", pinned.as_raw_fd()),
+            OFlags::RDONLY | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?;
+        ensure!(
+            Stamp::read(&data)? == *expected,
+            "file changed during inspection"
+        );
+        let mut file = std::fs::File::from(data);
+        let mut digest = Sha256::new();
+        let mut buffer = [0; 64 * 1024];
+        while remaining > 0 {
+            let n = remaining.min(buffer.len() as u64) as usize;
+            file.read_exact(&mut buffer[..n])?;
+            digest.update(&buffer[..n]);
+            remaining -= n as u64;
+        }
+        ensure!(
+            Stamp::read(pinned)? == *expected,
+            "file changed during inspection"
+        );
+        Ok(digest.finalize().into())
     }
 
     fn matches_inode(dir: &OwnedFd, name: impl rustix::path::Arg, stamp: &Stamp) -> Result<bool> {
@@ -398,9 +465,24 @@ mod linux {
             } else {
                 // A replacement racing the check is moved but never unlinked.
                 fs::renameat_with(dir, name, staging, ENTRY, RenameFlags::NOREPLACE)?;
-                if !observed.after_move(&Stamp::read(&open_entry(staging, ENTRY)?)?) {
+                let verify = || -> Result<()> {
+                    let pinned = open_entry(staging, ENTRY)?;
+                    let moved = Stamp::read(&pinned)?;
+                    ensure!(observed.after_move(&moved), "isolated file was replaced");
+                    let actual = digest_file(&pinned, &moved)?;
+                    ensure!(
+                        node.digest == Some(actual),
+                        "isolated file contents changed"
+                    );
+                    ensure!(
+                        Stamp::read(&open_entry(staging, ENTRY)?)? == moved,
+                        "isolated file was replaced"
+                    );
+                    Ok(())
+                };
+                if let Err(error) = verify() {
                     let _ = fs::renameat_with(staging, ENTRY, dir, name, RenameFlags::NOREPLACE);
-                    anyhow::bail!("isolated file was replaced");
+                    return Err(error);
                 }
                 fs::unlinkat(staging, ENTRY, AtFlags::empty())?;
             }
@@ -426,6 +508,39 @@ mod linux {
             assert!(error.to_string().contains("entry limit"));
             assert_eq!(fs::read_dir(&target)?.count(), MAX_ENTRIES);
             assert_eq!(fs::read_dir(path)?.count(), 1);
+            Ok(())
+        }
+
+        #[test]
+        fn insufficient_digest_budget_fails_before_isolation() -> Result<()> {
+            let root = tempfile::tempdir()?;
+            let target = root.path().join("target");
+            fs::create_dir(&target)?;
+            fs::File::create(target.join("large"))?.set_len(MAX_BYTES + 1)?;
+            let error = remove(root.path(), Path::new("target"), &[], || {}, |_| {}).unwrap_err();
+            assert!(error.to_string().contains("byte limit"));
+            assert_eq!(fs::metadata(target.join("large"))?.len(), MAX_BYTES + 1);
+            assert_eq!(fs::read_dir(root.path())?.count(), 1);
+            Ok(())
+        }
+
+        #[test]
+        fn changed_bytes_are_preserved_even_when_metadata_matches_before_unlink() -> Result<()> {
+            let root = tempfile::tempdir()?;
+            fs::create_dir(root.path().join("target"))?;
+            fs::create_dir(root.path().join("stage"))?;
+            let file = root.path().join("target/file");
+            fs::write(&file, "old")?;
+            let dir = open_root(&root.path().join("target"))?;
+            let staging = open_root(&root.path().join("stage"))?;
+            let mut planned = scan(&dir, 1, &mut Budget::default())?;
+            fs::write(&file, "new")?;
+            // Model an edit that preserves every observable metadata field.
+            planned.children[0].1.stamp = Stamp::read(&open_entry(&dir, "file")?)?;
+            let error = erase(&dir, &planned, &staging).unwrap_err();
+            assert!(error.to_string().contains("contents changed"));
+            assert_eq!(fs::read_to_string(file)?, "new");
+            assert_eq!(fs::read_dir(root.path().join("stage"))?.count(), 0);
             Ok(())
         }
 
