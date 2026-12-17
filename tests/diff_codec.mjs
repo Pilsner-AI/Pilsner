@@ -11,11 +11,12 @@ import { pathToFileURL } from "node:url";
 
 const [binaryArg, depsArg, releaseArg, mainArg, ...flags] = process.argv.slice(2);
 assert.ok(binaryArg && depsArg && releaseArg && mainArg &&
-  flags.every((flag) => ["--require-modern", "--require-history", "--require-stash"].includes(flag)),
-  "Usage: tests/diff_codec.mjs PILSNER WORKSPACE_WITH_NODE_MODULES PASEO_0_20_1 PASEO_MAIN_PIN [--require-modern] [--require-history] [--require-stash]");
+  flags.every((flag) => ["--require-modern", "--require-history", "--require-stash", "--require-branches"].includes(flag)),
+  "Usage: tests/diff_codec.mjs PILSNER WORKSPACE_WITH_NODE_MODULES PASEO_0_20_1 PASEO_MAIN_PIN [--require-modern] [--require-history] [--require-stash] [--require-branches]");
 const requireModern = flags.includes("--require-modern");
 const requireHistory = flags.includes("--require-history");
 const requireStash = flags.includes("--require-stash");
+const requireBranches = flags.includes("--require-branches");
 const pins = [
   ["0.20.1", "ccec0727196aa4790a681349656ac01bdd51100e", resolve(releaseArg)],
   ["main", "78ce8ef31e010c3aaa8045b946b644d2a57e6db1", resolve(mainArg)],
@@ -182,6 +183,79 @@ async function checkStash(label, client, sent, incoming) {
   }
 }
 
+async function checkBranches(label, client, sent, incoming, features) {
+  assert.equal(features?.checkoutRefresh, true, "Daemon did not advertise checkout refresh");
+  const root = join(fixture, label + " branch checkout");
+  const other = join(fixture, label + " unregistered branch checkout");
+  for (const path of [root, other]) {
+    mkdirSync(path, { mode: 0o700 });
+    const gitAt = (...args) => git("-C", path, ...args);
+    gitAt("init", "-q", "-b", "main");
+    gitAt("config", "user.email", "fixture@example.invalid");
+    gitAt("config", "user.name", "Fixture");
+    writeFileSync(join(path, file), "original\n");
+    gitAt("add", "--", file);
+    gitAt("commit", "-qm", "Fixture");
+  }
+  cli("workspace", "create", root);
+  const tracked = join(root, file);
+  const untracked = join(root, "scratch.txt");
+  const run = (...args) => git("-C", root, ...args);
+  const head = run("rev-parse", "HEAD");
+  writeFileSync(tracked, "staged edit\n");
+  run("add", "--", file);
+  writeFileSync(tracked, "unstaged edit\n");
+  writeFileSync(untracked, "untracked edit\n");
+  const status = run("status", "--porcelain");
+  const rename = (cwd, branch) => client.renameBranch({ cwd, branch });
+  const next = "feature/renamed";
+  const renamed = await rename(root, next);
+  assert.deepEqual([renamed.success, renamed.currentBranch, renamed.error], [true, next, null]);
+  assert.equal((await client.getCheckoutStatus(root)).currentBranch, next);
+  assert.equal(run("branch", "--show-current"), next);
+  for (const failure of [
+    await rename(root, "invalid branch name"),
+    await rename(other, "should-not-rename"),
+    await client.checkoutRefresh(other),
+  ]) {
+    assert.equal(failure.success, false);
+    assert.ok(failure.error?.code && failure.error.message);
+  }
+  assert.equal(git("-C", other, "branch", "--show-current"), "main");
+  assert.equal(run("branch", "--show-current"), next);
+  assert.equal(run("rev-parse", "HEAD"), head);
+  assert.equal(run("status", "--porcelain"), status);
+  assert.equal(run("show", ":" + file), "staged edit");
+  assert.equal(readFileSync(tracked, "utf8"), "unstaged edit\n");
+  assert.equal(readFileSync(untracked, "utf8"), "untracked edit\n");
+
+  const observation = client.observeCheckoutDiff(root, { mode: "uncommitted" });
+  try {
+    const initial = await observation.ready;
+    assert.equal(initial.error, null);
+    const marker = "observable refreshed edit";
+    const replacement = join(fixture, label + " refresh edit");
+    writeFileSync(replacement, marker + "\n");
+    renameSync(replacement, tracked);
+    const refreshed = await client.checkoutRefresh(root);
+    assert.deepEqual([refreshed.success, refreshed.error], [true, null]);
+    await waitFor("updated diff following checkout refresh", () => incoming.some(({ type, payload }) =>
+      type === "checkout_diff_update" && payload.subscriptionId === initial.subscriptionId &&
+      payload.files.some(({ hunks }) => hunks.some(({ lines }) => lines.some(({ type, content }) =>
+        type === "add" && content === marker)))));
+  } finally {
+    await observation.release();
+  }
+  for (const method of ["checkout.rename_branch", "checkout.refresh"]) {
+    const requests = sent.filter(({ type, cwd }) => type === method + ".request" && [root, other].includes(cwd));
+    assert.ok(requests.length, "Missing SDK request for " + method);
+    for (const { requestId, cwd } of requests) {
+      const reply = incoming.find(({ type, payload }) => type === method + ".response" && payload.requestId === requestId);
+      assert.equal(reply?.payload.cwd, cwd, "Missing correlated response for " + method);
+    }
+  }
+}
+
 async function waitFor(label, read, timeout = 10_000) {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
@@ -283,7 +357,7 @@ async function checkPin(pin, codec, listen, credential, headSha, history) {
             return;
           }
           const frame = JSON.parse(raw.toString());
-          if (frame.type === "session" && /diff|checkout_status|^checkout\.commits\.|^stash_|^status$|^subscription\.release/.test(frame.message.type)) {
+          if (frame.type === "session" && /diff|checkout_status|^checkout\.(commits\.|rename_branch\.|refresh\.)|^stash_|^status$|^subscription\.release/.test(frame.message.type)) {
             validate(WSOutboundMessageSchema, frame);
             incoming.push(frame.message);
           }
@@ -394,6 +468,7 @@ async function checkPin(pin, codec, listen, credential, headSha, history) {
     assert.deepEqual([invalid.phase, invalid.error?.code], ["error", "REF_NOT_FOUND"]);
     if (history) await checkHistory(client, history, sent, incoming, serverInfo?.payload.features);
     if (requireStash) await checkStash(label, client, sent, incoming);
+    if (requireBranches) await checkBranches(label, client, sent, incoming, serverInfo?.payload.features);
     modern.verify();
   } finally {
     await modern.client.close();
@@ -401,6 +476,7 @@ async function checkPin(pin, codec, listen, credential, headSha, history) {
   console.log("PASS: " + label + " SDK checkout status, JSON diff and binary diff lifecycle");
   if (history) console.log("PASS: " + label + " SDK commit classification, rename and first-parent file diff");
   if (requireStash) console.log("PASS: " + label + " SDK stash list, save and indexed pop");
+  if (requireBranches) console.log("PASS: " + label + " SDK branch rename and checkout refresh");
 }
 
 try {
