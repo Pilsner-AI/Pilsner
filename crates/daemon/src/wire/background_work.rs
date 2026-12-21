@@ -1,5 +1,6 @@
 //! Daemon-owned background work. The cache is a view; each stop also checks
 //! the durable activation under its owning service's lock.
+mod native;
 use super::{Host, WebSocket, session_frame, subscriptions};
 use crate::{
     access::{AccessPolicy, Origin, Principal},
@@ -68,6 +69,7 @@ type Items = BTreeMap<String, Arc<Entry>>;
 #[derive(Default)]
 pub(crate) struct Inventory {
     entries: RwLock<BTreeMap<String, Items>>,
+    pub(crate) native: native::Jobs,
     heartbeats: RwLock<Arc<BTreeMap<String, u32>>>,
     sync: Mutex<()>,
 }
@@ -84,10 +86,14 @@ impl Inventory {
 
     pub(crate) fn summary(&self, agent: &str) -> Option<Value> {
         let entries = self.entries.read().unwrap_or_else(|e| e.into_inner());
-        let items = entries.get(agent)?;
-        let count = items.len();
+        let items = entries.get(agent);
+        let count = items.map_or(0, Items::len) + self.native.count(agent);
+        if count == 0 {
+            return None;
+        }
         let heartbeats = items
-            .values()
+            .into_iter()
+            .flat_map(Items::values)
             .filter(|i| matches!(i.source, Source::Heartbeat(_)))
             .count();
         let mut summary = json!({"count":count});
@@ -328,6 +334,8 @@ async fn project(
         "Background owner changed"
     );
     scope.read(policy, actor, lease)?;
+    // Never put provider jobs into the daemon's stoppable item map.
+    payload.extend(h.background.native.project(&scope.agent, &scope.workspace));
     Ok(payload)
 }
 

@@ -327,11 +327,7 @@ mod tests {
             [snapshot("shell")]
         );
         let started = json!({"type":"system","subtype":"task_started","task_id":"watch","tool_use_id":"tool-1","session_id":"session-main"});
-        assert!(
-            normalized(&mut session, started)
-                .iter()
-                .all(|e| !matches!(e, ProviderEvent::BackgroundWork { .. }))
-        );
+        assert!(normalized(&mut session, started).is_empty());
         let monitor = json!({"type":"stream_event","session_id":"session-main","event":{
             "type":"content_block_start","content_block":{"type":"tool_use","name":"Monitor","id":"tool-1"}}});
         let mut spoof = monitor.clone();
@@ -341,7 +337,10 @@ mod tests {
                 .iter()
                 .all(|e| !matches!(e, ProviderEvent::BackgroundWork { .. }))
         );
-        assert!(normalized(&mut session, monitor.clone()).contains(&snapshot("monitor")));
+        assert_eq!(
+            normalized(&mut session, monitor.clone()),
+            [snapshot("monitor")]
+        );
         assert!(
             normalized(&mut session, monitor)
                 .iter()

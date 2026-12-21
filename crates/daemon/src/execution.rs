@@ -456,6 +456,11 @@ impl Host {
                 .send_turn(prompt, images, schema, SendBehavior::Queue)
                 .await?;
             self.completion.activate(id, &claim.id);
+            let mut jobs = Some(self.background.native.start(
+                id,
+                scope["workspaceId"].as_str().context("missing workspace")?,
+                &self.events,
+            ));
             drop(dispatch);
             let mut verify = tokio::time::interval(Duration::from_secs(1));
             verify.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -471,6 +476,7 @@ impl Host {
                     _=verify.tick(),if !revoked=>{
                         if actor.check(self.policy.as_ref(),"connect",&Value::Null).is_err(){
                             revoked=true;
+                            jobs.take();
                             let cancel=worker.runtime.clone();
                             tokio::spawn(async move{let _=cancel.stop().await;});
                         }
@@ -494,11 +500,18 @@ impl Host {
                     continue;
                 }
                 if event.is_terminal() {
+                    jobs.take();
                     // A failed launch emits a terminal event without TurnStarted.
                     self.creation_starts.report(&claim.id, false);
                 }
                 let sample = event.usage().as_ref().and_then(crate::usage::agent_usage);
                 let kind = match &event {
+                    ProviderEvent::BackgroundWork { items } => {
+                        if let Some(turn) = jobs.as_ref() {
+                            turn.replace(items);
+                        }
+                        continue;
+                    }
                     ProviderEvent::ChildObserved { observation } => {
                         let agent = id.to_owned();
                         let observation = serde_json::to_value(observation)?;

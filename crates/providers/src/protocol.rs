@@ -775,7 +775,8 @@ impl Session {
             }
             return Ok(None);
         }
-        if !matched && background_jobs::claude_job_metadata(frame) {
+        let job_metadata = background_jobs::claude_job_metadata(frame);
+        if !matched && job_metadata {
             return Ok(None);
         }
         if matched && let Some(items) = self.jobs.claude_metadata(frame) {
@@ -837,7 +838,9 @@ impl Session {
             }
             _ => {}
         }
-        Ok(Some(kind.into()))
+        // Monitor bindings and task IDs are private to the current process.
+        // Assistant text above still belongs to the conversation.
+        Ok((!job_metadata).then(|| kind.into()))
     }
 
     fn pi(&mut self, frame: &Value, next: &mut Step) -> Result<Option<String>, ProviderError> {

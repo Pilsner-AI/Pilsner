@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from uuid import uuid4
@@ -143,7 +144,10 @@ def exercise(binary, root, sdk):
             for agent, ids in ((claude, claude_ids), (omp, omp_ids)):
                 # Other owner sockets may fill their own queues; wait for the held roster.
                 deadline = time.monotonic() + 15
-                while not any(row["description"] == shell(2) for row in (rows := inventory(reader, agent))):
+                while True:
+                    rows = inventory(reader, agent)
+                    if any(row["description"] == shell(2) for row in rows):
+                        break
                     assert time.monotonic() < deadline
                     time.sleep(0.04)
                 assert active(rows, 2) == ids
