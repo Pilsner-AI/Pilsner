@@ -942,15 +942,17 @@ function createMemoryTimelineStore(): TimelineStore {
 }
 function openSqliteTimelineStore(path: string): TimelineStore {
   const db = new DatabaseSync(path);
+  db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;");
   db.exec("CREATE TABLE IF NOT EXISTS identity (id INTEGER PRIMARY KEY, epoch TEXT NOT NULL);"
     + "CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY, body TEXT NOT NULL);");
   db.prepare("INSERT OR IGNORE INTO identity VALUES (1, ?)").run(randomUUID());
   const epoch = db.prepare("SELECT epoch FROM identity WHERE id = 1").get()!.epoch as string;
+  const select = db.prepare("SELECT body FROM events ORDER BY seq");
+  const insert = db.prepare("INSERT INTO events (body) VALUES (?)");
   return {
     epoch,
-    events: () => db.prepare("SELECT body FROM events ORDER BY seq").all()
-      .map(({ body }) => JSON.parse(body as string) as TimelineEvent),
-    append: (event) => { db.prepare("INSERT INTO events (body) VALUES (?)").run(JSON.stringify(event)); },
+    events: () => select.all().map(({ body }) => JSON.parse(body as string) as TimelineEvent),
+    append: (event) => { insert.run(JSON.stringify(event)); },
     close: () => db.close(),
   };
 }
@@ -960,14 +962,15 @@ function createTimelineBackend(store: TimelineStore): Peer & {
   retire(fromSeq: number): void;
 } {
   const listeners = new Set<Emit>();
+  let seq = store.events().length;
   const rows = () => store.events().reduce<TimelineState>(applyEvent, { rows: [] }).rows;
   const append = (event: TimelineEvent) => {
     store.append(event);
-    const seq = store.events().length;
+    seq += 1;
     for (const emit of listeners) emit(store.epoch, seq, event);
   };
   return {
-    append(id, text) { append({ kind: "put", row: { id, seq: store.events().length + 1, text } }); },
+    append(id, text) { append({ kind: "put", row: { id, seq: seq + 1, text } }); },
     update(id, text) {
       const existing = rows().find((row) => row.id === id);
       if (!existing) throw new Error("No such fixture timeline row");
