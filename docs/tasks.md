@@ -7,12 +7,14 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
+| M2.04, M3.11 Terminal replay 139 | In progress | Terminal, journey and xterm workers and coordinator | Check reflow across scrollback, the viewport boundary, restricted history and live output. Verify compatibility with earlier worker replies. |
+| M0.08 Integration 137 | Running | Coordinator | 80d4a267: GitHub workflow 50845930641. |
 | M2.06, M4.10 Timeline notifications 138 | In progress | Provider, journey and codec workers and coordinator | Verify warning deduplication, thread scoping, modern live and saved frames, legacy filtering, restart and pinned schemas. |
 | M4.10 Mode icons 137 | Verified locally | Catalog, journey and validator workers and coordinator | Raw, compact, cached and live catalogs and mode responses match both pins. 41 Rust tests, CLI and reload checks, formatting and strict Clippy passed (icons-137-integrated-01.log). |
 | M4.10 Provider visibility 136 | Verified locally | Storage, directory, contract workers and coordinator | 18 Rust passes, six client profiles, both pins, SDK and ACP fixtures, hash isolation, sync and live membership. See provider-136-integrated-01.log and provider-136-catalog-01.log. |
 | M4.10, M3.05 Timeline projection 135 | Verified locally | Engine, fixture, validator workers and coordinator | Both pinned projections, direct and paired routes, 17 Rust tests, 768 deltas, rewind, formatting and Clippy passed (reasoning-135-integrated-01.log). |
-| M0.08 Integration 133 | Running | Coordinator | b7af5396: workflow 50839591127 and graph 50839591467. |
-| M9.03 Checkpoint comparison 134 | Both timed out | Writer, recovery and timing workers and coordinator | 17632821 isolated release, 520 and 364 confirmed turns, zero missing durable completions. No scheduler change adopted. Evidence in wal-134-rehearsal-01.jsonl and wal-134-control-01.jsonl. |
+| M0.08 Integration 133 | Verified on runner | Coordinator | b7af5396: all ten jobs in 50839591127 and graph submission 50839591467 passed. |
+| M9.03 Checkpoint comparison 134 | Four runs timed out | Writer, recovery and timing workers and coordinator | 17632821 isolated release, 520, 364, 977 and 866 confirmed turns, zero missing durable completions. No scheduler change adopted. See performance.md and wal-134-*.jsonl. |
 | M7.06, M8.06 History, rollback and expiry 133 | Verified locally | Store, HTTP, console workers and coordinator | CLI, signed rollback and replay, audit retention, exact expiry, two Chromium fixtures, 47 Rust cases, two ignored, formatting and strict Clippy. See policy-history-133-integrated-02.log. |
 | M9.10 Community export 132 | Verified locally | Coordinator | 8c5cc698: 971 Rust passes, 34 ignored, 137 offline journeys, 29 internal manifests, 7,086 unchanged source checksums. See community-132-8c5cc698.log. |
 | M6.14, M7.06 Machine groups 132 | Verified locally | Store, contract, console workers and coordinator | 43 Rust passes, two ignored, two Chromium fixtures, strict Clippy and formatting. See machine-groups-132-integrated-01.log. |

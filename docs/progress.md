@@ -5,6 +5,15 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+All ten integration jobs for b7af5396 and its dependency submission passed
+on the self-hosted runner (50839591127 and 50839591467).
+
+The four isolated checkpoint comparisons on 17632821 missed the turn
+deadline. All 2,727 confirmed turns reconciled to the provider ledgers
+and durable completions. Both stopped-state integrity checks passed in
+each run. See performance.md for unconfirmed outcomes, one failed shutdown
+and the decision to retain the existing scheduler. No 24-hour pass yet.
+
 Custom mode icons passed the two pinned downgrade functions for normal
 lists, catalog encodings, cache hits and live reload. Four sockets shared
 one client ID and retained distinct projections without modifying cached

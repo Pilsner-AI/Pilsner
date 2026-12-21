@@ -25,6 +25,30 @@ This measures the splitter alone; the render and scrolling targets are open.
 
 ## Concurrent agent recovery
 
+The isolated 17632821 comparison used one release binary, SQLite NORMAL,
+20 workers and unchanged 25-second deadlines. The experimental path delegated
+checkpoints to the background worker, retained a 128 MiB WAL and restored
+automatic checkpointing on a stall, worker exit or size threshold. The first
+candidate run confirmed activation without fallback. All four runs timed out:
+
+| Evidence (wal-134-*.jsonl) | Elapsed seconds | Confirmed | Additional provider records | Pending queue at stop |
+| --- | ---: | ---: | --- | ---: |
+| rehearsal-01, candidate | 76.444 | 520 | 16 outstanding | 16 |
+| control-01, default | 80.086 | 364 | 9 completed, 3 outstanding | 11 |
+| default-02 | 130.839 | 977 | 18 completed | 0 |
+| worker-02, candidate | 221.482 | 866 | 20 outstanding | 20 |
+
+All four stopped databases passed quick and full integrity checks. Every
+confirmed turn had a provider record and durable completion. No duplicate
+provider records or duplicate timeline starts were found. Four more
+admissions in the first candidate run ended in failure without a provider
+record; eight in the first control were pending before provider dispatch.
+The first control recorded a 32.550 s nonterminal commit overlapping a
+36.048 s PASSIVE checkpoint. Their overlap does not establish causation.
+The second candidate failed to stop cleanly, so its checkpoint histogram
+was unavailable. This change did not qualify for integration. See also
+the aligned checkpoint and transaction diagnostics in 310e29e4.
+
 The dba46778 release with the standard checkpoint schedule completed the
 180-second, 20-worker mixed rehearsal with 3,086 turns, 767 same-epoch
 replays, 40 restart replays, two restarts and clean integrity. The three
