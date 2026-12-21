@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """Exercise Hub sequences, conditions, routes, and prompt expressions through real connectors."""
+import argparse
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import selectors
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -137,7 +141,7 @@ def configure(cwd, count, *, structured=False, conditional=False, routed=False,
     (workflows / "sequence.yml").write_text(json.dumps(workflow), encoding="utf-8")
 
 
-def exercise(binary, root):
+def exercise(binary, root, *, finish_execution_mcp=False):
     hub = binary.with_name("pilsner-hub")
     connector = binary.with_name("pilsner-hub-connector")
     provider = Path(__file__).resolve().parents[1] / "crates/providers/tests/provider_fixture.py"
@@ -295,11 +299,40 @@ def exercise(binary, root):
                         "--input", "stage=prod")
 
             def poll():
+                flags = ["--finish-execution-mcp"] if finish_execution_mcp else []
                 subprocess.run(
                     [connector, "--saved", "--once", "--state", state, "--pilsner", binary,
-                     "--pilsner-home", home, "--allow-workspace", workspace, "--allow-provider", "codex"],
+                     "--pilsner-home", home, "--allow-workspace", workspace,
+                     "--allow-provider", "codex", *flags],
                     env=env, cwd=root, timeout=75, check=True,
                 )
+
+            def verify_finish_audit(successful, malformed, agents):
+                with sqlite3.connect((root / "hub.db").as_uri() + "?mode=ro", uri=True) as db:
+                    audit = dict(db.execute(
+                        "SELECT subject, count(*) FROM audit "
+                        "WHERE org=? AND action=? GROUP BY subject",
+                        ("demo", "finish_execution"),
+                    ))
+                    verifiers = dict(db.execute(
+                        "SELECT job_id, execution_verifier FROM project_run_steps "
+                        "WHERE execution_verifier IS NOT NULL"
+                    ))
+                assert audit == dict.fromkeys(successful, 1), "incorrect completion audit counts"
+                assert set(successful) <= verifiers.keys(), "successful jobs did not negotiate the tool"
+                assert malformed not in audit, "malformed output committed a completion"
+
+                # Compare candidate secrets with stored verifiers without reading a claim token.
+                journal_paths = [trace, *state.glob("*.json")]
+                evidence = [path.read_text() for path in journal_paths if path.exists()]
+                evidence.extend(json.dumps(cli("logs", agent, "--after", "0")) for agent in agents)
+                verifier_set = set(verifiers.values())
+                for document in evidence:
+                    assert not re.search(r"execution[_-]mcp|/agent-executions/", document)
+                    assert not any(
+                        sha256(match.encode("ascii")).digest() in verifier_set
+                        for match in re.findall(r"(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])", document)
+                    ), "execution capability appeared in local evidence"
 
             # Enrollment grants access; only a live connector poll establishes presence.
             poll()
@@ -398,6 +431,23 @@ def exercise(binary, root):
                 first_agent, second_agent, producer_agent, consumer_agent, malformed_agent,
             }
             print("PASS: structured output reaches only the exact next step; malformed output stops the run")
+
+            if finish_execution_mcp:
+                accepted_jobs = {first_job, second_job, prepare_job, review_job}
+                local_agents = {first_agent, second_agent, producer_agent, consumer_agent, malformed_agent}
+                verify_finish_audit(accepted_jobs, malformed_job, local_agents)
+                host.restart()
+                stop_hub(server)
+                server = start_hub(address, bootstrap, grants)
+                assert hub_address(server) == address
+                for args, outcome in ((run_args, completed), (structured, completed_structured), (broken, failed)):
+                    assert cli(*args, extra=config_env) == outcome
+                    poll()
+                assert journals() == malformed_jobs
+                assert delivered() == [*PROMPTS, prepared_turn, reviewed, malformed_turn]
+                verify_finish_audit(accepted_jobs, malformed_job, local_agents)
+                print("PASS: opt-in execution MCP completed each accepted job once across restart, with no leaked capability")
+                return
 
             configure(cwd, 2, structured=True, conditional=True)
             assert cli(*deploy_args, "--dry-run", extra=config_env, context="conditional validation") == valid
@@ -761,7 +811,11 @@ def exercise(binary, root):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        sys.exit(f"usage: {Path(sys.argv[0]).name} /absolute/path/to/pilsner")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("--finish-execution-mcp", action="store_true",
+                        help="exercise structured and plain completion via the negotiated tool")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="pilsner-hub-sequence-") as directory:
-        exercise(Path(sys.argv[1]).resolve(strict=True), Path(directory).resolve())
+        exercise(args.binary.resolve(strict=True), Path(directory).resolve(),
+                 finish_execution_mcp=args.finish_execution_mcp)
