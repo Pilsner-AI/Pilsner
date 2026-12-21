@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 const MAX_TARGETS: usize = 100;
-const MAX_SIGNED_BYTES: usize = 2 * 1024 * 1024;
+pub const MAX_ROLLOUT_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -58,7 +58,7 @@ impl Store {
         let mut targets = BTreeMap::new();
         for target in &batch.policies {
             bytes = bytes.saturating_add(target.signed.len());
-            if bytes > MAX_SIGNED_BYTES
+            if bytes > MAX_ROLLOUT_BYTES
                 || !valid_id(&target.machine_id)
                 || target.signed.is_empty()
                 || targets
@@ -329,7 +329,7 @@ mod tests {
         ));
         let too_large = batch(vec![RolloutTarget {
             machine_id: "a".into(),
-            signed: "x".repeat(MAX_SIGNED_BYTES + 1),
+            signed: "x".repeat(MAX_ROLLOUT_BYTES + 1),
         }]);
         assert!(matches!(
             store.rollout_policies(ORG, &too_large, true, NOW),

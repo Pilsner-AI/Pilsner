@@ -5,6 +5,24 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+The 1,000-machine release qualification passed after canary and paginated
+inventory checks were added. The smaller case passed too. See
+fleet-canary-123-release-01.log and fleet-qualification.md. The management
+suite passed 39 cases (two opt-in workloads skipped), formatting, strict
+Clippy and two Chromium journeys. The real service saw a CLI preview, a
+browser preview and publication, a CLI no-op retry and a second machine
+reconciliation. Rejected and audit-capacity failures left no partial batch.
+See fleet-publish-122-integrated-01.log. These are local synthetic grants.
+
+GitHub run 50818396089 passed all ten jobs at 5704b522. The independent
+f68383ee Community build first timed out awaiting a fresh endpoint during
+the second crash scenario. Two isolated repeats and a full unchanged run
+passed with the original timeout. All 7,065 checksums matched before and
+after 950 Rust passes (33 ignored) and 131 journeys; 28 manifests resolved
+inside the export (community-117-f68383ee-retry-01.log). The revised
+diagnostics distinguish process exit, endpoint state and status failures
+without copying the daemon log. Both crash journeys passed again.
+
 Fleet inventory passed 35 Enterprise tests (two opt-in workloads ignored),
 formatting, strict Clippy and two Chromium fixtures. The live local service
 checked activation, enrollment, serving a policy, renewal and scope denial.

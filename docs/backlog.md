@@ -14,13 +14,18 @@ are not a percent-complete estimate.
 | M4 | Finish bundled usage/tunnel equivalents, voice, notifications, mobile packaging, SDK compatibility, cross-host workflows and background helpers. Qualify client exports and unsupported native references beyond the large mixed-provider and interrupted-import fixtures. |
 | M5 | Finish provider-specific Hub outbound workflows, OAuth, gateway integrations, advanced calendar choices, membership, legacy import and deployment restoration. Qualify real integrations and shared PostgreSQL. |
 | M6 | Qualify real deployments of staggered refresh and fleet-wide recovery beyond the 1,000-identity loopback exercise. Complete organization bootstrap, delegated role coverage, central PostgreSQL, identity-provider qualification and console workflows. Verify cross-host authority changes. |
-| M7 | Enforce the complete hook event list and controlled rollout, review policy simulator coverage, content auditing and preservation holds. Qualify required audit streams with external collectors. Repeat the optimized synthetic fleet run on dedicated hardware with PostgreSQL and distributed refresh. |
+| M7 | Complete the hook event list, group assignment, revision history and rollback workflows beyond signed batches of selected machines. Review policy simulator coverage, content auditing and preservation holds. Qualify required audit streams with external collectors. Repeat the optimized synthetic fleet run on dedicated hardware with PostgreSQL and distributed refresh. |
 | M8 | Connect independent automatic fulfillment, customer onboarding/recovery and invoice workflows. Verify paid revisions and machine replacement across offline installations, Stripe test mode and end-to-end renewal/cancellation. No live purchases. |
 | M9 | Run all performance and durability gates, native OS/device qualification and signed update rehearsal. Close remaining parity and licensing evidence; verify the chosen glass branding, confirm pricing, seller and distribution before publishing. |
 
 Settings: qualify Windows owner edits and installed desktop/mobile clients.
 Non-provider daemon settings beyond idle cleanup and agent profiles need
 their own live behavior and policy checks before enabling graphical writes.
+
+Crash recovery: the first f68383ee Community run missed the 12-second
+second-scenario endpoint deadline. Two direct repeats and a full unchanged
+export rerun passed. Preserve the deadline and collect launch state and
+safe log markers on recurrence; no root cause is established.
 
 Explorer: qualify the installed desktop and mobile flows. The two pinned
 protocols passed file, folder and download frames. Verify remote delivery

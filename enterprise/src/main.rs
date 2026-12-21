@@ -37,6 +37,21 @@ enum Command {
         organization: String,
         machine: String,
     },
+    /// List licensed machine assignments and last policy deliveries.
+    Fleet {
+        organization: String,
+        #[arg(long)]
+        after: Option<String>,
+        #[arg(long, default_value_t = 25, value_parser = clap::value_parser!(u16).range(1..=100))]
+        limit: u16,
+    },
+    /// Validate a signed batch. Only publish the policies with --apply.
+    RolloutPolicies {
+        organization: String,
+        batch_file: PathBuf,
+        #[arg(long)]
+        apply: bool,
+    },
     InstallPolicy {
         organization: String,
         machine: String,
@@ -212,7 +227,11 @@ fn read_private(path: &PathBuf) -> Result<Zeroizing<String>> {
     Ok(Zeroizing::new(read(path)?))
 }
 
-fn simulation_input<T: serde::de::DeserializeOwned>(file: PathBuf, limit: usize) -> Result<T> {
+fn policy_input<T: serde::de::DeserializeOwned>(
+    file: PathBuf,
+    limit: usize,
+    kind: &str,
+) -> Result<T> {
     use std::io::Read as _;
     ensure!(
         fs::metadata(&file)?.is_file(),
@@ -224,9 +243,9 @@ fn simulation_input<T: serde::de::DeserializeOwned>(file: PathBuf, limit: usize)
         .read_to_end(&mut bytes)?;
     ensure!(
         bytes.len() <= limit,
-        "policy simulation input exceeds {limit} bytes"
+        "policy {kind} input exceeds {limit} bytes"
     );
-    serde_json::from_slice(&bytes).context("invalid policy simulation input")
+    serde_json::from_slice(&bytes).map_err(|_| anyhow::anyhow!("invalid policy {kind} input"))
 }
 
 fn machine_key(path: &PathBuf) -> Result<SigningKey> {
@@ -339,7 +358,9 @@ async fn main() -> Result<()> {
     let policy = PolicyVerifier::new(keys(trust.policy_keys)?, trust.max_lease_seconds)?;
     let store = if matches!(
         &cli.command,
-        Command::SimulatePolicy { .. } | Command::SimulateDraftPolicy { .. }
+        Command::SimulatePolicy { .. }
+            | Command::SimulateDraftPolicy { .. }
+            | Command::Fleet { .. }
     ) {
         Store::open_read_only(&database, license, policy)?
     } else {
@@ -355,6 +376,24 @@ async fn main() -> Result<()> {
             organization,
             machine,
         } => print(store.license_status(&organization, &machine, now)?),
+        Command::Fleet {
+            organization,
+            after,
+            limit,
+        } => print(store.fleet_inventory(
+            &organization,
+            after.as_deref(),
+            usize::from(limit),
+            now,
+        )?),
+        Command::RolloutPolicies {
+            organization,
+            batch_file,
+            apply,
+        } => {
+            let batch = policy_input(batch_file, fleet::MAX_ROLLOUT_BYTES, "rollout")?;
+            print(store.rollout_policies(&organization, &batch, !apply, utc_seconds())?)
+        }
         Command::InstallPolicy {
             organization,
             machine,
@@ -416,7 +455,7 @@ async fn main() -> Result<()> {
             machine,
             example_file,
         } => {
-            let input = simulation_input(example_file, 12 * 1024)?;
+            let input = policy_input(example_file, 12 * 1024, "simulation")?;
             print(store.simulate_policy(&organization, &machine, &input, now)?)
         }
         Command::SimulateDraftPolicy {
@@ -424,7 +463,7 @@ async fn main() -> Result<()> {
             machine,
             draft_file,
         } => {
-            let input = simulation_input(draft_file, 64 * 1024)?;
+            let input = policy_input(draft_file, 64 * 1024, "simulation")?;
             print(store.simulate_draft_policy(&organization, &machine, &input, now)?)
         }
         Command::Audit {

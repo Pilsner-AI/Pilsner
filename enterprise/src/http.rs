@@ -2,14 +2,14 @@ use crate::{
     approval::{ApprovalRequest, MAX_APPROVAL_SECONDS},
     audit_policy::AuditPolicy,
     enrollment::EnrollmentProof,
-    fleet::MachineProof,
+    fleet::{MAX_ROLLOUT_BYTES, MachineProof, PolicyRollout},
     simulation::{DraftSimulationRequest, SimulationRequest},
     store::{Store, StoreError},
     valid_id,
 };
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, Path, Query, State},
+    extract::{DefaultBodyLimit, FromRequest, Path, Query, Request, State},
     http::{HeaderMap, StatusCode, header::AUTHORIZATION},
     response::{IntoResponse, Response},
     routing::{get, post, put},
@@ -141,6 +141,14 @@ impl Management {
         router
             .route("/v1/organizations/{org}/license", put(install_license))
             .route("/v1/organizations/{org}/machines", get(fleet_inventory))
+            .route(
+                "/v1/organizations/{org}/policy-rollouts/preview",
+                post(policy_rollout::<true>).layer(DefaultBodyLimit::max(MAX_ROLLOUT_BYTES)),
+            )
+            .route(
+                "/v1/organizations/{org}/policy-rollouts",
+                post(policy_rollout::<false>).layer(DefaultBodyLimit::max(MAX_ROLLOUT_BYTES)),
+            )
             .route(
                 "/v1/organizations/{org}/machines/{machine}/license",
                 get(status),
@@ -283,6 +291,7 @@ impl Management {
 pub(crate) enum ApiError {
     Unauthorized,
     Forbidden,
+    TooLarge,
     Unavailable,
     Store(StoreError),
 }
@@ -294,6 +303,7 @@ impl IntoResponse for ApiError {
                 (StatusCode::UNAUTHORIZED, "unauthorized")
             }
             Self::Forbidden => (StatusCode::FORBIDDEN, "forbidden"),
+            Self::TooLarge => (StatusCode::PAYLOAD_TOO_LARGE, "request_too_large"),
             Self::Store(StoreError::WrongScope) => (StatusCode::FORBIDDEN, "wrong_scope"),
             Self::Store(StoreError::PolicyDenied) => (StatusCode::FORBIDDEN, "policy_denied"),
             Self::Store(StoreError::AuditCapacity) => {
@@ -319,6 +329,7 @@ impl IntoResponse for ApiError {
             Self::Store(
                 StoreError::Signature(_)
                 | StoreError::InvalidPaging
+                | StoreError::InvalidRollout
                 | StoreError::InvalidEnrollment
                 | StoreError::InvalidIdentity
                 | StoreError::InvalidApproval
@@ -477,6 +488,24 @@ async fn status(
     state
         .db(move |store, now| store.license_status(&org, &machine, now))
         .await
+}
+
+async fn policy_rollout<const PREVIEW: bool>(
+    State(state): State<Management>,
+    Path(org): Path<String>,
+    request: Request,
+) -> Result<impl IntoResponse, ApiError> {
+    state.authorize(request.headers(), &org, true)?;
+    let Json(batch) = Json::<PolicyRollout>::from_request(request, &state)
+        .await
+        .map_err(|error| match error.status() {
+            StatusCode::PAYLOAD_TOO_LARGE => ApiError::TooLarge,
+            _ => ApiError::Store(StoreError::InvalidRollout),
+        })?;
+    let result = state
+        .db(move |store, now| store.rollout_policies(&org, &batch, PREVIEW, now))
+        .await?;
+    Ok(([(axum::http::header::CACHE_CONTROL, "no-store")], result))
 }
 
 async fn install_policy(

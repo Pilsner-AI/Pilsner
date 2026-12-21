@@ -83,3 +83,48 @@ until the cursor is null. The page limit is 1-100. Each page is a separate
 snapshot in machine ID order. Restart from the first page if the license
 revision changes. The API requires an active license, rejects provisioner
 tokens and does not return keys, policy text or proofs.
+
+## Publish signed policies to selected machines
+
+Obtain signed machine leases from the organization's policy signer. Prepare
+one JSON document with the current license revision and a separate signed
+envelope string for every target. This example uses a placeholder:
+
+```json
+{
+  "license_revision": 2,
+  "policies": [
+    {"machine_id": "build-01", "signed": "<serialized signed policy envelope>"}
+  ]
+}
+```
+
+The management console accepts a batch of 1-100 distinct enrolled machines,
+up to 2 MiB of JSON. Choose **Preview batch**, check the target IDs and
+revisions, then **Publish batch**. A preview replays validation and audit
+capacity checks in a transaction that rolls back. It does not reserve
+authority or audit space. Publication checks the entire batch again and
+commits the changed leases and their audit records together. An invalid
+signature, stale revision, unavailable machine or exhausted audit outbox
+leaves the batch unapplied. A batch cannot authorize a new machine.
+
+For an initial rollout, publish a small batch, inspect its delivery and
+check the expected policy locally on those hosts before selecting the next
+group. Each batch commits separately. To restore an earlier rule set,
+have it signed at a higher revision under the current license; old signed
+revisions remain stale. After a lost acknowledgement, refresh inventory
+and preview the same file again. Reapplying identical active leases does
+not duplicate audit entries. A later revision cannot be overwritten by a retry.
+
+An administrator token can submit the document to
+`POST /v1/organizations/{org}/policy-rollouts/preview` and then
+`POST /v1/organizations/{org}/policy-rollouts`. Both return the license
+revision, preview flag and the sorted machines with revisions and change
+indicators, without the signed envelopes. Local operators with access to
+the management store can use the same trust and database options:
+
+```sh
+pilsner-enterprise --db management.sqlite --trust-file trust.json fleet ORG --limit 25
+pilsner-enterprise --db management.sqlite --trust-file trust.json rollout-policies ORG canary.json
+pilsner-enterprise --db management.sqlite --trust-file trust.json rollout-policies ORG canary.json --apply
+```

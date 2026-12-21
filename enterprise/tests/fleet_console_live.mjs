@@ -53,10 +53,10 @@ function license(revision) {
   });
 }
 
-function policy() {
+function policy(licenseRevision = 1, revision = 1) {
   return signed("policy-lease", {
     schema: 1, organization_id: org, machine_id: machine, license_id: "fleet-browser-license",
-    license_revision: 1, revision: 1, issued_at: now - 20, expires_at: now + 1800, rules: [],
+    license_revision: licenseRevision, revision, issued_at: now - 20, expires_at: now + 1800, rules: [],
   });
 }
 
@@ -208,6 +208,34 @@ try {
   await row(machine).getByText("No current lease", { exact: true }).waitFor();
   assert.equal(await inventory.locator("#fleet-revision").innerText(), "2");
   assert.equal(await inventory.locator("#fleet-capacity").innerText(), "4");
+
+  const batch = join(temp, "rollout.json");
+  await privateFile(batch, JSON.stringify({
+    license_revision: 2, policies: [{ machine_id: machine, signed: policy(2, 2) }],
+  }));
+  const first = await cli(managementDb, "fleet", org, "--limit", "1");
+  assert.equal(first.next_after, machine);
+  const last = await cli(managementDb, "fleet", org, "--after", first.next_after);
+  assert.equal(last.machines[0].machine_id, spare);
+  assert.equal(last.next_after, null);
+  const preview = await cli(managementDb, "rollout-policies", org, batch);
+  assert.equal(preview.preview, true);
+  assert.deepEqual(preview.machines, [{ machine_id: machine, revision: 2, changed: true }]);
+  await page.locator("#rollout-file").setInputFiles(batch);
+  await page.getByRole("button", { name: "Preview batch" }).click();
+  await page.locator("#rollout-summary").getByText("License revision 2 / 1 to update / 0 unchanged").waitFor();
+  assert.deepEqual(await cli(managementDb, "fleet", org, "--limit", "1"), first);
+  await page.getByRole("button", { name: "Publish batch" }).click();
+  await page.locator("#rollout-summary").getByText("License revision 2 / 1 updated / 0 unchanged").waitFor();
+  await row(machine).getByText("Awaiting fetch", { exact: true }).waitFor();
+  const replay = await cli(managementDb, "rollout-policies", org, batch, "--apply");
+  assert.equal(replay.preview, false);
+  assert.deepEqual(replay.machines, [{ machine_id: machine, revision: 2, changed: false }]);
+  const renewed = await cli(machineDb, "reconcile-policy", org, machine,
+    "--management-origin", origin, "--key-file", keyFile);
+  assert.equal(renewed.policy_revision, 2);
+  await refresh.click();
+  await row(machine).getByText("Served", { exact: true }).waitFor();
 
   await connect(org, reader);
   await notice("Showing 2 machines for " + org + ".");

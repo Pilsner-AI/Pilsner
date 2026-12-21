@@ -7,15 +7,16 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
-| M7.16 Canary recovery 123 | Running | Fleet worker and coordinator | Check every inventory page during selected policy publication, replacement and delayed recovery. |
-| M1.13 Crash evidence 123 | Running | Recovery worker and coordinator | Diagnose the export 117 startup timeout without changing the 12-second bound. |
-| M7.06 Policy rollout 122 | Running | Storage, console, HTTP contract workers and coordinator | Validate selected signed leases, preview without changing state, publish all targets atomically, test replay and audit capacity. |
+| M1.09, M4.10 Frame transport 124 | Running | Rust codec and SDK workers, pinned journey worker, coordinator | Negotiate per socket after plain hello, bound assembly and decode, compare both pins, confirm legacy fallback. |
+| M7.16 Canary recovery 123 | Verified locally | Fleet worker and coordinator | Eight and 1,000 machines, all inventory pages through preview, selected publication, outage and recovery (fleet-canary-123-release-01.log). |
+| M1.13 Crash evidence 123 | Diagnostics verified | Recovery worker and coordinator | Both scenarios and synthetic startup failures passed with the 12-second bound; original cause unknown. See 1a201356. |
+| M7.06 Policy rollout 122 | Verified locally | Storage, console, HTTP contract workers and coordinator | Preview and publish, CLI replay, denied access, audit capacity and both Chromium suites. 39 Rust tests and strict Clippy passed (fleet-publish-122-integrated-01.log). |
 | M9.10 Community export 120 | Running | Coordinator | f2823b0d: independent source check, Rust suite and offline journeys in community-120-f2823b0d.log. |
 | M6.10, M6.15, M7.06 Fleet inventory 121 | Verified locally | Store, console, contract workers and coordinator | 35 Enterprise tests, access, expiry, paging, restart, synthetic and real-server Chromium, formatting and strict Clippy (fleet-inventory-121-integrated-01.log). |
 | M6.11, M7.16 Fleet refresh 120 | Verified locally | Schedule, recovery, CLI workers and coordinator | 31 Enterprise tests, supervised CLI repeat, strict Clippy and 1,000 logical identities including three delayed reconnects passed. See enterprise-integrated-120-01.log and fleet-redistribution-120-01.log. |
 | M5.05 Local schema references 119 | Verified locally | Resolver, contract, journey workers and coordinator | 121 Hub tests, all 31 PostgreSQL cases, both connector modes, Chromium, and the pinned validator. See hub-refs-integrated-119-02.log, hub-refs-postgres-119-01.log, hub-refs-pinned-119-01.log. |
-| M0.08 Integration 118 | Running | Coordinator | 5704b522: GitHub run 50818396089. |
-| M9.10 Community export 117 | Retesting | Coordinator | f68383ee: fresh host startup timed out in the second crash scenario. Two unchanged isolated runs passed. Full retry: community-117-f68383ee-retry-01.log. |
+| M0.08 Integration 118 | Verified on runner | Coordinator | 5704b522: all ten jobs passed in GitHub run 50818396089. |
+| M9.10 Community export 117 | Passed on retry | Coordinator | f68383ee: 950 Rust passes, 33 ignored, 131 offline journeys, 28 manifests and 7,065 checksums (community-117-f68383ee-retry-01.log). Initial endpoint timeout tracked in backlog. |
 | M2.18, M4.04 Paired MCP queue 118 | Verified locally | Storage, tools, fixture workers and coordinator | Restart replay, changed registration refusal and withheld receipt recovered without another user message (paired-send-integrated-118-01.log and paired-send-policy-118-02.log). |
 | M2.18, M4.04 Paired activity 117 | Verified locally | Rust, wire, integration workers and coordinator | 42 Rust tests, one ignored helper, three MCP journeys, Clippy and formatting passed (paired-activity-integrated-117-01.log). |
 | M2.18, M4.04 Paired MCP 116 | Passed on retry; investigate | Rust, wire and MCP workers, coordinator | 144 storage cases, 38 wire/MCP tests and the in-flight denial passed. First full journey failed after replacement; four unchanged runs passed (paired-mcp-observe-116-02.log, paired-mcp-repeat-116-04.log). |

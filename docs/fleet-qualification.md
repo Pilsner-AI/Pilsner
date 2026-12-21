@@ -141,3 +141,15 @@ individual requests; the supervised refresh timer is tested separately.
 | Distribute revision 2 | 1,000 | 9.49 s | 360.5 ms | 1,064.6 ms |
 | Refresh survivors and replacement | 997 | 12.48 s | 368.9 ms | 662.5 ms |
 | Reconnect delayed survivors | 3 | 0.14 s | 140.1 ms | 140.1 ms |
+
+## Selected rollout and inventory
+
+The subsequent `53b966c4` fixture previews one survivor, verifies that the
+preview left its policy unavailable, publishes and repeats that assignment,
+and checks the canary's local managed decision before publishing the rest
+in groups of at most 100. It walks every inventory page before and after
+the rollout and outage. After reconnection all 1,000 current enrollments
+had fetched the new revision. Both the eight-machine and full optimized
+cases passed on 2026-12-21 in 3.78 and 197.09 seconds respectively
+(fleet-canary-123-release-01.log). The latter includes 59.19 seconds of
+recovery. These timings include additional inventory and decision checks.
