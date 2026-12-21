@@ -181,6 +181,39 @@ pub(super) fn handles(kind: &str) -> bool {
     )
 }
 
+async fn heartbeat_summaries(h: &Host, principal: &access::Principal, now: i64) -> Result<Value> {
+    let home = h.home.clone();
+    let rows = tokio::task::spawn_blocking(move || -> Result<Vec<_>> {
+        let store = Schedules::open(&home)?;
+        let dirs = HashMap::new();
+        let mut rows = Vec::new();
+        for job in store.heartbeat_summaries(now)? {
+            let Target::Agent { id } = &job.spec.target else {
+                continue;
+            };
+            rows.push((id.clone(), project(&store, job, &dirs, false, now, false)?));
+        }
+        Ok(rows)
+    })
+    .await??;
+    let policy = h.policy.clone();
+    let actor = principal.clone();
+    h.db.call(move |db| {
+        let mut summaries=Vec::new();
+        for (id, item) in rows {
+            let Some(agent)=db.visible_agent(&id)? else {continue};
+            if agent.archived || db.workspace(&agent.workspace_id)?.archived {continue;}
+            let scope=json!({"id":id,"agentId":id,"workspaceId":agent.workspace_id,"scheduleId":item["id"]});
+            let allowed=|method|actor.check(policy.as_ref(),method,&scope).is_ok();
+            if allowed("agent.get") && allowed("schedule/inspect") && allowed("schedule/list")
+                && actor.check(policy.as_ref(),"workspace.get",&json!({"id":agent.workspace_id,"workspaceId":agent.workspace_id})).is_ok() {
+                summaries.push(item);
+            }
+        }
+        Ok(json!({"schedules":summaries,"error":null}))
+    }).await
+}
+
 async fn perform(
     h: &Arc<Host>,
     principal: &access::Principal,
@@ -190,6 +223,13 @@ async fn perform(
 ) -> Result<Value> {
     let request = string(m, "requestId")?;
     let now = Utc::now().timestamp();
+    if kind == "schedule/list" && !new_agent_only && m.get("pilsnerHeartbeatSummaries").is_some() {
+        ensure!(
+            m["pilsnerHeartbeatSummaries"] == true,
+            "Invalid heartbeat summary request"
+        );
+        return heartbeat_summaries(h, principal, now).await;
+    }
     let mut id = m["scheduleId"].as_str().unwrap_or_default().to_owned();
     if !new_agent_only
         && kind == "schedule/update"

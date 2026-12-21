@@ -141,6 +141,9 @@ impl Host {
             return;
         };
         let pending = self.pending_permissions(id).await;
+        if let Some(summary) = self.background.summary(id) {
+            snapshot["backgroundWork"] = summary;
+        }
         if let (Some(provider), Some(cwd)) =
             (snapshot["provider"].as_str(), snapshot["cwd"].as_str())
         {

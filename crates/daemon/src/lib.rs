@@ -214,6 +214,7 @@ struct Host {
     project_clones: tokio::sync::Semaphore,
     setup_runs: workspace_setup::Runs,
     watches: change_request_watches::Watches,
+    background: wire::background_work::Inventory,
     voice: voice::Outputs,
     health: health::Monitor,
     files: pilsner_workspace_bridge::Bridge,
@@ -328,6 +329,7 @@ pub async fn serve_with_policy(
         completion,
         db: Database::new(store, checkpoint.as_ref()),
         watches: change_request_watches::Watches::open(&home),
+        background: Default::default(),
         voice: Default::default(),
         home,
         server_id: server_id.clone(),
@@ -424,6 +426,7 @@ pub async fn serve_with_policy(
     let completion_monitor = tokio::spawn(host.clone().wake_completion_callers(completion_calls));
     let service_monitor = tokio::spawn(host.clone().watch_scripts());
     let forge_monitor = tokio::spawn(host.clone().poll_watches());
+    let background_monitor = tokio::spawn(host.clone().poll_background_work());
     operational_log::ready();
     let shutdown = host.clone();
     // Small terminal frames must not wait for the previous TCP segment's ACK.
@@ -463,6 +466,7 @@ pub async fn serve_with_policy(
     completion_monitor.await?;
     service_monitor.await?;
     forge_monitor.await?;
+    background_monitor.await?;
     if let Some(task) = relay {
         task.await??;
     }

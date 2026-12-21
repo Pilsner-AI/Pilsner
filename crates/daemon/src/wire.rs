@@ -4,6 +4,7 @@ use crate::dispatch::Discovery;
 pub(super) mod agent_resume;
 mod archive;
 mod attention;
+pub(super) mod background_work;
 mod branches;
 mod checkout;
 mod checkout_status;
@@ -344,6 +345,9 @@ async fn authenticate(
         "workspaceSetupRun",
         "explicitEventSubscriptions",
         "agentMessageQueue",
+        "agentBackgroundWork",
+        "agentBackgroundWorkStop",
+        "pilsnerHeartbeatSummaries",
         "nonAgentMessageQueue",
         "providerUsageList",
         "usageSources",
@@ -1170,6 +1174,10 @@ pub(super) async fn session(
             },
             next=updates.recv()=>{
                 let Ok(ev)=next else{break};
+                if let Some(owners)=ev["backgroundChanged"].as_array() {
+                    if subs.background_work(&h,&principal,password_lease.as_ref(),&mut ws,owners).await.is_err(){break;}
+                    continue;
+                }
                 if ev.get("providerChild").is_some() {
                     if subs.provider_child(&h,&principal,password_lease.as_ref(),&mut ws,&ev,&capabilities).await.is_err(){break;}
                     continue;
@@ -1341,6 +1349,16 @@ pub(super) async fn session(
                                     if send(&mut ws,protocol_error(id,"Forge request too large or busy")).await.is_err(){break;}
                                 } else {
                                     forge_reads.spawn(forge::read(h.clone(),principal.clone(),password_lease.clone(),m.clone()));
+                                }
+                                continue;
+                            }
+                            Some(background_work::LIST | background_work::STOP) => {
+                                if !m["requestId"].as_str().is_some_and(|s| !s.is_empty() && s.len()<=256) || text.len()>8192 {
+                                    if send(&mut ws,protocol_error(&Value::Null,"Invalid background work request")).await.is_err(){break;}
+                                } else if project_requests.len()>=4 {
+                                    if send(&mut ws,background_work::refused(m)).await.is_err(){break;}
+                                } else {
+                                    project_requests.spawn(background_work::reply(h.clone(),principal.clone(),password_lease.clone(),m.clone()));
                                 }
                                 continue;
                             }

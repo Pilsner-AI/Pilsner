@@ -145,6 +145,15 @@ def exercise(binary, root, sdk):
             first_row, = inventory(idle, first, [first_id])
             assert update(a, a_id, first, [first_id]) == [first_row]
             assert update(b, b_id, first, [first_id]) == [first_row]
+            brief = exchange(idle, "schedule/list", "schedule/list/response", pilsnerHeartbeatSummaries=True)
+            assert not brief["error"] and PRIVATE_PROMPT not in json.dumps(brief)
+            summary, = brief["schedules"]
+            assert summary["id"] == first_id.removeprefix("heartbeat:")
+            assert summary["name"] == NAME and summary["nextRunAt"] and not summary["prompt"].strip()
+            full = exchange(idle, "schedule/list", "schedule/list/response")
+            assert full["schedules"][0]["prompt"] == PRIVATE_PROMPT
+            snapshot = exchange(idle, "fetch_agent_request", "fetch_agent_response", agentId=first)
+            assert snapshot["agent"]["backgroundWork"] == {"count": 1, "heartbeatCount": 1, "runningCount": 0}
 
             neighbor_id = heartbeat(second)
             neighbor, = inventory(idle, second, [neighbor_id])

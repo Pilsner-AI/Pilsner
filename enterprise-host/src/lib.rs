@@ -510,8 +510,13 @@ fn classify(method: &str) -> Option<Action> {
         "provider.installation.update.request" => Action::ToolRequest,
         "voice.speak" | "voice.listen" | "voice.transcribe" => Action::ToolRequest,
         "agent.turn" => Action::AgentTurn,
-        "schedule/create" | "schedule/update" | "schedule/delete" | "schedule/resume"
-        | "schedule/pause" | "schedule/run-once" => Action::ScheduleDispatch,
+        "schedule/create"
+        | "schedule/update"
+        | "schedule/delete"
+        | "schedule/resume"
+        | "schedule/pause"
+        | "schedule/run-once"
+        | "agent.background_work.stop.request" => Action::ScheduleDispatch,
         "schedule/list" | "schedule/inspect" | "schedule/logs" => Action::WorkspaceOpen,
         "tunnel.list" | "tunnel.status" => Action::WorkspaceOpen,
         "tunnel.open"
@@ -563,6 +568,7 @@ fn classify(method: &str) -> Option<Action> {
         | "fetch_agent_request"
         | "wait_for_finish_request"
         | "fetch_agent_timeline_request"
+        | "agent.background_work.list.request"
         | "agent.provider_subagents.list.request"
         | "agent.provider_subagents.timeline.get.request"
         | "agent.fork_context.request"

@@ -81,6 +81,29 @@ impl Store {
             .collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Active and paused agent schedules for the automatic chat track. Never
+    /// copy the saved prompt into this projection; the legacy summary schema
+    /// requires a nonempty string and the track treats whitespace as unnamed.
+    pub fn heartbeat_summaries(&self, now: i64) -> Result<Vec<Schedule>> {
+        let mut statement = self.db.prepare(
+            "SELECT id, json_object('name',heartbeat_name,'prompt',' ',
+                    'target',json_object('kind','agent','id',heartbeat_agent),
+                    'trigger',json_extract(spec,'$.trigger')),
+                    enabled,next_at,last_run,last_status,last_attempt_at,created_at,updated_at,
+                    paused_at,run_count,max_runs,expires_at
+             FROM schedules WHERE heartbeat_agent IS NOT NULL
+                AND (expires_at IS NULL OR expires_at>?1)
+                AND (max_runs IS NULL OR run_count<max_runs)
+             ORDER BY created_at,id LIMIT ?2",
+        )?;
+        let mut rows = statement.query(params![now, MAX_JOBS])?;
+        let mut result = Vec::new();
+        while let Some(row) = rows.next()? {
+            result.push(decode(row)?);
+        }
+        Ok(result)
+    }
+
     /// Stop precisely the active heartbeat the caller observed, after rechecking authorization.
     pub fn stop_active_heartbeat(
         &mut self,
