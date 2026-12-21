@@ -8,7 +8,9 @@ import subprocess
 import sys
 import tempfile
 import time
+from uuid import uuid4
 
+from daemon_password_journey import PasswordWire
 from mcp_fixture import FixtureHost
 from mcp_voice_journey import Wire
 
@@ -164,9 +166,14 @@ def exercise(binary, root):
            "TOKIO_WORKER_THREADS": "2"}
     profiles = {name: {"disabled": True} for name in ("codex", "claude", "pi", "omp", "copilot", "opencode")}
     settings = home / "config.json"
+    password = "muse-inspection-fixture-" + uuid4().hex
+    password_file = home / "password"
+    password_file.touch(mode=0o600)
+    password_file.write_text(password)
 
     def configure():
-        settings.write_text(json.dumps({"listen": "127.0.0.1:0", "providers": profiles}))
+        settings.write_text(json.dumps({"listen": "127.0.0.1:0", "providers": profiles,
+                                        "passwordFile": str(password_file)}))
         settings.chmod(0o600)
 
     def cli(*args, fail=False, scope=None, stdin=None):
@@ -252,7 +259,7 @@ def exercise(binary, root):
         turns = [r for r in records if r["method"] == "turn/start"]
         assert [r["text"] for r in turns] == ["first", "next"] and turns[0]["command"] != turns[1]["command"]
         (root / "invalid").unlink()
-        endpoint = exercise_questions(cli, host, endpoint, home, wid, aid, rejected["id"], calls)
+        endpoint = exercise_questions(cli, host, endpoint, home, wid, aid, rejected["id"], calls, password)
         token = (home / "runtime/local-credential").read_text().strip()
         exercise_approvals(cli, endpoint, token, profiles, configure, wid, aid)
     print("PASS: Muse opt-in, native catalog, mode and effort, durable resume, replay and invalid cursor")
@@ -269,7 +276,24 @@ def reasoning(page):
     return "".join(e["item"]["text"] for e in page["entries"] if e["item"]["type"] == "reasoning")
 
 
-def exercise_questions(cli, host, endpoint, home, workspace, agent, other_agent, calls):
+def inspect_wire(wire, agent, permission, *, denied=False):
+    ident = str(uuid4())
+    wire.send("permission.question.inspect.request", requestId=ident, agentId=agent,
+              permissionId=permission)
+    body = wire.receive("permission.question.inspect.response", ident)
+    assert set(body) == {"requestId", "agentId", "permissionId", "questions", "error"}, body
+    assert (body["requestId"], body["agentId"], body["permissionId"]) == (ident, agent, permission)
+    if denied:
+        assert body["questions"] is None
+        assert set(body["error"]) == {"code", "message"}, body
+        assert all(isinstance(value, str) and value for value in body["error"].values())
+        redacted(body)
+    else:
+        assert body["error"] is None, body
+        return body["questions"]
+
+
+def exercise_questions(cli, host, endpoint, home, workspace, agent, other_agent, calls, password):
     token = (home / "runtime/local-credential").read_text().strip()
     scope = {"PILSNER_WORKSPACE_ID": workspace}
 
@@ -284,10 +308,30 @@ def exercise_questions(cli, host, endpoint, home, workspace, agent, other_agent,
             time.sleep(.05)
         raise AssertionError("Muse did not present its public question")
 
+    previous_request = None
     for turn in ("question-answer", "question-decline"):
-        cli("send", agent, turn)
-        current = pending()
-        request = current["id"]
+        with Wire(endpoint["listen"], token, f"muse-inspect-{turn}") as owner:
+            assert owner.server_info["features"]["pilsnerGraphicalQuestions"] is True
+            owner.send("agent.timeline.set_subscription.request", agentIds=[agent], requestId="questions")
+            owner.receive("agent.timeline.set_subscription.response", "questions")
+            cli("send", agent, turn)
+            live = owner.receive("agent_permission_request", timeout=15)
+            current = pending()
+            request = current["id"]
+            assert live["agentId"] == agent and live["request"]["id"] == request
+            assert live["request"]["metadata"]["pilsnerQuestion"] is True
+            redacted(live)
+            assert inspect_wire(owner, agent, request) == [
+                {"header": "Color", "question": QUESTION, "choices": ["Blue"], "multiple": False},
+                {"header": "Note", "question": "Any note?", "choices": [], "multiple": False},
+            ]
+            inspect_wire(owner, other_agent, request, denied=True)
+            inspect_wire(owner, agent, str(uuid4()), denied=True)
+            if previous_request is not None:
+                inspect_wire(owner, agent, previous_request, denied=True)
+        with PasswordWire(endpoint["listen"], password) as guest:
+            inspect_wire(guest, agent, request, denied=True)
+        previous_request = request
         ref = current["agentId"]
         details = cli("permit", "inspect", ref, request, scope=scope)
         assert details == {"agentId": agent, "requestId": request, "questions": [
@@ -300,7 +344,7 @@ def exercise_questions(cli, host, endpoint, home, workspace, agent, other_agent,
         page = timeline(endpoint, token, agent, turn)
         assert page["error"] is None
         question, = page["agent"]["pendingPermissions"]
-        assert question["id"] == request
+        assert question["id"] == request and question["metadata"]["pilsnerQuestion"] is True
         assert reasoning(page).endswith(summary(turn))
         redacted(page)
         before = len(calls())
@@ -335,6 +379,8 @@ def exercise_questions(cli, host, endpoint, home, workspace, agent, other_agent,
     new_token = (home / "runtime/local-credential").read_text().strip()
     page = timeline(restarted, new_token, agent, "restarted")
     assert page["error"] is None and not page["agent"]["pendingPermissions"]
+    with Wire(restarted["listen"], new_token, "muse-inspect-restarted") as owner:
+        inspect_wire(owner, agent, previous_request, denied=True)
     turns = ("first", "next", "question-answer", "question-decline")
     assert reasoning(page) == "".join(map(summary, turns))
     assert "".join(e["item"]["text"] for e in page["entries"] if e["item"]["type"] == "assistant_message") == (
@@ -374,7 +420,9 @@ def exercise_approvals(cli, endpoint, token, profiles, configure, wid, other_age
         page = wire.receive("fetch_agent_timeline_response", "pending")
         request, = page["agent"]["pendingPermissions"]
         assert request["id"] == first and "fixture_tool" in request["description"]
+        assert request.get("metadata", {}).get("pilsnerQuestion") is not True
         assert "fixture-private-" not in json.dumps(page)
+        inspect_wire(wire, agent, first, denied=True)
     resolve = ("permission", "resolve")
     cli(*resolve, other_agent, first, "allow-once", fail=True)
     assert cli(*resolve, agent, first, "allow-once")["resolved"]
