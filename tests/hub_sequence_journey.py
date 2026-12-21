@@ -51,6 +51,43 @@ INLINE_CONSUMER = (
     "Badge: ${{ (paseo.inputs.stage == 'override' && values.caption) || 'from-output' }}"
 )
 
+REF_SELECTOR = {"type": "string", "enum": ["prepare", "review"]}
+REF_SELECTION = {
+    "type": "object",
+    "properties": {"agent": REF_SELECTOR, "repo": {"type": "string"}},
+    "required": ["agent", "repo"], "additionalProperties": False,
+}
+REF_DIRECT = {
+    "type": "object",
+    "properties": {"selection": REF_SELECTION, "note": {"type": "string"}},
+    "required": ["selection", "note"], "additionalProperties": False,
+}
+REF_SOURCE = {
+    **REF_DIRECT,
+    "properties": {**REF_DIRECT["properties"], "selection": {"$ref": "#/definitions/Selection"}},
+    "definitions": {
+        "Selection": {"$ref": "#/$defs/Selection~1~0v1"},
+        "AgentAlias": {"$ref": "#/$defs/Agent"},
+    },
+    "$defs": {
+        "Selection/~v1": {
+            **REF_SELECTION,
+            "properties": {**REF_SELECTION["properties"], "agent": {"$ref": "#/definitions/AgentAlias"}},
+        },
+        "Agent": REF_SELECTOR,
+    },
+}
+REF_PRODUCER = "Resolve the referenced schema for ${{ paseo.inputs.stage }}."
+REF_CONSUMER = "Review the referenced repository: ${{ steps.producer.outputs.selection.repo }}."
+REF_NOTE = "private-referenced-schema-raw-output"
+REF_BAD_AGENT = "private-referenced-schema-invalid-agent"
+REF_BAD_REPO = "private-referenced-schema-invalid-nested-repository"
+REF_OUTPUT = {
+    "valid": {"selection": {"agent": "review", "repo": REPO}, "note": REF_NOTE},
+    "nested": {"selection": {"agent": "review", "repo": {"private": REF_BAD_REPO}}, "note": REF_NOTE},
+    "enum": {"selection": {"agent": REF_BAD_AGENT, "repo": REPO}, "note": REF_NOTE},
+}
+
 
 def condition(expression):
     return "${{ " + expression + " }}"
@@ -67,7 +104,7 @@ def request(origin, path, token, body=None):
 
 
 def configure(cwd, count, *, structured=False, conditional=False, routed=False,
-              named_values=False, computed_route=False, inline_prompt=False):
+              named_values=False, computed_route=False, inline_prompt=False, referenced=False):
     workflows = cwd / ".paseo/workflows"
     workflows.mkdir(parents=True, exist_ok=True)
     (cwd / ".paseo/hub.yml").write_text(json.dumps({
@@ -138,6 +175,10 @@ def configure(cwd, count, *, structured=False, conditional=False, routed=False,
         steps[0].update(id="producer", prompt=INLINE_PRODUCER, output={"schema": VALUE_SCHEMA},
                         **{"if": condition("paseo.inputs.stage == 'produce'")})
         steps[1]["prompt"] = INLINE_CONSUMER
+    if referenced:
+        inputs["stage"]["choices"] = list(REF_OUTPUT)
+        steps[0].update(id="producer", prompt=REF_PRODUCER, output={"schema": REF_SOURCE})
+        steps[1].update(agent=condition("steps.producer.outputs.selection.agent"), prompt=REF_CONSUMER)
     (workflows / "sequence.yml").write_text(json.dumps(workflow), encoding="utf-8")
 
 
@@ -172,6 +213,10 @@ def exercise(binary, root, *, finish_execution_mcp=False):
         stage: schema_turn(PREPARE.replace(condition("paseo.inputs.stage"), stage), ROUTE_SCHEMA)
         for stage in ("prod", "alt")
     }
+    ref_prompts = {
+        stage: REF_PRODUCER.replace(condition("paseo.inputs.stage"), stage) for stage in REF_OUTPUT
+    }
+    ref_turns = {stage: schema_turn(prompt, REF_DIRECT) for stage, prompt in ref_prompts.items()}
     env = {"HOME": str(root), "PATH": os.defpath, "TMPDIR": str(root), "LANG": "C.UTF-8",
            "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
     (home / "config.json").write_text(json.dumps({
@@ -191,6 +236,7 @@ def exercise(binary, root, *, finish_execution_mcp=False):
                               inline_producer_turn: json.dumps({"label": INLINE_OUTPUT}),
                               computed_turns["select"]: json.dumps({"agent": "review"}),
                               computed_turns["invalid"]: json.dumps({"agent": "outside"}),
+                              **{ref_turns[stage]: json.dumps(output) for stage, output in REF_OUTPUT.items()},
                           }),
                       }},
         },
@@ -307,7 +353,7 @@ def exercise(binary, root, *, finish_execution_mcp=False):
                     env=env, cwd=root, timeout=75, check=True,
                 )
 
-            def verify_finish_audit(successful, malformed, agents):
+            def verify_finish_audit(successful, rejected, agents):
                 with sqlite3.connect((root / "hub.db").as_uri() + "?mode=ro", uri=True) as db:
                     audit = dict(db.execute(
                         "SELECT subject, count(*) FROM audit "
@@ -320,7 +366,7 @@ def exercise(binary, root, *, finish_execution_mcp=False):
                     ))
                 assert audit == dict.fromkeys(successful, 1), "incorrect completion audit counts"
                 assert set(successful) <= verifiers.keys(), "successful jobs did not negotiate the tool"
-                assert malformed not in audit, "malformed output committed a completion"
+                assert rejected.isdisjoint(audit), "malformed output committed a completion"
 
                 # Compare candidate secrets with stored verifiers without reading a claim token.
                 journal_paths = [trace, *state.glob("*.json")]
@@ -333,6 +379,81 @@ def exercise(binary, root, *, finish_execution_mcp=False):
                         sha256(match.encode("ascii")).digest() in verifier_set
                         for match in re.findall(r"(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])", document)
                     ), "execution capability appeared in local evidence"
+
+            def activity(run):
+                return request(origin, f"/v1/organizations/demo/activity/runs/{run['triggerRunId']}", key)
+
+            def step_status(run):
+                detail = activity(run)
+                return [(step["id"], step["status"]) for step in detail["sequence"]["steps"]]
+
+            def referenced_schema(prior_jobs, prior_turns):
+                nonlocal server
+                configure(cwd, 2, referenced=True)
+                assert cli(*deploy_args, "--dry-run", extra=config_env, context="referenced schema validation") == valid
+                deployment = cli(*deploy_args, extra=config_env, context="referenced schema deploy")
+                assert deployment["active"] and deployment["workflows"] == 1
+                expected_jobs, expected_turns = prior_jobs, prior_turns.copy()
+                successful, rejected, agents = set(), set(), set()
+                outcomes = []
+
+                def verify_activity(run, statuses):
+                    detail = activity(run)
+                    assert [(step["id"], step["status"]) for step in detail["sequence"]["steps"]] == statuses
+                    encoded = json.dumps(detail)
+                    for private in (REF_NOTE, REF_BAD_AGENT, REF_BAD_REPO, key, bootstrap, enrollment, "synthetic-thread",
+                                    "executionVerifier", "executionCapability"):
+                        assert private not in encoded, "Referenced schema output leaked into activity"
+
+                def new_job(prompt, model):
+                    nonlocal expected_jobs
+                    found = journals()
+                    job, = found.keys() - expected_jobs.keys()
+                    agents.add(verify_agent(found[job], prompt, model))
+                    expected_jobs = found
+                    return job
+
+                for stage in REF_OUTPUT:
+                    args = ("hub", "run", "sequence", "--project", "atlas", "--actor", "fixture",
+                            "--delivery-key", f"referenced-{stage}", "--expected-version-id",
+                            deployment["versionId"], "--input", f"stage={stage}")
+                    run = cli(*args, extra=config_env, context=f"referenced schema {stage}")
+                    assert run["workflowStatus"] == "running"
+                    poll()
+                    producer = new_job(ref_prompts[stage], MODELS[0])
+                    expected_turns.append(ref_turns[stage])
+                    assert delivered() == expected_turns
+                    assert turns()[-1]["outputSchema"] == REF_DIRECT, "Worker did not receive a direct schema"
+
+                    if stage == "valid":
+                        verify_activity(run, [("producer", "succeeded"), ("review", "active")])
+                        prompt = f"Review the referenced repository: {REPO}."
+                        poll()
+                        consumer = new_job(prompt, MODELS[1])
+                        expected_turns.append(prompt)
+                        assert delivered() == expected_turns and "outputSchema" not in turns()[-1]
+                        successful.update((producer, consumer))
+                        outcome = {**run, "workflowStatus": "succeeded"}
+                        statuses = [("producer", "succeeded"), ("review", "succeeded")]
+                    else:
+                        rejected.add(producer)
+                        outcome = {**run, "workflowStatus": "failed"}
+                        statuses = [("producer", "failed"), ("review", "skipped")]
+                    assert cli(*args, extra=config_env) == outcome
+                    verify_activity(outcome, statuses)
+                    outcomes.append((args, outcome, statuses))
+
+                host.restart()
+                stop_hub(server)
+                server = start_hub(address, bootstrap, grants)
+                assert hub_address(server) == address
+                for args, outcome, statuses in outcomes:
+                    assert cli(*args, extra=config_env) == outcome
+                    verify_activity(outcome, statuses)
+                    poll()
+                assert journals() == expected_jobs and delivered() == expected_turns
+                print("PASS: schema references expand before dispatch, validate nested output, and replay once")
+                return successful, rejected, agents
 
             # Enrollment grants access; only a live connector poll establishes presence.
             poll()
@@ -435,7 +556,7 @@ def exercise(binary, root, *, finish_execution_mcp=False):
             if finish_execution_mcp:
                 accepted_jobs = {first_job, second_job, prepare_job, review_job}
                 local_agents = {first_agent, second_agent, producer_agent, consumer_agent, malformed_agent}
-                verify_finish_audit(accepted_jobs, malformed_job, local_agents)
+                verify_finish_audit(accepted_jobs, {malformed_job}, local_agents)
                 host.restart()
                 stop_hub(server)
                 server = start_hub(address, bootstrap, grants)
@@ -445,7 +566,12 @@ def exercise(binary, root, *, finish_execution_mcp=False):
                     poll()
                 assert journals() == malformed_jobs
                 assert delivered() == [*PROMPTS, prepared_turn, reviewed, malformed_turn]
-                verify_finish_audit(accepted_jobs, malformed_job, local_agents)
+                verify_finish_audit(accepted_jobs, {malformed_job}, local_agents)
+                ref_successful, ref_rejected, ref_agents = referenced_schema(
+                    malformed_jobs, [*PROMPTS, prepared_turn, reviewed, malformed_turn],
+                )
+                verify_finish_audit(accepted_jobs | ref_successful, {malformed_job} | ref_rejected,
+                                    local_agents | ref_agents)
                 print("PASS: opt-in execution MCP completed each accepted job once across restart, with no leaked capability")
                 return
 
@@ -459,12 +585,6 @@ def exercise(binary, root, *, finish_execution_mcp=False):
                 return ("hub", "run", "sequence", "--project", "atlas", "--actor", "fixture",
                         "--delivery-key", delivery, "--expected-version-id", version_three["versionId"],
                         "--input", f"stage={stage}")
-
-            def step_status(run):
-                detail = request(
-                    origin, f"/v1/organizations/demo/activity/runs/{run['triggerRunId']}", key,
-                )
-                return [(step["id"], step["status"]) for step in detail["sequence"]["steps"]]
 
             previous_turns = [*PROMPTS, prepared_turn, reviewed, malformed_turn]
             poll()
@@ -804,6 +924,8 @@ def exercise(binary, root, *, finish_execution_mcp=False):
                 poll()
                 assert journals() == inline_jobs and delivered() == expected_turns
             print("PASS: inline prompt expressions resolve bounded fallbacks without expanding inserted text")
+            _, ref_rejected, ref_agents = referenced_schema(inline_jobs, expected_turns)
+            verify_finish_audit(set(), ref_rejected, ref_agents)
 
 
         finally:
