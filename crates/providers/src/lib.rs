@@ -1,6 +1,7 @@
 //! Process-backed adapters for installed coding agent tools.
 mod acp_dialects;
 mod acp_selection;
+mod background_jobs;
 pub use acp_selection::{acp_model_selector, acp_thinking_selector};
 mod codex_children;
 mod codex_controls;
@@ -216,6 +217,9 @@ pub enum ProviderEvent {
         kind: String,
         payload: Value,
     },
+    BackgroundWork {
+        items: Vec<ProviderJob>,
+    },
     ChildObserved {
         observation: ProviderChildObservation,
     },
@@ -224,6 +228,14 @@ pub enum ProviderEvent {
     Failed {
         message: String,
     },
+}
+
+/// One live job projected from the current provider process's roster.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderJob {
+    pub id: String,
+    pub kind: String,
+    pub description: Option<String>,
 }
 
 /// A live provider child and its immediate parent, as identified by a spawn item.

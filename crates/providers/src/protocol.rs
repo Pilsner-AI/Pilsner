@@ -3,6 +3,7 @@ use super::{
 };
 use crate::acp_dialects::{ANTIGRAVITY_FAILURE, AntigravityText, HopliteWorkspace};
 use crate::acp_selection::Selection;
+use crate::background_jobs::{self, CLAUDE_ROSTER, Jobs, OMP_STATUS};
 use crate::images::{LocalImages, inline_images, inline_prompt};
 use crate::permission::Permissions;
 use crate::process::text_input;
@@ -38,6 +39,7 @@ pub struct Session {
     muse: Option<crate::muse::State>,
     saw_done: bool,
     latest_usage: Option<ProviderUsage>,
+    jobs: Jobs,
     pi_last_usage: Option<TokenUsage>,
     opencode_parts: HashSet<String>,
     opencode_cost: Option<f64>,
@@ -129,6 +131,7 @@ impl Session {
             muse,
             saw_done: false,
             latest_usage: None,
+            jobs: Jobs::default(),
             pi_last_usage: None,
             opencode_parts: HashSet::new(),
             opencode_cost: None,
@@ -756,6 +759,28 @@ impl Session {
 
     fn claude(&mut self, frame: &Value, next: &mut Step) -> Result<Option<String>, ProviderError> {
         let kind = str_at(frame, &["/type"]).unwrap_or("unknown");
+        let matched = background_jobs::matches_session(
+            frame,
+            "session_id",
+            self.session_id
+                .as_deref()
+                .or(self.request.session_id.as_deref()),
+        );
+        if frame["subtype"] == CLAUDE_ROSTER {
+            if kind == "system"
+                && matched
+                && let Some(items) = self.jobs.claude_roster(frame)
+            {
+                next.events.push(ProviderEvent::BackgroundWork { items });
+            }
+            return Ok(None);
+        }
+        if !matched && background_jobs::claude_job_metadata(frame) {
+            return Ok(None);
+        }
+        if matched && let Some(items) = self.jobs.claude_metadata(frame) {
+            next.events.push(ProviderEvent::BackgroundWork { items });
+        }
         if let Some(id) = str_at(frame, &["/session_id"]) {
             self.update_session(id, next);
         }
@@ -817,6 +842,25 @@ impl Session {
 
     fn pi(&mut self, frame: &Value, next: &mut Step) -> Result<Option<String>, ProviderError> {
         let kind = str_at(frame, &["/type"]).unwrap_or("unknown");
+        if frame["statusKey"] == OMP_STATUS {
+            let expected = self
+                .session_id
+                .as_deref()
+                .or(self.request.session_id.as_deref());
+            if self.request.provider == Provider::Omp
+                && kind == "extension_ui_request"
+                && frame["method"] == "setStatus"
+                && frame["id"]
+                    .as_str()
+                    .is_some_and(|id| !id.is_empty() && id.len() <= 128)
+                && background_jobs::matches_session(frame, "sessionId", expected)
+                && background_jobs::matches_session(frame, "session_id", expected)
+                && let Some(items) = self.jobs.omp_roster(frame)
+            {
+                next.events.push(ProviderEvent::BackgroundWork { items });
+            }
+            return Ok(None);
+        }
         match kind {
             "response" => {
                 let id = str_at(frame, &["/id"]).unwrap_or("");
