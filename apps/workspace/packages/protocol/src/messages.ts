@@ -4482,6 +4482,7 @@ export const ServerInfoStatusPayloadSchema = z
         pilsnerPairedHosts: z.boolean().optional(),
         pilsnerPairedHostJoin: z.boolean().optional(),
         pilsnerPairedHostProbe: z.boolean().optional(),
+        pilsnerPairedHostRoutes: z.boolean().optional(),
         hostMultiplexing: z.boolean().optional(),
         // COMPAT(usageSetting): added in v0.14, remove after 2027-05-01.
         usageSetting: z.boolean().optional(),

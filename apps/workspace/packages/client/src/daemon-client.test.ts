@@ -12271,6 +12271,102 @@ test("paired host peers expose the saved directory and reject unsupported operat
   await api.dispose();
 });
 
+test.each(["child", "parent"] as const)(
+  "paired host client closes its route when the %s API is disposed",
+  async (dispose) => {
+    const mock = createMockTransport();
+    const origin = new DaemonClient({
+      url: "ws://origin",
+      clientId: "paired-routes",
+      transportFactory: () => mock.transport,
+      reconnect: { enabled: false },
+      livenessHeartbeat: false,
+      logger: createMockLogger(),
+    });
+    clients.push(origin);
+    const connecting = origin.connect();
+    mock.triggerOpen({ features: { pilsnerPairedHosts: true, pilsnerPairedHostRoutes: true } });
+    await connecting;
+    const api = createPaseoApi(origin);
+    const opening = api.hosts.client("srv_remote");
+    const open = parseSentFrame(mock.sent.at(-1));
+    expect(open).toMatchObject({ type: "hosts.route.open.request", serverId: "srv_remote" });
+    mock.triggerMessage(wrapSessionMessage({
+      type: "hosts.route.open.response",
+      payload: { requestId: open.requestId, routeId: "paired-route" },
+    }));
+    await vi.waitFor(() => expect(mock.sent).toHaveLength(2));
+    const hello = parseSentFrame(mock.sent.at(-1));
+    expect(hello).toMatchObject({ type: "hosts.route.frame.request", routeId: "paired-route", binary: false });
+    expect(JSON.parse(String(hello.data))).toMatchObject({
+      type: "hello", clientId: open.scopeId, clientType: "cli", protocolVersion: 1,
+    });
+    mock.triggerMessage(wrapSessionMessage({
+      type: "hosts.route.frame",
+      payload: {
+        subscriptionId: "paired-route",
+        binary: false,
+        data: wrapSessionMessage({
+          type: "status",
+          payload: {
+            status: "server_info", serverId: "srv_remote", hostname: null, version: null,
+            // Even if a routed destination claims route support, do not nest.
+            features: { connectedHosts: true, pilsnerPairedHostRoutes: true },
+          },
+        }),
+      },
+    }));
+    const child = await opening;
+    await expect(child.hosts.client("srv_other")).rejects.toMatchObject({
+      code: "unsupported_capability", serverId: "srv_other",
+    });
+    expect(mock.sent).toHaveLength(2);
+
+    await (dispose === "child" ? child : api).dispose();
+    expect(mock.sent).toHaveLength(3);
+    expect(parseSentFrame(mock.sent.at(-1))).toEqual({
+      type: "hosts.route.close.request", routeId: "paired-route",
+    });
+    await child.dispose();
+    await api.dispose();
+    expect(mock.sent).toHaveLength(3);
+    expect(origin.isConnected).toBe(true);
+  },
+);
+
+test("the paired route flag permits only route opening and preserves daemon denial", async () => {
+  const mock = createMockTransport();
+  const client = new DaemonClient({
+    url: "ws://origin",
+    clientId: "paired-route-denial",
+    transportFactory: () => mock.transport,
+    reconnect: { enabled: false },
+    logger: createMockLogger(),
+  });
+  clients.push(client);
+  const connecting = client.connect();
+  mock.triggerOpen({ features: { pilsnerPairedHostRoutes: true, hostMultiplexing: true } });
+  await connecting;
+  const api = createPaseoApi(client);
+
+  await expect(api.hosts.list()).rejects.toMatchObject({ code: "unsupported_capability" });
+  await expect(api.hosts.add({ connection: "fixture" })).rejects.toMatchObject({ code: "unsupported_capability" });
+  await expect(api.hosts.update("fixture", { connection: "changed" })).rejects.toMatchObject({ code: "unsupported_capability" });
+  await expect(client.openHostLink("scope")).rejects.toMatchObject({ code: "unsupported_capability" });
+  expect(mock.sent).toHaveLength(0);
+
+  const opening = api.hosts.client("srv_unpaired");
+  const open = parseSentFrame(mock.sent.at(-1));
+  expect(open).toMatchObject({ type: "hosts.route.open.request", serverId: "srv_unpaired" });
+  mock.triggerMessage(wrapSessionMessage({
+    type: "rpc_error",
+    payload: { requestId: open.requestId, requestType: open.type, code: "permission_denied", error: "Owner route denied" },
+  }));
+  await expect(opening).rejects.toMatchObject({ code: "permission_denied", serverId: "srv_unpaired" });
+  await api.dispose();
+  expect(mock.sent).toHaveLength(1);
+});
+
 test("paired host checks correlate both identities and send no route request", async () => {
   const mock = createMockTransport();
   const client = new DaemonClient({

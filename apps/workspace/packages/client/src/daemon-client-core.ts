@@ -725,6 +725,8 @@ export interface DaemonClientConfig {
   appVersion?: string;
   clientInfo?: HelloClientInfo;
   hostLink?: boolean;
+  /** Route-backed clients cannot open another route. */
+  routedHost?: boolean;
   runtimeGeneration?: number | null;
   password?: string;
   localCredential?: () => string | undefined | Promise<string | undefined>;
@@ -2559,8 +2561,16 @@ export class DaemonClientCore {
       responseType: "hosts.remove.response",
     });
   }
+  private ensureUnroutedHost(): void {
+    if (this.config.routedHost)
+      throw Object.assign(new Error("A routed client cannot open another host route"), {
+        code: "unsupported_capability",
+      });
+  }
   async openHostRoute(serverId: string, scopeId: string): Promise<string> {
-    this.requireConnectedHosts();
+    this.ensureUnroutedHost();
+    if (!this.isConnected || this.lastServerInfoMessage?.features?.pilsnerPairedHostRoutes !== true)
+      this.requireConnectedHosts();
     try {
       return (
         await this.sendCorrelatedSessionRequest({
@@ -2583,6 +2593,7 @@ export class DaemonClientCore {
     channelId: string,
     options?: { flowControl: true },
   ): Promise<string | { routeId: string; flowControl: boolean }> {
+    this.ensureUnroutedHost();
     this.requireConnectedHosts();
     if (this.getLastServerInfoMessage()?.features?.hostMultiplexing !== true)
       throw Object.assign(new Error("Update the destination daemon"), {

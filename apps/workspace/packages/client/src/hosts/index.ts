@@ -223,8 +223,8 @@ export function createHostActions(
     async client(serverId) {
       assertActive();
       const self = origin.getLastServerInfoMessage()?.serverId === serverId;
-      origin.requireConnectedHosts({ pairedDirectory: self });
       if (self) {
+        origin.requireConnectedHosts({ pairedDirectory: true });
         const api = owner.api(origin, { signal: owner.signal });
         const scope = owner.own(() => ({ release: () => api.dispose() }));
         return { ...api, dispose: () => scope.release() };
@@ -250,6 +250,7 @@ export function createHostActions(
       const client = new DaemonClient({
         url: "ws://routed-host/ws",
         clientId: scopeId,
+        routedHost: true,
         ...(frameCodecs.length > 0 ? { frameCodecs } : {}),
         transportFactory: createHostChannelTransport(origin, serverId, scopeId, routeId),
         // Initial acquisition has a deadline; established scopes restore demand on loss.
