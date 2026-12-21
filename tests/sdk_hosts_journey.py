@@ -106,6 +106,41 @@ async function checkRemote(route) {
   assert.equal(answer, "Fixture reply: paired SDK history");
   publicOnly([listing, current, page]);
 }
+async function checkPages(route) {
+  const timeline = route.agents.ref(remoteAgentId).timeline;
+  const read = (direction, cursor) => deadline("remote history " + direction + " stalled",
+    timeline.refetch({ projection: "projected", direction, cursor, limit: 1 }));
+  const tail = await read("tail");
+  assert.ok(tail.hasOlder && !tail.hasNewer);
+  const pages = [tail];
+  while (pages[0].hasOlder) {
+    assert.ok(pages.length < 20, "one fixture turn must have bounded history");
+    const cursor = pages[0].startCursor;
+    const previous = await read("before", cursor);
+    assert.equal(previous.reset, false);
+    assert.equal(previous.epoch, tail.epoch);
+    assert.ok(previous.endCursor.seq < cursor.seq && previous.hasNewer);
+    pages.unshift(previous);
+  }
+  const visible = pages.flatMap(page => page.entries);
+  assert.deepEqual(visible.filter(row => row.item.type === "user_message")
+    .map(row => row.item.text), ["paired SDK history"]);
+  assert.equal(visible.filter(row => row.item.type === "assistant_message")
+    .map(row => row.item.text).join(""), "Fixture reply: paired SDK history");
+  assert.ok(pages.some(page => page.entries.length === 0),
+    "a filtered event must still allow navigation");
+  for (let i = 1; i < pages.length; i++) {
+    const next = await read("after", pages[i - 1].endCursor);
+    assert.deepEqual(next.startCursor, pages[i].startCursor);
+    assert.deepEqual(next.endCursor, pages[i].endCursor);
+    assert.deepEqual(next.entries, pages[i].entries);
+  }
+  const pastEnd = await read("after", tail.endCursor);
+  assert.deepEqual(pastEnd.entries, []);
+  assert.equal(pastEnd.hasNewer, false);
+  assert.deepEqual(pastEnd.startCursor, tail.endCursor);
+  publicOnly(pages);
+}
 async function checkLocal() {
   const listing = await owner.agents.list({ scope: "active" });
   assert.ok(listing.entries.some(row => row.agent.id === localAgentId));
@@ -210,6 +245,7 @@ try {
     const primary = await routed();
     const independent = await routed();
     await Promise.all([checkRemote(primary), checkRemote(independent)]);
+    await checkPages(primary);
     await refuse("mutate over paired route", primary.agents.ref(remoteAgentId).archive());
     await refuse("nested paired route", primary.hosts.client(localId));
     await checkRemote(independent);

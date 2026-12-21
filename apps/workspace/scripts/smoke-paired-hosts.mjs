@@ -223,6 +223,26 @@ try {
       assert.equal(Boolean(request.cursor), request.direction !== "tail");
     }
   }
+  async function walkHistory(control, direction) {
+    const start = timelineRequests.length;
+    const directions = [];
+    let previous;
+    do {
+      assert.ok(directions.length < 12, "Fixture history did not reach the boundary");
+      await control.click();
+      directions.push(direction);
+      await expect.poll(() => timelineRequests.length).toBe(start + directions.length);
+      await expect(transcript).toBeVisible({ timeout: 15000 });
+      const cursor = timelineRequests.at(-1).cursor;
+      if (previous) {
+        assert.equal(cursor.epoch, previous.epoch);
+        assert.ok(direction === "before" ? cursor.seq < previous.seq : cursor.seq > previous.seq);
+      }
+      previous = cursor;
+    } while (await control.count());
+    timelineSince(start, directions);
+    return directions;
+  }
   async function readRemote(hostRow, canQueue = false) {
     const openCount = routeOpens.length;
     const reads = timelineRequests.length;
@@ -363,17 +383,17 @@ try {
   assert.equal(routeOpens.length, beforeReopen, "Adding a pairing must not fetch agents");
   const revokeReads = timelineRequests.length;
   await readRemote(newRow);
-  await older.click();
+  const revokePages = await walkHistory(older, "before");
   await expect(oldestReply).toBeVisible();
   await expect(latestReply).toHaveCount(0);
-  timelineSince(revokeReads, ["tail", "before"]);
+  timelineSince(revokeReads, ["tail", ...revokePages]);
   assert.ok(paired.device_id);
   assert.equal(remote("host", "revoke", paired.device_id).revoked, true);
   await expect(transcript).toHaveCount(0, { timeout: 25000 });
   await expect(agentButton).toHaveCount(0);
   await expect(page.getByText(answer, { exact: true })).toHaveCount(0);
   assert.equal(routeOpens.length, beforeReopen + 1, "A revoked reader must not automatically reopen");
-  timelineSince(revokeReads, ["tail", "before"]);
+  timelineSince(revokeReads, ["tail", ...revokePages]);
 
   assert.deepEqual(pairedSends, [], "Observe must not send prompts");
   view("host", "remove", otherServer);
@@ -415,24 +435,25 @@ try {
   await input.fill(draft);
   const pagination = timelineRequests.length;
   const routeCount = routeOpens.length;
-  await older.click();
+  const backward = await walkHistory(older, "before");
   await expect(oldestReply).toBeVisible();
   await expect(latestReply).toHaveCount(0);
   await expect(input).toHaveValue(draft);
   const forward = await newer.boundingBox();
   assert.ok(forward && forward.x >= 0 && forward.x + forward.width <= 390,
     "Newer control must fit the phone viewport");
-  await newer.click();
+  const returnPages = await walkHistory(newer, "after");
+  assert.equal(returnPages.length, backward.length);
   await expect(transcript.getByText(followupAnswer, { exact: true })).toBeVisible();
   await expect(oldestReply).toHaveCount(0);
   await expect(input).toHaveValue(draft);
-  await older.click();
+  const refreshPages = await walkHistory(older, "before");
   await expect(oldestReply).toBeVisible();
   await reader.getByRole("button", { name: "Refresh", exact: true }).click();
   await expect(transcript.getByText(followupAnswer, { exact: true })).toBeVisible();
   await expect(oldestReply).toHaveCount(0);
   await expect(input).toHaveValue(draft);
-  timelineSince(pagination, ["before", "after", "before", "tail"]);
+  timelineSince(pagination, [...backward, ...returnPages, ...refreshPages, "tail"]);
   assert.equal(routeOpens.length, routeCount, "Paging must reuse the open route");
   assert.equal(pairedSends.length, 1, "Paging and refresh must not submit the draft");
   await reader.getByRole("button", { name: "Close", exact: true }).click();
