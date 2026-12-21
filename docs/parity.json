@@ -430,9 +430,15 @@
     "capability": "explicit_event_subscriptions",
     "source": "paseo/packages/protocol/src/client-capabilities.ts",
     "target": "transport",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Old and new handshake",
-    "evidence": []
+    "evidence": [
+      "tests/event_subscription_journey.py",
+      "tests/event_subscription_codec.mjs",
+      "tests/project_events_journey.py",
+      "tests/project_events_codec.mjs",
+      "crates/daemon/tests/project_remove_wire.rs"
+    ]
   },
   {
     "id": "CAP-70CB889D8AB8",
@@ -495,9 +501,17 @@
     "capability": "owned_subscriptions",
     "source": "paseo/packages/protocol/src/client-capabilities.ts",
     "target": "transport",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Old and new handshake",
-    "evidence": []
+    "evidence": [
+      "tests/event_subscription_journey.py",
+      "tests/event_subscription_codec.mjs",
+      "tests/project_events_journey.py",
+      "tests/project_events_codec.mjs",
+      "crates/daemon/tests/project_remove_wire.rs",
+      "tests/rewind_epoch_journey.py",
+      "tests/background_visibility_journey.py"
+    ]
   },
   {
     "id": "CAP-A28B7D24E040",
@@ -539,9 +553,13 @@
     "capability": "project_updates",
     "source": "paseo/packages/protocol/src/client-capabilities.ts",
     "target": "transport",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Old and new handshake",
-    "evidence": []
+    "evidence": [
+      "tests/project_events_journey.py",
+      "tests/project_events_codec.mjs",
+      "crates/daemon/tests/project_remove_wire.rs"
+    ]
   },
   {
     "id": "CAP-E152F1A98B14",
@@ -13764,7 +13782,11 @@
       "tests/provider_children_journey.py",
       "tests/provider_children_codec.mjs",
       "apps/workspace/scripts/smoke-provider-children.mjs",
-      "crates/daemon/tests/provider_child_policy.rs"
+      "crates/daemon/tests/provider_child_policy.rs",
+      "tests/event_subscription_journey.py",
+      "tests/event_subscription_codec.mjs",
+      "tests/project_events_journey.py",
+      "tests/project_events_codec.mjs"
     ]
   },
   {
@@ -14962,7 +14984,9 @@
       "tests/provider_children_journey.py",
       "tests/provider_children_codec.mjs",
       "apps/workspace/scripts/smoke-provider-children.mjs",
-      "crates/daemon/tests/provider_child_policy.rs"
+      "crates/daemon/tests/provider_child_policy.rs",
+      "tests/event_subscription_journey.py",
+      "tests/event_subscription_codec.mjs"
     ]
   },
   {
@@ -15082,7 +15106,9 @@
     "test": "Cross-version codec roundtrip",
     "evidence": [
       "apps/workspace/scripts/contract-directory-sync.mjs",
-      "crates/daemon/tests/project_remove_wire.rs"
+      "crates/daemon/tests/project_remove_wire.rs",
+      "tests/project_events_journey.py",
+      "tests/project_events_codec.mjs"
     ]
   },
   {
@@ -16345,7 +16371,11 @@
       "tests/provider_children_journey.py",
       "tests/provider_children_codec.mjs",
       "apps/workspace/scripts/smoke-provider-children.mjs",
-      "crates/daemon/tests/provider_child_policy.rs"
+      "crates/daemon/tests/provider_child_policy.rs",
+      "tests/event_subscription_journey.py",
+      "tests/event_subscription_codec.mjs",
+      "tests/project_events_journey.py",
+      "tests/project_events_codec.mjs"
     ]
   },
   {
@@ -17317,7 +17347,9 @@
       "tests/provider_children_journey.py",
       "tests/provider_children_codec.mjs",
       "apps/workspace/scripts/smoke-provider-children.mjs",
-      "crates/daemon/tests/provider_child_policy.rs"
+      "crates/daemon/tests/provider_child_policy.rs",
+      "tests/event_subscription_journey.py",
+      "tests/event_subscription_codec.mjs"
     ]
   },
   {

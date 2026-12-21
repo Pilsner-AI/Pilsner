@@ -7,6 +7,11 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
+| M6.14, M7.06 Machine groups 132 | Integrated, testing | Store, contract, console workers and coordinator | Check enrollment reset, exact selection and stale preview refusal via CLI, HTTP and real Chromium. |
+| M1.09, M4.10 Project updates 131 | Verified locally | Policy, journey, pinned codec workers and coordinator | Both pins, six socket views, untagged opt-in, revocation for upserts and removals, no duplicates. See project-131-integrated-02.log. |
+| M1.09, M4.10 Session event admission 130 | Verified locally | Rust, journey, pinned codec workers and coordinator | Two frozen daemons, both decoders, 18 Rust cases, six related journeys, malformed inputs and owner release. See event-130-integrated-01.log and event-130-existing-01.log. |
+| M9.10 Community export 129 | Verified locally | Coordinator | f6834de7: 967 Rust passes, 34 ignored, 135 offline journeys, 29 internal manifests and 7,082 exact checksums twice (community-129-f6834de7.log). |
+| M0.08 Integration 129 | Correction pushed | Coordinator | 50832785915 browser fixture lacked background_agents, graph submission 50832785991 passed. Fixed at 5702f6ef, local contract passed and 50836421662 started. |
 | M2.14, M4.10 Rewind surfaces 129 | Verified locally | Storage, fixture, validator workers and coordinator | Both pins validated search, prompt lists, freshness and fork boundaries. Six Rust cases, 768 deltas, formatting and Clippy passed (rewind-129-integrated-01.log). |
 | M2.14, M4.10 Rewind epochs 128 | Verified locally | Storage, wire, pinned validator workers and coordinator | Two socket views, pinned cursor functions, replacement, restart, replay, crash, paired reads (rewind-128-integrated-01.log). |
 | M4.10 Workspace status 127 | Verified locally | Journey, pinned schema workers and coordinator | Legacy and modern direct and paired replies, both pinned schemas, updates, heartbeat and status transition passed (workspace-127-integrated-01.log, workspace-127-paired-02.log). |

@@ -2,6 +2,29 @@
 use super::*;
 use pilsner_storage::TimelineHead;
 
+const EVENT_KINDS: &[&str] = &[
+    "project.update",
+    "providers_snapshot_update",
+    "agent_attention_required",
+    "agent_permission_request",
+    "agent_permission_resolved",
+    "checkout_status_update",
+    "script_status_update",
+    "workspace_setup_progress",
+    "agent.provider_subagents.update",
+    "agent.background_work.update",
+    "terminal_attention_required",
+    "plugin.notification",
+    "status.server_info",
+    "status.daemon_config_changed",
+    "status.plugin_catalog_changed",
+    "status.plugin_settings_changed",
+    "status.usage_report_changed",
+    "activity_log",
+    "hub.execution.agent.update",
+    "hub.execution.agent.stream",
+];
+
 fn view_head(db: &Store, id: &str, rewind: bool) -> Result<Option<TimelineHead>> {
     let Some(mut head) = db.timeline_head(id)? else {
         return Ok(None);
@@ -19,6 +42,7 @@ pub(super) struct Subscriptions {
     pub owned: bool,
     pub selective: bool,
     pub explicit_events: bool,
+    pub project_updates: bool,
     pub(super) notification_owners: HashSet<String>,
     pub rewind: bool,
     pub provider_switches: bool,
@@ -95,7 +119,7 @@ impl Subscriptions {
         let frame = session_frame("workspace_setup_progress", payload);
         if global {
             return self
-                .listeners("workspace_setup_progress")
+                .event_targets("workspace_setup_progress")
                 .map(|sub| (sub.to_owned(), frame.clone()))
                 .collect();
         }
@@ -121,7 +145,7 @@ impl Subscriptions {
         registered: bool,
         snapshots: &project_icons::Snapshots,
     ) -> Result<()> {
-        if self.listeners("project.update").next().is_some() {
+        if self.project_targets().next().is_some() {
             let key = id.to_owned();
             let scope = directory_sync::Scope::Projects;
             let mut index = scope.lock(h).await;
@@ -141,13 +165,13 @@ impl Subscriptions {
                 .replace(id, Some(&item))
                 .context("project version limit")?;
             drop(index);
-            if principal
-                .check(h.policy.as_ref(), "project.list.request", &binding)
-                .is_err()
-            {
-                return Ok(());
-            }
-            for sub in self.listeners("project.update") {
+            for sub in self.project_targets() {
+                if principal
+                    .check(h.policy.as_ref(), "project.list.request", &binding)
+                    .is_err()
+                {
+                    return Ok(());
+                }
                 deliver(
                     ws,
                     session_frame(
@@ -198,7 +222,7 @@ impl Subscriptions {
             }),
         );
         let binding = json!({"projectId":id});
-        for subscription in self.listeners("project.update") {
+        for subscription in self.project_targets() {
             if actor
                 .check(h.policy.as_ref(), "project.list.request", &binding)
                 .is_ok()
@@ -532,6 +556,9 @@ impl Subscriptions {
     }
 
     pub fn release(&mut self, id: &str) {
+        if id.is_empty() {
+            return;
+        }
         self.notification_owners.remove(id);
         self.paired_hosts.remove(id);
         self.labels.remove(id);
@@ -559,25 +586,6 @@ impl Subscriptions {
         let kind = m["type"].as_str().unwrap_or("");
         let payload = &mut reply["message"]["payload"];
         match kind {
-            "session.events.set_subscription.request" => {
-                if !self.owned {
-                    self.events.clear();
-                    self.notification_owners.clear();
-                }
-                if let Some(id) = payload["subscriptionId"].as_str() {
-                    if m["notifications"] == true {
-                        self.notification_owners.insert(id.to_owned());
-                    }
-                    let events = m["events"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|v| v.as_str().map(str::to_owned))
-                        .take(64)
-                        .collect();
-                    self.events.insert(id.to_owned(), events);
-                }
-            }
             "fetch_agents_request" | "fetch_workspaces_request" => {
                 self.directories
                     .register(m, reply, self.owned, self.background_agents)?;
@@ -616,11 +624,67 @@ impl Subscriptions {
         Ok(())
     }
 
+    pub(super) fn event_capacity(&self) -> bool {
+        !self.full() || (!self.owned && !self.events.is_empty())
+    }
+
+    pub(super) fn subscribe_events(&mut self, m: &Value) -> Result<Value> {
+        let request_id = m["requestId"]
+            .as_str()
+            .filter(|id| !self.owned || !id.is_empty())
+            .context("invalid event subscription request ID")?;
+        let notifications = m
+            .get("notifications")
+            .map(|v| v.as_bool().context("invalid event notifications option"))
+            .transpose()?
+            .unwrap_or(false);
+        // Older wire clients may send unrecognized entries. They grant no listener.
+        let events: HashSet<_> = m["events"]
+            .as_array()
+            .context("invalid event subscriptions")?
+            .iter()
+            .filter_map(Value::as_str)
+            .filter(|kind| EVENT_KINDS.contains(kind))
+            .collect();
+        ensure!(self.event_capacity(), "subscription limit reached");
+        let id = pilsner_domain::id("sub");
+        let payload = json!({"requestId":request_id,"subscriptionId":id});
+        if !self.owned {
+            self.events.clear();
+            self.notification_owners.clear();
+        }
+        if notifications {
+            self.notification_owners.insert(id.clone());
+        }
+        self.events
+            .insert(id, events.into_iter().map(str::to_owned).collect());
+        Ok(session_frame(
+            "session.events.set_subscription.response",
+            payload,
+        ))
+    }
+
     pub fn listeners<'a>(&'a self, kind: &'a str) -> impl Iterator<Item = &'a str> {
         self.events
             .iter()
             .filter(move |(_, events)| events.contains(kind))
             .map(|(id, _)| id.as_str())
+    }
+
+    // Both handshake modes acknowledge an owner ID. Only owned sockets
+    // use it to demultiplex subsequent events.
+    pub(super) fn event_targets<'a>(&'a self, kind: &'a str) -> impl Iterator<Item = &'a str> {
+        self.listeners(kind)
+            .map(|id| if self.owned { id } else { "" })
+    }
+
+    fn project_targets(&self) -> impl Iterator<Item = &str> {
+        let implicit = !self.owned
+            && self.project_updates
+            && !self.explicit_events
+            && self.listeners("project.update").next().is_none();
+        self.event_targets("project.update")
+            .chain(implicit.then_some(""))
     }
 }
 
@@ -629,6 +693,103 @@ pub(super) async fn deliver(ws: &mut WebSocket, mut frame: Value, id: &str) -> R
         frame["message"]["payload"]["subscriptionId"] = json!(id);
     }
     send(ws, frame).await
+}
+
+#[cfg(test)]
+mod event_subscriptions {
+    use super::*;
+
+    #[test]
+    fn malformed_requests_leave_legacy_listeners_and_notifications_unchanged() -> Result<()> {
+        let mut subs = Subscriptions::default();
+        let response = subs.subscribe_events(&json!({
+            "requestId":"old", "events":["activity_log"], "notifications":true
+        }))?;
+        let owner = response["message"]["payload"]["subscriptionId"]
+            .as_str()
+            .unwrap();
+        assert_eq!(response["message"]["payload"]["requestId"], "old");
+        for invalid in [
+            json!({"requestId":"new","events":["project.update"],"notifications":null}),
+            json!({"requestId":"new","events":["project.update"],"notifications":"true"}),
+            json!({"requestId":"new","events":"project.update"}),
+            json!({"requestId":false,"events":[]}),
+            json!({"requestId":"new"}),
+        ] {
+            assert!(subs.subscribe_events(&invalid).is_err());
+            assert_eq!(subs.listeners("activity_log").collect::<Vec<_>>(), [owner]);
+            assert!(subs.notification_owners.contains(owner));
+            assert_eq!(subs.listeners("project.update").next(), None);
+        }
+        subs.release("");
+        assert_eq!(subs.listeners("activity_log").next(), Some(owner));
+        subs.subscribe_events(&json!({"requestId":"clear","events":[]}))?;
+        assert_eq!(subs.listeners("activity_log").next(), None);
+        assert!(subs.notification_owners.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn accepts_all_pinned_categories_after_repetitions_and_ignores_unknown_entries() -> Result<()> {
+        let mut subs = Subscriptions {
+            owned: true,
+            ..Default::default()
+        };
+        let mut events = vec![json!("project.update"); 70];
+        events.extend([json!(false), json!("unknown")]);
+        events.extend(EVENT_KINDS.iter().map(|kind| json!(kind)));
+        events.extend([json!("another_unknown"), json!({"event":"project.update"})]);
+        let reply = subs.subscribe_events(&json!({"requestId":"many","events":events}))?;
+        let owner = reply["message"]["payload"]["subscriptionId"]
+            .as_str()
+            .unwrap();
+        assert_eq!(reply["message"]["payload"]["requestId"], "many");
+        assert_eq!(subs.events[owner].len(), EVENT_KINDS.len());
+        for kind in EVENT_KINDS {
+            assert_eq!(subs.listeners(kind).collect::<Vec<_>>(), [owner]);
+        }
+        assert_eq!(subs.listeners("unknown").count(), 0);
+        assert!(
+            subs.subscribe_events(&json!({"requestId":"","events":[]}))
+                .is_err()
+        );
+        assert_eq!(subs.events.len(), 1);
+        subs.release(owner);
+        assert!(subs.events.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn owner_cap_allows_legacy_replacement_only() -> Result<()> {
+        let mut legacy = Subscriptions::default();
+        legacy.subscribe_events(&json!({"requestId":"one","events":["activity_log"]}))?;
+        for n in 0..63 {
+            legacy.labels.insert(n.to_string(), 0);
+        }
+        assert!(legacy.full());
+        let replacement =
+            legacy.subscribe_events(&json!({"requestId":"two","events":["project.update"]}))?;
+        assert_eq!(legacy.listeners("activity_log").next(), None);
+        assert_eq!(
+            legacy.listeners("project.update").next(),
+            replacement["message"]["payload"]["subscriptionId"].as_str()
+        );
+        let mut modern = Subscriptions {
+            owned: true,
+            labels: legacy.labels,
+            ..Default::default()
+        };
+        modern.subscribe_events(&json!({"requestId":"one","events":["activity_log"]}))?;
+        assert!(modern.full());
+        assert!(
+            modern
+                .subscribe_events(&json!({"requestId":"two","events":["project.update"]}))
+                .is_err()
+        );
+        assert_eq!(modern.listeners("activity_log").count(), 1);
+        assert_eq!(modern.listeners("project.update").count(), 0);
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -671,16 +832,14 @@ mod setup_subscriptions {
             .to_owned()
     }
 
-    fn observe_events(subs: &mut Subscriptions) {
-        let mut response = session_frame(
-            "session.events.set_subscription.response",
-            json!({"subscriptionId":"event-sub"}),
-        );
-        subs.register(
-            &json!({"type":"session.events.set_subscription.request","events":[EVENT_KIND]}),
-            &mut response,
-        )
-        .unwrap();
+    fn observe_events(subs: &mut Subscriptions) -> String {
+        let response = subs.subscribe_events(
+            &json!({"type":"session.events.set_subscription.request","requestId":"watch","events":[EVENT_KIND]}),
+        ).unwrap();
+        response["message"]["payload"]["subscriptionId"]
+            .as_str()
+            .unwrap()
+            .to_owned()
     }
 
     #[test]
@@ -788,14 +947,16 @@ mod setup_subscriptions {
         blocked["blockedSource"] = json!({"kind":"change_request","forge":"fixture","number":2,"headRepository":"fixture/fork"});
         let events = legacy.setup_updates("one", &blocked, |_| true);
         assert_eq!(events.len(), 1);
-        assert_eq!(events[0].0, "event-sub");
+        assert!(events[0].0.is_empty());
         assert_eq!(events[0].1["message"]["payload"]["status"], "failed");
         assert!(
             events[0].1["message"]["payload"]
                 .get("blockedSource")
                 .is_none()
         );
-        legacy.release("event-sub");
+        legacy
+            .subscribe_events(&json!({"requestId":"clear","events":[]}))
+            .unwrap();
         assert!(
             legacy
                 .setup_updates("one", &snapshot("running"), |_| true)

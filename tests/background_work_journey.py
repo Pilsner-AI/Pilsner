@@ -107,7 +107,7 @@ def exercise(binary, root, sdk):
         return (home / "runtime/local-credential").read_text().strip()
 
     def connect(endpoint, label):
-        wire = Wire(endpoint["listen"], credential(), label)
+        wire = Wire(endpoint["listen"], credential(), label, owned=True)
         features = wire.server_info["features"]
         if features.get("agentBackgroundWork") is not True or features.get("agentBackgroundWorkStop") is not True:
             wire.close()

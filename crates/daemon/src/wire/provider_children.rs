@@ -132,7 +132,7 @@ impl subscriptions::Subscriptions {
         let Ok(binding) = resolve(host, parent).await else {
             return Ok(());
         };
-        for subscription in self.listeners(UPDATE) {
+        for subscription in self.event_targets(UPDATE) {
             if check(
                 host,
                 actor,

@@ -154,7 +154,7 @@ def exercise_inventory(daemon, endpoint, home, config, calls, cli, mcp, change, 
 
     def connect(record, name):
         credential = (home / "runtime/local-credential").read_text().strip()
-        wire = Wire(record["listen"], credential, name)
+        wire = Wire(record["listen"], credential, name, owned=True)
         try:
             features = wire.server_info["features"]
             assert features["agentBackgroundWork"] is True and features["agentBackgroundWorkStop"] is True
@@ -167,7 +167,7 @@ def exercise_inventory(daemon, endpoint, home, config, calls, cli, mcp, change, 
         owner = stack.enter_context(connect(endpoint, "watch-owner"))
         observer = stack.enter_context(connect(endpoint, "watch-observer"))
         control = stack.enter_context(connect(endpoint, "watch-control"))
-        reader = stack.enter_context(PasswordWire(endpoint["listen"], password))
+        reader = stack.enter_context(PasswordWire(endpoint["listen"], password, owned=True))
         owner_id, observer_id, reader_id = subscribe(owner), subscribe(observer), subscribe(reader)
         assert inventory(control, agent) == []
         assert inventory(control, outside_agent) == []

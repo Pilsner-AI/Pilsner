@@ -107,6 +107,8 @@ async fn pinned_hello_negotiates_both_paseo_releases_and_pilsner() {
             assert_eq!(hello["capabilities"]["hello_rejection"], true);
             assert_eq!(hello["capabilities"]["evolvable_hello_rejection"], true);
             assert_eq!(hello["capabilities"]["binary_chunking_v1"], true);
+            assert_eq!(hello["capabilities"]["owned_subscriptions"], true);
+            assert_eq!(hello["capabilities"]["explicit_event_subscriptions"], true);
             assert_eq!(
                 hello["capabilities"]["frame_codecs"],
                 json!(["deflate-raw"])

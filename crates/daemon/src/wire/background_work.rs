@@ -457,7 +457,7 @@ impl subscriptions::Subscriptions {
             }
             if watching && let Ok(items) = project(h, actor, lease, &scope).await {
                 let payload = json!({"agentId":id,"items":items});
-                for sub in self.listeners(UPDATE) {
+                for sub in self.event_targets(UPDATE) {
                     scope.read(h.policy.as_ref(), actor, lease)?;
                     subscriptions::deliver(ws, session_frame(UPDATE, payload.clone()), sub).await?;
                 }

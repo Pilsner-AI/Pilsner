@@ -123,7 +123,7 @@ impl Wire {
         wire.send(json!({
             "type":"hello","protocolVersion":1,"clientId":"provider-child-policy",
             "clientType":"browser","auth":{"kind":"localCredential","token":token},
-            "capabilities":{"provider_subagents":true,"projected_subagent_timeline":true},
+            "capabilities":{"owned_subscriptions":true,"provider_subagents":true,"projected_subagent_timeline":true},
         }))
         .await?;
         assert_eq!(

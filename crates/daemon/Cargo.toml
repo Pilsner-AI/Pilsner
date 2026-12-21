@@ -47,6 +47,7 @@ pilsner-workspace-bridge = {path="../workspace-bridge"}
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["fs"] }
 [dev-dependencies]
+tokio-tungstenite = "0.30.0"
 pilsner-client = {path="../client"}
 pilsner-relay = {path="../relay"}
 tempfile.workspace = true

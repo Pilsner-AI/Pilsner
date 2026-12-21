@@ -347,6 +347,23 @@ Clients advertising owned_subscriptions get socket-local timeline and
 directory handles. The session event stream selects named updates. Release
 each with subscription.release.request; another socket with the same clientId
 has independent membership. Legacy clients replace their combined timeline.
+
+For `session.events.set_subscription.request`, send an array of event names
+and an optional boolean `notifications`. As in both pinned WebSocket decoders,
+unknown array entries are ignored. A malformed container or notification
+flag yields `rpc_error` with `unknown_schema` for a correlated request,
+without replacing listeners. Repetitions never hide a later valid category.
+The 64-owner limit counts subscriptions, not names in a request. Each
+acknowledgment carries an ID. Legacy sockets replace one event set and get
+untagged live events; owned sockets get the matching ID on each copy.
+An empty event set clears legacy interest but cannot cancel a peer's view.
+
+For legacy clients only, `project_updates` without
+`explicit_event_subscriptions` opts the connection into project changes.
+Adding a matching explicit listener still produces one copy. All other
+connections need an explicit event request. Project visibility is checked
+at delivery for additions and removals.
+
 Graphical queue item IDs use the original client ID when supplied, so the
 composer can resolve optimistic rows. CLI queue operations use the private
 dispatch ID. Both refer to the same row.

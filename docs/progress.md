@@ -5,6 +5,26 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+The independent Community export of f6834de7 passed 967 Rust cases
+(34 ignored), 135 offline journeys and 29 independent manifests. Both
+checks covered exactly 7,082 source files (community-129-f6834de7.log).
+GitHub's browser job in 50832785915 assumed a background agent would
+appear on a socket missing the capability. The same pinned daemon passed
+the corrected browser contract at 5702f6ef with one opt-in and one legacy
+socket (directory-129-runner-fix-01.log). The dependency graph passed in
+50832785991. The superseded workflow was cancelled.
+
+Both staged upstream daemons accepted arrays containing unknown variants
+but rejected missing arrays, non-arrays and malformed notification flags
+with unknown_schema. Both acknowledged an event ID even on legacy sockets.
+The Rust daemon now matches their normalization and projects live IDs only
+for owned subscriptions. Both pinned comparators passed for session events
+and six project views; 24 Rust tests, six adjacent journeys, the browser
+contract, formatting and strict Clippy passed. The revocation test uses
+an already-visible project for removal: a never-visible project need not
+create a tombstone. See event-frozen-130-shapes-01.log, event-130-integrated-01.log,
+event-130-existing-01.log and project-131-integrated-02.log.
+
 The baseline replaced legacy history without rotating its visible epoch.
 After fixing history and subscriptions the expanded test exposed a second
 problem: search found the retained prompt but returned the raw epoch.

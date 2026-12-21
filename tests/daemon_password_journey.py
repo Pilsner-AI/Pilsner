@@ -28,7 +28,7 @@ PROMPTS = (b"New daemon password: ", b"Confirm daemon password: ")
 class PasswordWire(Wire):
     """Use the shared WebSocket frame helpers with a browser-style upgrade."""
 
-    def __init__(self, listen, password, *, protocol=False, accepted=True, hello_password=None):
+    def __init__(self, listen, password, *, protocol=False, accepted=True, hello_password=None, owned=False):
         host, port = listen.split(":")
         assert host == "127.0.0.1"
         self.sock = socket.create_connection((host, int(port)), timeout=5)
@@ -61,7 +61,8 @@ class PasswordWire(Wire):
             ), "Unexpected WebSocket subprotocol negotiation"
             self._send_json({
                 "type": "hello", "protocolVersion": 1, "clientId": str(uuid4()),
-                "clientType": "browser", "capabilities": {"hello_rejection": True},
+                "clientType": "browser", "capabilities": {"hello_rejection": True,
+                    **({"owned_subscriptions": True} if owned else {})},
                 "auth": {"kind": "password", "password": hello_password or password},
             })
             result = self._read(time.monotonic() + 15)

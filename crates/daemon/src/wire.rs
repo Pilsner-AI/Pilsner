@@ -194,6 +194,16 @@ fn protocol_error(id: &Value, message: &str) -> Value {
     )
 }
 
+fn subscription_error(m: &Value, message: &str) -> Value {
+    let Some(id) = m["requestId"].as_str() else {
+        return session_frame("status", json!({"status":"error","message":message}));
+    };
+    session_frame(
+        "rpc_error",
+        json!({"requestId":id,"requestType":m["type"],"code":"unknown_schema","error":message}),
+    )
+}
+
 async fn reload_reply(h: &Host, principal: &access::Principal, m: &Value) -> Value {
     let id = &m["requestId"];
     let rejected = |code: &str, message: &str| {
@@ -671,10 +681,6 @@ async fn handle(
             };
             Ok(frame("pilsner.response", json!({"result":result})))
         }
-        "session.events.set_subscription.request" => Ok(frame(
-            "session.events.set_subscription.response",
-            json!({"subscriptionId":pilsner_domain::id("sub")}),
-        )),
         "subscription.release.request" => Ok(frame(
             "subscription.release.response",
             json!({"subscriptionId":m["subscriptionId"]}),
@@ -1229,6 +1235,7 @@ pub(super) async fn session(
         owned: capabilities["owned_subscriptions"] == true,
         selective: capabilities["selective_agent_timeline"] == true,
         explicit_events: capabilities["explicit_event_subscriptions"] == true,
+        project_updates: capabilities["project_updates"] == true,
         rewind: request_caps.rewind,
         provider_switches: request_caps.provider_switches,
         background_agents: request_caps.background_agents,
@@ -1410,8 +1417,8 @@ pub(super) async fn session(
                         "Provider configuration changed; retry the request")).await.is_err(){break;}
                     continue;
                 }
-                if subs.owned && frame["message"]["type"]=="providers_snapshot_update" {
-                    for sub in subs.listeners("providers_snapshot_update") {
+                if (subs.owned || subs.explicit_events) && frame["message"]["type"]=="providers_snapshot_update" {
+                    for sub in subs.event_targets("providers_snapshot_update") {
                         if subscriptions::deliver(&mut ws,frame.clone(),sub).await.is_err(){return;}
                     }
                 } else if send(&mut ws,frame).await.is_err(){break;}
@@ -1439,7 +1446,7 @@ pub(super) async fn session(
                 if ev["daemonSettingsChanged"] == true {
                     if subs.listeners(daemon_settings::EVENT).next().is_some()
                         && let Some(frame)=daemon_settings::changed(&h,&principal,local_owner).await {
-                        for id in subs.listeners(daemon_settings::EVENT) {
+                        for id in subs.event_targets(daemon_settings::EVENT) {
                             if subscriptions::deliver(&mut ws,frame.clone(),id).await.is_err(){return;}
                         }
                     }
@@ -1450,7 +1457,7 @@ pub(super) async fn session(
                     if subs.listeners("status.server_info").next().is_some(){
                         if authorized("connect",&Value::Null).is_err(){break;}
                         password_management::update_info(&h,&principal,&mut server_info).await;
-                        for sub in subs.listeners("status.server_info") {
+                        for sub in subs.event_targets("status.server_info") {
                             if subscriptions::deliver(&mut ws,session_frame("status",server_info.clone()),sub).await.is_err(){return;}
                         }
                     }
@@ -1477,7 +1484,7 @@ pub(super) async fn session(
                         && subs.listeners("checkout_status_update").next().is_none(){continue;}
                     if let Some(status)=forge::for_subscriber(&h,&principal,password_lease.as_ref(),&ev).await{
                         if !files.is_idle() || !managed_files.is_idle() {refresh.reset_immediately();}
-                        for sub in subs.listeners("checkout_status_update"){
+                        for sub in subs.event_targets("checkout_status_update"){
                             if subscriptions::deliver(&mut ws,session_frame("checkout_status_update",status.clone()),sub).await.is_err(){return;}
                         }
                     }
@@ -1551,10 +1558,10 @@ pub(super) async fn session(
                     continue;
                 }
                 if let Some(id)=ev["scriptChanged"].as_str(){
-                    for sub in subs.listeners("script_status_update"){
+                    for sub in subs.event_targets("script_status_update"){
                         if authorized("workspace.script.list.request",&json!({"workspaceId":id})).is_ok()
                           && let Ok(list)=h.script_inventory(&principal,id.to_owned()).await
-                          && send(&mut ws,session_frame("script_status_update",json!({"subscriptionId":sub,"workspaceId":id,"scripts":list["scripts"]}))).await.is_err(){return;}
+                          && subscriptions::deliver(&mut ws,session_frame("script_status_update",json!({"workspaceId":id,"scripts":list["scripts"]})),sub).await.is_err(){return;}
                     }
                     continue;
                 }
@@ -2196,6 +2203,10 @@ pub(super) async fn session(
                             if send(&mut ws,reply).await.is_err(){break;}
                             continue;
                         }
+                        if kind=="subscription.release.request" && (!m["requestId"].is_string() || !m["subscriptionId"].is_string()) {
+                            if send(&mut ws,subscription_error(m,"Invalid subscription release")).await.is_err(){break;}
+                            continue;
+                        }
                         if let Some(id)=m["subscriptionId"].as_str(){
                             if kind=="subscription.release.request"{
                                 routes.release(id);
@@ -2270,7 +2281,20 @@ pub(super) async fn session(
                             if send(&mut ws,protocol_error(&m["requestId"],"workspace setup observation requires owned subscriptions")).await.is_err(){break;}
                             continue;
                         }
-                        if subs.full() && (matches!(kind,"agent.timeline.set_subscription.request"|"session.events.set_subscription.request"|"provider.installation.update.subscribe.request"|"workspace.setup.subscribe.request") || m["subscribe"].is_object()){
+                        if kind=="session.events.set_subscription.request" {
+                            let reply = if !subs.event_capacity() {
+                                protocol_error(&m["requestId"],"subscription limit reached")
+                            } else { match subs.subscribe_events(m) {
+                                Ok(reply) => {
+                                    presence.enable(subs.wants_alerts(),subs.wants_terminal_alerts());
+                                    reply
+                                }
+                                Err(e) => subscription_error(m, &e.to_string()),
+                            }};
+                            if send(&mut ws,reply).await.is_err(){break;}
+                            continue;
+                        }
+                        if subs.full() && (matches!(kind,"agent.timeline.set_subscription.request"|"provider.installation.update.subscribe.request"|"workspace.setup.subscribe.request") || m["subscribe"].is_object()){
                             if send(&mut ws,protocol_error(&m["requestId"],"subscription limit reached")).await.is_err(){break;}
                             continue;
                         }
@@ -2313,9 +2337,6 @@ pub(super) async fn session(
                         if kind=="cancel_agent_request" && reply.is_null(){continue;}
                         if !matches!(reply["message"]["type"].as_str(),Some("error"|"rpc_error"))
                             && subs.register(m,&mut reply).is_err(){break;}
-                        if kind=="session.events.set_subscription.request" {
-                            presence.enable(subs.wants_alerts(),subs.wants_terminal_alerts());
-                        }
                         let terminate=m["type"]=="pilsner.request"&&m["action"]=="daemon.stop";
                         let ok=send(&mut ws,reply).await.is_ok();
                         if terminate{h.request_stop();break}

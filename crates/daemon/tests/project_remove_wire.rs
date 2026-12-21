@@ -2,8 +2,9 @@
 #[path = "support/daemon_fixture.rs"]
 mod daemon_fixture;
 
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use daemon_fixture::DaemonFixture;
+use futures_util::{SinkExt, StreamExt};
 use pilsner_client::{Auth, Client};
 use pilsner_daemon::{
     access::{AccessPolicy, Origin},
@@ -18,7 +19,8 @@ use std::{
     },
     time::Duration,
 };
-use tokio::time::timeout;
+use tokio::{net::TcpStream, sync::oneshot, time::timeout};
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message};
 
 #[derive(Default)]
 struct Policy {
@@ -28,6 +30,7 @@ struct Policy {
     deny_at_commit: AtomicUsize,
     delay: Mutex<Option<Delay>>,
     delayed_checks: AtomicUsize,
+    revoked_live_check: Mutex<Option<oneshot::Sender<Value>>>,
 }
 
 struct Delay {
@@ -60,9 +63,179 @@ impl AccessPolicy for Policy {
             }
             _ => false,
         };
+        if denied
+            && action == "project.list.request"
+            && let Some(signal) = self.revoked_live_check.lock().unwrap().take()
+        {
+            let _ = signal.send(args["projectId"].clone());
+        }
         ensure!(!denied, "private policy fixture detail");
         Ok(())
     }
+}
+
+struct LegacyWire(WebSocketStream<MaybeTlsStream<TcpStream>>);
+
+impl LegacyWire {
+    async fn connect(listen: &str, token: &str) -> Result<Self> {
+        let (socket, _) = connect_async(format!("ws://{listen}/ws")).await?;
+        let mut wire = Self(socket);
+        wire.send(json!({
+            "type":"hello","protocolVersion":1,"clientId":"legacy-project-watcher","clientType":"browser",
+            "auth":{"kind":"localCredential","token":token},"capabilities":{"project_updates":true}
+        })).await?;
+        assert_eq!(wire.receive().await?["payload"]["status"], "server_info");
+        Ok(wire)
+    }
+
+    async fn send(&mut self, frame: Value) -> Result<()> {
+        self.0.send(Message::Text(frame.to_string().into())).await?;
+        Ok(())
+    }
+
+    async fn receive(&mut self) -> Result<Value> {
+        timeout(Duration::from_secs(10), async {
+            while let Some(frame) = self.0.next().await {
+                let Message::Text(text) = frame? else {
+                    continue;
+                };
+                ensure!(
+                    !text.contains("private policy fixture detail"),
+                    "project policy detail leaked"
+                );
+                let frame: Value = serde_json::from_str(&text)?;
+                if frame["type"] == "session" {
+                    return Ok(frame["message"].clone());
+                }
+            }
+            anyhow::bail!("legacy project socket closed")
+        })
+        .await
+        .context("waiting for legacy project socket frame")?
+    }
+
+    async fn project_event(&mut self) -> Result<Value> {
+        timeout(Duration::from_secs(10), async {
+            loop {
+                let frame = self.receive().await?;
+                if frame["type"] == "project.update" {
+                    let payload = frame["payload"].clone();
+                    assert!(!payload.as_object().unwrap().contains_key("subscriptionId"));
+                    return Ok(payload);
+                }
+            }
+        })
+        .await
+        .context("legacy project_updates opt-in did not receive a project push")?
+    }
+
+    async fn ping_without_project_event(&mut self, request_id: &str) -> Result<()> {
+        self.send(json!({"type":"session","message":{"type":"ping","requestId":request_id}}))
+            .await?;
+        timeout(Duration::from_secs(10), async {
+            loop {
+                let frame = self.receive().await?;
+                assert_ne!(
+                    frame["type"], "project.update",
+                    "revoked project update leaked"
+                );
+                if frame["type"] == "pong" && frame["payload"]["requestId"] == request_id {
+                    return Ok(());
+                }
+            }
+        })
+        .await
+        .context("legacy project socket did not answer ping after revocation")?
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn legacy_project_updates_are_untagged_and_recheck_permission() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let home = temp.path().join("home");
+    let checkout = temp.path().join("project");
+    fs::create_dir(&checkout)?;
+    init_home(&home)?;
+    fs::write(home.join("config.json"), r#"{"listen":"127.0.0.1:0"}"#)?;
+    let policy = Arc::new(Policy::default());
+    let daemon = DaemonFixture::start(
+        &home,
+        serve_with_policy(home.clone(), None, None, policy.clone()),
+    )
+    .await?;
+    let token = fs::read_to_string(home.join("runtime/local-credential"))?;
+    let mut writer = Client::connect(
+        &format!("ws://{}/ws", daemon.endpoint.listen),
+        Auth::Local(token.clone()),
+    )
+    .await?;
+    let mut watcher = LegacyWire::connect(&daemon.endpoint.listen, &token).await?;
+
+    let project = writer
+        .request("project.create", json!({"cwd":checkout}))
+        .await?;
+    let id = &project["id"];
+    let added = watcher
+        .project_event()
+        .await
+        .context("legacy project upsert missing")?;
+    assert_eq!(added["kind"], "upsert");
+    assert_eq!(added["project"]["projectId"], *id);
+    writer
+        .request("project.delete", json!({"projectId":id}))
+        .await?;
+    let removed = watcher
+        .project_event()
+        .await
+        .context("legacy project removal missing")?;
+    assert_eq!(removed["kind"], "remove");
+    assert_eq!(removed["projectId"], *id);
+    assert_eq!(removed["generation"], added["generation"]);
+    assert!(removed["seq"].as_u64() > added["seq"].as_u64());
+
+    // A previously observed project has a live directory version. Deleting
+    // a never-visible project need not produce a tombstone at all.
+    let visible = writer
+        .request("project.create", json!({"cwd":checkout}))
+        .await?;
+    assert_eq!(
+        watcher.project_event().await?["project"]["projectId"],
+        visible["id"]
+    );
+    let hidden = temp.path().join("hidden");
+    fs::create_dir(&hidden)?;
+    policy.deny_exact_list.store(true, Ordering::SeqCst);
+    let (seen, wait) = oneshot::channel();
+    *policy.revoked_live_check.lock().unwrap() = Some(seen);
+    let next = writer
+        .request("project.create", json!({"cwd":hidden}))
+        .await?;
+    assert_eq!(
+        timeout(Duration::from_secs(10), wait)
+            .await
+            .context("legacy upsert did not recheck policy")??,
+        next["id"]
+    );
+    watcher
+        .ping_without_project_event("after-denied-upsert")
+        .await?;
+
+    let (seen, wait) = oneshot::channel();
+    *policy.revoked_live_check.lock().unwrap() = Some(seen);
+    writer
+        .request("project.delete", json!({"projectId":visible["id"]}))
+        .await?;
+    assert_eq!(
+        timeout(Duration::from_secs(10), wait)
+            .await
+            .context("legacy removal did not recheck policy")??,
+        visible["id"]
+    );
+    watcher
+        .ping_without_project_event("after-denied-removal")
+        .await?;
+    drop(watcher);
+    daemon.stop(&mut writer).await
 }
 
 async fn frame(client: &mut Client, kind: &str) -> Result<Value> {

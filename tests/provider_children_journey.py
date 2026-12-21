@@ -24,7 +24,8 @@ RELEASE = "subscription.release"
 class ChildWire(Wire):
     def _send_json(self, frame):
         if frame["type"] == "hello":
-            frame["capabilities"] = {"provider_subagents": True, "projected_subagent_timeline": True}
+            frame["capabilities"] = {"owned_subscriptions": True, "provider_subagents": True,
+                                     "projected_subagent_timeline": True}
         super()._send_json(frame)
 
 

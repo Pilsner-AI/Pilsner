@@ -76,7 +76,7 @@ def exercise(binary, root, sdk):
         return (home / "runtime/local-credential").read_text().strip()
 
     def connect(endpoint):
-        socket = Wire(endpoint["listen"], credential(), str(uuid4()))
+        socket = Wire(endpoint["listen"], credential(), str(uuid4()), owned=True)
         assert socket.server_info["features"].get("agentBackgroundWork") is True
         return socket
 

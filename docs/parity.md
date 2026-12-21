@@ -18,6 +18,13 @@ streaming, history or rewinds.
 
 ## Running contract checks
 
+Run `tests/event_subscription_journey.py` and `tests/project_events_journey.py`
+with a disposable CLI binary and an unused JSON capture path for each.
+Run each matching `_codec.mjs` with the JS dependency root, 0.20.1 checkout,
+0.21.3 checkout and capture. These compare the actual pinned array normalizer
+and delivery rules, including implicit project opt-in, against socket captures.
+The Rust `project_remove_wire` test changes access after subscription.
+
 Run `tests/muse_journey.py` and `tests/permit_cli_journey.py` against the
 Rust CLI, then `node apps/workspace/scripts/smoke-permission-actions.mjs BINARY`
 after the web build. These exercise the direct owner lookup, password

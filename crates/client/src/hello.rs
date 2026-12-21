@@ -123,6 +123,7 @@ pub(crate) async fn connect(
         "appVersion":env!("CARGO_PKG_VERSION"),"clientInfo":{"name":"Pilsner CLI","platform":platform()},
         "capabilities":{"hello_rejection":true,"evolvable_hello_rejection":true,
             "binary_chunking_v1":true,"frame_codecs":[DEFLATE_RAW],
+            "owned_subscriptions":true,"explicit_event_subscriptions":true,
             "background_agents":true,"workspace_waiting_status":true}});
     let (credentials, secret) = match &auth {
         Auth::None => (None, None),

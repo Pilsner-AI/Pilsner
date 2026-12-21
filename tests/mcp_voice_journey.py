@@ -32,7 +32,7 @@ class Wire:
     capture_inbound = VOICE_INBOUND
     capture_outbound = VOICE_OUTBOUND
 
-    def __init__(self, listen, token, client_id, capture=None):
+    def __init__(self, listen, token, client_id, capture=None, *, owned=False):
         host, port = listen.split(":")
         assert host == "127.0.0.1"
         self.sock = socket.create_connection((host, int(port)), timeout=5)
@@ -61,6 +61,7 @@ class Wire:
             self._send_json({
                 "type": "hello", "protocolVersion": 1, "clientId": client_id,
                 "clientType": "browser", "auth": {"kind": "localCredential", "token": token},
+                **({"capabilities": {"owned_subscriptions": True}} if owned else {}),
             })
             self.server_info = self.receive("status")
             assert self.server_info["status"] == "server_info"
