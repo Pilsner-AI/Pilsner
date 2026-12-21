@@ -12,6 +12,7 @@ const RETAINED: i64 = 512;
 const MAX_PAGE: u64 = 64;
 const DEFAULT_PAGE: u64 = 32;
 const MAX_TEXT: usize = 4096;
+const MAX_DELTA: usize = 32 * 1024;
 const MAX_SEQ: i64 = 9_007_199_254_740_991;
 
 #[derive(Deserialize)]
@@ -28,6 +29,7 @@ struct Observation<'a> {
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 enum Update<'a> {
     Started,
+    TurnStarted,
     Status {
         status: Status,
     },
@@ -359,64 +361,95 @@ fn apply(
     update: Update<'_>,
     updates: &mut Vec<Value>,
 ) -> Result<()> {
-    if child.status != "running" {
-        return Ok(());
-    }
-    let item = match update {
-        Update::Started => None,
+    match update {
+        Update::TurnStarted if child.status == "completed" => {
+            update_status(tx, child, "running", updates)?;
+        }
+        _ if child.status != "running" => {}
+        Update::Started | Update::TurnStarted => {}
         Update::Status { status } => {
             if status.wire() != child.status {
-                tx.execute(
-                    "UPDATE provider_children SET status=?2,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?1",
-                    params![child.id,status.wire()],
-                )?;
-                let child =
-                    by_id(tx, &child.owner, &child.id)?.context("Provider child disappeared")?;
-                updates.push(json!({"kind":"upsert","subagent":child.descriptor()}));
+                update_status(tx, child, status.wire(), updates)?;
             }
-            None
         }
-        Update::TextDelta { text } => {
-            let text: String = text[..text.floor_char_boundary(MAX_TEXT)]
-                .chars()
-                .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
-                .collect();
-            (!text.is_empty()).then(|| json!({"type":"assistant_message","text":text}))
+        Update::TextDelta { mut text } => {
+            ensure!(
+                text.len() <= MAX_DELTA,
+                "Provider child delta exceeds the limit"
+            );
+            let mut rows = Vec::with_capacity(text.len().div_ceil(MAX_TEXT));
+            while !text.is_empty() {
+                let (chunk, rest) = text.split_at(text.floor_char_boundary(MAX_TEXT));
+                rows.push(json!({"type":"assistant_message","text":chunk}));
+                text = rest;
+            }
+            append_rows(tx, child, rows, updates)?;
         }
         Update::Tool {
             item_id,
             kind,
             completed,
-        } => tool_item(tx, child, item_id, kind, completed)?,
-    };
-    if let Some(item) = item {
-        ensure!(
-            child.next < MAX_SEQ,
-            "Provider child sequence exceeds the limit"
-        );
-        let timestamp: String = tx.query_row(
-            "UPDATE provider_children SET next_seq=next_seq+1,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
-             WHERE id=?1 RETURNING updated_at", [&child.id], |row| row.get(0),
-        )?;
-        tx.execute(
-            "INSERT INTO provider_child_items(subagent_id,seq,item,timestamp) VALUES(?1,?2,?3,?4)",
-            params![
-                child.id,
-                child.next,
-                serde_json::to_string(&item)?,
-                timestamp
-            ],
-        )?;
-        if child.next > RETAINED {
-            tx.execute(
-                "DELETE FROM provider_child_items WHERE subagent_id=?1 AND seq<=?2",
-                params![child.id, child.next - RETAINED],
-            )?;
+        } => {
+            if let Some(item) = tool_item(tx, child, item_id, kind, completed)? {
+                append_rows(tx, child, vec![item], updates)?;
+            }
         }
+    }
+    Ok(())
+}
+
+fn update_status(
+    tx: &Transaction<'_>,
+    child: &Child,
+    status: &str,
+    updates: &mut Vec<Value>,
+) -> Result<()> {
+    tx.execute(
+        "UPDATE provider_children SET status=?2,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?1",
+        params![child.id,status],
+    )?;
+    let child = by_id(tx, &child.owner, &child.id)?.context("Provider child disappeared")?;
+    updates.push(json!({"kind":"upsert","subagent":child.descriptor()}));
+    Ok(())
+}
+
+fn append_rows(
+    tx: &Transaction<'_>,
+    child: &Child,
+    rows: Vec<Value>,
+    updates: &mut Vec<Value>,
+) -> Result<()> {
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let end = child.next + i64::try_from(rows.len())?;
+    ensure!(end <= MAX_SEQ, "Provider child sequence exceeds the limit");
+    let timestamp: String = tx.query_row(
+        "UPDATE provider_children SET next_seq=?2,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+         WHERE id=?1 RETURNING updated_at",
+        params![child.id, end],
+        |row| row.get(0),
+    )?;
+    let mut insert = tx.prepare(
+        "INSERT INTO provider_child_items(subagent_id,seq,item,timestamp) VALUES(?1,?2,?3,?4)",
+    )?;
+    for (seq, item) in (child.next..end).zip(rows) {
+        insert.execute(params![
+            child.id,
+            seq,
+            serde_json::to_string(&item)?,
+            timestamp
+        ])?;
         updates.push(json!({
-            "kind":"timeline","parentAgentId":child.owner,"subagentId":child.id,"provider":"codex",
-            "item":item,"timestamp":timestamp,"seq":child.next,"epoch":child.epoch,
+            "kind":"timeline","parentAgentId":child.owner,"subagentId":child.id,
+            "provider":"codex","item":item,"timestamp":timestamp,"seq":seq,"epoch":child.epoch,
         }));
+    }
+    if end > RETAINED + 1 {
+        tx.execute(
+            "DELETE FROM provider_child_items WHERE subagent_id=?1 AND seq<=?2",
+            params![child.id, end - 1 - RETAINED],
+        )?;
     }
     Ok(())
 }
@@ -427,8 +460,7 @@ struct Page<'a> {
     request_id: &'a str,
     parent_agent_id: Option<&'a str>,
     subagent_id: Option<&'a str>,
-    #[serde(default)]
-    direction: Direction,
+    direction: Option<Direction>,
     #[serde(borrow)]
     cursor: Option<Cursor<'a>>,
     limit: Option<u64>,
@@ -440,10 +472,9 @@ struct Cursor<'a> {
     seq: i64,
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Direction {
-    #[default]
     Tail,
     Before,
     After,
@@ -460,6 +491,11 @@ impl Direction {
 }
 
 fn page(tx: &Transaction<'_>, child: &Child, args: Page<'_>) -> Result<Value> {
+    let requested = args.direction.unwrap_or(if args.cursor.is_some() {
+        Direction::After
+    } else {
+        Direction::Tail
+    });
     let min: i64 = tx.query_row(
         "SELECT coalesce(min(seq),0) FROM provider_child_items WHERE subagent_id=?1",
         [&child.id],
@@ -471,17 +507,13 @@ fn page(tx: &Transaction<'_>, child: &Child, args: Page<'_>) -> Result<Value> {
         .as_ref()
         .is_some_and(|cursor| cursor.epoch != child.epoch);
     let gap = !stale
-        && args.direction == Direction::After
+        && requested == Direction::After
         && args
             .cursor
             .as_ref()
             .is_some_and(|cursor| cursor.seq > max || (min > 0 && cursor.seq < min - 1));
     let reset = stale || gap;
-    let direction = if reset {
-        Direction::Tail
-    } else {
-        args.direction
-    };
+    let direction = if reset { Direction::Tail } else { requested };
     let limit = args.limit.unwrap_or(DEFAULT_PAGE).min(MAX_PAGE) as i64;
     let cursor = args.cursor.as_ref().map(|cursor| cursor.seq);
     let (anchor, selector, order) = match direction {
@@ -517,7 +549,7 @@ fn page(tx: &Transaction<'_>, child: &Child, args: Page<'_>) -> Result<Value> {
     }).collect::<Result<Vec<_>>>()?;
     Ok(json!({
         "requestId":args.request_id,"parentAgentId":child.owner,"subagentId":child.id,
-        "provider":"codex","direction":args.direction.wire(),"epoch":child.epoch,
+        "provider":"codex","direction":requested.wire(),"epoch":child.epoch,"projection":"projected",
         "startCursor":cursor(first),"endCursor":cursor(last),"reset":reset,"staleCursor":stale,"gap":gap,
         "window":{"minSeq":min,"maxSeq":max,"nextSeq":child.next},"hasOlder":has_older,
         "hasNewer":has_newer,"rows":rows,"error":null,

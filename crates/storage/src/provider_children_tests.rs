@@ -353,3 +353,103 @@ fn foreign_keys_remove_nested_history_with_parent_and_reject_cross_owner_links()
     );
     Ok(())
 }
+
+#[test]
+fn preserves_a_full_utf8_delta_in_contiguous_bounded_rows() -> Result<()> {
+    let (directory, mut store, _) = fixture()?;
+    let created = store.observe_child(OWNER, &started(THREAD, ROOT, "call-spawn"))?;
+    let child = created[0]["subagent"]["id"].as_str().unwrap();
+    let prefix = "x".repeat(MAX_TEXT - 1);
+    let data = format!(
+        "{prefix}{}",
+        "\u{1f642}".repeat((MAX_DELTA - prefix.len()) / 4)
+    );
+    assert!(data.len() > MAX_DELTA - 4 && data.len() <= MAX_DELTA);
+    let updates = store.observe_child(OWNER, &delta(&data))?;
+    assert!(updates.len() > 1);
+    let mut rebuilt = String::new();
+    for (index, row) in updates.iter().enumerate() {
+        let text = row["item"]["text"].as_str().unwrap();
+        assert!(text.len() <= MAX_TEXT);
+        assert_eq!(row["seq"], index + 1);
+        rebuilt.push_str(text);
+    }
+    assert_eq!(rebuilt, data);
+    assert!(
+        store
+            .observe_child(OWNER, &delta(&"x".repeat(MAX_DELTA + 1)))
+            .is_err()
+    );
+    drop(store);
+    let store = Store::open(&directory.path().join("host.db"))?;
+    let initial =
+        store.provider_child_page(OWNER, child, &json!({"requestId":"full","limit":1}))?;
+    assert_eq!(initial["projection"], "projected");
+    assert_eq!(initial["window"]["maxSeq"], updates.len());
+    let following = store.provider_child_page(
+        OWNER,
+        child,
+        &json!({
+            "requestId":"following","cursor":{"epoch":initial["epoch"],"seq":1}
+        }),
+    )?;
+    assert_eq!(following["direction"], "after");
+    assert_eq!(following["rows"][0]["seq"], 2);
+    let text: String = following["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["item"]["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(text, &data[MAX_TEXT - 1..]);
+    Ok(())
+}
+
+#[test]
+fn only_a_proven_new_turn_reopens_a_completed_child() -> Result<()> {
+    let (directory, mut store, _) = fixture()?;
+    let spawned = started(THREAD, ROOT, "call-spawn");
+    let created = store.observe_child(OWNER, &spawned)?;
+    let child = created[0]["subagent"]["id"].as_str().unwrap();
+    let first = store.observe_child(OWNER, &delta("first turn"))?;
+    assert_eq!(
+        store.observe_child(OWNER, &status("completed"))?[0]["subagent"]["status"],
+        "completed"
+    );
+    drop(store);
+
+    let mut store = Store::open(&directory.path().join("host.db"))?;
+    assert!(store.observe_child(OWNER, &spawned)?.is_empty());
+    assert!(store.observe_child(OWNER, &status("running"))?.is_empty());
+    assert!(store.observe_child(OWNER, &delta("late text"))?.is_empty());
+    let turn = |thread, parent, call| obs(thread, parent, call, json!({"type":"turn_started"}));
+    assert!(
+        store
+            .observe_child(OWNER, &turn("unknown", ROOT, "call-spawn"))
+            .is_err()
+    );
+    assert!(
+        store
+            .observe_child(OWNER, &turn(THREAD, ROOT, "other-call"))
+            .is_err()
+    );
+    assert!(
+        store
+            .observe_child(OTHER, &turn(THREAD, OTHER_ROOT, "call-spawn"))
+            .is_err()
+    );
+    let new_turn = turn(THREAD, ROOT, "call-spawn");
+    let updates = store.observe_child(OWNER, &new_turn)?;
+    assert_eq!(updates[0]["subagent"]["id"], child);
+    assert_eq!(updates[0]["subagent"]["status"], "running");
+    assert!(store.observe_child(OWNER, &new_turn)?.is_empty());
+    let second = store.observe_child(OWNER, &delta("second turn"))?;
+    assert_eq!(second[0]["seq"], 2);
+    assert_eq!(second[0]["epoch"], first[0]["epoch"]);
+    assert_eq!(
+        store.observe_child(OWNER, &status("cancelled"))?[0]["subagent"]["status"],
+        "canceled"
+    );
+    assert!(store.observe_child(OWNER, &new_turn)?.is_empty());
+    Ok(())
+}
