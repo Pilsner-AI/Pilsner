@@ -113,6 +113,38 @@ impl Store {
             .exists([key])?)
     }
 
+    /// Check an opt-in ID before the daemon performs implicit directory setup.
+    /// The creation transaction still checks the receipt digest and ID itself.
+    pub fn selected_agent_workspace(
+        &self,
+        identity: CreationIdentity<'_>,
+    ) -> Result<Option<Workspace>> {
+        let Some(requested) = identity.requested else {
+            return Ok(None);
+        };
+        let receipt = self
+            .0
+            .query_row(
+                "SELECT resource_id FROM operations WHERE kind='agent' AND key=?1",
+                [identity.key],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?;
+        if let Some(saved) = receipt {
+            ensure!(
+                saved == requested,
+                "operation key already used for different input"
+            );
+            let agent = self
+                .agent(&saved)
+                .context("agent for creation receipt no longer exists")?;
+            Ok(Some(self.workspace(&agent.workspace_id)?))
+        } else {
+            ensure_selected_id_free(&self.0, "agent", requested)?;
+            Ok(None)
+        }
+    }
+
     /// Bind both phases of an isolated run before touching Git. Only the
     /// digest is stored; retries after agent creation need no checkout work.
     pub fn reserve_run_workspace(
@@ -359,6 +391,29 @@ impl Store {
         parts: &PromptParts,
         launch: LaunchSettings<'_>,
     ) -> Result<(Agent, bool)> {
+        self.create_agent_with_id(
+            CreationIdentity {
+                key,
+                requested: None,
+            },
+            agent,
+            initial,
+            client_id,
+            parts,
+            launch,
+        )
+    }
+
+    pub fn create_agent_with_id(
+        &mut self,
+        identity: CreationIdentity<'_>,
+        agent: Agent,
+        initial: Option<&str>,
+        client_id: Option<&str>,
+        parts: &PromptParts,
+        launch: LaunchSettings<'_>,
+    ) -> Result<(Agent, bool)> {
+        let key = identity.key;
         let LaunchSettings {
             instructions,
             environment,
@@ -393,7 +448,7 @@ impl Store {
         }
         parts.bind(&mut body)?;
         let tx = self.0.transaction()?;
-        let (id, new) = receipt(&tx, "agent", key, &body, "agt")?;
+        let (id, new) = creation_receipt(&tx, "agent", identity, &body, "agt")?;
         if new {
             ensure!(
                 tx.prepare("SELECT 1 FROM workspaces WHERE id=?1 AND archived=0")?

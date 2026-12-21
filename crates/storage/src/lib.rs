@@ -93,8 +93,98 @@ fn receipt(
     body: &Value,
     prefix: &str,
 ) -> Result<(String, bool)> {
+    creation_receipt(
+        tx,
+        kind,
+        CreationIdentity {
+            key,
+            requested: None,
+        },
+        body,
+        prefix,
+    )
+}
+
+#[derive(Clone, Copy)]
+pub struct CreationIdentity<'a> {
+    pub key: &'a str,
+    pub requested: Option<&'a str>,
+}
+
+pub fn valid_selected_workspace_id(id: &str) -> bool {
+    id.strip_prefix("wks_")
+        .is_some_and(|token| token.len() == 16 && token.bytes().all(lower_hex))
+}
+
+pub fn valid_selected_agent_id(id: &str) -> bool {
+    id.len() == 36
+        && id.bytes().enumerate().all(|(i, b)| match i {
+            8 | 13 | 18 | 23 => b == b'-',
+            _ => lower_hex(b),
+        })
+        && (matches!(
+            id,
+            "00000000-0000-0000-0000-000000000000" | "ffffffff-ffff-ffff-ffff-ffffffffffff"
+        ) || (matches!(id.as_bytes()[14], b'1'..=b'8')
+            && matches!(id.as_bytes()[19], b'8' | b'9' | b'a' | b'b')))
+}
+
+fn lower_hex(b: u8) -> bool {
+    b.is_ascii_digit() || (b'a'..=b'f').contains(&b)
+}
+
+fn ensure_selected_id_free(db: &Connection, kind: &str, requested: &str) -> Result<()> {
+    match kind {
+        "agent" => {
+            ensure!(
+                valid_selected_agent_id(requested),
+                "invalid selected agent identity"
+            );
+            // Scheduled-agent wire IDs can also resolve the generated agt_ spelling.
+            let alias = format!("agt_{}", requested.replace('-', ""));
+            ensure!(
+                !db.prepare_cached(
+                    "SELECT 1 FROM agents WHERE id IN (?1,?2)
+                     UNION ALL SELECT 1 FROM operations WHERE resource_id IN (?1,?2)"
+                )?
+                .exists(params![requested, alias])?,
+                "agent identity already reserved"
+            );
+        }
+        "workspace" => {
+            ensure!(
+                valid_selected_workspace_id(requested),
+                "invalid selected workspace identity"
+            );
+            ensure!(
+                !db.prepare_cached(
+                    "SELECT 1 FROM workspaces WHERE id=?1
+                     UNION ALL SELECT 1 FROM operations WHERE resource_id=?1"
+                )?
+                .exists([requested])?,
+                "workspace identity already reserved"
+            );
+        }
+        _ => anyhow::bail!("unexpected selected resource kind"),
+    }
+    Ok(())
+}
+
+fn creation_receipt(
+    tx: &Transaction<'_>,
+    kind: &str,
+    identity: CreationIdentity<'_>,
+    body: &Value,
+    prefix: &str,
+) -> Result<(String, bool)> {
+    let CreationIdentity { key, requested } = identity;
     ensure!(!key.is_empty() && key.len() <= 256, "invalid operation key");
-    let digest = Sha256::digest(serde_json::to_vec(body)?).to_vec();
+    // Legacy retries must use the original digest bytes.
+    let bytes = match requested {
+        Some(id) => serde_json::to_vec(&(body, id))?,
+        None => serde_json::to_vec(body)?,
+    };
+    let digest = Sha256::digest(bytes).to_vec();
     let existing = tx
         .query_row(
             "SELECT digest,resource_id FROM operations WHERE kind=?1 AND key=?2",
@@ -104,12 +194,17 @@ fn receipt(
         .optional()?;
     if let Some((saved, resource)) = existing {
         ensure!(
-            saved == digest,
+            saved == digest && requested.is_none_or(|id| id == resource),
             "operation key already used for different input"
         );
         return Ok((resource, false));
     }
-    let resource = id(prefix);
+    let resource = if let Some(requested) = requested {
+        ensure_selected_id_free(tx, kind, requested)?;
+        requested.to_owned()
+    } else {
+        id(prefix)
+    };
     tx.execute(
         "INSERT INTO operations VALUES (?1,?2,?3,?4,'accepted')",
         params![kind, key, digest, resource],
@@ -365,7 +460,17 @@ impl Store {
         metadata: &Value,
     ) -> Result<Workspace> {
         let tx = self.0.transaction()?;
-        let id = write_workspace(&tx, key, &ws, title, metadata, None)?;
+        let id = write_workspace(
+            &tx,
+            CreationIdentity {
+                key,
+                requested: None,
+            },
+            &ws,
+            title,
+            metadata,
+            None,
+        )?;
         tx.commit()?;
         self.workspace(&id)
     }
@@ -412,7 +517,7 @@ fn register_project(db: &Connection, root: &str, name: &str, git: bool) -> Resul
 
 fn write_workspace(
     tx: &Transaction<'_>,
-    key: &str,
+    identity: CreationIdentity<'_>,
     ws: &Workspace,
     title: Option<String>,
     metadata: &Value,
@@ -441,12 +546,12 @@ fn write_workspace(
         fields["parentWorkspaceId"] = serde_json::json!(parent);
         record["parentWorkspaceId"] = fields["parentWorkspaceId"].clone();
     }
-    let (id, new) = receipt(tx, "workspace", key, &record, "ws")?;
+    let (id, new) = creation_receipt(tx, "workspace", identity, &record, "ws")?;
     if new {
         tx.execute("INSERT INTO workspaces(id,project_id,name,cwd,kind,background,metadata) VALUES(?1,?2,?3,?4,?5,?6,?7)",params![id,ws.project_id,ws.name,ws.cwd,ws.kind,ws.background,fields.to_string()])?;
         tx.execute(
             "UPDATE operations SET phase='created' WHERE kind='workspace' AND key=?1",
-            [key],
+            [identity.key],
         )?;
     }
     Ok(id)

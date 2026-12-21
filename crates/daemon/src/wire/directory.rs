@@ -136,6 +136,11 @@ pub(super) async fn create(
         "metadata":req["metadata"],"labels":req["labels"],
         "attachments":req["attachments"],"images":req["images"],
         "workspaceId":workspace,"prompt":req["initialPrompt"],"clientMessageId":req["clientMessageId"],"background":req["background"]});
+    if req["type"] != "create_agent_request"
+        && let Some(id) = req.get("agentId")
+    {
+        args["requestedAgentId"] = id.clone();
+    }
     if let Some(text) = c.get("systemPrompt").filter(|text| !text.is_null()) {
         args["systemPrompt"] = text.clone();
     }

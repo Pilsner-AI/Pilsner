@@ -1079,3 +1079,156 @@ fn upgrade_preserves_v1_agent_identity_and_receipts() -> anyhow::Result<()> {
     assert_eq!(id, "a");
     Ok(())
 }
+
+#[test]
+fn selected_workspace_identity_survives_replay_removal_and_worktree_reservations()
+-> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let db_path = temp.path().join("host.db");
+    let mut db = Store::open(&db_path)?;
+    let cwd = temp.path().to_str().unwrap();
+    let workspace = Workspace {
+        id: String::new(),
+        project_id: String::new(),
+        name: "Fixture directory".into(),
+        cwd: cwd.into(),
+        kind: "directory".into(),
+        archived: false,
+        background: false,
+    };
+    let selected = "wks_1234567890abcdef";
+    let reserved = "wks_0123456789abcdef";
+    let create = |db: &mut Store, key, requested, workspace: Workspace| {
+        db.create_local_workspace_with_id(
+            CreationIdentity { key, requested },
+            workspace,
+            None,
+            &serde_json::Value::Null,
+            None,
+            "Fixture directory",
+        )
+    };
+    assert_eq!(
+        create(&mut db, "create", Some(selected), workspace.clone())?
+            .0
+            .id,
+        selected
+    );
+    assert_eq!(
+        create(&mut db, "create", Some(selected), workspace.clone())?
+            .0
+            .id,
+        selected
+    );
+    assert!(create(&mut db, "other-key", Some(selected), workspace.clone()).is_err());
+    assert!(create(&mut db, "create", Some(reserved), workspace.clone()).is_err());
+    assert!(create(&mut db, "create", None, workspace.clone()).is_err());
+    let changed = Workspace {
+        name: "Different directory".into(),
+        ..workspace.clone()
+    };
+    assert!(create(&mut db, "create", Some(selected), changed).is_err());
+    assert!(
+        create(
+            &mut db,
+            "invalid",
+            Some("wks_000000000000000A"),
+            workspace.clone()
+        )
+        .is_err()
+    );
+    assert_eq!(
+        db.reserve_worktree("held", &json!({"source":"fixture"}), Some(reserved))?,
+        reserved
+    );
+    assert!(
+        db.reserve_worktree("held", &json!({"source":"fixture"}), Some(selected))
+            .is_err()
+    );
+    assert!(
+        db.reserve_worktree("another", &json!({"source":"fixture"}), Some(selected))
+            .is_err()
+    );
+    assert!(create(&mut db, "reserved", Some(reserved), workspace.clone()).is_err());
+
+    let legacy = db
+        .create_local_workspace(
+            "legacy",
+            workspace.clone(),
+            None,
+            &serde_json::Value::Null,
+            None,
+            "Fixture directory",
+        )?
+        .0;
+    drop(db);
+    rusqlite::Connection::open(&db_path)?
+        .execute("DELETE FROM workspaces WHERE id=?1", [selected])?;
+    let mut db = Store::open(&db_path)?;
+    assert!(create(&mut db, "create", Some(selected), workspace.clone()).is_err());
+    assert!(create(&mut db, "after-delete", Some(selected), workspace.clone()).is_err());
+    assert_eq!(create(&mut db, "legacy", None, workspace)?.0.id, legacy.id);
+    Ok(())
+}
+
+#[test]
+fn selected_agent_identity_survives_replay_removal_and_legacy_aliases() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let db_path = temp.path().join("host.db");
+    let mut db = Store::open(&db_path)?;
+    let legacy = prepare(&mut db)?;
+    let mut draft = legacy.clone();
+    draft.id.clear();
+    let selected = "12345678-1234-4234-8234-123456789abc";
+    let other = "12345678-1234-4234-8234-123456789abd";
+    let simple = legacy.id.strip_prefix("agt_").unwrap();
+    let alias = format!(
+        "{}-{}-{}-{}-{}",
+        &simple[..8],
+        &simple[8..12],
+        &simple[12..16],
+        &simple[16..20],
+        &simple[20..]
+    );
+    let create = |db: &mut Store, key, requested, prompt| {
+        db.create_agent_with_id(
+            CreationIdentity { key, requested },
+            draft.clone(),
+            prompt,
+            None,
+            &PromptParts::default(),
+            LaunchSettings {
+                instructions: None,
+                environment: None,
+            },
+        )
+    };
+    let (first, fresh) = create(&mut db, "selected", Some(selected), None)?;
+    assert!(fresh);
+    assert_eq!(first.id, selected);
+    assert!(valid_selected_agent_id(&alias));
+    assert!(create(&mut db, "legacy-alias", Some(&alias), None).is_err());
+    assert!(create(&mut db, "different-key", Some(selected), None).is_err());
+    assert!(create(&mut db, "selected", Some(other), None).is_err());
+    assert!(create(&mut db, "selected", None, None).is_err());
+    assert!(create(&mut db, "selected", Some(selected), Some("different")).is_err());
+    assert!(
+        create(
+            &mut db,
+            "invalid",
+            Some("12345678-1234-4234-8234-123456789abC"),
+            None
+        )
+        .is_err()
+    );
+    drop(db);
+
+    let mut db = Store::open(&db_path)?;
+    let (same, fresh) = create(&mut db, "selected", Some(selected), None)?;
+    assert!(!fresh);
+    assert_eq!(same.id, first.id);
+    assert!(db.delete_idle_agent("delete", selected, selected, &first.workspace_id)?);
+    assert!(create(&mut db, "selected", Some(selected), None).is_err());
+    assert!(create(&mut db, "after-delete", Some(selected), None).is_err());
+    Ok(())
+}

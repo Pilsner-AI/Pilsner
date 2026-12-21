@@ -10,6 +10,28 @@ impl Store {
     pub fn create_local_workspace(
         &mut self,
         key: &str,
+        ws: Workspace,
+        title: Option<String>,
+        metadata: &Value,
+        parent: Option<&str>,
+        directory_name: &str,
+    ) -> Result<(Workspace, bool)> {
+        self.create_local_workspace_with_id(
+            CreationIdentity {
+                key,
+                requested: None,
+            },
+            ws,
+            title,
+            metadata,
+            parent,
+            directory_name,
+        )
+    }
+
+    pub fn create_local_workspace_with_id(
+        &mut self,
+        identity: CreationIdentity<'_>,
         mut ws: Workspace,
         title: Option<String>,
         metadata: &Value,
@@ -38,14 +60,14 @@ impl Store {
                 "SELECT w.kind FROM operations o JOIN workspaces w ON w.id=o.resource_id
              WHERE o.kind='workspace' AND o.key=?1 AND w.project_id=?2 AND w.cwd=?3
              AND w.kind IN ('directory', 'local_checkout')",
-                params![key, ws.project_id, ws.cwd],
+                params![identity.key, ws.project_id, ws.cwd],
                 |row| row.get::<_, String>(0),
             )
             .optional()?
         {
             ws.kind = kind;
         }
-        let id = write_workspace(&tx, key, &ws, title, metadata, parent)?;
+        let id = write_workspace(&tx, identity, &ws, title, metadata, parent)?;
         if git {
             registered |= tx.execute(
                 "UPDATE projects SET kind='git' WHERE id=?1 AND root=?2 AND kind='directory'",

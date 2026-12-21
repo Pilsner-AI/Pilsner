@@ -248,6 +248,9 @@ pub(super) fn reserve_worktree(
     body: &Value,
     requested: Option<&str>,
 ) -> Result<String> {
+    if let Some(id) = requested {
+        ensure_worktree_id(id)?;
+    }
     let (mut resource, new) = receipt(tx, kind, key, body, "wks")?;
     if new {
         resource.truncate(20);
@@ -269,15 +272,17 @@ pub(super) fn reserve_worktree(
         )?;
     } else {
         ensure_worktree_id(&resource)?;
+        ensure!(
+            requested.is_none_or(|id| id == resource),
+            "operation key already used for different workspace input"
+        );
     }
     Ok(resource)
 }
 
 fn ensure_worktree_id(id: &str) -> Result<()> {
     ensure!(
-        id.strip_prefix("wks_").is_some_and(|s| s.len() == 16
-            && s.bytes()
-                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())),
+        valid_selected_workspace_id(id),
         "invalid worktree workspace identity"
     );
     Ok(())

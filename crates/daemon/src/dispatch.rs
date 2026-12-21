@@ -1,5 +1,7 @@
 use super::*;
-use pilsner_storage::{Agent, Workspace};
+use pilsner_storage::{
+    Agent, CreationIdentity, Workspace, valid_selected_agent_id, valid_selected_workspace_id,
+};
 use pilsner_terminal::{CreateTerminal, TerminalClient};
 use std::path::Path;
 
@@ -17,6 +19,20 @@ pub(crate) fn string(v: &Value, key: &str) -> Result<String> {
         .map(str::to_owned)
         .with_context(|| format!("missing {key}"))
 }
+fn requested_creation_id(
+    args: &Value,
+    field: &str,
+    valid: impl FnOnce(&str) -> bool,
+) -> Result<Option<String>> {
+    args.get(field)
+        .map(|value| {
+            let id = value.as_str().context("invalid requested creation ID")?;
+            ensure!(valid(id), "invalid requested creation ID");
+            Ok(id.to_owned())
+        })
+        .transpose()
+}
+
 fn name(path: &str) -> String {
     Path::new(path)
         .file_name()
@@ -521,6 +537,15 @@ impl Host {
                 let metadata = args["metadata"].clone();
                 let background = bool_opt("background");
                 let project = action == "project.create";
+                let selected = requested_creation_id(
+                    &args,
+                    "requestedWorkspaceId",
+                    valid_selected_workspace_id,
+                )?;
+                ensure!(
+                    !project || selected.is_none(),
+                    "project.create cannot select a workspace ID"
+                );
                 let project_id = args
                     .get("projectId")
                     .map(|id| {
@@ -561,8 +586,11 @@ impl Host {
                             archived: false,
                             kind: if git { "local_checkout" } else { "directory" }.into(),
                         };
-                        let (workspace, changed) = db.create_local_workspace(
-                            &key,
+                        let (workspace, changed) = db.create_local_workspace_with_id(
+                            CreationIdentity {
+                                key: &key,
+                                requested: selected.as_deref(),
+                            },
                             ws,
                             override_name,
                             &metadata,
@@ -595,6 +623,8 @@ impl Host {
                 Ok(json!(self.db.call(move |db| db.agent(&id)).await?))
             }
             "agent.create" => {
+                let selected =
+                    requested_creation_id(&args, "requestedAgentId", valid_selected_agent_id)?;
                 ensure!(
                     ["parentId", "parentAgentId", "parent_id"]
                         .iter()
@@ -672,9 +702,28 @@ impl Host {
                 let (a, new) = self
                     .db
                     .call(move |db| {
-                        let workspace_id = match workspace {
-                            Some(w) => w,
-                            None => {
+                        let identity = CreationIdentity {
+                            key: &key,
+                            requested: selected.as_deref(),
+                        };
+                        let replay = db.selected_agent_workspace(identity)?;
+                        let workspace_id = match (workspace, replay) {
+                            (Some(w), Some(replay)) => {
+                                ensure!(
+                                    w == replay.id,
+                                    "operation key already used for a different workspace"
+                                );
+                                w
+                            }
+                            (Some(w), None) => w,
+                            (None, Some(replay)) => {
+                                ensure!(
+                                    cwd.as_deref() == Some(replay.cwd.as_str()),
+                                    "operation key already used for a different workspace"
+                                );
+                                replay.id
+                            }
+                            (None, None) => {
                                 let cwd = cwd.context("provide workspaceId or cwd")?;
                                 let p = Path::new(&cwd);
                                 ensure!(p.is_absolute() && p.is_dir(), "invalid cwd");
@@ -702,8 +751,8 @@ impl Host {
                         } else {
                             None
                         };
-                        let (agent, created) = db.create_agent_with_launch(
-                            &key,
+                        let (agent, created) = db.create_agent_with_id(
+                            identity,
                             Agent {
                                 id: String::new(),
                                 workspace_id,
