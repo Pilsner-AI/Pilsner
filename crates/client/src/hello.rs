@@ -72,7 +72,10 @@ impl fmt::Display for ConnectionError {
 }
 impl std::error::Error for ConnectionError {}
 
-pub(crate) async fn connect(url: &str, auth: Auth) -> Result<(Direct, Value), ConnectionError> {
+pub(crate) async fn connect(
+    url: &str,
+    auth: Auth,
+) -> Result<(Direct, Value, Uuid), ConnectionError> {
     let parsed = url::Url::parse(url).map_err(|_| ConnectionError::InvalidEndpoint)?;
     if !matches!(parsed.scheme(), "ws" | "wss")
         || parsed.host().is_none()
@@ -113,7 +116,8 @@ pub(crate) async fn connect(url: &str, auth: Auth) -> Result<(Direct, Value), Co
         },
         _ => ConnectionError::UpgradeFailed { status: None },
     })?;
-    let mut hello = json!({"type":"hello","clientId":Uuid::new_v4(),"clientType":"cli","protocolVersion":VERSION,
+    let client_id = Uuid::new_v4();
+    let mut hello = json!({"type":"hello","clientId":client_id,"clientType":"cli","protocolVersion":VERSION,
         "appVersion":env!("CARGO_PKG_VERSION"),"clientInfo":{"name":"Pilsner CLI","platform":platform()},
         "capabilities":{"hello_rejection":true,"evolvable_hello_rejection":true}});
     let (credentials, secret) = match &auth {
@@ -139,7 +143,7 @@ pub(crate) async fn connect(url: &str, auth: Auth) -> Result<(Direct, Value), Co
     })
     .await
     .map_err(|_| ConnectionError::HelloTimeout)??;
-    Ok((ws, info))
+    Ok((ws, info, client_id))
 }
 
 fn bearer_safe(b: u8) -> bool {

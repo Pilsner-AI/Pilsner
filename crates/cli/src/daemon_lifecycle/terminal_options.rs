@@ -1,14 +1,6 @@
 //! The explicit lifecycle modes use one owner socket and never retry a request.
 use super::*;
-use futures_util::{SinkExt, StreamExt};
-use tokio::net::TcpStream;
-use tokio_tungstenite::{
-    MaybeTlsStream, WebSocketStream, connect_async_with_config,
-    tungstenite::{Message, protocol::WebSocketConfig},
-};
 use uuid::Uuid;
-
-type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 const UNSUPPORTED: Failure = Failure(
     "DAEMON_LIFECYCLE_UNSUPPORTED",
@@ -98,99 +90,14 @@ impl Mode {
     }
 }
 
-async fn send(socket: &mut Socket, body: Value) -> Result<()> {
-    let frame = json!({"type":"session","message":body});
-    socket.send(Message::Text(frame.to_string().into())).await?;
-    Ok(())
-}
-
-async fn next_session(socket: &mut Socket) -> Result<Value> {
+async fn correlated(client: &mut Client, request: &str) -> Result<Value> {
     loop {
-        match socket.next().await.context("socket closed")?? {
-            Message::Text(text) => {
-                let mut frame: Value = serde_json::from_str(&text)?;
-                ensure!(frame["type"] == "session" && frame["message"].is_object());
-                return Ok(frame["message"].take());
-            }
-            Message::Ping(_) => socket.flush().await?,
-            Message::Pong(_) => continue,
-            _ => anyhow::bail!("unexpected lifecycle frame"),
+        let mut frame = client.recv().await?;
+        ensure!(frame["type"] == "session" && frame["message"].is_object());
+        if frame["message"]["payload"]["requestId"] == request {
+            return Ok(frame["message"].take());
         }
     }
-}
-
-async fn correlated(socket: &mut Socket, request: &str) -> Result<Value> {
-    loop {
-        let message = next_session(socket).await?;
-        if message["payload"]["requestId"] == request {
-            return Ok(message);
-        }
-    }
-}
-
-async fn ready(
-    home: &Path,
-    original: &Endpoint,
-    addr: SocketAddr,
-    client: &str,
-    mode: Mode,
-) -> Outcome<Socket> {
-    timeout_at(Instant::now() + PROBE, async {
-        let token = credential(home).map_err(|_| NOT_READY)?;
-        let config = WebSocketConfig::default()
-            .max_message_size(Some(1024 * 1024))
-            .max_frame_size(Some(1024 * 1024));
-        let (mut socket, _) =
-            connect_async_with_config(format!("ws://{addr}/ws"), Some(config), true)
-                .await
-                .map_err(|_| NOT_READY)?;
-        let hello = json!({
-            "type":"hello","clientType":"cli","protocolVersion":1,"clientId":client,
-            "auth":{"kind":"localCredential","token":token}
-        });
-        socket
-            .send(Message::Text(hello.to_string().into()))
-            .await
-            .map_err(|_| NOT_READY)?;
-        let message = next_session(&mut socket).await.map_err(|_| NOT_READY)?;
-        let info = &message["payload"];
-        if message["type"] != "status"
-            || info["status"] != "server_info"
-            || info["protocolVersion"] != 1
-            || info["localCredentialAuth"] != true
-            || info["serverId"] != original.server_id
-        {
-            return Err(NOT_READY);
-        }
-        if !mode.supported(&info["features"]) {
-            return Err(UNSUPPORTED);
-        }
-        let request = Uuid::new_v4().to_string();
-        send(
-            &mut socket,
-            json!({
-                "type":"pilsner.request","action":"status","args":{},
-                "requestId":request,"idempotencyKey":request,
-            }),
-        )
-        .await
-        .map_err(|_| NOT_READY)?;
-        let message = correlated(&mut socket, &request)
-            .await
-            .map_err(|_| NOT_READY)?;
-        let status = &message["payload"]["result"];
-        if message["type"] != "pilsner.response"
-            || status["status"] != "running"
-            || status["pid"] != original.pid
-            || status["serverId"] != original.server_id
-            || !status["version"].is_string()
-        {
-            return Err(NOT_READY);
-        }
-        Ok(socket)
-    })
-    .await
-    .map_err(|_| NOT_READY)?
 }
 
 fn replacement(original: &Endpoint, current: &Endpoint) -> Outcome<bool> {
@@ -222,10 +129,26 @@ pub(super) async fn execute(home: &Path, mode: Mode, end: Instant) -> Outcome<Re
     if original.pid <= 1 || addr.port() == 0 || original.server_id.trim().is_empty() {
         return Err(NOT_READY);
     }
-    let client = Uuid::new_v4().to_string();
-    let mut socket = timeout_at(end, ready(home, &original, addr, &client, mode))
-        .await
-        .map_err(|_| NOT_READY)??;
+    let ready = probe(
+        home,
+        Some(original.pid),
+        Some(&original.server_id),
+        end,
+        Listener::Loopback,
+    )
+    .await
+    .ok_or(NOT_READY)?;
+    if !same_endpoint(&original, &ready.endpoint) {
+        return Err(REPLACED);
+    }
+    let mut socket = ready.client;
+    if socket.info["localCredentialAuth"] != true {
+        return Err(NOT_READY);
+    }
+    if !mode.supported(&socket.info["features"]) {
+        return Err(UNSUPPORTED);
+    }
+    let client = socket.direct_client_id().ok_or(NOT_READY)?.to_string();
     if !desktop_owner(home) || !owned(home)? || !matches_endpoint(home, &original) {
         return Err(REPLACED);
     }
@@ -236,7 +159,8 @@ pub(super) async fn execute(home: &Path, mode: Mode, end: Instant) -> Outcome<Re
     // The supervisor acquires the lifecycle lock. The CLI must not take it or send a fallback.
     let id = Uuid::new_v4().to_string();
     timeout_at(end, async {
-        send(&mut socket, mode.request(&id))
+        socket
+            .send_session(mode.request(&id))
             .await
             .map_err(|_| mode.failure())?;
         let message = correlated(&mut socket, &id)

@@ -28,6 +28,7 @@ enum Transport {
 
 pub struct Client {
     transport: Transport,
+    direct_id: Option<Uuid>,
     pub info: Value,
 }
 pub enum Auth {
@@ -45,11 +46,17 @@ pub enum Incoming {
 
 impl Client {
     pub async fn connect(url: &str, auth: Auth) -> Result<Self> {
-        let (ws, info) = hello::connect(url, auth).await?;
+        let (ws, info, id) = hello::connect(url, auth).await?;
         Ok(Self {
             transport: Transport::Direct(Box::new(ws)),
+            direct_id: Some(id),
             info,
         })
+    }
+
+    /// The exact client ID sent in this socket's hello. An SSH bridge owns its own hello.
+    pub fn direct_client_id(&self) -> Option<Uuid> {
+        self.direct_id
     }
 
     /// Connect via OpenSSH and the remote account's local Pilsner CLI.
@@ -84,6 +91,7 @@ impl Client {
         };
         Ok(Self {
             transport: Transport::Ssh(Box::new(channel)),
+            direct_id: None,
             info: ready["serverInfo"].clone(),
         })
     }
