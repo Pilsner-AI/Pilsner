@@ -46,7 +46,7 @@
     "concurrently": "9.2.1",
     "cross-env": "10.1.0",
     "electron-builder": "26.18.0",
-    "expo-module-scripts": "5.0.8",
+    "expo-module-scripts": "56.0.3",
     "patch-package": "8.0.1",
     "playwright": "1.66.1",
     "react-dom": "19.2.3",
@@ -143,7 +143,7 @@
       "ts-deepmerge": "8.0.0"
     },
     "expo": "57.0.30",
-    "expo-module-scripts@5.0.8": {
+    "expo-module-scripts@56.0.3": {
       "glob@^13": "14.0.9"
     },
     "expo-router": "57.0.28",
