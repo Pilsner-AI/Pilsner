@@ -18,6 +18,13 @@ streaming, history or rewinds.
 
 ## Running contract checks
 
+Run `tests/muse_journey.py` and `tests/permit_cli_journey.py` against the
+Rust CLI, then `node apps/workspace/scripts/smoke-permission-actions.mjs BINARY`
+after the web build. These exercise the direct owner lookup, password
+refusal, stale requests, two-page answer submission, and redaction outside
+the open question. They do not cover all upstream Markdown link, preview
+or native input interactions.
+
 Build the public client with `npm --prefix apps/workspace run build:client`.
 Run each of `tests/sdk_{agents,background,config,hosts,projects,providers,terminals,tool_policy,acp_policy}_journey.py`
 with the current CLI and `apps/workspace/packages/client/dist/index.js`.

@@ -36,6 +36,7 @@ mod project_config;
 mod project_icons;
 mod project_suggestions;
 mod provider_children;
+mod questions;
 mod queue;
 mod repository_picker;
 mod schedules;
@@ -459,6 +460,9 @@ async fn authenticate(
     }
     if local_owner && permissions::supports_policy(host, &actor) {
         info["features"]["toolPolicyEvaluation"] = json!(true);
+    }
+    if questions::authorized(host, &actor, local_owner, &Value::Null) {
+        info["features"]["pilsnerGraphicalQuestions"] = json!(true);
     }
     if paired_hosts::authorized(host, &actor, local_owner) {
         info["features"]["pilsnerPairedHosts"] = json!(true);
@@ -1174,6 +1178,7 @@ pub(super) async fn session(
         tokio::task::JoinSet::<(Value, Result<dispatch::ProviderRefresh>)>::new();
     let mut catalog_dirty = false;
     let mut project_requests = tokio::task::JoinSet::<Value>::new();
+    let mut question_requests = questions::Requests::default();
     let mut close_requests = tokio::task::JoinSet::<Value>::new();
     let mut paired = paired_hosts::Socket::default();
     let mut host_probes = paired_hosts::probe::Probes::default();
@@ -1263,6 +1268,11 @@ pub(super) async fn session(
                     frame=daemon_status::error(&request,"access_denied","Daemon status denied");
                 }
                 if send(&mut ws,frame).await.is_err(){break;}
+            },
+            result=question_requests.next(),if !question_requests.is_empty()=>{
+                let Some(reply)=result else{break};
+                let frame = reply.deliver(&h,&principal,local_owner).await;
+                if send(&mut ws, frame).await.is_err(){break;}
             },
             result=project_list.join_next(),if !project_list.is_empty()=>{
                 let Some(Ok(frame))=result else{break};
@@ -1793,6 +1803,11 @@ pub(super) async fn session(
                             }
                             Some(paired_hosts::probe::REQUEST) => {
                                 if let Some(reply)=host_probes.start(&h,&principal,local_owner,m,text.len())
+                                    && send(&mut ws,reply).await.is_err(){break;}
+                                continue;
+                            }
+                            Some(questions::REQUEST) => {
+                                if let Some(reply)=question_requests.start(&h,&principal,local_owner,m,text.len())
                                     && send(&mut ws,reply).await.is_err(){break;}
                                 continue;
                             }

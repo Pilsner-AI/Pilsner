@@ -47,6 +47,15 @@ Names from display strings, question text and raw arguments never identify
 an approved tool. Policy values are private host data and do not appear in
 agent directory entries. See protocol.md for supported callbacks.
 
+The graphical question lookup requires a local owner connection, a
+visible active agent and workspace, current read permissions and the same
+pending request. Password clients and other sessions cannot use it. Only
+an explicit action retrieves public questions. The SDK delivers them to
+the matching caller only; the form displays plain text and clears on
+disconnect or identity change. The host records the decision metadata
+without saving question text, answers or native callback IDs. Providers
+can still include supplied text in later conversation replies.
+
 The packaged desktop serves its own renderer and attaches to the selected
 local home. Only the main frame at that renderer's origin can ask for a
 one-use ticket, and only for the verified numeric endpoint. The reusable

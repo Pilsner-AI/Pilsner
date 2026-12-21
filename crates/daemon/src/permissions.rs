@@ -160,6 +160,23 @@ pub(super) fn log_activity(event: &PermissionEvent) -> (&'static str, Value) {
     }
 }
 
+fn public_question(request: &PermissionRequest) -> bool {
+    matches!(
+        request.questions,
+        Some(pilsner_runtime::PermissionQuestions::Public(_))
+    )
+}
+
+pub(super) fn broadcast_event(agent: &str, event: &PermissionEvent) -> Value {
+    let mut frame = json!({"agentId":agent,"permission":event});
+    if let PermissionEvent::Requested { request } = event
+        && public_question(request)
+    {
+        frame["permission"]["pilsnerQuestion"] = json!(true);
+    }
+    frame
+}
+
 pub(super) fn request_payload(request: &PermissionRequest, provider: &str) -> Value {
     let actions=request.choices.iter().map(|choice|match choice {
         PermissionChoice::AllowOnce=>json!({"id":"allow_once","label":"Allow once","behavior":"allow","variant":"primary"}),
@@ -172,6 +189,9 @@ pub(super) fn request_payload(request: &PermissionRequest, provider: &str) -> Va
     }
     if request.accepts_input {
         payload["acceptsInput"] = json!(true);
+    }
+    if public_question(request) {
+        payload["metadata"] = json!({"pilsnerQuestion":true});
     }
     // Omission means a legacy peer; decision-only adapters explicitly opt out.
     payload["acceptsMessage"] = json!(request.accepts_message);
@@ -217,10 +237,16 @@ pub(super) fn response(m: &Value) -> Result<PermissionDecision> {
 
 pub(super) fn frame(agent: &str, provider: &str, event: &Value) -> Result<Value> {
     let (kind, payload) = match serde_json::from_value(event.clone())? {
-        PermissionEvent::Requested { request } => (
-            "agent_permission_request",
-            json!({"agentId":agent,"request":request_payload(&request,provider)}),
-        ),
+        PermissionEvent::Requested { request } => {
+            let mut projected = request_payload(&request, provider);
+            if event["pilsnerQuestion"] == true {
+                projected["metadata"] = json!({"pilsnerQuestion":true});
+            }
+            (
+                "agent_permission_request",
+                json!({"agentId":agent,"request":projected}),
+            )
+        }
         PermissionEvent::Resolved { resolution } => {
             let mut result = match resolution.choice {
                 PermissionChoice::AllowOnce => {

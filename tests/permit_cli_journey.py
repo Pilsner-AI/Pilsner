@@ -22,7 +22,8 @@ NATIVE = "private-native-permit"
 
 def provider(root):
     agent = os.environ["PILSNER_AGENT_ID"]
-    thread, turn = f"{NATIVE}-thread", f"{NATIVE}-turn"
+    # A saved session ID is public history. Keep it distinct from callback IDs.
+    thread, turn = "fixture-permit-thread", "fixture-permit-turn"
     pending = set()
 
     def emit(**fields):

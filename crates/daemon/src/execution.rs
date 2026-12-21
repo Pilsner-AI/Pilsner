@@ -353,7 +353,7 @@ impl Host {
                 {
                     tracing::warn!(agent_id=%aid, "could not record permission activity");
                 }
-                let _ = permission_events.send(json!({"agentId":aid,"permission":event}));
+                let _ = permission_events.send(permissions::broadcast_event(&aid, &event));
                 let _ = permission_events.send(json!({"workspaceChanged":workspace}));
             }
         });

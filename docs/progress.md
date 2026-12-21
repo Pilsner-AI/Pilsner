@@ -5,6 +5,17 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+The desktop owner and password WebSocket fixtures checked the new public
+question lookup, stale and wrong-agent IDs, and refusal after restart.
+Chromium inspected Codex questions explicitly and returned exactly one
+native answer at each of 1380 and 390 px. The first test used the same
+prefix for the saved session and private callback IDs. Separating those
+fixture IDs left the original privacy assertions intact. The app type and
+size checks, 1,211 protocol tests, 483 SDK tests, 56 focused UI and locale
+tests, CLI permission journeys and strict daemon Clippy passed. See
+questions-rust-102-01.log, questions-web-102-02.log and
+question-app-browser-102-03.log. Physical device coverage is still open.
+
 At 235cdf7f GitHub run 50785443692 passed all ten jobs. The resolved
 dependency graph submission also succeeded in 50785443641.
 

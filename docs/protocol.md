@@ -827,6 +827,16 @@ settlement with the corresponding outcome and answers. A conflicting
 confirmation is an error, not a successful response. Public summary
 parts may append; a snapshot cannot rewrite already published text.
 
+An owner connection advertising `pilsnerGraphicalQuestions` may send
+`permission.question.inspect.request` with separate `requestId`, `agentId`
+and `permissionId`. It receives a direct `permission.question.inspect.response`
+echoing all three, containing either `questions` or a fixed error. Each
+socket admits four outstanding lookups; requests are limited to 4 KiB.
+Only live public requests carry `metadata.pilsnerQuestion: true`. This
+marker appears in both pending snapshots and permission events. Inspecting
+never resolves a permission. A subsequent `agent_permission_response` uses
+the permission ID, not the lookup correlation ID.
+
 `pilsnerManagedWorktrees` enables local-session `managed.worktree.create`,
 `managed.worktree.list` and `managed.worktree.archive`. These use the same
 launch context, resolved policy checks, journal and archive receipts as
