@@ -113,11 +113,19 @@ function resolvePrimaryButtonLabel(
   return submitting ? t("devices.password.removing") : t("devices.password.removeAction");
 }
 
+function passwordRemovalWarning(pilsnerRules: boolean, t: TFunction): string {
+  return pilsnerRules
+    ? t("devices.password.pilsnerRemoveWarning")
+    : t("devices.password.removeWarning");
+}
+
 function DaemonPasswordStepBanner({
   step,
+  pilsnerRules,
   t,
 }: {
   step: "set" | "change" | "remove";
+  pilsnerRules: boolean;
   t: TFunction;
 }) {
   if (step === "remove") {
@@ -125,20 +133,16 @@ function DaemonPasswordStepBanner({
       <Alert
         size="sm"
         variant="warning"
-        description={t("devices.password.removeWarning")}
+        description={passwordRemovalWarning(pilsnerRules, t)}
         testID="daemon-password-remove-warning"
       />
     );
   }
+  const titleKeys = pilsnerRules
+    ? { set: "devices.password.pilsnerSetInfo", change: "devices.password.pilsnerChangeInfo" } as const
+    : { set: "devices.password.setInfo", change: "devices.password.changeInfo" } as const;
   return (
-    <Alert
-      size="sm"
-      variant="info"
-      description={
-        step === "set" ? t("devices.password.setInfo") : t("devices.password.changeInfo")
-      }
-      testID="daemon-password-info"
-    />
+    <Alert size="sm" variant="info" description={t(titleKeys[step])} testID="daemon-password-info" />
   );
 }
 
@@ -298,7 +302,7 @@ export function DaemonPasswordFormContent({
     void (async () => {
       const confirmed = await confirmDialog({
         title: t("devices.password.removeTitle"),
-        message: t("devices.password.removeWarning"),
+        message: passwordRemovalWarning(state.pilsnerPasswordRules, t),
         confirmLabel: t("devices.password.removeAction"),
         cancelLabel: t("common.actions.cancel"),
         destructive: true,
@@ -309,7 +313,7 @@ export function DaemonPasswordFormContent({
       if (!attempt.valid) return;
       await executeMutation("remove", attempt.payload);
     })();
-  }, [executeMutation, model, state.isLocalCredential, state.submitting, t]);
+  }, [executeMutation, model, state.isLocalCredential, state.pilsnerPasswordRules, state.submitting, t]);
 
   const showCurrentPassword =
     (state.step === "change" || state.step === "remove") && !state.isLocalCredential;
@@ -317,7 +321,7 @@ export function DaemonPasswordFormContent({
 
   return (
     <View style={styles.form} testID={`daemon-password-form-${state.step}`}>
-      <DaemonPasswordStepBanner step={state.step} t={t} />
+      <DaemonPasswordStepBanner step={state.step} pilsnerRules={state.pilsnerPasswordRules} t={t} />
 
       {showCurrentPassword ? (
         <PasswordInputField
@@ -457,13 +461,12 @@ function DaemonPasswordSheetOpen({
   onClose,
 }: Omit<DaemonPasswordSheetProps, "visible">) {
   const { t } = useTranslation();
-  const isLocalCredential = useSessionStore(
-    (state) => state.sessions[serverId]?.serverInfo?.localCredentialAuth === true,
-  );
+  const serverInfo = useSessionStore((state) => state.sessions[serverId]?.serverInfo ?? null);
   const [model] = useState(() =>
     openDaemonPasswordForm({
       mode: initialMode,
-      isLocalCredential,
+      isLocalCredential: serverInfo?.localCredentialAuth === true,
+      pilsnerPasswordRules: serverInfo?.features?.pilsnerPasswordRules === true,
     }),
   );
   const state = useSyncExternalStore(model.subscribe, model.getState, model.getState);

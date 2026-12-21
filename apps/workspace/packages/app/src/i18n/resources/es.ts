@@ -2098,6 +2098,7 @@ export const es: TranslationResources = {
       title: "Acceso",
       passwordLabel: "Contraseña",
       passwordNotSetSummary: "Sin configurar",
+      pilsnerPasswordNotSetHint: "El acceso con contraseña está desactivado. Las conexiones de confianza siguen funcionando.",
       passwordNotSetHint: "Cualquiera con un enlace de emparejamiento puede conectarse",
       passwordSetSummary: "Configurada",
       passwordSetHint: "Obligatoria para conexiones remotas",
@@ -2122,6 +2123,12 @@ export const es: TranslationResources = {
         "Los demás dispositivos remotos se desconectarán de inmediato y necesitarán la nueva contraseña. Este dispositivo seguirá conectado.",
       removeWarning:
         "Cualquiera con un enlace de emparejamiento o acceso a la red podrá conectarse sin contraseña.",
+      pilsnerSetInfo:
+        "Esto habilita el acceso con contraseña para otros dispositivos. Este dispositivo sigue conectado.",
+      pilsnerChangeInfo:
+        "Los dispositivos que usan la contraseña actual se desconectan y necesitan la nueva. Este dispositivo sigue conectado.",
+      pilsnerRemoveWarning:
+        "Al quitar la contraseña se desactiva el acceso con contraseña. Los dispositivos que la usan se desconectan. Este dispositivo sigue conectado.",
       pilsnerRequirements: "Usa entre 12 y 256 bytes UTF-8, sin caracteres de control ni espacios al principio o al final.",
       fields: {
         current: "Contraseña actual",

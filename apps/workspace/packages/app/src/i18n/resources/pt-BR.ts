@@ -2082,6 +2082,7 @@ export const ptBR: TranslationResources = {
       title: "Acesso",
       passwordLabel: "Senha",
       passwordNotSetSummary: "Não definida",
+      pilsnerPasswordNotSetHint: "O acesso por senha está desativado. Conexões confiáveis continuam funcionando.",
       passwordNotSetHint: "Qualquer pessoa com um link de pareamento pode conectar",
       passwordSetSummary: "Definida",
       passwordSetHint: "Obrigatória para conexões remotas",
@@ -2106,6 +2107,12 @@ export const ptBR: TranslationResources = {
         "Outros dispositivos remotos desconectam imediatamente e precisarão da nova senha. Este dispositivo permanece conectado.",
       removeWarning:
         "Qualquer pessoa com um link de pareamento ou acesso à rede poderá conectar sem senha.",
+      pilsnerSetInfo:
+        "Isso ativa o acesso por senha para outros dispositivos. Este dispositivo continua conectado.",
+      pilsnerChangeInfo:
+        "Os dispositivos que usam a senha atual são desconectados e precisam da nova senha. Este dispositivo continua conectado.",
+      pilsnerRemoveWarning:
+        "Remover a senha desativa o acesso por senha. Os dispositivos que a usam são desconectados. Este dispositivo continua conectado.",
       pilsnerRequirements: "Use de 12 a 256 bytes UTF-8, sem caracteres de controle nem espaços no início ou no fim.",
       fields: {
         current: "Senha atual",

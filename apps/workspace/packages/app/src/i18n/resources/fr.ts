@@ -2095,6 +2095,7 @@ export const fr: TranslationResources = {
       title: "Accès",
       passwordLabel: "Mot de passe",
       passwordNotSetSummary: "Non défini",
+      pilsnerPasswordNotSetHint: "L’accès par mot de passe est désactivé. Les connexions de confiance restent possibles.",
       passwordNotSetHint: "Toute personne disposant d’un lien d’association peut se connecter",
       passwordSetSummary: "Défini",
       passwordSetHint: "Requis pour les connexions distantes",
@@ -2119,6 +2120,12 @@ export const fr: TranslationResources = {
         "Les autres appareils distants seront immédiatement déconnectés et devront saisir le nouveau mot de passe. Cet appareil reste connecté.",
       removeWarning:
         "Toute personne disposant d’un lien d’association ou d’un accès réseau pourra se connecter sans mot de passe.",
+      pilsnerSetInfo:
+        "L’accès par mot de passe est activé pour les autres appareils. Cet appareil reste connecté.",
+      pilsnerChangeInfo:
+        "Les appareils qui utilisent le mot de passe actuel sont déconnectés et doivent utiliser le nouveau. Cet appareil reste connecté.",
+      pilsnerRemoveWarning:
+        "La suppression du mot de passe désactive l’accès par mot de passe. Les appareils qui l’utilisent sont déconnectés. Cet appareil reste connecté.",
       pilsnerRequirements: "Utilisez 12 à 256 octets UTF-8, sans caractères de contrôle ni espaces au début ou à la fin.",
       fields: {
         current: "Mot de passe actuel",

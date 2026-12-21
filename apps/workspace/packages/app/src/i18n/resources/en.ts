@@ -2075,6 +2075,7 @@ export const en = {
       title: "Access",
       passwordLabel: "Password",
       passwordNotSetSummary: "Not set",
+      pilsnerPasswordNotSetHint: "Password access is off. Trusted connections still work.",
       passwordNotSetHint: "Anyone with a pairing link can connect",
       passwordSetSummary: "Set",
       passwordSetHint: "Required for remote connections",
@@ -2099,6 +2100,12 @@ export const en = {
         "Other remote devices disconnect immediately and will need the new password. This device stays connected.",
       removeWarning:
         "Anyone with a pairing link or network access will be able to connect without a password.",
+      pilsnerSetInfo:
+        "This enables password access for other devices. This device stays connected.",
+      pilsnerChangeInfo:
+        "Devices using the current password disconnect and need the new password. This device stays connected.",
+      pilsnerRemoveWarning:
+        "Removing the password turns off password access. Devices using it disconnect. This device stays connected.",
       pilsnerRequirements: "Use 12 to 256 UTF-8 bytes. Avoid control characters and whitespace at the start or end.",
       fields: {
         current: "Current password",

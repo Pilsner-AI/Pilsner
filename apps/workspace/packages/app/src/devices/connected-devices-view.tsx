@@ -1,3 +1,4 @@
+// Modified for Pilsner: describes password access in the device settings.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
@@ -536,7 +537,9 @@ function DevicesAccessSection({
     passwordHint = t("devices.access.passwordSetHint");
   } else {
     passwordSummary = t("devices.access.passwordNotSetSummary");
-    passwordHint = t("devices.access.passwordNotSetHint");
+    passwordHint = serverInfo?.features?.pilsnerPasswordRules === true
+      ? t("devices.access.pilsnerPasswordNotSetHint")
+      : t("devices.access.passwordNotSetHint");
   }
 
   return (

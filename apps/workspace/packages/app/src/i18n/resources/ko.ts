@@ -2070,6 +2070,7 @@ export const ko: TranslationResources = {
       title: "접근",
       passwordLabel: "비밀번호",
       passwordNotSetSummary: "설정되지 않음",
+      pilsnerPasswordNotSetHint: "비밀번호로 접근할 수 없습니다. 신뢰하는 연결은 계속 사용할 수 있습니다.",
       passwordNotSetHint: "페어링 링크를 가진 누구나 연결할 수 있습니다",
       passwordSetSummary: "설정됨",
       passwordSetHint: "원격 연결에 필요",
@@ -2094,6 +2095,9 @@ export const ko: TranslationResources = {
         "다른 원격 기기는 즉시 연결이 해제되며 새 비밀번호가 필요합니다. 이 기기는 연결이 유지됩니다.",
       removeWarning:
         "페어링 링크나 네트워크 접근 권한이 있는 누구나 비밀번호 없이 연결할 수 있게 됩니다.",
+      pilsnerSetInfo: "다른 기기에서 비밀번호로 접근할 수 있게 됩니다. 이 기기의 연결은 유지됩니다.",
+      pilsnerChangeInfo: "현재 비밀번호를 사용하는 기기는 연결이 끊기며 새 비밀번호가 필요합니다. 이 기기의 연결은 유지됩니다.",
+      pilsnerRemoveWarning: "비밀번호를 제거하면 비밀번호로 접근할 수 없습니다. 비밀번호를 사용하는 기기의 연결이 끊깁니다. 이 기기의 연결은 유지됩니다.",
       pilsnerRequirements: "UTF-8로 12~256바이트를 사용하세요. 제어 문자와 맨 앞이나 뒤의 공백 문자는 사용할 수 없습니다.",
       fields: {
         current: "현재 비밀번호",

@@ -2026,6 +2026,7 @@ export const zhCN: TranslationResources = {
       title: "访问",
       passwordLabel: "密码",
       passwordNotSetSummary: "未设置",
+      pilsnerPasswordNotSetHint: "密码访问已关闭。受信任的连接仍可使用。",
       passwordNotSetHint: "任何拥有配对链接的人都可以连接",
       passwordSetSummary: "已设置",
       passwordSetHint: "远程连接必填",
@@ -2047,6 +2048,9 @@ export const zhCN: TranslationResources = {
       setInfo: "其他远程设备会立即断开连接，并需要输入此密码。当前设备保持连接。",
       changeInfo: "其他远程设备会立即断开连接，并需要输入新密码。当前设备保持连接。",
       removeWarning: "任何拥有配对链接或网络访问权限的人都可以无需密码连接。",
+      pilsnerSetInfo: "这会为其他设备启用密码访问。此设备将保持连接。",
+      pilsnerChangeInfo: "使用当前密码的设备会断开连接，并需要使用新密码。此设备将保持连接。",
+      pilsnerRemoveWarning: "移除密码后，密码访问将关闭。使用密码的设备会断开连接。此设备将保持连接。",
       pilsnerRequirements: "请使用 12 至 256 个 UTF-8 字节，且不得包含控制字符或首尾空白。",
       fields: {
         current: "当前密码",

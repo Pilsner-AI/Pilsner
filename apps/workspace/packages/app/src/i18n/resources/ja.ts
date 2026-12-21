@@ -2064,6 +2064,7 @@ export const ja: TranslationResources = {
       title: "アクセス",
       passwordLabel: "パスワード",
       passwordNotSetSummary: "未設定",
+      pilsnerPasswordNotSetHint: "パスワードでのアクセスは無効です。信頼済みの接続は引き続き使えます。",
       passwordNotSetHint: "ペアリングリンクを知る誰でも接続できます",
       passwordSetSummary: "設定済み",
       passwordSetHint: "リモート接続に必須",
@@ -2088,6 +2089,10 @@ export const ja: TranslationResources = {
         "他のリモートデバイスは即座に切断され、新しいパスワードが必要になります。このデバイスは接続を維持します。",
       removeWarning:
         "ペアリングリンクまたはネットワークアクセスを持つ誰でもパスワードなしで接続できるようになります。",
+      pilsnerSetInfo: "他のデバイスからパスワードでアクセスできるようになります。このデバイスの接続は維持されます。",
+      pilsnerChangeInfo: "現在のパスワードを使っているデバイスは切断され、新しいパスワードが必要になります。このデバイスの接続は維持されます。",
+      pilsnerRemoveWarning:
+        "パスワードを削除すると、パスワードでのアクセスが無効になります。パスワードを使っているデバイスは切断されます。このデバイスの接続は維持されます。",
       pilsnerRequirements: "UTF-8 で12〜256バイトにしてください。制御文字や先頭・末尾の空白文字は使用できません。",
       fields: {
         current: "現在のパスワード",
