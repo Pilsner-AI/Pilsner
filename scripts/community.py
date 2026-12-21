@@ -108,7 +108,7 @@ ALLOW = [
     "benchmarks/terminal_load.py", "benchmarks/terminal_browser.py",
     "benchmarks/terminal_browser.mjs", "benchmarks/terminal_stream_provider.py",
     "benchmarks/terminal_raw.py", "benchmarks/xvfb_pixel.rs",
-    "tests/sdk_config_journey.py", "tests/sdk_agents_journey.py",
+    "tests/sdk_config_journey.py", "tests/sdk_agents_journey.py", "tests/sdk_background_journey.py",
     "tests/sdk_projects_journey.py", "tests/sdk_providers_journey.py", "tests/sdk_terminals_journey.py",
 ]
 FORBIDDEN = {"enterprise", "commercial", "enterprise-host", ".github", ".git", ".env", "node_modules"}

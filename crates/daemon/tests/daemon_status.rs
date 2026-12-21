@@ -29,8 +29,10 @@ struct Policy {
 impl AccessPolicy for Policy {
     fn authorize(&self, origin: Origin, _: Option<&str>, action: &str, _: &Value) -> Result<()> {
         if (action == "provider.refresh" && !self.refresh.load(Ordering::SeqCst))
-            || (action == "get_providers_snapshot_request"
-                && self.deny_catalog.load(Ordering::SeqCst))
+            || (matches!(
+                action,
+                "get_providers_snapshot_request" | "refresh_providers_snapshot_request"
+            ) && self.deny_catalog.load(Ordering::SeqCst))
             || (action == "status" && origin != Origin::Local)
         {
             bail!("Synthetic private policy detail");
@@ -40,8 +42,11 @@ impl AccessPolicy for Policy {
 }
 
 async fn status(client: &mut Client, id: &str, args: Value) -> Result<Value> {
-    let mut request = args;
-    request["type"] = json!("daemon.get_status.request");
+    request(client, "daemon.get_status.request", id, args).await
+}
+
+async fn request(client: &mut Client, method: &str, id: &str, mut request: Value) -> Result<Value> {
+    request["type"] = json!(method);
     request["requestId"] = json!(id);
     client.send_session(request).await?;
     timeout(Duration::from_secs(5), async {
@@ -118,6 +123,20 @@ async fn pinned_status_reports_live_identity_and_reuses_status_authority() -> Re
 
     let allowed = owner.request("status", json!({})).await?;
     policy.deny_catalog.store(true, Ordering::SeqCst);
+    for method in [
+        "get_providers_snapshot_request",
+        "refresh_providers_snapshot_request",
+    ] {
+        let denied = request(&mut owner, method, method, json!({})).await?;
+        assert_eq!(denied["type"], "rpc_error");
+        assert_eq!(denied["payload"]["requestType"], method);
+        assert_eq!(denied["payload"]["code"], "forbidden");
+        assert!(
+            !denied
+                .to_string()
+                .contains("Synthetic private policy detail")
+        );
+    }
     let blocked = status(&mut owner, "no-catalog", json!({})).await?;
     assert_eq!(blocked["type"], "rpc_error");
     assert_eq!(blocked["payload"]["code"], "access_denied");

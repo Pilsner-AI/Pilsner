@@ -68,6 +68,7 @@ case "$mode" in
         TMPDIR=/tmp python3 -B tests/home_recovery_journey.py "$CARGO_TARGET_DIR/debug/pilsner"
         TMPDIR=/tmp python3 -B tests/sdk_config_journey.py "$CARGO_TARGET_DIR/debug/pilsner" apps/workspace/packages/client/dist/index.js
         TMPDIR=/tmp python3 -B tests/sdk_agents_journey.py "$CARGO_TARGET_DIR/debug/pilsner" apps/workspace/packages/client/dist/index.js
+        TMPDIR=/tmp python3 -B tests/sdk_background_journey.py "$CARGO_TARGET_DIR/debug/pilsner" apps/workspace/packages/client/dist/index.js
         TMPDIR=/tmp python3 -B tests/sdk_projects_journey.py "$CARGO_TARGET_DIR/debug/pilsner" apps/workspace/packages/client/dist/index.js
         TMPDIR=/tmp python3 -B tests/sdk_providers_journey.py "$CARGO_TARGET_DIR/debug/pilsner" apps/workspace/packages/client/dist/index.js
         TMPDIR=/tmp python3 -B tests/sdk_terminals_journey.py "$CARGO_TARGET_DIR/debug/pilsner" apps/workspace/packages/client/dist/index.js

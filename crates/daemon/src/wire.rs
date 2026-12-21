@@ -81,13 +81,6 @@ pub(super) async fn commit_project_deletion(
 const CATALOG_GET: &str = "get_providers_snapshot_request";
 const CATALOG_REFRESH: &str = "refresh_providers_snapshot_request";
 
-fn refresh_catalog_error(id: &Value, code: &str, message: &str) -> Value {
-    session_frame(
-        "rpc_error",
-        json!({"requestId":id,"requestType":CATALOG_REFRESH,"code":code,"error":message}),
-    )
-}
-
 fn refresh_catalog_ack(id: &Value, admitted: bool) -> Value {
     session_frame(
         "refresh_providers_snapshot_response",
@@ -95,15 +88,16 @@ fn refresh_catalog_ack(id: &Value, admitted: bool) -> Value {
     )
 }
 
-fn catalog_error(id: &Value, code: &str, message: &str) -> Value {
+fn catalog_error(method: &str, id: &Value, code: &str, message: &str) -> Value {
     session_frame(
         "rpc_error",
-        json!({"requestId":id,"requestType":CATALOG_GET,"code":code,"error":message}),
+        json!({"requestId":id,"requestType":method,"code":code,"error":message}),
     )
 }
 
 fn unavailable_catalog(id: &Value) -> Value {
     catalog_error(
+        CATALOG_GET,
         id,
         "provider_catalog_unavailable",
         "Provider catalog unavailable for this request.",
@@ -1316,11 +1310,11 @@ pub(super) async fn session(
                 let id=&request["requestId"];
                 if authorized("connect",&Value::Null).is_err(){break;}
                 if authorized(CATALOG_REFRESH,&request).is_err(){
-                    if send(&mut ws,refresh_catalog_error(id,"forbidden","Provider refresh is not allowed.")).await.is_err(){break;}
+                    if send(&mut ws,catalog_error(CATALOG_REFRESH,id,"forbidden","Provider refresh is not allowed.")).await.is_err(){break;}
                     continue;
                 }
                 let Ok((context, selected))=admission else{
-                    if send(&mut ws,refresh_catalog_error(id,"provider_catalog_unavailable","Provider catalog unavailable for this request.")).await.is_err(){break;}
+                    if send(&mut ws,catalog_error(CATALOG_REFRESH,id,"provider_catalog_unavailable","Provider catalog unavailable for this request.")).await.is_err(){break;}
                     continue;
                 };
                 let (revision,catalog)={
@@ -1341,7 +1335,7 @@ pub(super) async fn session(
                 if !Arc::ptr_eq(&revision,&h.config.read().await.launch_revision) {
                     if frame["message"]["type"]=="providers_snapshot_update" {
                         catalog_dirty=true;
-                    } else if send(&mut ws,catalog_error(&frame["message"]["payload"]["requestId"],"provider_catalog_changed",
+                    } else if send(&mut ws,catalog_error(CATALOG_GET,&frame["message"]["payload"]["requestId"],"provider_catalog_changed",
                         "Provider configuration changed; retry the request")).await.is_err(){break;}
                     continue;
                 }
@@ -1966,8 +1960,8 @@ pub(super) async fn session(
                         let policy_method = if rpc { schedules::mcp_kind(method).unwrap_or(method) } else { method };
                         let resolved_on_wire = !rpc && matches!(method, "agent.detach.request" | "workspace.setup.run.request" | "refresh_agent_request" | "resume_agent_request" | "cancel_agent_request" | "import_agent_request" | "fetch_recent_provider_sessions_request" | "delete_agent_request" | "project.remove.request");
                         if !resolves_resource && !resolved_on_wire && let Err(e)=authorized(policy_method,input){
-                            let frame=if policy_method==CATALOG_REFRESH {
-                                refresh_catalog_error(&m["requestId"],"forbidden","Provider refresh is not allowed.")
+                            let frame=if !rpc && matches!(policy_method, CATALOG_GET | CATALOG_REFRESH) {
+                                catalog_error(policy_method,&m["requestId"],"forbidden","Provider catalog access is not allowed.")
                             } else {protocol_error(&m["requestId"],&e.to_string())};
                             if send(&mut ws,frame).await.is_err(){break;}
                             continue;
@@ -2048,7 +2042,7 @@ pub(super) async fn session(
                         }
                         if kind=="get_providers_snapshot_request" {
                             if probes.len() >= 8 {
-                                if send(&mut ws,catalog_error(&m["requestId"],"provider_catalog_busy","Provider catalog busy.")).await.is_err(){break;}
+                                if send(&mut ws,catalog_error(CATALOG_GET,&m["requestId"],"provider_catalog_busy","Provider catalog busy.")).await.is_err(){break;}
                                 continue;
                             }
                             let host = h.clone();
