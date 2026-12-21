@@ -11,6 +11,7 @@ use std::collections::BTreeSet;
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Preset {
+    Custom,
     Minutely,
     Hourly,
     Daily,
@@ -70,6 +71,8 @@ pub(crate) struct PresetInput {
     preset: Preset,
     time: Option<String>,
     timezone: String,
+    start: Option<String>,
+    rule: Option<String>,
     weekday: Option<Weekday>,
     weekdays: Option<Vec<Weekday>>,
     calendar: Option<CalendarDay>,
@@ -231,7 +234,10 @@ fn calendar_rule(input: &PresetInput) -> Result<Option<String>, String> {
     }))
 }
 
-pub(crate) fn preview(input: PresetInput, now: i64) -> Result<PresetPreview, String> {
+fn preset_recurrence(input: PresetInput, now: i64, zone: Tz) -> Result<ScheduleRecurrence, String> {
+    if input.start.is_some() || input.rule.is_some() {
+        return Err("Start and RRULE are only available for a custom schedule.".into());
+    }
     let calendar = calendar_rule(&input)?;
     let simple = input.preset.simple_frequency();
     let times = if simple.is_some() {
@@ -252,10 +258,6 @@ pub(crate) fn preview(input: PresetInput, now: i64) -> Result<PresetPreview, Str
             &input.additional_times,
         )?
     };
-    let zone = input
-        .timezone
-        .parse::<Tz>()
-        .map_err(|_| "Enter a valid IANA time zone, such as America/New_York.")?;
     let now_utc = DateTime::from_timestamp_millis(now).ok_or("Invalid preview clock")?;
     // A stable midnight anchor keeps these two presets on local clock
     // boundaries, independent of when a draft was previewed.
@@ -288,10 +290,45 @@ pub(crate) fn preview(input: PresetInput, now: i64) -> Result<PresetPreview, Str
     if times.len() > 1 {
         add_time_pairs(&mut rule, &times, days)?;
     }
-    let recurrence = ScheduleRecurrence {
+    Ok(ScheduleRecurrence {
         start: start.format("%Y-%m-%dT%H:%M:%S").to_string(),
         timezone: zone.name().into(),
         rule,
+    })
+}
+
+fn custom_recurrence(input: PresetInput, zone: Tz) -> Result<ScheduleRecurrence, String> {
+    if input.time.is_some()
+        || input.weekday.is_some()
+        || input.weekdays.is_some()
+        || input.calendar.is_some()
+        || input.month.is_some()
+        || !input.additional_times.is_empty()
+    {
+        return Err("Use only a start, time zone, and RRULE for a custom schedule.".into());
+    }
+    Ok(ScheduleRecurrence {
+        start: input
+            .start
+            .ok_or("Enter a local start for the custom schedule.")?,
+        timezone: zone.name().into(),
+        rule: input
+            .rule
+            .ok_or("Enter an RRULE for the custom schedule.")?,
+    })
+}
+
+pub(crate) fn preview(mut input: PresetInput, now: i64) -> Result<PresetPreview, String> {
+    let zone = input
+        .timezone
+        .parse::<Tz>()
+        .map_err(|_| "Enter a valid IANA time zone, such as America/New_York.")?;
+    let draft = input.draft.take();
+    let custom = matches!(input.preset, Preset::Custom);
+    let recurrence = if custom {
+        custom_recurrence(input, zone)?
+    } else {
+        preset_recurrence(input, now, zone)?
     };
     let schedule = Schedule::parse(&EventRule {
         recurrence: Some(recurrence.clone()),
@@ -301,9 +338,13 @@ pub(crate) fn preview(input: PresetInput, now: i64) -> Result<PresetPreview, Str
     let mut cursor = now;
     let mut occurrences = Vec::new();
     for _ in 0..3 {
-        cursor = schedule
-            .next(cursor, None)
-            .ok_or("This schedule has no upcoming occurrence.")?;
+        let Some(next) = schedule.next(cursor, None) else {
+            if custom {
+                break;
+            }
+            return Err("This schedule has no upcoming occurrence.".into());
+        };
+        cursor = next;
         let due = DateTime::from_timestamp_millis(cursor).ok_or("Invalid occurrence")?;
         occurrences.push(Occurrence {
             local: due
@@ -316,10 +357,7 @@ pub(crate) fn preview(input: PresetInput, now: i64) -> Result<PresetPreview, Str
         "  schedule.tick:\n    recurrence:\n      start: \"{}\"\n      timezone: \"{}\"\n      rule: \"{}\"\n",
         recurrence.start, recurrence.timezone, recurrence.rule
     );
-    let updated_draft = input
-        .draft
-        .as_deref()
-        .and_then(|draft| insert(draft, &yaml));
+    let updated_draft = draft.as_deref().and_then(|draft| insert(draft, &yaml));
     Ok(PresetPreview {
         recurrence,
         occurrences,
@@ -376,6 +414,81 @@ mod tests {
             .timestamp_millis();
         preview(serde_json::from_value(input).unwrap(), now)
             .map(|result| serde_json::to_value(result).unwrap())
+    }
+
+    #[test]
+    fn custom_schedule_preserves_interval_phase_and_allows_short_or_exhausted_previews() {
+        let input = json!({
+            "preset":"custom","start":"2026-09-09T09:00:00","timezone":"Europe/Berlin",
+            "rule":"FREQ=MINUTELY;INTERVAL=90;COUNT=3"
+        });
+        let result = at(input.clone(), "2026-09-09T07:15:00Z").unwrap();
+        assert_eq!(
+            result["recurrence"],
+            json!({
+                "start":"2026-09-09T09:00:00","timezone":"Europe/Berlin",
+                "rule":"FREQ=MINUTELY;INTERVAL=90;COUNT=3"
+            })
+        );
+        assert_eq!(
+            result["occurrences"],
+            json!([
+                {"local":"2026-09-09T10:30:00+02:00","utc":"2026-09-09T08:30:00Z"},
+                {"local":"2026-09-09T12:00:00+02:00","utc":"2026-09-09T10:00:00Z"}
+            ])
+        );
+        let exhausted = at(input, "2026-09-09T10:00:00Z").unwrap();
+        assert_eq!(exhausted["occurrences"], json!([]));
+        assert_eq!(exhausted["yaml"], result["yaml"]);
+    }
+
+    #[test]
+    fn custom_schedule_uses_calendar_dst_and_inclusive_until() {
+        let result = at(
+            json!({"preset":"custom","start":"2025-03-08T02:30:00","timezone":"America/New_York",
+                "rule":"FREQ=DAILY;UNTIL=20250311T063000Z"}),
+            "2025-03-08T10:00:00Z",
+        )
+        .unwrap();
+        assert_eq!(
+            result["occurrences"],
+            json!([
+                {"local":"2025-03-10T02:30:00-04:00","utc":"2025-03-10T06:30:00Z"},
+                {"local":"2025-03-11T02:30:00-04:00","utc":"2025-03-11T06:30:00Z"}
+            ])
+        );
+    }
+
+    #[test]
+    fn custom_schedule_rejects_ambiguous_and_invalid_recurrences() {
+        let base = json!({
+            "preset":"custom","start":"2026-09-09T09:00:00","timezone":"UTC","rule":"FREQ=DAILY"
+        });
+        for change in [
+            json!({"start":null}),
+            json!({"start":"2026-09-09T09:00:00Z"}),
+            json!({"start":"2026-02-30T09:00:00"}),
+            json!({"timezone":"UTC-0400"}),
+            json!({"rule":null}),
+            json!({"rule":"RRULE:FREQ=DAILY"}),
+            json!({"rule":"FREQ=DAILY\nFREQ=WEEKLY"}),
+            json!({"rule":"FREQ=DAILY;COUNT=3;UNTIL=20261231T235959Z"}),
+            json!({"rule":"FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=31"}),
+            json!({"time":"09:00"}),
+            json!({"additional_times":["16:45"]}),
+            json!({"calendar":{"kind":"last_day"}}),
+            json!({"preset":"daily","time":"09:00"}),
+        ] {
+            let mut invalid = base.clone();
+            invalid
+                .as_object_mut()
+                .unwrap()
+                .extend(change.as_object().unwrap().clone());
+            assert!(
+                at(invalid.clone(), "2026-09-01T00:00:00Z").is_err(),
+                "{invalid}"
+            );
+        }
     }
 
     #[test]

@@ -591,6 +591,77 @@ async fn schedule_preset_preview_requires_the_organization_configuration_scope()
 }
 
 #[tokio::test]
+async fn custom_schedule_preview_round_trips_to_the_saved_calendar_without_overwriting() {
+    use chrono::{DateTime, Utc};
+
+    let (_directory, store) = init();
+    let configure = store.issue_key("demo", vec!["configure".into()]).unwrap();
+    let app = app(store.clone());
+    let path = "/v1/organizations/demo/schedule-presets/preview";
+    let due = (now_ms().div_euclid(60_000) + 3) * 60_000;
+    let start = DateTime::<Utc>::from_timestamp_millis(due).unwrap();
+    let spec = json!({
+        "preset":"custom","start":start.format("%Y-%m-%dT%H:%M:%S").to_string(),
+        "rule":"FREQ=MINUTELY;INTERVAL=90;COUNT=2","timezone":"UTC","draft":TRIGGER
+    });
+    let post = |body: Value| {
+        send(
+            &app,
+            Method::POST,
+            path,
+            Some(&configure.token),
+            body.to_string(),
+            &[("content-type", "application/json")],
+        )
+    };
+    let (status, preview) = post(spec.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    let upcoming = preview["occurrences"].as_array().unwrap();
+    assert_eq!(upcoming.len(), 2);
+    assert_eq!(
+        upcoming[0]["utc"],
+        start.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+    );
+    let draft = preview["updated_draft"].as_str().unwrap();
+    assert_eq!(
+        draft.replacen(preview["yaml"].as_str().unwrap(), "", 1),
+        TRIGGER
+    );
+    assert!(store.list_triggers("demo").unwrap().is_empty());
+    let (status, _) = send(
+        &app,
+        Method::PUT,
+        "/v1/organizations/demo/triggers/check",
+        Some(&configure.token),
+        draft.into(),
+        &[("if-match", "0")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, saved) = send(
+        &app,
+        Method::GET,
+        "/v1/organizations/demo/triggers/check/schedule",
+        Some(&configure.token),
+        String::new(),
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let saved_occurrences = saved["occurrences"].as_array().unwrap();
+    assert_eq!(saved_occurrences.len(), 2);
+    for (a, b) in upcoming.iter().zip(saved_occurrences) {
+        assert_eq!(a["utc"].as_str().unwrap().replace('Z', ".000Z"), b["utc"]);
+    }
+    let mut replacement = spec;
+    replacement["draft"] = json!(draft);
+    replacement["rule"] = json!("FREQ=DAILY");
+    let (status, display_only) = post(replacement).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(display_only.get("updated_draft").is_none());
+}
+
+#[tokio::test]
 async fn webhooks_rotate_and_pin_revision_across_database_reopen() {
     let (dir, store) = init();
     let worker = store

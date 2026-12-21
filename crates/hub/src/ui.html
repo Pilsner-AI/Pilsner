@@ -30,7 +30,7 @@
 <details class="schedule-presets">
 <summary>Schedule presets</summary>
 <div class="schedule-fields">
-<label>Repeat<select id="schedule-preset"><option value="daily">Every day</option><option value="minutely">Every minute</option><option value="hourly">Every hour</option><option value="weekdays">Weekdays</option><option value="weekly">Every week</option><option value="monthly">Every month</option><option value="yearly">Every year</option></select></label>
+<label>Repeat<select id="schedule-preset"><option value="daily">Every day</option><option value="minutely">Every minute</option><option value="hourly">Every hour</option><option value="weekdays">Weekdays</option><option value="weekly">Every week</option><option value="monthly">Every month</option><option value="yearly">Every year</option><option value="custom">Custom schedule</option></select></label>
 <fieldset id="schedule-weekdays" hidden>
 <legend>Days of the week</legend>
 <label><input type="checkbox" value="monday" checked> Monday</label>
@@ -76,6 +76,9 @@
 <label id="schedule-time-label">Local time<input id="schedule-time" type="time" value="09:00"></label>
 <label id="schedule-additional-times-label">Additional local times<input id="schedule-additional-times" placeholder="16:45, 18:00" autocomplete="off" maxlength="160"></label>
 <p id="schedule-clock-note" class="hint" hidden>Runs on the selected time zone&#39;s clock boundaries.</p>
+<label id="schedule-start-label" hidden>Local start<input id="schedule-start" placeholder="2027-01-05T09:00:00" autocomplete="off" maxlength="19" aria-describedby="schedule-custom-note"></label>
+<label id="schedule-rule-label" hidden>Recurrence rule<input id="schedule-rule" placeholder="FREQ=MINUTELY;INTERVAL=90" autocomplete="off" maxlength="2048" aria-describedby="schedule-custom-note"></label>
+<p id="schedule-custom-note" class="hint" hidden>Use YYYY-MM-DDTHH:MM:SS in the selected time zone and one RRULE without the RRULE: prefix.</p>
 <label>Time zone<input id="schedule-zone" value="UTC" placeholder="America/New_York" autocomplete="off" maxlength="64"></label>
 </div>
 <button type="button" id="schedule-preview" class="quiet">Preview schedule</button>
@@ -83,6 +86,7 @@
 <div id="schedule-result" hidden>
 <h3 id="schedule-heading">Next occurrences</h3>
 <ol id="schedule-occurrences" aria-labelledby="schedule-heading"></ol>
+<p id="schedule-empty" hidden>No future occurrences found.</p>
 <p>Place this YAML under <code>on:</code>.</p>
 <pre id="schedule-fragment" aria-label="Schedule YAML"></pre>
 <button type="button" id="schedule-insert" hidden>Add schedule to draft</button>

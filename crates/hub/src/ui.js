@@ -521,7 +521,7 @@ function clearSchedule() {
   field("schedule-insert").hidden = true;
   text("schedule-status", "");
 }
-for (const id of ["schedule-preset", "schedule-weekdays", "schedule-time", "schedule-additional-times", "schedule-zone", "schedule-month", "schedule-calendar-kind", "schedule-calendar-day", "schedule-calendar-ordinal", "schedule-calendar-weekday", "yaml", "org", "token"]) {
+for (const id of ["schedule-preset", "schedule-weekdays", "schedule-time", "schedule-additional-times", "schedule-zone", "schedule-month", "schedule-calendar-kind", "schedule-calendar-day", "schedule-calendar-ordinal", "schedule-calendar-weekday", "schedule-start", "schedule-rule", "yaml", "org", "token"]) {
   field(id).addEventListener("input", clearSchedule);
 }
 function subdailyPreset(preset) {
@@ -543,9 +543,13 @@ function paintScheduleCalendar() {
   field("schedule-calendar-weekday-label").hidden = !monthly || kind.value !== "weekday";
   field("schedule-calendar-note").hidden = !calendar;
   const subdaily = subdailyPreset(preset);
-  field("schedule-time-label").hidden = subdaily;
-  field("schedule-additional-times-label").hidden = calendar || subdaily;
+  const custom = preset === "custom";
+  field("schedule-time-label").hidden = subdaily || custom;
+  field("schedule-additional-times-label").hidden = calendar || subdaily || custom;
   field("schedule-clock-note").hidden = !subdaily;
+  for (const id of ["schedule-start-label", "schedule-rule-label", "schedule-custom-note"]) {
+    field(id).hidden = !custom;
+  }
 }
 field("schedule-preset").addEventListener("change", paintScheduleCalendar);
 field("schedule-calendar-kind").addEventListener("change", paintScheduleCalendar);
@@ -555,11 +559,15 @@ handle("schedule-preview","click",async () => {
   const preset = field("schedule-preset").value;
   const draft = field("yaml").value;
   const subdaily = subdailyPreset(preset);
+  const custom = preset === "custom";
   const input = { preset, draft, timezone: field("schedule-zone").value.trim() };
-  if (!subdaily) input.time = field("schedule-time").value;
+  if (!subdaily && !custom) input.time = field("schedule-time").value;
   if (preset === "weekly") input.weekdays = checkedValues("schedule-weekdays");
   const additional = field("schedule-additional-times").value.trim();
-  if (preset === "monthly" || preset === "yearly") {
+  if (custom) {
+    input.start = field("schedule-start").value.trim();
+    input.rule = field("schedule-rule").value.trim();
+  } else if (preset === "monthly" || preset === "yearly") {
     if (preset === "yearly") input.month = Number(field("schedule-month").value);
     const kind = field("schedule-calendar-kind").value;
     input.calendar = { kind };
@@ -584,6 +592,7 @@ handle("schedule-preview","click",async () => {
       item.append(time);
       return item;
     }));
+    field("schedule-empty").hidden = preview.occurrences.length !== 0;
     text("schedule-fragment", preview.yaml);
     field("schedule-result").hidden = false;
     if (preview.updated_draft && field("yaml").value === draft) {
