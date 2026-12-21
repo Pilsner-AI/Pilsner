@@ -189,6 +189,44 @@ def exercise_export_accounts(home, structured, error, call):
     assert len(calls.read_text().splitlines()) == 3
 
 
+def exercise_native_codex(home, structured, error):
+    source = home / "data/usage-sources.json"
+    config = json.loads(source.read_text(encoding="utf-8"))
+    env_name = "PILSNER_USAGE_TEST_CODEX_UNSET_80"
+    account = {"source": "codex", "key": "native", "manual": True,
+               "native": {"tokenEnv": env_name}}
+    config["accounts"].append(account)
+
+    def write_config():
+        source.write_text(json.dumps(config), encoding="utf-8")
+
+    write_config()
+    inspect = ("usage", "inspect", "codex:native")
+    pending = structured(*inspect)
+    assert pending["sourceId"] == "codex" and pending["refresh"] == "manual"
+    assert pending["report"] == {"status": "not_fetched"}
+    failed = structured(*inspect, "--refresh")
+    assert failed["report"] == {
+        "status": "error", "error": "Usage credential or HTTPS client is unavailable.",
+    }
+    assert env_name not in json.dumps(failed)
+    assert "lastSuccessful" not in failed
+    assert structured(*inspect) == failed
+
+    invalid_account = "Invalid usage account configuration"
+    for native, message in [
+        ({"tokenEnv": "CODEX_ACCESS_TOKEN"}, invalid_account),
+        ({"tokenEnv": env_name, "meter": "key"}, invalid_account),
+        ({"tokenEnv": env_name, "url": "http://127.0.0.1"}, "Invalid usage configuration JSON"),
+    ]:
+        account["native"] = native
+        write_config()
+        assert message in error(*inspect, "--refresh")["message"]
+
+    config["accounts"].pop()
+    write_config()
+
+
 def exercise(binary, root):
     home = root / "home"
     home.mkdir(mode=0o700)
@@ -223,6 +261,13 @@ def exercise(binary, root):
 
     def error(*args, **kwargs):
         return structured(*args, code=1, **kwargs)["error"]
+
+    # A conventional provider variable and login file never supply a usage credential.
+    env["CODEX_ACCESS_TOKEN"] = PRIVATE
+    codex_home = root / ".codex"
+    codex_home.mkdir(mode=0o700)
+    (codex_home / "auth.json").write_text(json.dumps({"tokens": {"access_token": PRIVATE}}),
+                                         encoding="utf-8")
 
     with FixtureHost(binary, home, env) as daemon:
         daemon.start()
@@ -285,6 +330,7 @@ def exercise(binary, root):
         assert next(r for r in all_refreshed if r["id"] == second["id"])["report"]["windows"][0]["usedPct"] == 55
         assert error("usage", "inspect", "codex:work")["code"] == "REPORT_NOT_FOUND"
 
+        exercise_native_codex(home, structured, error)
         exercise_export_accounts(home, structured, error, call)
 
     fake_ssh = root / "fixture-ssh"
@@ -327,7 +373,7 @@ def exercise(binary, root):
                  "Runs out: 2026-10-09T16:00:00Z", "Shortfall: 4.25%", "Credit: 0 used",
                  "Tier: Fixture tier", "Login rejected (HTTP 401). Run fixture login"):
         assert text in retained, (text, retained)
-    print("PASS: usage defaults, exact inspect, scoped accounts, export refresh, output, and capability checks")
+    print("PASS: usage defaults, exact inspect, scoped accounts, native and export refresh, output, and capability checks")
 
 
 if __name__ == "__main__":

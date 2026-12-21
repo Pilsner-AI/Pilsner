@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 const BODY_LIMIT: usize = 512 * 1024;
+const CODEX_USAGE_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)";
 const GO_CONSOLE: &str = "https://opencode.ai/console/api/go/status";
 
 #[derive(Clone, Copy)]
@@ -41,6 +42,7 @@ impl Payload {
 
 pub(crate) fn endpoint(source: Source, meter: Option<Meter>) -> Option<&'static str> {
     Some(match (source, meter) {
+        (Source::Codex, None) => "https://chatgpt.com/backend-api/wham/usage",
         (Source::OpenrouterHost, None | Some(Meter::Key)) => "https://openrouter.ai/api/v1/key",
         (Source::OpenrouterHost, Some(Meter::Credits)) => "https://openrouter.ai/api/v1/credits",
         (Source::Minimax, None | Some(Meter::Global)) => {
@@ -141,6 +143,7 @@ fn request(client: &Client, source: Source, url: &str, token: &str) -> reqwest::
     }
     let request = request.bearer_auth(token);
     match source {
+        Source::Codex => request.header(header::USER_AGENT, CODEX_USAGE_AGENT),
         Source::Grok => request.header("x-xai-token-auth", "xai-grok-cli"),
         _ => request,
     }
@@ -191,7 +194,12 @@ async fn read(payload: Payload, mut response: reqwest::Response, token: &str) ->
     }
     match serde_json::from_slice(&bytes) {
         Ok(body) => {
-            if source == Source::Kimi && normalize::kimi_echoes_credential(&body, token) {
+            let unsafe_body = match source {
+                Source::Codex => codex_echoes_credential(&body, token),
+                Source::Kimi => normalize::kimi_echoes_credential(&body, token),
+                _ => false,
+            };
+            if unsafe_body {
                 return error("Usage API returned an unsafe response.");
             }
             let report = payload.parse(&body);
@@ -214,6 +222,19 @@ async fn read(payload: Payload, mut response: reqwest::Response, token: &str) ->
         }
         Err(_) => error("Usage API returned invalid JSON."),
     }
+}
+
+fn codex_echoes_credential(raw: &Value, token: &str) -> bool {
+    // Feature names can become URL-encoded IDs, so check the original text.
+    let contains = |value: &Value| value.as_str().is_some_and(|s| s.contains(token));
+    contains(&raw["plan_type"])
+        || raw["additional_rate_limits"]
+            .as_array()
+            .is_some_and(|limits| {
+                limits.iter().any(|limit| {
+                    contains(&limit["limit_name"]) || contains(&limit["metered_feature"])
+                })
+            })
 }
 
 fn echoes_report_credential(report: &Value, token: &str) -> bool {
@@ -570,6 +591,138 @@ mod tests {
         let redirect = synthetic_response(
             Source::Copilot,
             b"HTTP/1.1 302 Found\r\nLocation: /do-not-forward\r\nContent-Length: 0\r\n\r\n",
+        )
+        .await;
+        assert_eq!(redirect, error("Usage API returned HTTP 302."));
+    }
+
+    #[test]
+    fn codex_request_uses_the_fixed_subscription_endpoint() {
+        for meter in [Meter::Key, Meter::Credits, Meter::Global, Meter::China] {
+            assert!(endpoint(Source::Codex, Some(meter)).is_none());
+        }
+        let url = endpoint(Source::Codex, None).unwrap();
+        assert_eq!(url, "https://chatgpt.com/backend-api/wham/usage");
+        let request = request(&client().unwrap(), Source::Codex, url, FIXTURE_TOKEN)
+            .build()
+            .unwrap();
+        assert_eq!(request.method(), reqwest::Method::GET);
+        let headers = request.headers();
+        assert_eq!(headers[header::ACCEPT], "application/json");
+        assert_eq!(headers[header::AUTHORIZATION], "Bearer fixture-secret");
+        assert!(headers[header::AUTHORIZATION].is_sensitive());
+        assert_eq!(headers[header::USER_AGENT], CODEX_USAGE_AGENT);
+        assert!(!headers.contains_key("chatgpt-account-id"));
+    }
+
+    #[tokio::test]
+    async fn codex_native_projects_quota_and_omits_identity_data() {
+        let body = json!({
+            "plan_type": "team",
+            "email": FIXTURE_TOKEN,
+            "account_id": "private-account-82",
+            "organization_id": "private-org-65",
+            "rate_limit": {
+                "primary_window": {
+                    "used_percent": "0", "limit_window_seconds": 18000, "reset_at": 1798779600
+                },
+                "secondary_window": {
+                    "used_percent": 22.5, "limit_window_seconds": 604800, "reset_at": 1799366400
+                }
+            },
+            "additional_rate_limits": [{
+                "limit_name": "Extra models",
+                "metered_feature": "fast/models",
+                "rate_limit": {"primary_window": {"used_percent": 75, "limit_window_seconds": 18000}}
+            }],
+            "code_review_rate_limit": {
+                "primary_window": {"used_percent": 18, "limit_window_seconds": 604800}
+            },
+            "spend_control": {"individual_limit": {
+                "remaining_percent": 60, "unit": "usd", "limit": 10, "used": 4, "remaining": 6
+            }},
+            "credits": {"balance": "0"}
+        });
+        let available = codex_response(&body.to_string()).await;
+        assert_eq!(available["status"], "available");
+        assert_eq!(available["planLabel"], "team");
+        let windows = available["windows"].as_array().unwrap();
+        let measurements: Vec<_> = windows
+            .iter()
+            .map(|row| {
+                (
+                    row["id"].as_str().unwrap(),
+                    row["usedPct"].as_f64().unwrap(),
+                    row["summary"].as_bool().unwrap_or(false),
+                )
+            })
+            .collect();
+        assert_eq!(
+            measurements,
+            [
+                ("five_hour", 0., true),
+                ("weekly", 22.5, true),
+                ("limit:fast%2Fmodels:five_hour", 75., false),
+                ("code_review:weekly", 18., false),
+                ("individual_limit", 40., true)
+            ]
+        );
+        assert_eq!(windows[0]["resetsAt"], "2027-01-01T05:00:00.000Z");
+        let balances = available["balances"].as_array().unwrap();
+        assert_eq!(balances[0]["unit"], "usd");
+        assert_eq!(balances[0]["remaining"], 6.);
+        assert_eq!(balances[1]["unit"], "credits");
+        assert_eq!(balances[1]["remaining"], 0.);
+        let wire = available.to_string();
+        for private in [
+            "email",
+            FIXTURE_TOKEN,
+            "private-account-82",
+            "private-org-65",
+        ] {
+            assert!(!wire.contains(private));
+        }
+    }
+
+    async fn codex_response(body: &str) -> Value {
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        synthetic_response(Source::Codex, response.as_bytes()).await
+    }
+
+    #[tokio::test]
+    async fn codex_native_rejects_unsafe_responses_and_reports_failures() {
+        for body in [
+            r#"{"plan_type":"Plan: fixture-secret"}"#,
+            r#"{"additional_rate_limits":[{"limit_name":"fixture-secret","metered_feature":"safe"}]}"#,
+            r#"{"additional_rate_limits":[{"limit_name":"Safe","metered_feature":"hidden/fixture-secret"}]}"#,
+        ] {
+            assert_eq!(
+                codex_response(body).await,
+                error("Usage API returned an unsafe response.")
+            );
+        }
+        assert_eq!(
+            codex_response("<html>fixture-secret</html>").await,
+            error("Usage API returned invalid JSON.")
+        );
+        let no_quota = codex_response(r#"{"rate_limit":{"primary_window":null}}"#).await;
+        assert_eq!(no_quota["problem"]["kind"], "no_quota");
+        for (code, status) in [(401, "Unauthorized"), (403, "Forbidden")] {
+            let response = format!(
+                "HTTP/1.1 {code} {status}\r\nContent-Length: {}\r\n\r\n{FIXTURE_TOKEN}",
+                FIXTURE_TOKEN.len()
+            );
+            assert_eq!(
+                synthetic_response(Source::Codex, response.as_bytes()).await,
+                json!({"status":"unavailable","problem":{"kind":"rejected","status":code}})
+            );
+        }
+        let redirect = synthetic_response(
+            Source::Codex,
+            b"HTTP/1.1 302 Found\r\nLocation: /other-origin\r\nContent-Length: 0\r\n\r\n",
         )
         .await;
         assert_eq!(redirect, error("Usage API returned HTTP 302."));
