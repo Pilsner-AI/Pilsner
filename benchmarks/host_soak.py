@@ -3,7 +3,11 @@
 
 Run with assertions enabled through the offline launcher; put --output in SSD
 evidence. Duration is active load, excluding setup and deliberate restarts.
-Resource samples cover the daemon PID only, not provider or CLI subprocesses.
+Resource samples cover the daemon PID only. Turn stages span client start to
+provider entry, provider entry to its completion emission, and emission to
+client return. CLI stages include its launch and exit overhead; direct mode
+separately measures connect, receipt, and outcome wait. These intervals
+include scheduling and transport work and do not pinpoint a host lock.
 """
 import argparse
 from collections import Counter, defaultdict
@@ -16,6 +20,7 @@ import os
 import platform
 import re
 import sqlite3
+import struct
 import subprocess
 import sys
 import tempfile
@@ -30,6 +35,8 @@ from mcp_voice_journey import Wire
 
 BUCKETS = (0.5, 1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1000, 2000, 5000, 10000, 30000)
 MAX_SAMPLES = 10000
+TURN_RECORD = struct.Struct('!QQQ')
+TAIL_LIMIT = 12
 
 
 class Failure(Exception):
@@ -55,13 +62,14 @@ class Metrics:
     def __init__(self):
         self.lock = threading.Lock()
         self.counts = Counter()
+        self.tails = defaultdict(list)
         self.latency = defaultdict(lambda: [0, 0.0, 0.0, [0] * (len(BUCKETS) + 1)])
 
-    def mark(self, operation, started=None):
+    def mark(self, operation, started=None, *, elapsed_ms=None):
         with self.lock:
             self.counts[operation] += 1
-            if started is not None:
-                ms = (time.monotonic() - started) * 1000
+            if elapsed_ms is not None or started is not None:
+                ms = elapsed_ms if elapsed_ms is not None else (time.monotonic() - started) * 1000
                 row = self.latency[operation]
                 row[0] += 1
                 row[1] += ms
@@ -69,7 +77,14 @@ class Metrics:
                 bucket = next((i for i, bound in enumerate(BUCKETS) if ms <= bound), len(BUCKETS))
                 row[3][bucket] += 1
 
-    def snapshot(self):
+    def save_tail(self, operation, **stages):
+        with self.lock:
+            records = self.tails[operation]
+            records.append(stages)
+            records.sort(key=lambda stages: stages["clientMs"], reverse=True)
+            del records[TAIL_LIMIT:]
+
+    def snapshot(self, *, include_tails=False):
         with self.lock:
             def percentile(total, maximum, bins, fraction):
                 seen = 0
@@ -86,7 +101,10 @@ class Metrics:
                        "p99Upper": round(percentile(count, maximum, bins, .99), 3)}
                 for kind, (count, total, maximum, bins) in self.latency.items()
             }
-            return {"counts": dict(self.counts), "latencyMs": latency}
+            result = {"counts": dict(self.counts), "latencyMs": latency}
+            if include_tails:
+                result["slowest"] = self.tails
+            return result
 
 
 def proc_sample(pid, home):
@@ -114,6 +132,7 @@ def workload(args, evidence, root, metrics):
     home.mkdir()
     cwd.mkdir()
     ledger = root / "provider-turns"
+    ledger.mkdir()
     config = {
         "listen": "127.0.0.1:0",
         "providers": {
@@ -140,9 +159,72 @@ def workload(args, evidence, root, metrics):
         require(process.returncode == 0, "cli_exit")
         return json.loads(process.stdout)
 
-    def send(worker, number, agent):
-        return cli("agent", "send", agent, "--prompt", f"soak {worker} {number}", "--key",
-                   f"soak-send-{worker}-{number}", "-o", "json", typed=True)
+    def transport(worker):
+        if args.transport == "mixed":
+            return "cli" if worker % 2 == 0 else "direct"
+        return args.transport
+
+    def send(worker, number, agent, endpoint, credential):
+        mode = transport(worker)
+        prompt = f"soak {worker} {number}"
+        key = f"soak-send-{worker}-{number}"
+        begin = time.monotonic_ns()
+        stamps = {}
+        if mode == "cli":
+            receipt = cli("agent", "send", agent, "--prompt", prompt, "--key", key,
+                          "-o", "json", typed=True)
+        else:
+            with Wire(endpoint["listen"], credential, f"soak-direct-{worker}") as wire:
+                connected = time.monotonic_ns()
+                request = str(uuid4())
+                wire.send("pilsner.request", action="agent.send.scoped", requestId=request,
+                          idempotencyKey=key, args={"args":{"id":agent,"prompt":prompt,"images":[],
+                          "activeTurnBehavior":"interrupt","legacyReceipt":False}})
+                reply = wire.receive("pilsner.response", request, timeout=op_timeout)["result"]
+                acknowledged = time.monotonic_ns()
+                require(reply.get("accepted") and reply.get("agentId") == agent
+                        and isinstance(reply.get("messageId"), str), "direct_send_receipt")
+                request = str(uuid4())
+                wire.send("wait_for_finish_request", requestId=request, agentId=agent,
+                          pilsnerMessageId=reply["messageId"], timeoutMs=op_timeout * 1000)
+                outcome = wire.receive("wait_for_finish_response", request, timeout=op_timeout + 1)
+                confirmed = time.monotonic_ns()
+                require(outcome.get("status") == "idle" and (outcome.get("final") or {}).get("id") == agent,
+                        "direct_send_outcome")
+                receipt = {"agentId":agent, "status":"completed", "messageId":reply["messageId"]}
+                stamps = {"connectMs": ms(connected - begin), "acceptMs": ms(acknowledged - connected),
+                          "waitMs": ms(confirmed - acknowledged)}
+        return receipt, begin, time.monotonic_ns(), stamps
+
+    def ms(delta):
+        return round(delta / 1_000_000, 3)
+
+    def record_turn(worker, number, begin, end, stages, epoch):
+        path = ledger / f"{worker}.timings"
+        with path.open("rb") as source:
+            source.seek(number * TURN_RECORD.size)
+            row = source.read(TURN_RECORD.size)
+        require(len(row) == TURN_RECORD.size, "provider_timing_missing")
+        index, entry, finish = TURN_RECORD.unpack(row)
+        require(index == number and begin <= entry <= finish <= end, "provider_timing_order")
+        mode = transport(worker)
+        intervals = {"clientMs": ms(end - begin), "dispatchMs": ms(entry - begin),
+                     "providerMs": ms(finish - entry), "settlementMs": ms(end - finish), **stages}
+        metrics.mark("turn", elapsed_ms=intervals["clientMs"])
+        for stage, duration in intervals.items():
+            metrics.mark(f"turn_{mode}_{stage[:-2]}", elapsed_ms=duration)
+        metrics.save_tail(f"turn_{mode}", epoch=epoch, **intervals)
+
+    def replay(worker, number, agent, endpoint, credential, epoch, kind):
+        receipt, begin, end, stages = send(worker, number, agent, endpoint, credential)
+        require(receipt == last[worker], f"{kind}_mismatch")
+        mode = transport(worker)
+        duration = ms(end - begin)
+        metrics.mark(kind, elapsed_ms=duration)
+        metrics.mark(f"{kind}_{mode}", elapsed_ms=duration)
+        for stage, elapsed in stages.items():
+            metrics.mark(f"{kind}_{mode}_{stage[:-2]}", elapsed_ms=elapsed)
+        metrics.save_tail(f"{kind}_{mode}", epoch=epoch, clientMs=duration, **stages)
 
     def ping(worker, endpoint, credential, by):
         started = time.monotonic()
@@ -186,17 +268,14 @@ def workload(args, evidence, root, metrics):
                     while time.monotonic() < end and not stop.is_set():
                         ping(index, endpoint, credential, "ping")
                         number = sequence[index]
-                        started = time.monotonic()
-                        receipt = send(index, number, agent)
+                        receipt, begin, finished, stages = send(index, number, agent, endpoint, credential)
                         require(receipt.get("status") == "completed" and receipt.get("agentId") == agent,
                                 "send_incomplete")
-                        metrics.mark("turn", started)
+                        record_turn(index, number, begin, finished, stages, epoch)
                         sequence[index] += 1
                         last[index] = receipt
                         if sequence[index] % args.replay_every == 0:
-                            started = time.monotonic()
-                            require(send(index, number, agent) == receipt, "replay_mismatch")
-                            metrics.mark("same_epoch_replay", started)
+                            replay(index, number, agent, endpoint, credential, epoch, "same_epoch_replay")
                         if args.pause_ms:
                             stop.wait(args.pause_ms / 1000)
                 except BaseException:
@@ -238,10 +317,7 @@ def workload(args, evidence, root, metrics):
                 evidence.write("restart", epoch=epoch + 1, **metrics.snapshot())
                 for index, agent in enumerate(agents):
                     ping(index, endpoint, credential, "restart_ping")
-                    started = time.monotonic()
-                    require(send(index, sequence[index] - 1, agent) == last[index],
-                            "restart_replay_mismatch")
-                    metrics.mark("restart_replay", started)
+                    replay(index, sequence[index] - 1, agent, endpoint, credential, epoch + 1, "restart_replay")
 
         registered = cli("workspace", "list")
         require({row["id"] for row in registered} == {workspace}, "workspace_inventory")
@@ -255,12 +331,15 @@ def workload(args, evidence, root, metrics):
         host.stop()
 
     seen = [0] * args.concurrency
-    with ledger.open(encoding="ascii") as rows:
-        for row in rows:
-            worker, number = map(int, row.split())
-            require(0 <= worker < len(seen) and number == seen[worker], "provider_duplicate_or_gap")
-            seen[worker] += 1
-    require(seen == sequence, "provider_turn_count")
+    for worker, count in enumerate(sequence):
+        path = ledger / f"{worker}.timings"
+        require(path.stat().st_size == count * TURN_RECORD.size, "provider_turn_count")
+        with path.open("rb") as rows:
+            for expected in range(count):
+                number, entry, finish = TURN_RECORD.unpack(rows.read(TURN_RECORD.size))
+                require(number == expected and entry <= finish, "provider_duplicate_or_gap")
+                seen[worker] += 1
+    require(len(list(ledger.iterdir())) == args.concurrency, "unexpected_provider_worker")
     db = home / "data/pilsner.db"
     require(db.is_file(), "database_missing")
     with sqlite3.connect(db.as_uri() + "?mode=ro", uri=True) as connection:
@@ -275,7 +354,7 @@ def workload(args, evidence, root, metrics):
             and counts.get("restart_ping", 0) == args.restarts * args.concurrency,
             "metric_restart_or_ping_count")
     evidence.write("complete", outcome="pass", sqliteIntegrity="ok", providerTurns=sum(seen),
-                   turnsByWorker=seen, errors=0, **metrics.snapshot())
+                   turnsByWorker=seen, errors=0, **metrics.snapshot(include_tails=True))
 
 
 def parse_args():
@@ -288,6 +367,8 @@ def parse_args():
     parser.add_argument("--sample-interval", type=float, default=5, help="resource sampling seconds")
     parser.add_argument("--replay-every", type=int, default=5, help="replay every N completed turns per agent")
     parser.add_argument("--pause-ms", type=int, default=150, help="pause per worker between turns")
+    parser.add_argument("--transport", choices=("cli", "direct", "mixed"), default="cli",
+                        help="mixed alternates CLI and WebSocket workers")
     parser.add_argument("--revision", help="optional known build commit, 7-40 lowercase hex")
     args = parser.parse_args()
     if not __debug__ or platform.system() != "Linux":
@@ -316,7 +397,7 @@ def main():
     with args.output.open("x", encoding="ascii") as stream:
         evidence = Evidence(stream)
         metrics = Metrics()
-        evidence.write("start", format=1, revision=args.revision, kernel=platform.release(),
+        evidence.write("start", format=2, transport=args.transport, revision=args.revision, kernel=platform.release(),
                        binaryBytes=binary_bytes, binarySha256=binary_sha256,
                        architecture=platform.machine(), cpus=len(os.sched_getaffinity(0)),
                        memoryKiB=int(Path("/proc/meminfo").read_text().splitlines()[0].split()[1]),
@@ -329,7 +410,7 @@ def main():
                 workload(args, evidence, Path(temp).resolve(), metrics)
         except (Exception, KeyboardInterrupt) as error:
             category = str(error) if isinstance(error, Failure) else type(error).__name__
-            evidence.write("complete", outcome="fail", errors=1, error=category, **metrics.snapshot())
+            evidence.write("complete", outcome="fail", errors=1, error=category, **metrics.snapshot(include_tails=True))
             print(f"FAIL: {category}", file=sys.stderr)
             return 1
         print("PASS: host soak, durable replay, exact provider dispatch and SQLite integrity")

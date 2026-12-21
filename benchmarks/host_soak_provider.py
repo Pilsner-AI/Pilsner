@@ -1,13 +1,15 @@
-"""Synthetic Codex peer for the benchmark. Writes only numeric dispatch identities."""
+"""Synthetic Codex peer for the benchmark. Writes only numeric turn timestamps."""
 import json
-import os
+from pathlib import Path
+import struct
 import re
 import sys
 import time
 from uuid import uuid4
 
 assert len(sys.argv) == 3 and sys.argv[2] == "app-server"
-audit = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+audit = Path(sys.argv[1])
+row = struct.Struct("!QQQ")
 thread = "soak-" + uuid4().hex
 
 
@@ -38,14 +40,16 @@ for line in sys.stdin:
         blocks = params["input"]
         assert len(blocks) == 1 and blocks[0]["type"] == "text"
         worker, sequence = re.fullmatch(r"soak ([0-9]+) ([0-9]+)", blocks[0]["text"]).groups()
-        row = f"{int(worker)} {int(sequence)}\n".encode("ascii")
-        assert os.write(audit, row) == len(row)
+        entered = time.monotonic_ns()
         turn = uuid4().hex
         emit(id=request_id, result={"turn": {"id": turn}})
         event("turn/started", turn={"id": turn})
         for delta in ("Synthetic ", "turn ", "verified"):
             event("item/agentMessage/delta", turnId=turn, delta=delta)
             time.sleep(0.01)
+        finished = time.monotonic_ns()
+        with (audit / f"{int(worker)}.timings").open("ab", buffering=0) as ledger:
+            assert ledger.write(row.pack(int(sequence), entered, finished)) == row.size
         event("turn/completed", turn={"id": turn, "status": "completed"})
     else:
         raise AssertionError("unexpected synthetic provider method")
