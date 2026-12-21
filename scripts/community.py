@@ -43,7 +43,7 @@ ALLOW = [
     "tests/checkout_branch_journey.py",
     "tests/checkout_merge_journey.py",
     "tests/checkout_discard_journey.py",
-    "tests/checkout_remote_journey.py",
+    "tests/checkout_remote_journey.py", "tests/legacy_worktrees_journey.py",
     "tests/forge_read_journey.py",
     "tests/forge_merge_journey.py",
     "tests/forge_create_journey.py",

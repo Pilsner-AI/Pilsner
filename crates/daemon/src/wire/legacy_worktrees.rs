@@ -30,6 +30,7 @@ struct Create {
 #[serde(deny_unknown_fields)]
 struct FirstAgentContext {
     prompt: Option<String>,
+    #[serde(default)]
     attachments: Vec<Value>,
 }
 
