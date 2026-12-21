@@ -119,6 +119,9 @@ impl Worker {
         {
             return Err(invalid);
         }
+        // Refuse policy settings before reserving the request or its resources.
+        directory::validate_creation_policy(h, &self.actor, agent)
+            .map_err(|_| "Invalid or unauthorized tool policy")?;
         let mut hasher = Sha256::new();
         pilsner_storage::update_json_digest(&mut hasher, &request).map_err(|_| invalid)?;
         let digest = hasher.finalize().into();
@@ -293,6 +296,7 @@ pub(in crate::wire) async fn provision(
     key: &str,
 ) -> Result<Value> {
     directory::validate_creation_visibility(m, true)?;
+    directory::validate_creation_policy(h, actor, &m["agent"])?;
     if m["source"]["kind"] == "worktree" {
         return managed::create(h, actor, m, key, true).await;
     }

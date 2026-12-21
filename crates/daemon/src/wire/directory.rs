@@ -120,6 +120,7 @@ pub(super) async fn create(
     workspace: Option<&str>,
     key: &str,
 ) -> Result<Value> {
+    validate_creation_policy(h, principal, req)?;
     let args = creation_args(req, workspace)?;
     let result = h
         .dispatch(principal, "agent.create", args, key.to_owned())
@@ -141,6 +142,17 @@ pub(super) fn validate_creation_visibility(request: &Value, workspace: bool) -> 
         !workspace || request["agent"].get("background").is_none(),
         "Configure background on the workspace, not its initial agent"
     );
+    Ok(())
+}
+
+pub(super) fn validate_creation_policy(
+    h: &Host,
+    principal: &access::Principal,
+    req: &Value,
+) -> Result<()> {
+    if let Some(policy) = req["config"].get("toolPolicy") {
+        crate::permissions::creation_policy(h, principal, policy)?;
+    }
     Ok(())
 }
 
@@ -170,5 +182,34 @@ pub(super) fn creation_args(req: &Value, workspace: Option<&str>) -> Result<Valu
     if let Some(text) = c.get("systemPrompt").filter(|text| !text.is_null()) {
         args["systemPrompt"] = text.clone();
     }
+    if let Some(policy) = c.get("toolPolicy") {
+        args["toolPolicy"] = policy.clone();
+    }
     Ok(args)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn agent_creation_forwards_explicit_tool_policy() -> Result<()> {
+        let policy = json!({
+            "preapproved":[{"kind":"mcp","server":"fixtures","tool":"Read"}],
+            "unmatched":"deny",
+            "denyMessage":"Use a different tool."
+        });
+        let mut req = json!({"config":{"provider":"codex","toolPolicy":policy}});
+        let args = creation_args(&req, Some("workspace"))?;
+        assert_eq!(args["toolPolicy"], policy);
+        assert_eq!(args["workspaceId"], "workspace");
+        req["config"]["toolPolicy"] = Value::Null;
+        assert_eq!(
+            creation_args(&req, None)?.get("toolPolicy"),
+            Some(&Value::Null)
+        );
+        req["config"].as_object_mut().unwrap().remove("toolPolicy");
+        assert!(creation_args(&req, None)?.get("toolPolicy").is_none());
+        Ok(())
+    }
 }

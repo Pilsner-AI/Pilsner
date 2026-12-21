@@ -249,3 +249,87 @@ async fn background_creation_keeps_independent_workspace_and_agent_visibility() 
     assert_eq!(exact["workspace"]["id"], hidden["workspace"]["id"]);
     daemon.stop(&mut client).await
 }
+
+#[tokio::test]
+async fn malformed_tool_policy_leaves_creation_keys_and_workspaces_unreserved() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let home = temp.path().join("host");
+    let project = temp.path().join("project");
+    fs::create_dir(&project)?;
+    init_home(&home)?;
+    let providers = ["claude", "codex", "copilot", "omp", "opencode", "pi"]
+        .into_iter()
+        .map(|name| (name.to_owned(), json!({"disabled":true,"probe":false})))
+        .collect::<serde_json::Map<_, _>>();
+    fs::write(
+        home.join("config.json"),
+        serde_json::to_vec(&json!({"listen":"127.0.0.1:0","providers":providers}))?,
+    )?;
+    let daemon = DaemonFixture::start(
+        &home,
+        serve_with_policy(home.clone(), None, None, Arc::new(Policy::default())),
+    )
+    .await?;
+    let mut client = Client::connect(
+        &format!("ws://{}/ws", daemon.endpoint.listen),
+        Auth::Local(fs::read_to_string(home.join("runtime/local-credential"))?),
+    )
+    .await?;
+
+    let mut combined = json!({
+        "type":"workspace.create.request","idempotencyKey":"combined","subscribe":false,
+        "workspaceId":"wks_0123456789abcdef","source":{"kind":"directory","path":project},
+        "agent":{"config":{"provider":"codex","toolPolicy":null}}
+    });
+    let mut legacy = combined.clone();
+    legacy.as_object_mut().unwrap().remove("idempotencyKey");
+    legacy.as_object_mut().unwrap().remove("subscribe");
+    legacy["workspaceId"] = json!("wks_1123456789abcdef");
+    let mut standalone = json!({
+        "type":"agent.create.request","idempotencyKey":"standalone","subscribe":false,
+        "config":{"provider":"codex","cwd":project,
+            "toolPolicy":{"preapproved":[{"kind":"tool","name":"*"}]}}
+    });
+    for invalid in [combined.clone(), standalone.clone(), legacy] {
+        let refused = request(&mut client, invalid).await?;
+        assert!(refused["error"].is_string(), "{refused}");
+        assert!(refused["creation"].is_null(), "{refused}");
+        assert!(refused["workspace"].is_null(), "{refused}");
+        assert!(refused["agent"].is_null(), "{refused}");
+    }
+    let listing = request(&mut client, json!({"type":"fetch_workspaces_request"})).await?;
+    assert_eq!(listing["entries"], json!([]));
+
+    let policy = json!({"preapproved":[],"unmatched":"deny"});
+    combined["agent"]["config"]["toolPolicy"] = policy.clone();
+    standalone["config"]["toolPolicy"] = policy;
+    let created = request(&mut client, combined).await?;
+    assert!(created["error"].is_null(), "{created}");
+    standalone["workspaceId"] = created["workspace"]["id"].clone();
+    let created = request(&mut client, standalone).await?;
+    assert!(created["error"].is_null(), "{created}");
+
+    let refused = request(
+        &mut client,
+        json!({"type":"schedule/create","prompt":"Scheduled task",
+            "cadence":{"type":"every","everyMs":60000},
+            "target":{"type":"new-agent","config":{"provider":"codex","cwd":project,"toolPolicy":null}}}),
+    )
+    .await?;
+    assert_eq!(
+        refused["error"],
+        "toolPolicy is not supported for schedules"
+    );
+    assert!(refused["schedule"].is_null());
+    let refused = client
+        .request("schedule.tools.create", json!({"toolPolicy":null}))
+        .await
+        .unwrap_err();
+    assert!(
+        refused
+            .to_string()
+            .contains("unsupported schedule argument"),
+        "{refused}"
+    );
+    daemon.stop(&mut client).await
+}

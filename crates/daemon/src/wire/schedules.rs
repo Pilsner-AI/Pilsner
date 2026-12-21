@@ -222,6 +222,10 @@ async fn perform(
     new_agent_only: bool,
 ) -> Result<Value> {
     let request = string(m, "requestId")?;
+    ensure!(
+        m.get("toolPolicy").is_none() && m["target"]["config"].get("toolPolicy").is_none(),
+        "toolPolicy is not supported for schedules"
+    );
     let now = Utc::now().timestamp();
     if kind == "schedule/list" && !new_agent_only && m.get("pilsnerHeartbeatSummaries").is_some() {
         ensure!(
