@@ -77,6 +77,14 @@ pub(crate) fn spawn_provider(
     request: &LaunchRequest,
     stderr: Stdio,
 ) -> Result<Child, ProviderError> {
+    spawn_with_permissions(request, stderr, false)
+}
+
+fn spawn_with_permissions(
+    request: &LaunchRequest,
+    stderr: Stdio,
+    claude_interactive: bool,
+) -> Result<Child, ProviderError> {
     let (mut cmd, program) = provider_command(request)?;
     cmd.args(&request.args)
         .stdin(Stdio::piped())
@@ -96,6 +104,9 @@ pub(crate) fn spawn_provider(
                 "--verbose",
                 "--include-partial-messages",
             ]);
+            if claude_interactive && claude_add_stdio(&request.args)? {
+                cmd.arg("--permission-prompt-tool=stdio");
+            }
             if let Some(id) = &request.session_id {
                 cmd.arg("--resume").arg(id);
             }
@@ -145,6 +156,41 @@ pub(crate) fn spawn_provider(
         .map_err(|source| ProviderError::Spawn { program, source })
 }
 
+fn claude_add_stdio(args: &[String]) -> Result<bool, ProviderError> {
+    let mut explicit_stdio = false;
+    for (position, arg) in args.iter().enumerate() {
+        let (flag, inline) = arg
+            .split_once('=')
+            .map_or((arg.as_str(), None), |(k, v)| (k, Some(v)));
+        let value = || inline.or_else(|| args.get(position + 1).map(String::as_str));
+        match flag {
+            "--permission-prompt-tool" if value() == Some("stdio") => explicit_stdio = true,
+            "--permission-prompt-tool" => {
+                return Err(ProviderError::Unsupported(
+                    "Claude interactive permissions with a custom prompt tool",
+                ));
+            }
+            "--permission-prompts" if value() == Some("none") => {
+                return Err(ProviderError::Unsupported(
+                    "Claude interactive permissions with prompts disabled",
+                ));
+            }
+            "--permission-mode" if matches!(value(), Some("bypassPermissions" | "dontAsk")) => {
+                return Err(ProviderError::Unsupported(
+                    "Claude interactive permissions with a non-prompting mode",
+                ));
+            }
+            "--dangerously-skip-permissions" | "--" => {
+                return Err(ProviderError::Unsupported(
+                    "Claude interactive permissions with incompatible CLI arguments",
+                ));
+            }
+            _ => {}
+        }
+    }
+    Ok(!explicit_stdio)
+}
+
 pub async fn launch(
     mut request: LaunchRequest,
     listener: Option<PermissionListener>,
@@ -166,14 +212,16 @@ pub async fn launch(
     } else {
         None
     };
-    let private_instructions =
-        codex_instructions::custom(&request).is_some() || request.provider == Provider::Muse;
+    let mut session = Session::new(request, listener, local_images);
+    let private_instructions = codex_instructions::custom(&session.request).is_some()
+        || session.request.provider == Provider::Muse
+        || session.claude_interactive();
     let stderr = if private_instructions {
         Stdio::null()
     } else {
         Stdio::piped()
     };
-    let mut child = spawn_provider(&request, stderr)?;
+    let mut child = spawn_with_permissions(&session.request, stderr, session.claude_interactive())?;
     let input = child.stdin.take().expect("piped stdin");
     let output = child.stdout.take().expect("piped stdout");
     let stderr = child.stderr.take().map(|stderr| {
@@ -201,7 +249,6 @@ pub async fn launch(
     let (event_tx, events) = mpsc::channel(128);
     let (control, control_rx) = mpsc::channel(16);
     tokio::spawn(async move {
-        let mut session = Session::new(request, listener, local_images);
         let has_images = session.has_images();
         let outcome = drive(
             &mut session,
@@ -325,6 +372,7 @@ async fn drive(
         let permission_watch = session.permissions.listener_watch();
         let config_deadline = session
             .codex_config_deadline()
+            .or_else(|| session.claude_init_deadline())
             .or_else(|| session.muse_deadline());
         tokio::select! {
             biased;
@@ -418,6 +466,8 @@ async fn drive(
                 let frame: Value = serde_json::from_slice(&line).map_err(|err| {
                     let reason = if codex_instructions::custom(&session.request).is_some() {
                         "invalid JSON line from Codex app-server".into()
+                    } else if session.claude_interactive() {
+                        "invalid JSON line from interactive Claude Code".into()
                     } else {
                         format!("invalid JSON line: {err}")
                     };
@@ -511,4 +561,29 @@ async fn send_settlements(
 
 pub fn text_input(prompt: &str) -> Value {
     json!([{"type":"text","text":prompt}])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn claude_native_callbacks_keep_compatible_explicit_arguments() {
+        let check = |args: &[&str]| {
+            claude_add_stdio(&args.iter().map(|arg| (*arg).into()).collect::<Vec<_>>())
+        };
+        assert!(check(&["--permission-mode", "acceptEdits", "--model", "fixture"]).unwrap());
+        assert!(!check(&["--permission-prompt-tool", "stdio"]).unwrap());
+        assert!(!check(&["--permission-prompt-tool=stdio"]).unwrap());
+        for args in [
+            &["--permission-prompt-tool", "other"][..],
+            &["--permission-prompts=none"],
+            &["--permission-mode", "dontAsk"],
+            &["--permission-mode=bypassPermissions"],
+            &["--dangerously-skip-permissions"],
+            &["--"],
+        ] {
+            assert!(check(args).is_err());
+        }
+    }
 }

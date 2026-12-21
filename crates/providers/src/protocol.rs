@@ -19,6 +19,9 @@ use tokio::{sync::oneshot, time::Instant};
 type Reply = oneshot::Sender<Result<(), ProviderError>>;
 const CODEX_CONFIG_ID: u64 = 5;
 const CODEX_CONFIG_TIMEOUT: Duration = Duration::from_secs(10);
+const CLAUDE_INIT_ID: &str = "pilsner-init";
+const CLAUDE_INIT_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_CLAUDE_PRIVATE_TOOLS: usize = 256;
 
 #[derive(Default)]
 pub struct Step {
@@ -51,6 +54,9 @@ pub struct Session {
     pi_thinking_phase: u8,
     codex_setup: Option<CodexSetup>,
     codex_children: Children,
+    claude_interactive: bool,
+    claude_init: Option<Instant>,
+    claude_private_tools: HashSet<String>,
 }
 
 enum CodexSetup {
@@ -119,10 +125,12 @@ impl Session {
     ) -> Self {
         let muse = (request.provider == Provider::Muse).then(crate::muse::State::new);
         let codex_setup = codex_instructions::custom(&request).map(|_| CodexSetup::Initializing);
+        let permissions = Permissions::new(listener);
+        let claude_interactive = request.provider == Provider::Claude && permissions.interactive();
         Self {
             request,
             local_images,
-            permissions: Permissions::new(listener),
+            permissions,
             session_id: None,
             turn_id: None,
             pending: BTreeMap::new(),
@@ -143,10 +151,13 @@ impl Session {
             pi_thinking_phase: 0,
             codex_setup,
             codex_children: Children::default(),
+            claude_interactive,
+            claude_init: None,
+            claude_private_tools: HashSet::new(),
         }
     }
 
-    pub fn initial(&self) -> Vec<Value> {
+    pub fn initial(&mut self) -> Vec<Value> {
         match self.request.provider {
             Provider::Codex => vec![rpc(
                 1,
@@ -164,18 +175,39 @@ impl Session {
                     "clientInfo":{"name":"pilsner","title":"Pilsner","version":env!("CARGO_PKG_VERSION")}
                 }),
             )],
-            Provider::Claude => vec![json!({
-                "type":"user","message":{"role":"user","content":inline_prompt(Provider::Claude,&self.request.prompt,&self.request.images)},
-                "parent_tool_use_id":null,"session_id":""
-            })],
+            Provider::Claude if self.claude_interactive => {
+                self.claude_init = Some(Instant::now() + CLAUDE_INIT_TIMEOUT);
+                vec![json!({
+                    "type": "control_request",
+                    "request_id": CLAUDE_INIT_ID,
+                    "request": {"subtype": "initialize"}
+                })]
+            }
+            Provider::Claude => vec![self.claude_user_frame()],
             Provider::Pi | Provider::Omp => vec![json!({"type":"get_state","id":"state"})],
             Provider::OpenCode => vec![],
             Provider::Muse => vec![crate::muse::initial(self.permissions.interactive())],
         }
     }
 
+    fn claude_user_frame(&self) -> Value {
+        json!({
+            "type":"user","message":{"role":"user","content":inline_prompt(Provider::Claude,&self.request.prompt,&self.request.images)},
+            "parent_tool_use_id":null,"session_id":""
+        })
+    }
+
+    pub(crate) fn claude_interactive(&self) -> bool {
+        self.claude_interactive
+    }
+
+    pub(crate) fn claude_init_deadline(&self) -> Option<Instant> {
+        self.claude_init
+    }
+
     pub fn one_shot_input(&self) -> bool {
-        matches!(self.request.provider, Provider::Claude | Provider::OpenCode)
+        self.request.provider == Provider::OpenCode
+            || (self.request.provider == Provider::Claude && !self.claude_interactive)
     }
 
     pub fn exit_is_complete(&self) -> bool {
@@ -778,8 +810,102 @@ impl Session {
         Ok(())
     }
 
+    fn claude_private_echo(&mut self, frame: &Value, kind: &str) -> Result<bool, ProviderError> {
+        let private =
+            |item: &Value| item["type"] == "tool_use" && item["name"] == "AskUserQuestion";
+        let block = &frame["event"]["content_block"];
+        let content = frame.pointer("/message/content").and_then(Value::as_array);
+        let mut saw_private = false;
+        for item in std::iter::once(block).chain(content.into_iter().flatten()) {
+            if private(item) {
+                saw_private = true;
+                let id = item["id"]
+                    .as_str()
+                    .filter(|id| !id.is_empty() && id.len() <= 512)
+                    .ok_or_else(|| {
+                        ProviderError::Protocol("invalid Claude question tool ID".into())
+                    })?;
+                self.claude_remember_question(id)?;
+            }
+        }
+        if saw_private {
+            return Ok(true);
+        }
+        if kind == "stream_event" && frame["event"]["delta"]["type"] == "input_json_delta" {
+            // The complete non-private tool input is carried by the assistant block.
+            return Ok(true);
+        }
+        for item in std::iter::once(block).chain(content.into_iter().flatten()) {
+            if item["type"] == "tool_result"
+                && item["tool_use_id"]
+                    .as_str()
+                    .is_some_and(|id| self.claude_private_tools.contains(id))
+            {
+                return Ok(true);
+            }
+        }
+        Ok(frame["parent_tool_use_id"]
+            .as_str()
+            .is_some_and(|id| self.claude_private_tools.contains(id)))
+    }
+
+    fn claude_remember_question(&mut self, id: &str) -> Result<(), ProviderError> {
+        if self.claude_private_tools.contains(id) {
+            return Ok(());
+        }
+        if self.claude_private_tools.len() >= MAX_CLAUDE_PRIVATE_TOOLS {
+            return Err(ProviderError::Protocol(
+                "too many Claude question tool IDs".into(),
+            ));
+        }
+        self.claude_private_tools.insert(id.into());
+        Ok(())
+    }
+
     fn claude(&mut self, frame: &Value, next: &mut Step) -> Result<Option<String>, ProviderError> {
         let kind = str_at(frame, &["/type"]).unwrap_or("unknown");
+        match kind {
+            "control_response" => {
+                if self.claude_init.is_some() && frame["response"]["request_id"] == CLAUDE_INIT_ID {
+                    if frame["response"]["subtype"] != "success" {
+                        return Err(ProviderError::Protocol(
+                            "Claude Code refused stream initialization".into(),
+                        ));
+                    }
+                    self.claude_init = None;
+                    next.writes.push(self.claude_user_frame());
+                }
+                return Ok(None);
+            }
+            "control_request" | "control_cancel_request" => {
+                if self.claude_interactive {
+                    if kind == "control_request"
+                        && frame["request"]["subtype"] == "can_use_tool"
+                        && frame["request"]["tool_name"] == "AskUserQuestion"
+                        && let Some(id) = frame["request"]["tool_use_id"]
+                            .as_str()
+                            .filter(|id| !id.is_empty() && id.len() <= 512)
+                    {
+                        self.claude_remember_question(id)?;
+                    }
+                    if let Some(response) = self.permissions.claude_control(frame)? {
+                        next.writes.push(response);
+                    }
+                }
+                return Ok(None);
+            }
+            kind if kind.starts_with("control_") => return Ok(None),
+            "result" if self.claude_init.is_some() => {
+                return Err(ProviderError::Protocol(
+                    "Claude Code ended before stream initialization".into(),
+                ));
+            }
+            _ => {}
+        }
+        if self.claude_interactive && self.claude_private_echo(frame, kind)? {
+            return Ok(None);
+        }
+
         let matched = background_jobs::matches_session(
             frame,
             "session_id",
@@ -851,9 +977,13 @@ impl Session {
                 next.terminal = Some(if success {
                     ProviderEvent::Completed
                 } else {
-                    let detail = str_at(frame, &["/errors/0"])
-                        .map(str::to_owned)
-                        .unwrap_or_else(|| message(frame, "Claude Code failed"));
+                    let detail = if self.claude_interactive {
+                        "Claude Code failed".into()
+                    } else {
+                        str_at(frame, &["/errors/0"])
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| message(frame, "Claude Code failed"))
+                    };
                     failure(detail)
                 });
             }
@@ -861,7 +991,8 @@ impl Session {
         }
         // Monitor bindings and task IDs are private to the current process.
         // Assistant text above still belongs to the conversation.
-        Ok((!job_metadata).then(|| kind.into()))
+        // A result may include raw permission denials and echoed tool input.
+        Ok((!job_metadata && !(self.claude_interactive && kind == "result")).then(|| kind.into()))
     }
 
     fn pi(&mut self, frame: &Value, next: &mut Step) -> Result<Option<String>, ProviderError> {
@@ -1061,5 +1192,93 @@ impl Session {
             prompt["images"] = json!(inline_images(&self.request.images));
         }
         next.writes.push(prompt);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::sync::mpsc;
+
+    #[test]
+    fn claude_interactive_stream_releases_input_only_after_matching_init() {
+        let request = || LaunchRequest::new(Provider::Claude, ".", "fixture question");
+        let mut one_shot = Session::new(request(), None, None);
+        assert!(one_shot.one_shot_input());
+        let user_frame = one_shot.initial().pop().unwrap();
+        assert_eq!(user_frame["type"], "user");
+
+        let (tx, _rx) = mpsc::channel(8);
+        let mut session = Session::new(
+            request(),
+            Some(PermissionListener::new(tx, Duration::from_secs(3))),
+            None,
+        );
+        assert!(!session.one_shot_input());
+        let init = session.initial().pop().unwrap();
+        assert_eq!(init["type"], "control_request");
+        assert_eq!(init["request"]["subtype"], "initialize");
+        assert!(session.claude_init_deadline().is_some());
+        let response = |id, subtype| {
+            json!({
+                "type": "control_response",
+                "response": {"request_id": id, "subtype": subtype, "response": {}}
+            })
+        };
+        let unrelated = session
+            .process(response("other-request", "success"))
+            .unwrap();
+        assert!(unrelated.events.is_empty() && unrelated.writes.is_empty());
+        let rejected = session
+            .process(response(CLAUDE_INIT_ID, "error"))
+            .err()
+            .unwrap();
+        assert_eq!(
+            rejected.to_string(),
+            "provider protocol: Claude Code refused stream initialization"
+        );
+        let accepted = session
+            .process(response(CLAUDE_INIT_ID, "success"))
+            .unwrap();
+        assert!(accepted.events.is_empty());
+        assert_eq!(accepted.writes, vec![user_frame]);
+        assert!(session.claude_init_deadline().is_none());
+        let replay = session
+            .process(response(CLAUDE_INIT_ID, "success"))
+            .unwrap();
+        assert!(replay.events.is_empty() && replay.writes.is_empty());
+    }
+
+    #[test]
+    fn claude_native_question_echoes_are_not_timeline_events() {
+        let (tx, _rx) = mpsc::channel(8);
+        let mut session = Session::new(
+            LaunchRequest::new(Provider::Claude, ".", "fixture"),
+            Some(PermissionListener::new(tx, Duration::from_secs(3))),
+            None,
+        );
+        let private = json!({"type":"tool_use","id":"private","name":"AskUserQuestion","input":{"questions":["secret"]}});
+        let result =
+            json!({"type":"tool_result","tool_use_id":"private","content":"secret answer"});
+        for frame in [
+            json!({"type":"assistant","message":{"content":[private]}}),
+            json!({"type":"stream_event","event":{"type":"content_block_delta",
+                "delta":{"type":"input_json_delta","partial_json":"secret"}}}),
+            json!({"type":"user","message":{"content":[result]},"tool_use_result":"secret"}),
+            json!({"type":"control_cancel_request","request_id":"unknown"}),
+        ] {
+            let next = session.process(frame).unwrap();
+            assert!(next.events.is_empty() && next.writes.is_empty());
+        }
+        let sample = session
+            .process(json!({"type":"assistant",
+            "message":{"content":[{"type":"text","text":"Public result"}]}}))
+            .unwrap();
+        assert!(
+            sample
+                .events
+                .iter()
+                .any(|event| matches!(event, ProviderEvent::Native { .. }))
+        );
     }
 }
