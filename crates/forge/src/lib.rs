@@ -9,7 +9,9 @@ mod repository_search;
 mod watch;
 pub use watch::{WatchAddress, WatchCheckState, WatchSnapshot, WatchStatus};
 
-pub use bridge::{ForgeAccess, ForgeBridge, ForgeConfig, ForgeHostConfig};
+pub use bridge::{
+    ForgeAccess, ForgeBridge, ForgeConfig, ForgeHostConfig, MergeOutcomeUnknown, PreparedMerge,
+};
 pub use model::{
     AuthState, ChangeRequest, Check, CheckStatus, ChecksStatus, Mergeable, MetadataEdit,
     ReviewDecision, SafeAction, State,

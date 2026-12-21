@@ -1,3 +1,7 @@
+#[path = "merge.rs"]
+mod merge;
+pub use merge::{MergeOutcomeUnknown, PreparedMerge};
+
 use crate::{
     AuthState, Forge, ForgeClient, GiteaWrite, Hosts, MetadataEdit, Repository, SafeAction, State,
     Tools, read,
