@@ -1,0 +1,265 @@
+#![cfg(unix)]
+
+#[path = "support/daemon_fixture.rs"]
+mod daemon_fixture;
+
+use anyhow::{Context, Result, ensure};
+use daemon_fixture::DaemonFixture;
+use pilsner_client::{Auth, Client};
+use pilsner_daemon::{
+    access::{AccessPolicy, Origin},
+    init_home, serve_with_policy,
+};
+use pilsner_host_links::Registry;
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::Path,
+    process::Command,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+use tokio::time::timeout;
+
+const SERVER: &str = "srv_paired_fixture";
+const PRIVATE: [&str; 6] = [
+    "fixture-password",
+    "unpublished-pairing-secret",
+    "dev_synthetic_private",
+    "ws://127.0.0.1:1/ws",
+    "private policy denial",
+    "private-key-fixture",
+];
+
+#[derive(Default)]
+struct Policy {
+    revoke: AtomicBool,
+    deny_list: AtomicBool,
+    deny_mutations: AtomicBool,
+    mutations: Mutex<Vec<Value>>,
+}
+
+impl AccessPolicy for Policy {
+    fn authorize(
+        &self,
+        _origin: Origin,
+        _: Option<&str>,
+        method: &str,
+        input: &Value,
+    ) -> Result<()> {
+        if method == "host.directory" {
+            ensure!(!self.revoke.load(Ordering::SeqCst), "private policy denial");
+        }
+        if method == "hosts.list.request" {
+            ensure!(
+                !self.deny_list.load(Ordering::SeqCst),
+                "private policy denial"
+            );
+        }
+        if matches!(method, "hosts.update.request" | "hosts.remove.request")
+            && !input["serverId"].is_null()
+        {
+            self.mutations.lock().unwrap().push(input.clone());
+            ensure!(
+                input == &json!({"serverId":SERVER}),
+                "unexpected policy input"
+            );
+            ensure!(
+                !self.deny_mutations.load(Ordering::SeqCst),
+                "private policy denial"
+            );
+        }
+        Ok(())
+    }
+}
+
+fn seed(path: &Path) -> Result<()> {
+    drop(Registry::open(path)?);
+    // The daemon crate has no direct SQLite dependency. Seed only the fixture's
+    // new registry; all reads and mutations under test still use the daemon.
+    let status = Command::new("python3")
+        .args(["-I", "-B", "-c", r#"
+import sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.execute("INSERT INTO hosts(id,relay,key,device_id,scope,secret,label,metadata) VALUES(?,?,?,?,?,?,?,?)",
+      ('srv_paired_fixture','ws://127.0.0.1:1/ws',b'private-key-fixture'.ljust(32, b'_'),'dev_synthetic_private',
+       'observe','unpublished-pairing-secret','Synthetic neighbor','{"old":"replace me"}'))
+"#])
+        .arg(path.join("registry.db"))
+        .status()
+        .context("seed synthetic registry using Python 3 sqlite3")?;
+    ensure!(status.success(), "could not seed fixture registry");
+    Ok(())
+}
+
+fn redacted(value: &Value) {
+    let raw = value.to_string();
+    for secret in PRIVATE {
+        assert!(!raw.contains(secret), "response exposed a private field");
+    }
+}
+
+async fn request(client: &mut Client, mut body: Value) -> Result<Value> {
+    let id = uuid::Uuid::new_v4().to_string();
+    body["requestId"] = json!(id);
+    client.send_session(body).await?;
+    timeout(Duration::from_secs(8), async {
+        loop {
+            let envelope = client.recv().await?;
+            redacted(&envelope);
+            if envelope["message"]["payload"]["requestId"] == id {
+                return Ok(envelope["message"].clone());
+            }
+        }
+    })
+    .await?
+}
+
+fn refused(frame: &Value, kind: &str, code: Option<&str>) {
+    assert_eq!(frame["type"], "rpc_error");
+    let body = &frame["payload"];
+    assert_eq!(body["requestType"], kind);
+    if let Some(code) = code {
+        assert_eq!(body["code"], code);
+    }
+    assert!(body.get("directory").is_none() && body.get("host").is_none());
+    let encoded = frame.to_string();
+    assert!(!encoded.contains("Synthetic neighbor") && !encoded.contains("Renamed neighbor"));
+}
+
+#[tokio::test]
+async fn paired_hosts_owner_policy_and_socket_observation_revocation() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let home = dir.path().join("home");
+    init_home(&home)?;
+    let registry = home.join("identities/links");
+    fs::create_dir_all(registry.parent().unwrap())?;
+    seed(&registry)?;
+    let password_file = dir.path().join("password");
+    fs::write(&password_file, PRIVATE[0])?;
+    let providers = ["claude", "codex", "copilot", "omp", "opencode", "pi"]
+        .into_iter()
+        .map(|id| (id.to_owned(), json!({"disabled":true,"probe":false})))
+        .collect::<serde_json::Map<_, _>>();
+    fs::write(
+        home.join("config.json"),
+        serde_json::to_vec(&json!({
+            "listen":"127.0.0.1:0","passwordFile":password_file,"providers":providers
+        }))?,
+    )?;
+    let policy = Arc::new(Policy::default());
+    let daemon = DaemonFixture::start(
+        &home,
+        serve_with_policy(home.clone(), None, None, policy.clone()),
+    )
+    .await?;
+    let url = format!("ws://{}/ws", daemon.endpoint.listen);
+    let token = fs::read_to_string(home.join("runtime/local-credential"))?;
+    let mut owner = Client::connect(&url, Auth::Local(token.clone())).await?;
+    let mut visitor = Client::connect(&url, Auth::Password(PRIVATE[0].into())).await?;
+    let mut observer = Client::connect(&url, Auth::Local(token.clone())).await?;
+    let mut sibling = Client::connect(&url, Auth::Local(token.clone())).await?;
+    policy.deny_list.store(true, Ordering::SeqCst);
+    let blocked = Client::connect(&url, Auth::Local(token.clone())).await?;
+    policy.deny_list.store(false, Ordering::SeqCst);
+    assert_eq!(owner.info["features"]["pilsnerPairedHosts"], true);
+    for client in [&visitor, &blocked] {
+        assert_ne!(client.info["features"]["pilsnerPairedHosts"], true);
+    }
+    let list = json!({"type":"hosts.list.request"});
+    let observe = json!({"type":"hosts.list.request","observe":true});
+    let listed = request(&mut owner, list.clone()).await?;
+    assert_eq!(listed["type"], "hosts.list.response");
+    assert!(listed["payload"].get("subscriptionId").is_none());
+    let hosts = listed["payload"]["directory"]["hosts"].as_array().unwrap();
+    assert_eq!(hosts.len(), 1);
+    assert_eq!(hosts[0]["serverId"], SERVER);
+    assert_eq!(hosts[0]["metadata"], json!({"old":"replace me"}));
+    let id = hosts[0]["registrationId"].as_str().unwrap();
+    assert_ne!(id, SERVER);
+    let update = json!({"type":"hosts.update.request","registrationId":id,
+        "patch":{"label":"Renamed neighbor","metadata":{"region":"fixture"},"enabled":false}});
+    let remove = json!({"type":"hosts.remove.request","registrationId":id});
+    let file = registry.join("registry.db");
+    let before = fs::read(&file)?;
+    for body in [&observe, &update, &remove] {
+        refused(
+            &request(&mut visitor, body.clone()).await?,
+            body["type"].as_str().unwrap(),
+            Some("forbidden"),
+        );
+    }
+    policy.deny_mutations.store(true, Ordering::SeqCst);
+    for body in [&update, &remove] {
+        refused(
+            &request(&mut owner, body.clone()).await?,
+            body["type"].as_str().unwrap(),
+            Some("forbidden"),
+        );
+    }
+    assert_eq!(fs::read(&file)?, before);
+    assert_eq!(
+        *policy.mutations.lock().unwrap(),
+        [json!({"serverId":SERVER}), json!({"serverId":SERVER})]
+    );
+    for body in [
+        json!({"type":"hosts.add.request","input":{"connection":PRIVATE[1]}}),
+        json!({"type":"hosts.route.open.request","serverId":SERVER,"scopeId":"fixture"}),
+        json!({"type":"hosts.link.open.request","channelId":"fixture"}),
+    ] {
+        let kind = body["type"].as_str().unwrap().to_owned();
+        refused(&request(&mut owner, body).await?, &kind, None);
+    }
+    assert_eq!(fs::read(&file)?, before);
+
+    let sub = |frame: &Value| {
+        frame["payload"]["subscriptionId"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let subscription = sub(&request(&mut observer, observe.clone()).await?);
+    let other = sub(&request(&mut sibling, observe).await?);
+    assert_ne!(subscription, other);
+    let released = request(
+        &mut sibling,
+        json!({"type":"subscription.release.request","subscriptionId":other}),
+    )
+    .await?;
+    assert_eq!(released["type"], "subscription.release.response");
+    policy.deny_mutations.store(false, Ordering::SeqCst);
+    let updated = request(&mut owner, update).await?;
+    assert_eq!(updated["type"], "hosts.update.response");
+    assert_eq!(
+        updated["payload"]["host"]["metadata"],
+        json!({"region":"fixture"})
+    );
+    assert_eq!(updated["payload"]["host"]["enabled"], false);
+    let change = timeout(Duration::from_secs(8), observer.recv()).await??;
+    redacted(&change);
+    assert_eq!(change["message"]["type"], "hosts.changed");
+    assert_eq!(change["message"]["payload"]["subscriptionId"], subscription);
+    assert_eq!(
+        change["message"]["payload"]["directory"]["hosts"][0],
+        updated["payload"]["host"]
+    );
+
+    policy.revoke.store(true, Ordering::SeqCst);
+    let closed = timeout(Duration::from_secs(8), observer.recv()).await?;
+    assert!(closed.is_err(), "revoked observation remained connected");
+    for socket in [&mut owner, &mut sibling] {
+        refused(
+            &request(socket, list.clone()).await?,
+            "hosts.list.request",
+            Some("forbidden"),
+        );
+    }
+    policy.revoke.store(false, Ordering::SeqCst);
+    let removed = request(&mut owner, remove).await?;
+    assert_eq!(removed["type"], "hosts.remove.response");
+    assert!(Registry::summaries(&registry)?.is_empty());
+    daemon.stop(&mut owner).await
+}
