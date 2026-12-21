@@ -108,9 +108,31 @@ pub(super) async fn reply(host: &Host, principal: &Principal, request: &Value) -
             "providers":providers,
         }),
     );
+    #[cfg(unix)]
     if host.supervisor.is_some() && principal.origin == crate::access::Origin::Local {
-        // This supervisor only replaces a worker after positive drain confirmation.
-        status["message"]["payload"]["terminalCleanupUnconfirmed"] = json!([]);
+        let home = host.home.clone();
+        let pending = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+            let runtime = crate::config_home::Home::open(&home)?
+                .and_then(|h| h.runtime().transpose())
+                .transpose()?
+                .ok_or_else(|| anyhow::anyhow!("missing runtime"))?;
+            runtime.pending_drain()
+        })
+        .await;
+        status["message"]["payload"]["terminalCleanupUnconfirmed"] = match pending {
+            Ok(Ok(None)) => json!([]),
+            Ok(Ok(Some(receipt))) => json!([{
+                "pid":receipt.pid, "role":"terminal-worker",
+                "reason":"unconfirmed", "detail":"Worker exit was not confirmed.",
+            }]),
+            _ => {
+                return error(
+                    request,
+                    "terminal_cleanup_unconfirmed",
+                    "Cannot verify terminal cleanup state.",
+                );
+            }
+        };
     }
     status
 }

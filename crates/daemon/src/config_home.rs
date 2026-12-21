@@ -12,6 +12,7 @@ use std::{
 };
 
 const CONFIG: &str = "config.json";
+const DRAIN: &str = "terminal-drain.json";
 #[cfg(target_os = "linux")]
 const SKILLS: &str = "skills.json";
 const MAX_CONFIG: u64 = 1024 * 1024;
@@ -104,27 +105,7 @@ impl Home {
     }
 
     fn publish(&self, destination: &str, bytes: &[u8]) -> Result<()> {
-        let name = format!(".config-{}.tmp", uuid::Uuid::new_v4());
-        let mut file = File::from(fs::openat(
-            &self.0,
-            name.as_str(),
-            OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::CREATE | OFlags::EXCL,
-            Mode::RUSR | Mode::WUSR,
-        )?);
-        let staged = (|| -> Result<()> {
-            fs::fchmod(&file, Mode::RUSR | Mode::WUSR)?;
-            file.write_all(bytes)?;
-            file.sync_all()?;
-            fs::renameat(&self.0, name.as_str(), &self.0, destination)?;
-            Ok(())
-        })();
-        if staged.is_err() {
-            let _ = fs::unlinkat(&self.0, name.as_str(), AtFlags::empty());
-        }
-        staged?;
-        File::from(self.0.try_clone()?)
-            .sync_all()
-            .context("Configuration was saved, but could not be synced to disk.")
+        publish(&self.0, destination, bytes)
     }
 
     pub fn runtime(&self) -> Result<Option<Runtime>> {
@@ -138,9 +119,70 @@ impl Home {
     }
 }
 
+fn publish(dir: &OwnedFd, destination: &str, bytes: &[u8]) -> Result<()> {
+    let name = format!(".config-{}.tmp", uuid::Uuid::new_v4());
+    let mut file = File::from(fs::openat(
+        dir,
+        name.as_str(),
+        OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::CREATE | OFlags::EXCL,
+        Mode::RUSR | Mode::WUSR,
+    )?);
+    let staged = (|| -> Result<()> {
+        fs::fchmod(&file, Mode::RUSR | Mode::WUSR)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        fs::renameat(dir, name.as_str(), dir, destination)?;
+        Ok(())
+    })();
+    if staged.is_err() {
+        let _ = fs::unlinkat(dir, name.as_str(), AtFlags::empty());
+    }
+    staged?;
+    File::from(dir.try_clone()?)
+        .sync_all()
+        .context("Private state was saved, but could not be synced to disk.")
+}
+
 pub struct Runtime(OwnedFd);
 
+#[derive(serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DrainReceipt {
+    pub pid: u32,
+    pub generation: String,
+}
+
 impl Runtime {
+    pub(crate) fn pending_drain(&self) -> Result<Option<DrainReceipt>> {
+        let Some(bytes) = read(&self.0, DRAIN, MAX_RUNTIME, true)? else {
+            return Ok(None);
+        };
+        let value: DrainReceipt = serde_json::from_slice(&bytes)?;
+        ensure!(
+            value.pid > 0
+                && value.generation.len() == 16
+                && value.generation.bytes().all(|c| c.is_ascii_hexdigit())
+        );
+        Ok(Some(value))
+    }
+
+    pub(crate) fn begin_drain(&self, receipt: &DrainReceipt) -> Result<()> {
+        match self.pending_drain()? {
+            None => publish(&self.0, DRAIN, &serde_json::to_vec(receipt)?),
+            Some(prior) => {
+                ensure!(&prior == receipt, "unconfirmed previous worker");
+                Ok(())
+            }
+        }
+    }
+
+    pub(crate) fn confirm_drain(&self, receipt: &DrainReceipt) -> Result<()> {
+        ensure!(self.pending_drain()?.as_ref() == Some(receipt));
+        fs::unlinkat(&self.0, DRAIN, AtFlags::empty())?;
+        fs::fsync(&self.0)?;
+        Ok(())
+    }
+
     pub fn is_owned(&self) -> Result<bool> {
         let Some(lock) = regular_file(&self.0, "host.lock", false)? else {
             return Ok(false);

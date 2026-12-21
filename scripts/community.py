@@ -55,6 +55,7 @@ ALLOW = [
     "tests/legacy_pr_worktree_journey.py", "tests/background_work_journey.py",
     "tests/provider_jobs_journey.py", "tests/provider_jobs_peer.py",
     "tests/daemon_shutdown_journey.py", "tests/daemon_restart_journey.py",
+    "tests/terminal_drain_recovery_journey.py", "tests/terminal_service_drain_journey.py",
     "tests/close_items_journey.py",
     "tests/workspace_heartbeat_journey.py", "tests/script_tunnel_journey.py",
     "tests/tunnel_exposure_journey.py",

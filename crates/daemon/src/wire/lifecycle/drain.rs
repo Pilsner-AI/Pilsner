@@ -1,5 +1,6 @@
 //! Keep a worker generation stable while checking and committing an explicit drain.
 use super::{Host, Principal, RESTART, SHUTDOWN, owner};
+use crate::config_home::{DrainReceipt, Home};
 use anyhow::{Context, Result, ensure};
 use pilsner_terminal::{TerminalClient, WorkerDescriptor};
 use serde_json::{Value, json};
@@ -98,21 +99,44 @@ pub(super) async fn close<'a>(
     let _scripts = h.script_ports.try_lock().map_err(|_| Unavailable)?;
     let admission = h.terminal_admission.try_write().map_err(|_| Unavailable)?;
     let runtime = h.home.join("runtime");
-    let (registration, descriptor) = tokio::task::spawn_blocking(move || -> Result<_> {
-        let registration = Publication::reserve(runtime)?;
-        let worker = registration.inspect()?;
-        Ok((registration, worker))
-    })
-    .await
-    .map_err(|_| Unavailable)?
-    .map_err(|_| Unavailable)?;
+    let (registration, descriptor, storage, prior) =
+        tokio::task::spawn_blocking(move || -> Result<_> {
+            let storage = Home::open(runtime.parent().context("missing home")?)?
+                .context("missing home")?
+                .runtime()?
+                .context("missing runtime")?;
+            let registration = Publication::reserve(runtime)?;
+            let worker = registration.inspect()?;
+            let prior = storage.pending_drain()?;
+            Ok((registration, worker, storage, prior))
+        })
+        .await
+        .map_err(|_| Unavailable)?
+        .map_err(|_| Unavailable)?;
     let guard = Guard {
         _admission: admission,
         _registration: registration,
     };
     let Some(descriptor) = descriptor else {
-        return Ok(guard);
+        return if prior.is_some() {
+            Err(Unconfirmed)
+        } else {
+            Ok(guard)
+        };
     };
+    let generation = Path::new(&descriptor.endpoint)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .and_then(|n| n.strip_prefix("p-"))
+        .filter(|id| id.len() == 16 && id.bytes().all(|c| c.is_ascii_hexdigit()))
+        .ok_or(Unavailable)?;
+    let receipt = DrainReceipt {
+        pid: descriptor.pid,
+        generation: generation.to_owned(),
+    };
+    if prior.as_ref().is_some_and(|previous| previous != &receipt) {
+        return Err(Unconfirmed);
+    }
     let prepared = async {
         let client = TerminalClient::connect(descriptor).await?;
         let drain = client.prepare_drain().await?;
@@ -125,8 +149,17 @@ pub(super) async fn close<'a>(
         .await
         .map_err(|_| Unavailable)?
         .map_err(|_| Unavailable)?;
+    // Only a positive reply for this generation may clear the receipt. A
+    // reconnect or daemon restart must never implicitly repeat a commit.
+    let (storage, receipt) = tokio::task::spawn_blocking(move || -> Result<_> {
+        storage.begin_drain(&receipt)?;
+        Ok((storage, receipt))
+    })
+    .await
+    .map_err(|_| Unconfirmed)?
+    .map_err(|_| Unconfirmed)?;
     if !allowed() {
-        return Err(Unavailable);
+        return Err(Unconfirmed);
     }
     let scripts = drain.scripts.clone();
     timeout(Duration::from_secs(10), drain.commit())
@@ -158,5 +191,9 @@ pub(super) async fn close<'a>(
         }
         sleep(Duration::from_millis(20)).await;
     }
+    tokio::task::spawn_blocking(move || storage.confirm_drain(&receipt))
+        .await
+        .map_err(|_| Unconfirmed)?
+        .map_err(|_| Unconfirmed)?;
     Ok(guard)
 }
