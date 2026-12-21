@@ -40,6 +40,7 @@ fn request_key(
     workspace: Option<&str>,
     agent: Option<&str>,
 ) -> Result<String, &'static str> {
+    let paired_send = actions::is_paired_send(name, input);
     if keyed(name)
         && let Some(key) = input
             .as_object_mut()
@@ -52,15 +53,24 @@ fn request_key(
                     && key.trim() == *key
                     && key.len() <= 128
                     && !key.chars().any(char::is_control)
+                    && (!paired_send || workspaces::valid_paired_id(key))
             })
             .ok_or("invalid idempotency key")?;
         // The operation's body is checked by its durable host receipt. Do not
         // hash it into the key: a changed body must conflict, not run again.
-        let scope = json!([name, workspace, agent, key]).to_string();
+        let domain = if paired_send {
+            "paired-send-agent-prompt"
+        } else {
+            name
+        };
+        let scope = json!([domain, workspace, agent, key]).to_string();
         return Ok(format!(
             "mcp-v1-{}",
             base16ct::lower::encode_string(&Sha256::digest(scope))
         ));
+    }
+    if paired_send {
+        return Err("idempotencyKey is required for a paired prompt");
     }
     Ok(format!("mcp-{}", Uuid::new_v4().simple()))
 }
@@ -73,6 +83,18 @@ impl Call {
         agent: Option<&str>,
     ) -> Result<Self, &'static str> {
         let key = request_key(name, &mut input, workspace, agent)?;
+        if actions::is_paired_send(name, &input) {
+            if workspace.is_some() || agent.is_some() {
+                return Err("paired prompts are unavailable in a launch scope");
+            }
+            let (method, args) = actions::prepare_paired(input)?;
+            return Ok(Self {
+                method,
+                args,
+                key,
+                reply: Reply::Direct,
+            });
+        }
         if workspaces::allows_paired(name) && input.get("serverId").is_some() {
             if workspace.is_some() || agent.is_some() {
                 return Err("paired host reads are unavailable in a launch scope");
@@ -427,5 +449,112 @@ mod tests {
         );
         assert_eq!(activity["annotations"]["openWorldHint"], true);
         assert_eq!(activity["annotations"]["readOnlyHint"], true);
+    }
+    #[test]
+    fn paired_prompt_requires_explicit_queue_and_has_a_distinct_retry_domain() {
+        let input = json!({"serverId":"srv_fixture","agentId":"AGT_Exact","prompt":"  keep\nspaces  ",
+                           "idempotencyKey":"stable_1","activeTurnBehavior":"queue","notifyOnFinish":false});
+        let call = Call::prepare("send_agent_prompt", input.clone(), None, None).unwrap();
+        assert_eq!(call.method, "mcp.host.queue");
+        assert_eq!(
+            call.args,
+            json!({"serverId":"srv_fixture","agentId":"AGT_Exact",
+            "prompt":"  keep\nspaces  ","activeTurnBehavior":"queue"})
+        );
+        assert!(call.key.starts_with("mcp-v1-") && call.key.len() == 71);
+        let mut different = input.clone();
+        different["prompt"] = json!("changed");
+        different["serverId"] = json!("srv_other");
+        different["agentId"] = json!("agt_other");
+        assert_eq!(
+            Call::prepare("send_agent_prompt", different, None, None)
+                .unwrap()
+                .key,
+            call.key
+        );
+        let mut local = input;
+        local.as_object_mut().unwrap().remove("serverId");
+        let local = Call::prepare("send_agent_prompt", local, None, None).unwrap();
+        assert_eq!(local.method, "mcp.agent.send");
+        assert_ne!(local.key, call.key);
+        let receipt = json!({"success":true,"serverId":"srv_fixture","agentId":"AGT_Exact",
+                             "deliveryStatus":"queued","messageId":"msg","activeTurnBehavior":"queue",
+                             "guidance":"Use get_agent_status to check the turn."});
+        assert_eq!(
+            call.render(receipt.clone(), true).unwrap()["structuredContent"],
+            receipt
+        );
+    }
+
+    #[test]
+    fn paired_prompt_rejects_unbounded_or_ambiguous_authority() {
+        let valid = json!({"serverId":"srv_fixture","agentId":"agt_fixture","prompt":"fixture",
+                           "idempotencyKey":"stable-1","activeTurnBehavior":"queue"});
+        for name in ["idempotencyKey", "activeTurnBehavior", "prompt", "agentId"] {
+            let mut missing = valid.clone();
+            missing.as_object_mut().unwrap().remove(name);
+            assert!(
+                Call::prepare("send_agent_prompt", missing, None, None).is_err(),
+                "{name}"
+            );
+        }
+        for (field, value) in [
+            ("serverId", Value::Null),
+            ("serverId", json!(" srv_fixture")),
+            ("agentId", json!("agt/foreign")),
+            ("agentId", json!("agt_fixture ")),
+            ("agentId", json!("a".repeat(129))),
+            ("idempotencyKey", json!("other/key")),
+            ("idempotencyKey", json!("a".repeat(129))),
+            ("idempotencyKey", json!(" stable")),
+            ("activeTurnBehavior", json!("steer")),
+            ("activeTurnBehavior", json!("interrupt")),
+            ("prompt", json!(" \n ")),
+            ("prompt", json!("fixture\0")),
+            ("prompt", json!("\u{00e9}".repeat(6145))),
+            ("sessionMode", json!("direct")),
+            ("notifyOnFinish", json!(true)),
+            ("notifyOnFinish", Value::Null),
+        ] {
+            let mut bad = valid.clone();
+            bad[field] = value;
+            assert!(
+                Call::prepare("send_agent_prompt", bad, None, None).is_err(),
+                "{field}"
+            );
+        }
+        let mut edge = valid.clone();
+        edge["prompt"] = json!("\u{00e9}".repeat(6144));
+        assert!(Call::prepare("send_agent_prompt", edge, None, None).is_ok());
+        for (workspace, agent) in [(Some("ws"), None), (None, Some("agent"))] {
+            assert!(Call::prepare("send_agent_prompt", valid.clone(), workspace, agent).is_err());
+        }
+        for tool in ["cancel_agent", "kill_agent", "archive_agent"] {
+            assert!(
+                Call::prepare(
+                    tool,
+                    json!({"serverId":"srv_fixture","agentId":"agt_fixture"}),
+                    None,
+                    None
+                )
+                .is_err()
+            );
+        }
+        let definitions = tools::definitions(false);
+        let send = definitions["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["name"] == "send_agent_prompt")
+            .unwrap();
+        assert_eq!(
+            send["inputSchema"]["then"]["required"],
+            json!(["idempotencyKey", "activeTurnBehavior"])
+        );
+        assert_eq!(send["outputSchema"]["else"]["required"], json!(["status"]));
+        assert_eq!(
+            send["outputSchema"]["then"]["not"]["required"],
+            json!(["status"])
+        );
     }
 }

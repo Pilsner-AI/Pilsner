@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 const ID_LIMIT: usize = 256;
 const MODE_ID_LIMIT: usize = 512;
 const PROMPT_LIMIT: usize = 32 * 1024;
+const PAIRED_PROMPT_LIMIT: usize = 12 * 1024;
 const BEHAVIORS: &[&str] = &["queue", "steer", "interrupt"];
 
 const TOOLS: &[(&str, &str, &str, &str)] = &[
@@ -10,7 +11,7 @@ const TOOLS: &[(&str, &str, &str, &str)] = &[
         "send_agent_prompt",
         "mcp.agent.send",
         "Send agent prompt",
-        "Send a prompt to an existing agent on this host. Returns a delivery receipt; use get_agent_status to check on the turn.",
+        "Send a prompt to an existing agent. With an exact paired serverId and Interact access, explicitly queue the prompt using a retry key. Returns a delivery receipt; use get_agent_status to check on the turn.",
     ),
     (
         "cancel_agent",
@@ -67,7 +68,27 @@ pub(super) fn definitions() -> Vec<Value> {
                         "guidance":{"type":"string"}
                     }).as_object().unwrap().clone(),
                 );
-                output["required"] = json!(["success", "status"]);
+                input["properties"]["serverId"] = super::workspaces::paired_selector_schema();
+                input["if"] = json!({"required":["serverId"]});
+                input["then"] = json!({
+                    "required":["idempotencyKey","activeTurnBehavior"],
+                    "properties":{
+                        "agentId":{"pattern":"^[A-Za-z0-9_-]{1,128}$"},
+                        "prompt":{"maxLength":PAIRED_PROMPT_LIMIT},
+                        "idempotencyKey":{"pattern":"^[A-Za-z0-9_-]{1,128}$"},
+                        "activeTurnBehavior":{"const":"queue"}, "notifyOnFinish":{"const":false}
+                    },
+                    "not":{"required":["sessionMode"]}
+                });
+                output["properties"]["serverId"] = json!({"type":"string"});
+                output["properties"]["agentId"] = json!({"type":"string"});
+                output["if"] = json!({"required":["serverId"]});
+                output["then"] = json!({
+                    "required":["agentId","deliveryStatus","messageId","activeTurnBehavior","guidance"],
+                    "properties":{"activeTurnBehavior":{"const":"queue"}},
+                    "not":{"required":["status"]}
+                });
+                output["else"] = json!({"required":["status"]});
             }
             json!({"name":name,"title":title,"description":description,"inputSchema":input,
                 "outputSchema":output,"annotations":{"readOnlyHint":false,"destructiveHint":true,
@@ -134,6 +155,43 @@ pub(super) fn prepare(
         }
     }
     Ok((rpc, request))
+}
+
+pub(super) fn is_paired_send(name: &str, input: &Value) -> bool {
+    name == "send_agent_prompt" && input.get("serverId").is_some()
+}
+
+pub(super) fn prepare_paired(args: Value) -> Result<(&'static str, Value), &'static str> {
+    let fields = args.as_object().ok_or("arguments must be an object")?;
+    for (key, value) in fields {
+        match key.as_str() {
+            "serverId" | "agentId"
+                if value
+                    .as_str()
+                    .is_some_and(super::workspaces::valid_paired_id) => {}
+            "prompt"
+                if value.as_str().is_some_and(|prompt| {
+                    !prompt.trim().is_empty()
+                        && prompt.len() <= PAIRED_PROMPT_LIMIT
+                        && !prompt.contains('\0')
+                }) => {}
+            "activeTurnBehavior" if value == "queue" => {}
+            "notifyOnFinish" if value == false => {}
+            _ => return Err("invalid paired prompt argument"),
+        }
+    }
+    if ["serverId", "agentId", "prompt", "activeTurnBehavior"]
+        .iter()
+        .any(|key| !fields.contains_key(*key))
+    {
+        return Err("paired prompts require serverId, agentId, prompt and explicit queue behavior");
+    }
+    Ok((
+        "mcp.host.queue",
+        json!({
+            "serverId":args["serverId"],"agentId":args["agentId"],"prompt":args["prompt"],"activeTurnBehavior":"queue"
+        }),
+    ))
 }
 
 fn valid_id(id: &str) -> bool {

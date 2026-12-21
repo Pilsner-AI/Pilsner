@@ -23,6 +23,14 @@ pub(super) fn allows_paired(name: &str) -> bool {
     )
 }
 
+pub(super) fn valid_paired_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= MAX_SERVER_ID
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+}
+
 pub(super) fn paired_selector_schema() -> Value {
     json!({
         "type":"string","minLength":1,"maxLength":MAX_SERVER_ID,
@@ -300,13 +308,7 @@ pub(super) fn prepare_paired(
         .ok_or("serverId is required for a paired host read")?;
     let server_id = selector
         .as_str()
-        .filter(|id| {
-            !id.is_empty()
-                && id.len() <= MAX_SERVER_ID
-                && id
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
-        })
+        .filter(|id| valid_paired_id(id))
         .ok_or("invalid serverId")?;
     if input.get("archived").is_some() || input.get("labels").is_some() {
         return Err("paired host reads do not support archived or label filters");
