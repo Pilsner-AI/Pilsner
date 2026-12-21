@@ -156,18 +156,30 @@ async fn claim_with(app: &Router, worker: &NewCredential, capabilities: &[&str])
 }
 
 async fn report(app: &Router, worker: &NewCredential, job: &Job, status: &str) -> StatusCode {
+    worker_report(
+        app,
+        worker,
+        &job.run_id,
+        json!({
+            "lease_token":job.lease_token,"status":status,"session_available":false,
+        }),
+    )
+    .await
+}
+
+async fn worker_report(
+    app: &Router,
+    worker: &NewCredential,
+    job_id: &str,
+    body: Value,
+) -> StatusCode {
     app.clone()
         .oneshot(
-            Request::post(format!("/v1/workers/{}/runs/{}", worker.id, job.run_id))
+            Request::post(format!("/v1/workers/{}/runs/{job_id}", worker.id))
                 .header(header::AUTHORIZATION, format!("Bearer {}", worker.token))
                 .header(header::CONTENT_TYPE, "application/json")
                 .header("x-pilsner-project-binding", "1")
-                .body(Body::from(
-                    json!({
-                        "lease_token":job.lease_token,"status":status,"session_available":false,
-                    })
-                    .to_string(),
-                ))
+                .body(Body::from(body.to_string()))
                 .unwrap(),
         )
         .await
@@ -1535,6 +1547,224 @@ async fn postgres_manual_sequence_preserves_receipt_and_runs_steps_in_order() {
         },
     )
     .await;
+}
+
+async fn assert_manual_sequence_grant_loss(open: impl Fn() -> Store) {
+    const ARCHIVE: &str = "ws_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    const FIRST_AGENT: &str = "agt_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const NEXT_AGENT: &str = "agt_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let temp = tempfile::tempdir().unwrap();
+    let org = format!("project-sequence-grants-{}", uuid::Uuid::new_v4().simple());
+    let store = open();
+    store.create_org(&org, &org).unwrap();
+    let configure = store
+        .issue_key(&org, vec!["configure".into()])
+        .unwrap()
+        .token;
+    let dispatch = store
+        .issue_key(&org, vec!["runs:dispatch".into()])
+        .unwrap()
+        .token;
+    let primary = store
+        .enroll(&org, "primary", [WORKSPACE.into()].into())
+        .unwrap();
+    let secondary = store
+        .enroll(&org, "secondary", [ARCHIVE.into()].into())
+        .unwrap();
+    let app = |archive: bool| {
+        let path = temp
+            .path()
+            .join(if archive { "full.json" } else { "revoked.json" });
+        let mut environments = json!({
+            "runner":{"daemon":"primary","cwd":"/workspace/payments","workspaceId":WORKSPACE,"providers":["codex"]},
+        });
+        if archive {
+            environments["archive"] = json!({
+                "daemon":"secondary","cwd":"/workspace/archive","workspaceId":ARCHIVE,"providers":["claude"],
+            });
+        }
+        std::fs::write(
+            &path,
+            json!({"version":1,"projects":[{
+                "organization":org,"projectSlug":PROJECT,"environments":environments,
+            }]})
+            .to_string(),
+        )
+        .unwrap();
+        router_with_project_grants(
+            AppState {
+                store: open(),
+                integration: None,
+            },
+            NativeIngress::default(),
+            ProjectGrants::open(&path).unwrap(),
+        )
+    };
+    let hub = app(true);
+    let revoked = app(false);
+    let revision = install_reply(
+        request(
+            &hub,
+            INSTALL,
+            &configure,
+            Some(bundle(ROUTED_HUB, SEQUENCE_FLOW)),
+        )
+        .await,
+        1,
+    );
+    assert!(claim(&hub, &primary).await.is_none());
+    assert!(claim(&hub, &secondary).await.is_none());
+
+    for remove_before_success in [true, false] {
+        let label = if remove_before_success {
+            "future-grant-loss"
+        } else {
+            "active-grant-loss"
+        };
+        let mut body = manual(&revision["versionId"], label);
+        body["input"] = json!({"stage":"test"});
+        let accepted = request(&hub, MANUAL, &dispatch, Some(body.clone())).await;
+        assert_eq!(accepted.0, StatusCode::OK, "{label}: {:?}", accepted.1);
+        assert_eq!(accepted.1["workflowStatus"], "running");
+        let parent = accepted.1["triggerRunId"].as_str().unwrap();
+        let first = claim(&hub, &primary).await.unwrap();
+
+        let completion = json!({
+            "lease_token":first.lease_token,"status":"succeeded",
+            "agent_id":FIRST_AGENT,"session_available":true,
+        });
+        assert_eq!(
+            worker_report(&hub, &secondary, &first.run_id, completion.clone()).await,
+            StatusCode::NOT_FOUND,
+            "{label}: wrong worker"
+        );
+        assert_eq!(
+            worker_report(&hub, &primary, parent, completion.clone()).await,
+            StatusCode::NOT_FOUND,
+            "{label}: public run is not a job ID"
+        );
+        assert!(claim(&hub, &secondary).await.is_none());
+        assert_eq!(
+            request(&hub, MANUAL, &dispatch, Some(body.clone())).await,
+            accepted
+        );
+
+        let completion_app = if remove_before_success {
+            &revoked
+        } else {
+            &hub
+        };
+        assert_eq!(
+            worker_report(completion_app, &primary, &first.run_id, completion.clone()).await,
+            StatusCode::NO_CONTENT,
+            "{label}: legitimate predecessor completion"
+        );
+        if remove_before_success {
+            assert!(
+                claim(&hub, &secondary).await.is_none(),
+                "{label}: unauthorized successor"
+            );
+        } else {
+            let next = claim(&hub, &secondary).await.unwrap();
+            assert_eq!(next.workspace, ARCHIVE);
+            assert_eq!(next.prompt, "review test");
+            assert!(next.agent_id.is_none());
+            let mut running = json!({
+                "lease_token":next.lease_token,"status":"running",
+                "agent_id":NEXT_AGENT,"session_available":false,
+            });
+            assert_eq!(
+                worker_report(&hub, &secondary, &next.run_id, running.clone()).await,
+                StatusCode::NO_CONTENT,
+                "{label}: bind successor agent"
+            );
+            assert_eq!(
+                worker_report(&hub, &primary, &first.run_id, completion.clone()).await,
+                StatusCode::NO_CONTENT,
+                "{label}: exact predecessor replay"
+            );
+            let mut changed = completion.clone();
+            changed["agent_id"] = json!(NEXT_AGENT);
+            assert_eq!(
+                worker_report(&hub, &primary, &first.run_id, changed).await,
+                StatusCode::CONFLICT,
+                "{label}: altered predecessor replay"
+            );
+            assert_eq!(
+                worker_report(&hub, &secondary, &next.run_id, running.clone()).await,
+                StatusCode::NO_CONTENT,
+                "{label}: successor agent must remain bound"
+            );
+            assert_eq!(
+                worker_report(&revoked, &secondary, &next.run_id, running.clone()).await,
+                StatusCode::FORBIDDEN,
+                "{label}: revoked running lease"
+            );
+            running["status"] = json!("succeeded");
+            assert_eq!(
+                worker_report(&hub, &secondary, &next.run_id, running).await,
+                StatusCode::CONFLICT,
+                "{label}: restoring grants must not reopen the lease"
+            );
+        }
+
+        let failed = request(&hub, MANUAL, &dispatch, Some(body.clone())).await;
+        assert_eq!(failed.0, StatusCode::OK, "{label}: {:?}", failed.1);
+        same_sequence_receipt(&failed.1, &accepted.1);
+        assert_eq!(failed.1["workflowStatus"], "failed", "{label}");
+        assert_eq!(
+            worker_report(&hub, &primary, &first.run_id, completion).await,
+            StatusCode::NO_CONTENT,
+            "{label}: exact terminal replay"
+        );
+        assert_eq!(request(&hub, MANUAL, &dispatch, Some(body)).await, failed);
+        assert!(claim(&hub, &primary).await.is_none());
+        assert!(claim(&hub, &secondary).await.is_none());
+    }
+
+    // The ninth rendered prompt crosses the workflow bound even though no step
+    // crosses its individual limit. The rejected delivery key remains usable.
+    let steps = (0..9).map(|i| format!(
+        "  - id: step-{i}\n    environment: runner\n    agent: default\n    prompt: '${{{{ paseo.prompt }}}}'\n"
+    )).collect::<String>();
+    let flow = format!("name: deploy\non: manual.run\nsteps:\n{steps}");
+    let large = install_reply(
+        request(&hub, INSTALL, &configure, Some(bundle(ROUTED_HUB, &flow))).await,
+        2,
+    );
+    let mut body = manual(&large["versionId"], "aggregate-rendered-limit");
+    body["input"] = json!("x".repeat(64 * 1024));
+    expect_error(
+        request(&hub, MANUAL, &dispatch, Some(body.clone())).await,
+        StatusCode::BAD_REQUEST,
+        "invalid_input",
+    );
+    assert!(claim(&hub, &primary).await.is_none());
+    assert!(claim(&hub, &secondary).await.is_none());
+    body["input"] = json!("small enough");
+    let corrected = request(&hub, MANUAL, &dispatch, Some(body)).await;
+    assert_eq!(corrected.0, StatusCode::OK, "{:?}", corrected.1);
+    let first = claim(&hub, &primary).await.unwrap();
+    assert_eq!(first.prompt, "small enough");
+    assert_eq!(
+        report(&hub, &primary, &first, "failed").await,
+        StatusCode::NO_CONTENT
+    );
+}
+
+#[tokio::test]
+async fn sqlite_manual_sequence_grant_loss_cannot_advance_or_replace_a_successor() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sequence-grants.sqlite");
+    assert_manual_sequence_grant_loss(|| Store::open(&path, BOOTSTRAP).unwrap()).await;
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL database and PILSNER_TEST_POSTGRES_URL"]
+async fn postgres_manual_sequence_grant_loss_cannot_advance_or_replace_a_successor() {
+    let dsn =
+        std::env::var("PILSNER_TEST_POSTGRES_URL").expect("set an isolated test database URL");
+    assert_manual_sequence_grant_loss(|| Store::open_postgres(&dsn, BOOTSTRAP).unwrap()).await;
 }
 
 #[tokio::test]
