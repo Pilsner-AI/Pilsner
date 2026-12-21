@@ -6023,7 +6023,10 @@
       "crates/hub/src/project_step_routes.sql",
       "crates/hub/src/store/worker_control.rs",
       "crates/hub/src/project_values.sql",
-      "crates/hub/src/model/condition/authority.rs"
+      "crates/hub/src/model/condition/authority.rs",
+      "crates/hub/src/step_output/normalize.rs",
+      "tests/hub_schema_reference.mjs",
+      "crates/hub/src/http/public_configuration.rs"
     ]
   },
   {
@@ -6077,7 +6080,9 @@
       "crates/hub/src/model/step_prompt.rs",
       "crates/hub/src/model/condition.rs",
       "crates/hub/src/store/projects/routing.rs",
-      "crates/hub/src/model/condition/authority.rs"
+      "crates/hub/src/model/condition/authority.rs",
+      "crates/hub/src/step_output/normalize.rs",
+      "tests/hub_schema_reference.mjs"
     ]
   },
   {
@@ -6152,7 +6157,9 @@
       "crates/hub/src/project_step_routes.sql",
       "crates/hub/src/store/worker_control.rs",
       "crates/hub/src/project_values.sql",
-      "crates/hub/src/model/condition/authority.rs"
+      "crates/hub/src/model/condition/authority.rs",
+      "crates/hub/src/step_output/normalize.rs",
+      "tests/hub_schema_reference.mjs"
     ]
   },
   {
@@ -6204,7 +6211,10 @@
       "crates/hub-connector/tests/execution_mcp.rs",
       "tests/hub_execution_mcp_journey.py",
       "tests/hub_sequence_journey.py",
-      "scripts/ci/hub_postgres.py"
+      "scripts/ci/hub_postgres.py",
+      "crates/hub/src/step_output/normalize.rs",
+      "tests/hub_schema_reference.mjs",
+      "crates/hub/src/http/public_configuration.rs"
     ]
   },
   {
@@ -6265,7 +6275,10 @@
       "crates/hub-connector/tests/execution_mcp.rs",
       "tests/hub_execution_mcp_journey.py",
       "tests/hub_sequence_journey.py",
-      "scripts/ci/hub_postgres.py"
+      "scripts/ci/hub_postgres.py",
+      "crates/hub/src/step_output/normalize.rs",
+      "tests/hub_schema_reference.mjs",
+      "crates/hub/src/http/public_configuration.rs"
     ]
   },
   {
@@ -7927,7 +7940,11 @@
     "evidence": [
       "tests/mcp_actions_journey.py",
       "crates/daemon/src/mcp_actions.rs",
-      "tests/mcp_notify_journey.py"
+      "tests/mcp_notify_journey.py",
+      "crates/daemon/src/mcp_hosts.rs",
+      "crates/storage/src/paired_prompt.rs",
+      "crates/daemon/tests/paired_mcp.rs",
+      "tests/mcp_paired_send_journey.py"
     ]
   },
   {

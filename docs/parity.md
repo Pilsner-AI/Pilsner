@@ -51,6 +51,13 @@ directions. For exact envelope compatibility build the host-links
 `node tests/host_route_codec.mjs BINARY PASEO_0201 PASEO_0213`.
 Tests with the frozen packages are separate from these direct SDK checks.
 
+Run `tests/mcp_paired_send_journey.py` with the CLI, MCP and relay binaries
+in the same directory. It checks explicit Interact queue admission, refusal
+of ambiguous targets and modes, replay after both hosts restart, and a
+changed registration. The Rust `paired_mcp` integration suite also
+withholds the receipt after admission and verifies one visible message
+after reauthorization and retry. These are not live provider tests.
+
 The supervised local host contract requires an explicit empty cleanup
 list both with and without provider discovery. The unsupervised Rust
 fixture checks omission. The recovery journey replaces the registration
@@ -263,6 +270,15 @@ one audit receipt per completed job, private output and retry behavior.
 synthetic worker, including discovery, validation, retry and revocation.
 The connector process fixture drops a reply after submission. Provider
 tool injection, session tools and integration delivery are separate checks.
+
+Both sequence modes exercise local schema definitions, escaped keys,
+typed route selection, malformed results and reference expansion in the
+worker claim. With application dependencies installed, run
+`node tests/hub_schema_reference.mjs PINNED_HUB_CHECKOUT`. It loads the
+validator from Hub commit `8f090525` and checks its locked Ajv version,
+finite choices, results and MCP arguments against those same vectors.
+The project installation fixtures additionally reject cyclic, external and
+over-budget schemas on SQLite and PostgreSQL.
 
 Both enumerated output values select the expected model. A skipped
 producer cannot supply a route; a false consumer condition skips that

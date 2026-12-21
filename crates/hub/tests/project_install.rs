@@ -2510,7 +2510,12 @@ steps:
                     result.1
                 );
                 assert_eq!(
-                    result.1["code"], "invalid_configuration",
+                    result.1["code"],
+                    if path == VALIDATE {
+                        "invalid_bundle"
+                    } else {
+                        "invalid_configuration_bundle"
+                    },
                     "{case}, {path}: {:?}",
                     result.1
                 );

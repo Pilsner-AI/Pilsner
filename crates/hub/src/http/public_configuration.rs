@@ -598,7 +598,7 @@ fn compile_workflow(
             max_runtime,
             idle_timeout,
             prompt,
-            output,
+            mut output,
         }: Step<Prompt, String> = serde_yaml::from_value(step).map_err(|_| {
             issue(
                 json!(["files", flow_file.path, "steps", index]),
@@ -632,8 +632,10 @@ fn compile_workflow(
         {
             return Err(field("prompt", "Invalid step prompt or input reference."));
         }
-        if let Some(output) = &output {
-            crate::step_output::validate_schema(&output.schema)
+        if let Some(output) = &mut output {
+            // Keep the authored bundle for revision identity, but use one
+            // resolved contract for selectors, prompts, claims and completion.
+            output.schema = crate::step_output::normalize_schema(&output.schema)
                 .map_err(|message| field("output", message))?;
             schemas.insert(id.clone(), output.schema.clone());
         }

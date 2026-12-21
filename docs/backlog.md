@@ -178,7 +178,9 @@ enable and removal operate on existing registrations. The owner SDK and
 Devices view now read these registrations on Unix. The owner can explicitly
 check reachability via an authenticated status request. The SDK now opens
 one-hop, active agent/workspace and timeline views through device grants.
-Interact also allows explicit queued prompts. Verify concurrent directory
+Interact also allows explicit queued prompts through the SDK and host-level
+MCP. Qualify cross-host agent senders, steering, interruption and provider
+completion separately from replayable queue admission. Verify concurrent directory
 edits beyond the tested move to the front, live subscriptions, native
 Windows storage protection, multiplexer flow control, other routed
 operations, large binary transfers and real remote devices separately.
@@ -246,7 +248,8 @@ unbounded strings, context and manual prompt text out of authority. Direct
 previous-step fields work in prompts and scalar step conditions. The connector
 can submit the finished turn via the job-scoped finish_execution tool.
 Complete provider-native tool invocation, session MCP, scoped attachments,
-reply and integration tools, richer schemas, external
+reply and integration tools, schema features beyond bounded local
+definitions (including combinators, patterns and formats), external
 catalog synchronization, live daemon validation and the remaining project
 lifecycle. Integration metadata currently comes from the operator, not
 provider OAuth discovery. Qualify Hub login, logout and trigger export on

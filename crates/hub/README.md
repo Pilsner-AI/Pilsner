@@ -426,9 +426,19 @@ Use a current connector. It sends the completed initial reply to Hub only
 for steps that declare an output. Return a JSON object without Markdown or
 prose. Schemas are limited to 16 KiB and replies to 64 KiB. Supported types
 are object, array, string, integer, number and boolean; specify properties
-for every object and items for every array. References, patterns, formats
-and schema combinators are unavailable. For Codex, require each property
+for every object and items for every array. For Codex, require each property
 and set additionalProperties to false on all objects.
+
+A step can reuse local types from a root `definitions` or `$defs` map.
+For example, use `route: {$ref: '#/$defs/Area'}` in `properties`, with
+`$defs: {Area: {type: string, enum: [search, maps]}}` on the same schema.
+Quote YAML references. Use `~0` for a tilde and `~1` for a slash in a key.
+References can be chained, including in array items. Only string title
+and description annotations may accompany a reference. Hub checks even
+unused declarations, rejects cycles, and expands the contract before
+checking routing permissions. Both original and expanded schemas must
+fit in 16 KiB. External references, patterns, formats and schema
+combinators are unavailable.
 
 Hub treats inserted text as data. Nested fields such as
 `${{ steps.classify.outputs.owner.team }}` must be declared before use.

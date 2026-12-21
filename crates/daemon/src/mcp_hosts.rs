@@ -1,4 +1,4 @@
-//! Read-only projection of the local daemon and its paired destinations.
+//! Paired destination discovery, scoped reads and explicit queue admission.
 use super::*;
 use pilsner_host_links::{Operation, Registry};
 use tokio::sync::Semaphore;

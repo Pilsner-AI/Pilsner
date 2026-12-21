@@ -1302,7 +1302,16 @@ step. The selected bindings and rendered prompts are pinned to the run.
 The combined workflow limit is 512 KiB before and after substitution.
 
 A step may declare `output.schema` using the bounded object subset described
-in the Hub README. Only workers advertising `x-pilsner-step-output: 1`
+in the Hub README. A local `$ref` may name a single entry in the schema's
+root `definitions` or `$defs` map. Escape slashes as `~1` and tildes as `~0`.
+Hub validates all definitions, rejects cycles and external references, and
+uses the expanded schema for route authorization, conditions, prompt paths,
+worker claims and both completion paths. The authored bundle still defines
+the revision. The original and expanded contracts must each fit in 16 KiB;
+expansion does not bypass the eight-level schema depth limit. Validation
+and installation return HTTP 422 with an issue at the step's output field
+for an invalid contract (`invalid_bundle` and `invalid_configuration_bundle`,
+respectively). Only workers advertising `x-pilsner-step-output: 1`
 can claim such steps. The job carries `output_schema`; the successful
 terminal report carries the JSON object in `output`. The receipt ACK
 confirms processing, even when the result fails validation. Read workflow
@@ -1621,6 +1630,17 @@ eligible. It scans at most 4,096 recent live rows. `updateCount` is the
 number of selected public source updates before coalescing, not a count of
 private events. Omitted or clipped text is marked. Internal workspace
 and directory checks are not included in this response.
+
+For a paired write call `send_agent_prompt` from a host-level MCP session
+with the exact `serverId`, `agentId`, `prompt`, `activeTurnBehavior: "queue"`
+and an explicit `idempotencyKey`. The destination must advertise
+`pairedQueuePrompt` and the registration must grant Interact. No steering,
+interruption or implicit sender is supported. The manager reserves one
+message ID for this request and registration before sending. If the reply
+is lost, retry the exact request with the same key, including after restart.
+Every attempt checks current authority. A changed prompt or replacement
+registration cannot reuse that key. A `deliveryStatus: "queued"` receipt
+confirms admission only; check agent status separately for progress.
 
 ## Voice output
 

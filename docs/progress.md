@@ -5,6 +5,21 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Local step schema references passed 121 Hub tests and a repeated contract
+case, 31 isolated PostgreSQL cases, direct and MCP connector journeys,
+project installation, execution MCP, Chromium, formatting and strict Clippy.
+The same vectors passed the pinned Hub validator with Ajv 8.20.0. The
+initial HTTP fixture conflated validation and installation error codes;
+it now asserts each code separately and checks the precise step output path.
+See hub-refs-{integrated-119-02,postgres-119-01,pinned-119-01}.log.
+
+Paired MCP queue admission passed 19 Rust tests, four journeys and the
+separate lost-acknowledgement policy case. The manager withheld the reply
+after destination admission; after reauthorization the exact retry returned
+one message ID with no duplicate user message. Replacing the registration
+refused the old key. See paired-send-integrated-118-01.log and
+paired-send-policy-118-02.log.
+
 The paired MCP read path passed 144 storage and 38 MCP/host-link tests,
 plus a two-daemon policy fixture. A workspace denial and manager policy
 revocation during destination lookup both suppressed delivery. The first
