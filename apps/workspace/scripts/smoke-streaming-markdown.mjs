@@ -35,10 +35,15 @@ const outro = "The sample has ended outside the code fence.";
 const lines = Array.from({ length: 96 }, (_, i) =>
   `let value_${String(i).padStart(3, "0")} = "caf\u00e9 \u{1f331} ${i}";`);
 const source = lines.join("\n");
+const boldText = "Bold fixture text";
+const linkText = "Fixture documentation";
+const linkUrl = "https://example.invalid/documentation";
 const chunks = [
-  intro + "\n\n```rust\n" + lines.slice(0, 48).join("\n") + "\n",
+  "**Bold fixture",
+  " text**\n\n" + intro + "\n\n```rust\n" + lines.slice(0, 48).join("\n") + "\n",
   lines.slice(48).join("\n") + "\n",
-  "```\n\n" + outro + "\n",
+  "```\n\n" + outro + "\n\n[" + linkText + "](https://example.invalid/doc",
+  "umentation). Done.\n",
 ];
 assert.ok(source.length > 2000);
 const provider = String.raw`
@@ -120,7 +125,15 @@ try {
       assert.equal(cli("wait", agentId).status, "idle");
       const { page, ticketCount } = await desktopOwner(context, endpoint, snapshot, cli);
       const pageErrors = [];
+      const externalRequests = [];
+      const origin = "http://" + endpoint.listen;
       page.on("pageerror", error => pageErrors.push(error.name));
+      page.on("request", request => {
+        const url = new URL(request.url());
+        if (["http:", "https:"].includes(url.protocol) && url.origin !== origin) {
+          externalRequests.push(url.origin);
+        }
+      });
       const route = `http://${endpoint.listen}/h/${endpoint.serverId}/workspace/${workspaceId}?open=${encodeURIComponent("agent:" + agentId)}`;
       const composer = page.getByRole("textbox", { name: "Message agent..." }).filter({ visible: true }).first();
       const assistant = page.getByTestId("assistant-message").filter({ visible: true });
@@ -128,6 +141,17 @@ try {
       const code = fence.locator('[data-paseo-markdown-tag="code"]');
       const paragraph = assistant.getByText(outro, { exact: true });
       const opening = assistant.getByText(intro, { exact: true });
+      const reply = assistant.last();
+      const bold = reply.locator("strong");
+      const link = reply.getByRole("link", { name: linkText, exact: true });
+      const assertInlineFinished = async () => {
+        await expect(bold).toHaveText(boldText);
+        await expect(bold).toHaveCSS("font-weight", "700");
+        await expect(link).toHaveCount(1);
+        await expect(link.and(reply.locator("a"))).toHaveAttribute("href", linkUrl);
+        await expect(reply.getByText(linkText + ". Done.", { exact: true })).toBeVisible();
+        await expect(reply).not.toContainText(/\*\*|\[|https:/);
+      };
       const advance = stage => writeFileSync(join(root, `${label}.${stage}`), "", { flag: "wx", mode: 0o600 });
       const assertCode = async expected => {
         await expect(fence).toHaveCount(1, { timeout: 20_000 });
@@ -149,32 +173,52 @@ try {
       await expect(assistant.getByText("Markdown fixture ready.", { exact: true })).toBeVisible();
       await composer.fill(label);
       await composer.press("Enter");
-      await assertCode(lines.slice(0, 48).join("\n"));
-      await expect(paragraph).toHaveCount(0);
+      await expect(bold).toContainText("Bold");
+      await expect(bold).toHaveCSS("font-weight", "700");
+      await expect(reply).not.toContainText("*");
+      await expect(reply).not.toContainText("fixture text");
+      await expect(fence).toHaveCount(0);
       assertLive();
 
       advance(1);
-      await assertCode(source);
+      await assertCode(lines.slice(0, 48).join("\n"));
+      await expect(bold).toHaveText(boldText);
       await expect(paragraph).toHaveCount(0);
       assertLive();
 
       advance(2);
-      await expect(paragraph).toBeVisible({ timeout: 20_000 });
-      await expect(paragraph).toHaveCount(1);
       await assertCode(source);
+      await expect(paragraph).toHaveCount(0);
       assertLive();
 
       advance(3);
+      await expect(paragraph).toBeVisible({ timeout: 20_000 });
+      await expect(paragraph).toHaveCount(1);
+      await assertCode(source);
+      await expect(reply.getByText(linkText, { exact: true })).toBeVisible();
+      await expect(link).toHaveCount(0);
+      await expect(reply.locator("a")).toHaveCount(0);
+      await expect(reply).not.toContainText(/\[|https:/);
+      assertLive();
+
+      advance(4);
+      await assertInlineFinished();
+      assertLive();
+
+      advance(5);
       assert.equal(cli("wait", agentId).status, "idle");
       await assertCode(source);
       await expect(paragraph).toBeVisible();
       await expect(paragraph).toHaveCount(1);
+      await assertInlineFinished();
       await page.reload();
       await assertCode(source);
       await expect(paragraph).toBeVisible();
       await expect(paragraph).toHaveCount(1);
+      await assertInlineFinished();
       assert.deepEqual(pageErrors, []);
-      console.log(`PASS: ${label} Chromium rendered the exact streamed code and following paragraph across reload`);
+      assert.deepEqual(externalRequests, []);
+      console.log(`PASS: ${label} Chromium rendered streamed bold, links, and exact fenced code across reload`);
     } finally {
       await context.close();
     }
