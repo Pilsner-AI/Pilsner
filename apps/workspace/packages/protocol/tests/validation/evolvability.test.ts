@@ -108,6 +108,21 @@ describe("wire schemas never reject unknown keys", () => {
 
     expect(SessionInboundMessageSchema.safeParse(request).success).toBe(true);
   });
+
+  it("forwards new workspace grant restrictions to the enforcing host", () => {
+    const request = {
+      type: "hub.management.daemon.permissions.update.request",
+      requestId: "review",
+      grant: ["hub.execute"],
+      revoke: [],
+      pilsnerWorkspaceGrant: {
+        workspaceIds: ["ws_example"],
+        enrollmentToken: "a".repeat(64),
+        futureReadOnly: true,
+      },
+    };
+    expect(SessionInboundMessageSchema.parse(request)).toEqual(request);
+  });
 });
 
 describe("checkout status base fields", () => {

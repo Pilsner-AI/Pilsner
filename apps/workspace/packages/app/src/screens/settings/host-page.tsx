@@ -1,3 +1,4 @@
+// Modified for Pilsner: only offer restart on supervised local hosts.
 import ArrowDown from "lucide-react-native/icons/arrow-down";
 import ArrowUp from "lucide-react-native/icons/arrow-up";
 import ArrowUpToLine from "lucide-react-native/icons/arrow-up-to-line";
@@ -412,6 +413,8 @@ export function HostDaemonPage({ serverId }: { serverId: string }) {
   const { t } = useTranslation();
   const host = useHostProfile(serverId);
   const isLocalDaemon = useIsLocalDaemon(serverId);
+  const isPilsner = useHostFeature(serverId, "pilsnerProjection");
+  const supportsRestart = useHostFeature(serverId, "pilsnerRestartKeepTerminals");
 
   if (!host) {
     return <HostNotFound />;
@@ -428,9 +431,11 @@ export function HostDaemonPage({ serverId }: { serverId: string }) {
 
       <HostAgentRuntimeSection serverId={serverId} />
 
-      <SettingsSection title={t("settings.host.daemon.dangerZone")}>
-        <RestartDaemonCard host={host} />
-      </SettingsSection>
+      {!isPilsner || supportsRestart ? (
+        <SettingsSection title={t("settings.host.daemon.dangerZone")}>
+          <RestartDaemonCard host={host} />
+        </SettingsSection>
+      ) : null}
     </View>
   );
 }
@@ -514,7 +519,7 @@ function RestartDaemonCard({ host }: { host: HostProfile }) {
               restartServer: (reason, options) =>
                 daemonClient.restartServer(reason, undefined, options),
               getStatus: async () => ({
-                ...(await daemonClient.getDaemonStatus()),
+                ...(await daemonClient.getDaemonStatus({ includeProviders: false })),
                 serverId: daemonClient.getLastServerInfoMessage()?.serverId ?? "",
                 version: daemonClient.getLastServerInfoMessage()?.version ?? null,
               }),

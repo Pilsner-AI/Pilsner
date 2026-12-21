@@ -230,6 +230,9 @@ def exercise(binary, root, *, delayed=False):
                         return
 
                     deny(visitor, str(uuid4()), "forbidden", payload)
+                    restricted = select(ordered, grant)
+                    restricted["pilsnerWorkspaceGrant"]["futureReadOnly"] = True
+                    deny(owner, status(owner), "invalid_request", restricted)
                     deny(owner, str(uuid4()), "hub_status_required", payload)
                     old = status(owner)
                     fresh = status(owner)

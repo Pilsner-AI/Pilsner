@@ -1800,10 +1800,11 @@ export const HubManagementDaemonPermissionsUpdateRequestSchema = z.object({
   requestId: z.string(),
   grant: z.array(DaemonPermissionSchema).default([]),
   revoke: z.array(DaemonPermissionSchema).default([]),
+  // Forward future restrictions for the host to validate; dropping one could widen access.
   pilsnerWorkspaceGrant: z.object({
     workspaceIds: z.array(z.string().min(1).max(128)).min(1).max(16),
     enrollmentToken: z.string().regex(/^[0-9a-f]{64}$/i),
-  }).strict().optional(),
+  }).passthrough().optional(),
 });
 
 export const DiagnosticsRequestSchema = z.object({
@@ -4574,6 +4575,7 @@ export const ServerInfoStatusPayloadSchema = z
         // Pilsner only accepts safe settings, never arbitrary launch configuration.
         pilsnerDaemonSettings: z.boolean().optional(),
         pilsnerShutdownKeepTerminals: z.boolean().optional(),
+        pilsnerRestartKeepTerminals: z.boolean().optional(),
         pilsnerCloseItems: z.boolean().optional(),
         // COMPAT(restartRecovery): added in v0.14.0, remove gate after 2027-04-28.
         resumeOnStartupSetting: z.boolean().optional(),
