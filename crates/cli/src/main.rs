@@ -355,11 +355,8 @@ enum Agent {
     Open(agent_open::Open),
     Stop(agent_lifecycle::Stop),
     Archive(agent_lifecycle::Archive),
-    /// Permanently delete one inactive agent from the local daemon.
-    Delete {
-        #[arg(value_name = "ID_OR_PREFIX")]
-        id: String,
-    },
+    /// Permanently delete an inactive agent or preview bulk deletion.
+    Delete(agent_delete::Delete),
     /// Reload an agent by restarting its underlying process.
     Reload {
         /// Agent ID, unique prefix, or name.
@@ -597,7 +594,7 @@ async fn execute(mut cli: Cli) -> Result<()> {
                         | Agent::Update(_)
                         | Agent::Stop(_)
                         | Agent::Archive(_)
-                        | Agent::Delete { .. }
+                        | Agent::Delete(_)
                         | Agent::Reload { .. }
                         | Agent::Logs(_)
                         | Agent::Send(_)
@@ -732,8 +729,8 @@ async fn execute(mut cli: Cli) -> Result<()> {
             )
             .await;
         }
-        Command::Agent(Agent::Delete { id }) => {
-            return agent_delete::execute(&home, &cli, &id).await;
+        Command::Agent(Agent::Delete(options)) => {
+            return agent_delete::command(&home, &cli, options).await;
         }
         Command::Agent(Agent::Reload { id }) => {
             return agent_reload::execute(
@@ -1137,7 +1134,7 @@ async fn connected(
                 ensure!(config != json!({}), "specify at least one provider setting");
                 ("agent.configure", json!({"agentId":id,"config":config}))
             }
-            Agent::Stop(_) | Agent::Archive(_) | Agent::Delete { .. } | Agent::Reload { .. } => {
+            Agent::Stop(_) | Agent::Archive(_) | Agent::Delete(_) | Agent::Reload { .. } => {
                 unreachable!()
             }
             Agent::Restore { id } => ("agent.restore", json!({"id":id})),

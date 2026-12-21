@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise local single-agent deletion through the CLI and graphical wire."""
+"""Exercise local single and bulk agent deletion through the CLI and graphical wire."""
 
 import argparse
 import json
@@ -60,7 +60,7 @@ def exercise(binary, root, sdk=None):
         check_no_secrets(out.stdout + out.stderr, credentials)
         if fail:
             assert out.returncode != 0 and not out.stdout and out.stderr, f"Expected refusal for {words!r}"
-            return out.stderr.decode("utf-8").lower()
+            return out.stderr.decode("utf-8")
         assert out.returncode == 0 and not out.stderr, f"Unexpected CLI outcome for {words!r}"
         return json.loads(out.stdout)
 
@@ -202,8 +202,88 @@ def exercise(binary, root, sdk=None):
             )
             assert ids() == {peer}
             assert agent(peer) == clean_peer
+
+        nested = checkout / "nested"
+        nested.mkdir()
+        sibling = root / "checkout-sibling"
+        sibling.mkdir()
+        nested_workspace = cli("workspace", "create", nested, "--name", "Nested deletion fixture")["id"]
+        sibling_workspace = cli("workspace", "create", sibling, "--name", "Sibling fixture")["id"]
+        first_bulk = rpc("agent.create", {**create_args, "title": "Archived bulk fixture"})["id"]
+        nested_bulk = rpc("agent.create", {**create_args, "workspaceId": nested_workspace,
+                                         "title": "Nested bulk fixture"})["id"]
+        sibling_agent = rpc("agent.create", {**create_args, "workspaceId": sibling_workspace,
+                                            "title": "Unaffected sibling"})["id"]
+        bulk_active = rpc("agent.create", {**create_args, "title": "Active bulk fixture",
+                                           "prompt": "Hold another synthetic turn"})["id"]
+        eventually("bulk turn started", (root / f"{bulk_active}.starts").exists, bool)
+        eventually("bulk turn is running", lambda: agent(bulk_active)["status"],
+                   lambda state: state == "running")
+        cli("agent", "archive", first_bulk)
+        before_bulk = ids()
+        for bad in ((), ("--all", "--cwd", "."), ("--all", peer),
+                    ("--confirm", str(uuid4()), "--cwd", "."), ("--confirm", "../outside")):
+            cli("agent", "delete", *bad, fail=True)
+        cli("--key", "unsafe-key", "agent", "delete", "--all", fail=True)
+        cli("agent", "delete", "--all", fail=True, scope={"PILSNER_AGENT_ID": peer})
+        cli("--host", f'ws://{endpoint["listen"]}/ws', "agent", "delete", "--all", fail=True,
+            scope={"PILSNER_PASSWORD": password})
+        assert ids() == before_bulk
+
+        preview = cli("agent", "delete", "--cwd", "./nested/..")
+        token = preview["confirmation"]
+        assert preview["selectedCount"] == 3 and token
+        rows = {row["id"]: row for row in preview["agents"]}
+        assert set(rows) == {first_bulk, nested_bulk, bulk_active}, "Exact directory and descendant scope"
+        assert rows[first_bulk]["title"] == "Archived bulk fixture"
+        assert rows[bulk_active]["status"] == "running"
+        assert ids() == before_bulk, "A preview is read-only for agents"
+
+        plan = home / "data" / f"agent-delete-{token}.json"
+        saved = plan.read_text()
+        plan.write_text(json.dumps({**json.loads(saved), "serverId": "srv_wrong"}))
+        wrong_host = json.loads(cli("agent", "delete", "--confirm", token, fail=True))
+        assert wrong_host["error"]["code"] == "DELETE_HOST_CHANGED"
+        plan.write_text(json.dumps({**json.loads(saved), "agentIds": [first_bulk[:-8]]}))
+        bad_plan = json.loads(cli("agent", "delete", "--confirm", token, fail=True))
+        assert bad_plan["error"]["code"] == "INVALID_DELETE_CONFIRMATION"
+        plan.write_text(saved)
+        assert ids() == before_bulk
+
+        later = rpc("agent.create", {**create_args, "title": "Created after the preview"})["id"]
+        partial = json.loads(cli("agent", "delete", "--confirm", token, fail=True))
+        assert partial["error"]["code"] == "BULK_DELETE_INCOMPLETE"
+        assert partial["deletedCount"] == 2 and set(partial["agentIds"]) == {first_bulk, nested_bulk}
+        assert partial["failures"] == [{"id": bulk_active, "code": "DELETE_AGENT_FAILED"}]
+        assert agent(bulk_active)["status"] == "running"
+        assert not (root / f"{bulk_active}.interrupts").exists(), "Bulk delete interrupted the turn"
+        assert ids() == {peer, sibling_agent, bulk_active, later}
+
+        cli("agent", "stop", bulk_active)
+        eventually("bulk turn stopped", lambda: agent(bulk_active)["status"],
+                   lambda state: state != "running")
+        host.restart()
+        completed = {"deletedCount": 3, "agentIds": sorted((first_bulk, nested_bulk, bulk_active))}
+        assert cli("agent", "delete", "--confirm", token) == completed
+        assert cli("agent", "delete", "--confirm", token) == completed
+        assert ids() == {peer, sibling_agent, later}, "Replay must not reselect the directory"
+        assert agent(peer) == clean_peer
+
+        all_targets = cli("agent", "delete", "--all")
+        assert all_targets["selectedCount"] == 3
+        assert {row["id"] for row in all_targets["agents"]} == {peer, sibling_agent, later}
+        assert cli("agent", "delete", "--confirm", all_targets["confirmation"]) == {
+            "deletedCount": 3, "agentIds": sorted((peer, sibling_agent, later)),
+        }
+        assert cli("agent", "delete", "--all") == {
+            "selectedCount": 0, "agents": [], "confirmation": None,
+        }
+        assert ids() == set()
+        for file, body in files.items():
+            assert file.read_bytes() == body, "Bulk deletion changed a checkout file"
+
     check_no_secrets(host.log.read_bytes(), credentials)
-    print("PASS: owner-only single-agent deletion, CLI/graphical receipts, active refusal, and restart replay")
+    print("PASS: local single and bulk deletion, frozen previews, active refusal, partial reports, and restart replay")
 
 
 if __name__ == "__main__":
