@@ -195,8 +195,9 @@ impl Host {
         args: Value,
         key: String,
     ) -> Result<Value> {
-        self.dispatch_with_attribution(principal, action, args, key, None)
-            .await
+        // Keep the full dispatch state out of each nested workspace and agent
+        // future. A managed checkout can create an agent through this same path.
+        Box::pin(self.dispatch_with_attribution(principal, action, args, key, None)).await
     }
 
     pub(super) async fn dispatch_with_attribution(
