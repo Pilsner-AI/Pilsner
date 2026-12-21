@@ -139,7 +139,7 @@ def verify(rows, first_seq, number, message):
 
 def exercise(binary, root, diagnostics):
     home, project = root / "home", root / "project"
-    home.mkdir()
+    home.mkdir(mode=0o700)
     project.mkdir()
     config = {
         "listen": "127.0.0.1:0",
