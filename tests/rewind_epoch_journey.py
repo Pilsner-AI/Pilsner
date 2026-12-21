@@ -18,10 +18,15 @@ LAST = "Retire this fixture turn too"
 FOLLOW = "Continue after the fixture rewind"
 HISTORY = "fetch_agent_timeline_response"
 OPERATIONS = {"agent.timeline.rewind", "agent.timeline.replacement"}
+SEARCH = "agent.timeline.search"
+PROMPTS = "agent.timeline.list_prompts"
+FORK = "agent.fork_context"
+SUBSCRIBE = "agent.timeline.set_subscription"
 
 
 class TimelineWire(Wire):
-    capture_outbound = {HISTORY, "agent_stream", *OPERATIONS}
+    capture_outbound = {HISTORY, "agent_stream", *OPERATIONS,
+                        *(kind + ".response" for kind in (SEARCH, PROMPTS, FORK, SUBSCRIBE))}
 
     def __init__(self, listen, credential, client, modern):
         self.capabilities = {
@@ -39,6 +44,11 @@ class TimelineWire(Wire):
         request = uuid4().hex
         self.send(kind, requestId=request, **fields)
         return self.receive(reply, request, timeout=15)
+
+    def observed(self, kind, name, shots, **fields):
+        reply = kind + ".response"
+        payload = self.call(kind + ".request", reply, **fields)
+        return self.capture_frame(name, reply, payload, shots)
 
     def history(self, name, agent, shots, *, direction="tail", cursor=None):
         result = self.call("fetch_agent_timeline_request", HISTORY, agentId=agent,
@@ -71,6 +81,53 @@ def check_active(page, continuation=False):
     assert all(text in texts(page) for text in expected)
     assert all(text not in texts(page) for subject in (RETIRE, LAST)
                for text in (subject, "Fixture response: " + subject))
+
+
+def check_fork_and_search(peer, shot, agent, tail, other_epoch, retired_message_id):
+    view_epoch = tail["epoch"]
+    search = peer.observed(SEARCH, "search", shot, agentId=agent, query=KEEP)
+    assert search["error"] is None and search["agentId"] == agent
+    assert search["locations"], "Retained prompt was not found"
+    assert search["epoch"] == view_epoch, "Search response used the wrong view epoch"
+    retired = peer.observed(SEARCH, "search_retired", shot, agentId=agent, query=RETIRE)
+    assert retired["error"] is None and retired["epoch"] == view_epoch and not retired["locations"]
+
+    prompts = peer.observed(PROMPTS, "list_prompts", shot, agentId=agent)
+    assert prompts["error"] is None and prompts["agentId"] == agent and prompts["epoch"] == view_epoch
+    assert [item["preview"] for item in prompts["prompts"]] == [KEEP], "Prompt list retained retired text"
+
+    retained = next(entry for entry in tail["entries"] if entry["item"].get("text") == "Fixture response: " + KEEP)
+    cursor = {"epoch": view_epoch, "seq": retained["seqEnd"]}
+    shot["fork_cursor"] = cursor
+    accepted = peer.observed(FORK, "fork_context", shot, agentId=agent, boundaryCursor=cursor)
+    assert accepted["error"] is None and accepted["boundaryCursor"] == cursor, "Retained fork boundary was rejected"
+    assert accepted["itemCount"] > 0 and accepted["attachment"]["contextKind"] == "chat_history"
+    text = accepted["attachment"]["text"]
+    assert f"[User] {KEEP}" in text and f"[Assistant] Fixture response: {KEEP}" in text
+    assert all(prompt not in text for prompt in (RETIRE, LAST))
+
+    foreign = {**cursor, "epoch": other_epoch}
+    shot["fork_stale_cursor"] = foreign
+    refused = peer.observed(FORK, "fork_stale", shot, agentId=agent, boundaryCursor=foreign)
+    assert refused["error"] and refused["attachment"] is None and refused["itemCount"] == 0
+    dereferenced = peer.observed(FORK, "fork_retired", shot, agentId=agent, boundaryMessageId=retired_message_id)
+    assert dereferenced["error"] and dereferenced["attachment"] is None and dereferenced["itemCount"] == 0
+
+
+def check_subscription_cursors(peer, shot, agent, other_epoch):
+    tail = peer.history("subscription_tail", agent, shot)
+    current = tail["endCursor"]
+    foreign = {**current, "epoch": other_epoch}
+    shot["subscribe_cursor"] = current
+    shot["subscribe_stale_cursor"] = foreign
+    for name, cursor, status in (("subscribe_stale", foreign, "behind"), ("subscribe_fresh", current, "current")):
+        response = peer.observed(SUBSCRIBE, name, shot, agentIds=[agent], cursors={agent: cursor})
+        assert response["timelines"] == {agent: status}, "Subscription cursor crossed timeline views"
+        if status == "current":
+            assert response["agents"][agent]["id"] == agent
+        else:
+            assert response["agents"] == {}
+        peer.call("subscription.release.request", "subscription.release.response", subscriptionId=response["subscriptionId"])
 
 
 def exercise(binary, root):
@@ -155,6 +212,9 @@ def exercise(binary, root):
                 assert frame["agentId"] == agent and frame["subscriptionId"] == subs[name]
                 peers[name].capture_frame("transition", kind, frame, captures[name])
 
+            def other_epoch(name):
+                return expected_epochs["legacy" if name == "modern" else "modern"]
+
             for name, peer in peers.items():
                 shot = captures[name]
                 view_epoch = expected_epochs[name]
@@ -186,6 +246,7 @@ def exercise(binary, root):
                 older = peer.history("valid_before", agent, shot, direction="before", cursor=before)
                 assert not older["reset"] and older["epoch"] == view_epoch
                 check_active(older)
+                check_fork_and_search(peer, shot, agent, tail, other_epoch(name), message_id)
                 for page in (tail, reset, newer, older):
                     for key in ("startCursor", "endCursor"):
                         assert page[key] is None or page[key]["epoch"] == view_epoch
@@ -201,6 +262,7 @@ def exercise(binary, root):
                 assert entry["subscriptionId"] == subs[name]
                 peer.capture_frame("follow", "agent_stream", entry, captures[name])
                 assert sum(frame["message"]["type"] in OPERATIONS for _, frame in peer.capture) == 1
+                check_subscription_cursors(peer, captures[name], agent, other_epoch(name))
 
         server = endpoint["serverId"]
         endpoint = host.restart()
@@ -225,4 +287,4 @@ if __name__ == "__main__":
     if len(sys.argv) == 3:
         with Path(sys.argv[2]).open("x", encoding="utf-8") as stream:
             json.dump(frames, stream)
-    print("PASS: socket-local rewind epochs, cursor resets, continuation, restart and replay")
+    print("PASS: socket-local rewind epochs, timeline queries, fork boundaries, cursor resets and replay")
