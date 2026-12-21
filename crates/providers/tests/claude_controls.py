@@ -119,8 +119,10 @@ def main():
         if line is not None:
             response = line["response"]
             assert response["request_id"] == "pending" and response["response"]["behavior"] == "deny"
-        # The host terminates the provider after settling the outstanding ask.
-        time.sleep(60)
+        # The host can terminate us before the denial is read. If there is
+        # another readable frame before termination, let the journal expose it.
+        while read() is not None:
+            pass
     else:
         assert MODE == "turn-timeout"
         callback("pending")
