@@ -176,8 +176,10 @@ explicit connection replacement and recovery after a lost remote grant reply.
 Local add uses only an authenticated invitation. Inspect, update, disable,
 enable and removal operate on existing registrations. The owner SDK and
 Devices view now read these registrations on Unix. The owner can explicitly
-check reachability via an authenticated status request. Qualify native Windows
-storage protection, remote execution channels and routed SDK clients separately.
+check reachability via an authenticated status request. The SDK now opens
+one-hop, read-only views through device grants. Qualify larger pages, live
+subscriptions, native Windows storage protection, multiplexer flow control,
+routed execution, binary operations and real remote devices separately.
 
 Usage: qualify the native Codex, Copilot and Cursor requests against dedicated
 vendor test accounts. These adapters accept explicit host token variables;
@@ -237,7 +239,7 @@ required prior boolean and enumerated or constant string fields. Bounded
 expressions can share a named choice across environment and agent. Keep
 unbounded strings, context and manual prompt text out of authority. Direct
 previous-step fields work in prompts and scalar step conditions. Complete
-upstream finish_execution MCP parity, richer schemas, inline prompt expressions, external
+upstream finish_execution MCP parity, richer schemas, external
 catalog synchronization, live daemon validation and the remaining project
 lifecycle. Integration metadata currently comes from the operator, not
 provider OAuth discovery. Qualify Hub login, logout and trigger export on

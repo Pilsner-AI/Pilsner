@@ -7,12 +7,16 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
-| M5.05, M5.07 Inline prompt expressions | In progress | Coordinator, workflow and fixture workers | Validate every branch before installation, resolve only reached expressions from pinned context and preserve literal substitutions and replay. |
-| M2.11 Muse tool activity | In progress | Provider worker and coordinator | Bound and correlate foreground tool IDs, settle incomplete activity at turn end and keep native IDs and private payloads out of public events. |
-| M0.08 Integration 104 | Running | Coordinator | GitHub 50799773696 at ded113f1. Inspect all jobs after completion. |
-| M1.09, M4.04 Routed binary frames | In progress | Codec and fixture workers, coordinator | Compare the Rust envelope byte for byte with pinned sources. Check malformed IDs and bounds separately from channel forwarding. |
+| M4.04, M4.07 Paired prompt queue | In progress | Coordinator, device and SDK workers | Explicit queue requests on Interact grants. Check active work, durable receipt replay after restart, wrong scope and changed body. |
+| M1.08, M4.04 Route socket ownership | In integration | Wire worker and coordinator | Two owner sockets, cancellation, binary refusal and bounded channel admission (paired-route-wire-110-02.log). |
+| M3.15, M4.04 Paired agent view | Verified in Chromium | Coordinator, UI and Chromium workers | Explicit open, select and clear remote history at desktop and 390 px widths, including grant loss (paired-browser-109-01.log). |
+| M4.04, M4.07 Paired SDK reads | Verified locally | Coordinator, SDK, destination and fixture workers | Two real daemons and relay, synthetic provider. Lists, refresh, history, isolation, disable, re-pair, revoke, archived workspace refusal and no stale reuse passed (paired-destination-109-01.log and paired-sdk-release-108-01.log). |
+| M5.05, M5.07 Inline prompt expressions | Verified locally | Coordinator, workflow and fixture workers | SQLite, 29 PostgreSQL cases, CLI replay and Chromium passed (hub-inline-106-01.log, hub-inline-postgres-106-01.log, hub-and-frames-107-01.log). |
+| M2.11 Muse tool activity | Verified with fixtures | Provider worker and coordinator | Correlated foreground calls, orphan completion, private IDs, cancel, restart; see d6405f40 and hub-inline-106-01.log. |
+| M0.08 Integration 104 | Verified on runner | Coordinator | All ten jobs at ded113f1 passed in GitHub run 50799773696. |
+| M1.09, M4.04 Routed binary frames | Verified codec | Codec and fixture workers, coordinator | Both immutable source codecs matched including BOM, UTF-8, subviews, opaque bytes and limits (hub-and-frames-107-01.log). Binary channel forwarding remains open. |
 | M9.03 Stability attempt 101 | Running | Coordinator | Experimental release 5a810927, harness 09b7c8d0, 20 mixed workers, 86,400 active seconds, 3 restarts and 25 s deadlines. See host-101-24h-01.jsonl. |
-| M9.10 Community export 104 | In progress | Coordinator | ded113f1: isolated build, all offline Rust and CLI checks, exact pre/post checksums. See community-104-ded113f1.log. |
+| M9.10 Community export 104 | Verified locally | Coordinator | ded113f1: 914 Rust passes, 32 ignored, 127 offline journeys, 28 independent manifests and 7,040 exact checksums. See community-104-ded113f1.log. |
 | M0.08 Integration 101 | Verified on runner | Coordinator | 3e649728: all ten jobs passed in 50794305076, and dependency graph submission 50794305180 passed. |
 | M5.05, M5.07 Computed route selection | Verified locally | Coordinator, workflow and fixture workers | 112 local tests, 29 PostgreSQL cases, both connector journeys and Chromium. Cross-worker aliases, single-step selection and revoked candidates passed. See hub-computed-105-01.log, hub-computed-105-02.log and hub-computed-postgres-105-01.log. |
 | M5.05, M5.07 Named workflow values | Verified locally | Coordinator, expression and fixture workers | 106 local Hub tests, 29 isolated PostgreSQL cases and CLI replay passed. Final JSON is absent on failure and receipt replay is inert. See hub-values-104-02.log and hub-values-postgres-104-01.log. |

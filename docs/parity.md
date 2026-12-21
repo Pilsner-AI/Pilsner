@@ -38,7 +38,13 @@ The CLI allows terminal creation only inside the selected workspace.
 The host fixture requires a sibling pilsner-relay executable. The directory
 covers reviewed Pilsner invitations, exact registrations and explicit
 checks. Arbitrary connection descriptors, identity replacement, and
-forwarded WebSocket channels are still outstanding.
+full multiplexed WebSocket channels are still outstanding. The paired
+route journey uses dedicated Pilsner grants to read another daemon's
+active agents and timeline over a real loopback relay. The Chromium
+Devices fixture verifies that closing a view or losing its grant clears
+remote text. For exact envelope compatibility build the host-links
+`route_codec` example and pass the binary and both frozen checkouts to
+`node tests/host_route_codec.mjs BINARY PASEO_0201 PASEO_0213`.
 Tests with the frozen packages are separate from these direct SDK checks.
 
 The supervised local host contract requires an explicit empty cleanup
@@ -259,6 +265,8 @@ Named-value checks include indirect self and forward references, cyclic
 declarations, input fallback, first-prompt expansion, chained multiline
 substitutions, and exact result storage on both database backends. They
 also check that failed and unfinished runs have no final value object.
+Inline prompt checks include input-only fallbacks without a declared
+value, inactive invalid branches, missing results and inert inserted text.
 The Hub project tests exercise mixed workers, expiration, invalidated
 grants, aggregate prompt limits and missing successor records. The
 activity browser fixture checks redacted progress at desktop and phone

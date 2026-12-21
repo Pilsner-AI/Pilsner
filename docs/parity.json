@@ -5952,9 +5952,13 @@
     "capability": "host-route.ts",
     "source": "paseo/packages/protocol/src/binary-frames/host-route.ts",
     "target": "transport",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Golden frames and malformed input",
-    "evidence": []
+    "evidence": [
+      "crates/host-links/src/route_frame.rs",
+      "crates/host-links/examples/route_codec.rs",
+      "tests/host_route_codec.mjs"
+    ]
   },
   {
     "id": "FRAME-AAEC403294E4",
@@ -11314,9 +11318,18 @@
     "capability": "hosts.route.frame",
     "source": "paseo/packages/protocol/src/hosts.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Host directory, owned observation and routed connection contracts",
-    "evidence": []
+    "evidence": [
+      "crates/daemon/src/wire/paired_hosts/routes.rs",
+      "crates/daemon/src/wire/paired_read.rs",
+      "crates/host-links/src/protocol.rs",
+      "crates/host-links/tests/directory_read.rs",
+      "crates/daemon/tests/paired_hosts.rs",
+      "apps/workspace/packages/client/src/hosts/index.ts",
+      "apps/workspace/packages/client/src/daemon-client.test.ts",
+      "tests/sdk_hosts_journey.py"
+    ]
   },
   {
     "id": "WIRE-0112ED3C82C5",
@@ -12443,9 +12456,18 @@
     "capability": "hosts.route.closed",
     "source": "paseo/packages/protocol/src/hosts.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Host directory, owned observation and routed connection contracts",
-    "evidence": []
+    "evidence": [
+      "crates/daemon/src/wire/paired_hosts/routes.rs",
+      "crates/daemon/src/wire/paired_read.rs",
+      "crates/host-links/src/protocol.rs",
+      "crates/host-links/tests/directory_read.rs",
+      "crates/daemon/tests/paired_hosts.rs",
+      "apps/workspace/packages/client/src/hosts/index.ts",
+      "apps/workspace/packages/client/src/daemon-client.test.ts",
+      "tests/sdk_hosts_journey.py"
+    ]
   },
   {
     "id": "WIRE-39135F3CAE1B",
@@ -12517,9 +12539,18 @@
     "capability": "hosts.route.frame.request",
     "source": "paseo/packages/protocol/src/hosts.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Host directory, owned observation and routed connection contracts",
-    "evidence": []
+    "evidence": [
+      "crates/daemon/src/wire/paired_hosts/routes.rs",
+      "crates/daemon/src/wire/paired_read.rs",
+      "crates/host-links/src/protocol.rs",
+      "crates/host-links/tests/directory_read.rs",
+      "crates/daemon/tests/paired_hosts.rs",
+      "apps/workspace/packages/client/src/hosts/index.ts",
+      "apps/workspace/packages/client/src/daemon-client.test.ts",
+      "tests/sdk_hosts_journey.py"
+    ]
   },
   {
     "id": "WIRE-3BFF26F556BE",
@@ -15474,9 +15505,18 @@
     "capability": "hosts.route.open.response",
     "source": "paseo/packages/protocol/src/hosts.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Host directory, owned observation and routed connection contracts",
-    "evidence": []
+    "evidence": [
+      "crates/daemon/src/wire/paired_hosts/routes.rs",
+      "crates/daemon/src/wire/paired_read.rs",
+      "crates/host-links/src/protocol.rs",
+      "crates/host-links/tests/directory_read.rs",
+      "crates/daemon/tests/paired_hosts.rs",
+      "apps/workspace/packages/client/src/hosts/index.ts",
+      "apps/workspace/packages/client/src/daemon-client.test.ts",
+      "tests/sdk_hosts_journey.py"
+    ]
   },
   {
     "id": "WIRE-AB3EF4BE3909",
@@ -16667,9 +16707,18 @@
     "capability": "hosts.route.open.request",
     "source": "paseo/packages/protocol/src/hosts.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Host directory, owned observation and routed connection contracts",
-    "evidence": []
+    "evidence": [
+      "crates/daemon/src/wire/paired_hosts/routes.rs",
+      "crates/daemon/src/wire/paired_read.rs",
+      "crates/host-links/src/protocol.rs",
+      "crates/host-links/tests/directory_read.rs",
+      "crates/daemon/tests/paired_hosts.rs",
+      "apps/workspace/packages/client/src/hosts/index.ts",
+      "apps/workspace/packages/client/src/daemon-client.test.ts",
+      "tests/sdk_hosts_journey.py"
+    ]
   },
   {
     "id": "WIRE-D1C52F447BCD",
@@ -17107,9 +17156,18 @@
     "capability": "hosts.route.close.request",
     "source": "paseo/packages/protocol/src/hosts.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Host directory, owned observation and routed connection contracts",
-    "evidence": []
+    "evidence": [
+      "crates/daemon/src/wire/paired_hosts/routes.rs",
+      "crates/daemon/src/wire/paired_read.rs",
+      "crates/host-links/src/protocol.rs",
+      "crates/host-links/tests/directory_read.rs",
+      "crates/daemon/tests/paired_hosts.rs",
+      "apps/workspace/packages/client/src/hosts/index.ts",
+      "apps/workspace/packages/client/src/daemon-client.test.ts",
+      "tests/sdk_hosts_journey.py"
+    ]
   },
   {
     "id": "WIRE-E43B0407376C",

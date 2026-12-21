@@ -826,6 +826,9 @@ adapter waits for both a matching native command acknowledgement and a
 settlement with the corresponding outcome and answers. A conflicting
 confirmation is an error, not a successful response. Public summary
 parts may append; a snapshot cannot rewrite already published text.
+Muse foreground tool activity uses a public ID unrelated to the provider's
+call and item IDs. A matching turn terminal settles unfinished foreground
+rows as canceled or failed; it cannot establish a detached tool's outcome.
 
 An owner connection advertising `pilsnerGraphicalQuestions` may send
 `permission.question.inspect.request` with separate `requestId`, `agentId`
@@ -1322,6 +1325,13 @@ are evaluated once per projection. The final JSON object is limited to
 1 MiB. If any final value cannot be composed, Hub fails the run without
 publishing a partial object, even when all candidate jobs were skipped.
 
+Inline expressions inside project prompt text use the same syntax and
+declarations. Templates with inline expressions admit up to 128 expression
+and named-value terms combined. They share the evaluation budget and
+the 64 KiB rendered prompt limit. Inputs, event text and earlier results
+are data even if they look like template expressions. Single-step
+expressions use the same pinned input and receipt path as longer runs.
+
 A connector advertises `x-pilsner-project-binding: 1` on its authenticated
 claim. Only such a worker can receive a project job. Hub sends the
 operator-provided `expected_cwd` in the job, and the connector compares it
@@ -1470,6 +1480,22 @@ streams, with a one-second poll for external updates while observed. An
 unavailable or revoked observation closes the socket for reconciliation.
 Last contact is a timestamp, not a persistent connection. Devices does not
 open a route. This capability grants neither `connectedHosts` nor multiplexing.
+
+With `pilsnerPairedHostRoutes`, `hosts.client(serverId)` may explicitly
+open one read-only channel to a saved, enabled grant. The local socket
+owns its route ID, with at most four channels per socket and 32 per
+process. The relay authenticates the pinned device before the nested
+hello; the nested session accepts no credentials or secondary hop.
+Closing the child, its parent or the grant ends that session. Observe
+`routeSignal` on the child to discard its contents. A replacement grant
+requires an explicit new open.
+
+Only agent and workspace list and detail, projected timeline pages and
+ping are available. Directory queries are capped at 4 KiB and pages at
+100 entries, subject to the 96 KiB protected record limit. No subscriptions,
+canonical history, management or mutations cross this channel. Binary
+envelopes are decoded separately from local terminal and upload frames;
+an unsupported payload closes only the addressed child channel.
 
 With `pilsnerPairedHostJoin`, the local owner calls
 `client.hosts.reviewPairedHostInvitation(invitation)` to prepare an

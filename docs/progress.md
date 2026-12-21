@@ -5,6 +5,41 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+The Devices reader passed real Chromium at desktop and 390 px widths.
+It contacted the peer only on demand, displayed plain text, cleared on
+disable or remote revocation and kept history out of browser storage.
+The destination policy test covers all five read contracts and denial
+at the second authorization check. Agent detail and timeline now also
+reject an archived parent workspace. See paired-browser-109-01.log and
+paired-destination-109-01.log. No physical phone was used.
+
+All ten jobs at ded113f1 passed in GitHub run 50799773696.
+
+At ded113f1 an independent Community tree passed 914 Rust tests (32
+ignored), 127 offline journeys, 28 independent manifests and the exact
+set of 7,040 checksums before and after the build. See
+community-104-ded113f1.log. This snapshot predates the paired read channel.
+
+Paired read channels passed a two-daemon SDK exercise over the loopback
+relay. Live reads showed only the destination's fixture agent and history.
+An archive request and a nested route were refused. Independent disposal,
+disable, re-pairing and remote revocation were checked, including old-client
+read refusal after closure. The protocol and client suites passed 1,211 and
+486 tests. See paired-integrated-108-01.log, paired-daemon-108-02.log,
+paired-sdk-{client,protocol}-108-01.log and paired-sdk-release-108-01.log.
+Both pinned host-route codecs matched byte for byte including invalid UTF-8,
+leading BOMs, nonzero offsets, opaque nested frames and upper bounds
+(hub-and-frames-107-01.log). Routed binary operations remain unsupported.
+
+Inline Hub expressions passed 113 local Hub tests, the two connector
+journeys, Chromium, strict Clippy and 29 isolated PostgreSQL cases.
+The extra one-step fixture passed on both databases without named
+expressions, including inert template text after reopening the store.
+The same integration run exercised Muse's private tool IDs, settled
+foreground calls and stable timeline after restart with a synthetic peer.
+See hub-inline-106-01.log, hub-and-frames-107-01.log and
+hub-inline-postgres-106-01.log.
+
 Hub computed routing passed 112 local tests, both connector journeys,
 Chromium at two widths and strict Clippy. The extended HTTP test passed
 SQLite and all 29 isolated PostgreSQL cases passed. Both direct and

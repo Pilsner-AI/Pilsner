@@ -26,7 +26,7 @@ ALLOW = [
     "tests/daemon_password_journey.py", "tests/password_management_journey.py",
     "tests/editor_bridge_journey.py",
     "tests/creation_journey.py", "tests/creation_disconnect_journey.py",
-    "tests/pairing_offer_journey.py",
+    "tests/pairing_offer_journey.py", "tests/paired_route_wire_journey.py", "tests/host_route_codec.mjs",
     "tests/agent_skills_journey.py",
     "tests/agent_delete_journey.py", "tests/agent_resume_journey.py",
     "tests/provider_children_journey.py", "tests/provider_children_fixture.py",

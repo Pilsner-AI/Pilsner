@@ -88,6 +88,14 @@ local commit. If the result is unclear, inspect the saved host directory
 and the granting host's devices before retrying. Removing the local copy
 does not revoke an already issued device grant on the other machine.
 
+Opening paired history uses that exact saved grant. A nested hello cannot
+bring its own credential. The receiving daemon applies its own device
+policy to the requested method and the actual resource. The managing
+socket owns the route; its ID alone gives another socket no access.
+The Devices reader has no persistent conversation cache and interprets
+remote messages as plain text. Revocation does not erase copies already
+seen by a recipient.
+
 An idempotency key is not a resource grant. Creation observations and
 replays check the caller's current workspace and agent access. A socket
 disconnect releases observations but does not cancel accepted work.
