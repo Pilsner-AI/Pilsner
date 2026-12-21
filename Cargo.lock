@@ -2459,6 +2459,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "futures-util",
+ "pilsner-frame-transport",
  "serde_json",
  "tokio",
  "tokio-tungstenite 0.30.0",
@@ -2509,6 +2510,7 @@ dependencies = [
  "pilsner-client-engine",
  "pilsner-domain",
  "pilsner-forge",
+ "pilsner-frame-transport",
  "pilsner-host-links",
  "pilsner-hub-connector",
  "pilsner-indexer",
@@ -2557,6 +2559,16 @@ dependencies = [
  "tempfile",
  "tokio",
  "url",
+]
+
+[[package]]
+name = "pilsner-frame-transport"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "flate2",
+ "tokio",
 ]
 
 [[package]]

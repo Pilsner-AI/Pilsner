@@ -308,7 +308,9 @@
     "evidence": [
       "tests/file_transfer_codec.mjs",
       "tests/file_transfer_journey.py",
-      "crates/daemon/src/wire/file_stream.rs"
+      "crates/daemon/src/wire/file_stream.rs",
+      "tests/frame_transport.mjs",
+      "crates/frame-transport/src/tests.rs"
     ]
   },
   {
@@ -328,9 +330,18 @@
     "capability": "frame_codecs",
     "source": "paseo/packages/protocol/src/client-capabilities.ts",
     "target": "transport",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Old and new handshake",
-    "evidence": []
+    "evidence": [
+      "crates/frame-transport/src/lib.rs",
+      "crates/frame-transport/src/tests.rs",
+      "crates/daemon/src/wire/socket.rs",
+      "crates/client/src/direct.rs",
+      "crates/client/tests/connection.rs",
+      "tests/frame_transport.mjs",
+      "tests/frozen_host.py",
+      "crates/client/examples/frozen_host.rs"
+    ]
   },
   {
     "id": "CAP-4311664FB887",

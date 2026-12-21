@@ -5,9 +5,27 @@ nonempty clientId and a clientType (mobile, browser, cli, mcp or hub).
 Development clients use a localCredential or password auth payload. An official
 managed host can accept an organization session. The first successful response
 is a session frame whose message is status with payload.status = server_info.
-Send only features negotiated on that specific socket. The host caps serialized
-JSON output at 64 MiB and applies a ten-second send timeout. Direct WebSocket
-input is limited to 100 MiB per frame and per assembled message.
+Send only features negotiated on that specific socket. The host caps logical
+output at 64 MiB before compression and applies its ten-second send timeout
+to the entire ordinary response. Direct WebSocket input is limited to
+100 MiB per frame, assembled message and inflated result.
+
+Hello and the first server_info are always plain text. A direct connection
+may offer `binary_chunking_v1: true` and `frame_codecs: ["deflate-raw"]`
+independently. The host advertises `binaryChunkingV1` and `frameCodecs`
+under features. When both peers support chunking, the direct transport emits
+physical messages up to 512 KiB. With the codec selected, a message of
+at least 1,024 bytes can be compressed if the result including its header
+is smaller. Stateless raw DEFLATE applies once to the logical message
+before splitting it. A codec-only connection receives a single envelope.
+
+An envelope begins with bytes `0x31, 1, kind, flags`. Kind 0 is UTF-8 JSON;
+kind 1 is binary. Flag bits 1, 2 and 4 mean start, end and encoded,
+respectively. Nonempty parts of one message must be consecutive with the
+same kind and encoding. WebSocket control frames remain independent.
+Unnegotiated or malformed envelopes close that physical connection with
+1002. Decoding rejects incomplete streams and trailing bytes. No transport
+state is inherited by another socket, including one with the same client ID.
 
 As in the two pinned hosts, a positive integer protocolVersion offers the
 v1 handshake. The server reports version 1. Invalid or repeated hellos close

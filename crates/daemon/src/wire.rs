@@ -45,14 +45,16 @@ mod questions;
 mod queue;
 mod repository_picker;
 mod schedules;
+mod socket;
 mod stash;
 mod subscriptions;
 mod timeline;
 mod tunnel_exposures;
-use axum::extract::ws::{Message, WebSocket};
+use axum::extract::ws::Message;
 use pilsner_catalog::compact::{self, Capabilities, Delivery, Scope};
 use pilsner_storage::{Agent, Project, Workspace};
 use pilsner_terminal_bridge::{Frame, TerminalBridge};
+use socket::WebSocket;
 use std::collections::HashSet;
 use subtle::ConstantTimeEq;
 
@@ -223,12 +225,7 @@ async fn reload_reply(h: &Host, principal: &access::Principal, m: &Value) -> Val
 
 async fn send(ws: &mut WebSocket, frame: Value) -> Result<()> {
     let bytes = serde_json::to_string(&frame)?;
-    ensure!(bytes.len() <= 64 * 1024 * 1024, "response too large");
-    tokio::time::timeout(
-        Duration::from_secs(10),
-        ws.send(Message::Text(bytes.into())),
-    )
-    .await??;
+    tokio::time::timeout(Duration::from_secs(10), ws.send_text(bytes)).await??;
     Ok(())
 }
 struct Admission {
@@ -333,6 +330,8 @@ async fn authenticate(
         )
     };
     let mut features = json!({
+        "binaryChunkingV1":true,
+        "frameCodecs":["deflate-raw"],
         "pilsnerDesktopTickets":desktop_issuer,
         "pilsnerVoiceOutput":voice_output,
         "workspaceScriptTunnels":script_tunnels,
@@ -538,6 +537,7 @@ async fn authenticate(
     }
     password_management::update_info(host, &actor, &mut info).await;
     send(ws, session_frame("status", info.clone())).await?;
+    ws.negotiate(&hello["capabilities"]);
     Ok(Admission {
         client_id: hello["clientId"]
             .as_str()
@@ -1133,11 +1133,12 @@ async fn handle(
 }
 
 pub(super) async fn session(
-    mut ws: WebSocket,
+    socket: axum::extract::ws::WebSocket,
     h: Arc<Host>,
     upgrade: password::Upgrade,
     browser_origin: Option<axum::http::HeaderValue>,
 ) {
+    let mut ws = WebSocket::new(socket);
     let mut stop = h.stop.subscribe();
     if *stop.borrow() {
         return;
@@ -1563,7 +1564,14 @@ pub(super) async fn session(
                 }
             },
             next=ws.recv()=>{
-                let Some(Ok(message))=next else{break};
+                let message = match next {
+                    Some(Ok(message)) => message,
+                    Some(Err(_)) => {
+                        hello::close(&mut ws, 1002, "Invalid transport frame").await;
+                        break;
+                    }
+                    None => break,
+                };
                 match message{
                     Message::Text(text)=>{
                         let Ok(v)=serde_json::from_str::<Value>(&text) else{break};
@@ -2318,7 +2326,7 @@ pub(super) async fn session(
                         // Tungstenite queues its close reply on read. Dropping the
                         // socket without flushing makes clients report an abnormal EOF.
                         let _ = tokio::time::timeout(
-                            Duration::from_secs(2), futures_util::SinkExt::flush(&mut ws),
+                            Duration::from_secs(2), ws.flush(),
                         ).await;
                         break;
                     },

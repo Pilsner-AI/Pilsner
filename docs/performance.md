@@ -25,12 +25,22 @@ This measures the splitter alone; the render and scrolling targets are open.
 
 ## Concurrent agent recovery
 
-The sixth long-run attempt uses the experimental frame-aware worker on
-the exact binary from the paired runs below. It started 2026-12-21 at
-12:23 UTC. See host-101-24h-01.jsonl for the live result; require 86,400
-active seconds, 20 mixed workers, three restarts, exact replay and integrity
-with the original 25-second operation deadlines. An experiment passing
-does not qualify another revision or change the installed defaults.
+The sixth long-run attempt used the experimental checkpoint worker on
+the exact binary from the paired runs below. At 8,884.604 seconds the first
+25-second deadline elapsed. All ten CLI and ten direct workers timed out
+on turns before the first planned restart. The ledger scan found all
+146,181 confirmed turns, no extras, and 36,540 successful same-epoch
+replays. Seven prompts were pending at shutdown; neither stopped-state
+integrity check finished within its budget. This is a failure, not
+24-hour qualification. See host-101-24h-01.jsonl.
+
+The longest recorded database job was prompt admission at prompts.rs:283
+(26.921 seconds), followed by another admission taking 11.061 seconds.
+Maximum writer queue delay reached 38.622 seconds. The slowest PASSIVE
+checkpoint took 47.296 seconds and the slowest successful trim took
+20.654 seconds. Aggregate checkpoint maxima do not identify which
+operation delayed admission. This binary measured SQL versus commit
+only for provider turn writes, not for the prompt transaction.
 
 The b9c2f964 release passed the 180-second rehearsal with 3,380 turns,
 834 same-epoch replays, 40 post-restart replays, two restarts and clean

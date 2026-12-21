@@ -49,6 +49,14 @@ async fn main() -> Result<()> {
         "unexpected host release: {}",
         client.info["version"]
     );
+    let features = &client.info["features"];
+    ensure!(
+        features["binaryChunkingV1"] == true
+            && features["frameCodecs"]
+                .as_array()
+                .is_some_and(|codecs| codecs.iter().any(|codec| codec == "deflate-raw")),
+        "frozen host did not advertise the expected frame transport"
+    );
     let snapshot = request(
         &mut client,
         json!({"type":"get_providers_snapshot_request","cwd":root,"requestId":"providers"}),
@@ -86,7 +94,9 @@ async fn main() -> Result<()> {
     );
     let projects = request(
         &mut client,
-        json!({"type":"project.list.request","requestId":"projects"}),
+        // A compressible request above the codec threshold must survive
+        // Rust encoding, the frozen server's decoder and the reverse trip.
+        json!({"type":"project.list.request","requestId":"projects-".repeat(500)}),
         "project.list.response",
     )
     .await?;
@@ -95,7 +105,7 @@ async fn main() -> Result<()> {
         "fresh frozen host unexpectedly has projects"
     );
     println!(
-        "PASS Paseo {version}: rejected wrong credentials, provider discovery ({} entries), dirty Git checkout inspection and empty project list",
+        "PASS Paseo {version}: rejected wrong credentials, provider discovery ({} entries), dirty Git checkout inspection and compressed project list round trip",
         entries.len()
     );
     client.close().await

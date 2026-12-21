@@ -4,7 +4,9 @@ The fixture starts the unmodified TypeScript daemon worker from each frozen
 source commit, using a fresh home, a loopback port, and no provider tools on
 `PATH`. It tests wrong-password rejection, protocol v1 login, provider
 discovery, inspection of a dirty synthetic Git checkout, and the empty project
-inventory. The startup probe waits for `/ws` to accept an upgrade; an open TCP
+inventory. It checks both framing capabilities and round-trips a compressible
+4,500-byte request ID through the frozen host. The startup probe waits for
+`/ws` to accept an upgrade; an open TCP
 port alone can still return HTTP 503 during initialization.
 
 | Release | Frozen source commit | Result |

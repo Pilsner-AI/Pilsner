@@ -2304,6 +2304,7 @@ dependencies = [
  "pilsner-client-engine",
  "pilsner-domain",
  "pilsner-forge",
+ "pilsner-frame-transport",
  "pilsner-host-links",
  "pilsner-hub-connector",
  "pilsner-indexer",
@@ -2373,6 +2374,16 @@ dependencies = [
  "serde_json",
  "tokio",
  "url",
+]
+
+[[package]]
+name = "pilsner-frame-transport"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "flate2",
+ "tokio",
 ]
 
 [[package]]

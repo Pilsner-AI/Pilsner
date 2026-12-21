@@ -7,11 +7,14 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
-| M1.09, M4.10 Frame transport 124 | Running | Rust codec and SDK workers, pinned journey worker, coordinator | Negotiate per socket after plain hello, bound assembly and decode, compare both pins, confirm legacy fallback. |
+| M4.10 Background visibility 125 | Running | Storage, wire, fixture workers and coordinator | Preserve legacy inclusive discovery and modern background agents across pages, sync, live reads and the CLI. |
+| M0.08 Integration 123 | Running | Coordinator | 8b5e9140: GitHub run 50825149908, graph submission 50825150018. |
+| M9.03 Admission timing 126 | Running | Storage and harness workers, coordinator | Measure queue admission SQL, commit and post-commit independently on long writes, without logging user data. |
+| M1.09, M4.10 Frame transport 124 | Verified locally | Rust codec and SDK workers, pinned journey worker, coordinator | Both pins in both directions, rejection, fallback, 184 Rust passes, six journeys, formatting and strict Clippy. See frame-integrated-124-01.log and frame-frozen-124-01.log. |
 | M7.16 Canary recovery 123 | Verified locally | Fleet worker and coordinator | Eight and 1,000 machines, all inventory pages through preview, selected publication, outage and recovery (fleet-canary-123-release-01.log). |
 | M1.13 Crash evidence 123 | Diagnostics verified | Recovery worker and coordinator | Both scenarios and synthetic startup failures passed with the 12-second bound; original cause unknown. See 1a201356. |
 | M7.06 Policy rollout 122 | Verified locally | Storage, console, HTTP contract workers and coordinator | Preview and publish, CLI replay, denied access, audit capacity and both Chromium suites. 39 Rust tests and strict Clippy passed (fleet-publish-122-integrated-01.log). |
-| M9.10 Community export 120 | Running | Coordinator | f2823b0d: independent source check, Rust suite and offline journeys in community-120-f2823b0d.log. |
+| M9.10 Community export 120 | Retesting | Coordinator | f2823b0d: 958 Rust passes, 34 ignored. SSH schedule creation exceeded 20 seconds; see community-120-f2823b0d.log and community-ssh-120-reproduce-01.log. |
 | M6.10, M6.15, M7.06 Fleet inventory 121 | Verified locally | Store, console, contract workers and coordinator | 35 Enterprise tests, access, expiry, paging, restart, synthetic and real-server Chromium, formatting and strict Clippy (fleet-inventory-121-integrated-01.log). |
 | M6.11, M7.16 Fleet refresh 120 | Verified locally | Schedule, recovery, CLI workers and coordinator | 31 Enterprise tests, supervised CLI repeat, strict Clippy and 1,000 logical identities including three delayed reconnects passed. See enterprise-integrated-120-01.log and fleet-redistribution-120-01.log. |
 | M5.05 Local schema references 119 | Verified locally | Resolver, contract, journey workers and coordinator | 121 Hub tests, all 31 PostgreSQL cases, both connector modes, Chromium, and the pinned validator. See hub-refs-integrated-119-02.log, hub-refs-postgres-119-01.log, hub-refs-pinned-119-01.log. |
@@ -35,7 +38,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M2.11 Muse tool activity | Verified with fixtures | Provider worker and coordinator | Correlated foreground calls, orphan completion, private IDs, cancel, restart; see d6405f40 and hub-inline-106-01.log. |
 | M0.08 Integration 104 | Verified on runner | Coordinator | All ten jobs at ded113f1 passed in GitHub run 50799773696. |
 | M1.09, M4.04 Routed binary frames | Verified codec | Codec and fixture workers, coordinator | Both immutable source codecs matched including BOM, UTF-8, subviews, opaque bytes and limits (hub-and-frames-107-01.log). Binary channel forwarding remains open. |
-| M9.03 Stability attempt 101 | Running | Coordinator | Experimental release 5a810927, harness 09b7c8d0, 20 mixed workers, 86,400 active seconds, 3 restarts and 25 s deadlines. See host-101-24h-01.jsonl. |
+| M9.03 Stability attempt 101 | Failed | Coordinator | Experimental 5a810927 and harness 09b7c8d0: all 20 workers missed turn deadlines. 146,181 confirmed turns accounted for, 7 pending, no integrity result. See host-101-24h-01.jsonl. |
 | M9.10 Community export 104 | Verified locally | Coordinator | ded113f1: 914 Rust passes, 32 ignored, 127 offline journeys, 28 independent manifests and 7,040 exact checksums. See community-104-ded113f1.log. |
 | M0.08 Integration 101 | Verified on runner | Coordinator | 3e649728: all ten jobs passed in 50794305076, and dependency graph submission 50794305180 passed. |
 | M5.05, M5.07 Computed route selection | Verified locally | Coordinator, workflow and fixture workers | 112 local tests, 29 PostgreSQL cases, both connector journeys and Chromium. Cross-worker aliases, single-step selection and revoked candidates passed. See hub-computed-105-01.log, hub-computed-105-02.log and hub-computed-postgres-105-01.log. |

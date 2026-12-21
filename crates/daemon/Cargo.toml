@@ -14,6 +14,7 @@ chrono = "0.4"
 pilsner-tunnels = {path="../tunnels"}
 pilsner-usage = {path="../usage"}
 pilsner-forge = {path="../forge"}
+pilsner-frame-transport = {path="../frame-transport"}
 pilsner-catalog = {path="../catalog"}
 pilsner-indexer = {path="../indexer"}
 pilsner-host-links = {path="../host-links"}

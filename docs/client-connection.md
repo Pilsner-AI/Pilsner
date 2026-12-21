@@ -2,8 +2,12 @@
 
 `Client::connect` accepts direct `ws://` and `wss://` endpoints for Pilsner and
 the pinned Paseo 0.20.1 and 0.21.3 hosts. It uses protocol version 1 and
-advertises the two hello-rejection capabilities. It does not request binary
-or compressed frame codecs. `Client.info` contains the negotiated server info.
+advertises hello rejection, binary chunking and raw DEFLATE. The first
+handshake is uncompressed. Chunking and compression activate independently
+based on `Client.info`; an older host advertising neither stays unframed.
+Reads resume across cancellation, even during a decode. An interrupted
+write may leave an incomplete message, so reconnect before sending again.
+The [direct framing contract](protocol.md) describes the size limits.
 
 Use `Auth::None` for a host that permits unauthenticated local connections,
 `Auth::Local` for a local credential, or `Auth::Password` for a password. A

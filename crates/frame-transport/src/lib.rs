@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#![forbid(unsafe_code)]
 //! Ordered physical envelopes for an optionally compressed logical frame.
 use anyhow::{Result, anyhow, ensure};
 use bytes::{Bytes, BytesMut};
@@ -340,7 +341,7 @@ impl Decoder {
         })
     }
 
-    /// Verify the input ended at a message boundary after consuming output.
+    /// Require a message boundary before EOF or a plain text fast path.
     pub fn finish(&self) -> Result<()> {
         ensure!(!self.failed, "frame decoder failed");
         ensure!(self.assembly.is_none(), "truncated chunked message");

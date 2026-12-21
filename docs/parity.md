@@ -51,6 +51,14 @@ directions. For exact envelope compatibility build the host-links
 `node tests/host_route_codec.mjs BINARY PASEO_0201 PASEO_0213`.
 Tests with the frozen packages are separate from these direct SDK checks.
 
+Run `tests/frame_transport.mjs` with Node, the CLI and the two pinned checkout
+paths (0.20.1 first). Set PILSNER_ESBUILD_MODULE to the installed application
+esbuild module. Each pin uses its own protocol implementation against an
+isolated daemon, checking a plain handshake, independent codec and chunk
+negotiation, interleaved connections, multipart requests and replies,
+ordering and malformed-frame shutdown. See [frozen hosts](frozen-host.md)
+for the opposite direction using the Rust client.
+
 Run `tests/mcp_paired_send_journey.py` with the CLI, MCP and relay binaries
 in the same directory. It checks explicit Interact queue admission, refusal
 of ambiguous targets and modes, replay after both hosts restart, and a

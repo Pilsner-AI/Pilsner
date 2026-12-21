@@ -3,7 +3,7 @@
 mod drain;
 #[cfg(unix)]
 mod scope;
-use super::{Host, Message, WebSocket, session_frame};
+use super::{Host, WebSocket, session_frame};
 use crate::access::{Origin, Principal};
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
@@ -126,8 +126,7 @@ fn error(kind: &str, id: &Value, code: &str, message: &str) -> Value {
 
 async fn flush(ws: &mut WebSocket, frame: Value) -> Result<()> {
     // Axum WebSocket::send delegates to SinkExt::send, which flushes the frame.
-    ws.send(Message::Text(serde_json::to_string(&frame)?.into()))
-        .await?;
+    ws.send_text(serde_json::to_string(&frame)?).await?;
     Ok(())
 }
 

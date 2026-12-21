@@ -5,6 +5,18 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Direct WebSocket framing passed 184 Rust tests, strict workspace Clippy,
+formatting and six journeys (files, restart, shutdown, SSH, host and
+paired MCP send). Both frozen client codecs sent and received multipart
+raw and compressed responses over real WebSockets. A bad header closed
+only its own socket. Conversely, the Rust SDK inspected both staged
+Paseo daemons and exchanged a compressible 4,500-byte correlation ID.
+See frame-integrated-124-01.log and frame-frozen-124-01.log.
+
+Stability attempt 101 failed before its first restart after 146,181
+confirmed turns. See performance.md for admission and checkpoint timings,
+the complete ledger scan and the unavailable stopped-state integrity checks.
+
 The 1,000-machine release qualification passed after canary and paginated
 inventory checks were added. The smaller case passed too. See
 fleet-canary-123-release-01.log and fleet-qualification.md. The management
