@@ -157,6 +157,33 @@ try {
   assert.ok(afterText.includes("Fixture reply: live") && afterText.includes("Fixture reply: after reconnect"));
   assert.ok(!afterText.includes("Fixture reply: initial"));
 
+  // The latest whole-turn page expands a one-entry tail to the prompt and
+  // both assistant deltas, while the previous page stops at that prompt.
+  function checkWholeTurn(page, prompt) {
+    assert.deepEqual(page.entries.filter(row => row.item.type === "user_message")
+      .map(row => row.item.text), [prompt]);
+    assert.equal(assistantText(page.entries.map(row => row.item)), "Fixture reply: " + prompt);
+  }
+  const latestTurn = await agent.timeline.refetch({ direction: "tail", limit: 1, wholeTurns: true });
+  checkWholeTurn(latestTurn, "after reconnect");
+  assert.equal(latestTurn.hasOlder, true);
+  const olderTurn = await agent.timeline.refetch({
+    direction: "before", cursor: latestTurn.startCursor, limit: 1, wholeTurns: true,
+  });
+  checkWholeTurn(olderTurn, "live");
+  assert.equal(olderTurn.hasNewer, true);
+  assert.ok(olderTurn.entries.every(row => row.seqStart < latestTurn.startCursor.seq));
+
+  // Whole-turn paging must not expand a valid incremental read back over its cursor.
+  const firstAssistant = latestTurn.entries.find(row => row.item.type === "assistant_message");
+  const incrementalCursor = { ...latestTurn.startCursor, seq: firstAssistant.seqStart - 1 };
+  const incremental = await agent.timeline.refetch({
+    direction: "after", cursor: incrementalCursor, limit: 1, wholeTurns: true,
+  });
+  assert.equal(incremental.entries.length, 1);
+  assert.equal(incremental.entries[0].item.type, "assistant_message");
+  assert.ok(incremental.entries[0].seqStart > incrementalCursor.seq);
+
   const restoredSubscription = live.subscriptionId;
   await live.release();
   assert.deepEqual(releases, [restoredSubscription]);
