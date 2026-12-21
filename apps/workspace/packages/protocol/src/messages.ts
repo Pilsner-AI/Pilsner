@@ -2857,6 +2857,13 @@ export const AgentPermissionResponseMessageSchema = z.object({
   response: AgentPermissionResponseSchema,
 });
 
+export const PermissionQuestionInspectRequestSchema = z.object({
+  type: z.literal("permission.question.inspect.request"),
+  requestId: z.string(),
+  agentId: z.string(),
+  permissionId: z.string(),
+});
+
 const CheckoutErrorCodeSchema = z.enum([
   "NOT_GIT_REPO",
   "NOT_ALLOWED",
@@ -4158,6 +4165,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   AgentDetachRequestMessageSchema,
   AgentRewindRequestMessageSchema,
   AgentPermissionResponseMessageSchema,
+  PermissionQuestionInspectRequestSchema,
   DiffSubscribeRequestSchema,
   DiffUnsubscribeRequestSchema,
   CheckoutStatusRequestSchema,
@@ -4467,6 +4475,7 @@ export const ServerInfoStatusPayloadSchema = z
         // Pilsner extension. Browser clients can fetch canonical pages for the Rust worker.
         pilsnerProjection: z.boolean().optional(),
         pilsnerHeartbeatSummaries: z.boolean().optional(),
+        pilsnerGraphicalQuestions: z.boolean().optional(),
         providersSnapshot: z.boolean().optional(),
         connectedHosts: z.boolean().optional(),
         /** Saved pairing directory and metadata only; no host routing. */
@@ -6452,6 +6461,26 @@ export const AgentPermissionRequestMessageSchema = z.object({
     subscriptionId: z.string().optional(),
     agentId: z.string(),
     request: AgentPermissionRequestPayloadSchema,
+  }),
+});
+
+export const PermissionQuestionSchema = z.object({
+  header: z.string(),
+  question: z.string(),
+  choices: z.array(z.string()),
+  multiple: z.boolean(),
+});
+
+export type PermissionQuestion = z.infer<typeof PermissionQuestionSchema>;
+
+export const PermissionQuestionInspectResponseSchema = z.object({
+  type: z.literal("permission.question.inspect.response"),
+  payload: z.object({
+    requestId: z.string(),
+    agentId: z.string(),
+    permissionId: z.string(),
+    questions: z.array(PermissionQuestionSchema).nullable(),
+    error: z.object({ code: z.string(), message: z.string() }).nullable(),
   }),
 });
 
@@ -8800,6 +8829,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   HostsProbeResponseSchema,
   HostsInvitationReviewResponseSchema,
   HostsInvitationDismissResponseSchema,
+  PermissionQuestionInspectResponseSchema,
 ]);
 
 export type SessionOutboundMessage = z.infer<typeof SessionOutboundMessageSchema>;

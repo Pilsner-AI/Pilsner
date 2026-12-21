@@ -12921,3 +12921,103 @@ describe("agent queue RPCs and observation", () => {
     );
   });
 });
+
+
+test("private question inspection requires the negotiated feature", async () => {
+  const mock = createMockTransport();
+  const client = new DaemonClient({
+    url: "ws://origin",
+    clientId: "question-feature",
+    transportFactory: () => mock.transport,
+    reconnect: { enabled: false },
+    logger: createMockLogger(),
+  });
+  clients.push(client);
+  await expect(client.inspectPermissionQuestions("agent", "permission")).rejects.toMatchObject({
+    code: "host_offline",
+  });
+  const connected = client.connect();
+  mock.triggerOpen();
+  await connected;
+  const before = mock.sent.length;
+  await expect(client.inspectPermissionQuestions("agent", "permission")).rejects.toMatchObject({
+    code: "unsupported_capability",
+  });
+  expect(mock.sent).toHaveLength(before);
+});
+
+test("private questions reach only their correlated lookup and server errors are redacted", async () => {
+  const mock = createMockTransport();
+  const logger = createMockLogger();
+  const { trace, records } = createTraceRecorder();
+  const client = new DaemonClient({
+    url: "ws://origin",
+    clientId: "question-inspect",
+    transportFactory: () => mock.transport,
+    reconnect: { enabled: false },
+    logger,
+    trace,
+  });
+  clients.push(client);
+  const connected = client.connect();
+  mock.triggerOpen({ features: { pilsnerGraphicalQuestions: true } });
+  await connected;
+  const raw = vi.fn();
+  const listener = vi.fn();
+  client.subscribeRawMessages(raw);
+  client.on("permission.question.inspect.response", listener);
+
+  const result = vi.fn();
+  const lookup = client.inspectPermissionQuestions("agent", "permission").then(result);
+  const request = parseSentFrame(mock.sent.at(-1));
+  expect(request).toEqual({
+    type: "permission.question.inspect.request",
+    requestId: expect.any(String),
+    agentId: "agent",
+    permissionId: "permission",
+  });
+  const privateText = "fixture private question text";
+  const question = { header: "Pick", question: privateText, choices: ["one"], multiple: false };
+  const reply = (fields: Record<string, unknown> = {}) => mock.triggerMessage(wrapSessionMessage({
+    type: "permission.question.inspect.response",
+    payload: {
+      requestId: request.requestId,
+      agentId: "agent",
+      permissionId: "permission",
+      questions: [question],
+      error: null,
+      ...fields,
+    },
+  }));
+  reply({ requestId: "another-request" });
+  reply({ agentId: "another-agent" });
+  reply({ permissionId: "another-permission" });
+  await Promise.resolve();
+  expect(result).not.toHaveBeenCalled();
+  reply();
+  await lookup;
+  expect(result).toHaveBeenCalledExactlyOnceWith([question]);
+
+  const stale = client.inspectPermissionQuestions("agent", "permission");
+  reply({
+    requestId: parseSentFrame(mock.sent.at(-1)).requestId,
+    questions: null,
+    error: { code: "question_unavailable", message: privateText },
+  });
+  await expect(stale).rejects.toMatchObject({
+    code: "question_unavailable",
+    message: "This question is no longer available",
+  });
+
+  const malformed = client.inspectPermissionQuestions("agent", "permission");
+  reply({
+    requestId: parseSentFrame(mock.sent.at(-1)).requestId,
+    questions: [{ ...question, choices: privateText }],
+  });
+  await expect(malformed).rejects.toMatchObject({ code: "invalid_response" });
+  reply();
+  expect(raw).not.toHaveBeenCalled();
+  expect(listener).not.toHaveBeenCalled();
+  expect(logger.warn).not.toHaveBeenCalled();
+  expect(JSON.stringify(records)).not.toContain(privateText);
+});

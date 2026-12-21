@@ -164,6 +164,7 @@ import type {
   TerminalInput,
   SessionInboundMessage,
   SessionOutboundMessage,
+  PermissionQuestion,
   SendAgentMessageRequest,
   PaseoConfigRaw,
   PaseoConfigRevision,
@@ -566,6 +567,31 @@ function resolveConnectionAuth(
     );
   }
   return chooseConnectionAuth(config, filterRejected(resolution));
+}
+
+const QUESTION_INSPECT_REQUEST = "permission.question.inspect.request";
+const QUESTION_INSPECT_RESPONSE = "permission.question.inspect.response";
+
+export type { PermissionQuestion } from "@getpaseo/protocol/messages";
+
+function questionLookupError(code: string | undefined): Error {
+  switch (code) {
+    case "invalid_request":
+      return Object.assign(new Error("Invalid question lookup"), { code });
+    case "forbidden":
+      return Object.assign(new Error("Only the owner can inspect this question"), { code });
+    case "question_unavailable":
+      return Object.assign(new Error("This question is no longer available"), { code });
+    case "busy":
+      return Object.assign(new Error("Question lookup is busy"), { code });
+    default:
+      return Object.assign(new Error("Could not inspect this question"), { code: "invalid_response" });
+  }
+}
+
+function isQuestionLookupReply(input: unknown): boolean {
+  const envelope = input as { type?: unknown; message?: { type?: unknown } } | null;
+  return envelope?.type === "session" && envelope.message?.type === QUESTION_INSPECT_RESPONSE;
 }
 
 function extractCorrelatedResponseIdentity(input: unknown): CorrelatedResponseIdentity | null {
@@ -1347,6 +1373,7 @@ interface Waiter<T> {
   reject(error: Error): void;
   timeoutHandle: ReturnType<typeof setTimeout> | null;
   requestId?: string;
+  requestType?: SessionInboundMessage["type"];
   submitted: boolean;
 }
 
@@ -7679,6 +7706,42 @@ export class DaemonClientCore {
   // Permissions
   // ============================================================================
 
+  /** Inspect a pending private question on this connection. The daemon checks ownership. */
+  async inspectPermissionQuestions(
+    agentId: string,
+    permissionId: string,
+  ): Promise<PermissionQuestion[]> {
+    if (!this.isConnected || this.lastServerInfoMessage?.features?.pilsnerGraphicalQuestions !== true) {
+      throw Object.assign(new Error("Question lookup is unavailable"), {
+        code: this.isConnected ? "unsupported_capability" : "host_offline",
+      });
+    }
+    const payload = await this.sendCorrelatedSessionRequest({
+      message: { type: QUESTION_INSPECT_REQUEST, agentId, permissionId },
+      responseType: QUESTION_INSPECT_RESPONSE,
+      connectedOnly: true,
+      selectPayload: (payload) =>
+        payload.agentId === agentId && payload.permissionId === permissionId ? payload : null,
+    });
+    if (
+      payload.error !== null ||
+      !Array.isArray(payload.questions) ||
+      !payload.questions.every((item) =>
+        item != null &&
+        typeof item.header === "string" &&
+        typeof item.question === "string" &&
+        Array.isArray(item.choices) &&
+        item.choices.every((choice: unknown) => typeof choice === "string") &&
+        typeof item.multiple === "boolean"
+      )
+    ) {
+      throw questionLookupError(payload.error?.code);
+    }
+    return payload.questions.map(({ header, question, choices, multiple }) => ({
+      header, question, choices: [...choices], multiple,
+    }));
+  }
+
   async respondToPermission(
     agentId: string,
     requestId: string,
@@ -8900,17 +8963,48 @@ export class DaemonClientCore {
           ? parsedJson.type
           : "unknown";
       const msgType = responseIdentity?.responseType ?? envelopeType;
-      this.logger.warn({ msgType, error: parsed.error.message }, "Message validation failed");
+      const privateReply = isQuestionLookupReply(parsedJson) ||
+        (responseIdentity?.responseType === "rpc_error" &&
+          this.hasQuestionLookupWaiter(responseIdentity.requestId));
+      if (!privateReply) {
+        this.logger.warn({ msgType, error: parsed.error.message }, "Message validation failed");
+      }
       if (responseIdentity) {
         this.rejectWaitersForRequestId(
           responseIdentity.requestId,
           new DaemonProtocolError(responseIdentity),
+          privateReply ? QUESTION_INSPECT_REQUEST : undefined,
         );
       }
       return;
     }
 
     this.consecutiveLivenessFailures = 0;
+    if (parsed.data.type === "session") {
+      const message = parsed.data.message;
+      if (message.type === QUESTION_INSPECT_RESPONSE) {
+        // Private data is visible only to the lookup that requested it.
+        const requestId = message.payload?.requestId;
+        if (
+          typeof requestId === "string" &&
+          this.isConnected &&
+          this.lastServerInfoMessage?.features?.pilsnerGraphicalQuestions === true
+        ) {
+          this.resolveWaiters(message, requestId);
+        }
+        return;
+      }
+      if (message.type === "rpc_error" &&
+          (message.payload.requestType === QUESTION_INSPECT_REQUEST ||
+           this.hasQuestionLookupWaiter(message.payload.requestId))) {
+        this.rejectWaitersForRequestId(
+          message.payload.requestId,
+          questionLookupError(message.payload.code),
+          QUESTION_INSPECT_REQUEST,
+        );
+        return;
+      }
+    }
     this.logSkippedElements(parsed.data, parsed.skipped);
 
     if (parsed.data.type === "pong") {
@@ -9447,8 +9541,12 @@ export class DaemonClientCore {
     this.owned.receive(consumerMessage);
   }
 
-  private resolveWaiters(msg: SessionOutboundMessage): void {
+  private resolveWaiters(msg: SessionOutboundMessage, privateQuestionId?: string): void {
     for (const waiter of Array.from(this.waiters)) {
+      if (privateQuestionId !== undefined &&
+          (waiter.requestId !== privateQuestionId || waiter.requestType !== QUESTION_INSPECT_REQUEST)) {
+        continue;
+      }
       try {
         const result = waiter.predicate(msg);
         if (result === null) continue;
@@ -9463,9 +9561,19 @@ export class DaemonClientCore {
     }
   }
 
-  private rejectWaitersForRequestId(requestId: string, error: Error): void {
+  private hasQuestionLookupWaiter(requestId: string): boolean {
+    return Array.from(this.waiters).some(
+      (waiter) => waiter.requestId === requestId && waiter.requestType === QUESTION_INSPECT_REQUEST,
+    );
+  }
+
+  private rejectWaitersForRequestId(
+    requestId: string,
+    error: Error,
+    requestType?: SessionInboundMessage["type"],
+  ): void {
     for (const waiter of Array.from(this.waiters)) {
-      if (waiter.requestId !== requestId) {
+      if (waiter.requestId !== requestId || (requestType !== undefined && waiter.requestType !== requestType)) {
         continue;
       }
       this.waiters.delete(waiter);
@@ -9598,6 +9706,7 @@ export class DaemonClientCore {
         reject: wrappedReject,
         timeoutHandle,
         requestId: options?.requestId,
+        requestType: options?.requestType,
         submitted: false,
       };
       this.waiters.add(waiter);
