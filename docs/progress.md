@@ -5,6 +5,16 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Checkout status passed the 0.20.1 and 0.21.3 SDKs with a local repository,
+a stored worktree base, diverged branch names, an upstream removed from
+the cache, disabled remote actions and a redacted origin. Neither status
+nor local refresh contacted Git remotes. Branch and remote journeys,
+checkout, forge and discard policy tests and the workspace bridge passed
+(checkout-facts-48-02.log). Both SDKs, the full graphical contract and
+strict Clippy passed after applying per-recipient filtering to legacy
+edit notifications (checkout-legacy-48-03.log). The older Zod decoder
+drops worktreeRelativeCwd; its fast decoder and raw reply retain it.
+
 The two pinned SDKs pushed and pulled an exact ref against a disposable
 bare Git repository (remote-journey-47-01.log). A fixture executable
 substituted a file transport for an approved HTTPS URL. A dropped reply

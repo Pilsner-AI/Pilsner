@@ -233,5 +233,6 @@ pub(super) async fn for_subscriber(
     actor
         .check(host.policy.as_ref(), "checkout_status_request", &local)
         .ok()?;
+    super::checkout_status::filter_actions(host, actor, &local, &mut status).await;
     Some(status)
 }

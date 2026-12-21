@@ -736,6 +736,23 @@ direction switches branches. A `MERGE_CONFLICT` leaves the unresolved
 index and files in the target for review. Use the same request ID after
 disconnect; a pending result does not reissue Git.
 
+## Cached checkout status
+
+Send `checkout_status_request` with an absolute registered checkout
+`cwd` and nonempty `requestId`. The daemon reads local references only.
+`upstreamState` distinguishes tracked, gone, unknown and none. The
+legacy `aheadOfOrigin` and `behindOfOrigin` fields compare with the
+actual tracked branch. Missing counts are null. `aheadBehind` instead
+compares with the selected base. The display label, stored base and
+resolved comparison are separate fields.
+
+The response includes a canonical HTTPS repository link for recognized
+origins, never the configured Git URL. Push and pull suggestions require
+a supported origin, matching branch, trusted workspace, configured Git
+and current operation grants. A first push is possible without tracking.
+The host filters notifications for each recipient. An explicit forge
+refresh can also request network facts under the permissions below.
+
 ## Checkout forge reads
 
 With an active registered checkout, use `checkout_pr_status_request`,

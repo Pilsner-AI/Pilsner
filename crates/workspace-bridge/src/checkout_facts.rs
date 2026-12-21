@@ -14,6 +14,16 @@ pub async fn checkout_facts(
     blocked: &[PathBuf],
     stored: Option<&str>,
 ) -> Result<Value> {
+    Ok(checkout_snapshot(root, blocked, stored).await?.0)
+}
+
+/// The optional validated origin is for local forge resolution only. It is
+/// kept separate so a transport cannot serialize a configured SSH username.
+pub async fn checkout_snapshot(
+    root: &Path,
+    blocked: &[PathBuf],
+    stored: Option<&str>,
+) -> Result<(Value, Option<String>)> {
     let root = crate::root(
         &[root.to_owned()],
         blocked,
@@ -25,7 +35,11 @@ pub async fn checkout_facts(
         .context("Git checkout facts took too long")?
 }
 
-async fn collect(root: &Path, blocked: &[PathBuf], stored: Option<&str>) -> Result<Value> {
+async fn collect(
+    root: &Path,
+    blocked: &[PathBuf],
+    stored: Option<&str>,
+) -> Result<(Value, Option<String>)> {
     let protected = |dir: &Path| {
         blocked
             .iter()
@@ -85,9 +99,25 @@ async fn collect(root: &Path, blocked: &[PathBuf], stored: Option<&str>) -> Resu
             .any(|(key, _)| key.starts_with("include.") || key.starts_with("includeif.")),
         "Checkout facts are unavailable with indirect Git configuration"
     );
-    let ((status, name), refs) = tokio::try_join!(
+    ensure!(
+        !configs.iter().any(|(key, _)| key.starts_with("filter.")
+            && (key.ends_with(".clean") || key.ends_with(".process"))),
+        "Unsupported checkout filter"
+    );
+    let ((status, name), refs, changes) = tokio::try_join!(
         git_result(root, &["symbolic-ref", "--quiet", "--no-recurse", "HEAD"]),
         Refs::read(root),
+        git(
+            root,
+            &[
+                "status",
+                "--porcelain=v1",
+                "-z",
+                "--untracked-files=normal",
+                "--ignore-submodules=all",
+                "--no-renames"
+            ]
+        ),
     )?;
     let name = name.trim_end_matches(['\r', '\n']);
     let branch = match status {
@@ -148,22 +178,29 @@ async fn collect(root: &Path, blocked: &[PathBuf], stored: Option<&str>) -> Resu
     };
     let has_remote = has_usable_origin(&configs);
     let (push_remote, pull_remote) = transfer_remotes(&configs, branch, has_remote, &upstream);
-    Ok(json!({
-        "upstreamState": upstream.state,
-        "upstreamRef": upstream.reference,
-        "aheadOfOrigin": upstream.counts.map(|value| value.ahead),
-        "behindOfOrigin": upstream.counts.map(|value| value.behind),
-        "defaultBaseRef": default,
-        "baseRef": display,
-        "baseRefExact": exact,
-        "comparisonBaseRef": comparison.as_ref().map(|(label, _)| label),
-        "baseRefBranch": base_branch,
-        "aheadBehind": ahead_behind.map(|value| json!({"ahead":value.ahead,"behind":value.behind})),
-        "hasRemote": has_remote,
-        "pushRemote": push_remote,
-        "firstPushRemote": push_remote,
-        "pullRemote": pull_remote,
-    }))
+    let origin = has_remote.then(|| config_values(&configs, "remote.origin.url")[0].to_owned());
+    Ok((
+        json!({
+            "currentBranch": branch,
+            "isDirty": !changes.is_empty(),
+            "worktreeRelativeCwd": "",
+            "upstreamState": upstream.state,
+            "upstreamRef": upstream.reference,
+            "aheadOfOrigin": upstream.counts.map(|value| value.ahead),
+            "behindOfOrigin": upstream.counts.map(|value| value.behind),
+            "defaultBaseRef": default,
+            "baseRef": display,
+            "baseRefExact": exact,
+            "comparisonBaseRef": comparison.as_ref().map(|(label, _)| label),
+            "baseRefBranch": base_branch,
+            "aheadBehind": ahead_behind.map(|value| json!({"ahead":value.ahead,"behind":value.behind})),
+            "hasRemote": has_remote,
+            "pushRemote": push_remote,
+            "firstPushRemote": push_remote,
+            "pullRemote": pull_remote,
+        }),
+        origin,
+    ))
 }
 
 #[derive(Clone, Copy)]

@@ -1,7 +1,7 @@
+pub(super) use super::checkout_status::checkout;
 use super::*;
 use crate::dispatch::string;
 use pilsner_storage::{HistoryRow, WorkspaceRow};
-use std::path::Path;
 
 pub(super) fn workspace_item(row: WorkspaceRow) -> Value {
     let mut item = managed::descriptor(&row.workspace, &row.project, row.fields.as_ref());
@@ -94,57 +94,6 @@ pub(super) async fn fetch(h: &Host, m: &Value) -> Result<Value> {
         }
         _ => anyhow::bail!("unknown directory"),
     }
-}
-
-pub(super) async fn checkout(h: &Host, m: &Value) -> Result<Value> {
-    let cwd = string(m, "cwd")?;
-    let target = cwd.clone();
-    let (allowed, managed) =
-        h.db.call(move |db| {
-            let workspaces = db.workspaces(false)?;
-            let allowed = workspaces.iter().any(|w| w.cwd == target)
-                || db.projects()?.iter().any(|p| p.root == target);
-            let managed = if let Some(w) = workspaces
-                .iter()
-                .find(|w| w.cwd == target && w.kind == "worktree")
-            {
-                db.checkout_base(&w.id)?
-                    .map(|base| {
-                        Ok::<_, anyhow::Error>((db.project(&w.project_id)?.root, base.to_owned()))
-                    })
-                    .transpose()?
-            } else {
-                None
-            };
-            Ok((allowed, managed))
-        })
-        .await?;
-    ensure!(allowed, "directory not registered");
-    let is_git = Path::new(&cwd).join(".git").exists();
-    let mut status = json!({"cwd":cwd,"error":null,"isGit":is_git,"isPaseoOwnedWorktree":false,
-        "repoRoot":null,"currentBranch":null,"isDirty":null,"baseRef":null,"aheadBehind":null,
-        "aheadOfOrigin":null,"behindOfOrigin":null,"hasRemote":false,"remoteUrl":null});
-    status["requestId"] = m["requestId"].clone();
-    if is_git {
-        if let Some((main, base)) = managed {
-            status["isPaseoOwnedWorktree"] = json!(true);
-            status["baseRefExact"] = json!(base);
-            status["baseRef"] = json!(base);
-            status["mainRepoRoot"] = json!(main);
-        }
-        let info = pilsner_workspaces::execute(Path::new(&cwd), "git.status", json!({})).await?;
-        status["repoRoot"] = json!(cwd);
-        status["isDirty"] = json!(info["entries"].as_array().is_some_and(|e| !e.is_empty()));
-        let branch = info["branch"]
-            .as_str()
-            .unwrap_or_default()
-            .trim_start_matches("No commits yet on ")
-            .split("...")
-            .next();
-        status["currentBranch"] = json!(branch.filter(|s| !s.starts_with("HEAD ")));
-        status["hasRemote"] = json!(info["branch"].as_str().is_some_and(|b| b.contains("...")));
-    }
-    Ok(status)
 }
 
 pub(super) async fn create(

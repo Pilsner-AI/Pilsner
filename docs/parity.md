@@ -23,9 +23,15 @@ run these against the Rust CLI. The fixture verifies each checkout revision.
     python3 -B tests/checkout_merge_journey.py target/debug/pilsner --sdk apps/workspace PASEO_0201 PASEO_0213
     python3 -B tests/checkout_discard_journey.py target/debug/pilsner --sdk apps/workspace PASEO_0201 PASEO_0213
     python3 -B tests/checkout_remote_journey.py target/debug/pilsner --sdk apps/workspace PASEO_0201 PASEO_0213
+    python3 -B tests/checkout_status_journey.py target/debug/pilsner --sdk apps/workspace PASEO_0201 PASEO_0213
     node tests/forge_codec.mjs target/debug/pilsner apps/workspace PASEO_0201 PASEO_0213
     python3 -B tests/forge_create_journey.py target/debug/pilsner --sdk apps/workspace PASEO_0201 PASEO_0213
     python3 -B tests/forge_merge_journey.py target/debug/pilsner --sdk apps/workspace PASEO_0201 PASEO_0213
+
+The checkout status journey requires both source pins and installed workspace
+dependencies. It compares the SDK decoders, checks reply and update frames
+and refuses any network Git command. The Rust workspace bridge tests can
+run independently without those sources.
 
 The forge journeys use disposable Git checkouts and a synthetic GitHub CLI.
 Both SDKs send merge and auto-merge requests; the creation SDK cases replay

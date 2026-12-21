@@ -30,7 +30,9 @@ Qualify the 128 MiB content guard for both operations on the runner
 and native Linux filesystems. The last digest check cannot prevent an
 external process from continuing to write through an open descriptor.
 
-Git: qualify selected discard on installed clients and other platforms.
+Git: qualify cached checkout facts on native clients, shallow histories
+and unusual remote layouts. Status refuses indirect configuration and
+unsupported checkout filters. Qualify selected discard on installed clients and other platforms.
 Support staged deletions, unrelated staged content, content filters and
 unborn branches only with verified recovery of the original bytes.
 Qualify local merges in installed clients, unusual checkout layouts

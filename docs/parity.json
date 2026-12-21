@@ -11990,7 +11990,10 @@
     "evidence": [
       "apps/workspace/scripts/contract-host.mjs",
       "crates/daemon/tests/forge_refresh.rs",
-      "crates/daemon/src/wire/forge.rs"
+      "crates/daemon/src/wire/forge.rs",
+      "tests/checkout_status_codec.mjs",
+      "tests/checkout_status_journey.py",
+      "crates/daemon/src/wire/checkout_status.rs"
     ]
   },
   {
@@ -12432,7 +12435,10 @@
     "test": "Cross-version codec roundtrip",
     "evidence": [
       "apps/workspace/scripts/contract-host.mjs",
-      "tests/diff_codec.mjs"
+      "tests/diff_codec.mjs",
+      "tests/checkout_status_codec.mjs",
+      "tests/checkout_status_journey.py",
+      "crates/daemon/src/wire/checkout_status.rs"
     ]
   },
   {
@@ -15523,7 +15529,10 @@
     "test": "Cross-version codec roundtrip",
     "evidence": [
       "apps/workspace/scripts/contract-host.mjs",
-      "tests/diff_codec.mjs"
+      "tests/diff_codec.mjs",
+      "tests/checkout_status_codec.mjs",
+      "tests/checkout_status_journey.py",
+      "crates/daemon/src/wire/checkout_status.rs"
     ]
   },
   {

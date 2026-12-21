@@ -13,7 +13,9 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M3.10 Local checkout merges | Verified locally | Coordinator and Git workers | Policy checks on both roots, conflicts, ordinary/squash merges and both SDK replays passed (merge-integrated-45-01.log). |
 | M3.10 Discard changes | Verified locally | Coordinator and Git workers | Both SDKs, full workspace suite, per-file policy, recovery and restart replay passed in discard-integrated-46-01.log. |
 | M3.10 Remote Git | Verified locally | Coordinator and transport worker | Exact push and fast-forward pull, trust checks, divergence, lost acknowledgment and two SDKs passed in remote-journey-47-01.log. |
-| M3.10 Checkout status | In progress | Coordinator and status worker | Verify cached counts and action availability on both pinned clients, including gone and non-origin upstreams. |
+| M3.10 Checkout status | Verified locally | Coordinator and status worker | Both pinned SDKs, stored base, tracked and missing upstreams, off-socket reads and graphical contract passed in checkout-facts-48-02.log and checkout-legacy-48-03.log. |
+| M2.02 Legacy worktrees | In progress | Rust and fixture workers | Check create, list and archive contracts against both clients, safety of preserved files and receipt replay. |
+| M2.05 Agent resume | In progress | Runtime worker | Verify saved agent resume and cancellation behavior across both protocol versions without duplicating turns. |
 | M9.03 Stability | In progress | Runtime worker and coordinator | Rehearse synthetic stream, reconnect, receipt and database integrity checks before the long release run. |
 | M0.09 Client dependencies | Verified locally | Coordinator and client workers | Archive consumers, strict clean install, protocol, 473 client tests, web, browser and Linux packaged desktop passed. Recheck the 32 current GitHub alerts after push. |
 | M2.12 Upload retention | Verified locally | Coordinator | Stopped-home lock, live and backup references, aggregate dry runs, explicit pruning, malformed snapshots and repeat verified. See upload-retention-27-02.log. |

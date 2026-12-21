@@ -143,6 +143,10 @@ impl ForgeBridge {
         }
     }
 
+    pub fn web_repository(&self, origin: &str) -> Option<Repository> {
+        self.client.parse_remote(origin).ok()
+    }
+
     pub fn repository_search_enabled(&self) -> bool {
         self.network && self.client.tools.gh.is_some()
     }

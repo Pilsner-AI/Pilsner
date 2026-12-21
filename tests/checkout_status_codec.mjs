@@ -113,6 +113,19 @@ async function runSdk(label, { DaemonClient, WSInboundMessageSchema, WSOutboundM
   let subscription;
   const stopObserving = client.on(statusUpdate, ({ payload }) => observed.set(payload.requestId, payload));
 
+  function compareStatus(parsed, delivered, raw) {
+    // 0.20.1's generated validator accepts additional fields, but its
+    // Zod contract projects them away. Validate the extension separately.
+    assert.equal(raw.worktreeRelativeCwd, "");
+    if (label === "0.20.1") {
+      const { worktreeRelativeCwd, ...shared } = delivered;
+      assert.equal(worktreeRelativeCwd, "");
+      assert.deepEqual(parsed, shared);
+    } else {
+      assert.deepEqual(parsed, delivered);
+    }
+  }
+
   async function status(cwd, expected) {
     const id = randomUUID();
     const payload = await client.getCheckoutStatus(cwd, { requestId: id });
@@ -120,7 +133,7 @@ async function runSdk(label, { DaemonClient, WSInboundMessageSchema, WSOutboundM
       { type: statusRequest, cwd, requestId: id });
     const frame = WSOutboundMessageSchema.parse(received.get(id)).message;
     assert.equal(frame.type, statusResponse);
-    assert.deepEqual(frame.payload, payload);
+    compareStatus(frame.payload, payload, received.get(id).message.payload);
     contains(payload, { cwd, requestId: id, isGit: true, error: null, ...expected });
     return payload;
   }
@@ -181,7 +194,7 @@ async function runSdk(label, { DaemonClient, WSInboundMessageSchema, WSOutboundM
       assert.ok(updates.has(id) && observed.has(id), "Missing refresh status update through the subscription");
       const update = WSOutboundMessageSchema.parse(updates.get(id)).message;
       assert.equal(update.type, statusUpdate);
-      assert.deepEqual(update.payload, observed.get(id));
+      compareStatus(update.payload, observed.get(id), updates.get(id).message.payload);
       const gone = {
         cwd: facts.safe, upstreamState: "gone", ...noTracking, ...disabled,
         hasRemote: true, remoteUrl: safe.remoteUrl, forgeWeb: safe.forgeWeb,

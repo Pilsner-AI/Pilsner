@@ -5,6 +5,7 @@ mod archive;
 mod attention;
 mod branches;
 mod checkout;
+mod checkout_status;
 pub(super) mod directory;
 mod directory_live;
 pub(super) mod directory_sync;
@@ -575,10 +576,6 @@ async fn handle(
         "fetch_agent_timeline_request" => Ok(frame(
             "fetch_agent_timeline_response",
             timeline::history(h, m, provider_switches).await,
-        )),
-        "checkout_status_request" => Ok(frame(
-            "checkout_status_response",
-            directory::checkout(h, m).await?,
         )),
         "provider.installation.inspect.request"
         | "provider.installation.check_updates.request"
@@ -1175,6 +1172,8 @@ pub(super) async fn session(
             next=updates.recv()=>{
                 let Ok(ev)=next else{break};
                 if ev.get("checkoutChanged").is_some(){
+                    if files.is_idle() && managed_files.is_idle()
+                        && subs.listeners("checkout_status_update").next().is_none(){continue;}
                     if let Some(status)=forge::for_subscriber(&h,&principal,password_lease.as_ref(),&ev).await{
                         if !files.is_idle() || !managed_files.is_idle() {refresh.reset_immediately();}
                         for sub in subs.listeners("checkout_status_update"){
@@ -1370,6 +1369,17 @@ pub(super) async fn session(
                                     if send(&mut ws,stash::busy(m)).await.is_err(){break;}
                                 } else {
                                     project_requests.spawn(stash::reply(h.clone(), principal.clone(), password_lease.clone(), m.clone()));
+                                }
+                                continue;
+                            }
+                            Some(checkout_status::REQUEST) => {
+                                let id=&m["requestId"];
+                                if !id.as_str().is_some_and(|id| !id.is_empty() && id.len()<=512) || text.len()>16*1024 {
+                                    if send(&mut ws,protocol_error(&Value::Null,"Invalid checkout status request")).await.is_err(){break;}
+                                } else if project_requests.len()>=4 {
+                                    if send(&mut ws,protocol_error(id,"Checkout status busy")).await.is_err(){break;}
+                                } else {
+                                    project_requests.spawn(checkout_status::reply(h.clone(),principal.clone(),password_lease.clone(),m.clone()));
                                 }
                                 continue;
                             }
@@ -1731,8 +1741,8 @@ pub(super) async fn session(
                             if let Some(frames)=h.files.handle(session,roots,blocked,m,capabilities["binary_chunking_v1"]==true).await{
                                 let changed=matches!(kind,"checkout_commit_request"|"checkout_switch_branch_request") && matches!(frames.first(),Some(pilsner_workspace_bridge::Frame::Json(v)) if v["message"]["payload"]["success"]==true);
                                 if file_frames(&mut ws,frames).await.is_err(){break;}
-                                if changed && authorized("checkout_status_request",m).is_ok()
-                                    && let Ok(status)=directory::checkout(&h,m).await{
+                                if changed && let Ok(event)=checkout_status::edit_event(&h,&principal,m).await{
+                                    let status=&event["checkoutChanged"];
                                     if kind=="checkout_switch_branch_request" && let Some(branch)=status["currentBranch"].as_str(){
                                         let cwd=status["cwd"].as_str().unwrap_or_default().to_owned();
                                         let branch=branch.to_owned();
@@ -1740,8 +1750,10 @@ pub(super) async fn session(
                                             for id in ids{let _=h.events.send(json!({"workspaceChanged":id}));}
                                         }
                                     }
-                                    let _=h.events.send(json!({"checkoutChanged":status}));
-                                    if !subs.owned && send(&mut ws,session_frame("checkout_status_update",status)).await.is_err(){break;}
+                                    if !subs.owned
+                                        && let Some(status)=forge::for_subscriber(&h,&principal,password_lease.as_ref(),&event).await
+                                        && send(&mut ws,session_frame("checkout_status_update",status)).await.is_err(){break;}
+                                    let _=h.events.send(event);
                                 }
                                 continue;
                             }
