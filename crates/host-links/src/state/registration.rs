@@ -95,42 +95,66 @@ impl Registry {
         let Some((db, version)) = read_registry(private_dir)? else {
             return Ok(Vec::new());
         };
-        let columns = match version {
-            1 => "id,NULL,1,NULL,NULL,'{}'",
-            2 => "id,label,1,observation,observed_at,'{}'",
-            3 => {
-                "id,label,1,observation,observed_at,
-                CASE WHEN length(CAST(metadata AS BLOB)) <= ?1 THEN metadata END"
-            }
-            _ => CURRENT_COLUMNS,
-        };
-        let mut query = db.prepare(&format!(
-            "SELECT {columns},device_id FROM hosts ORDER BY id LIMIT ?2"
-        ))?;
-        let mut rows = query.query(params![MAX_METADATA_BYTES as i64, MAX_LABELS + 1])?;
-        let now = observation_time().ok();
-        let mut directory = Vec::new();
-        let mut bytes = 2; // JSON array delimiters.
-        while let Some(row) = rows.next()? {
-            ensure!(
-                directory.len() < MAX_LABELS as usize,
-                "host registry limit exceeded"
-            );
-            let server = row.get_ref(0)?.as_str()?;
-            let device = row.get_ref(6)?.as_str()?;
-            valid_id(server)?;
-            valid_id(device)?;
-            let item = summary(row, registration_id(server, device), now)?;
-            bytes += serde_json::to_vec(&item)?.len() + usize::from(!directory.is_empty());
-            ensure!(
-                bytes <= MAX_DIRECTORY_BYTES,
-                "host registry directory exceeds size limit"
-            );
-            directory.push(item);
-        }
-        Ok(directory)
+        read_summaries(&db, version)
     }
 
+    /// Validate a proposed label and replacement metadata using the registry's limits.
+    pub fn validate_registration_edit(
+        label: Option<Option<&str>>,
+        metadata: Option<&BTreeMap<String, String>>,
+    ) -> Result<()> {
+        encode_registration_edit(label, metadata).map(|_| ())
+    }
+}
+
+fn encode_registration_edit(
+    label: Option<Option<&str>>,
+    metadata: Option<&BTreeMap<String, String>>,
+) -> Result<Option<String>> {
+    if let Some(label) = label {
+        check_label(label)?;
+    }
+    metadata.map(encode_metadata).transpose()
+}
+
+fn read_summaries(db: &Connection, version: u32) -> Result<Vec<RegistrationSummary>> {
+    let columns = match version {
+        1 => "id,NULL,1,NULL,NULL,'{}'",
+        2 => "id,label,1,observation,observed_at,'{}'",
+        3 => {
+            "id,label,1,observation,observed_at,
+                CASE WHEN length(CAST(metadata AS BLOB)) <= ?1 THEN metadata END"
+        }
+        _ => CURRENT_COLUMNS,
+    };
+    let mut query = db.prepare(&format!(
+        "SELECT {columns},device_id FROM hosts ORDER BY id LIMIT ?2"
+    ))?;
+    let mut rows = query.query(params![MAX_METADATA_BYTES as i64, MAX_LABELS + 1])?;
+    let now = observation_time().ok();
+    let mut directory = Vec::new();
+    let mut bytes = 2; // JSON array delimiters.
+    while let Some(row) = rows.next()? {
+        ensure!(
+            directory.len() < MAX_LABELS as usize,
+            "host registry limit exceeded"
+        );
+        let server = row.get_ref(0)?.as_str()?;
+        let device = row.get_ref(6)?.as_str()?;
+        valid_id(server)?;
+        valid_id(device)?;
+        let item = summary(row, registration_id(server, device), now)?;
+        bytes += serde_json::to_vec(&item)?.len() + usize::from(!directory.is_empty());
+        ensure!(
+            bytes <= MAX_DIRECTORY_BYTES,
+            "host registry directory exceeds size limit"
+        );
+        directory.push(item);
+    }
+    Ok(directory)
+}
+
+impl Registry {
     /// Edit a particular grant. Authorization runs inside the transaction at
     /// commit time; callbacks must not reenter this registry.
     pub fn edit_registration(
@@ -142,10 +166,7 @@ impl Registry {
         check: impl FnOnce(&str) -> Result<()>,
     ) -> Result<Option<RegistrationSummary>> {
         check_registration_id(registration_id)?;
-        if let Some(label) = label {
-            check_label(label)?;
-        }
-        let metadata = metadata.as_ref().map(encode_metadata).transpose()?;
+        let metadata = encode_registration_edit(label, metadata.as_ref())?;
         let mut db = lock(&self.db)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let Some(id) = resolve(&tx, registration_id)? else {
@@ -160,16 +181,10 @@ impl Registry {
                 params![label.is_some(), label.flatten(), metadata, enabled, id],
             )?;
         }
-        let item = {
-            let mut query =
-                tx.prepare(&format!("SELECT {CURRENT_COLUMNS} FROM hosts WHERE id=?2"))?;
-            let mut rows = query.query(params![MAX_METADATA_BYTES as i64, id])?;
-            summary(
-                rows.next()?.context("registration disappeared")?,
-                registration_id.to_owned(),
-                observation_time().ok(),
-            )?
-        };
+        let item = read_summaries(&tx, REGISTRY_VERSION)?
+            .into_iter()
+            .find(|item| item.server_id == id)
+            .context("registration disappeared")?;
         check(&id)?;
         tx.commit()?;
         Ok(Some(item))
@@ -365,27 +380,72 @@ mod tests {
     }
 
     #[test]
-    fn directory_enforces_total_serialized_budget() {
+    fn edit_at_directory_budget_is_atomic() {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join("registry");
-        let _registry = Registry::open(&dir).unwrap();
+        let registry = Registry::open(&dir).unwrap();
         let db = database(&dir, "registry.db").unwrap();
-        let metadata =
-            encode_metadata(&(0..15).map(|i| (i.to_string(), "x".repeat(4096))).collect()).unwrap();
-        for n in 0..35 {
+        let full: BTreeMap<_, _> = (0..15).map(|i| (i.to_string(), "x".repeat(4096))).collect();
+        let metadata = encode_metadata(&full).unwrap();
+        let tx = db.unchecked_transaction().unwrap();
+        for n in 0..34 {
             let host = format!("srv_{n:02}");
-            insert(&db, &host, "dev_fixture");
-            db.execute(
-                "UPDATE hosts SET metadata=?1 WHERE id=?2",
-                params![metadata, host],
-            )
-            .unwrap();
+            insert(&tx, &host, "dev_fixture");
+            if n < 33 {
+                tx.execute(
+                    "UPDATE hosts SET metadata=?1 WHERE id=?2",
+                    params![metadata, host],
+                )
+                .unwrap();
+            }
         }
+        tx.commit().unwrap();
+        let rows = Registry::summaries(&dir).unwrap();
+        let target = rows.last().unwrap();
+        let id = &target.registration_id;
+        let room = MAX_DIRECTORY_BYTES - serde_json::to_vec(&rows).unwrap().len();
+        let mut fits = BTreeMap::new();
+        for (key, value) in full {
+            fits.insert(key.clone(), String::new());
+            let used = encode_metadata(&fits).unwrap().len() - 2;
+            let length = (room - used).min(value.len());
+            fits.insert(key, value[..length].to_owned());
+            if used + length == room {
+                break;
+            }
+        }
+        assert_eq!(encode_metadata(&fits).unwrap().len() - 2, room);
+        registry
+            .edit_registration(id, None, Some(fits.clone()), None, |_| Ok(()))
+            .unwrap();
+        let at_limit = Registry::summaries(&dir).unwrap();
+        assert_eq!(
+            serde_json::to_vec(&at_limit).unwrap().len(),
+            MAX_DIRECTORY_BYTES
+        );
+        let key = fits.last_key_value().unwrap().0.clone();
+        fits.get_mut(&key).unwrap().push('x');
+        Registry::validate_registration_edit(None, Some(&fits)).unwrap();
+        let file = dir.join("registry.db");
+        let before = fs::read(&file).unwrap();
         assert!(
-            Registry::summaries(&dir)
+            registry
+                .edit_registration(id, None, Some(fits), None, |_| panic!(
+                    "over-budget edit reached commit authorization"
+                ))
                 .unwrap_err()
                 .to_string()
                 .contains("directory exceeds size limit")
+        );
+        assert_eq!(fs::read(file).unwrap(), before);
+        assert_eq!(Registry::summaries(&dir).unwrap(), at_limit);
+        assert!(Registry::validate_registration_edit(Some(Some(" ")), None).is_err());
+        assert!(
+            Registry::validate_registration_edit(
+                None,
+                Some(&BTreeMap::from([("bad=key".into(), "x".into())]))
+            )
+            .is_err()
         );
     }
 }
