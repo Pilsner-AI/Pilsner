@@ -110,6 +110,18 @@ assert.deepEqual(
   ).visible,
   []
 );
+// The caller retains the marker only for a proven, still-open top-level fence.
+const scanFence = (marker, lines) =>
+  pair("workspace", { kind: "markdown_fence", marker, lines });
+const openFence = scanFence(null, "```rs\nlet a = 0;\n");
+assert.deepEqual(openFence, { char: "`", length: 3 });
+assert.deepEqual(scanFence(openFence, "let glyph = \"\u{1F331}\";\n"), openFence);
+assert.equal(scanFence(openFence, "```\n"), false);
+assert.equal(scanFence(openFence, "```"), false);
+assert.equal(scanFence(null, "plain text \u{1F331}\n"), false);
+assert.equal(scanFence(null, "> ```rs\n> quoted code\n"), false);
+assert.equal(scanFence(null, "```rs\nlet a = 0;\n```\n"), false);
+
 function rejectWorkspace(json) {
   const bytes = Buffer.from(json);
   const pointer = wasm.reserve_input(bytes.length);
@@ -135,5 +147,5 @@ rejectWorkspace(
   })
 );
 console.log(
-  "Node-API and Wasm agree on timeline merges, sidebar patches, workspace search, and disposal."
+  "Node-API and Wasm agree on timeline merges, sidebar patches, workspace search, Markdown fence boundaries, and disposal."
 );
