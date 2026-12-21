@@ -7,7 +7,7 @@ use crate::{
     store::{
         Fault,
         projects::{
-            Bundle as ProjectBundle, Install,
+            Bundle as ProjectBundle, Install, Sequence, StepSpec,
             routing::{Destination, Routing, Selector, compile_pairs},
         },
     },
@@ -28,6 +28,8 @@ const DEFAULT_RUNTIME: &str = "2h";
 const MAX_REQUEST: usize = 256 * 1024;
 const MAX_FILE: usize = 128 * 1024;
 const MAX_WORKFLOWS: usize = 32;
+const MAX_STEPS: usize = 16;
+const MAX_WORKFLOW_PROMPT_BYTES: usize = 512 * 1024;
 const HUB_FILE: &str = ".paseo/hub.yml";
 const FLOW_DIR: &str = ".paseo/workflows/";
 
@@ -93,13 +95,13 @@ fn valid_agent(agent: &Agent) -> bool {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Workflow<P = String, S = Selector> {
+struct Workflow<S = Step<String, Selector>> {
     name: String,
     on: String,
     #[serde(default, deserialize_with = "workflow_inputs")]
     inputs: BTreeMap<String, InputRule>,
     max_runtime: Option<String>,
-    steps: Vec<Step<P, S>>,
+    steps: Vec<S>,
 }
 
 fn workflow_inputs<'de, D: serde::Deserializer<'de>>(
@@ -135,6 +137,7 @@ struct Step<P, S> {
     prompt: P,
 }
 
+#[derive(Debug)]
 struct Issue {
     path: Value,
     message: &'static str,
@@ -290,8 +293,10 @@ async fn configure(
     }
     if !install {
         for workflow in &workflows {
-            if let Err(error) = workflow_routing(&hub, workflow, project, false) {
-                return invalid(id, "invalid_configuration", error);
+            for (index, step) in workflow.steps.iter().enumerate() {
+                if let Err(error) = step_routing(&hub, workflow, project, false, index, step) {
+                    return invalid(id, "invalid_configuration", error);
+                }
             }
         }
         return common::correlated(
@@ -362,19 +367,47 @@ fn install_bundle(
 }
 
 fn install_spec(hub: &Hub, workflow: &Workflow, project: &Project) -> Result<Install, Issue> {
-    let step = &workflow.steps[0];
-    let routing = workflow_routing(hub, workflow, project, true)?;
+    let max_runtime = workflow.max_runtime.as_deref().unwrap_or(DEFAULT_RUNTIME);
+    let mut steps = workflow.steps.iter().enumerate();
+    let spec = |(index, step): (usize, &Step<String, Selector>)| {
+        Ok::<_, Issue>(StepSpec {
+            id: step.id.clone(),
+            routing: step_routing(hub, workflow, project, true, index, step)?,
+            prompt: step.prompt.clone(),
+            max_runtime: step
+                .max_runtime
+                .as_deref()
+                .unwrap_or(max_runtime)
+                .to_owned(),
+            idle_timeout: step.idle_timeout.clone(),
+        })
+    };
+    let first = spec(steps.next().expect("compiler requires at least one step"))?;
+    let sequence = if workflow.steps.len() == 1 {
+        None
+    } else {
+        let steps = std::iter::once(Ok(StepSpec {
+            id: first.id.clone(),
+            routing: first.routing.clone(),
+            prompt: first.prompt.clone(),
+            max_runtime: first.max_runtime.clone(),
+            idle_timeout: first.idle_timeout.clone(),
+        }))
+        .chain(steps.map(spec))
+        .collect::<Result<_, _>>()?;
+        Some(Sequence {
+            max_runtime: max_runtime.to_owned(),
+            steps,
+        })
+    };
     Ok(Install {
         trigger: workflow.name.clone(),
         inputs: workflow.inputs.clone(),
-        routing,
-        prompt: step.prompt.clone(),
-        max_runtime: step
-            .max_runtime
-            .as_ref()
-            .or(workflow.max_runtime.as_ref())
-            .map_or_else(|| DEFAULT_RUNTIME.to_owned(), Clone::clone),
-        idle_timeout: step.idle_timeout.clone(),
+        routing: first.routing,
+        prompt: first.prompt,
+        max_runtime: first.max_runtime,
+        idle_timeout: first.idle_timeout,
+        sequence,
     })
 }
 
@@ -470,78 +503,109 @@ fn compile_workflow(
     partials: &BTreeMap<String, &str>,
     used: &mut BTreeSet<String>,
 ) -> Result<Workflow, Issue> {
-    let mut workflow: Workflow<Prompt, String> = parse_yaml(
-        flow_file,
-        "Only one manual workflow step with a string or prompt blocks is supported.",
-    )?;
-    if workflow.on != "manual.run" || !valid_slug(&workflow.name) || workflow.steps.len() != 1 {
+    let workflow: Workflow<serde_yaml::Value> =
+        parse_yaml(flow_file, "Provide a manual workflow with ordered steps.")?;
+    if workflow.on != "manual.run" || !valid_slug(&workflow.name) {
         return Err(issue(
             json!(["files", flow_file.path]),
-            "Use one manual.run workflow with exactly one step.",
+            "Provide a named manual.run workflow.",
         ));
     }
-    let Some(Step {
-        id,
-        environment,
-        agent,
-        max_runtime,
-        idle_timeout,
-        prompt,
-    }) = workflow.steps.pop()
-    else {
+    if !(1..=MAX_STEPS).contains(&workflow.steps.len()) {
         return Err(issue(
-            json!(["files", flow_file.path]),
-            "The workflow step is missing.",
-        ));
-    };
-    let prompt = prompt.resolve(partials, used).map_err(|message| {
-        issue(
-            json!(["files", flow_file.path, "steps", 0, "prompt"]),
-            message,
-        )
-    })?;
-    let limit = workflow.max_runtime.as_deref().map(runtime_ms).transpose();
-    let step_runtime = max_runtime.as_deref().map(runtime_ms).transpose();
-    let idle = idle_timeout.as_deref().map(runtime_ms).transpose();
-    let durations_valid = match (limit, step_runtime, idle) {
-        (Ok(limit), Ok(step), Ok(idle)) => {
-            let limit = limit.unwrap_or(7_200_000);
-            let step = step.unwrap_or(limit);
-            step <= limit && idle.is_none_or(|idle| idle <= step)
-        }
-        _ => false,
-    };
-    if !valid_slug(&id)
-        || prompt.trim().is_empty()
-        || validate_workflow_prompt(&workflow.inputs, &prompt).is_err()
-        || !durations_valid
-    {
-        return Err(issue(
-            json!(["files", flow_file.path, "steps", 0]),
-            "Invalid step, prompt, or runtime limits.",
+            json!(["files", flow_file.path, "steps"]),
+            "Use 1 to 16 steps in a manual workflow.",
         ));
     }
-    let selector = |field: &str, source: &str| {
-        Selector::parse(source).ok_or_else(|| {
+    let limit =
+        runtime_ms(workflow.max_runtime.as_deref().unwrap_or(DEFAULT_RUNTIME)).map_err(|_| {
             issue(
-                json!(["files", flow_file.path, "steps", 0, field]),
-                "Use a declared name or literal text with finite string input references.",
+                json!(["files", flow_file.path, "max_runtime"]),
+                "Invalid workflow runtime limit.",
             )
-        })
-    };
-    Ok(Workflow {
-        name: workflow.name,
-        on: workflow.on,
-        inputs: workflow.inputs,
-        max_runtime: workflow.max_runtime,
-        steps: vec![Step {
+        })?;
+    let mut ids = BTreeSet::new();
+    let mut steps = Vec::with_capacity(workflow.steps.len());
+    let mut prompt_bytes = 0;
+    for (index, step) in workflow.steps.into_iter().enumerate() {
+        let field = |name: &str, message| {
+            issue(
+                json!(["files", flow_file.path, "steps", index, name]),
+                message,
+            )
+        };
+        let Step {
+            id,
+            environment,
+            agent,
+            max_runtime,
+            idle_timeout,
+            prompt,
+        }: Step<Prompt, String> = serde_yaml::from_value(step).map_err(|_| {
+            issue(
+                json!(["files", flow_file.path, "steps", index]),
+                "Use supported manual step fields and a string or prompt blocks.",
+            )
+        })?;
+        if !valid_slug(&id) || !ids.insert(id.clone()) {
+            return Err(field("id", "Each step needs a unique, valid ID."));
+        }
+        let prompt = prompt
+            .resolve(partials, used)
+            .map_err(|message| field("prompt", message))?;
+        prompt_bytes += prompt.len();
+        if prompt_bytes > MAX_WORKFLOW_PROMPT_BYTES {
+            return Err(field(
+                "prompt",
+                "Expanded prompts in a workflow cannot exceed 512 KiB total.",
+            ));
+        }
+        if prompt.trim().is_empty() || validate_workflow_prompt(&workflow.inputs, &prompt).is_err()
+        {
+            return Err(field("prompt", "Invalid step prompt or input reference."));
+        }
+        let step_runtime = max_runtime
+            .as_deref()
+            .map_or(Ok(limit), runtime_ms)
+            .ok()
+            .filter(|duration| *duration <= limit)
+            .ok_or_else(|| {
+                field(
+                    "max_runtime",
+                    "The step runtime must be valid and cannot exceed the workflow runtime.",
+                )
+            })?;
+        if let Some(idle) = &idle_timeout
+            && !runtime_ms(idle).is_ok_and(|duration| duration <= step_runtime)
+        {
+            return Err(field(
+                "idle_timeout",
+                "The idle timeout must be valid and cannot exceed the step runtime.",
+            ));
+        }
+        let selector = |name: &str, source: &str| {
+            Selector::parse(source).ok_or_else(|| {
+                field(
+                    name,
+                    "Use a declared name or literal text with finite string input references.",
+                )
+            })
+        };
+        steps.push(Step {
             id,
             environment: selector("environment", &environment)?,
             agent: selector("agent", &agent)?,
             max_runtime,
             idle_timeout,
             prompt,
-        }],
+        });
+    }
+    Ok(Workflow {
+        name: workflow.name,
+        on: workflow.on,
+        inputs: workflow.inputs,
+        max_runtime: workflow.max_runtime,
+        steps,
     })
 }
 
@@ -561,15 +625,16 @@ fn check_environment_grants(hub: &Hub, project: &Project) -> Result<(), Issue> {
     Ok(())
 }
 
-fn workflow_routing(
+fn step_routing(
     hub: &Hub,
     workflow: &Workflow,
     project: &Project,
     install: bool,
+    index: usize,
+    step: &Step<String, Selector>,
 ) -> Result<Routing, Issue> {
-    let step = &workflow.steps[0];
     let pairs = compile_pairs(&step.environment, &step.agent, &workflow.inputs)
-        .map_err(|message| issue(json!(["steps", 0]), message))?;
+        .map_err(|message| issue(json!(["steps", index]), message))?;
     let environment_names: BTreeSet<_> = pairs.iter().map(|(name, _)| name).collect();
     let agent_names: BTreeSet<_> = pairs.iter().map(|(_, name)| name).collect();
     let dynamic = step.environment.dynamic() || step.agent.dynamic();
@@ -583,14 +648,14 @@ fn workflow_routing(
     for name in environment_names {
         if !hub.environments.contains_key(name) {
             return Err(issue(
-                json!(["steps", 0, "environment"]),
+                json!(["steps", index, "environment"]),
                 "The step must select only declared environments.",
             ));
         }
         let grant = &project.environments[name];
         if (install || dynamic) && grant.workspace_id.is_none() {
             return Err(issue(
-                json!(["steps", 0, "environment"]),
+                json!(["steps", index, "environment"]),
                 "The operator must set workspaceId in the grant for every selected environment.",
             ));
         }
@@ -606,7 +671,7 @@ fn workflow_routing(
     for name in agent_names {
         let agent = hub.agents.get(name).ok_or_else(|| {
             issue(
-                json!(["steps", 0, "agent"]),
+                json!(["steps", index, "agent"]),
                 "The step must select only declared agents.",
             )
         })?;
@@ -618,7 +683,7 @@ fn workflow_routing(
             .contains(&routing.agents[agent].provider)
     }) {
         return Err(issue(
-            json!(["steps", 0, "agent"]),
+            json!(["steps", index, "agent"]),
             "An agent provider is not granted for an environment the step can select.",
         ));
     }
@@ -648,4 +713,122 @@ fn invalid(id: axum::http::HeaderValue, code: &str, error: Issue) -> Response {
         "The bundle is invalid or uses unsupported configuration.",
         Some(json!([{"path":error.path,"message":error.message}])),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FLOW: &str = ".paseo/workflows/check.yml";
+    const HEADER: &str = "name: check\non: manual.run\nmax_runtime: 10m\nsteps:\n";
+    const FIRST: &str = "  - id: review\n    environment: local\n    agent: reviewer\n    max_runtime: 1m\n    prompt: Review\n";
+    const SECOND: &str = "  - id: publish\n    environment: remote\n    agent: publisher\n    idle_timeout: 15s\n    prompt: [{text: Publish}, {include: partials/shared.md}]\n";
+
+    fn compile_steps(steps: &str, partial: &str) -> Result<Workflow, Issue> {
+        compile_workflow(
+            &File {
+                path: FLOW.into(),
+                content: format!("{HEADER}{steps}"),
+            },
+            &BTreeMap::from([("partials/shared.md".into(), partial)]),
+            &mut BTreeSet::new(),
+        )
+    }
+
+    fn bindings() -> (Hub, Project) {
+        let hub = serde_yaml::from_str(concat!(
+            "environments:\n",
+            "  local: {kind: daemon, daemon: first, cwd: /fixture/one}\n",
+            "  remote: {kind: daemon, daemon: second, cwd: /fixture/two}\n",
+            "agents:\n",
+            "  reviewer: {provider: codex}\n",
+            "  publisher: {provider: claude}\n",
+        ))
+        .unwrap();
+        let project = serde_json::from_value(json!({
+            "organization": "fixture",
+            "projectSlug": "fixture",
+            "environments": {
+                "local": {"daemon":"first","cwd":"/fixture/one","workspaceId":"ws_one","providers":["codex"]},
+                "remote": {"daemon":"second","cwd":"/fixture/two","workspaceId":"ws_two","providers":["claude"]},
+            }
+        }))
+        .unwrap();
+        (hub, project)
+    }
+
+    #[test]
+    fn installs_ordered_steps_with_separate_bindings_and_their_limits() {
+        let (hub, project) = bindings();
+        let workflow = compile_steps(&[FIRST, SECOND].concat(), "Fixture detail").unwrap();
+        let install = install_spec(&hub, &workflow, &project).unwrap();
+        assert_eq!(install.prompt, "Review");
+        assert_eq!(install.max_runtime, "1m");
+        assert_eq!(install.routing.environments["local"].daemon, "first");
+        let sequence = install.sequence.unwrap();
+        assert_eq!(sequence.max_runtime, "10m");
+        assert_eq!(sequence.steps.len(), 2);
+        assert_eq!(sequence.steps[0].id, "review");
+        let second = &sequence.steps[1];
+        assert_eq!(second.id, "publish");
+        assert_eq!(second.prompt, "Publish\nFixture detail");
+        assert_eq!(second.max_runtime, "10m");
+        assert_eq!(second.idle_timeout.as_deref(), Some("15s"));
+        assert_eq!(second.routing.environments["remote"].workspace, "ws_two");
+        assert_eq!(second.routing.agents["publisher"].provider, "claude");
+
+        let single = install_spec(&hub, &compile_steps(FIRST, "").unwrap(), &project).unwrap();
+        assert!(single.sequence.is_none());
+        assert_eq!(single.max_runtime, "1m");
+    }
+
+    #[test]
+    fn rejects_invalid_later_steps_at_their_index() {
+        for (second, path) in [
+            (
+                SECOND.replace("id: publish", "id: review"),
+                json!(["files", FLOW, "steps", 1, "id"]),
+            ),
+            (
+                format!("{SECOND}    output: {{schema: {{type: object}}}}\n"),
+                json!(["files", FLOW, "steps", 1]),
+            ),
+            (
+                SECOND.replace("Publish", "'${{ steps.review.outputs.result }}'"),
+                json!(["files", FLOW, "steps", 1, "prompt"]),
+            ),
+            (
+                SECOND.replace("15s", "11m"),
+                json!(["files", FLOW, "steps", 1, "idle_timeout"]),
+            ),
+        ] {
+            let error = compile_steps(&[FIRST, &second].concat(), "Synthetic partial")
+                .err()
+                .unwrap();
+            assert_eq!(error.path, path);
+        }
+        let (hub, project) = bindings();
+        let second = SECOND.replace("agent: publisher", "agent: reviewer");
+        let workflow = compile_steps(&[FIRST, &second].concat(), "Synthetic partial").unwrap();
+        let error = install_spec(&hub, &workflow, &project).err().unwrap();
+        assert_eq!(error.path, json!(["steps", 1, "agent"]));
+    }
+
+    #[test]
+    fn bounds_expanded_prompt_bytes_across_steps() {
+        let steps = (0..=MAX_STEPS)
+            .map(|index| {
+                format!(
+                    "  - id: step-{index}\n    environment: local\n    agent: reviewer\n    prompt: [{{include: partials/shared.md}}]\n"
+                )
+            })
+            .collect::<Vec<_>>();
+        let partial = "x".repeat(crate::model::MAX_PROMPT_BYTES);
+        assert!(compile_steps(&steps[..8].concat(), &partial).is_ok());
+        let error = compile_steps(&steps[..9].concat(), &partial).err().unwrap();
+        assert_eq!(error.path, json!(["files", FLOW, "steps", 8, "prompt"]));
+        assert!(compile_steps(&steps[..MAX_STEPS].concat(), "short").is_ok());
+        let error = compile_steps(&steps.concat(), "short").err().unwrap();
+        assert_eq!(error.path, json!(["files", FLOW, "steps"]));
+    }
 }
