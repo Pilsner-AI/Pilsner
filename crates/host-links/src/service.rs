@@ -53,6 +53,23 @@ impl LinkClient {
         &self.host
     }
 
+    /// Wait between requests for revocation or loss of the authenticated link.
+    /// This protocol has no unsolicited application records. A record received
+    /// without a pending request cannot be reused as the next request's reply.
+    pub async fn closed(&mut self) {
+        while !self.socket.closed {
+            tokio::select! {
+                _ = next(&mut self.socket.raw) => break,
+                _ = tokio::time::sleep(Duration::from_secs(2)) => {
+                    if self.observation.ensure_enabled().is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+        self.socket.closed = true;
+    }
+
     /// Issues exactly one scoped request. After a failed or timed out request,
     /// reconnect before another request; no work is automatically retried.
     pub async fn request(&mut self, op: Operation) -> Result<Value> {

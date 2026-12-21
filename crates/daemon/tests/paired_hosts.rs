@@ -38,6 +38,7 @@ const PRIVATE: [&str; 6] = [
 struct Policy {
     revoke: AtomicBool,
     deny_probe: AtomicBool,
+    deny_route: AtomicBool,
     deny_add: AtomicBool,
     deny_list: AtomicBool,
     deny_mutations: AtomicBool,
@@ -54,6 +55,16 @@ impl AccessPolicy for Policy {
     ) -> Result<()> {
         if method == "host.directory" {
             ensure!(!self.revoke.load(Ordering::SeqCst), "private policy denial");
+        }
+        if method == "hosts.route.open.request" && !input.is_null() {
+            ensure!(
+                input == &json!({"serverId":SERVER}),
+                "unexpected route context"
+            );
+            ensure!(
+                !self.deny_route.load(Ordering::SeqCst),
+                "private policy denial"
+            );
         }
         if matches!(
             method,
@@ -193,8 +204,10 @@ async fn paired_hosts_owner_policy_and_socket_observation_revocation() -> Result
     policy.deny_list.store(false, Ordering::SeqCst);
     assert_eq!(owner.info["features"]["pilsnerPairedHosts"], true);
     assert_eq!(owner.info["features"]["pilsnerPairedHostProbe"], true);
+    assert_eq!(owner.info["features"]["pilsnerPairedHostRoutes"], true);
     assert_eq!(owner.info["features"]["pilsnerPairedHostJoin"], true);
     for client in [&visitor, &blocked] {
+        assert_ne!(client.info["features"]["pilsnerPairedHostRoutes"], true);
         assert_ne!(client.info["features"]["pilsnerPairedHostJoin"], true);
         assert_ne!(client.info["features"]["pilsnerPairedHosts"], true);
         assert_ne!(client.info["features"]["pilsnerPairedHostProbe"], true);
@@ -214,9 +227,10 @@ async fn paired_hosts_owner_policy_and_socket_observation_revocation() -> Result
         "patch":{"label":"Renamed neighbor","metadata":{"region":"fixture"},"enabled":false}});
     let remove = json!({"type":"hosts.remove.request","registrationId":id});
     let probe = json!({"type":"hosts.probe.request","registrationId":id});
+    let route = json!({"type":"hosts.route.open.request","serverId":SERVER,"scopeId":"fixture"});
     let file = registry.join("registry.db");
     let before = fs::read(&file)?;
-    for body in [&observe, &update, &remove, &probe] {
+    for body in [&observe, &update, &remove, &probe, &route] {
         refused(
             &request(&mut visitor, body.clone()).await?,
             body["type"].as_str().unwrap(),
@@ -230,6 +244,20 @@ async fn paired_hosts_owner_policy_and_socket_observation_revocation() -> Result
         Some("forbidden"),
     );
     policy.deny_probe.store(false, Ordering::SeqCst);
+    policy.deny_route.store(true, Ordering::SeqCst);
+    refused(
+        &request(&mut owner, route.clone()).await?,
+        "hosts.route.open.request",
+        Some("forbidden"),
+    );
+    policy.deny_route.store(false, Ordering::SeqCst);
+    let mut supplied_address = route;
+    supplied_address["url"] = json!(PRIVATE[3]);
+    refused(
+        &request(&mut owner, supplied_address).await?,
+        "hosts.route.open.request",
+        Some("invalid_request"),
+    );
     refused(
         &request(
             &mut owner,
@@ -254,7 +282,6 @@ async fn paired_hosts_owner_policy_and_socket_observation_revocation() -> Result
     );
     for body in [
         json!({"type":"hosts.add.request","input":{"connection":PRIVATE[1]}}),
-        json!({"type":"hosts.route.open.request","serverId":SERVER,"scopeId":"fixture"}),
         json!({"type":"hosts.link.open.request","channelId":"fixture"}),
     ] {
         let kind = body["type"].as_str().unwrap().to_owned();

@@ -29,6 +29,7 @@ mod local_merge;
 pub(super) mod managed;
 mod onboarding;
 mod paired_hosts;
+pub(crate) mod paired_read;
 pub(super) mod pairing;
 mod password_management;
 mod project_clone;
@@ -466,6 +467,9 @@ async fn authenticate(
     }
     if paired_hosts::authorized(host, &actor, local_owner) {
         info["features"]["pilsnerPairedHosts"] = json!(true);
+        if paired_hosts::routes::permitted(host, &actor, local_owner) {
+            info["features"]["pilsnerPairedHostRoutes"] = json!(true);
+        }
         if paired_hosts::probe::permitted(host, &actor, local_owner) {
             info["features"]["pilsnerPairedHostProbe"] = json!(true);
         }
@@ -1183,6 +1187,7 @@ pub(super) async fn session(
     let mut paired = paired_hosts::Socket::default();
     let mut host_probes = paired_hosts::probe::Probes::default();
     let mut host_join = paired_hosts::join::Join::default();
+    let mut routes = paired_hosts::routes::Routes::default();
     let mut hub_requests = hub_status::Requests::default();
     let mut settings_edits = daemon_settings::Edits::default();
     let mut forge_reads = tokio::task::JoinSet::<Result<forge::Read, Value>>::new();
@@ -1302,6 +1307,9 @@ pub(super) async fn session(
                 if send(&mut ws,frame).await.is_err(){break;}
             },
             frame=host_join.next(&h,&principal,local_owner)=>{
+                if send(&mut ws,frame).await.is_err(){break;}
+            },
+            frame=routes.next(&h,&principal,local_owner)=>{
                 if send(&mut ws,frame).await.is_err(){break;}
             },
             result=hub_requests.jobs.join_next(),if !hub_requests.jobs.is_empty()=>{
@@ -1811,6 +1819,11 @@ pub(super) async fn session(
                                     && send(&mut ws,reply).await.is_err(){break;}
                                 continue;
                             }
+                            Some(kind) if paired_hosts::routes::handles(kind) => {
+                                if let Some(reply)=routes.handle(&h,&principal,local_owner,m,text.len())
+                                    && send(&mut ws,reply).await.is_err(){break;}
+                                continue;
+                            }
                             Some(kind) if paired_hosts::handles(kind) => {
                                 if let Some(reply)=paired.start(&h,&principal,local_owner,m,text.len())
                                     && send(&mut ws,reply).await.is_err(){break;}
@@ -2148,6 +2161,7 @@ pub(super) async fn session(
                         }
                         if let Some(id)=m["subscriptionId"].as_str(){
                             if kind=="subscription.release.request"{
+                                routes.release(id);
                                 subs.release(id);
                                 presence.enable(subs.wants_alerts(),subs.wants_terminal_alerts());
                             }
@@ -2272,6 +2286,11 @@ pub(super) async fn session(
                         if !ok{break}
                     },
                     Message::Binary(bytes)=>{
+                        if bytes.first()==Some(&pilsner_host_links::route_frame::HOST_ROUTE_OPCODE){
+                            if let Some(reply)=routes.binary(&bytes)
+                                && send(&mut ws,reply).await.is_err(){break;}
+                            continue;
+                        }
                         let Ok(id)=upload_frames::decode_id(&bytes) else{break;};
                         if let Some(id)=id {
                             if !incoming.contains(id){continue;}
