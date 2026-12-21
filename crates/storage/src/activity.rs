@@ -9,6 +9,9 @@ const MAX_UPDATES: usize = 100_000;
 const MAX_TEXT: usize = 64 * 1024;
 const MAX_INPUT: usize = 8 * 1024 * 1024;
 const MAX_KEY: usize = 512;
+const PAIRED_SCAN: usize = 4096;
+const PAIRED_EVENT_BYTES: usize = 128 * 1024;
+const PAIRED_JSON_BYTES: usize = 88 * 1024;
 
 impl Store {
     /// The MCP tools take IDs and prefixes, while other lookup paths can also take titles.
@@ -69,6 +72,182 @@ impl Store {
             tx.commit()?;
         }
         Ok(result)
+    }
+
+    /// Project the latest public updates within the caller's read snapshot.
+    pub fn paired_agent_activity(&self, id: &str, limit: usize) -> Result<Value> {
+        ensure!((1..=100).contains(&limit), "invalid paired activity limit");
+        ensure!(!id.is_empty() && id.len() <= 128, "invalid agent ID");
+        let (workspace, cwd, mode): (String, String, Option<String>) = self
+            .0
+            .query_row(
+                "SELECT w.id,w.cwd,a.mode_id FROM agents a JOIN workspaces w ON w.id=a.workspace_id
+             WHERE a.id=?1 AND NOT a.internal AND NOT a.archived AND NOT a.background
+               AND NOT w.archived AND NOT w.background
+               AND octet_length(w.id)<=128 AND octet_length(w.cwd)<=4096
+               AND (a.mode_id IS NULL OR octet_length(a.mode_id)<=512)",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .context("agent not found")?;
+        let mut stmt = self.0.prepare_cached(PAIRED_ACTIVITY)?;
+        let mut rows = stmt.query(params![
+            id,
+            PAIRED_SCAN as i64,
+            (limit + 1) as i64,
+            PAIRED_EVENT_BYTES as i64
+        ])?;
+        let mut updates = Vec::new();
+        let mut omitted = false;
+        while let Some(row) = rows.next()? {
+            omitted |= row.get::<_, bool>(6)?;
+            let Some(seq) = row.get::<_, Option<i64>>(0)? else {
+                break;
+            };
+            if updates.len() == limit {
+                omitted = true;
+                break;
+            }
+            let too_large = row.get::<_, bool>(5)?;
+            updates.push(PairedUpdate {
+                seq,
+                user: row.get_ref(1)?.as_str()? == "user_message",
+                text: field(row, 2)?.unwrap_or_default().to_owned(),
+                turn: field(row, 3)?.map(str::to_owned),
+                message: field(row, 4)?.map(str::to_owned),
+                too_large,
+            });
+        }
+        let mut result = json!({"agentId":id,"workspaceId":workspace,"cwd":cwd,
+            "updateCount":updates.len(),"currentModeId":mode,"content":""});
+        let available = PAIRED_JSON_BYTES.saturating_sub(serde_json::to_vec(&result)?.len());
+        result["content"] = json!(paired_content(updates, omitted, available));
+        ensure!(
+            serde_json::to_vec(&result)?.len() <= PAIRED_JSON_BYTES,
+            "paired activity is too large"
+        );
+        Ok(result)
+    }
+}
+
+// Find candidates inside a bounded index walk before touching their JSON. A
+// selected oversized record gets a placeholder and its payload is never parsed.
+const PAIRED_ACTIVITY: &str = "
+WITH recent AS MATERIALIZED (
+    SELECT seq,kind FROM timeline INDEXED BY active_timeline
+    WHERE agent_id=?1 AND retired_by IS NULL ORDER BY seq DESC LIMIT ?2
+), candidates AS MATERIALIZED (
+    SELECT seq,kind FROM recent WHERE kind IN ('user_message','assistant_message','text_delta')
+    ORDER BY seq DESC LIMIT ?3
+), projected AS MATERIALIZED (
+    SELECT c.seq,c.kind,CASE WHEN octet_length(t.data)<=?4 THEN t.data END AS body
+    FROM candidates c JOIN timeline t ON t.agent_id=?1 AND t.seq=c.seq
+)
+SELECT seq,kind,
+       CASE WHEN json_type(body,'$.text')='text' THEN json_extract(body,'$.text') END,
+       substr(coalesce(json_extract(body,'$.paseo.turnId'),json_extract(body,'$.turnId'),
+                      json_extract(body,'$.turn_id')),1,513),
+       substr(coalesce(json_extract(body,'$.messageId'),json_extract(body,'$.message_id')),1,513),
+       body IS NULL, (SELECT count(*) FROM recent)=?2
+FROM (SELECT 1) LEFT JOIN projected ON true ORDER BY seq DESC";
+
+struct PairedUpdate {
+    seq: i64,
+    user: bool,
+    text: String,
+    turn: Option<String>,
+    message: Option<String>,
+    too_large: bool,
+}
+
+fn paired_content(updates: Vec<PairedUpdate>, omitted: bool, available: usize) -> String {
+    const LARGE: &str = "[Activity update omitted: too large.]";
+    const CLIPPED: &str = "[Earlier text omitted.] ";
+    const HEADER_RESERVE: usize = 256;
+    let count = updates.len();
+    let mut entries: Vec<PairedUpdate> = Vec::new();
+    for update in updates.into_iter().rev() {
+        if let Some(last) = entries.last_mut()
+            && !last.user
+            && !update.user
+            && !last.too_large
+            && !update.too_large
+            && last.seq.checked_add(1) == Some(update.seq)
+            && last.turn == update.turn
+            && last.message == update.message
+            && update.turn.as_ref().is_none_or(|s| s.len() <= MAX_KEY)
+            && update.message.as_ref().is_none_or(|s| s.len() <= MAX_KEY)
+        {
+            last.text.push_str(&update.text);
+            last.seq = update.seq;
+        } else {
+            entries.push(update);
+        }
+    }
+    let mut budget = available.saturating_sub(HEADER_RESERVE);
+    let mut lines = Vec::new();
+    let mut clipped = false;
+    for entry in entries.iter().rev() {
+        let text = if entry.too_large {
+            LARGE
+        } else {
+            entry.text.trim_matches(js_space)
+        };
+        if text.is_empty() {
+            continue;
+        }
+        let role = if entry.user && !entry.too_large {
+            "[User] "
+        } else {
+            ""
+        };
+        let cost = text.chars().map(json_char_len).sum::<usize>() + role.len() + 2;
+        if cost <= budget {
+            lines.push(format!("{role}{text}"));
+            budget -= cost;
+            continue;
+        }
+        clipped = true;
+        if let Some(mut rest) = budget.checked_sub(CLIPPED.len() + role.len() + 2) {
+            let mut start = text.len();
+            for (index, ch) in text.char_indices().rev() {
+                let Some(left) = rest.checked_sub(json_char_len(ch)) else {
+                    break;
+                };
+                start = index;
+                rest = left;
+            }
+            if start < text.len() {
+                lines.push(format!("{role}{CLIPPED}{}", &text[start..]));
+            }
+        }
+        break;
+    }
+    let mut content = format!("Showing {count} public updates.");
+    if omitted {
+        content.push_str(" Older activity may be omitted by the read limit.");
+    }
+    if clipped {
+        content.push_str(" Activity was truncated to fit the response limit.");
+    }
+    content.push_str("\n\n");
+    if lines.is_empty() {
+        content.push_str("No activity to display.");
+    }
+    for (index, line) in lines.iter().rev().enumerate() {
+        if index > 0 {
+            content.push('\n');
+        }
+        content.push_str(line);
+    }
+    content
+}
+
+fn json_char_len(ch: char) -> usize {
+    match ch {
+        '"' | '\\' | '\u{8}' | '\t' | '\n' | '\u{c}' | '\r' => 2,
+        '\u{0}'..='\u{1f}' => 6,
+        _ => ch.len_utf8(),
     }
 }
 
@@ -360,4 +539,151 @@ fn field<'a>(row: &'a Row<'_>, index: usize) -> Result<Option<&'a str>> {
         ValueRef::Text(value) => Some(std::str::from_utf8(value)?),
         _ => None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture() -> Result<(tempfile::TempDir, Store)> {
+        let temp = tempfile::tempdir()?;
+        let store = Store::open(&temp.path().join("activity.db"))?;
+        store.0.execute_batch(
+            "INSERT INTO projects(id,name,root,kind) VALUES ('p','Project','/fixture','directory');
+             INSERT INTO workspaces(id,project_id,name,cwd,kind,archived,background) VALUES
+                ('main','p','Main','/fixture/main','directory',0,0),
+                ('hidden','p','Hidden','/fixture/hidden','directory',0,1),
+                ('past','p','Past','/fixture/past','directory',1,0);
+             INSERT INTO agents(id,workspace_id,provider,title,status,archived,internal,background,mode_id) VALUES
+                ('visible','main','codex','Visible','idle',0,0,0,'fixture-mode'),
+                ('archived','main','codex','Archived','idle',1,0,0,NULL),
+                ('internal','main','codex','Internal','idle',0,1,0,NULL),
+                ('background','main','codex','Background','idle',0,0,1,NULL),
+                ('hidden-ws','hidden','codex','Hidden workspace','idle',0,0,0,NULL),
+                ('past-ws','past','codex','Retired workspace','idle',0,0,0,NULL);",
+        )?;
+        Ok((temp, store))
+    }
+
+    #[test]
+    fn paired_activity_has_exact_scope_and_only_returns_public_text() -> Result<()> {
+        let (temp, store) = fixture()?;
+        let events = [
+            (
+                "user_message",
+                json!({"text":"First prompt","sender":"secret-sender","attachments":[{"path":"private-path"}]}),
+            ),
+            (
+                "assistant_message",
+                json!({"text":"Caf\u{e9}","turnId":"private-turn","messageId":"private-message"}),
+            ),
+            (
+                "text_delta",
+                json!({"text":" reply.","turnId":"private-turn","messageId":"private-message"}),
+            ),
+            (
+                "text_delta",
+                json!({"text":"Separate turn.","turnId":"another-turn","messageId":"private-message"}),
+            ),
+            ("reasoning", json!({"text":"private-reasoning"})),
+            (
+                "tool_call",
+                json!({"name":"private-tool","arguments":{"token":"private-token"}}),
+            ),
+            ("permission", json!({"text":"private-permission"})),
+            ("failed", json!({"message":"private-error"})),
+            ("text_delta", json!({"text":"private-retired"})),
+            ("user_message", json!({"text":"Second prompt"})),
+        ];
+        for (index, (kind, data)) in events.into_iter().enumerate() {
+            store.0.execute(
+                "INSERT INTO timeline(agent_id,seq,kind,data,retired_by) VALUES ('visible',?1,?2,?3,?4)",
+                params![index as i64 + 1, kind, data.to_string(), (index == 8).then_some(11)],
+            )?;
+        }
+        let path = temp.path().join("activity.db");
+        let result = Store::read_snapshot(&path, |db| db.paired_agent_activity("visible", 100))?;
+        assert_eq!(result["updateCount"], 5);
+        assert_eq!(result["currentModeId"], "fixture-mode");
+        assert_eq!(result["workspaceId"], "main");
+        assert_eq!(result["cwd"], "/fixture/main");
+        assert_eq!(
+            result["content"],
+            "Showing 5 public updates.\n\n[User] First prompt\nCaf\u{e9} reply.\nSeparate turn.\n[User] Second prompt"
+        );
+        let latest = store.paired_agent_activity("visible", 2)?;
+        assert_eq!(latest["updateCount"], 2);
+        assert!(
+            latest["content"]
+                .as_str()
+                .unwrap()
+                .contains("Older activity")
+        );
+        assert!(
+            latest["content"]
+                .as_str()
+                .unwrap()
+                .ends_with("Separate turn.\n[User] Second prompt")
+        );
+        for id in [
+            "vis",
+            " visible ",
+            "archived",
+            "internal",
+            "background",
+            "hidden-ws",
+            "past-ws",
+        ] {
+            assert!(store.paired_agent_activity(id, 10).is_err(), "{id}");
+        }
+        for limit in [0, 101] {
+            assert!(store.paired_agent_activity("visible", limit).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn paired_activity_bounds_sql_scan_and_escaped_utf8_response() -> Result<()> {
+        let (_temp, store) = fixture()?;
+        let unicode = "\u{1f469}\u{200d}\u{1f4bb}\"\\\u{1}".repeat(3000);
+        let large = json!({"text":format!("removed prefix {unicode} retained suffix")}).to_string();
+        store.0.execute(
+            "INSERT INTO timeline(agent_id,seq,kind,data) VALUES ('visible',1,'text_delta',?1),
+               ('visible',2,'text_delta',?1), ('visible',3,'user_message',?2)",
+            params![
+                large,
+                json!({"text":"x".repeat(PAIRED_EVENT_BYTES)}).to_string()
+            ],
+        )?;
+        let result = store.paired_agent_activity("visible", 100)?;
+        let content = result["content"].as_str().unwrap();
+        assert_eq!(result["updateCount"], 3);
+        assert!(serde_json::to_vec(&result)?.len() <= PAIRED_JSON_BYTES);
+        assert!(content.contains("Activity was truncated"));
+        assert!(content.contains("[Earlier text omitted.]"));
+        assert!(content.contains("retained suffix"));
+        assert!(content.contains("[Activity update omitted: too large.]"));
+        assert!(content.contains("\u{1f469}\u{200d}\u{1f4bb}"));
+        store.0.execute(
+            "WITH RECURSIVE ids(seq) AS (SELECT 4 UNION ALL SELECT seq+1 FROM ids WHERE seq<?1)
+             INSERT INTO timeline(agent_id,seq,kind,data)
+             SELECT 'visible',seq,'reasoning','{}' FROM ids",
+            [PAIRED_SCAN as i64 + 3],
+        )?;
+        let result = store.paired_agent_activity("visible", 100)?;
+        assert_eq!(result["updateCount"], 0);
+        assert!(
+            result["content"]
+                .as_str()
+                .unwrap()
+                .contains("Older activity")
+        );
+        assert!(
+            result["content"]
+                .as_str()
+                .unwrap()
+                .ends_with("No activity to display.")
+        );
+        Ok(())
+    }
 }
