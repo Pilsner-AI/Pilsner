@@ -1,5 +1,7 @@
 use super::*;
 
+const MAX_PROMPT_TERMS: usize = 128;
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(crate) struct StepPrompt(Vec<Part>);
 
@@ -8,6 +10,7 @@ enum Part {
     Literal(String),
     Output { step: String, path: Vec<String> },
     Named(String),
+    Expression(String),
 }
 
 impl StepPrompt {
@@ -25,21 +28,78 @@ impl StepPrompt {
             .collect()
     }
 
+    pub(crate) fn has_expressions(&self) -> bool {
+        self.0
+            .iter()
+            .any(|part| matches!(part, Part::Expression(_)))
+    }
+
+    fn expression_sources(&self) -> Result<Vec<String>, String> {
+        let mut sources = Vec::new();
+        for part in &self.0 {
+            let source = match part {
+                Part::Named(name) => format!("values.{name}"),
+                Part::Expression(source) => source.clone(),
+                _ => continue,
+            };
+            if sources.len() >= MAX_PROMPT_TERMS {
+                return Err("too many inline prompt expressions".into());
+            }
+            sources.push(source);
+        }
+        Ok(sources)
+    }
+
+    pub(crate) fn render_with_context(
+        &self,
+        inputs: &BTreeMap<&str, Value>,
+        event: &Event,
+        outputs: &BTreeMap<String, Value>,
+        definitions: &BTreeMap<String, String>,
+    ) -> Result<String, String> {
+        if !self.has_expressions() {
+            let named = condition::project(self.names(), inputs, event, outputs, definitions)?;
+            return self.render_with_values(outputs, &named);
+        }
+        let sources = self.expression_sources()?;
+        let remaining = MAX_PROMPT_BYTES
+            .checked_sub(self.static_bytes())
+            .ok_or("rendered prompt exceeds 64 KiB")?;
+        let mut rendered = condition::render_prompt_expressions(
+            &sources,
+            inputs,
+            event,
+            &event_prompt(event)?,
+            outputs,
+            definitions,
+            remaining,
+        )?
+        .into_iter();
+        self.render_parts(outputs, |_| rendered.next().map(std::borrow::Cow::Owned))
+    }
+
     pub(crate) fn render_with_values(
         &self,
         outputs: &BTreeMap<String, Value>,
         named: &BTreeMap<String, Value>,
     ) -> Result<String, String> {
+        self.render_parts(outputs, |part| match part {
+            Part::Named(name) => named.get(name).map(part_value),
+            _ => None,
+        })
+    }
+
+    fn render_parts<'a>(
+        &'a self,
+        outputs: &'a BTreeMap<String, Value>,
+        mut expression: impl FnMut(&Part) -> Option<std::borrow::Cow<'a, str>>,
+    ) -> Result<String, String> {
         let mut prompt = String::new();
         for part in &self.0 {
             let text = match part {
                 Part::Literal(text) => std::borrow::Cow::Borrowed(text.as_str()),
-                Part::Named(name) => {
-                    let value = named.get(name).ok_or("workflow value is unavailable")?;
-                    match value.as_str() {
-                        Some(text) => std::borrow::Cow::Borrowed(text),
-                        None => std::borrow::Cow::Owned(value.to_string()),
-                    }
+                Part::Named(_) | Part::Expression(_) => {
+                    expression(part).ok_or("workflow prompt expression is unavailable")?
                 }
                 Part::Output { step, path } => {
                     let mut value = outputs
@@ -51,10 +111,7 @@ impl StepPrompt {
                             .and_then(|object| object.get(key))
                             .ok_or("declared step output property is missing")?;
                     }
-                    match value.as_str() {
-                        Some(text) => std::borrow::Cow::Borrowed(text),
-                        None => std::borrow::Cow::Owned(value.to_string()),
-                    }
+                    part_value(value)
                 }
             };
             if text.len() > MAX_PROMPT_BYTES - prompt.len() {
@@ -70,7 +127,7 @@ impl StepPrompt {
             .iter()
             .map(|part| match part {
                 Part::Literal(text) => text.len(),
-                Part::Output { .. } | Part::Named(_) => 0,
+                Part::Output { .. } | Part::Named(_) | Part::Expression(_) => 0,
             })
             .sum()
     }
@@ -78,6 +135,57 @@ impl StepPrompt {
     pub(crate) fn deferred(&self) -> bool {
         self.0.iter().any(|part| !matches!(part, Part::Literal(_)))
     }
+}
+
+fn part_value(value: &Value) -> std::borrow::Cow<'_, str> {
+    match value.as_str() {
+        Some(text) => std::borrow::Cow::Borrowed(text),
+        None => std::borrow::Cow::Owned(value.to_string()),
+    }
+}
+
+fn ordinary_expression(expression: &str) -> bool {
+    matches!(
+        expression,
+        "paseo.prompt" | "pilsner.prompt" | "paseo.context" | "pilsner.context"
+    ) || expression
+        .strip_prefix("paseo.inputs.")
+        .or_else(|| expression.strip_prefix("pilsner.inputs."))
+        .is_some_and(valid_slug)
+}
+
+fn deferred_part(
+    expression: &str,
+    schemas: Option<&BTreeMap<String, Value>>,
+) -> Result<Part, String> {
+    if let Some(path) = expression.strip_prefix("steps.")
+        && output(path, None).is_ok()
+    {
+        return output(path, schemas);
+    }
+    if let Some(name) = expression
+        .strip_prefix("values.")
+        .filter(|name| valid_slug(name))
+    {
+        return Ok(Part::Named(name.into()));
+    }
+    Ok(Part::Expression(expression.into()))
+}
+
+pub(crate) fn requires_sequence(mut template: &str) -> bool {
+    while let Some((_, rest)) = template.split_once("${{") {
+        let Some((expression, after)) = rest.split_once("}}") else {
+            return false;
+        };
+        let expression = expression.trim();
+        if !ordinary_expression(expression)
+            && matches!(deferred_part(expression, None), Ok(Part::Expression(_)))
+        {
+            return true;
+        }
+        template = after;
+    }
+    false
 }
 
 pub(crate) fn validate_step_prompt(
@@ -100,8 +208,22 @@ pub(crate) fn validate_step_prompt(
         false,
         Some(schemas),
     )?;
-    for name in prepared.names() {
-        condition::validate_with_values(&format!("values.{name}"), inputs, schemas, definitions)?;
+    if prepared.has_expressions() {
+        condition::validate_prompt_expressions(
+            &prepared.expression_sources()?,
+            inputs,
+            schemas,
+            definitions,
+        )?;
+    } else {
+        for name in prepared.names() {
+            condition::validate_with_values(
+                &format!("values.{name}"),
+                inputs,
+                schemas,
+                definitions,
+            )?;
+        }
     }
     Ok(())
 }
@@ -198,20 +320,12 @@ fn compile(
             .split_once("}}")
             .ok_or("unterminated prompt expression")?;
         let expression = expression.trim();
-        if expression.starts_with("steps.") || expression.starts_with("values.") {
+        if !ordinary_expression(expression) {
             if !literal.is_empty() {
                 static_bytes += literal.len();
                 parts.push(Part::Literal(std::mem::take(&mut literal)));
             }
-            if let Some(path) = expression.strip_prefix("steps.") {
-                parts.push(output(path, schemas)?);
-            } else {
-                let name = expression
-                    .strip_prefix("values.")
-                    .filter(|name| valid_slug(name))
-                    .ok_or("invalid workflow value reference")?;
-                parts.push(Part::Named(name.to_owned()));
-            }
+            parts.push(deferred_part(expression, schemas)?);
         } else {
             emitted_prompt |= matches!(expression, "paseo.prompt" | "pilsner.prompt");
             // Ordinary expressions have the same names and rules as single prompts.
@@ -285,7 +399,7 @@ mod tests {
             "${{ steps.classify.outputs.repo.unknown }}",
             "${{ steps.classify.outputs }}",
             "${{ steps.classify.outputs.repo[0] }}",
-            "${{ steps.classify.outputs.repo.name ?? paseo.inputs.name }}",
+            "${{ steps.classify.outputs.repo.unknown ?? paseo.inputs.name }}",
         ] {
             assert!(
                 validate_step_prompt(&trigger.inputs, invalid, &schemas, &BTreeMap::new()).is_err(),
@@ -323,5 +437,89 @@ mod tests {
             let outputs = BTreeMap::from([("first".into(), json!({"text":"x".repeat(len)}))]);
             assert_eq!(prepared.render(&outputs).is_ok(), ok);
         }
+    }
+    #[test]
+    fn inline_expressions_are_lazy_but_validate_every_branch() {
+        let template = "selected=${{ (paseo.inputs.name ?? steps.classify.outputs.text) }} data=${{ values.pick || 'fallback' }}";
+        let authored = trigger(template);
+        let schemas = BTreeMap::from([(
+            "classify".into(),
+            json!({"type":"object","properties":{"text":{"type":"string"}}}),
+        )]);
+        let definitions = BTreeMap::from([("pick".into(), "false".into())]);
+        assert!(requires_sequence(template));
+        assert!(!requires_sequence(
+            "legacy ${{ values.pick }} ${{ paseo.inputs.name }}"
+        ));
+        assert!(!requires_sequence(
+            "legacy ${{ steps.classify.outputs.text }}"
+        ));
+        validate_step_prompt(&authored.inputs, template, &schemas, &definitions).unwrap();
+
+        let body = "fixture";
+        let event = Event::manual(None, body.into(), BTreeMap::new());
+        let untrusted = "${{ steps.unknown.outputs.secret }}";
+        let inputs = BTreeMap::from([("name", json!(untrusted))]);
+        let prepared = authored.prepare_step_prompt(&event, &inputs).unwrap();
+        assert!(prepared.has_expressions());
+        let stored = serde_json::to_value(&prepared).unwrap();
+        let prepared: StepPrompt = serde_json::from_value(stored).unwrap();
+        assert_eq!(
+            prepared
+                .render_with_context(&inputs, &event, &BTreeMap::new(), &definitions)
+                .unwrap(),
+            format!("selected={untrusted} data=fallback")
+        );
+        assert!(prepared.render(&BTreeMap::new()).is_err());
+        let outputs = BTreeMap::from([("classify".into(), json!({"text":"chosen"}))]);
+        assert_eq!(
+            prepared
+                .render_with_context(&BTreeMap::new(), &event, &outputs, &definitions)
+                .unwrap(),
+            "selected=chosen data=fallback"
+        );
+        for invalid in [
+            "${{ 'safe' ?? paseo.inputs.unknown }}",
+            "${{ 'safe' ?? steps.classify.outputs.unknown }}",
+            "${{ 'safe' ?? steps.future.outputs.text }}",
+            "${{ 'safe' ?? values.unknown }}",
+        ] {
+            assert!(
+                validate_step_prompt(&authored.inputs, invalid, &schemas, &definitions).is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn inline_expressions_bound_total_rendered_and_parser_work() {
+        let event = Event::manual(None, "body".into(), BTreeMap::new());
+        let inputs = BTreeMap::from([("name", json!("a".repeat(MAX_PROMPT_BYTES / 2)))]);
+        let prompt = trigger("prefix=${{ paseo.inputs.name ?? '' }}${{ paseo.inputs.name ?? '' }}");
+        let prepared = prompt.prepare_step_prompt(&event, &inputs).unwrap();
+        assert!(
+            prepared
+                .render_with_context(&inputs, &event, &BTreeMap::new(), &BTreeMap::new())
+                .is_err()
+        );
+
+        // Every root and referenced value shares one budget for one interpolation pass.
+        let broad = "${{ true && true }}".repeat(MAX_PROMPT_TERMS + 1);
+        assert!(
+            validate_step_prompt(&prompt.inputs, &broad, &BTreeMap::new(), &BTreeMap::new())
+                .is_err()
+        );
+        let json_prompt =
+            trigger("${{ paseo.context ?? false }} ${{ paseo.inputs.name == null }} ${{ (null) }}");
+        let mut event = event;
+        event.context = Some(json!({"array":[1,2]}));
+        let prepared = json_prompt
+            .prepare_step_prompt(&event, &BTreeMap::new())
+            .unwrap();
+        assert_eq!(
+            prepared
+                .render_with_context(&BTreeMap::new(), &event, &BTreeMap::new(), &BTreeMap::new())
+                .unwrap(),
+            r#"{"array":[1,2]} true null"#
+        );
     }
 }

@@ -67,6 +67,82 @@ pub(crate) fn validate_with_values(
         .map(|_| ())
 }
 
+pub(super) fn validate_prompt_expressions(
+    sources: &[String],
+    inputs: &BTreeMap<String, InputRule>,
+    schemas: &BTreeMap<String, Value>,
+    values: &BTreeMap<String, String>,
+) -> Result<()> {
+    let graph = compile_values(values)?;
+    let expressions = sources
+        .iter()
+        .map(|source| parse(source))
+        .collect::<Result<Vec<_>>>()?;
+    let mut validation = Validation::new(inputs, schemas, &graph);
+    for expression in &expressions {
+        validation.walk(expression, 0)?;
+    }
+    Ok(())
+}
+
+pub(super) fn render_prompt_expressions(
+    sources: &[String],
+    inputs: &BTreeMap<&str, Value>,
+    event: &Event,
+    event_prompt: &str,
+    outputs: &BTreeMap<String, Value>,
+    values: &BTreeMap<String, String>,
+    mut remaining: usize,
+) -> Result<Vec<String>> {
+    let graph = compile_values(values)?;
+    let expressions = sources
+        .iter()
+        .map(|source| parse(source))
+        .collect::<Result<Vec<_>>>()?;
+    let mut state = Evaluation::new(inputs, event, outputs, &graph);
+    state.prompt = event_prompt;
+    let mut rendered = Vec::with_capacity(expressions.len());
+    for expression in &expressions {
+        let value = state.walk(expression, 0)?;
+        let text = match value {
+            Scalar::String(text) if text.len() <= remaining => text.to_owned(),
+            Scalar::String(_) => return Err(LIMIT),
+            Scalar::Utf16(units) => String::from_utf16(units).map_err(|_| JSON)?,
+            value => {
+                let json = value.into_json(&mut state.budget)?;
+                let mut buffer = PromptBuffer {
+                    bytes: Vec::new(),
+                    limit: remaining,
+                };
+                serde_json::to_writer(&mut buffer, &json).map_err(|_| LIMIT)?;
+                String::from_utf8(buffer.bytes).map_err(|_| JSON)?
+            }
+        };
+        remaining = remaining.checked_sub(text.len()).ok_or(LIMIT)?;
+        rendered.push(text);
+    }
+    Ok(rendered)
+}
+
+struct PromptBuffer {
+    bytes: Vec<u8>,
+    limit: usize,
+}
+
+impl std::io::Write for PromptBuffer {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if bytes.len() > self.limit.saturating_sub(self.bytes.len()) {
+            return Err(std::io::ErrorKind::WriteZero.into());
+        }
+        self.bytes.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 pub(crate) fn evaluate_with_values(
     source: &str,
     inputs: &BTreeMap<&str, Value>,
@@ -292,6 +368,7 @@ impl<'a> Validation<'a> {
 struct Evaluation<'a> {
     inputs: &'a BTreeMap<&'a str, Value>,
     event: &'a Event,
+    prompt: &'a str,
     outputs: &'a BTreeMap<String, Value>,
     graph: &'a Graph<'a>,
     active: BTreeSet<&'a str>,
@@ -309,6 +386,7 @@ impl<'a> Evaluation<'a> {
         Self {
             inputs,
             event,
+            prompt: &event.body,
             outputs,
             graph,
             active: BTreeSet::new(),
@@ -348,7 +426,7 @@ impl<'a> Evaluation<'a> {
                 Literal::Number(value, json) => Scalar::Number(*value, json.as_ref()),
                 Literal::String(value) => Scalar::Utf16(value),
             }),
-            Node::Path(Path::Prompt) => Ok(Scalar::String(&self.event.body)),
+            Node::Path(Path::Prompt) => Ok(Scalar::String(self.prompt)),
             Node::Path(Path::Context) => Ok(Scalar::from_json(self.event.context.as_ref())),
             Node::Path(Path::Input(name)) => Ok(Scalar::from_json(self.inputs.get(*name))),
             Node::Path(Path::Named(name)) => self.named(name, depth + 1),
