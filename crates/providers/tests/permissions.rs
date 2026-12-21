@@ -1,8 +1,8 @@
 #![cfg(unix)]
 use pilsner_providers::{
     LaunchRequest, PermissionChoice, PermissionDecision, PermissionEvent, PermissionKind,
-    PermissionListener, PermissionReason, PermissionRequest, PermissionResolution, Provider,
-    ProviderError, ProviderEvent, ProviderRun, launch, launch_with_permissions,
+    PermissionListener, PermissionReason, PermissionRequest, PermissionResolution, PermissionTool,
+    Provider, ProviderError, ProviderEvent, ProviderRun, launch, launch_with_permissions,
 };
 use std::{path::PathBuf, time::Duration};
 use tempfile::TempDir;
@@ -73,18 +73,31 @@ async fn terminal(run: &mut ProviderRun) -> ProviderEvent {
 #[tokio::test]
 async fn codex_allows_only_once_and_file_approval_uses_decline() {
     let cwd = TempDir::new().unwrap();
-    for (scenario, kind, choice) in [
+    for (scenario, kind, choice, name) in [
         (
             "allow",
             PermissionKind::Command,
             PermissionChoice::AllowOnce,
+            "CodexBash",
         ),
-        ("file", PermissionKind::FileChange, PermissionChoice::Deny),
+        (
+            "file",
+            PermissionKind::FileChange,
+            PermissionChoice::Deny,
+            "CodexFileChange",
+        ),
     ] {
         let (mut run, mut events) =
             observe(&cwd, Provider::Codex, scenario, Duration::from_secs(2)).await;
         let req = requested(&mut events).await;
         assert_eq!(req.kind, kind);
+        assert_eq!(req.tool(), Some(&PermissionTool::Native(name.into())));
+        let mut wire = serde_json::to_value(&req).unwrap();
+        assert!(!wire.to_string().contains(name));
+        assert!(!wire.to_string().contains("untrusted-fixture"));
+        wire["tool"] = serde_json::json!({"Native":"Injected"});
+        let round_trip: PermissionRequest = serde_json::from_value(wire).unwrap();
+        assert_eq!(round_trip.tool(), None);
         assert_eq!(req.id, req.id.to_string().parse().unwrap());
         assert!(req.detail.is_some());
         assert!(req.choices.contains(&PermissionChoice::AllowOnce));
@@ -110,6 +123,28 @@ async fn codex_allows_only_once_and_file_approval_uses_decline() {
 }
 
 #[tokio::test]
+async fn codex_user_questions_have_no_policy_identity() {
+    let cwd = TempDir::new().unwrap();
+    for scenario in ["question", "protected"] {
+        let (mut run, mut events) =
+            observe(&cwd, Provider::Codex, scenario, Duration::from_secs(2)).await;
+        let req = requested(&mut events).await;
+        assert_eq!(req.tool(), None);
+        assert!(req.questions.is_some());
+        assert_eq!(req.accepts_input, scenario == "question");
+        let wire = serde_json::to_string(&req).unwrap();
+        assert!(!wire.contains("fixture-question"));
+        assert!(!wire.contains("untrusted-fixture"));
+        run.control
+            .resolve_permission(req.id, PermissionChoice::Deny)
+            .await
+            .unwrap();
+        assert_eq!(resolved(&mut events).await.choice, PermissionChoice::Deny);
+        assert_eq!(terminal(&mut run).await, ProviderEvent::Completed);
+    }
+}
+
+#[tokio::test]
 async fn acp_uses_actual_ephemeral_option_and_never_escalates_to_allow_always() {
     let cwd = TempDir::new().unwrap();
     for (scenario, choice) in [
@@ -121,6 +156,7 @@ async fn acp_uses_actual_ephemeral_option_and_never_escalates_to_allow_always() 
             observe(&cwd, Provider::Acp, scenario, Duration::from_secs(2)).await;
         let req = requested(&mut events).await;
         assert_eq!(req.title, "Fixture tool");
+        assert_eq!(req.tool(), None);
         assert!(!req.accepts_input && !req.accepts_message);
         if scenario == "allow" {
             for decision in [

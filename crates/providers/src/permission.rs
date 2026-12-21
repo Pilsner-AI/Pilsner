@@ -117,6 +117,13 @@ pub enum PermissionReason {
     ProviderEnded,
 }
 
+/// An identity established by a provider's approval protocol.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PermissionTool {
+    Native(String),
+    Mcp { server: String, tool: String },
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PermissionRequest {
@@ -134,6 +141,15 @@ pub struct PermissionRequest {
     // Question content is available only through an explicitly authorized lookup.
     #[serde(skip)]
     pub questions: Option<PermissionQuestions>,
+    #[serde(skip)]
+    tool: Option<PermissionTool>,
+}
+
+impl PermissionRequest {
+    /// A tool name established by the parser, when the callback identifies one.
+    pub fn tool(&self) -> Option<&PermissionTool> {
+        self.tool.as_ref()
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -209,6 +225,7 @@ struct PermissionOffer {
     detail: Option<String>,
     native_id: Value,
     options: Options,
+    tool: Option<PermissionTool>,
 }
 
 struct Pending {
@@ -448,7 +465,7 @@ impl Permissions {
                 );
             }
         };
-        let (kind, title, detail, options) = match (provider, method) {
+        let (kind, title, detail, options, tool) = match (provider, method) {
             (Provider::Codex, "item/commandExecution/requestApproval") => {
                 let detail = string(params, "command").or_else(|| {
                     params
@@ -460,6 +477,7 @@ impl Permissions {
                     "Approve command execution".to_owned(),
                     detail.map(display),
                     Options::Codex,
+                    Some(PermissionTool::Native("CodexBash".into())),
                 )
             }
             (Provider::Codex, "item/fileChange/requestApproval") => {
@@ -469,6 +487,7 @@ impl Permissions {
                     "Approve file changes".to_owned(),
                     detail.map(display),
                     Options::Codex,
+                    Some(PermissionTool::Native("CodexFileChange".into())),
                 )
             }
             (Provider::Codex, "item/tool/requestUserInput" | "tool/requestUserInput") => {
@@ -498,6 +517,7 @@ impl Permissions {
                     "Answer a provider question".into(),
                     None,
                     options,
+                    None,
                 )
             }
             (Provider::Acp, "session/request_permission") => {
@@ -525,6 +545,7 @@ impl Permissions {
                         allow_once,
                         reject_once,
                     },
+                    None,
                 )
             }
             _ => {
@@ -547,6 +568,7 @@ impl Permissions {
             detail,
             native_id: id.clone(),
             options,
+            tool,
         })
         .is_none()
         .then_some(fallback)
@@ -564,6 +586,7 @@ impl Permissions {
             detail,
             native_id: Value::Null,
             options: Options::Muse(stage),
+            tool: None,
         })
     }
 
@@ -588,6 +611,7 @@ impl Permissions {
             detail,
             native_id,
             options,
+            tool,
         } = offer;
         let listener = self.listener.as_ref()?;
         if self.stopping || listener.timeout.is_zero() || self.pending.len() >= MAX_PENDING {
@@ -624,6 +648,7 @@ impl Permissions {
                 accepts_input,
                 accepts_message,
                 questions,
+                tool,
             },
         });
         Some(normalized)

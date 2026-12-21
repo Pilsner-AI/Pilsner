@@ -30,7 +30,7 @@ pub use codex_rewind::{
 pub use permission::{
     PermissionChoice, PermissionDecision, PermissionEvent, PermissionId, PermissionKind,
     PermissionListener, PermissionQuestions, PermissionReason, PermissionRequest,
-    PermissionResolution,
+    PermissionResolution, PermissionTool,
 };
 
 use serde::{Deserialize, Serialize};
