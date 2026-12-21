@@ -51,9 +51,9 @@ def exercise(binary, root, sdk=None):
         "TOKIO_WORKER_THREADS": "2", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
     }
 
-    def cli(*words, fail=False, scope=None):
+    def cli(*words, fail=False, scope=None, profile=None):
         out = subprocess.run(
-            [binary, "--home", home, "--json", *words],
+            [binary, "--home", profile or home, "--json", *words],
             cwd=checkout, env=env | (scope or {}),
             stdin=subprocess.DEVNULL, capture_output=True, timeout=30,
         )
@@ -239,16 +239,36 @@ def exercise(binary, root, sdk=None):
         assert rows[bulk_active]["status"] == "running"
         assert ids() == before_bulk, "A preview is read-only for agents"
 
+        # Resolve symlinks before parent traversal: link/.. is the sibling
+        # directory, not the lexical checkout parent.
+        (sibling / "child").mkdir()
+        (checkout / "link").symlink_to(sibling / "child", target_is_directory=True)
+        resolved = cli("agent", "delete", "--cwd", "link/..")
+        assert {row["id"] for row in resolved["agents"]} == {sibling_agent}
+        for invalid in ("missing/..", str(tracked)):
+            refusal = json.loads(cli("agent", "delete", "--cwd", invalid, fail=True))
+            assert refusal["error"]["code"] == "INVALID_DELETE_DIRECTORY"
+
         plan = home / "data" / f"agent-delete-{token}.json"
-        saved = plan.read_text()
-        plan.write_text(json.dumps({**json.loads(saved), "serverId": "srv_wrong"}))
-        wrong_host = json.loads(cli("agent", "delete", "--confirm", token, fail=True))
-        assert wrong_host["error"]["code"] == "DELETE_HOST_CHANGED"
-        plan.write_text(json.dumps({**json.loads(saved), "agentIds": [first_bulk[:-8]]}))
-        bad_plan = json.loads(cli("agent", "delete", "--confirm", token, fail=True))
-        assert bad_plan["error"]["code"] == "INVALID_DELETE_CONFIRMATION"
-        plan.write_text(saved)
+        saved = plan.read_bytes()
+        # Swapping in a valid target must not make the old confirmation delete it.
+        plan.write_text(json.dumps({**json.loads(saved), "agentIds": [peer]}, separators=(",", ":")))
+        changed = json.loads(cli("agent", "delete", "--confirm", token, fail=True))
+        assert changed["error"]["code"] == "INVALID_DELETE_CONFIRMATION"
+        plan.write_bytes(saved)
         assert ids() == before_bulk
+
+        foreign_home = root / "foreign-home"
+        foreign_home.mkdir(mode=0o700)
+        (foreign_home / "config.json").write_bytes(config.read_bytes())
+        with FixtureHost(binary, foreign_home, env) as foreign_host:
+            foreign_endpoint = foreign_host.start()
+            assert foreign_endpoint["serverId"] != endpoint["serverId"]
+            (foreign_home / "data" / plan.name).write_bytes(saved)
+            wrong_host = json.loads(cli(
+                "agent", "delete", "--confirm", token, fail=True, profile=foreign_home,
+            ))
+            assert wrong_host["error"]["code"] == "DELETE_HOST_CHANGED"
 
         later = rpc("agent.create", {**create_args, "title": "Created after the preview"})["id"]
         partial = json.loads(cli("agent", "delete", "--confirm", token, fail=True))
@@ -269,11 +289,22 @@ def exercise(binary, root, sdk=None):
         assert ids() == {peer, sibling_agent, later}, "Replay must not reselect the directory"
         assert agent(peer) == clean_peer
 
+        stale = rpc("agent.create", {**create_args, "workspaceId": nested_workspace,
+                                     "title": "Old nested agent"})["id"]
+        stale_token = cli("agent", "delete", "--cwd", "nested")["confirmation"]
+        assert delete(stale, "stale-exact-id") == receipt(stale)
+        replacement = rpc("agent.create", {**create_args, "workspaceId": nested_workspace,
+                                           "title": "Old nested agent"})["id"]
+        stale_result = json.loads(cli("agent", "delete", "--confirm", stale_token, fail=True))
+        assert stale_result["deletedCount"] == 0
+        assert stale_result["failures"] == [{"id": stale, "code": "DELETE_AGENT_FAILED"}]
+        assert ids() == {peer, sibling_agent, later, replacement}
+
         all_targets = cli("agent", "delete", "--all")
-        assert all_targets["selectedCount"] == 3
-        assert {row["id"] for row in all_targets["agents"]} == {peer, sibling_agent, later}
+        assert all_targets["selectedCount"] == 4
+        assert {row["id"] for row in all_targets["agents"]} == {peer, sibling_agent, later, replacement}
         assert cli("agent", "delete", "--confirm", all_targets["confirmation"]) == {
-            "deletedCount": 3, "agentIds": sorted((peer, sibling_agent, later)),
+            "deletedCount": 4, "agentIds": sorted((peer, sibling_agent, later, replacement)),
         }
         assert cli("agent", "delete", "--all") == {
             "selectedCount": 0, "agents": [], "confirmation": None,

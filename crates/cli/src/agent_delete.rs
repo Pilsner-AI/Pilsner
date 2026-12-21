@@ -6,14 +6,21 @@ use crate::{
     output::{Output, RenderedError, structured},
 };
 use anyhow::{Context, Result, ensure};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
+use cap_std::{
+    ambient_authority,
+    fs::{Dir, OpenOptions},
+};
 use clap::Args;
 use pilsner_client::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,
     fs,
-    io::Read,
+    io::{Read, Write},
     path::{Component, Path, PathBuf},
     time::Duration,
 };
@@ -54,6 +61,7 @@ async fn connect_owner(home: &Path, output: Output) -> Result<Client> {
 
 const BULK_LIMIT: usize = 100;
 const PLAN_LIMIT: u64 = 8192;
+const PLAN_VERSION: u8 = 1;
 const RETRY_HINT: &str =
     "Reuse the same confirmation token to retry these IDs; agents created later are not included.";
 
@@ -77,6 +85,8 @@ pub(super) struct Delete {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Plan {
+    version: u8,
+    nonce: String,
     server_id: String,
     agent_ids: Vec<String>,
 }
@@ -118,7 +128,7 @@ pub(super) async fn command(home: &Path, cli: &Cli, options: Delete) -> Result<(
             delete_error(
                 output,
                 "INVALID_DELETE_DIRECTORY",
-                "Supply an unambiguous UTF-8 directory path.",
+                "Supply an existing, unambiguous UTF-8 directory path.",
             )
         })?;
     preview(home, cli, &mut client, server_id, cwd).await
@@ -126,20 +136,11 @@ pub(super) async fn command(home: &Path, cli: &Cli, options: Delete) -> Result<(
 
 fn normalize_directory(path: &Path) -> Result<PathBuf> {
     ensure!(!path.as_os_str().is_empty());
-    let path = std::path::absolute(path)?;
+    let path = fs::canonicalize(path)?;
+    ensure!(path.is_dir());
     let text = path.to_str().context("invalid path")?;
     ensure!(text.trim() == text && !text.chars().any(char::is_control));
-    let mut normalized = PathBuf::new();
-    for part in path.components() {
-        match part {
-            Component::CurDir => (),
-            Component::ParentDir => {
-                normalized.pop();
-            }
-            _ => normalized.push(part),
-        }
-    }
-    Ok(normalized)
+    Ok(path)
 }
 
 async fn preview(
@@ -205,9 +206,10 @@ async fn preview(
             .ok_or_else(malformed)?;
         if !ids.insert(id.to_owned())
             || cwd.as_ref().is_some_and(|path| {
-                !agent["cwd"]
-                    .as_str()
-                    .is_some_and(|p| Path::new(p).starts_with(path))
+                !agent["cwd"].as_str().is_some_and(|p| {
+                    Path::new(p).starts_with(path)
+                        && fs::canonicalize(p).is_ok_and(|resolved| resolved.starts_with(path))
+                })
             })
         {
             return Err(malformed());
@@ -221,12 +223,13 @@ async fn preview(
     let confirmation = if count == 0 {
         None
     } else {
-        let token = Uuid::new_v4().to_string();
         let plan = Plan {
+            version: PLAN_VERSION,
+            nonce: Uuid::new_v4().to_string(),
             server_id,
             agent_ids: ids.into_iter().collect(),
         };
-        save_plan(home, &token, &plan).map_err(|_| {
+        let token = save_plan(home, &plan).map_err(|_| {
             delete_error(
                 output,
                 "DELETE_PREVIEW_SAVE_FAILED",
@@ -276,47 +279,108 @@ fn full_id(id: &str) -> bool {
         || Uuid::parse_str(id).is_ok_and(|uuid| id == uuid.hyphenated().to_string())
 }
 
-fn plan_path(home: &Path, token: &str) -> PathBuf {
-    home.join("data").join(format!("agent-delete-{token}.json"))
+fn plan_name(token: &str) -> Result<String> {
+    ensure!(token.strip_prefix("d1_").is_some_and(|digest| {
+        digest.len() == 43
+            && digest
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+    }));
+    Ok(format!("agent-delete-{token}.json"))
 }
 
-fn save_plan(home: &Path, token: &str, plan: &Plan) -> Result<()> {
-    let directory = home.join("data");
-    let mut file = tempfile::NamedTempFile::new_in(&directory)?;
-    serde_json::to_writer(&mut file, plan)?;
-    file.as_file().sync_all()?;
-    file.persist_noclobber(plan_path(home, token))?;
+fn plan_directory(home: &Path) -> Result<Dir> {
+    let path = std::path::absolute(home)?;
+    let mut anchor = PathBuf::new();
+    let mut directory: Option<Dir> = None;
+    for (depth, part) in path.components().enumerate() {
+        ensure!(depth < 256);
+        match part {
+            Component::Prefix(_) | Component::RootDir if directory.is_none() => anchor.push(part),
+            Component::CurDir => (),
+            Component::Normal(name) => {
+                let parent = match directory.take() {
+                    Some(dir) => dir,
+                    None => Dir::open_ambient_dir(&anchor, ambient_authority())?,
+                };
+                directory = Some(parent.open_dir_nofollow(name)?);
+            }
+            _ => anyhow::bail!("invalid plan directory"),
+        }
+    }
+    let home = match directory {
+        Some(dir) => dir,
+        None => Dir::open_ambient_dir(&anchor, ambient_authority())?,
+    };
+    Ok(home.open_dir_nofollow("data")?)
+}
+
+fn plan_token(bytes: &[u8]) -> String {
+    format!("d1_{}", URL_SAFE_NO_PAD.encode(Sha256::digest(bytes)))
+}
+
+fn save_plan(home: &Path, plan: &Plan) -> Result<String> {
+    let bytes = serde_json::to_vec(plan)?;
+    ensure!(bytes.len() as u64 <= PLAN_LIMIT);
+    let token = plan_token(&bytes);
+    let name = plan_name(&token)?;
+    let directory = plan_directory(home)?;
+    let temporary = format!(".agent-delete-{}.tmp", Uuid::new_v4());
+    let mut options = OpenOptions::new();
+    options
+        .write(true)
+        .create_new(true)
+        .follow(FollowSymlinks::No);
     #[cfg(unix)]
-    fs::File::open(&directory)?.sync_all()?;
-    Ok(())
+    {
+        use cap_std::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = directory.open_with(&temporary, &options)?;
+    let publication = (|| -> Result<()> {
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        directory.hard_link(&temporary, &directory, name)?;
+        Ok(())
+    })();
+    let cleanup = directory.remove_file(&temporary);
+    publication?;
+    cleanup?;
+    #[cfg(unix)]
+    directory.open(".")?.sync_all()?;
+    Ok(token)
 }
 
 fn load_plan(home: &Path, token: &str) -> Result<Plan> {
-    let uuid = Uuid::parse_str(token)?;
-    ensure!(uuid.get_version_num() == 4 && token == uuid.hyphenated().to_string());
-    let path = plan_path(home, token);
-    ensure!(fs::symlink_metadata(&path)?.is_file());
-    let mut options = fs::OpenOptions::new();
-    options.read(true);
+    let name = plan_name(token)?;
+    let directory = plan_directory(home)?;
+    ensure!(directory.symlink_metadata(&name)?.is_file());
+    let mut options = OpenOptions::new();
+    options.read(true).follow(FollowSymlinks::No);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        use cap_std::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
     }
-    let file = options.open(path)?;
+    let file = directory.open_with(name, &options)?;
     let metadata = file.metadata()?;
     ensure!(metadata.is_file() && metadata.len() <= PLAN_LIMIT);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::MetadataExt;
+        use cap_std::fs::MetadataExt;
         ensure!(metadata.mode() & 0o777 == 0o600 && metadata.nlink() == 1);
     }
     let mut bytes = Vec::new();
     file.take(PLAN_LIMIT + 1).read_to_end(&mut bytes)?;
-    ensure!(bytes.len() as u64 <= PLAN_LIMIT);
+    ensure!(bytes.len() as u64 <= PLAN_LIMIT && plan_token(&bytes) == token);
     let plan: Plan = serde_json::from_slice(&bytes)?;
     ensure!(
-        (1..=BULK_LIMIT).contains(&plan.agent_ids.len())
+        plan.version == PLAN_VERSION
+            && Uuid::parse_str(&plan.nonce).is_ok_and(|nonce| nonce.get_version_num() == 4
+                && plan.nonce == nonce.hyphenated().to_string())
+            && serde_json::to_vec(&plan)? == bytes
+            && valid_id(&plan.server_id, 128)
+            && (1..=BULK_LIMIT).contains(&plan.agent_ids.len())
             && plan.agent_ids.iter().all(|id| full_id(id))
             && plan.agent_ids.windows(2).all(|pair| pair[0] < pair[1]),
         "invalid deletion plan"
@@ -503,12 +567,13 @@ mod tests {
         let home = tempfile::tempdir()?;
         fs::create_dir(home.path().join("data"))?;
         let test_plan = |agent_ids| -> Result<bool> {
-            let token = Uuid::new_v4().to_string();
             let plan = Plan {
+                version: PLAN_VERSION,
+                nonce: Uuid::new_v4().to_string(),
                 server_id: "srv_fixture".into(),
                 agent_ids,
             };
-            save_plan(home.path(), &token, &plan)?;
+            let token = save_plan(home.path(), &plan)?;
             Ok(load_plan(home.path(), &token).is_ok())
         };
         let ids = (0..=BULK_LIMIT).map(|n| format!("agt_{n:032x}"));
@@ -520,6 +585,27 @@ mod tests {
                 .into();
             2
         ])?);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_symlinked_plan_directory() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let data = home.path().join("data");
+        fs::create_dir(&data)?;
+        let plan = Plan {
+            version: PLAN_VERSION,
+            nonce: Uuid::new_v4().to_string(),
+            server_id: "srv_fixture".into(),
+            agent_ids: vec!["agt_00000000000000000000000000000001".into()],
+        };
+        let token = save_plan(home.path(), &plan)?;
+        let moved = home.path().join("moved");
+        fs::rename(&data, &moved)?;
+        std::os::unix::fs::symlink(moved, data)?;
+        assert!(load_plan(home.path(), &token).is_err());
+        assert!(save_plan(home.path(), &plan).is_err());
         Ok(())
     }
 
