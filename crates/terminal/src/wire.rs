@@ -1101,6 +1101,16 @@ pub async fn serve_worker(
         .parent()
         .ok_or_else(|| protocol("worker record requires a parent directory"))?;
     private_directory(parent)?;
+    // The daemon owns an exclusive lock while checking and draining this
+    // runtime. No new listener can appear between its inventory and commit.
+    #[cfg(unix)]
+    let publishing = {
+        let directory = std::fs::File::open(parent)?;
+        directory
+            .try_lock_shared()
+            .map_err(|_| TerminalError::Retiring)?;
+        directory
+    };
     let mut cleanup = Cleanup(Vec::new());
     #[cfg(unix)]
     let (listener, endpoint) = {
@@ -1109,6 +1119,16 @@ pub async fn serve_worker(
             "p-{}",
             &uuid::Uuid::new_v4().simple().to_string()[..16]
         ));
+        // Kept until the worker exits, including if its descriptor or socket
+        // is unlinked while it still owns a PTY.
+        use std::os::unix::fs::OpenOptionsExt;
+        let marker = socket.with_extension("live");
+        std::fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .mode(0o600)
+            .open(&marker)?;
+        cleanup.0.push(marker);
         let listener = Listener::bind(&socket)?;
         cleanup.0.push(socket.clone());
         std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600))?;
@@ -1136,6 +1156,8 @@ pub async fn serve_worker(
         token: token.clone(),
     };
     write_record(&record, &owner)?;
+    #[cfg(unix)]
+    drop(publishing);
     let mut registration = Registration {
         path: record,
         owner,

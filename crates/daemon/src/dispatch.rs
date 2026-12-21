@@ -223,6 +223,11 @@ impl Host {
     }
 
     pub(super) async fn terminal(&self) -> Result<TerminalClient> {
+        let _admission = self
+            .terminal_admission
+            .try_read()
+            .context("terminal lifecycle is busy")?;
+        ensure!(!*self.stop.borrow(), "daemon is stopping");
         let path = std::env::current_exe()?.with_file_name(format!(
             "pilsner-terminal-worker{}",
             std::env::consts::EXE_SUFFIX

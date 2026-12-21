@@ -1,4 +1,8 @@
 //! Graphical lifecycle of a locally owned daemon. The terminal worker is separate.
+#[cfg(unix)]
+mod drain;
+#[cfg(unix)]
+mod scope;
 use super::{Host, Message, WebSocket, session_frame};
 use crate::access::{Origin, Principal};
 use anyhow::{Result, ensure};
@@ -99,6 +103,18 @@ pub(super) fn restart_authorized(h: &Host, actor: &Principal, local_owner: bool)
             .is_ok()
 }
 
+pub(super) fn supports_teardown(h: &Host, actor: &Principal, local_owner: bool) -> bool {
+    #[cfg(unix)]
+    return h.supervisor.is_some()
+        && drain::authorized(h, actor, local_owner, true)
+        && drain::authorized(h, actor, local_owner, false);
+    #[cfg(not(unix))]
+    {
+        let _ = (h, actor, local_owner);
+        false
+    }
+}
+
 fn error(kind: &str, id: &Value, code: &str, message: &str) -> Value {
     session_frame(
         "rpc_error",
@@ -151,6 +167,64 @@ async fn flush_then_restart(
 
 async fn reject_restart(ws: &mut WebSocket, id: &Value, code: &str, text: &str) -> Result<bool> {
     tokio::time::timeout(ACK_TIMEOUT, flush(ws, error(RESTART, id, code, text))).await??;
+    Ok(false)
+}
+
+#[cfg(unix)]
+async fn teardown(
+    h: &Host,
+    actor: &Principal,
+    local_owner: bool,
+    client_id: &str,
+    ws: &mut WebSocket,
+    input: &Value,
+) -> Result<bool> {
+    let restart = input["type"] == RESTART;
+    let kind = if restart { RESTART } else { SHUTDOWN };
+    let id = &input["requestId"];
+    let allowed = || drain::authorized(h, actor, local_owner, restart);
+    let reply = |code, reason| error(kind, id, code, reason);
+    let denied = || reply("access_denied", "Local daemon owner access is required.");
+    let refusal = if !allowed() {
+        denied()
+    } else if let Some(reservation) = h.prepare_restart().await {
+        match drain::close(h, actor, allowed).await {
+            Ok(_guard) if allowed() => {
+                let ack = if restart {
+                    restart_ack(client_id, id, input)
+                } else {
+                    session_frame(
+                        "status",
+                        json!({
+                            "status":"shutdown_requested", "clientId":client_id, "requestId":id,
+                        }),
+                    )
+                };
+                // Hold launch exclusion through the final lifecycle transition.
+                return if restart {
+                    flush_then_restart(flush(ws, ack), allowed, || h.request_restart(reservation))
+                        .await
+                } else {
+                    flush_then_stop(flush(ws, ack), allowed, || h.request_stop()).await
+                };
+            }
+            Ok(_) => denied(),
+            Err(drain::Failure::Unavailable) => reply(
+                "terminal_cleanup_unavailable",
+                "Terminal ownership or permissions could not be verified. Check the running terminals.",
+            ),
+            Err(drain::Failure::Unconfirmed) => reply(
+                "terminal_cleanup_unconfirmed",
+                "Terminal closure could not be confirmed. Inspect the running terminals before retrying.",
+            ),
+        }
+    } else {
+        reply(
+            "unsupported",
+            "The local supervisor cannot prepare this operation.",
+        )
+    };
+    tokio::time::timeout(ACK_TIMEOUT, flush(ws, refusal)).await??;
     Ok(false)
 }
 
@@ -221,6 +295,13 @@ pub(super) async fn request(
     input: &Value,
     bytes: usize,
 ) -> Result<bool> {
+    #[cfg(unix)]
+    if matches!(
+        parse(input, bytes),
+        Some(Intent::CloseTerminals | Intent::RestartAndCloseTerminals)
+    ) {
+        return teardown(h, actor, local_owner, client_id, ws, input).await;
+    }
     if input["type"] == RESTART {
         return restart(h, actor, local_owner, client_id, ws, input, bytes).await;
     }
@@ -274,7 +355,7 @@ mod tests {
     use std::cell::Cell;
 
     #[test]
-    fn only_explicit_terminal_preservation_is_a_supported_intent() {
+    fn teardown_and_preservation_are_distinct_intents() {
         let mut request = json!({"type":SHUTDOWN,"requestId":"r"});
         assert_eq!(parse(&request, 100), Some(Intent::CloseTerminals));
         request["keepTerminals"] = json!(false);

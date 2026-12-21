@@ -438,6 +438,9 @@ async fn authenticate(
         && lifecycle::restart_authorized(host, &actor, local_owner)
     {
         info["features"]["pilsnerRestartKeepTerminals"] = json!(true);
+        if lifecycle::supports_teardown(host, &actor, local_owner) {
+            info["features"]["terminalsSurviveRestart"] = json!(true);
+        }
     }
     if actor
         .check(host.policy.as_ref(), close_items::REQUEST, &Value::Null)

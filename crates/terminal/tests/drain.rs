@@ -137,7 +137,10 @@ async fn drain_freezes_launches_until_the_preparing_connection_commits_or_leaves
     );
     assert!(prepared.terminals.iter().all(|row| row.exit_code.is_none()));
     assert_eq!(prepared.scripts.len(), 1);
-    assert_eq!(prepared.scripts["workspace-a"], [script.clone()]);
+    assert_eq!(
+        prepared.scripts["workspace-a"],
+        std::slice::from_ref(&script)
+    );
 
     assert!(first.create(options(dir.path())).await.is_err());
     assert!(second.create(options(dir.path())).await.is_err());

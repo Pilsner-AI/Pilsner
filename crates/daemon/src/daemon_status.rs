@@ -96,7 +96,7 @@ pub(super) async fn reply(host: &Host, principal: &Principal, request: &Value) -
     if !readable(host, principal, request) {
         return error(request, "access_denied", "Daemon status denied");
     }
-    session_frame(
+    let mut status = session_frame(
         "daemon.get_status.response",
         json!({
             "requestId":id,"serverId":host.server_id,"version":env!("CARGO_PKG_VERSION"),
@@ -107,7 +107,12 @@ pub(super) async fn reply(host: &Host, principal: &Principal, request: &Value) -
             "passwordConfigured":password_configured,"passwordManagedByEnv":false,
             "providers":providers,
         }),
-    )
+    );
+    if host.supervisor.is_some() && principal.origin == crate::access::Origin::Local {
+        // This supervisor only replaces a worker after positive drain confirmation.
+        status["message"]["payload"]["terminalCleanupUnconfirmed"] = json!([]);
+    }
+    status
 }
 
 fn provider_availability(entry: Entry) -> Value {
