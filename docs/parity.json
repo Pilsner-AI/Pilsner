@@ -54,7 +54,10 @@
       "crates/daemon/src/wire/timeline/log_activity.rs",
       "tests/muse_images_journey.py",
       "crates/providers/src/muse_permission.rs",
-      "crates/providers/tests/muse_permissions.rs"
+      "crates/providers/tests/muse_permissions.rs",
+      "crates/providers/src/muse_questions.rs",
+      "crates/providers/tests/muse_fixture.py",
+      "crates/daemon/src/permissions.rs"
     ]
   },
   {
@@ -6010,7 +6013,10 @@
       "crates/hub/src/project_step_outputs.sql",
       "crates/hub-connector/src/main.rs",
       "crates/hub/src/model/condition.rs",
-      "crates/hub/src/project_step_conditions.sql"
+      "crates/hub/src/project_step_conditions.sql",
+      "crates/hub/src/store/projects/routing.rs",
+      "crates/hub/src/project_step_routes.sql",
+      "crates/hub/src/store/worker_control.rs"
     ]
   },
   {
@@ -6053,7 +6059,8 @@
       "tests/hub_sequence_journey.py",
       "crates/hub/src/step_output.rs",
       "crates/hub/src/model/step_prompt.rs",
-      "crates/hub/src/model/condition.rs"
+      "crates/hub/src/model/condition.rs",
+      "crates/hub/src/store/projects/routing.rs"
     ]
   },
   {
@@ -6123,7 +6130,10 @@
       "crates/hub/src/model/step_prompt.rs",
       "crates/hub/src/store/projects/sequence/tests.rs",
       "crates/hub/src/model/condition.rs",
-      "crates/hub/src/project_step_conditions.sql"
+      "crates/hub/src/project_step_conditions.sql",
+      "crates/hub/src/store/projects/routing.rs",
+      "crates/hub/src/project_step_routes.sql",
+      "crates/hub/src/store/worker_control.rs"
     ]
   },
   {

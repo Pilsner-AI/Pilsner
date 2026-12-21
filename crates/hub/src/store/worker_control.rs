@@ -70,7 +70,10 @@ impl Store {
                    lease_verifier=NULL,lease_until_ms=NULL
                  WHERE ((worker=?1 AND workspace NOT IN (SELECT value FROM json_each(?2)))
                        OR id IN (SELECT run_id FROM project_run_steps WHERE worker=?1
-                          AND state IN ('active','waiting') AND workspace NOT IN (SELECT value FROM json_each(?2))))
+                          AND state IN ('active','waiting') AND workspace NOT IN (SELECT value FROM json_each(?2)))
+                       OR id IN (SELECT s.run_id FROM project_step_candidates c
+                          JOIN project_run_steps s ON s.job_id=c.job_id WHERE c.worker=?1
+                          AND s.state='waiting' AND c.workspace NOT IN (SELECT value FROM json_each(?2))))
                    AND state IN ('queued','leased','running')", params![id,encoded,now])?;
             sequence::close_stopped(&tx)?;
             idle::prune(&tx)?;
@@ -153,7 +156,10 @@ pub(super) fn revoke(tx: &Transaction<'_>, org: &str, worker: &str, now: i64) ->
     tx.execute(
         "UPDATE runs SET state='interrupted',status_changed_ms=?2,details='worker revoked'
          WHERE (worker=?1 OR id IN (SELECT run_id FROM project_run_steps
-            WHERE worker=?1 AND state IN ('active','waiting'))) AND state IN ('queued','leased','running')",
+            WHERE worker=?1 AND state IN ('active','waiting'))
+            OR id IN (SELECT s.run_id FROM project_step_candidates c JOIN project_run_steps s
+              ON s.job_id=c.job_id WHERE c.worker=?1 AND s.state='waiting'))
+            AND state IN ('queued','leased','running')",
         params![worker, now],
     )?;
     sequence::close_stopped(tx)?;

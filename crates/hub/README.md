@@ -389,7 +389,14 @@ Each selected environment must have a granted workspace ID. Hub validates
 every reachable environment and provider pair before installing the
 revision. If the operator revokes access, discovery hides the affected
 workflow and a run cannot use a revoked route. A retry keeps the original
-selection. Prior results cannot change the environment or named agent.
+selection. A step can also select a route from an earlier result: use
+`agent: 'review-${{ steps.classify.outputs.area }}'` to choose between
+the declared agents `review-search` and `review-maps` in the example below.
+Every field in that path must be required. The final field must be a
+boolean or a string bounded by `enum` or `const`. All candidate workers
+must have polled recently and have the needed workspace grants when the
+run starts. Losing a candidate before selection interrupts the run.
+Missing results fail the step unless its condition skips it first.
 
 To pass data between steps, declare an object schema on the producer and
 use a declared property in a later prompt:

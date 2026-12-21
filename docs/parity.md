@@ -240,6 +240,9 @@ contract also checks an offline worker beside an available worker.
 with one public receipt, including replays across restart. It checks
 conditional execution from typed inputs and prior results, exact worker
 journals, and an all-skipped success with no extra provider calls.
+Both enumerated output values select the expected model. A skipped
+producer cannot supply a route; a false consumer condition skips that
+lookup. The HTTP fixtures include candidate revocation before selection.
 The Hub project tests exercise mixed workers, expiration, invalidated
 grants, aggregate prompt limits and missing successor records. The
 activity browser fixture checks redacted progress at desktop and phone

@@ -2239,11 +2239,12 @@ async fn sqlite_project_install_and_manual_dispatch() {
         || Store::open(&path, BOOTSTRAP).unwrap(),
         || {
             // This temporary fixture now has a queued single-workflow delivery.
-            // Remove the v12 through v16 additions to recreate the previous layout.
+            // Remove the v12 through v17 additions to recreate the previous layout.
             rusqlite::Connection::open(&path)
                 .unwrap()
                 .execute_batch(
-                    "DROP TABLE IF EXISTS project_run_steps;
+                    "DROP TABLE project_step_candidates;
+                 DROP TABLE IF EXISTS project_run_steps;
                  DROP TABLE IF EXISTS project_run_sequences;
                  DROP TABLE IF EXISTS project_sequences;
                  DROP TABLE project_run_routing;
@@ -2285,7 +2286,7 @@ steps:
             type: object
             required: [route]
             properties:
-              route: {type: string, enum: [runner, archive]}
+              route: {type: string, enum: [runner, vault]}
   - id: work
     environment: '${{ steps.choose.outputs.target.route }}'
     agent: 'agent-${{ steps.choose.outputs.target.route }}'
@@ -2324,7 +2325,7 @@ async fn assert_output_project_routing(open: impl Fn() -> Store) {
                 "organization":org,"projectSlug":PROJECT,"environments":{
                     "runner":{"daemon":"primary","cwd":"/workspace/payments",
                         "workspaceId":WORKSPACE,"providers":["codex"]},
-                    "archive":{"daemon":"secondary","cwd":"/workspace/archive",
+                    "vault":{"daemon":"secondary","cwd":"/workspace/archive",
                         "workspaceId":ARCHIVE,"providers":[archive_provider]},
                 },
             }]})
@@ -2341,13 +2342,14 @@ async fn assert_output_project_routing(open: impl Fn() -> Store) {
         )
     };
     let hub = ROUTED_HUB
+        .replace("  archive:", "  vault:")
         .replace("  default:", "  agent-runner:")
-        .replace("  reviewer:", "  agent-archive:");
+        .replace("  reviewer:", "  agent-vault:");
     let (header, steps) = OUTPUT_ROUTE_FLOW.split_once("  - id: choose\n").unwrap();
     let (producer, consumer) = steps.split_once("  - id: work\n").unwrap();
     let invalid = [
-        OUTPUT_ROUTE_FLOW.replace("[runner, archive]", "[runner, archive, unknown]"),
-        OUTPUT_ROUTE_FLOW.replace(", enum: [runner, archive]", ""),
+        OUTPUT_ROUTE_FLOW.replace("[runner, vault]", "[runner, vault, unknown]"),
+        OUTPUT_ROUTE_FLOW.replace(", enum: [runner, vault]", ""),
         OUTPUT_ROUTE_FLOW.replace("required: [route]", "required: []"),
         OUTPUT_ROUTE_FLOW.replace("required: [target]", "required: []"),
         OUTPUT_ROUTE_FLOW.replace("outputs.target.route", "outputs.target.unknown"),
@@ -2387,7 +2389,7 @@ async fn assert_output_project_routing(open: impl Fn() -> Store) {
     assert!(claim_with(&first_app, &secondary, CAPS).await.is_none());
     assert_eq!(
         first.output_schema.as_ref().unwrap()["properties"]["target"]["properties"]["route"]["enum"],
-        json!(["runner", "archive"])
+        json!(["runner", "vault"])
     );
 
     let success = |job: &Job, route: &str| {
@@ -2403,7 +2405,7 @@ async fn assert_output_project_routing(open: impl Fn() -> Store) {
             &restarted,
             &primary,
             &first.run_id,
-            success(&first, "archive")
+            success(&first, "vault")
         )
         .await,
         StatusCode::NO_CONTENT
@@ -2415,7 +2417,7 @@ async fn assert_output_project_routing(open: impl Fn() -> Store) {
             &restarted,
             &primary,
             &first.run_id,
-            success(&first, "archive")
+            success(&first, "vault")
         )
         .await,
         StatusCode::NO_CONTENT
@@ -2450,7 +2452,7 @@ async fn assert_output_project_routing(open: impl Fn() -> Store) {
 
     for (key, output, archive_provider) in [
         ("invalid-output-route", "unknown", "claude"),
-        ("narrowed-output-route", "archive", "codex"),
+        ("narrowed-output-route", "vault", "codex"),
     ] {
         let body = manual(&revision["versionId"], key);
         let admitted = request(&restarted, MANUAL, &dispatch, Some(body.clone())).await;
@@ -2477,6 +2479,29 @@ async fn assert_output_project_routing(open: impl Fn() -> Store) {
         same_sequence_receipt(&replayed.1, &admitted.1);
         assert_eq!(replayed.1["workflowStatus"], "failed");
     }
+
+    // runner is both the current worker and the first (sorted) candidate.
+    // Losing the other candidate must still retire the current lease, even
+    // if the result later names the remaining, authorized environment.
+    let body = manual(&revision["versionId"], "revoke-unselected-candidate");
+    let admitted = request(&restarted, MANUAL, &dispatch, Some(body.clone())).await;
+    assert_eq!(admitted.0, StatusCode::OK);
+    let first = claim_with(&restarted, &primary, CAPS).await.unwrap();
+    open().revoke_worker(&org, &secondary.id).unwrap();
+    let result = request(&restarted, MANUAL, &dispatch, Some(body)).await;
+    same_sequence_receipt(&result.1, &admitted.1);
+    assert_eq!(result.1["workflowStatus"], "failed");
+    assert_eq!(
+        worker_report(
+            &restarted,
+            &primary,
+            &first.run_id,
+            success(&first, "runner")
+        )
+        .await,
+        StatusCode::CONFLICT
+    );
+    assert!(claim_with(&restarted, &primary, CAPS).await.is_none());
 }
 
 #[tokio::test]

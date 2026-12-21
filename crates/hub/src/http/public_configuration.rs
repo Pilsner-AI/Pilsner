@@ -8,7 +8,7 @@ use crate::{
         Fault,
         projects::{
             Bundle as ProjectBundle, Install, Sequence, StepSpec,
-            routing::{Destination, Routing, Selector, compile_pairs},
+            routing::{Destination, Routing, Selector, compile_pairs, compile_pairs_with_outputs},
         },
     },
 };
@@ -632,7 +632,7 @@ fn compile_workflow(
             Selector::parse(source).ok_or_else(|| {
                 field(
                     name,
-                    "Use a declared name or literal text with finite string input references.",
+                    "Use a declared name or finite references to inputs or earlier outputs.",
                 )
             })
         };
@@ -680,8 +680,17 @@ fn step_routing(
     index: usize,
     step: &Step<String, Selector>,
 ) -> Result<Routing, Issue> {
-    let pairs = compile_pairs(&step.environment, &step.agent, &workflow.inputs)
-        .map_err(|message| issue(json!(["steps", index]), message))?;
+    let prior = step.environment.depends_on_outputs() || step.agent.depends_on_outputs();
+    let pairs = if prior {
+        let schemas = workflow.steps[..index]
+            .iter()
+            .filter_map(|step| Some((step.id.clone(), step.output.as_ref()?.schema.clone())))
+            .collect();
+        compile_pairs_with_outputs(&step.environment, &step.agent, &workflow.inputs, &schemas)
+    } else {
+        compile_pairs(&step.environment, &step.agent, &workflow.inputs)
+    }
+    .map_err(|message| issue(json!(["steps", index]), message))?;
     let environment_names: BTreeSet<_> = pairs.iter().map(|(name, _)| name).collect();
     let agent_names: BTreeSet<_> = pairs.iter().map(|(_, name)| name).collect();
     let dynamic = step.environment.dynamic() || step.agent.dynamic();
@@ -734,7 +743,7 @@ fn step_routing(
             "An agent provider is not granted for an environment the step can select.",
         ));
     }
-    if step.environment.composed() || step.agent.composed() {
+    if prior || step.environment.composed() || step.agent.composed() {
         routing.reachable = Some(pairs);
     }
     Ok(routing)

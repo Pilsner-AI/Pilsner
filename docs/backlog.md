@@ -121,7 +121,8 @@ approval modes, subagent activities, delayed tool completion and manual
 quota refresh on a test account. Its native usage command is Unix only.
 
 Muse Code: qualify the native MSP transport on a separate test account.
-Interactive questions, child approvals, full access, steering, native image qualification,
+Qualify interactive questions and public summaries against live versions.
+Child approvals, full access, steering, native image qualification,
 skills, MCP configuration, child sessions, tool history and live quota
 collection are open. A request without a supported one-use choice or a
 matching active stage cannot grant access. Resume uses Pilsner's own persisted history.
@@ -231,8 +232,9 @@ including optional model, mode and thinking settings. The CLI includes
 referenced prompt files and Hub resolves them at deployment.
 Typed inputs and interactive discovery are available for project prompts.
 Direct references and bounded concatenations of finite choices can select
-a complete named agent or registered environment. General computed
-expressions and routing by prior results remain unsupported. Direct
+a complete named agent or registered environment. Routing also supports
+required prior boolean and enumerated or constant string fields. General
+computed selectors and unbounded outputs remain unsupported. Direct
 previous-step fields work in prompts and scalar step conditions. Complete
 upstream finish_execution MCP parity, richer schemas, values expressions, external
 catalog synchronization, live daemon validation and the remaining project

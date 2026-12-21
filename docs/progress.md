@@ -5,6 +5,29 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+At 235cdf7f GitHub run 50785443692 passed all ten jobs. The resolved
+dependency graph submission also succeeded in 50785443641.
+
+Community export 78b59362 passed 885 Rust tests (29 ignored), 126
+offline journeys, 28 independent manifests and the exact set of 7,028
+checksums on unchanged retry (community-99-78b59362-retry-01.log).
+The initial run missed an HTTP reply after a service relisten. A separate
+reproduction verified the reply but timed out during cleanup. Keep both
+observations open as intermittent (service-export-99-repro-01.log).
+
+Hub schema 17 passed 102 local Hub tests, 28 isolated PostgreSQL cases,
+strict Clippy, Chromium and both CLI/connector journeys. A nested enum
+selected an exact worker and provider; removing a waiting candidate
+retired the lease. Both model choices and two skipped-producer paths
+replayed without new calls. See hub-routes-101-02.log and
+hub-routes-postgres-101-01.log.
+
+Muse public summary and question fixtures passed all 71 provider tests,
+policy SDK checks, CLI permission and image journeys, and strict Clippy
+(muse-integrated-100-01.log). The extended CLI journey in b9303a44 also
+passed stdin answers, invalid retries, explicit refusal, private field
+omission and restart. No authenticated provider was used.
+
 Hub schema 16 passed 97 local Hub tests, strict Clippy and all 27
 isolated PostgreSQL tests, including upgrades from version 14. Two Linux
 CLI/connector journeys checked ordered delivery, conditional execution,

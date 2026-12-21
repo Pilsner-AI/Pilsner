@@ -812,7 +812,7 @@ rules govern callbacks only; they cannot intercept actions that the provider
 performs on its own. Schedules do not accept the option.
 
 With `pilsnerPermissionOptions`, the local permission listing can opt in
-to per-request `acceptsInput` and `acceptsMessage` flags. For Codex public
+to per-request `acceptsInput` and `acceptsMessage` flags. For Codex and Muse public
 questions only, an explicit allow uses `updatedInput.answers` keyed by
 question header. The adapter resolves the native IDs in memory. Other
 approvals cannot change tool inputs. Denial notes are for the authorized
@@ -821,6 +821,11 @@ live resolution event; they do not change the native decline/cancel choice.
 for one pending agent and request in the caller's launch scope. Only public
 question text, headers, choice labels and selection mode are projected.
 Protected or mixed requests allow denial but not inspection or approval.
+Muse sends a decision only for a matching live session and turn. The
+adapter waits for both a matching native command acknowledgement and a
+settlement with the corresponding outcome and answers. A conflicting
+confirmation is an error, not a successful response. Public summary
+parts may append; a snapshot cannot rewrite already published text.
 
 `pilsnerManagedWorktrees` enables local-session `managed.worktree.create`,
 `managed.worktree.list` and `managed.worktree.archive`. These use the same
@@ -1265,7 +1270,10 @@ result is inert. A replacement report conflicts. The connector reads
 contiguous events only from the original submitted turn and does not send
 later conversation text. The server checks the contract before making
 the next job available. Direct paths in subsequent prompts resolve once;
-job routing and authorization never use result fields.
+output selectors can choose only a previously authorized route. Required
+boolean and enumerated or constant string fields provide finite choices.
+Hub stores correlated environment/agent pairs and checks the exact worker
+and grant again at selection. A returned value can never add a grant.
 
 Manual workflow steps can set `if` to an expression string. Only declared
 inputs, the manual prompt and context, and earlier schema-declared outputs

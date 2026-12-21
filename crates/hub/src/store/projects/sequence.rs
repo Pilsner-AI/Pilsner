@@ -32,9 +32,43 @@ struct Selected {
 struct Plan {
     id: String,
     job: Selected,
+    routing: Option<Routing>,
+    candidates: BTreeMap<String, String>,
     schema: Option<String>,
     deferred: Option<String>,
     condition: Option<String>,
+}
+
+// The legacy form remains a plain RunSpec. A result-dependent job can
+// never deserialize as a runnable specification on an older reader.
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum StoredSpec {
+    Routed {
+        routing: Box<Routing>,
+        spec: model::RunSpec,
+    },
+    Fixed(model::RunSpec),
+}
+
+fn candidate(
+    tx: &Transaction<'_>,
+    org: &str,
+    binding: &Binding,
+    now: i64,
+) -> Result<std::result::Result<String, Outcome>> {
+    let row = tx.query_row(
+        "SELECT w.id,w.workspaces FROM workers w JOIN project_worker_presence p
+         ON p.worker=w.id WHERE w.org=?1 AND w.name=?2 AND w.revoked_ms IS NULL AND p.last_poll_ms>=?3",
+        params![org,binding.daemon,now-60_000],
+        |r|Ok((r.get::<String>(0)?,r.get::<String>(1)?))).optional()?;
+    let Some((worker, allowed)) = row else {
+        return Ok(Err(Outcome::DaemonOffline));
+    };
+    if !serde_json::from_str::<BTreeSet<String>>(&allowed)?.contains(&binding.workspace) {
+        return Ok(Err(Outcome::GrantChanged));
+    }
+    Ok(Ok(worker))
 }
 
 pub(super) fn load(
@@ -134,7 +168,7 @@ impl Sequence {
         let resolved_inputs = self
             .steps
             .iter()
-            .any(|step| step.condition.is_some())
+            .any(|step| step.condition.is_some() || step.routing.depends_on_outputs())
             .then(|| serde_json::to_string(&inputs))
             .transpose()?;
         let mut steps = Vec::with_capacity(self.steps.len());
@@ -142,22 +176,32 @@ impl Sequence {
         let mut renderer = trigger.clone();
         // Freeze all bindings and invocation input before reserving the receipt.
         for step in self.steps {
-            let (env, agent) = step.routing.resolve(&inputs).ok_or(Fault::Internal)?;
-            let binding = template.routed(&step.routing, env, agent)?;
-            if !binding.permits(input.grants, org) {
-                return Ok(Outcome::GrantChanged);
+            let routed = step.routing.depends_on_outputs();
+            if routed && steps.is_empty() {
+                return Err(Fault::Internal);
             }
-            let worker=tx.query_row(
-                "SELECT w.id,w.workspaces FROM workers w JOIN project_worker_presence p
-                 ON p.worker=w.id WHERE w.org=?1 AND w.name=?2 AND w.revoked_ms IS NULL AND p.last_poll_ms>=?3",
-                params![org,binding.daemon,now-60_000],
-                |r|Ok((r.get::<String>(0)?,r.get::<String>(1)?))).optional()?;
-            let Some((worker, allowed)) = worker else {
-                return Ok(Outcome::DaemonOffline);
+            let mut candidates = BTreeMap::new();
+            let pairs = if routed {
+                step.routing.pairs().collect::<Vec<_>>()
+            } else {
+                vec![step.routing.resolve(&inputs).ok_or(Fault::Internal)?]
             };
-            if !serde_json::from_str::<BTreeSet<String>>(&allowed)?.contains(&binding.workspace) {
-                return Ok(Outcome::GrantChanged);
+            let &(env, agent) = pairs.first().ok_or(Fault::Internal)?;
+            for &(environment, name) in &pairs {
+                let bound = template.routed(&step.routing, environment, name)?;
+                if !bound.permits(input.grants, org) {
+                    return Ok(Outcome::GrantChanged);
+                }
+                if !candidates.contains_key(environment) {
+                    let worker = match candidate(tx, org, &bound, now)? {
+                        Ok(worker) => worker,
+                        Err(outcome) => return Ok(outcome),
+                    };
+                    candidates.insert(environment.to_owned(), worker);
+                }
             }
+            let binding = template.routed(&step.routing, env, agent)?;
+            let worker = candidates[env].clone();
             renderer.run.prompt = step.prompt;
             let Ok(prepared) = renderer.prepare_step_prompt(&input.event, &inputs) else {
                 return Ok(Outcome::InvalidInput);
@@ -196,6 +240,8 @@ impl Sequence {
                     worker,
                     spec,
                 },
+                routing: routed.then_some(step.routing),
+                candidates,
                 schema: step.output_schema.map(|value| value.to_string()),
                 deferred,
                 condition: step.condition,
@@ -245,10 +291,28 @@ impl Sequence {
                 "waiting"
             };
             let selected = plan.job;
+            let job_id = id();
+            let spec = if let Some(routing) = plan.routing {
+                StoredSpec::Routed {
+                    routing: Box::new(routing),
+                    spec: selected.spec,
+                }
+            } else {
+                StoredSpec::Fixed(selected.spec)
+            };
             tx.execute("INSERT INTO project_run_steps(job_id,run_id,position,step_name,worker,workspace,binding,spec,state,output_schema,deferred_prompt,condition_source)
-                        VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",params![id(),run,index as i64,plan.id,
+                        VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",params![job_id,run,index as i64,plan.id,
                             selected.worker,selected.binding.workspace,serde_json::to_string(&selected.binding)?,
-                            serde_json::to_string(&selected.spec)?,state,plan.schema,plan.deferred,plan.condition])?;
+                            serde_json::to_string(&spec)?,state,plan.schema,plan.deferred,plan.condition])?;
+            if let StoredSpec::Routed { routing, .. } = &spec {
+                for (env, worker) in plan.candidates {
+                    tx.execute(
+                        "INSERT INTO project_step_candidates(job_id,environment,worker,workspace)
+                                VALUES(?1,?2,?3,?4)",
+                        params![job_id, env, worker, routing.environments[&env].workspace],
+                    )?;
+                }
+            }
         }
         audit(tx, org, "project_dispatch", &run, now)?;
         if guarded {
@@ -455,10 +519,39 @@ fn advance(
                 }
             }
         }
-        let mut step = Selected {
-            worker,
-            binding: serde_json::from_str(&raw)?,
-            spec: serde_json::from_str(&spec)?,
+        let template: Binding = serde_json::from_str(&raw)?;
+        let mut step = match serde_json::from_str::<StoredSpec>(&spec)? {
+            StoredSpec::Fixed(spec) => Selected {
+                worker,
+                binding: template,
+                spec,
+            },
+            StoredSpec::Routed { routing, mut spec } => {
+                if !routing.depends_on_outputs() {
+                    return Err(Fault::Internal);
+                }
+                let Some((env, agent)) =
+                    routing.resolve_with_outputs(inputs.as_ref().ok_or(Fault::Internal)?, &outputs)
+                else {
+                    transition(tx, run, position, "failed")?;
+                    return fail_resolution(tx, org, run, now, "step route could not be resolved");
+                };
+                let binding = template.routed(&routing, env, agent)?;
+                let worker: String = tx.query_row(
+                    "SELECT c.worker FROM project_step_candidates c JOIN project_run_steps s
+                     ON s.job_id=c.job_id WHERE s.run_id=?1 AND s.position=?2
+                     AND c.environment=?3 AND c.workspace=?4",
+                    params![run, position, env, binding.workspace],
+                    |r| r.get(0),
+                )?;
+                spec.target.workspace = binding.workspace.clone();
+                spec.agent = routing.agents[agent].clone();
+                Selected {
+                    worker,
+                    binding,
+                    spec,
+                }
+            }
         };
         let binding = &step.binding;
         let allowed:Option<String>=tx.query_row(
@@ -496,6 +589,18 @@ fn advance(
             params![run, position],
         )?;
         transition(tx, run, position, "active")?;
+        tx.execute(
+            "UPDATE project_run_steps SET worker=?3,workspace=?4,binding=?5,spec=?6
+                    WHERE run_id=?1 AND position=?2",
+            params![
+                run,
+                position,
+                step.worker,
+                binding.workspace,
+                serde_json::to_string(binding)?,
+                serde_json::to_string(&step.spec)?
+            ],
+        )?;
         tx.execute(
             "UPDATE runs SET worker=?2,workspace=?3,agent=?4,prompt=?5,state='queued',
                 deadline_ms=?6,status_changed_ms=?7,attempts=0,details=NULL,lease_verifier=NULL,

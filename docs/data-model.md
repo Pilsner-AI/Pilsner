@@ -321,6 +321,13 @@ enabling at most one job and completing a run with no more work use one
 transaction. Skipped jobs have no result, completion fingerprint or lease.
 Older readers must refuse this schema: ignoring a guard could run a job.
 
+Hub schema 17 adds `project_step_candidates` for waiting jobs that select
+destinations from previous outputs. Each candidate environment records
+its worker ID and workspace. The pending specification carries the
+declarations and exact reachable pairs. On selection Hub writes the
+resolved binding, worker and ordinary specification before activating the
+job, in the same transaction. Existing fixed specifications remain valid.
+
 For graphical Git creation the operation row binds a workspace ID to the
 normalized request before touching Git. Its phase changes from reserved to
 created in the transaction publishing the workspace and its metadata. A
