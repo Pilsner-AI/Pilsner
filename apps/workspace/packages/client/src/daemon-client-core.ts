@@ -726,7 +726,7 @@ export interface DaemonClientConfig {
   clientInfo?: HelloClientInfo;
   hostLink?: boolean;
   /** Route-backed clients cannot open another route. */
-  routedHost?: boolean;
+  routedHost?: "paired" | "connected";
   runtimeGeneration?: number | null;
   password?: string;
   localCredential?: () => string | undefined | Promise<string | undefined>;
@@ -2566,6 +2566,9 @@ export class DaemonClientCore {
       throw Object.assign(new Error("A routed client cannot open another host route"), {
         code: "unsupported_capability",
       });
+  }
+  get isPairedRoute(): boolean {
+    return this.config.routedHost === "paired";
   }
   async openHostRoute(serverId: string, scopeId: string, signal?: AbortSignal): Promise<string> {
     this.ensureUnroutedHost();

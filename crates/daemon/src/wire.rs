@@ -29,6 +29,7 @@ mod local_merge;
 pub(super) mod managed;
 mod onboarding;
 mod paired_hosts;
+pub(crate) mod paired_queue;
 pub(crate) mod paired_read;
 pub(super) mod pairing;
 mod password_management;

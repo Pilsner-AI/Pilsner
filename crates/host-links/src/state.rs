@@ -505,6 +505,16 @@ impl Owner {
             .prepare("SELECT 1 FROM devices WHERE id=?1 AND revoked_at IS NULL")?
             .exists([id])?)
     }
+
+    /// Recheck a previously authenticated grant before admitting work.
+    pub fn active_with_scope(&self, id: &str, scope: Scope) -> Result<bool> {
+        let db = lock(&self.state.db)?;
+        Ok(db
+            .prepare_cached(
+                "SELECT 1 FROM devices WHERE id=?1 AND scope=?2 AND revoked_at IS NULL",
+            )?
+            .exists(params![id, scope.name()])?)
+    }
 }
 
 fn read_registry(private_dir: &Path) -> Result<Option<(Connection, u32)>> {

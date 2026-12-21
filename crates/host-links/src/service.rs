@@ -53,6 +53,10 @@ impl LinkClient {
         &self.host
     }
 
+    pub fn is_closed(&self) -> bool {
+        self.socket.closed
+    }
+
     /// Wait between requests for revocation or loss of the authenticated link.
     /// This protocol has no unsolicited application records. A record received
     /// without a pending request cannot be reused as the next request's reply.
@@ -101,7 +105,7 @@ impl LinkClient {
                 Ok(value)
             }
             Ok(Ok(Response::Error { id: got, code })) if got == id => {
-                if code == "device_revoked" {
+                if matches!(code.as_str(), "device_revoked" | "host_outcome_unknown") {
                     self.socket.closed = true;
                     self.observation.record(Reachability::RecentAttemptFailed);
                 } else {

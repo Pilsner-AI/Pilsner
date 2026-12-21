@@ -101,6 +101,8 @@ try {
   assert.ok(local.entries.some(row => row.agent.id === localAgentId));
   assert.ok(!local.entries.some(row => row.agent.id === remoteAgentId));
   const selected = { messageId, activeTurnBehavior: "queue" };
+  assert.equal(route.canQueuePrompt, phase !== "observe");
+  await refused(agent.run(text, { ...selected, messageId: "unavailable-run" }));
   const wrongTarget = route.agents.ref(localAgentId);
   if (phase === "observe") {
     await refused(agent.send(text, selected));
@@ -235,6 +237,7 @@ def exercise(binary, sdk, root):
             run("interact", self_ep)
             pending = cli(remote, "queue", "list", remote_agent)
             assert len(pending) == 1 and not pending[0]["held"], pending
+            assert all(secret not in json.dumps(pending) for secret in secrets)
             assert records() == [{"agent": remote_agent, "prompt": BLOCK}]
         finally:
             (root / "release-blocker").touch()
@@ -250,6 +253,7 @@ def exercise(binary, sdk, root):
         assert records() == [{"agent": remote_agent, "prompt": BLOCK},
                              {"agent": remote_agent, "prompt": PROMPT}]
         history = cli(remote, "logs", remote_agent)
+        assert all(secret not in json.dumps(history) for secret in secrets)
         submitted = [row["data"]["text"] for row in history if row["kind"] == "user_message"]
         assert submitted == [BLOCK, PROMPT], submitted
         assert not any(row["kind"] == "user_message" for row in cli(local, "logs", local_agent))

@@ -27,7 +27,10 @@ export interface PaseoHostActions {
   update(registrationId: string, patch: HostUpdate): Promise<HostSummary>;
   remove(registrationId: string): Promise<void>;
   /** A paired route's signal aborts when that grant or connection ends. */
-  client(serverId: string): Promise<PaseoApi & { readonly routeSignal?: AbortSignal }>;
+  client(serverId: string): Promise<PaseoApi & {
+    readonly routeSignal?: AbortSignal;
+    readonly canQueuePrompt?: boolean;
+  }>;
 }
 
 export function createHostChannelTransport(
@@ -252,7 +255,7 @@ export function createHostActions(
       const client = new DaemonClient({
         url: "ws://routed-host/ws",
         clientId: scopeId,
-        routedHost: true,
+        routedHost: paired ? "paired" : "connected",
         ...(frameCodecs.length > 0 ? { frameCodecs } : {}),
         transportFactory: createHostChannelTransport(origin, serverId, scopeId, routeId),
         // A replacement paired grant needs a new, explicit open.
@@ -284,7 +287,12 @@ export function createHostActions(
             stopWatching();
             throw new Error("Paired host disconnected");
           }
-          return { ...api, routeSignal: route.signal, dispose: () => scope.release() };
+          return {
+            ...api,
+            routeSignal: route.signal,
+            canQueuePrompt: client.getLastServerInfoMessage()?.features?.nonAgentMessageQueue === true,
+            dispose: () => scope.release(),
+          };
         }
         client.setReconnectEnabled(true);
         return { ...api, dispose: () => scope.release() };

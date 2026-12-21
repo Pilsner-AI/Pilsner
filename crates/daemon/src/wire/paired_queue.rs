@@ -1,7 +1,7 @@
 //! Dedicated paired-device prompt admission without active-turn control.
 use crate::{Host, access};
 use anyhow::{Result, anyhow, ensure};
-use pilsner_host_links::{Operation, Owner, Scope};
+use pilsner_host_links::{Operation, Scope};
 use pilsner_storage::PromptParts;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -24,8 +24,10 @@ pub(crate) async fn queue(
         .ok_or_else(|| anyhow!("paired prompt unavailable"))?;
     Operation::queue_prompt(id.into(), prompt.into(), message_id.into())?;
     let key = format!("paired-queue-v1-{device}:{message_id}");
-    let owner_path = h.home.join("identities/links");
-    let server_id = h.server_id.clone();
+    let issuer = h
+        .pairing_issuer
+        .clone()
+        .ok_or_else(|| anyhow!("paired prompt unavailable"))?;
     // Use only the authenticated device identity and the exact target ID. The
     // current workspace, grant, authorization, and receipt are checked before
     // the durable queue is changed, including for duplicate requests.
@@ -35,11 +37,8 @@ pub(crate) async fn queue(
     let policy = h.policy.clone();
     let grants = h.grants.clone();
     let inserted = h.db.call(move |db| {
-        let owner = Owner::open(&owner_path, &server_id)?;
         let allowed = || -> Result<()> {
-            ensure!(owner.devices()?.iter().any(|entry| {
-                entry.id == *device && entry.scope == Scope::Interact && entry.revoked_at.is_none()
-            }), "paired prompt unavailable");
+            ensure!(issuer.allows_prompts(&device)?, "paired prompt unavailable");
             Ok(())
         };
         allowed()?;
@@ -57,8 +56,10 @@ pub(crate) async fn queue(
         actor.check(policy.as_ref(), "send_agent_message_request", &request)?;
         actor.check(policy.as_ref(), "agent.send", &request)?;
         allowed()?;
+        // The private receipt key includes a device ID. Public timelines and queue
+        // views must use the message's own ID, not that key.
         let (message, new) = db.enqueue_with_intent(
-            &target, &key, &text, Some(&key), &PromptParts::default(), Some("queue"),
+            &target, &key, &text, None, &PromptParts::default(), Some("queue"),
         )?;
         if new {
             grants.assign(&target, &message, actor);

@@ -29,6 +29,10 @@ impl Issuer {
         RelayHost::new(self.owner.clone(), self.relay.clone())
     }
 
+    pub(super) fn allows_prompts(&self, device: &str) -> Result<bool> {
+        self.owner.active_with_scope(device, Scope::Interact)
+    }
+
     fn issue(&self) -> Result<String> {
         self.owner.invite(&self.relay, Scope::Observe, TTL)
     }

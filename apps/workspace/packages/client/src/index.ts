@@ -1324,6 +1324,11 @@ function createAgentHandleFactory(
         await daemonClient.respondToPermission(id, requestId, response);
       },
       run: async (text, options) => {
+        // A paired route cannot wait for completion. Refuse before submitting work.
+        if (daemonClient.isPairedRoute)
+          throw Object.assign(new Error("Use send with queue on an interactive paired host."), {
+            code: "unsupported_capability",
+          });
         const { timeoutMs, ...sendOptions } = options ?? {};
         await daemonClient.sendAgentMessage(id, text, sendOptions);
         const result = await daemonClient.waitForFinish(

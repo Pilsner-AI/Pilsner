@@ -1,4 +1,4 @@
-//! One-hop read sessions. The owning WebSocket is the only route directory.
+//! One-hop device sessions. The owning WebSocket is the only route directory.
 use super::*;
 use pilsner_host_links::{LinkClient, Operation as LinkOperation, route_frame};
 use tokio::{
@@ -273,7 +273,7 @@ impl Peer {
             .map_err(|_| OFFLINE)
     }
 
-    async fn connect(&self) -> Outcome<LinkClient> {
+    async fn connect(&self) -> Outcome<(LinkClient, bool)> {
         let path = self.host.home.join("identities/links");
         let server = self.server.clone();
         let (registry, registration) = tokio::task::spawn_blocking(move || {
@@ -308,11 +308,13 @@ impl Peer {
         if status["serverId"] != self.server || status["status"] != "running" {
             return Err(OFFLINE);
         }
-        Ok(link)
+        let queue = link.host().scope == pilsner_host_links::Scope::Interact
+            && status["pairedQueuePrompt"] == true;
+        Ok((link, queue))
     }
 
     async fn serve(&self, mut input: mpsc::Receiver<String>) -> Outcome<()> {
-        let mut link = timeout(Duration::from_secs(8), self.connect())
+        let (mut link, queue) = timeout(Duration::from_secs(8), self.connect())
             .await
             .map_err(|_| OFFLINE)??;
         self.check()?;
@@ -332,9 +334,9 @@ impl Peer {
             let frame: Value = serde_json::from_str(&data).map_err(|_| BAD_FRAME)?;
             let reply = if hello {
                 hello = false;
-                server_info(&self.server, &frame)?
+                server_info(&self.server, &frame, queue)?
             } else {
-                let Some(reply) = self.read(&mut link, frame).await? else {
+                let Some(reply) = self.handle(&mut link, frame, queue).await? else {
                     continue;
                 };
                 reply
@@ -344,7 +346,12 @@ impl Peer {
         }
     }
 
-    async fn read(&self, link: &mut LinkClient, frame: Value) -> Outcome<Option<Value>> {
+    async fn handle(
+        &self,
+        link: &mut LinkClient,
+        frame: Value,
+        queue: bool,
+    ) -> Outcome<Option<Value>> {
         match frame["type"].as_str() {
             Some("ping") => return Ok(Some(json!({"type":"pong"}))),
             Some("session") => {}
@@ -370,11 +377,14 @@ impl Peer {
             }
             return Ok(Some(session_frame("pong", payload)));
         }
+        if kind == "send_agent_message_request" && queue {
+            return self.queue(link, m).await.map(Some);
+        }
         let Ok(operation) = LinkOperation::directory_read(m.clone()) else {
             return Ok(Some(
                 Problem(
                     "unsupported_capability",
-                    "This paired session supports directory and timeline reads only.",
+                    "This action is unavailable on the paired session.",
                 )
                 .frame(kind, id),
             ));
@@ -395,9 +405,64 @@ impl Peer {
         }
         Ok(Some(reply))
     }
+
+    async fn queue(&self, link: &mut LinkClient, m: &Value) -> Outcome<Value> {
+        let error =
+            |code, text| Problem(code, text).frame("send_agent_message_request", &m["requestId"]);
+        let invalid = || {
+            error(
+                "invalid_request",
+                "Send plain text with an explicit queue choice and message ID.",
+            )
+        };
+        if m["activeTurnBehavior"] != "queue"
+            || !m.as_object().is_some_and(|fields| fields.len() == 6)
+        {
+            return Ok(invalid());
+        }
+        let (Some(id), Some(prompt), Some(message)) = (
+            m["agentId"].as_str(),
+            m["text"].as_str(),
+            m["messageId"].as_str(),
+        ) else {
+            return Ok(invalid());
+        };
+        let Ok(op) = LinkOperation::queue_prompt(id.into(), prompt.into(), message.into()) else {
+            return Ok(invalid());
+        };
+        let target = json!({"serverId":self.server,"agentId":id,"activeTurnBehavior":"queue"});
+        if self
+            .actor
+            .check(self.host.policy.as_ref(), "hosts.route.queue", &target)
+            .is_err()
+        {
+            return Ok(error(
+                "permission_denied",
+                "Paired prompt submission is unavailable.",
+            ));
+        }
+        let expected =
+            json!({"accepted":true,"agentId":id,"messageId":message,"activeTurnBehavior":"queue"});
+        match link.request(op).await {
+            Ok(receipt) if receipt == expected => {
+                let mut response = expected;
+                response["requestId"] = m["requestId"].clone();
+                response["error"] = Value::Null;
+                Ok(session_frame("send_agent_message_response", response))
+            }
+            Err(_) if !link.is_closed() => Ok(error(
+                "host_operation_failed",
+                "The paired host refused the prompt.",
+            )),
+            _ => Err(Problem(
+                "host_outcome_unknown",
+                "Queue outcome unknown. Check the paired host before retrying.",
+            )),
+        }
+    }
 }
 
-fn server_info(server: &str, frame: &Value) -> Outcome<Value> {
+fn server_info(server: &str, frame: &Value, queue: bool) -> Outcome<Value> {
     if frame["type"] != "hello"
         || !pairing::valid_id(&frame["clientId"])
         || frame["protocolVersion"]
@@ -418,7 +483,7 @@ fn server_info(server: &str, frame: &Value) -> Outcome<Value> {
         "status",
         json!({
             "status":"server_info","serverId":server,"protocolVersion":1,
-            "hostname":"Paired Pilsner host","features":{}
+            "hostname":"Paired Pilsner host","features":{"nonAgentMessageQueue":queue}
         }),
     ))
 }
