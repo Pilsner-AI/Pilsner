@@ -7,9 +7,12 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
-| M9.03 Checkpoint comparison 134 | In progress | Writer, recovery and timing workers and coordinator | Distinguish slow commits from checkpoints, reconcile stopped provider records and compare experimental and standard schedules with fixed durability and deadlines. |
+| M4.10 Provider visibility 136 | Integrating | Storage, directory, contract workers and coordinator | Check legacy provider lists, inclusive versions, hashes, paging, sync and live membership. |
+| M4.10, M3.05 Timeline projection 135 | Verified locally | Engine, fixture, validator workers and coordinator | Both pinned projections, direct and paired routes, 17 Rust tests, 768 deltas, rewind, formatting and Clippy passed (reasoning-135-integrated-01.log). |
+| M0.08 Integration 133 | Running | Coordinator | b7af5396: workflow 50839591127 and graph 50839591467. |
+| M9.03 Checkpoint comparison 134 | Both timed out | Writer, recovery and timing workers and coordinator | 17632821 isolated release, 520 and 364 confirmed turns, zero missing durable completions. No scheduler change adopted. Evidence in wal-134-rehearsal-01.jsonl and wal-134-control-01.jsonl. |
 | M7.06, M8.06 History, rollback and expiry 133 | Verified locally | Store, HTTP, console workers and coordinator | CLI, signed rollback and replay, audit retention, exact expiry, two Chromium fixtures, 47 Rust cases, two ignored, formatting and strict Clippy. See policy-history-133-integrated-02.log. |
-| M9.10 Community export 132 | Running | Coordinator | Verify independent snapshot 8c5cc698 in community-132-8c5cc698.log. |
+| M9.10 Community export 132 | Verified locally | Coordinator | 8c5cc698: 971 Rust passes, 34 ignored, 137 offline journeys, 29 internal manifests, 7,086 unchanged source checksums. See community-132-8c5cc698.log. |
 | M6.14, M7.06 Machine groups 132 | Verified locally | Store, contract, console workers and coordinator | 43 Rust passes, two ignored, two Chromium fixtures, strict Clippy and formatting. See machine-groups-132-integrated-01.log. |
 | M1.09, M4.10 Project updates 131 | Verified locally | Policy, journey, pinned codec workers and coordinator | Both pins, six socket views, untagged opt-in, revocation for upserts and removals, no duplicates. See project-131-integrated-02.log. |
 | M1.09, M4.10 Session event admission 130 | Verified locally | Rust, journey, pinned codec workers and coordinator | Two frozen daemons, both decoders, 18 Rust cases, six related journeys, malformed inputs and owner release. See event-130-integrated-01.log and event-130-existing-01.log. |

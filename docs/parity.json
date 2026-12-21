@@ -285,9 +285,14 @@
     "capability": "reasoning_merge_enum",
     "source": "paseo/packages/protocol/src/client-capabilities.ts",
     "target": "transport",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Old and new handshake",
-    "evidence": []
+    "evidence": [
+      "tests/reasoning_projection_journey.py",
+      "tests/reasoning_projection_codec.mjs",
+      "tests/paired_route_wire_journey.py",
+      "crates/client-engine/src/lib.rs"
+    ]
   },
   {
     "id": "CAP-24C13B01928A",

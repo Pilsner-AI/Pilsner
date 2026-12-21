@@ -292,7 +292,12 @@ fn public_timeline_entry(entry: &mut Value) -> bool {
     }
     if let Some(entry) = entry.as_object_mut() {
         entry.remove("additionalLogItems");
-        entry.insert("collapsed".into(), json!([]));
+        // Only the two public text projection markers cross a paired link.
+        // The route then adapts the result to its inner socket's capabilities.
+        if let Some(markers) = entry.get_mut("collapsed").and_then(Value::as_array_mut) {
+            markers
+                .retain(|tag| matches!(tag.as_str(), Some("assistant_merge" | "reasoning_merge")));
+        }
     }
     true
 }

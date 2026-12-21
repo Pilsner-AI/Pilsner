@@ -5,6 +5,17 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+At 8c5cc698 the independent Community export passed 971 Rust cases
+(34 ignored), 137 offline journeys, 29 internal manifests and both exact
+7,086-file checksum checks. See community-132-8c5cc698.log.
+
+The prior host sent the reasoning merge tag even to legacy connections.
+Both frozen projection implementations now agree with the wire fixture
+for canonical rows, merged pages, boundaries, source ranges and final
+timestamps. Direct and paired socket views passed along with 16 engine
+tests, the paired authorization fixture, 768 ordered deltas and rewind
+recovery. See reasoning-135-integrated-01.log. No real providers ran.
+
 At the paid-through instant, reset enrollment, revoke approvals and audit
 settings updates now return 422 and preserve stored state. History retains
 the newest 100 revisions per machine. Preview and exact replay did not

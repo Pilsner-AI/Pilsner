@@ -321,6 +321,7 @@ impl Peer {
         self.emit(Event::Ready).await?;
         let mut hello = true;
         let mut waiting_status = false;
+        let mut reasoning_merge = false;
         let until = Instant::now() + Duration::from_secs(15);
         let mut recheck = tokio::time::interval(Duration::from_secs(3));
         recheck.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -336,6 +337,7 @@ impl Peer {
             let mut reply = if hello {
                 hello = false;
                 waiting_status = frame["capabilities"]["workspace_waiting_status"] == true;
+                reasoning_merge = frame["capabilities"]["reasoning_merge_enum"] == true;
                 server_info(&self.server, &frame, queue)?
             } else {
                 let Some(reply) = self.handle(&mut link, frame, queue).await? else {
@@ -346,6 +348,9 @@ impl Peer {
             self.check()?;
             if !waiting_status {
                 super::super::directory::legacy_status(&mut reply);
+            }
+            if !reasoning_merge {
+                super::super::timeline::legacy_merge_markers(&mut reply);
             }
             self.emit(Event::Data(reply.to_string())).await?;
         }

@@ -168,6 +168,10 @@ def exercise(binary_path, root):
         # Seed the same durable waiting state used by the direct socket fixture.
         with closing(sqlite3.connect(destination / "data/pilsner.db")) as db, db:
             assert db.execute("UPDATE agents SET status='waiting' WHERE id=?", (agent,)).rowcount == 1
+            db.executemany(
+                "INSERT INTO timeline(agent_id,seq,kind,data) VALUES (?,?,'reasoning_delta',?)",
+                [(agent, i, json.dumps({"text": value})) for i, value in enumerate(("fixture ", "reasoning"), 1)],
+            )
         assert remote.start()["serverId"] == remote_id
         invitation = cli(destination, "host", "invite")["invitation"]
         entry = cli(local, "host", "pair", "--name", "wire-fixture-owner", source=invitation)
@@ -195,7 +199,7 @@ def exercise(binary_path, root):
         active = ready(first, remote_id, replacement)
         assert cancelled != replacement
         sibling = ready(second, remote_id, opening(second, remote_id, "second"),
-                        capabilities={"workspace_waiting_status": True})
+                        capabilities={"workspace_waiting_status": True, "reasoning_merge_enum": True})
         for wire, route, expected in [(first, active, "running"), (second, sibling, "waiting")]:
             for method in ("fetch_workspace", "fetch_workspaces"):
                 message = {"type": method + "_request", "requestId": uuid4().hex}
@@ -208,6 +212,16 @@ def exercise(binary_path, root):
                 assert payload["requestId"] == message["requestId"]
                 row = payload["workspace"] if method == "fetch_workspace" else payload["entries"][0]
                 assert row["id"] == workspace and row["status"] == expected
+            text(wire, route, {"type": "session", "message": {
+                "type": "fetch_agent_timeline_request", "requestId": "projected",
+                "agentId": agent, "projection": "projected",
+            }})
+            history = receive_frame(wire, route)["message"]
+            assert history["type"] == "fetch_agent_timeline_response"
+            entry, = history["payload"]["entries"]
+            assert entry["item"] == {"type": "reasoning", "text": "fixture reasoning"}
+            assert entry["collapsed"] == (["reasoning_merge"] if wire is second else [])
+            assert (entry["seqStart"], entry["seqEnd"]) == (1, 2)
 
         extra = [ready(first, remote_id, opening(first, remote_id, f"extra-{i}")) for i in range(3)]
         assert len({active, sibling, *extra}) == 5

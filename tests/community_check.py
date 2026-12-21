@@ -38,6 +38,7 @@ JOURNEYS = (
     "checkout_remote_journey", "legacy_worktrees_journey",
     "legacy_pr_worktree_journey", "background_work_journey", "workspace_heartbeat_journey",
     "workspace_waiting_journey", "script_tunnel_journey",
+    "reasoning_projection_journey",
     "provider_jobs_journey", "daemon_shutdown_journey", "daemon_restart_journey", "close_items_journey",
     "terminal_drain_recovery_journey", "terminal_service_drain_journey",
     "tunnel_exposure_journey",

@@ -18,6 +18,11 @@ streaming, history or rewinds.
 
 ## Running contract checks
 
+The reasoning projection journey and codec use the same argument format
+as the event checks below. Both frozen projections calculate the expected
+entries from captured canonical rows. The paired route fixture separately
+checks capability selection for two clients connected to one host.
+
 Run `tests/event_subscription_journey.py` and `tests/project_events_journey.py`
 with a disposable CLI binary and an unused JSON capture path for each.
 Run each matching `_codec.mjs` with the JS dependency root, 0.20.1 checkout,

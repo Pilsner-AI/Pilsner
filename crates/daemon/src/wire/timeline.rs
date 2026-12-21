@@ -86,6 +86,20 @@ fn item(ev: &Event, provider_switches: bool, provider: &str, log: bool) -> Optio
         _ => return None,
     })
 }
+/// Old clients can render the merged row, but reject its newer enum value.
+pub(super) fn legacy_merge_markers(frame: &mut Value) {
+    if frame["type"] == "session"
+        && frame["message"]["type"] == "fetch_agent_timeline_response"
+        && let Some(entries) = frame["message"]["payload"]["entries"].as_array_mut()
+    {
+        for entry in entries {
+            if let Some(markers) = entry.get_mut("collapsed").and_then(Value::as_array_mut) {
+                markers.retain(|marker| marker != "reasoning_merge");
+            }
+        }
+    }
+}
+
 pub(super) async fn history(h: &Host, m: &Value, provider_switches: bool, rewind: bool) -> Value {
     let direction = m["direction"]
         .as_str()

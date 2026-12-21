@@ -237,6 +237,9 @@ async fn send(ws: &mut WebSocket, mut frame: Value) -> Result<()> {
     if !ws.waiting_status {
         directory::legacy_status(&mut frame);
     }
+    if !ws.reasoning_merge {
+        timeline::legacy_merge_markers(&mut frame);
+    }
     let bytes = serde_json::to_string(&frame)?;
     tokio::time::timeout(Duration::from_secs(10), ws.send_text(bytes)).await??;
     Ok(())

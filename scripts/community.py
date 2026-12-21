@@ -17,6 +17,7 @@ ALLOW = [
     "tests/background_visibility_journey.py",
     "tests/event_subscription_journey.py", "tests/event_subscription_codec.mjs",
     "tests/project_events_journey.py", "tests/project_events_codec.mjs",
+    "tests/reasoning_projection_journey.py", "tests/reasoning_projection_codec.mjs",
     "tests/workspace_waiting_journey.py", "tests/workspace_waiting_codec.mjs", "tests/pinned_clients.mjs",
     "tests/hub_project_journey.py", "tests/hub_sequence_journey.py", "tests/hub_export_journey.py",
     "tests/hub_execution_mcp_journey.py", "tests/hub_schema_reference.mjs",
