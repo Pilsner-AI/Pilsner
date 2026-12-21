@@ -326,6 +326,81 @@ fn successor_and_retry(store: Store) {
     assert!(f.claim(at + 60_000).is_none());
 }
 
+fn execution_leases(store: Store) {
+    let f = Fixture::new(store);
+    let (run, at) = f.admit("tool-reclaim", "5m", "3m", None);
+    let claim = |time| {
+        f.store
+            .claim_job(
+                &f.worker.id,
+                &f.worker.token,
+                time,
+                Some(&f.grants),
+                ClaimFeatures {
+                    idle: true,
+                    output: true,
+                    execution_mcp: true,
+                },
+            )
+            .unwrap()
+            .unwrap()
+    };
+    let finish = |job: &Job, time| {
+        f.store.finish_execution(
+            &job.run_id,
+            &job.execution_mcp.as_ref().unwrap().token,
+            None,
+            &f.grants,
+            time,
+        )
+    };
+    let first = claim(at);
+    let expired = at + LEASE_MS;
+    assert!(matches!(finish(&first, expired), Err(Fault::Conflict(_))));
+    let replacement = claim(expired);
+    assert_eq!(first.run_id, replacement.run_id);
+    assert!(matches!(
+        finish(&first, expired + 1),
+        Err(Fault::Unauthorized)
+    ));
+    assert_eq!(f.state(&run).1, ["active", "waiting"]);
+
+    // Reclaiming with an ordinary worker explicitly removes delegated access.
+    let ordinary = f.claim(expired + LEASE_MS).unwrap();
+    assert_eq!(ordinary.run_id, replacement.run_id);
+    assert!(ordinary.execution_mcp.is_none());
+    assert!(matches!(
+        finish(&replacement, expired + LEASE_MS + 1),
+        Err(Fault::Unauthorized)
+    ));
+    f.report(
+        &ordinary,
+        response(&ordinary, "succeeded"),
+        expired + LEASE_MS + 2,
+        None,
+    )
+    .unwrap();
+    let last = claim(expired + LEASE_MS + 3);
+    assert_ne!(last.run_id, first.run_id);
+    let now = expired + LEASE_MS + 4;
+    finish(&last, now).unwrap();
+    finish(&last, now + 1).unwrap();
+    assert_eq!(f.state(&run).0, "succeeded");
+    assert!(matches!(
+        finish(&last, last.deadline_ms),
+        Err(Fault::Unauthorized)
+    ));
+
+    let (_, start) = f.admit("worker-completes", "2m", "1m", None);
+    let delegated = claim(start);
+    f.report(&delegated, response(&delegated, "failed"), start + 1, None)
+        .unwrap();
+    assert!(matches!(
+        finish(&delegated, start + 2),
+        Err(Fault::Unauthorized)
+    ));
+}
+
 fn missing_step(store: Store) {
     let f = Fixture::new(store);
     let (run, at) = f.admit("incomplete", "2m", "1m", None);
@@ -397,8 +472,8 @@ fn migration(open: impl Fn() -> anyhow::Result<Store>) {
     assert_eq!(old_ids[0], first.run_id);
     let set_version = |db: &Connection, version: i64| match (db.is_sqlite(), version) {
         (true, 14) => db.batch("PRAGMA user_version = 14").unwrap(),
-        (true, 18) => db.batch("PRAGMA user_version = 18").unwrap(),
         (true, 19) => db.batch("PRAGMA user_version = 19").unwrap(),
+        (true, 20) => db.batch("PRAGMA user_version = 20").unwrap(),
         (false, version) => {
             db.execute(
                 "UPDATE pilsner_hub_schema_version SET version=?1 WHERE singleton=TRUE",
@@ -419,7 +494,9 @@ fn migration(open: impl Fn() -> anyhow::Result<Store>) {
     {
         let db = fixture.store.lock().unwrap();
         db.batch(
-            "ALTER TABLE project_run_sequences DROP COLUMN value_sources;
+            "ALTER TABLE project_run_steps DROP COLUMN execution_verifier;
+                  ALTER TABLE project_run_steps DROP COLUMN execution_deadline_ms;
+                  ALTER TABLE project_run_sequences DROP COLUMN value_sources;
                   ALTER TABLE project_run_sequences DROP COLUMN final_values;
                   DROP TABLE project_step_candidates;
                   ALTER TABLE project_run_steps DROP COLUMN condition_source;
@@ -436,7 +513,7 @@ fn migration(open: impl Fn() -> anyhow::Result<Store>) {
     drop(single_fixture.store);
     drop(fixture.store);
     fixture.store = open().unwrap();
-    assert_eq!(read_version(&fixture.store.lock().unwrap()), 18);
+    assert_eq!(read_version(&fixture.store.lock().unwrap()), 19);
     assert_eq!(ids(&fixture.store, &run), old_ids);
     assert_eq!(ids(&fixture.store, &queued_run), queued_ids);
     assert_eq!(fixture.install("old-multi", "5m", "3m", None, true), multi);
@@ -502,17 +579,17 @@ fn migration(open: impl Fn() -> anyhow::Result<Store>) {
     assert!(fixture.claim(leased_at + 6).is_none());
 
     let db = fixture.store.lock().unwrap();
-    set_version(&db, 19);
+    set_version(&db, 20);
     let result = open();
     assert!(
         result
             .err()
             .unwrap()
             .to_string()
-            .contains("database version 19")
+            .contains("database version 20")
     );
-    assert_eq!(read_version(&db), 19);
-    set_version(&db, 18);
+    assert_eq!(read_version(&db), 20);
+    set_version(&db, 19);
 }
 
 #[test]
@@ -531,6 +608,7 @@ fn postgres_sequence_v14_upgrade_preserves_jobs_and_receipts() {
 #[test]
 fn sqlite_sequence_deadlines_and_terminal_retries() {
     let root = tempfile::tempdir().unwrap();
+    execution_leases(Store::open(&root.path().join("tools.db"), BOOTSTRAP).unwrap());
     deadlines(Store::open(&root.path().join("deadlines.db"), BOOTSTRAP).unwrap());
     successor_and_retry(Store::open(&root.path().join("successor.db"), BOOTSTRAP).unwrap());
     missing_step(Store::open(&root.path().join("incomplete.db"), BOOTSTRAP).unwrap());
@@ -540,6 +618,7 @@ fn sqlite_sequence_deadlines_and_terminal_retries() {
 #[ignore = "requires an isolated PostgreSQL database and PILSNER_TEST_POSTGRES_URL"]
 fn postgres_sequence_deadlines_and_terminal_retries() {
     let dsn = std::env::var("PILSNER_TEST_POSTGRES_URL").unwrap();
+    execution_leases(Store::open_postgres(&dsn, BOOTSTRAP).unwrap());
     deadlines(Store::open_postgres(&dsn, BOOTSTRAP).unwrap());
     successor_and_retry(Store::open_postgres(&dsn, BOOTSTRAP).unwrap());
     missing_step(Store::open_postgres(&dsn, BOOTSTRAP).unwrap());

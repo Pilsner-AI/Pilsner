@@ -19,6 +19,7 @@ pub(crate) mod activity;
 pub(crate) mod cli_login;
 mod enrollment;
 mod events;
+mod execution_mcp;
 pub(crate) mod idle;
 pub(crate) mod projects;
 pub(crate) mod public_manual;
@@ -37,7 +38,7 @@ type ExistingLease = (
     bool,
 );
 pub const LEASE_MS: i64 = 30_000;
-const VERSION: i64 = 18;
+const VERSION: i64 = 19;
 const WEBHOOK_LIMIT: i64 = 60;
 const SCOPES: &[&str] = &[
     "configure",
@@ -208,8 +209,31 @@ pub struct Job {
     pub idle_timeout_ms: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_schema: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution_mcp: Option<ExecutionMcp>,
     pub attempt: i64,
     pub agent_id: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct ExecutionMcp {
+    pub path: String,
+    pub token: String,
+}
+
+impl std::fmt::Debug for ExecutionMcp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ExecutionMcp")
+            .field("path", &self.path)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct ClaimFeatures {
+    pub idle: bool,
+    pub output: bool,
+    pub execution_mcp: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -364,6 +388,10 @@ impl Store {
                 migration.batch(include_str!("project_values.sql"))?;
                 migration.batch("PRAGMA user_version = 18")?;
             }
+            if version < 19 {
+                migration.batch(include_str!("project_execution_mcp.sql"))?;
+                migration.batch("PRAGMA user_version = 19")?;
+            }
         } else {
             // Schema installation can flush many new relations. Keep the
             // regular query and lock budgets for all subsequent requests.
@@ -432,6 +460,9 @@ impl Store {
             }
             if version < 18 {
                 migration.batch(include_str!("project_values.sql"))?;
+            }
+            if version < 19 {
+                migration.batch(include_str!("project_execution_mcp.sql"))?;
                 migration.execute(
                     "UPDATE pilsner_hub_schema_version SET version=?1 WHERE singleton=TRUE",
                     params![VERSION],
@@ -1013,6 +1044,27 @@ impl Store {
         idle_capable: bool,
         output_capable: bool,
     ) -> Result<Option<Job>> {
+        self.claim_job(
+            worker,
+            auth,
+            now,
+            grants,
+            ClaimFeatures {
+                idle: idle_capable,
+                output: output_capable,
+                ..Default::default()
+            },
+        )
+    }
+
+    pub(crate) fn claim_job(
+        &self,
+        worker: &str,
+        auth: &str,
+        now: i64,
+        grants: Option<&crate::project_grants::ProjectGrants>,
+        features: ClaimFeatures,
+    ) -> Result<Option<Job>> {
         let mut conn = self.lock()?;
         let tx = conn.transaction()?;
         let (org, workspaces) = worker_grant(&tx, worker, auth)?;
@@ -1057,11 +1109,11 @@ impl Store {
                  AND (p.state IS DISTINCT FROM 'succeeded' OR p.session_available=FALSE OR pw.id IS NULL OR pw.id=?3))
                  OR (r.state IN ('leased','running') AND r.worker=?3 AND r.lease_until_ms<=?4))
              ORDER BY CASE WHEN r.state='queued' THEN 1 ELSE 0 END,r.run_order LIMIT 1",
-            params![org,workspaces,worker,now,grants.is_some(),idle_capable,output_capable], |r| Ok((
+            params![org,workspaces,worker,now,grants.is_some(),features.idle,features.output], |r| Ok((
               r.get::<String>(0)?,r.get::<String>(1)?,r.get::<String>(2)?,r.get::<String>(3)?,r.get::<i64>(4)?,r.get::<i64>(5)?,r.get::<Option<String>>(6)?,r.get::<bool>(7)?,r.get::<Option<i64>>(8)?
             ))
         ).optional()?.map(|(run_id,workspace,agent,prompt,deadline_ms,attempts,agent_id,project,idle_timeout_ms)| -> Result<_> {
-            Ok((Job{run_id,expected_cwd:None,output_schema:None,workspace,agent:serde_json::from_str(&agent)?,prompt,deadline_ms,idle_timeout_ms,
+            Ok((Job{run_id,expected_cwd:None,output_schema:None,execution_mcp:None,workspace,agent:serde_json::from_str(&agent)?,prompt,deadline_ms,idle_timeout_ms,
                 lease_token:token(),attempt:attempts+1,agent_id},project))
         }).transpose()?;
         if let Some((job, project)) = result.as_mut() {
@@ -1080,6 +1132,7 @@ impl Store {
             if *project && let Some((step, schema)) = sequence::worker_job(&tx, &job.run_id)? {
                 job.run_id = step;
                 job.output_schema = schema;
+                job.execution_mcp = execution_mcp::claim(&tx, job, features.execution_mcp)?;
             }
         }
         tx.commit()?;
@@ -1231,6 +1284,12 @@ impl Store {
         if report.status != "running" {
             idle::finish(&tx, run)?;
             if sequence.is_some() {
+                // A terminal worker report is not a delegated tool receipt.
+                tx.execute(
+                    "UPDATE project_run_steps SET execution_verifier=NULL,execution_deadline_ms=NULL
+                     WHERE run_id=?1 AND state='active' AND execution_verifier IS NOT NULL",
+                    params![run],
+                )?;
                 sequence::finish(
                     &tx,
                     run,

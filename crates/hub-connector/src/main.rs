@@ -418,7 +418,7 @@ impl Connector {
             result = renewal => return result.map(|_| true),
         };
         match outcome {
-            Ok(("succeeded", agent, session, output)) if capability.is_some() => {
+            Ok(("succeeded", agent, _, output)) if capability.is_some() => {
                 match execution_mcp::finish(
                     self,
                     &job,
@@ -430,7 +430,7 @@ impl Connector {
                 {
                     execution_mcp::Completion::Finished => {}
                     execution_mcp::Completion::InvalidOutput => {
-                        self.report(&job, "failed", Some(&agent), session, None)
+                        self.report(&job, "failed", Some(&agent), false, None)
                             .await?;
                     }
                 }

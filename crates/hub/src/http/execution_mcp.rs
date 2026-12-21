@@ -16,6 +16,7 @@ use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
 
 const VERSION: &str = "2025-11-25";
+const VERSIONS: &[&str] = &["2025-03-26", "2025-06-18", VERSION];
 const TOOL: &str = "finish_execution";
 const OUTPUT_ID: &str = "urn:paseo:hub:finish-execution-output";
 const MAX_BODY: usize = 128 * 1024;
@@ -52,9 +53,7 @@ fn decode(body: &[u8]) -> Result<Request, i64> {
             .is_some_and(|params| !params.is_object())
         || request.id.as_ref().is_some_and(|id| {
             !id.as_str().is_some_and(short)
-                && !id
-                    .as_i64()
-                    .is_some_and(|n| n.unsigned_abs() <= (1 << 53) - 1)
+                && !id.as_i64().is_some_and(|n| n.unsigned_abs() < (1 << 53))
         })
     {
         return Err(-32600);
@@ -201,8 +200,9 @@ pub(super) async fn handle(
     if !json_content(&headers) {
         return http_error(StatusCode::UNSUPPORTED_MEDIA_TYPE, "expected_json");
     }
+    let protocol = single(&headers, "mcp-protocol-version");
     if headers.contains_key("mcp-protocol-version")
-        && single(&headers, "mcp-protocol-version") != Some(VERSION)
+        && !protocol.is_some_and(|value| VERSIONS.contains(&value))
     {
         return http_error(StatusCode::BAD_REQUEST, "unsupported_protocol_version");
     }
@@ -216,6 +216,7 @@ pub(super) async fn handle(
     let schema = match schema {
         Ok(schema) => schema,
         Err(Fault::Unauthorized) => return http_error(StatusCode::UNAUTHORIZED, "unauthorized"),
+        Err(Fault::Forbidden) => return http_error(StatusCode::FORBIDDEN, "execution_unavailable"),
         Err(Fault::Conflict(_)) => {
             if let Ok(Request {
                 method,
@@ -250,9 +251,7 @@ pub(super) async fn handle(
     };
     let params = request.params.unwrap_or_else(|| json!({}));
     let Some(id) = request.id else {
-        return if request.method == "notifications/initialized" && fields(&params, &[]) {
-            limited(StatusCode::ACCEPTED.into_response())
-        } else if request.method.starts_with("notifications/") {
+        return if request.method.starts_with("notifications/") {
             // Unsupported notifications are inert and have no JSON-RPC reply.
             limited(StatusCode::ACCEPTED.into_response())
         } else {
@@ -265,13 +264,24 @@ pub(super) async fn handle(
         };
     };
     match request.method.as_str() {
-        "initialize" if initialize(&params) => reply(
-            id,
-            json!({
-                "protocolVersion":VERSION,"capabilities":{"tools":{}},
-                "serverInfo":{"name":"pilsner-hub-execution","version":"1.0.0"},
-            }),
-        ),
+        "initialize" if initialize(&params) => {
+            let requested = params["protocolVersion"].as_str().unwrap_or_default();
+            if protocol.is_some_and(|version| version != requested) {
+                return http_error(StatusCode::BAD_REQUEST, "inconsistent_protocol_version");
+            }
+            let version = if VERSIONS.contains(&requested) {
+                requested
+            } else {
+                VERSION
+            };
+            reply(
+                id,
+                json!({
+                    "protocolVersion":version,"capabilities":{"tools":{}},
+                    "serverInfo":{"name":"pilsner-hub-execution","version":"1.0.0"},
+                }),
+            )
+        }
         "ping" if fields(&params, &[]) => reply(id, json!({})),
         "tools/list" if fields(&params, &[]) => {
             reply(id, json!({"tools":[schema_definition(schema)]}))
@@ -290,7 +300,9 @@ pub(super) async fn handle(
                 Ok(()) => reply(id, tool_result("Execution finished", false)),
                 Err(Fault::Unauthorized) => http_error(StatusCode::UNAUTHORIZED, "unauthorized"),
                 Err(Fault::Invalid(_)) => {
-                    reply(id, tool_result("Invalid finish_execution arguments.", true))
+                    let mut failure = tool_result("Invalid finish_execution arguments.", true);
+                    failure["_meta"] = json!({"pilsnerError":"invalid_output"});
+                    reply(id, failure)
                 }
                 Err(Fault::Conflict(_) | Fault::Forbidden) => reply(
                     id,

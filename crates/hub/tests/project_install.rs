@@ -2239,7 +2239,7 @@ async fn sqlite_project_install_and_manual_dispatch() {
         || Store::open(&path, BOOTSTRAP).unwrap(),
         || {
             // This temporary fixture now has a queued single-workflow delivery.
-            // Remove the v12 through v18 additions to recreate the previous layout.
+            // Remove the v12 through v19 additions to recreate the previous layout.
             rusqlite::Connection::open(&path)
                 .unwrap()
                 .execute_batch(
@@ -3094,7 +3094,7 @@ async fn assert_execution_mcp(open: impl Fn() -> Store) {
     )
     .await;
     assert_eq!(initialize.0, StatusCode::OK);
-    assert!(initialize.1["result"]["protocolVersion"].as_str().is_some());
+    assert_eq!(initialize.1["result"]["protocolVersion"], "2025-03-26");
     assert!(initialize.1["result"]["capabilities"]["tools"].is_object());
     let listed = execution_rpc(&first_app, path, token, 2, "tools/list", json!({})).await;
     assert_eq!(listed.0, StatusCode::OK);
@@ -3205,9 +3205,22 @@ async fn assert_execution_mcp(open: impl Fn() -> Store) {
         "/v1/organizations/{org}/activity/runs/{}",
         completed.1["triggerRunId"].as_str().unwrap()
     );
-    let detail = request(&reopened, &detail_path, &configure, None).await;
-    assert_eq!(detail.0, StatusCode::OK);
-    let detail = detail.1.to_string();
+    let response = reopened
+        .clone()
+        .oneshot(
+            Request::get(detail_path)
+                .header(header::AUTHORIZATION, format!("Bearer {configure}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    let detail: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 65536).await.unwrap()).unwrap();
+    assert_eq!(detail["status"], "succeeded");
+    let detail = detail.to_string();
     for projection in [&summary, &detail, &completed.1.to_string()] {
         for secret in [PRIVATE, token, final_token, "execution_mcp"] {
             assert!(!projection.contains(secret));

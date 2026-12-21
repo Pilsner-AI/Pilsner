@@ -234,6 +234,10 @@ async fn exercise(case: Case) {
                         "wrong worker bearer on report"
                     );
                     assert!(report["lease_token"] == LEASE_TOKEN, "wrong report lease");
+                    assert_eq!(
+                        report["session_available"], false,
+                        "a failed or running job cannot advertise a reusable session"
+                    );
                     // A successful or ambiguous MCP call must never fall back to a second completion path.
                     assert!(
                         report["output"].is_null(),

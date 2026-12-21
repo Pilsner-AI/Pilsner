@@ -210,12 +210,13 @@ def exercise(binary, root):
         assert all(schema["properties"]["output"].get(k) == v for k, v in SCHEMA.items())
 
         for bad in ({}, {"output": {"label": 8}}, {"output": {"label": "allowed", "extra": True}}):
-            finish(first, bad, error=True)
+            assert finish(first, bad, error=True)["_meta"]["pilsnerError"] == "invalid_output"
             assert claim() is None and cli(*run) == admitted
         submitted = {"output": {"label": PRIVATE}}
         accepted = finish(first, submitted)
         assert finish(first, submitted) == accepted
-        finish(first, {"output": {"label": "changed"}}, error=True)
+        conflict = finish(first, {"output": {"label": "changed"}}, error=True)
+        assert conflict.get("_meta", {}).get("pilsnerError") != "invalid_output"
 
         stop(server)
         server = start(address)

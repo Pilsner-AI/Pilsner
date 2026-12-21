@@ -20,6 +20,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod cli_login;
+mod execution_mcp;
 pub use cli_login::LoginOrigin;
 mod public_configuration;
 mod public_enrollment;
@@ -175,6 +176,7 @@ pub fn router_with_catalog(
         )
         .route("/v1/workers/{id}/claim", post(worker_claim))
         .route("/v1/workers/{id}/runs/{run}", post(worker_report))
+        .route("/agent-executions/{id}/mcp", post(execution_mcp::handle))
         .route("/hooks/{org}/{name}", post(webhook))
         .route("/integrations/github/events", post(github_event));
     native
@@ -711,13 +713,19 @@ async fn worker_claim(
         let verified = h
             .get("x-pilsner-project-binding")
             .is_some_and(|value| value == "1");
-        let job = s.store.claim_with_projects(
+        let mut execution = h.get_all("x-pilsner-execution-mcp").iter();
+        let execution_mcp =
+            execution.next().is_some_and(|value| value == "1") && execution.next().is_none();
+        let job = s.store.claim_job(
             &id,
             bearer(&h)?,
             store::now_ms(),
             verified.then_some(&grants),
-            h.get("x-pilsner-agent-idle").is_some_and(|v| v == "1"),
-            h.get("x-pilsner-step-output").is_some_and(|v| v == "1"),
+            store::ClaimFeatures {
+                idle: h.get("x-pilsner-agent-idle").is_some_and(|v| v == "1"),
+                output: h.get("x-pilsner-step-output").is_some_and(|v| v == "1"),
+                execution_mcp,
+            },
         )?;
         Ok(Json(json!({"job":job})))
     })
