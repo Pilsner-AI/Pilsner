@@ -28,6 +28,7 @@ pub use directory::{TerminalPriorities, WorkspacePage, WorkspaceRow};
 pub use finish::FinishState;
 pub use provider_switch::switch_target;
 mod history;
+mod paired_prompt;
 mod project_registration;
 mod prompt_parts;
 pub use history::{HistoryPage, HistoryRow};
