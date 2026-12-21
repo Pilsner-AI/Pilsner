@@ -442,7 +442,15 @@ impl Host {
                 let agent = db.agent(&target)?;
                 if let Some((actor, method)) = check {
                     let scope = agent_scope(&agent);
-                    actor.check(policy.as_ref(), method, &scope)?;
+                    if method == "cancel_agent_request" {
+                        ensure!(
+                            !agent.archived && !db.workspace(&agent.workspace_id)?.archived,
+                            "inactive agent"
+                        );
+                        super::wire::agent_resume::check_cancel(policy.as_ref(), &actor, &agent)?;
+                    } else {
+                        actor.check(policy.as_ref(), method, &scope)?;
+                    }
                     if method == "agent.archive" {
                         ensure!(
                             !db.workspace(&agent.workspace_id)?.archived,

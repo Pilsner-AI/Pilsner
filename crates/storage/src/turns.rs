@@ -192,6 +192,21 @@ impl Store {
             .collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Resolve an unambiguous current provider session; history is not a binding.
+    pub fn agent_for_current_session(&self, provider: &str, session: &str) -> Result<Agent> {
+        let mut query = self.0.prepare_cached(
+            "SELECT * FROM agents WHERE provider=?1 AND session_id=?2 AND internal=0 LIMIT 2",
+        )?;
+        let mut rows = query.query([provider, session])?;
+        let target = rows
+            .next()?
+            .map(records::agent)
+            .transpose()?
+            .context("session not found")?;
+        ensure!(rows.next()?.is_none(), "session is ambiguous");
+        Ok(target)
+    }
+
     pub fn agent(&self, id: &str) -> Result<Agent> {
         self.visible_agent(id)?.context("agent not found")
     }

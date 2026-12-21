@@ -1,6 +1,7 @@
 use super::*;
 use crate::access::Origin;
 use crate::dispatch::Discovery;
+pub(super) mod agent_resume;
 mod archive;
 mod attention;
 mod branches;
@@ -789,19 +790,13 @@ async fn handle(
                 "pageInfo":{"hasMore":history.next.is_some(),"nextCursor":history.next,"prevCursor":null}}),
             ))
         }
-        "fetch_agent_request" | "cancel_agent_request" => {
+        "resume_agent_request" => Ok(agent_resume::resume_reply(h, principal, m).await),
+        "cancel_agent_request" => Ok(agent_resume::cancel_reply(h, principal, m).await),
+        "fetch_agent_request" => {
             let id = super::dispatch::string(m, "agentId")?;
-            if kind == "cancel_agent_request" {
-                h.dispatch(principal, "agent.stop", json!({"id":id}), key)
-                    .await?;
-            }
             let agent = timeline::snapshot_for(h, id.clone()).await?;
             Ok(frame(
-                if kind == "fetch_agent_request" {
-                    "fetch_agent_response"
-                } else {
-                    "cancel_agent_response"
-                },
+                "fetch_agent_response",
                 json!({"agentId":id,"agent":agent,"error":null}),
             ))
         }
@@ -1584,7 +1579,7 @@ pub(super) async fn session(
                             || workspace_actions::handles(method) || schedules::mcp_resolves_resource(method));
                         // MCP schedule aliases use the same checks as graphical requests.
                         let policy_method = if rpc { schedules::mcp_kind(method).unwrap_or(method) } else { method };
-                        let resolved_on_wire = !rpc && matches!(method, "agent.detach.request" | "workspace.setup.run.request" | "refresh_agent_request" | "import_agent_request" | "fetch_recent_provider_sessions_request" | "delete_agent_request" | "project.remove.request");
+                        let resolved_on_wire = !rpc && matches!(method, "agent.detach.request" | "workspace.setup.run.request" | "refresh_agent_request" | "resume_agent_request" | "cancel_agent_request" | "import_agent_request" | "fetch_recent_provider_sessions_request" | "delete_agent_request" | "project.remove.request");
                         if !resolves_resource && !resolved_on_wire && let Err(e)=authorized(policy_method,input){
                             if send(&mut ws,protocol_error(&m["requestId"],&e.to_string())).await.is_err(){break;}
                             continue;
@@ -1594,7 +1589,7 @@ pub(super) async fn session(
                         // subscriptions, control replies or heartbeat.
                         let importing = kind=="import_agent_request" || (rpc && method=="agent.import");
                         let listing = kind=="fetch_recent_provider_sessions_request" || (rpc && method=="agent.sessions");
-                        if importing || listing || kind=="refresh_agent_request" || (rpc && method=="agent.reload") {
+                        if importing || listing || matches!(kind,"refresh_agent_request"|"resume_agent_request") || (rpc && method=="agent.reload") {
                             let id = &m["requestId"];
                             let limit = if importing { 80 * 1024 } else if listing { 20 * 1024 } else { 8192 };
                             if !id.as_str().is_some_and(|id| !id.is_empty() && id.len()<=256) || text.len()>limit {
@@ -1821,6 +1816,7 @@ pub(super) async fn session(
                             continue;
                         }
                         if !subs.rewind && kind=="fetch_agent_timeline_request" && let Some(payload)=reply["message"]["payload"].as_object_mut(){payload.remove("retirements");}
+                        if kind=="cancel_agent_request" && reply.is_null(){continue;}
                         if !matches!(reply["message"]["type"].as_str(),Some("error"|"rpc_error"))
                             && subs.register(m,&mut reply).is_err(){break;}
                         if kind=="session.events.set_subscription.request" {
