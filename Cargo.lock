@@ -2508,6 +2508,7 @@ dependencies = [
  "pilsner-domain",
  "pilsner-forge",
  "pilsner-host-links",
+ "pilsner-hub-connector",
  "pilsner-indexer",
  "pilsner-providers",
  "pilsner-runtime",

@@ -8,6 +8,8 @@ use uuid::Uuid;
 #[cfg(unix)]
 pub mod private;
 
+pub mod status;
+
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Registration {

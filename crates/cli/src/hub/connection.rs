@@ -95,7 +95,8 @@ mod unix {
     use crate::hub::http::{EnrollmentRejected, Hub};
     use anyhow::{Context, bail, ensure};
     use pilsner_hub_connector::{
-        Pending, Record, Registration, RegistrationGuard, record, validate_grant,
+        Pending, Record, Registration, RegistrationGuard, record, status::Inspection,
+        validate_grant,
     };
     use reqwest::StatusCode;
     use serde::Deserialize;
@@ -115,17 +116,6 @@ mod unix {
     struct Issued {
         id: Uuid,
         token: String,
-    }
-
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Inspection {
-        id: Uuid,
-        name: String,
-        workspaces: BTreeSet<String>,
-        #[serde(default)]
-        grant_revision: i64,
-        last_seen_ms: Option<i64>,
     }
 
     const UNKNOWN: &str = "Enrollment may have succeeded. Check the worker name on Hub and revoke any abandoned registration before clearing local state with hub disconnect --force.";
@@ -303,10 +293,7 @@ mod unix {
     }
 
     fn matches_worker(status: &Inspection, worker: &Registration) -> bool {
-        status.id == worker.id
-            && status.name == worker.name
-            && status.grant_revision == worker.grant_revision
-            && status.workspaces == worker.workspaces
+        status.matches(worker)
     }
 
     pub(in crate::hub) async fn manage(home: &Path, disconnect_mode: Option<bool>) -> Result<Rows> {

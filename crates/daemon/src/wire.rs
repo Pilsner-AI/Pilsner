@@ -19,6 +19,7 @@ mod finish;
 mod forge;
 mod forge_write;
 mod hello;
+mod hub_status;
 mod labels;
 mod legacy_worktrees;
 mod local_merge;
@@ -416,6 +417,9 @@ async fn authenticate(
     };
     if pairing::authorized(host, &actor, local_owner) {
         info["features"]["pilsnerPairingInvitations"] = json!(true);
+    }
+    if hub_status::authorized(host, &actor, local_owner) {
+        info["features"]["hubRelationship"] = json!(true);
     }
     password_management::update_info(host, &actor, &mut info).await;
     send(ws, session_frame("status", info.clone())).await?;
@@ -1526,6 +1530,23 @@ pub(super) async fn session(
                                 let response=speaker.mode(&h,&principal,m).await;
                                 if m["requestId"].is_string()
                                     && send(&mut ws,session_frame("set_voice_mode_response",response)).await.is_err(){break;}
+                                continue;
+                            }
+                            Some(hub_status::REQUEST) => {
+                                let id = &m["requestId"];
+                                if !pairing::valid_id(id) || text.len() > 4096 {
+                                    if send(&mut ws,protocol_error(&Value::Null,"Invalid Hub status request")).await.is_err(){break;}
+                                } else if project_requests.len()>=4 {
+                                    let reply=hub_status::error(id,"busy","Hub status is busy.");
+                                    if send(&mut ws,reply).await.is_err(){break;}
+                                } else {
+                                    let host=h.clone();
+                                    let principal=principal.clone();
+                                    let request=m.clone();
+                                    project_requests.spawn(async move {
+                                        hub_status::reply(&host,&principal,local_owner,&request).await
+                                    });
+                                }
                                 continue;
                             }
                             Some(pairing::REQUEST) => {

@@ -17,6 +17,7 @@ pilsner-forge = {path="../forge"}
 pilsner-catalog = {path="../catalog"}
 pilsner-indexer = {path="../indexer"}
 pilsner-host-links = {path="../host-links"}
+pilsner-hub-connector = {path="../hub-connector"}
 anyhow.workspace = true
 axum.workspace = true
 futures-util.workspace = true
