@@ -250,6 +250,10 @@ journals, and an all-skipped success with no extra provider calls.
 Both enumerated output values select the expected model. A skipped
 producer cannot supply a route; a false consumer condition skips that
 lookup. The HTTP fixtures include candidate revocation before selection.
+Named-value checks include indirect self and forward references, cyclic
+declarations, input fallback, first-prompt expansion, chained multiline
+substitutions, and exact result storage on both database backends. They
+also check that failed and unfinished runs have no final value object.
 The Hub project tests exercise mixed workers, expiration, invalidated
 grants, aggregate prompt limits and missing successor records. The
 activity browser fixture checks redacted progress at desktop and phone

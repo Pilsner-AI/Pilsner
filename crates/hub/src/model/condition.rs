@@ -22,6 +22,7 @@ const JSON: &str = "Workflow expression did not produce a JSON value.";
 
 type Result<T> = std::result::Result<T, &'static str>;
 
+#[cfg(test)]
 pub(crate) fn validate(
     source: &str,
     inputs: &BTreeMap<String, InputRule>,
@@ -30,6 +31,7 @@ pub(crate) fn validate(
     validate_with_values(source, inputs, schemas, &BTreeMap::new())
 }
 
+#[cfg(test)]
 pub(crate) fn evaluate(
     source: &str,
     inputs: &BTreeMap<&str, Value>,
@@ -77,6 +79,30 @@ pub(crate) fn evaluate_with_values(
     Ok(result.truthy())
 }
 
+// Resolve only the names a prompt consumes. All final values are requested
+// together so shared dependencies are evaluated once per projection.
+pub(crate) fn project<'a>(
+    names: impl IntoIterator<Item = &'a str>,
+    inputs: &BTreeMap<&str, Value>,
+    event: &Event,
+    outputs: &BTreeMap<String, Value>,
+    values: &BTreeMap<String, String>,
+) -> Result<BTreeMap<String, Value>> {
+    let graph = compile_values(values)?;
+    let mut state = Evaluation::new(inputs, event, outputs, &graph);
+    let mut projection = BTreeMap::new();
+    let mut remaining = MAX_JSON_BYTES;
+    for name in names {
+        let value = state.named(name, 0)?.into_json(&mut state.budget)?;
+        remaining = remaining
+            .checked_sub(value.to_string().len() + name.len() + 4)
+            .ok_or(LIMIT)?;
+        projection.insert(name.to_owned(), value);
+    }
+    Ok(projection)
+}
+
+#[cfg(test)]
 pub(crate) fn evaluate_json(
     source: &str,
     inputs: &BTreeMap<&str, Value>,

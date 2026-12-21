@@ -236,7 +236,7 @@ a complete named agent or registered environment. Routing also supports
 required prior boolean and enumerated or constant string fields. General
 computed selectors and unbounded outputs remain unsupported. Direct
 previous-step fields work in prompts and scalar step conditions. Complete
-upstream finish_execution MCP parity, richer schemas, values expressions, external
+upstream finish_execution MCP parity, richer schemas, computed route expressions, external
 catalog synchronization, live daemon validation and the remaining project
 lifecycle. Integration metadata currently comes from the operator, not
 provider OAuth discovery. Qualify Hub login, logout and trigger export on

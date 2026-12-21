@@ -544,8 +544,18 @@ impl Store {
                     continuation: model::Continuation::New,
                 },
             };
-            model::validate_workflow_prompt(&trigger.inputs, &trigger.run.prompt)
+            if let Some(sequence) = &flow.source.sequence {
+                model::validate_step_prompt(
+                    &trigger.inputs,
+                    &trigger.run.prompt,
+                    &BTreeMap::new(),
+                    &sequence.values,
+                )
                 .map_err(Fault::Invalid)?;
+            } else {
+                model::validate_workflow_prompt(&trigger.inputs, &trigger.run.prompt)
+                    .map_err(Fault::Invalid)?;
+            }
             compiled.push(trigger);
         }
         // Keep the existing project identity and version chain. Dispatch always

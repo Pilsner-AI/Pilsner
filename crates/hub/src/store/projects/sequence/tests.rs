@@ -108,6 +108,7 @@ impl Fixture {
                         max_runtime: first.into(),
                         idle_timeout: first_idle.map(str::to_owned),
                         sequence: multi.then_some(Sequence {
+                            values: BTreeMap::new(),
                             max_runtime: workflow.into(),
                             steps: vec![
                                 StepSpec {
@@ -397,7 +398,7 @@ fn migration(open: impl Fn() -> anyhow::Result<Store>) {
     let set_version = |db: &Connection, version: i64| match (db.is_sqlite(), version) {
         (true, 14) => db.batch("PRAGMA user_version = 14").unwrap(),
         (true, 18) => db.batch("PRAGMA user_version = 18").unwrap(),
-        (true, 17) => db.batch("PRAGMA user_version = 17").unwrap(),
+        (true, 19) => db.batch("PRAGMA user_version = 19").unwrap(),
         (false, version) => {
             db.execute(
                 "UPDATE pilsner_hub_schema_version SET version=?1 WHERE singleton=TRUE",
@@ -418,7 +419,9 @@ fn migration(open: impl Fn() -> anyhow::Result<Store>) {
     {
         let db = fixture.store.lock().unwrap();
         db.batch(
-            "DROP TABLE project_step_candidates;
+            "ALTER TABLE project_run_sequences DROP COLUMN value_sources;
+                  ALTER TABLE project_run_sequences DROP COLUMN final_values;
+                  DROP TABLE project_step_candidates;
                   ALTER TABLE project_run_steps DROP COLUMN condition_source;
                   ALTER TABLE project_run_sequences DROP COLUMN resolved_inputs;
                   ALTER TABLE project_run_steps DROP COLUMN output_schema;
@@ -433,7 +436,7 @@ fn migration(open: impl Fn() -> anyhow::Result<Store>) {
     drop(single_fixture.store);
     drop(fixture.store);
     fixture.store = open().unwrap();
-    assert_eq!(read_version(&fixture.store.lock().unwrap()), 17);
+    assert_eq!(read_version(&fixture.store.lock().unwrap()), 18);
     assert_eq!(ids(&fixture.store, &run), old_ids);
     assert_eq!(ids(&fixture.store, &queued_run), queued_ids);
     assert_eq!(fixture.install("old-multi", "5m", "3m", None, true), multi);
@@ -499,17 +502,17 @@ fn migration(open: impl Fn() -> anyhow::Result<Store>) {
     assert!(fixture.claim(leased_at + 6).is_none());
 
     let db = fixture.store.lock().unwrap();
-    set_version(&db, 18);
+    set_version(&db, 19);
     let result = open();
     assert!(
         result
             .err()
             .unwrap()
             .to_string()
-            .contains("database version 18")
+            .contains("database version 19")
     );
-    assert_eq!(read_version(&db), 18);
-    set_version(&db, 17);
+    assert_eq!(read_version(&db), 19);
+    set_version(&db, 18);
 }
 
 #[test]

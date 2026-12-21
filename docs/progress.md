@@ -5,6 +5,13 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Hub schema 18 passed 106 local Hub tests, both connector journeys,
+Chromium, strict Clippy and all 29 isolated PostgreSQL cases. The database
+fixtures checked typed final values directly, including a first-step value
+and no partial result on failure. Two restarts did not re-dispatch jobs
+or expand template-like inserted text. See hub-values-104-02.log and
+hub-values-postgres-104-01.log.
+
 Claude's interactive stream passed synthetic initialization, allow, deny,
 question, withdrawal, timeout, cancellation and restart cases. The initial
 one-shot process test exposed a retained stdin handle. Closing it restored

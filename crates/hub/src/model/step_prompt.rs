@@ -7,14 +7,40 @@ pub(crate) struct StepPrompt(Vec<Part>);
 enum Part {
     Literal(String),
     Output { step: String, path: Vec<String> },
+    Named(String),
 }
 
 impl StepPrompt {
     pub(crate) fn render(&self, outputs: &BTreeMap<String, Value>) -> Result<String, String> {
+        self.render_with_values(outputs, &BTreeMap::new())
+    }
+
+    pub(crate) fn names(&self) -> std::collections::BTreeSet<&str> {
+        self.0
+            .iter()
+            .filter_map(|part| match part {
+                Part::Named(name) => Some(name.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub(crate) fn render_with_values(
+        &self,
+        outputs: &BTreeMap<String, Value>,
+        named: &BTreeMap<String, Value>,
+    ) -> Result<String, String> {
         let mut prompt = String::new();
         for part in &self.0 {
             let text = match part {
                 Part::Literal(text) => std::borrow::Cow::Borrowed(text.as_str()),
+                Part::Named(name) => {
+                    let value = named.get(name).ok_or("workflow value is unavailable")?;
+                    match value.as_str() {
+                        Some(text) => std::borrow::Cow::Borrowed(text),
+                        None => std::borrow::Cow::Owned(value.to_string()),
+                    }
+                }
                 Part::Output { step, path } => {
                     let mut value = outputs
                         .get(step)
@@ -44,15 +70,13 @@ impl StepPrompt {
             .iter()
             .map(|part| match part {
                 Part::Literal(text) => text.len(),
-                Part::Output { .. } => 0,
+                Part::Output { .. } | Part::Named(_) => 0,
             })
             .sum()
     }
 
     pub(crate) fn deferred(&self) -> bool {
-        self.0
-            .iter()
-            .any(|part| matches!(part, Part::Output { .. }))
+        self.0.iter().any(|part| !matches!(part, Part::Literal(_)))
     }
 }
 
@@ -60,13 +84,14 @@ pub(crate) fn validate_step_prompt(
     inputs: &BTreeMap<String, InputRule>,
     template: &str,
     schemas: &BTreeMap<String, Value>,
+    definitions: &BTreeMap<String, String>,
 ) -> Result<(), String> {
     validate_inputs(inputs, true)?;
     let defaults = inputs
         .iter()
         .filter_map(|(name, rule)| Some((name.as_str(), prompt_value(rule.default.as_ref()?))))
         .collect();
-    compile(
+    let prepared = compile(
         inputs,
         template,
         &defaults,
@@ -74,8 +99,11 @@ pub(crate) fn validate_step_prompt(
         "null",
         false,
         Some(schemas),
-    )
-    .map(|_| ())
+    )?;
+    for name in prepared.names() {
+        condition::validate_with_values(&format!("values.{name}"), inputs, schemas, definitions)?;
+    }
+    Ok(())
 }
 
 pub(super) fn prepare(
@@ -170,12 +198,20 @@ fn compile(
             .split_once("}}")
             .ok_or("unterminated prompt expression")?;
         let expression = expression.trim();
-        if let Some(path) = expression.strip_prefix("steps.") {
+        if expression.starts_with("steps.") || expression.starts_with("values.") {
             if !literal.is_empty() {
                 static_bytes += literal.len();
                 parts.push(Part::Literal(std::mem::take(&mut literal)));
             }
-            parts.push(output(path, schemas)?);
+            if let Some(path) = expression.strip_prefix("steps.") {
+                parts.push(output(path, schemas)?);
+            } else {
+                let name = expression
+                    .strip_prefix("values.")
+                    .filter(|name| valid_slug(name))
+                    .ok_or("invalid workflow value reference")?;
+                parts.push(Part::Named(name.to_owned()));
+            }
         } else {
             emitted_prompt |= matches!(expression, "paseo.prompt" | "pilsner.prompt");
             // Ordinary expressions have the same names and rules as single prompts.
@@ -235,7 +271,7 @@ mod tests {
         let event = Event::manual(None, String::new(), BTreeMap::new());
         assert!(trigger.render_with_inputs(&event, &values).is_err());
         assert!(validate_workflow_prompt(&trigger.inputs, template).is_err());
-        validate_step_prompt(&trigger.inputs, template, &schemas).unwrap();
+        validate_step_prompt(&trigger.inputs, template, &schemas, &BTreeMap::new()).unwrap();
         let prepared = trigger.prepare_step_prompt(&event, &values).unwrap();
         assert!(prepared.deferred());
         assert_eq!(
@@ -252,7 +288,7 @@ mod tests {
             "${{ steps.classify.outputs.repo.name ?? paseo.inputs.name }}",
         ] {
             assert!(
-                validate_step_prompt(&trigger.inputs, invalid, &schemas).is_err(),
+                validate_step_prompt(&trigger.inputs, invalid, &schemas, &BTreeMap::new()).is_err(),
                 "{invalid}"
             );
         }

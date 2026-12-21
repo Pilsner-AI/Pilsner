@@ -100,8 +100,24 @@ struct Workflow<S = Step<String, Selector>> {
     on: String,
     #[serde(default, deserialize_with = "workflow_inputs")]
     inputs: BTreeMap<String, InputRule>,
+    #[serde(default, deserialize_with = "workflow_values")]
+    values: BTreeMap<String, String>,
     max_runtime: Option<String>,
     steps: Vec<S>,
+}
+
+fn workflow_values<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> Result<BTreeMap<String, String>, D::Error> {
+    crate::project_grants::bounded_names::<D, serde_yaml::Value, 64>(input)?
+        .into_iter()
+        .map(|(name, raw)| match raw {
+            serde_yaml::Value::String(source) if valid_slug(&name) => Ok((name, source)),
+            _ => Err(serde::de::Error::custom(
+                "Expected a named workflow expression.",
+            )),
+        })
+        .collect()
 }
 
 fn workflow_inputs<'de, D: serde::Deserializer<'de>>(
@@ -411,6 +427,7 @@ fn install_spec(hub: &Hub, workflow: &Workflow, project: &Project) -> Result<Ins
     };
     let first = spec(steps.next().expect("compiler requires at least one step"))?;
     let sequence = if workflow.steps.len() == 1
+        && workflow.values.is_empty()
         && first.output_schema.is_none()
         && first.condition.is_none()
     {
@@ -428,6 +445,7 @@ fn install_spec(hub: &Hub, workflow: &Workflow, project: &Project) -> Result<Ins
         .chain(steps.map(spec))
         .collect::<Result<_, _>>()?;
         Some(Sequence {
+            values: workflow.values.clone(),
             max_runtime: max_runtime.to_owned(),
             steps,
         })
@@ -586,8 +604,13 @@ fn compile_workflow(
             return Err(field("id", "Each step needs a unique, valid ID."));
         }
         if let Some(source) = &condition {
-            crate::model::condition::validate(source, &workflow.inputs, &schemas)
-                .map_err(|message| field("if", message))?;
+            crate::model::condition::validate_with_values(
+                source,
+                &workflow.inputs,
+                &schemas,
+                &workflow.values,
+            )
+            .map_err(|message| field("if", message))?;
         }
         let prompt = prompt
             .resolve(partials, used)
@@ -600,7 +623,7 @@ fn compile_workflow(
             ));
         }
         if prompt.trim().is_empty()
-            || validate_step_prompt(&workflow.inputs, &prompt, &schemas).is_err()
+            || validate_step_prompt(&workflow.inputs, &prompt, &schemas, &workflow.values).is_err()
         {
             return Err(field("prompt", "Invalid step prompt or input reference."));
         }
@@ -647,10 +670,13 @@ fn compile_workflow(
             output,
         });
     }
+    crate::model::condition::validate_values(&workflow.values, &workflow.inputs, &schemas)
+        .map_err(|message| issue(json!(["files", flow_file.path, "values"]), message))?;
     Ok(Workflow {
         name: workflow.name,
         on: workflow.on,
         inputs: workflow.inputs,
+        values: workflow.values,
         max_runtime: workflow.max_runtime,
         steps,
     })

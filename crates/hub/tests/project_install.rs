@@ -2239,7 +2239,7 @@ async fn sqlite_project_install_and_manual_dispatch() {
         || Store::open(&path, BOOTSTRAP).unwrap(),
         || {
             // This temporary fixture now has a queued single-workflow delivery.
-            // Remove the v12 through v17 additions to recreate the previous layout.
+            // Remove the v12 through v18 additions to recreate the previous layout.
             rusqlite::Connection::open(&path)
                 .unwrap()
                 .execute_batch(
@@ -2549,7 +2549,12 @@ steps:
     prompt: 'Review ${{ values.label }}.'
 "#;
 
-async fn assert_manual_workflow_values(open: impl Fn() -> Store) {
+const READ_FINAL_VALUES: &str = "SELECT final_values FROM project_run_sequences WHERE run_id=$1";
+
+async fn assert_manual_workflow_values(
+    open: impl Fn() -> Store,
+    stored: impl Fn(&str) -> Option<String>,
+) {
     const VALIDATE: &str = "/api/v1/configurations/validate";
     const CAPS: &[&str] = &[PROJECT_BINDING, "x-pilsner-step-output"];
     const PRIVATE: &str = "synthetic-private-workflow-value";
@@ -2639,6 +2644,8 @@ async fn assert_manual_workflow_values(open: impl Fn() -> Store) {
     );
     let consumer = claim_with(&hub, &worker, CAPS).await.unwrap();
     assert_ne!(consumer.run_id, producer.run_id);
+    let id = admitted.1["triggerRunId"].as_str().unwrap();
+    assert!(stored(id).is_none());
     assert_eq!(consumer.prompt, format!("Review {PRIVATE}."));
     assert!(consumer.output_schema.is_none());
     assert_eq!(
@@ -2650,13 +2657,29 @@ async fn assert_manual_workflow_values(open: impl Fn() -> Store) {
     same_sequence_receipt(&completed.1, &admitted.1);
     assert_eq!(completed.1["workflowStatus"], "succeeded");
     assert!(!completed.1.to_string().contains(PRIVATE));
+    assert_eq!(
+        serde_json::from_str::<Value>(&stored(id).unwrap()).unwrap(),
+        json!({"show":true,"selected":PRIVATE,"label":PRIVATE})
+    );
     let detail = format!(
         "/v1/organizations/{org}/activity/runs/{}",
         completed.1["triggerRunId"].as_str().unwrap()
     );
-    let public = request(&hub, &detail, &configure, None).await;
-    assert_eq!(public.0, StatusCode::OK, "{:?}", public.1);
-    assert!(!public.1.to_string().contains(PRIVATE));
+    let public = hub
+        .clone()
+        .oneshot(
+            Request::get(detail)
+                .header(header::AUTHORIZATION, format!("Bearer {configure}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(public.status(), StatusCode::OK);
+    let detail: Value =
+        serde_json::from_slice(&to_bytes(public.into_body(), 65536).await.unwrap()).unwrap();
+    assert_eq!(detail["status"], "succeeded");
+    assert!(!detail.to_string().contains(PRIVATE));
     drop(hub);
 
     let hub = app();
@@ -2694,6 +2717,15 @@ async fn assert_manual_workflow_values(open: impl Fn() -> Store) {
         let result = request(&hub, MANUAL, &dispatch, Some(body.clone())).await;
         assert_eq!(result.0, StatusCode::OK, "{:?}", result.1);
         assert_eq!(result.1["workflowStatus"], status);
+        let saved = stored(result.1["triggerRunId"].as_str().unwrap());
+        if status == "succeeded" {
+            assert_eq!(
+                serde_json::from_str::<Value>(&saved.unwrap()).unwrap(),
+                json!({"show":false,"selected":"all-skip-target","label":"all-skip-target"})
+            );
+        } else {
+            assert!(saved.is_none());
+        }
         assert!(claim_with(&hub, &worker, CAPS).await.is_none());
         let reopened = app();
         assert_eq!(
@@ -2702,13 +2734,44 @@ async fn assert_manual_workflow_values(open: impl Fn() -> Store) {
         );
         assert!(claim_with(&reopened, &worker, CAPS).await.is_none());
     }
+    let first = FLOW
+        .replace(
+            "on: manual.run",
+            "on: manual.run\nvalues:\n  text: \"'First prompt'\"",
+        )
+        .replace("Revision one fixture", "Run ${{ values.text }}");
+    let revision = install_reply(
+        request(&hub, INSTALL, &configure, Some(bundle(HUB, &first))).await,
+        2,
+    );
+    let body = manual(&revision["versionId"], "value-first-prompt");
+    let accepted = request(&hub, MANUAL, &dispatch, Some(body.clone())).await;
+    assert_eq!(accepted.1["workflowStatus"], "running");
+    let job = claim_with(&hub, &worker, CAPS).await.unwrap();
+    assert_eq!(job.prompt, "Run First prompt");
+    assert_eq!(
+        report(&hub, &worker, &job, "succeeded").await,
+        StatusCode::NO_CONTENT
+    );
+    let done = request(&app(), MANUAL, &dispatch, Some(body)).await;
+    same_sequence_receipt(&done.1, &accepted.1);
+    assert_eq!(done.1["workflowStatus"], "succeeded");
 }
 
 #[tokio::test]
 async fn sqlite_project_workflow_values_evaluate_and_replay() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("workflow-values.sqlite");
-    assert_manual_workflow_values(|| Store::open(&path, BOOTSTRAP).unwrap()).await;
+    assert_manual_workflow_values(
+        || Store::open(&path, BOOTSTRAP).unwrap(),
+        |id| {
+            rusqlite::Connection::open(&path)
+                .unwrap()
+                .query_row(READ_FINAL_VALUES, [id], |row| row.get(0))
+                .unwrap()
+        },
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -2716,5 +2779,22 @@ async fn sqlite_project_workflow_values_evaluate_and_replay() {
 async fn postgres_project_workflow_values_evaluate_and_replay() {
     let dsn =
         std::env::var("PILSNER_TEST_POSTGRES_URL").expect("set an isolated test database URL");
-    assert_manual_workflow_values(|| Store::open_postgres(&dsn, BOOTSTRAP).unwrap()).await;
+    assert_manual_workflow_values(
+        || Store::open_postgres(&dsn, BOOTSTRAP).unwrap(),
+        |id| {
+            std::thread::scope(|scope| {
+                scope
+                    .spawn(|| {
+                        postgres::Client::connect(&dsn, postgres::NoTls)
+                            .unwrap()
+                            .query_one(READ_FINAL_VALUES, &[&id])
+                            .unwrap()
+                            .get(0)
+                    })
+                    .join()
+                    .unwrap()
+            })
+        },
+    )
+    .await;
 }

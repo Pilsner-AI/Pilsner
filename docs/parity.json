@@ -6016,7 +6016,8 @@
       "crates/hub/src/project_step_conditions.sql",
       "crates/hub/src/store/projects/routing.rs",
       "crates/hub/src/project_step_routes.sql",
-      "crates/hub/src/store/worker_control.rs"
+      "crates/hub/src/store/worker_control.rs",
+      "crates/hub/src/project_values.sql"
     ]
   },
   {
@@ -6133,7 +6134,8 @@
       "crates/hub/src/project_step_conditions.sql",
       "crates/hub/src/store/projects/routing.rs",
       "crates/hub/src/project_step_routes.sql",
-      "crates/hub/src/store/worker_control.rs"
+      "crates/hub/src/store/worker_control.rs",
+      "crates/hub/src/project_values.sql"
     ]
   },
   {

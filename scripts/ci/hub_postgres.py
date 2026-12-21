@@ -33,6 +33,7 @@ CASES = {
     "sequence_output": ("project_install", "postgres_typed_sequence_checks_output_and_renders_successor_after_reopen"),
     "sequence_conditions": ("project_install", "postgres_manual_workflow_conditions_skip_jobs_and_preserve_receipts"),
     "sequence_routes": ("project_install", "postgres_project_output_routes_validate_exact_pairs_and_replay"),
+    "sequence_values": ("project_install", "postgres_project_workflow_values_evaluate_and_replay"),
     "sequence_upgrade": ("pilsner_hub", "store::projects::sequence::tests::postgres_sequence_v14_upgrade_preserves_jobs_and_receipts"),
     "sequence_grants": ("project_install", "postgres_manual_sequence_grant_loss_cannot_advance_or_replace_a_successor"),
     "sequence_deadlines": ("pilsner_hub", "store::projects::sequence::tests::postgres_sequence_deadlines_and_terminal_retries"),

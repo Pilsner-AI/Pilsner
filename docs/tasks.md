@@ -7,7 +7,8 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
-| M5.05, M5.07 Named workflow values | In progress | Coordinator, expression and fixture workers | Validate indirect references, skip lazily, pin declarations across restart and store a bounded final result privately. |
+| M5.05, M5.07 Computed route selection | In progress | Coordinator, workflow and fixture workers | Enumerate all reachable pairs, limit expression work, preserve alias correlations and reject routes from undeclared or unbounded sources. |
+| M5.05, M5.07 Named workflow values | Verified locally | Coordinator, expression and fixture workers | 106 local Hub tests, 29 isolated PostgreSQL cases and CLI replay passed. Final JSON is absent on failure and receipt replay is inert. See hub-values-104-02.log and hub-values-postgres-104-01.log. |
 | M2.07, M2.13 Claude interactive permissions | Verified with fixtures | Coordinator, transport, provider and journey workers | 82 Rust provider tests, CLI owner decisions, private questions, withdrawal and restart, job roster and Chromium permissions passed (claude-integrated-103-03.log). |
 | M2.13, M3.08 Graphical questions | Verified locally | Coordinator, SDK, UI and fixture workers | Owner scope, live and snapshot redaction, protected refusal, explicit reveal and exactly one answer per turn at 1380/390 px passed (questions-rust-102-01.log, questions-web-102-02.log). |
 | M5.05, M5.07 Conditional workflows | Verified locally | Coordinator and Hub workers | Schema 16, typed inputs, nested results and skipped steps. Both CLI journeys, Chromium, Clippy and all 27 isolated PostgreSQL cases passed (hub-conditions-100-01.log, hub-conditions-postgres-100-01.log). |
@@ -193,7 +194,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M2.17 Agent lifecycle | Pending | Coordinator | Verify names and real provider interruption. Additional requests racing an archive must remain recoverable. |
 | M2.02, M2.17 Worktree commands | Pending | Coordinator | Live forge qualification and recovery after interrupted project setup. Archive keeps dirty files; forced removal is unavailable. |
 | M5.14 Hub calendars | Pending | Coordinator | Qualify additional calendar times and advanced preset authoring; existing YAML editing remains available. |
-| M5.05, M5.06 Hub trigger API | Pending | Coordinator | Atomic bundles, included prompts, idle deadlines, ordered steps, conditions and finite routing passed local checks. Complete values expressions, provider catalog synchronization and live validation. |
+| M5.05, M5.06 Hub trigger API | Pending | Coordinator | Atomic bundles, included prompts, idle deadlines, ordered steps, named values, conditions and finite routing passed local checks. Complete provider catalog synchronization and live validation. |
 | M3.02, M3.12 Desktop | Pending | Coordinator | Linux launch, draft recovery and live daemon restart passed. Qualify native sandboxed installers and fault recovery on other platforms. |
 | M4.13 Client import | Blocked | Coordinator | Neither pinned release exposes a supported draft or layout export. Keep both stores intact and define a verified export path before import. |
 | Operations: Hermes | Deferred | Owner | Provision bot access on a separate machine when requested. No agent or Send As grant is currently required. |

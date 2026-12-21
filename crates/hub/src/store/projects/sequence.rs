@@ -6,6 +6,8 @@ mod tests;
 
 #[derive(Deserialize, Serialize)]
 pub(crate) struct Sequence {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub values: BTreeMap<String, String>,
     pub max_runtime: String,
     pub steps: Vec<StepSpec>,
 }
@@ -165,12 +167,16 @@ impl Sequence {
         };
         let now = now_ms();
         let deadline = now + model::runtime_ms(&self.max_runtime).map_err(Fault::Invalid)?;
-        let resolved_inputs = self
-            .steps
-            .iter()
-            .any(|step| step.condition.is_some() || step.routing.depends_on_outputs())
-            .then(|| serde_json::to_string(&inputs))
+        let value_sources = (!self.values.is_empty())
+            .then(|| serde_json::to_string(&self.values))
             .transpose()?;
+        let resolved_inputs = (value_sources.is_some()
+            || self
+                .steps
+                .iter()
+                .any(|step| step.condition.is_some() || step.routing.depends_on_outputs()))
+        .then(|| serde_json::to_string(&inputs))
+        .transpose()?;
         let mut steps = Vec::with_capacity(self.steps.len());
         let mut bytes = 0;
         let mut renderer = trigger.clone();
@@ -211,7 +217,7 @@ impl Sequence {
                 return Ok(Outcome::InvalidInput);
             }
             let (prompt, deferred) = if prepared.deferred() || step.condition.is_some() {
-                if steps.is_empty() && prepared.deferred() {
+                if steps.is_empty() && prepared.deferred() && value_sources.is_none() {
                     return Err(Fault::Internal);
                 }
                 (String::new(), Some(serde_json::to_string(&prepared)?))
@@ -250,7 +256,7 @@ impl Sequence {
         let (route, delivery) = manual_receipt_key(input);
         let receipt = id();
         let run = id();
-        let guarded = steps[0].condition.is_some();
+        let guarded = steps[0].deferred.is_some();
         let first = &steps[0].job;
         let until = first.until(now, deadline)?;
         tx.execute(
@@ -277,9 +283,9 @@ impl Sequence {
             "INSERT INTO project_run_workflows(run_id,org,project,version,workflow) VALUES(?1,?2,?3,?4,?5)",
             params![run,org,input.project,version,input.name])?;
         tx.execute(
-            "INSERT INTO project_run_sequences(run_id,position,deadline_ms,step_count,prompt_bytes,resolved_inputs)
-             VALUES(?1,0,?2,?3,?4,?5)",
-            params![run, deadline, steps.len() as i64, bytes as i64, resolved_inputs],
+            "INSERT INTO project_run_sequences(run_id,position,deadline_ms,step_count,prompt_bytes,resolved_inputs,value_sources)
+             VALUES(?1,0,?2,?3,?4,?5,?6)",
+            params![run, deadline, steps.len() as i64, bytes as i64, resolved_inputs, value_sources],
         )?;
         if !guarded {
             idle::register(tx, &run, &first.spec)?;
@@ -413,12 +419,12 @@ pub(in crate::store) fn finish(
     grants: &ProjectGrants,
     now: i64,
 ) -> Result<()> {
-    let (position, count, schema): (i64, i64, Option<String>) = tx.query_row(
-        "SELECT q.position,q.step_count,s.output_schema FROM project_run_sequences q
+    let (position, count, schema, values): (i64, i64, Option<String>, bool) = tx.query_row(
+        "SELECT q.position,q.step_count,s.output_schema,q.value_sources IS NOT NULL FROM project_run_sequences q
          JOIN project_run_steps s ON s.run_id=q.run_id AND s.position=q.position
          WHERE q.run_id=?1 AND s.state='active'",
         params![run],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?,r.get(3)?)),
     )?;
     let mut status = report.status.as_str();
     let mut result = None;
@@ -447,7 +453,7 @@ pub(in crate::store) fn finish(
     if status != "succeeded" {
         return skip_pending(tx, run);
     }
-    if position + 1 == count {
+    if position + 1 == count && !values {
         return Ok(());
     }
     advance(tx, run, org, grants, now, position + 1)
@@ -463,19 +469,31 @@ fn advance(
     now: i64,
     start: i64,
 ) -> Result<()> {
-    let (count, deadline, frozen, request): (i64, i64, Option<String>, Option<String>) = tx
-        .query_row(
-            "SELECT q.step_count,q.deadline_ms,q.resolved_inputs,
-                CASE WHEN q.resolved_inputs IS NOT NULL THEN e.request END
+    let (count, deadline, frozen, request, definitions) = tx.query_row(
+        "SELECT q.step_count,q.deadline_ms,q.resolved_inputs,
+                CASE WHEN q.resolved_inputs IS NOT NULL THEN e.request END,q.value_sources
          FROM project_run_sequences q JOIN runs r ON r.id=q.run_id
          JOIN receipts e ON e.id=r.receipt AND e.org=r.org
          WHERE q.run_id=?1 AND r.org=?2",
-            params![run, org],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-        )?;
-    if !(1..=16).contains(&count) || !(0..count).contains(&start) {
+        params![run, org],
+        |r| {
+            Ok((
+                r.get::<i64>(0)?,
+                r.get::<i64>(1)?,
+                r.get::<Option<String>>(2)?,
+                r.get::<Option<String>>(3)?,
+                r.get::<Option<String>>(4)?,
+            ))
+        },
+    )?;
+    if !(1..=16).contains(&count) || !(0..=count).contains(&start) {
         return Err(Fault::Internal);
     }
+    let definitions: BTreeMap<String, String> = definitions
+        .as_deref()
+        .map(serde_json::from_str)
+        .transpose()?
+        .unwrap_or_default();
     let inputs: Option<BTreeMap<&str, Value>> =
         frozen.as_deref().map(serde_json::from_str).transpose()?;
     let event: Option<Event> = request.as_deref().map(serde_json::from_str).transpose()?;
@@ -501,7 +519,13 @@ fn advance(
         if let Some(source) = condition {
             let inputs = inputs.as_ref().ok_or(Fault::Internal)?;
             let event = event.as_ref().ok_or(Fault::Internal)?;
-            match model::condition::evaluate(&source, inputs, event, &outputs) {
+            match model::condition::evaluate_with_values(
+                &source,
+                inputs,
+                event,
+                &outputs,
+                &definitions,
+            ) {
                 Ok(true) => {}
                 Ok(false) => {
                     transition(tx, run, position, "skipped")?;
@@ -571,8 +595,30 @@ fn advance(
             return Err(Fault::Internal);
         }
         if let Some(raw) = deferred {
-            let template = serde_json::from_str(&raw)?;
-            let Some(prompt) = resolve_prompt(tx, run, template, &outputs)? else {
+            let template: model::StepPrompt = serde_json::from_str(&raw)?;
+            let names = template.names();
+            let named = if names.is_empty() {
+                BTreeMap::new()
+            } else {
+                let Ok(named) = model::condition::project(
+                    names,
+                    inputs.as_ref().ok_or(Fault::Internal)?,
+                    event.as_ref().ok_or(Fault::Internal)?,
+                    &outputs,
+                    &definitions,
+                ) else {
+                    transition(tx, run, position, "failed")?;
+                    return fail_resolution(
+                        tx,
+                        org,
+                        run,
+                        now,
+                        "workflow value could not be resolved",
+                    );
+                };
+                named
+            };
+            let Some(prompt) = resolve_prompt(tx, run, template, &outputs, &named)? else {
                 transition(tx, run, position, "failed")?;
                 return fail_resolution(tx, org, run, now, "step prompt could not be resolved");
             };
@@ -619,6 +665,32 @@ fn advance(
         idle::register(tx, run, &step.spec)?;
         return audit(tx, org, "project_step_advanced", run, now);
     }
+    // Final values are an obligation even if no step consumed them.
+    if !definitions.is_empty() {
+        let Ok(values) = model::condition::project(
+            definitions.keys().map(String::as_str),
+            inputs.as_ref().ok_or(Fault::Internal)?,
+            event.as_ref().ok_or(Fault::Internal)?,
+            &outputs,
+            &definitions,
+        ) else {
+            return fail_resolution(
+                tx,
+                org,
+                run,
+                now,
+                "final workflow values could not be resolved",
+            );
+        };
+        tx.execute(
+            "UPDATE project_run_sequences SET final_values=?2 WHERE run_id=?1",
+            params![run, serde_json::to_string(&values)?],
+        )?;
+        audit(tx, org, "project_values_composed", run, now)?;
+    }
+    if start == count {
+        return Ok(());
+    }
     // A workflow can succeed without executing any of its candidate jobs.
     tx.execute(
         "UPDATE runs SET state='succeeded',status_changed_ms=?2 WHERE id=?1",
@@ -658,8 +730,9 @@ fn resolve_prompt(
     run: &str,
     template: model::StepPrompt,
     outputs: &BTreeMap<String, Value>,
+    named: &BTreeMap<String, Value>,
 ) -> Result<Option<String>> {
-    let Ok(prompt) = template.render(outputs) else {
+    let Ok(prompt) = template.render_with_values(outputs, named) else {
         return Ok(None);
     };
     if prompt.trim().is_empty() || prompt.contains('\0') {

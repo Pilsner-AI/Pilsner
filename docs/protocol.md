@@ -1304,6 +1304,14 @@ are not read. An all-skipped run succeeds with zero attempts. Its receipt
 replays like any other run. Activity exposes step IDs and states, including
 one guarded step, and omits conditional expressions and input values.
 
+Project workflows may define up to 64 named scalar expressions under
+`values` (64 KiB of source in total). A condition or prompt can refer to
+`values.name`. Hub checks the full dependency graph for cycles and checks
+each name again against the outputs preceding its use. Shared dependencies
+are evaluated once per projection. The final JSON object is limited to
+1 MiB. If any final value cannot be composed, Hub fails the run without
+publishing a partial object, even when all candidate jobs were skipped.
+
 A connector advertises `x-pilsner-project-binding: 1` on its authenticated
 claim. Only such a worker can receive a project job. Hub sends the
 operator-provided `expected_cwd` in the job, and the connector compares it

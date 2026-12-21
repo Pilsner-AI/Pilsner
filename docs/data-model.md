@@ -328,6 +328,13 @@ declarations and exact reachable pairs. On selection Hub writes the
 resolved binding, worker and ordinary specification before activating the
 job, in the same transaction. Existing fixed specifications remain valid.
 
+Hub schema 18 pins optional named expressions in
+`project_run_sequences.value_sources`. The run's original input values,
+receipt and earlier accepted outputs supply the evaluation context. The
+last successful transition writes the complete typed `final_values` object
+in the same transaction. A failed or incomplete sequence has no final
+projection. This data is private and does not enter the activity APIs.
+
 For graphical Git creation the operation row binds a workspace ID to the
 normalized request before touching Git. Its phase changes from reserved to
 created in the transaction publishing the workspace and its metadata. A

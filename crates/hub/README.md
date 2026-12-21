@@ -450,6 +450,25 @@ step has no outputs: reading one stops the run. If all steps are skipped,
 the run succeeds without starting an agent. Hub still checks the configured
 workers and their grants at admission.
 
+Define a reusable value at the workflow root to prefer an optional input
+over a classification result:
+
+~~~yaml
+inputs:
+  requested_area: {type: string}
+values:
+  selected: 'paseo.inputs.requested_area ?? steps.classify.outputs.area'
+  needs_search: "values.selected == 'search'"
+~~~
+
+In the example above, set `if: 'paseo.inputs.requested_area == null'` on
+`classify`. The later step can use `if: 'values.needs_search'` and
+`prompt: 'Investigate ${{ values.selected }}.'`. Chained names resolve
+against the original request and accepted step results. Inserted text
+is never reinterpreted as an expression. Hub rejects cycles and forward
+references, including indirect ones. Every declared value must resolve
+at completion, including on an all-skipped run.
+
 Named agents may set `model`, `mode` and `thinkingOptionId` alongside
 `provider`. Each queued job keeps the settings of its installed revision.
 For example, this agent requires a connector that allows Codex, the
