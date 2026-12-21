@@ -27,6 +27,10 @@ const latestAnswer = "Fixture reply: " + historyPrompts.at(-1);
 const followup = "Queue a paired **follow-up**";
 const followupAnswer = "Fixture reply: " + followup;
 const draft = "Do not submit this paired draft";
+const directoryTitles = Array.from({ length: 34 }, (_, i) =>
+  "Paired directory fixture " + String(i + 1).padStart(2, "0"));
+const DIRECTORY_LIMIT = 30;
+const LAST_PAGE_SIZE = directoryTitles.length + 1 - DIRECTORY_LIMIT;
 const agentFixture = fileURLToPath(new URL("../../../tests/sdk_agents_journey.py", import.meta.url));
 assert.ok(existsSync(agentFixture));
 const env = { PATH: "/usr/bin:/bin", HOME: root, TMPDIR: root, LANG: "C.UTF-8",
@@ -72,6 +76,15 @@ try {
     remote("send", remoteAgent.id, historyPrompt);
     assert.equal(remote("wait", remoteAgent.id, "--timeout", "20s").status, "idle");
   }
+  const directoryAgents = new Map();
+  for (const title of directoryTitles) {
+    const agent = remote("rpc", "agent.create", JSON.stringify({
+      workspaceId: fixtureWorkspace, provider: "codex", model: "fixture-model", title,
+    }));
+    assert.equal(agent.status, "idle");
+    directoryAgents.set(title, agent.id);
+  }
+  assert.equal(new Set(directoryAgents.values()).size, directoryTitles.length);
   const invitation = remote("daemon", "pair", "--scope", "observe").invitation;
   assert.ok(invitation.startsWith("pilsner-invite-v1."));
   const added = invoke(viewer, ["host", "add", "-", "--name", "fixture", "--label", "Assembly fixture"],
@@ -92,6 +105,7 @@ try {
   const routeCloses = [];
   const pairedSends = [];
   const timelineRequests = [];
+  const directoryRequests = [];
   const probeRequests = [];
   const mutations = [];
   const joins = [];
@@ -143,6 +157,10 @@ try {
       if (message?.type === "hosts.route.close.request") routeCloses.push(message.routeId);
       if (message?.type === "hosts.route.frame.request" && typeof message.data === "string") {
         const { message: inner } = JSON.parse(message.data);
+        if (inner?.type === "fetch_agents_request") {
+          directoryRequests.push({ scope: inner.scope, limit: inner.page?.limit,
+            cursor: inner.page?.cursor });
+        }
         if (inner?.type === "fetch_agent_timeline_request") {
           timelineRequests.push({
             agent: inner.agentId, direction: inner.direction, projection: inner.projection,
@@ -209,15 +227,38 @@ try {
   const reader = page.getByTestId("devices-paired-agent-reader");
   const transcript = page.getByTestId("devices-paired-agent-transcript");
   const agentButton = reader.getByRole("button", { name: agentTitle, exact: true });
+  const directoryButtons = reader.getByRole("button", {
+    name: /^(Remote read-only fixture|Paired directory fixture [0-9]{2})$/,
+  });
+  const nextAgents = reader.getByTestId("devices-paired-agents-next");
+  const previousAgents = reader.getByTestId("devices-paired-agents-previous");
+  async function moveDirectory(forward) {
+    const count = directoryRequests.length;
+    const reads = timelineRequests.length;
+    await (forward ? nextAgents : previousAgents).click();
+    await expect(directoryButtons).toHaveCount(forward ? LAST_PAGE_SIZE : DIRECTORY_LIMIT);
+    await expect(transcript).toHaveCount(0);
+    assert.equal(timelineRequests.length, reads, "Directory paging must not fetch a conversation");
+    assert.equal(directoryRequests.length, count + 1, "One click must request exactly one page");
+    const request = directoryRequests[count];
+    assert.equal(request.scope, "active");
+    assert.equal(request.limit, DIRECTORY_LIMIT);
+    assert.equal(Boolean(request.cursor), forward);
+  }
+  async function locatePrimary() {
+    if (await agentButton.count()) return;
+    await moveDirectory(await directoryButtons.count() === DIRECTORY_LIMIT);
+    await expect(agentButton).toBeVisible();
+  }
   const older = reader.getByTestId("devices-paired-agent-older");
   const newer = reader.getByTestId("devices-paired-agent-newer");
   const oldestReply = transcript.getByText(answer, { exact: true });
   const latestReply = transcript.getByText(latestAnswer, { exact: true });
-  function timelineSince(start, directions) {
+  function timelineSince(start, directions, expectedAgent = remoteAgent.id) {
     const requests = timelineRequests.slice(start);
     assert.deepEqual(requests.map(request => request.direction), directions);
     for (const request of requests) {
-      assert.equal(request.agent, remoteAgent.id);
+      assert.equal(request.agent, expectedAgent);
       assert.equal(request.projection, "projected");
       assert.equal(request.limit, 24);
       assert.equal(Boolean(request.cursor), request.direction !== "tail");
@@ -243,20 +284,34 @@ try {
     timelineSince(start, directions);
     return directions;
   }
-  async function readRemote(hostRow, canQueue = false) {
+  async function readRemote(hostRow, canQueue = false, browseDirectory = false) {
     const openCount = routeOpens.length;
     const reads = timelineRequests.length;
     await expect(agentButton).toHaveCount(0);
     await expect(transcript).toHaveCount(0);
     await hostRow.getByRole("button", { name: "View agents", exact: true }).click();
-    await expect(agentButton).toBeVisible({ timeout: 25000 });
+    await expect(directoryButtons).toHaveCount(DIRECTORY_LIMIT, { timeout: 25000 });
     assert.equal(routeOpens.length, openCount + 1);
     await expect(transcript).toHaveCount(0);
     timelineSince(reads, []);
+    if (browseDirectory) {
+      const first = await directoryButtons.allTextContents();
+      await moveDirectory(true);
+      const offPage = (await directoryButtons.allTextContents()).map(text => text.trim())
+        .find(title => directoryAgents.has(title));
+      assert.ok(offPage && !first.some(title => title.trim() === offPage), "Expected an off-page agent");
+      await reader.getByRole("button", { name: offPage, exact: true }).click();
+      await expect(transcript.getByText("No recent messages.", { exact: true })).toBeVisible();
+      timelineSince(reads, ["tail"], directoryAgents.get(offPage));
+      await moveDirectory(false);
+      assert.deepEqual(await directoryButtons.allTextContents(), first);
+    }
+    await locatePrimary();
+    const selected = timelineRequests.length;
     await agentButton.click();
     await expect(latestReply).toBeVisible({ timeout: 20000 });
     await expect(oldestReply).toHaveCount(0);
-    timelineSince(reads, ["tail"]);
+    timelineSince(selected, ["tail"]);
     assert.equal(routeOpens.length, openCount + 1, "Selecting an agent must reuse the open route");
     if (canQueue) {
       await expect(reader.getByRole("textbox", { name: "Message to queue", exact: true })).toBeVisible();
@@ -267,7 +322,7 @@ try {
   }
 
   assert.equal(routeRequests, 0, "Probing must never open a read route");
-  await readRemote(row);
+  await readRemote(row, false, true);
   const closeCount = routeCloses.length;
   await reader.getByRole("button", { name: "Close", exact: true }).click();
   await expect(reader).toHaveCount(0);
@@ -456,6 +511,23 @@ try {
   timelineSince(pagination, [...backward, ...returnPages, ...refreshPages, "tail"]);
   assert.equal(routeOpens.length, routeCount, "Paging must reuse the open route");
   assert.equal(pairedSends.length, 1, "Paging and refresh must not submit the draft");
+
+  const moveForward = await directoryButtons.count() === DIRECTORY_LIMIT;
+  const directoryNav = moveForward ? nextAgents : previousAgents;
+  const navBounds = await directoryNav.boundingBox();
+  assert.ok(navBounds && navBounds.x >= 0 && navBounds.x + navBounds.width <= 390,
+    "Agent directory navigation must fit the phone viewport");
+  await moveDirectory(moveForward);
+  await expect(composer).toHaveCount(0);
+  const alternate = (await directoryButtons.allTextContents()).map(text => text.trim())
+    .find(title => directoryAgents.has(title));
+  assert.ok(alternate, "Expected another agent on the other page");
+  const switchReads = timelineRequests.length;
+  await reader.getByRole("button", { name: alternate, exact: true }).click();
+  await expect(transcript.getByText("No recent messages.", { exact: true })).toBeVisible();
+  await expect(input).toHaveValue("");
+  timelineSince(switchReads, ["tail"], directoryAgents.get(alternate));
+  assert.equal(pairedSends.length, 1, "Switching to another page or agent must not send a prompt");
   await reader.getByRole("button", { name: "Close", exact: true }).click();
   await expect(reader).toHaveCount(0);
   await page.setViewportSize({ width: 1380, height: 900 });
@@ -476,7 +548,7 @@ try {
   assert.equal(routeOpens.length, 5);
   assert.deepEqual([...sockets], ["ws://" + endpoint.listen + "/ws"]);
   assert.deepEqual(errors, []);
-  console.log("PASS: Chromium Devices paged paired history explicitly, preserved a draft, and queued one follow-up.");
+  console.log("PASS: Chromium Devices paged paired agents and history without extra reads or sends.");
 } finally {
   try {
     await browser?.close();
