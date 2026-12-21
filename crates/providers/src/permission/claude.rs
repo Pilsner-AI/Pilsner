@@ -305,3 +305,202 @@ fn error_response(id: &Value, message: &str) -> Value {
 fn protocol(message: &'static str) -> ProviderError {
     ProviderError::Protocol(message.into())
 }
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::permission::{PermissionDecision, PermissionEvent, PermissionListener};
+    use std::time::Duration;
+    use tokio::sync::mpsc;
+
+    fn callback(id: &str, tool: &str, input: Value) -> Value {
+        json!({"type":"control_request","request_id":id,"request":{"subtype":"can_use_tool",
+            "tool_name":tool,"tool_use_id":format!("use-{id}"),"input":input,
+            "title":"PRIVATE-TITLE","blocked_path":"PRIVATE-PATH"}})
+    }
+
+    fn setup(duration: Duration) -> (Permissions, mpsc::Receiver<PermissionEvent>) {
+        let (tx, rx) = mpsc::channel(16);
+        (
+            Permissions::new(Some(PermissionListener::new(tx, duration))),
+            rx,
+        )
+    }
+
+    fn requested(rx: &mut mpsc::Receiver<PermissionEvent>) -> crate::PermissionRequest {
+        let PermissionEvent::Requested { request } = rx.try_recv().unwrap() else {
+            panic!("missing permission request");
+        };
+        request
+    }
+
+    #[tokio::test]
+    async fn explicit_answer_translates_headers_and_never_leaks_input_to_events() {
+        let (mut state, mut events) = setup(Duration::from_secs(1));
+        let input = json!({"questions":[
+            {"header":"Color", "question":"Which color?", "options":[{"label":"Blue","description":"PRIVATE-DESC"}]},
+            {"header":"Note", "question":"Any note?", "multiSelect":false}
+        ],"private":"PRIVATE-INPUT"});
+        let frame = callback("first", "AskUserQuestion", input.clone());
+        assert!(state.claude_control(&frame).unwrap().is_none());
+        let local = requested(&mut events);
+        assert!(local.tool().is_none() && local.accepts_input && local.accepts_message);
+        let serialized = serde_json::to_string(&local).unwrap();
+        assert!(
+            !serialized.contains("PRIVATE-")
+                && !serialized.contains("Which color?")
+                && !serialized.contains("use-first")
+        );
+        let Some(PermissionQuestions::Public(questions)) = &local.questions else {
+            panic!("missing public questions");
+        };
+        assert_eq!(
+            serde_json::to_value(&questions[0]).unwrap(),
+            json!({
+                "header":"Color","question":"Which color?","choices":["Blue"],"multiple":false
+            })
+        );
+        assert!(state.claude_control(&frame).unwrap().is_none() && events.try_recv().is_err());
+        for invalid in [
+            None,
+            Some(json!({"answers":{"Color":"Blue"}})),
+            Some(json!({"answers":{"Color":"Blue","Note":""}})),
+            Some(json!({"answers":{"Color":"Blue","Note":4}})),
+            Some(json!({"answers":{"Which color?":"Blue","Note":"green"}})),
+            Some(json!({"answers":{"Color":"Blue","Note":"green"},"questions":[]})),
+        ] {
+            assert!(matches!(
+                state.resolve(
+                    local.id,
+                    PermissionDecision::new(PermissionChoice::AllowOnce, invalid, None).unwrap()
+                ),
+                Err(ProviderError::InvalidPermissionAnswers)
+            ));
+        }
+        let input = json!({"answers":{"Color":"Blue","Note":"PRIVATE-ANSWER"}});
+        let settlement = state
+            .resolve(
+                local.id,
+                PermissionDecision::new(PermissionChoice::AllowOnce, Some(input), None).unwrap(),
+            )
+            .unwrap();
+        let answer = &settlement.frame["response"];
+        assert_eq!(answer["request_id"], "first");
+        assert_eq!(answer["subtype"], "success");
+        assert_eq!(answer["response"]["toolUseID"], "use-first");
+        assert_eq!(answer["response"]["behavior"], "allow");
+        assert_eq!(
+            answer["response"]["updatedInput"]["private"],
+            "PRIVATE-INPUT"
+        );
+        assert_eq!(
+            answer["response"]["updatedInput"]["answers"],
+            json!({"Which color?":"Blue","Any note?":"PRIVATE-ANSWER"})
+        );
+        settlement.delivered();
+        let settled = events.try_recv().unwrap();
+        assert!(
+            !serde_json::to_string(&settled)
+                .unwrap()
+                .contains("PRIVATE-")
+        );
+        assert!(state.claude_control(&frame).unwrap().is_none());
+        assert!(matches!(
+            state.resolve(local.id, PermissionChoice::Deny.into()),
+            Err(ProviderError::UnknownPermission)
+        ));
+    }
+
+    #[tokio::test]
+    async fn callbacks_withdraw_conflict_or_deny_without_forwarding_private_inputs() {
+        let (mut state, mut events) = setup(Duration::from_secs(1));
+        let first = callback("first", "Bash", json!({"command":"PRIVATE-COMMAND"}));
+        assert!(state.claude_control(&first).unwrap().is_none());
+        let local = requested(&mut events);
+        assert!(local.tool().is_none() && !local.accepts_input);
+        assert!(!serde_json::to_string(&local).unwrap().contains("PRIVATE-"));
+        let cancel = json!({"type":"control_cancel_request","request_id":"first"});
+        assert!(state.claude_control(&cancel).unwrap().is_none());
+        assert!(
+            matches!(events.try_recv().unwrap(), PermissionEvent::Resolved { resolution }
+                if resolution.id == local.id && resolution.reason == PermissionReason::Cancelled)
+        );
+        assert!(state.claude_control(&first).unwrap().is_none());
+
+        let first = callback("second", "Read", json!({"path":"PRIVATE-ONE"}));
+        assert!(state.claude_control(&first).unwrap().is_none());
+        let local = requested(&mut events);
+        let conflict = callback("second", "Read", json!({"path":"PRIVATE-TWO"}));
+        let refused = state.claude_control(&conflict).unwrap().unwrap();
+        assert_eq!(refused["response"]["subtype"], "error");
+        assert!(!refused.to_string().contains("PRIVATE-"));
+        assert!(matches!(
+            state.resolve(local.id, PermissionChoice::AllowOnce.into()),
+            Err(ProviderError::UnknownPermission)
+        ));
+
+        let protected = callback(
+            "protected",
+            "AskUserQuestion",
+            json!({"questions":[
+                {"header":"PRIVATE-HEADER","question":"PRIVATE-QUESTION","isSecret":true}
+            ]}),
+        );
+        assert!(state.claude_control(&protected).unwrap().is_none());
+        let _conflict_resolution = events.try_recv().unwrap();
+        let local = requested(&mut events);
+        assert_eq!(local.questions, Some(PermissionQuestions::Protected));
+        assert!(!local.choices.contains(&PermissionChoice::AllowOnce));
+        let settlement = state
+            .resolve(
+                local.id,
+                PermissionDecision::new(
+                    PermissionChoice::Deny,
+                    None,
+                    Some("Declined by operator".into()),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        assert_eq!(
+            settlement.frame["response"]["response"],
+            json!({
+                "behavior":"deny","toolUseID":"use-protected","message":"Declined by operator"
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn duplicate_question_headers_and_unavailable_listener_fail_closed() {
+        let (mut state, mut events) = setup(Duration::from_nanos(1));
+        let malformed = callback(
+            "ambiguous",
+            "AskUserQuestion",
+            json!({"questions":[
+                {"header":"Same","question":"One?"},{"header":"Same","question":"Two?"}
+            ]}),
+        );
+        assert_eq!(
+            state.claude_control(&malformed).unwrap().unwrap()["response"]["response"]["behavior"],
+            "deny"
+        );
+        assert!(events.try_recv().is_err());
+        let frame = callback("expires", "Read", json!({"path":"PRIVATE-PATH"}));
+        assert!(state.claude_control(&frame).unwrap().is_none());
+        let local = requested(&mut events);
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        let mut expired = state.expire();
+        assert_eq!(expired.len(), 1);
+        let settled = expired.pop().unwrap();
+        assert_eq!(settled.frame["response"]["response"]["behavior"], "deny");
+        settled.delivered();
+        assert!(
+            matches!(events.try_recv().unwrap(), PermissionEvent::Resolved { resolution }
+                if resolution.id == local.id && resolution.reason == PermissionReason::Timeout)
+        );
+        let mut unobserved = Permissions::new(None);
+        let denial = unobserved.claude_control(&frame).unwrap().unwrap();
+        assert_eq!(denial["response"]["response"]["behavior"], "deny");
+        assert!(!denial.to_string().contains("PRIVATE-"));
+        assert!(unobserved.claude_control(&frame).unwrap().is_none());
+    }
+}
