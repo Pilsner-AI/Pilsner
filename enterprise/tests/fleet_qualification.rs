@@ -3,13 +3,13 @@ use ed25519_dalek::{Signer, SigningKey};
 use pilsner_enterprise::{
     Domain,
     enrollment::{EnrollmentProof, MachineIdentity, enrollment_message},
-    fleet::{MachineProof, PolicyBundle},
+    fleet::{self, MachineProof, PolicyBundle},
     gate::{Action, ManagedRequest},
     http::{Management, Role, ScopedCredential},
     license::{LicenseTerms, LicenseVerifier},
     policy::{Decision, Effect, PolicyLease, PolicyVerifier, Rule},
     signed_envelope, signing_message,
-    store::Store,
+    store::{Store, StoreError},
 };
 use reqwest::{Client, Method, StatusCode};
 use serde::Serialize;
@@ -34,6 +34,10 @@ const ADMIN: &str = "synthetic-fleet-qualification-admin";
 const NOW: i64 = 2_000_000_000;
 const LEASE_END: i64 = NOW + 120;
 const LICENSE_END: i64 = NOW + 600;
+const ROTATED_AT: i64 = NOW + 1;
+const RECONNECTED_AT: i64 = LICENSE_END + 1;
+const ROTATED_LEASE_END: i64 = NOW + 720;
+const ROTATED_LICENSE_END: i64 = NOW + 900;
 
 struct Keys {
     license: SigningKey,
@@ -134,6 +138,11 @@ impl ManagementFixture {
     }
 
     async fn install_policy(&self, id: usize, revision: u64, keys: &Keys) {
+        let (issued_at, expires_at, effect) = if revision == 1 {
+            (NOW, LEASE_END, Effect::Allow)
+        } else {
+            (ROTATED_AT, ROTATED_LEASE_END, Effect::Deny)
+        };
         let lease = PolicyLease {
             schema: 1,
             organization_id: ORG.into(),
@@ -141,13 +150,13 @@ impl ManagementFixture {
             license_id: "fixture-license".into(),
             license_revision: revision,
             revision,
-            issued_at: NOW,
-            expires_at: LEASE_END,
+            issued_at,
+            expires_at,
             rules: vec![Rule {
                 subject: "fixture-user".into(),
                 action: "workspace_create".into(),
                 resource: "repo/fixture/workspace".into(),
-                effect: Effect::Allow,
+                effect,
             }],
             restrictions: vec![],
         };
@@ -171,6 +180,10 @@ impl ManagementFixture {
             code,
         )
         .await
+    }
+
+    async fn bundle(&self, id: usize, now: i64) -> PolicyBundle {
+        serde_json::from_value(self.fetch(id, id, now, StatusCode::OK).await).unwrap()
     }
 
     async fn stop(&mut self) {
@@ -202,14 +215,6 @@ fn envelope(domain: Domain, key: &SigningKey, terms: &impl Serialize) -> String 
     signed_envelope("fixture", &bytes, &signature.to_bytes()).unwrap()
 }
 
-async fn workload<T: Send + 'static, F, Fut>(phase: &str, each: F) -> Vec<T>
-where
-    F: Fn(usize) -> Fut + Send + Sync + 'static,
-    Fut: Future<Output = T> + Send + 'static,
-{
-    workload_count(phase, MACHINES, each).await
-}
-
 async fn workload_count<T: Send + 'static, F, Fut>(phase: &str, count: usize, each: F) -> Vec<T>
 where
     F: Fn(usize) -> Fut + Send + Sync + 'static,
@@ -218,7 +223,7 @@ where
     let start = Instant::now();
     let each = Arc::new(each);
     let mut tasks = JoinSet::new();
-    for lane in 0..CONCURRENCY {
+    for lane in 0..CONCURRENCY.min(count) {
         let each = each.clone();
         tasks.spawn(async move {
             let mut results = Vec::new();
@@ -305,16 +310,7 @@ async fn fleet_enrollment_latency() {
     .await;
 }
 
-fn host_policy(path: PathBuf, keys: &Keys, id: usize, bundle: &PolicyBundle) {
-    let machine = machine(id);
-    let host = keys.open(&path);
-    let installed = host
-        .reconcile_machine_policy(ORG, &machine, bundle, NOW)
-        .unwrap();
-    assert_eq!(installed.policy_revision, Some(1));
-    assert_eq!(installed.policy_expires_at, Some(LEASE_END));
-    drop(host);
-    let reopened = keys.open(&path);
+fn host_decision(host: &Store, machine: &str, now: i64) -> Decision {
     let request = ManagedRequest {
         subject: "fixture-user",
         groups: &BTreeSet::new(),
@@ -322,29 +318,112 @@ fn host_policy(path: PathBuf, keys: &Keys, id: usize, bundle: &PolicyBundle) {
         action: Action::WorkspaceCreate,
         resource: "repo/fixture/workspace",
     };
-    assert_eq!(
-        reopened
-            .evaluate_managed(ORG, &machine, &request, LEASE_END - 1)
-            .unwrap(),
-        Decision::Allow
-    );
-    assert_eq!(
-        reopened
-            .evaluate_managed(ORG, &machine, &request, LEASE_END)
-            .unwrap(),
-        Decision::LeaseUnavailable
-    );
-    assert_eq!(
-        reopened
-            .evaluate_managed(ORG, &machine, &request, LICENSE_END)
-            .unwrap(),
-        Decision::Community
+    host.evaluate_managed(ORG, machine, &request, now).unwrap()
+}
+
+fn assert_boundaries(
+    host: &Store,
+    machine: &str,
+    lease_end: i64,
+    license_end: i64,
+    active: Decision,
+) {
+    for (time, expected) in [
+        (lease_end - 1, active),
+        (lease_end, Decision::LeaseUnavailable),
+        (license_end - 1, Decision::LeaseUnavailable),
+        (license_end, Decision::Community),
+    ] {
+        assert_eq!(
+            host_decision(host, machine, time),
+            expected,
+            "{machine} at {time}"
+        );
+    }
+}
+
+fn host_path(dir: &Path, id: usize) -> PathBuf {
+    dir.join(format!("machine-{id}.sqlite"))
+}
+
+fn host_policy(path: PathBuf, keys: &Keys, id: usize, bundle: &PolicyBundle) {
+    let machine = machine(id);
+    let host = keys.open(&path);
+    let installed = host
+        .reconcile_machine_policy(ORG, &machine, bundle, NOW)
+        .unwrap();
+    assert_eq!(installed.license.revision, Some(1));
+    assert_eq!(installed.policy_revision, Some(1));
+    assert_eq!(installed.policy_expires_at, Some(LEASE_END));
+    drop(host);
+    assert_boundaries(
+        &keys.open(&path),
+        &machine,
+        LEASE_END,
+        LICENSE_END,
+        Decision::Allow,
     );
 }
 
+async fn refresh_cohort(
+    phase: &str,
+    api: &Arc<ManagementFixture>,
+    ids: Vec<usize>,
+    now: i64,
+    host_dir: &Arc<PathBuf>,
+    keys: &Arc<Keys>,
+) {
+    let (api, host_dir, keys) = (api.clone(), host_dir.clone(), keys.clone());
+    workload_count(phase, ids.len(), move |index| {
+        let id = ids[index];
+        let api = api.clone();
+        let keys = keys.clone();
+        let file = host_path(&host_dir, id);
+        async move {
+            let bundle = api.bundle(id, now).await;
+            tokio::task::spawn_blocking(move || {
+                let name = machine(id);
+                let host = keys.open(&file);
+                let status = host
+                    .reconcile_machine_policy(ORG, &name, &bundle, now)
+                    .unwrap();
+                assert_eq!(status.license.revision, Some(2), "{name}");
+                assert_eq!(status.policy_revision, Some(2), "{name}");
+                assert_eq!(status.policy_expires_at, Some(ROTATED_LEASE_END), "{name}");
+                drop(host);
+                let reopened = keys.open(&file);
+                assert_eq!(
+                    host_decision(&reopened, &name, now),
+                    Decision::Deny,
+                    "{name}"
+                );
+                assert_boundaries(
+                    &reopened,
+                    &name,
+                    ROTATED_LEASE_END,
+                    ROTATED_LICENSE_END,
+                    Decision::Deny,
+                );
+            })
+            .await
+            .unwrap();
+        }
+    })
+    .await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "opt-in: creates 1,000 temporary local stores and sends 4,000+ loopback requests"]
+#[ignore = "opt-in: creates 1,001 temporary host stores and exercises fleet redistribution"]
 async fn fleet_1000_distinct_enrolled_machines() {
+    assert_fleet_recovery(MACHINES).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn fleet_recovers_after_retirement_and_redistribution() {
+    assert_fleet_recovery(8).await;
+}
+
+async fn assert_fleet_recovery(count: usize) {
     let temp = tempfile::tempdir().unwrap();
     let begun = Instant::now();
     let db = temp.path().join("management.sqlite");
@@ -355,11 +434,11 @@ async fn fleet_1000_distinct_enrolled_machines() {
         policy: SigningKey::from_bytes(&[112; 32]),
     });
     assert_eq!(
-        (0..MACHINES)
+        (0..=count)
             .map(|id| machine_key(id).verifying_key().to_bytes())
             .collect::<BTreeSet<_>>()
             .len(),
-        MACHINES
+        count + 1
     );
     let central = Arc::new(ManagementFixture::start(keys.open(&db), NOW).await);
     let mut license = LicenseTerms {
@@ -369,21 +448,22 @@ async fn fleet_1000_distinct_enrolled_machines() {
         revision: 1,
         not_before: NOW,
         expires_at: LICENSE_END,
-        max_machines: MACHINES as u32,
-        machine_ids: (0..MACHINES).map(machine).collect(),
+        max_machines: count as u32,
+        machine_ids: (0..count).map(machine).collect(),
         revoked: false,
     };
+    let old_license = envelope(Domain::License, &keys.license, &license);
     central
         .send(
             &format!("{ROOT}/license"),
             Method::PUT,
-            json!({"signed":envelope(Domain::License, &keys.license, &license)}),
+            json!({"signed": old_license}),
             true,
             StatusCode::OK,
         )
         .await;
     let api = central.clone();
-    workload("mint and enroll", move |id| {
+    workload_count("mint and enroll", count, move |id| {
         let api = api.clone();
         async move {
             api.enroll(id).await;
@@ -392,7 +472,7 @@ async fn fleet_1000_distinct_enrolled_machines() {
     .await;
     let api = central.clone();
     let signer = keys.clone();
-    workload("install signed policies", move |id| {
+    workload_count("install signed policies", count, move |id| {
         let api = api.clone();
         let signer = signer.clone();
         async move {
@@ -401,16 +481,13 @@ async fn fleet_1000_distinct_enrolled_machines() {
     })
     .await;
     let api = central.clone();
-    let bundles = workload("authenticated machine fetch", move |id| {
+    let bundles = workload_count("authenticated machine fetch", count, move |id| {
         let api = api.clone();
-        async move {
-            serde_json::from_value::<PolicyBundle>(api.fetch(id, id, NOW, StatusCode::OK).await)
-                .unwrap()
-        }
+        async move { api.bundle(id, NOW).await }
     })
     .await;
     central.fetch(0, 1, NOW, StatusCode::UNAUTHORIZED).await;
-    let outside = format!("{ROOT}/machines/{}/enrollment", machine(MACHINES));
+    let outside = format!("{ROOT}/machines/{}/enrollment", machine(count));
     central
         .send(
             &outside,
@@ -422,7 +499,7 @@ async fn fleet_1000_distinct_enrolled_machines() {
         .await;
     let mut too_many = license.clone();
     too_many.revision = 2;
-    too_many.machine_ids.insert(machine(MACHINES));
+    too_many.machine_ids.insert(machine(count));
     central
         .send(
             &format!("{ROOT}/license"),
@@ -437,27 +514,33 @@ async fn fleet_1000_distinct_enrolled_machines() {
     drop(central);
 
     let bundles = Arc::new(bundles);
-    let local_signers = keys.clone();
-    workload("offline install, restart, and expiry checks", move |id| {
-        let bundles = bundles.clone();
-        let keys = local_signers.clone();
-        let file = host_dir.join(format!("machine-{id}.sqlite"));
-        async move {
-            tokio::task::spawn_blocking(move || host_policy(file, &keys, id, &bundles[id]))
-                .await
-                .unwrap();
-        }
-    })
+    let (local_signers, local_dir, original) = (keys.clone(), host_dir.clone(), bundles.clone());
+    workload_count(
+        "offline install, restart, and expiry checks",
+        count,
+        move |id| {
+            let bundles = original.clone();
+            let keys = local_signers.clone();
+            let file = host_path(&local_dir, id);
+            async move {
+                tokio::task::spawn_blocking(move || host_policy(file, &keys, id, &bundles[id]))
+                    .await
+                    .unwrap();
+            }
+        },
+    )
     .await;
 
-    let replacement = Instant::now();
-    let central = ManagementFixture::start(keys.open(&db), NOW + 1).await;
-    let survivor: PolicyBundle =
-        serde_json::from_value(central.fetch(1, 1, NOW + 1, StatusCode::OK).await).unwrap();
-    assert!(survivor.signed_policy.is_some());
+    let recovery = Instant::now();
+    let central = Arc::new(ManagementFixture::start(keys.open(&db), ROTATED_AT).await);
+    assert_eq!(
+        central.bundle(1, ROTATED_AT).await.signed_policy,
+        bundles[1].signed_policy
+    );
     license.revision = 2;
+    license.expires_at = ROTATED_LICENSE_END;
     assert!(license.machine_ids.remove(&machine(0)));
-    assert!(license.machine_ids.insert(machine(MACHINES)));
+    assert!(license.machine_ids.insert(machine(count)));
     central
         .send(
             &format!("{ROOT}/license"),
@@ -467,29 +550,170 @@ async fn fleet_1000_distinct_enrolled_machines() {
             StatusCode::OK,
         )
         .await;
-    central.fetch(0, 0, NOW + 1, StatusCode::UNAUTHORIZED).await;
-    let survivor: PolicyBundle =
-        serde_json::from_value(central.fetch(1, 1, NOW + 1, StatusCode::OK).await).unwrap();
-    assert!(survivor.signed_policy.is_none());
-    central.enroll(MACHINES).await;
-    central.install_policy(MACHINES, 2, &keys).await;
-    let bundle: PolicyBundle = serde_json::from_value(
-        central
-            .fetch(MACHINES, MACHINES, NOW + 1, StatusCode::OK)
-            .await,
+    central
+        .fetch(0, 0, ROTATED_AT, StatusCode::UNAUTHORIZED)
+        .await;
+    central
+        .send(
+            &format!("{ROOT}/license"),
+            Method::PUT,
+            json!({"signed":old_license}),
+            true,
+            StatusCode::CONFLICT,
+        )
+        .await;
+    central.enroll(count).await;
+    central
+        .send(
+            &outside,
+            Method::POST,
+            json!({"seconds":300}),
+            true,
+            StatusCode::CONFLICT,
+        )
+        .await;
+    central
+        .fetch(count, 0, ROTATED_AT, StatusCode::UNAUTHORIZED)
+        .await;
+
+    let delayed = vec![1, count / 2, count - 1];
+    let immediate: Vec<_> = (1..count).filter(|id| !delayed.contains(id)).collect();
+    let (api, local_dir, local_keys, ids) = (
+        central.clone(),
+        host_dir.clone(),
+        keys.clone(),
+        immediate.clone(),
+    );
+    workload_count(
+        "license-only refresh, immediate survivors",
+        ids.len(),
+        move |i| {
+            let id = ids[i];
+            let (api, keys, file) = (api.clone(), local_keys.clone(), host_path(&local_dir, id));
+            async move {
+                let bundle = api.bundle(id, ROTATED_AT).await;
+                assert!(
+                    bundle.signed_policy.is_none(),
+                    "{} received its stale lease",
+                    machine(id)
+                );
+                tokio::task::spawn_blocking(move || {
+                    let name = machine(id);
+                    let host = keys.open(&file);
+                    let installed = host
+                        .reconcile_machine_policy(ORG, &name, &bundle, ROTATED_AT)
+                        .unwrap();
+                    assert_eq!(installed.license.revision, Some(2), "{name}");
+                    assert_eq!(installed.policy_revision, None, "{name}");
+                    assert_eq!(
+                        host_decision(&host, &name, ROTATED_AT),
+                        Decision::LeaseUnavailable,
+                        "{name}"
+                    );
+                })
+                .await
+                .unwrap();
+            }
+        },
     )
-    .unwrap();
-    let replaced = keys.open(&temp.path().join("replacement.sqlite"));
+    .await;
+
+    let (api, policy_keys) = (central.clone(), keys.clone());
+    workload_count("distribute revision 2 policies", count, move |index| {
+        let (api, keys) = (api.clone(), policy_keys.clone());
+        async move {
+            api.install_policy(index + 1, 2, &keys).await;
+        }
+    })
+    .await;
+
+    let probe = immediate[0];
+    let mut ready = immediate;
+    ready.push(count);
+    refresh_cohort(
+        "refresh immediate survivors and replacement",
+        &central,
+        ready,
+        ROTATED_AT,
+        &host_dir,
+        &keys,
+    )
+    .await;
+
+    let revised = central.bundle(probe, ROTATED_AT).await;
+    let name = machine(probe);
+    let refreshed = keys.open(&host_path(&host_dir, probe));
+    assert!(matches!(
+        refreshed.reconcile_machine_policy(ORG, &name, &bundles[probe], ROTATED_AT),
+        Err(StoreError::RevisionConflict)
+    ));
+    let stale_policy = PolicyBundle {
+        signed_license: revised.signed_license,
+        signed_policy: bundles[probe].signed_policy.clone(),
+    };
+    assert!(matches!(
+        refreshed.reconcile_machine_policy(ORG, &name, &stale_policy, ROTATED_AT),
+        Err(StoreError::LeaseOutOfBounds)
+    ));
     assert_eq!(
-        replaced
-            .reconcile_machine_policy(ORG, &machine(MACHINES), &bundle, NOW + 1)
+        refreshed
+            .license_status(ORG, &name, ROTATED_AT)
             .unwrap()
-            .policy_revision,
+            .revision,
         Some(2)
     );
+    assert_eq!(host_decision(&refreshed, &name, ROTATED_AT), Decision::Deny);
+
+    // These hosts never received revision 2 before the listener went down.
+    let mut central = Arc::try_unwrap(central).ok().unwrap();
+    central.stop().await;
+    for &id in &delayed {
+        let name = machine(id);
+        assert!(
+            fleet::fetch(&central.url, ORG, &name, &machine_key(id), RECONNECTED_AT)
+                .await
+                .is_err()
+        );
+        let host = keys.open(&host_path(&host_dir, id));
+        assert_eq!(
+            host.license_status(ORG, &name, ROTATED_AT)
+                .unwrap()
+                .revision,
+            Some(1)
+        );
+        assert_boundaries(&host, &name, LEASE_END, LICENSE_END, Decision::Allow);
+    }
+    drop(central);
+    let central = Arc::new(ManagementFixture::start(keys.open(&db), RECONNECTED_AT).await);
+    refresh_cohort(
+        "reconnect delayed survivors",
+        &central,
+        delayed,
+        RECONNECTED_AT,
+        &host_dir,
+        &keys,
+    )
+    .await;
+    central
+        .fetch(0, 0, RECONNECTED_AT, StatusCode::UNAUTHORIZED)
+        .await;
+
+    let db = rusqlite::Connection::open(&db).unwrap();
+    let enrolled = db
+        .prepare("SELECT machine_id FROM machines WHERE organization_id = ?1 ORDER BY machine_id")
+        .unwrap()
+        .query_map([ORG], |row| row.get::<_, String>(0))
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(
+        enrolled,
+        license.machine_ids.into_iter().collect::<Vec<_>>()
+    );
+    assert_eq!(enrolled.len(), count);
     eprintln!(
-        "restart and sampled retirement/replacement: {:.2}s; total wall: {:.2}s",
-        replacement.elapsed().as_secs_f64(),
+        "restart and fleet recovery: {:.2}s; total wall: {:.2}s",
+        recovery.elapsed().as_secs_f64(),
         begun.elapsed().as_secs_f64()
     );
 }
