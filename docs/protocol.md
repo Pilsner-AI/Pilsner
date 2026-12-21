@@ -1356,6 +1356,22 @@ it is not a place for passwords.
 
 ## Registered destinations
 
+On private Unix loopback listeners, a local owner or owner-bound desktop
+ticket can negotiate `pilsnerPairedHosts`. The public SDK exposes
+`client.hosts.list()`, `observe()`, `update(registrationId, patch)` and
+`remove(registrationId)`. Get the opaque registration ID from the current
+directory. Re-pairing invalidates earlier IDs. The patch accepts `label`
+(null clears), a complete replacement `metadata` map and `enabled`. Changes
+are atomic. Connection and identity replacement require an invitation via
+the CLI. Removing a local registration does not revoke a remote grant.
+
+The host rechecks directory access at delivery and checks the stored server
+ID before committing a change. Observation is per socket, limited to four
+streams, with a one-second poll for external updates while observed. An
+unavailable or revoked observation closes the socket for reconciliation.
+Last contact is a timestamp, not a persistent connection. Devices does not
+open a route. This capability grants neither `connectedHosts` nor multiplexing.
+
 Use `pilsner host pair --name DEVICE --label DESTINATION` with the invitation
 on stdin. The granting host sees the device name; the destination label is
 local. To rename or remove the label use `pilsner host label ID LABEL` or

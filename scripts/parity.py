@@ -48,6 +48,7 @@ def discover(base, previous):
         ("WIRE", p/"packages/protocol/src/messages.ts", r'type: z.literal\("([^"]+)"\)', "protocol", "Cross-version codec roundtrip"),
         ("WIRE", p/"packages/protocol/src/messages.ts", r'(?:agentSkillsRequest|agentSkillsStatusResponse|pluginIdRequest|pluginActionResponse)\(\s*"([^"]+)"', "protocol", "Cross-version codec roundtrip"),
         ("WIRE", p/"packages/protocol/src/tunnels.ts", r'type: z.literal\("([^"]+)"\)', "protocol", "Cross-version codec roundtrip"),
+        ("WIRE", p/"packages/protocol/src/hosts.ts", r'type: z.literal\("([^"]+)"\)', "protocol", "Host directory, owned observation and routed connection contracts"),
         ("CAP", p/"packages/protocol/src/client-capabilities.ts", r'^\s+\w+: "([^"]+)"', "transport", "Old and new handshake"),
         ("TOOL", p/"packages/server/src/server/agent/tools/paseo-tools.ts", r'registerTool\(\s*"([^"]+)"', "mcp", "MCP list, scoped call and denied call"),
         ("BUNDLE", p/"packages/server/src/server/plugins/builtin/index.ts", r'^  "([^"]+)",', "providers/workspaces", "First-party path with plugin loading disabled"),

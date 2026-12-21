@@ -19,13 +19,16 @@ streaming, history or rewinds.
 ## Running contract checks
 
 Build the public client with `npm --prefix apps/workspace run build:client`.
-Run each of `tests/sdk_{agents,config,projects,providers,terminals}_journey.py`
+Run each of `tests/sdk_{agents,background,config,hosts,projects,providers,terminals}_journey.py`
 with the current CLI and `apps/workspace/packages/client/dist/index.js`.
 These use an isolated Rust host and synthetic credentials or providers.
 The provider fixture verifies explicit refusal of unsupported tool policies;
 it does not verify automatic approvals. The terminal fixture checks the
 public handle and uses the internal client for resize and live bytes.
 The CLI allows terminal creation only inside the selected workspace.
+The host fixture requires a sibling pilsner-relay executable. The directory
+is scoped to saved Pilsner pairings; unrestricted host addition, arbitrary
+connection updates and forwarded WebSocket channels are still outstanding.
 Tests with the frozen packages are separate from these direct SDK checks.
 
 The supervised local host contract requires an explicit empty cleanup

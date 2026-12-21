@@ -7,6 +7,10 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
+| M2.13, M4.10 Tool policies | In progress | Coordinator, domain, providers and SDK workers | Persist policy with creation; confirm exact identity, deny, ask, child isolation, policy authority and restart with synthetic providers. |
+| M9.10 Community export 86 | Verified locally | Coordinator | 84251015: 846 Rust tests passed, 24 ignored, 124 offline journeys, 28 manifests, 6,998 files. See community-86-84251015.log. |
+| M4.04, M4.10 Paired host directory | Verified locally | Coordinator, registry, UI and SDK workers | CLI pairing, private grants, stale IDs, SDK edits and subscriptions, revocation and Chromium Devices passed. See paired-hosts-integrated-88-02.log. Remote routes remain separate. |
+| M4.10 Background discovery and provider refresh | Verified locally | Coordinator and SDK workers | Default, scoped, live and restart behavior; refresh validation, policy errors, stale replies and same-socket heartbeat. Both SDKs on creation. See background-refresh-integrated-87-01.log. |
 | M3.05 Oversized recovery | Verified locally | Client worker | A 4,203-row turn recovered in Chromium with cursor retained, more history available and a subsequent reply shown once across reload (e7babbad). |
 | M4.10 Public SDK consumers | Verified locally | Coordinator and SDK workers | Five real-daemon journeys including whole turns, provider failures, terminal reconnect and final output. See sdk-consumers-86-01.log. Background and policy gaps tracked separately. |
 | M4.06 Relay attachment and bounds | Verified locally | Coordinator and relay workers | 14 tests including routing, attachment recovery, stale control, budgets and frozen vectors; strict Clippy. See relay-routes-85-01.log. |

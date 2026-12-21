@@ -5,6 +5,28 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+The independent Community export at 84251015 passed 846 Rust tests (24
+ignored), all 124 offline journeys, 28 manifests and an exact set of 6,998
+files. See community-86-84251015.log. Later work is outside that snapshot.
+
+The SDK created background workspaces and standalone background helpers,
+checked default and scoped observations, and replayed a combined creation
+after a real daemon restart with exactly one initial reply. Provider refresh
+now validates admission before acknowledging discovery. Reads and refreshes
+denied by policy receive redacted, correlated errors. A gated provider still
+allowed a same-socket ping. Both pinned creation clients, policy tests and
+strict Clippy passed (background-refresh-integrated-87-01.log).
+
+The current SDK and Chromium Devices used the local owner's saved pairings
+without establishing a remote route. Tests covered independent observers,
+CLI edits, replacing a pairing, stale registration refusal, disabling,
+scope denial and revoking an active observation. Re-pair of a disabled
+registration was correctly refused; the fixture now first re-enables it.
+The final run included 14 host-links tests, both daemon policy tests,
+MCP, the two pinned pairing clients and strict Clippy. See
+paired-hosts-integrated-88-02.log. All 478 client tests, type checking and
+the web build passed (paired-hosts-web-88-01.log).
+
 GitHub Actions 50759746927 at e81e4601 passed all ten jobs including the
 previously failing browser contract. Export 78 at c759a21 had three terminal
 readiness timeouts on its first run. Both focused and complete unchanged

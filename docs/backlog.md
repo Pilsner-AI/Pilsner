@@ -162,7 +162,7 @@ workspaces. Confirming a saved selection never interrupts live work. Review
 retention of local confirmation records, larger selections, managed authority
 and installed desktop/mobile confirmation flows.
 
-SDK: exercise connected host administration, parent and background creation,
+SDK: exercise routed host administration, authenticated parent creation,
 tool-policy evaluation, agent permissions and the remaining workspace methods.
 The host currently refuses unsupported tool-policy behavior. Test configuration
 against live IPv6 loopback and more provider catalog failure paths. Qualify
@@ -171,7 +171,9 @@ relay failover separately from the single-node attachment timeout and sync.
 Paired hosts: qualify live remote grants, upstream descriptor compatibility,
 explicit connection replacement and recovery after a lost remote grant reply.
 Local add uses only an authenticated invitation. Inspect, update, disable,
-enable and removal operate on existing registrations.
+enable and removal operate on existing registrations. The owner SDK and
+Devices view now read these registrations on Unix. Qualify native Windows
+storage protection, remote execution channels and routed SDK clients separately.
 
 Usage: qualify the native Codex, Copilot and Cursor requests against dedicated
 vendor test accounts. These adapters accept explicit host token variables;
