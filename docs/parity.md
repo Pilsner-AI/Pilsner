@@ -250,6 +250,11 @@ journals, and an all-skipped success with no extra provider calls.
 Both enumerated output values select the expected model. A skipped
 producer cannot supply a route; a false consumer condition skips that
 lookup. The HTTP fixtures include candidate revocation before selection.
+The same two-worker fixture runs once with direct output selectors and
+again with a named fallback and an alias for the paired agent. It changes
+the operator grant before completion, rejects a hidden prompt reference
+and checks explicit input precedence after reopening the store. A single
+computed step needs only the selected worker to be online.
 Named-value checks include indirect self and forward references, cyclic
 declarations, input fallback, first-prompt expansion, chained multiline
 substitutions, and exact result storage on both database backends. They

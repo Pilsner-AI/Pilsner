@@ -233,10 +233,11 @@ referenced prompt files and Hub resolves them at deployment.
 Typed inputs and interactive discovery are available for project prompts.
 Direct references and bounded concatenations of finite choices can select
 a complete named agent or registered environment. Routing also supports
-required prior boolean and enumerated or constant string fields. General
-computed selectors and unbounded outputs remain unsupported. Direct
+required prior boolean and enumerated or constant string fields. Bounded
+expressions can share a named choice across environment and agent. Keep
+unbounded strings, context and manual prompt text out of authority. Direct
 previous-step fields work in prompts and scalar step conditions. Complete
-upstream finish_execution MCP parity, richer schemas, computed route expressions, external
+upstream finish_execution MCP parity, richer schemas, inline prompt expressions, external
 catalog synchronization, live daemon validation and the remaining project
 lifecycle. Integration metadata currently comes from the operator, not
 provider OAuth discovery. Qualify Hub login, logout and trigger export on

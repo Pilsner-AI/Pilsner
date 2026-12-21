@@ -5,6 +5,14 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Hub computed routing passed 112 local tests, both connector journeys,
+Chromium at two widths and strict Clippy. The extended HTTP test passed
+SQLite and all 29 isolated PostgreSQL cases passed. Both direct and
+aliased nested selectors kept the worker and provider paired across
+restart, refusal of a changed report and withdrawal of a candidate grant.
+Input-only selection needed only the chosen worker online. See
+hub-computed-105-{01,02}.log and hub-computed-postgres-105-01.log.
+
 Hub schema 18 passed 106 local Hub tests, both connector journeys,
 Chromium, strict Clippy and all 29 isolated PostgreSQL cases. The database
 fixtures checked typed final values directly, including a first-step value

@@ -377,7 +377,7 @@ steps:
 
 You can compose names with literal text and more than one reference, for
 example `runner-${{ paseo.inputs.stage }}-${{ paseo.inputs.region }}`.
-Each referenced input must be required or have a default, and must provide
+Each directly referenced input must be required or have a default, and must provide
 at most 16 distinct string choices. Literal text and choices may contain
 lowercase ASCII letters, digits, underscores and hyphens. Each expansion
 must be a valid, declared name of at most 64 bytes. A selector is limited
@@ -468,6 +468,23 @@ against the original request and accepted step results. Inserted text
 is never reinterpreted as an expression. Hub rejects cycles and forward
 references, including indirect ones. Every declared value must resolve
 at completion, including on an all-skipped run.
+
+To route work by the selected area, restrict the optional input above to
+`{type: string, choices: [search, maps]}` and declare the corresponding
+environments and agents in the project. In the later step use:
+
+~~~yaml
+    environment: 'team-${{ values.selected }}'
+    agent: 'review-${{ values.selected }}'
+~~~
+
+Hub checks `team-search` with `review-search`, and `team-maps` with
+`review-maps`. It never treats those names as interchangeable. A selector
+may also use the expression directly. Every branch must use finite choices
+or booleans, even when an input normally supplies the answer. Prompt text
+and context cannot choose a worker. A missing result fails the step if
+the fallback reads it. If all choices come from inputs, only the selected
+worker must be online when the run starts.
 
 Named agents may set `model`, `mode` and `thinkingOptionId` alongside
 `provider`. Each queued job keeps the settings of its installed revision.

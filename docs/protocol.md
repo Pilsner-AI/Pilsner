@@ -1294,6 +1294,16 @@ boolean and enumerated or constant string fields provide finite choices.
 Hub stores correlated environment/agent pairs and checks the exact worker
 and grant again at selection. A returned value can never add a grant.
 
+Computed selectors can use named expressions, finite string choices and
+booleans. An optional input without a default adds a null choice. The
+compiler follows aliases and checks all branches, including the right
+operand of a fallback. It rejects prompt text, context, numbers, unbounded
+fields and undeclared destinations. Both selectors share the same input
+and output assignments (at most 16 distinct dependencies, 256 assignments
+and 32,768 expression-node visits across assignments). A missing stored
+pair set authorizes no computed route. Input-only expressions select the
+worker at admission. Output dependencies pin all candidates until selection.
+
 Manual workflow steps can set `if` to an expression string. Only declared
 inputs, the manual prompt and context, and earlier schema-declared outputs
 are addressable. Both the raw expression and the `${{ ... }}` form are

@@ -2294,6 +2294,11 @@ steps:
 "#;
 
 async fn assert_output_project_routing(open: impl Fn() -> Store) {
+    assert_route_bindings(&open, false).await;
+    assert_route_bindings(&open, true).await;
+}
+
+async fn assert_route_bindings(open: impl Fn() -> Store, computed: bool) {
     const VALIDATE: &str = "/api/v1/configurations/validate";
     const ARCHIVE: &str = "ws_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
     const CAPS: &[&str] = &[PROJECT_BINDING, "x-pilsner-step-output"];
@@ -2345,17 +2350,50 @@ async fn assert_output_project_routing(open: impl Fn() -> Store) {
         .replace("  archive:", "  vault:")
         .replace("  default:", "  agent-runner:")
         .replace("  reviewer:", "  agent-vault:");
-    let (header, steps) = OUTPUT_ROUTE_FLOW.split_once("  - id: choose\n").unwrap();
+    let flow = if computed {
+        OUTPUT_ROUTE_FLOW
+            .replace(
+                "steps.choose.outputs.target.route }}'",
+                "values.destination }}'",
+            )
+            .replace(
+                "agent-${{ values.destination }}",
+                "agent-${{ values.alias }}",
+            )
+            .replace(
+                "steps:\n",
+                r#"inputs:
+  target: {type: string, choices: [runner, vault]}
+values:
+  destination: 'paseo.inputs.target ?? steps.choose.outputs.target.route'
+  alias: 'values.destination'
+steps:
+"#,
+            )
+    } else {
+        OUTPUT_ROUTE_FLOW.into()
+    };
+    let (header, steps) = flow.split_once("  - id: choose\n").unwrap();
     let (producer, consumer) = steps.split_once("  - id: work\n").unwrap();
     let invalid = [
-        OUTPUT_ROUTE_FLOW.replace("[runner, vault]", "[runner, vault, unknown]"),
-        OUTPUT_ROUTE_FLOW.replace(", enum: [runner, vault]", ""),
-        OUTPUT_ROUTE_FLOW.replace("required: [route]", "required: []"),
-        OUTPUT_ROUTE_FLOW.replace("required: [target]", "required: []"),
-        OUTPUT_ROUTE_FLOW.replace("outputs.target.route", "outputs.target.unknown"),
+        flow.replace("[runner, vault]", "[runner, vault, unknown]"),
+        flow.replace(", enum: [runner, vault]", ""),
+        flow.replace("required: [route]", "required: []"),
+        flow.replace("required: [target]", "required: []"),
+        flow.replace("outputs.target.route", "outputs.target.unknown"),
         format!("{header}  - id: work\n{consumer}  - id: choose\n{producer}"),
     ];
     let first_app = app("claude");
+    if computed {
+        let hidden = flow.replace("values.alias }}", "values.alias ?? paseo.prompt }}");
+        for path in [VALIDATE, INSTALL] {
+            expect_error(
+                request(&first_app, path, &configure, Some(bundle(&hub, &hidden))).await,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "invalid_configuration",
+            );
+        }
+    }
     for route in [VALIDATE, INSTALL] {
         for flow in &invalid {
             let result = request(&first_app, route, &configure, Some(bundle(&hub, flow))).await;
@@ -2365,13 +2403,7 @@ async fn assert_output_project_routing(open: impl Fn() -> Store) {
     // Each environment permits only its paired provider. Cross-product validation
     // would refuse this otherwise valid configuration.
     let revision = install_reply(
-        request(
-            &first_app,
-            INSTALL,
-            &configure,
-            Some(bundle(&hub, OUTPUT_ROUTE_FLOW)),
-        )
-        .await,
+        request(&first_app, INSTALL, &configure, Some(bundle(&hub, &flow))).await,
         1,
     );
     assert!(claim_with(&first_app, &primary, CAPS).await.is_none());
@@ -2480,6 +2512,32 @@ async fn assert_output_project_routing(open: impl Fn() -> Store) {
         assert_eq!(replayed.1["workflowStatus"], "failed");
     }
 
+    if computed {
+        let mut body = manual(&revision["versionId"], "computed-override");
+        body["input"] = json!({"target":"runner"});
+        let admitted = request(&restarted, MANUAL, &dispatch, Some(body.clone())).await;
+        assert_eq!(admitted.0, StatusCode::OK, "{:?}", admitted.1);
+        let first = claim_with(&restarted, &primary, CAPS).await.unwrap();
+        let reopened = app("claude");
+        assert_eq!(
+            worker_report(&reopened, &primary, &first.run_id, success(&first, "vault")).await,
+            StatusCode::NO_CONTENT
+        );
+        assert!(claim_with(&reopened, &secondary, CAPS).await.is_none());
+        let job = claim_with(&reopened, &primary, CAPS).await.unwrap();
+        assert_eq!(job.workspace, WORKSPACE);
+        assert_eq!(job.agent.provider, "codex");
+        assert_eq!(job.agent.model.as_deref(), Some("fixture-v1"));
+        assert_eq!(job.prompt, "Process the chosen destination");
+        assert_eq!(
+            report(&reopened, &primary, &job, "succeeded").await,
+            StatusCode::NO_CONTENT
+        );
+        let replayed = request(&reopened, MANUAL, &dispatch, Some(body)).await;
+        same_sequence_receipt(&replayed.1, &admitted.1);
+        assert_eq!(replayed.1["workflowStatus"], "succeeded");
+    }
+
     // runner is both the current worker and the first (sorted) candidate.
     // Losing the other candidate must still retire the current lease, even
     // if the result later names the remaining, authorized environment.
@@ -2500,6 +2558,50 @@ async fn assert_output_project_routing(open: impl Fn() -> Store) {
         )
         .await,
         StatusCode::CONFLICT
+    );
+    assert!(claim_with(&restarted, &primary, CAPS).await.is_none());
+    if !computed {
+        return;
+    }
+
+    // A single input-only expression has no named values or prior outputs.
+    // It selects the live worker immediately even with the other one revoked.
+    let single = r#"
+name: deploy
+on: manual.run
+inputs:
+  target: {type: string, choices: [runner, vault]}
+steps:
+  - id: work
+    environment: '${{ paseo.inputs.target ?? "runner" }}'
+    agent: 'agent-${{ paseo.inputs.target ?? "runner" }}'
+    prompt: Check the chosen destination
+"#;
+    let revision = install_reply(
+        request(&restarted, INSTALL, &configure, Some(bundle(&hub, single))).await,
+        2,
+    );
+    let body = manual(&revision["versionId"], "computed-single");
+    let admitted = request(&restarted, MANUAL, &dispatch, Some(body.clone())).await;
+    assert_eq!(admitted.0, StatusCode::OK, "{:?}", admitted.1);
+    assert_eq!(admitted.1["workflowStatus"], "running");
+    let job = claim_with(&restarted, &primary, CAPS).await.unwrap();
+    assert_eq!(job.agent.provider, "codex");
+    assert_eq!(job.workspace, WORKSPACE);
+    assert_eq!(job.prompt, "Check the chosen destination");
+    assert_eq!(
+        report(&restarted, &primary, &job, "succeeded").await,
+        StatusCode::NO_CONTENT
+    );
+    let replayed = request(&restarted, MANUAL, &dispatch, Some(body)).await;
+    same_sequence_receipt(&replayed.1, &admitted.1);
+    assert_eq!(replayed.1["workflowStatus"], "succeeded");
+    let mut blocked = manual(&revision["versionId"], "computed-single-offline");
+    blocked["input"] = json!({"target":"vault"});
+    expect_error(
+        request(&restarted, MANUAL, &dispatch, Some(blocked)).await,
+        StatusCode::CONFLICT,
+        "daemon_offline",
     );
     assert!(claim_with(&restarted, &primary, CAPS).await.is_none());
 }
