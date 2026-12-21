@@ -622,6 +622,7 @@ export function ConnectedDevicesView({ serverId }: { serverId: string }) {
           key={serverId}
           serverId={serverId}
           canDisconnect={serverInfo.features.pilsnerHubDisconnectAfterStatus === true}
+          canRevokeExecution={serverInfo.features.pilsnerHubRevokeExecutionAfterStatus === true}
         />
       ) : null}
 
