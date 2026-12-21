@@ -43,6 +43,6 @@ fn only_known_bounded_read_queries_cross_the_device_operation_boundary() {
         json!({"type":"fetch_agents_request","requestId":"t".repeat(129)}),
         Value::Null,
     ] {
-        assert!(Operation::directory_read(invalid).is_err(), "{invalid}");
+        assert!(Operation::directory_read(invalid.clone()).is_err(), "{invalid}");
     }
 }
