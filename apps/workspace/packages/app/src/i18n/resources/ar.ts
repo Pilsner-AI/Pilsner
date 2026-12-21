@@ -2215,6 +2215,18 @@ export const ar: TranslationResources = {
           unknown: "تعذر تأكيد الاقتران. راجع المضيفين المحفوظين قبل إعادة المحاولة.",
         },
       },
+      agentReader: {
+        open: "عرض الوكلاء",
+        title: "الوكلاء الأخيرون",
+        refresh: "تحديث",
+        loading: "جارٍ تحميل الوكلاء…",
+        failed: "تعذرت قراءة الوكلاء على هذا المضيف.",
+        empty: "لا يوجد وكلاء نشطون.",
+        untitled: "وكيل بلا عنوان",
+        noMessages: "لا توجد رسائل حديثة.",
+        user: "المستخدم",
+        assistant: "المساعد",
+      },
       probeStatus: {
         checking: "جارٍ التحقق…",
         reachable: "يمكن الوصول إليه",

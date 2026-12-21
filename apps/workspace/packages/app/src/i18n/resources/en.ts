@@ -2231,6 +2231,18 @@ export const en = {
           unknown: "Could not confirm pairing. Check the saved hosts list before trying again.",
         },
       },
+      agentReader: {
+        open: "View agents",
+        title: "Recent agents",
+        refresh: "Refresh",
+        loading: "Loading agents…",
+        failed: "Could not read agents on this host.",
+        empty: "No active agents.",
+        untitled: "Untitled agent",
+        noMessages: "No recent messages.",
+        user: "User",
+        assistant: "Assistant",
+      },
       probeStatus: {
         checking: "Checking…",
         reachable: "Reachable",

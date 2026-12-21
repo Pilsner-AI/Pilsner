@@ -2219,6 +2219,18 @@ export const ja: TranslationResources = {
           unknown: "ペアリングを確認できませんでした。再試行する前に保存済みホストを確認してください。",
         },
       },
+      agentReader: {
+        open: "エージェントを表示",
+        title: "最近のエージェント",
+        refresh: "更新",
+        loading: "エージェントを読み込み中…",
+        failed: "このホストのエージェントを読み込めませんでした。",
+        empty: "有効なエージェントがありません。",
+        untitled: "無題のエージェント",
+        noMessages: "最近のメッセージはありません。",
+        user: "ユーザー",
+        assistant: "アシスタント",
+      },
       probeStatus: {
         checking: "確認中…",
         reachable: "接続可能",

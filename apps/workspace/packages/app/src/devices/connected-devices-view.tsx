@@ -34,6 +34,7 @@ import { DaemonPasswordSheet } from "./daemon-password-sheet";
 import { HubRegistration } from "./hub-registration";
 import { PairedHostControls } from "./paired-host-controls";
 import { PairedHostJoin } from "./paired-host-join";
+import { PairedAgentReader } from "./paired-agent-reader";
 
 const UPDATES_DOCS_URL = "https://paseo.sh/docs/updates";
 const RELATIVE_TIME_REFRESH_MS = 60_000;
@@ -291,11 +292,13 @@ function OutboundHostRow({
   nowMs,
   ownerClient,
   canProbe,
+  canReadAgents,
 }: {
   host: HostSummary;
   nowMs: number;
   ownerClient: DaemonClient | null;
   canProbe: boolean;
+  canReadAgents: boolean;
 }) {
   const { t } = useTranslation();
   const tone = outboundHostTone(host.status);
@@ -323,6 +326,9 @@ function OutboundHostRow({
     >
       {ownerClient && host.source.id === "local-owner" ? (
         <PairedHostControls client={ownerClient} host={host} canProbe={canProbe} />
+      ) : null}
+      {ownerClient && canReadAgents && host.enabled && host.serverId && host.source.id === "local-owner" ? (
+        <PairedAgentReader client={ownerClient} serverId={host.serverId} />
       ) : null}
       {host.permissions ? <AccessDetailRow permissions={host.permissions} t={t} /> : null}
       {host.error ? (
@@ -696,6 +702,7 @@ export function ConnectedDevicesView({ serverId }: { serverId: string }) {
                 nowMs={nowMs}
                 ownerClient={ownerClient}
                 canProbe={serverInfo?.features?.pilsnerPairedHostProbe === true}
+                canReadAgents={serverInfo?.features?.pilsnerPairedHostRoutes === true}
               />
             ))}
           </SettingsCard> : null}

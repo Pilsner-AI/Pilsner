@@ -2256,6 +2256,18 @@ export const es: TranslationResources = {
           unknown: "No se pudo confirmar el emparejamiento. Consulta los hosts guardados antes de volver a intentarlo.",
         },
       },
+      agentReader: {
+        open: "Ver agentes",
+        title: "Agentes recientes",
+        refresh: "Actualizar",
+        loading: "Cargando agentes…",
+        failed: "No se pudieron leer los agentes de este host.",
+        empty: "No hay agentes activos.",
+        untitled: "Agente sin título",
+        noMessages: "No hay mensajes recientes.",
+        user: "Usuario",
+        assistant: "Asistente",
+      },
       probeStatus: {
         checking: "Comprobando…",
         reachable: "Accesible",

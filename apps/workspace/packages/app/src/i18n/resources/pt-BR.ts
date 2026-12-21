@@ -2238,6 +2238,18 @@ export const ptBR: TranslationResources = {
           unknown: "Não foi possível confirmar o pareamento. Confira os hosts salvos antes de tentar novamente.",
         },
       },
+      agentReader: {
+        open: "Ver agentes",
+        title: "Agentes recentes",
+        refresh: "Atualizar",
+        loading: "Carregando agentes…",
+        failed: "Não foi possível ler os agentes deste host.",
+        empty: "Nenhum agente ativo.",
+        untitled: "Agente sem título",
+        noMessages: "Nenhuma mensagem recente.",
+        user: "Usuário",
+        assistant: "Assistente",
+      },
       probeStatus: {
         checking: "Verificando…",
         reachable: "Acessível",

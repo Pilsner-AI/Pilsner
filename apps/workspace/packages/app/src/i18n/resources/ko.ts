@@ -2226,6 +2226,18 @@ export const ko: TranslationResources = {
           unknown: "페어링을 확인할 수 없습니다. 다시 시도하기 전에 저장된 호스트를 확인하세요.",
         },
       },
+      agentReader: {
+        open: "에이전트 보기",
+        title: "최근 에이전트",
+        refresh: "새로 고침",
+        loading: "에이전트 불러오는 중…",
+        failed: "이 호스트의 에이전트를 불러올 수 없습니다.",
+        empty: "활성 에이전트가 없습니다.",
+        untitled: "제목 없는 에이전트",
+        noMessages: "최근 메시지가 없습니다.",
+        user: "사용자",
+        assistant: "어시스턴트",
+      },
       probeStatus: {
         checking: "확인 중…",
         reachable: "연결 가능",

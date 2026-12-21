@@ -2176,6 +2176,18 @@ export const zhCN: TranslationResources = {
           unknown: "无法确认配对。重试前请检查已保存的主机。",
         },
       },
+      agentReader: {
+        open: "查看代理",
+        title: "最近的代理",
+        refresh: "刷新",
+        loading: "正在加载代理…",
+        failed: "无法读取此主机上的代理。",
+        empty: "没有活跃的代理。",
+        untitled: "未命名代理",
+        noMessages: "没有最近消息。",
+        user: "用户",
+        assistant: "助手",
+      },
       probeStatus: {
         checking: "正在检查…",
         reachable: "可连接",

@@ -2252,6 +2252,18 @@ export const fr: TranslationResources = {
           unknown: "Impossible de confirmer l’association. Vérifiez les hôtes enregistrés avant de réessayer.",
         },
       },
+      agentReader: {
+        open: "Voir les agents",
+        title: "Agents récents",
+        refresh: "Actualiser",
+        loading: "Chargement des agents…",
+        failed: "Impossible de lire les agents de cet hôte.",
+        empty: "Aucun agent actif.",
+        untitled: "Agent sans titre",
+        noMessages: "Aucun message récent.",
+        user: "Utilisateur",
+        assistant: "Assistant",
+      },
       probeStatus: {
         checking: "Vérification…",
         reachable: "Accessible",
