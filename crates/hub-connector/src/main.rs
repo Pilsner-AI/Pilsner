@@ -14,6 +14,8 @@ use std::{
 };
 use uuid::Uuid;
 
+mod execution_mcp;
+
 #[derive(Parser)]
 #[command(
     name = "pilsner-hub-connector",
@@ -47,6 +49,9 @@ struct Options {
     poll_seconds: u64,
     #[arg(long)]
     once: bool,
+    /// Complete opted-in Hub jobs through the execution MCP endpoint.
+    #[arg(long)]
+    finish_execution_mcp: bool,
 }
 
 #[derive(Deserialize)]
@@ -65,6 +70,8 @@ struct Job {
     idle_timeout_ms: Option<u64>,
     #[serde(default)]
     output_schema: Option<Value>,
+    #[serde(default)]
+    execution_mcp: Option<Value>,
     #[serde(default)]
     agent_id: Option<String>,
 }
@@ -372,6 +379,11 @@ impl Connector {
         } else {
             request
         };
+        let request = if self.execute_jobs && self.options.finish_execution_mcp {
+            request.header("x-pilsner-execution-mcp", "1")
+        } else {
+            request
+        };
         let claim: Claim = request
             .bearer_auth(&self.bearer)
             .send()
@@ -386,6 +398,11 @@ impl Connector {
         if !self.execute_jobs {
             return Ok(false);
         }
+        let capability = if self.options.finish_execution_mcp {
+            execution_mcp::Capability::from_job(self, &job)?
+        } else {
+            None
+        };
         // Renewal runs independently of local command and timeline latency. If Hub no
         // longer accepts the lease, stop submitting requests under it.
         let renewal = async {
@@ -401,9 +418,26 @@ impl Connector {
             result = renewal => return result.map(|_| true),
         };
         match outcome {
+            Ok(("succeeded", agent, session, output)) if capability.is_some() => {
+                match execution_mcp::finish(
+                    self,
+                    &job,
+                    &agent,
+                    capability.as_ref().unwrap(),
+                    output,
+                )
+                .await?
+                {
+                    execution_mcp::Completion::Finished => {}
+                    execution_mcp::Completion::InvalidOutput => {
+                        self.report(&job, "failed", Some(&agent), session, None)
+                            .await?;
+                    }
+                }
+            }
             Ok((status, agent, session, output)) => {
                 self.report(&job, status, Some(&agent), session, output)
-                    .await?
+                    .await?;
             }
             Err(error) if error.is::<Refused>() => {
                 self.report(
