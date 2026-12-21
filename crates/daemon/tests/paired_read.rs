@@ -156,13 +156,24 @@ async fn paired_destination_checks_live_scope_and_returns_only_public_active_dat
 
     let mut db = Store::open(&home.join("data/pilsner.db"))?;
     db.update_workspace_for_automation(ws, &json!({"metadata":{"private":PRIVATE}}))?;
-    db.record(
-        id,
-        "user_message",
-        json!({"text":"Visible question","images":[{"data":PRIVATE}]}),
-    )?;
-    db.record(id, "assistant_message", json!({"text":"Visible answer"}))?;
-    db.record(id, "failed", json!({"message":PRIVATE}))?;
+    let question_seq = db
+        .record(
+            id,
+            "user_message",
+            json!({"text":"Visible question","images":[{"data":PRIVATE}]}),
+        )?
+        .seq;
+    let hidden_seq = db
+        .record(
+            id,
+            "native",
+            json!({"kind":"fixture-private","payload":PRIVATE}),
+        )?
+        .seq;
+    let answer_seq = db
+        .record(id, "assistant_message", json!({"text":"Visible answer"}))?
+        .seq;
+    let end_seq = db.record(id, "failed", json!({"message":PRIVATE}))?.seq;
     db.archive_agent(archived_id, true)?;
     db.archive_workspace(archived_ws_id, true)?;
     drop(db);
@@ -236,6 +247,120 @@ async fn paired_destination_checks_live_scope_and_returns_only_public_active_dat
     assert!(timeline.to_string().contains("Visible question"));
     assert!(timeline.to_string().contains("Visible answer"));
     assert!(timeline.to_string().contains("Agent operation failed"));
+    let epoch = timeline["epoch"].as_str().unwrap();
+    let cursor = |seq| json!({"epoch":epoch,"seq":seq});
+    let page = |direction, position: Value| {
+        json!({
+            "type":"fetch_agent_timeline_request","agentId":id,
+            "direction":direction,"cursor":position,"limit":1,
+        })
+    };
+    assert_eq!(timeline["startCursor"], cursor(question_seq));
+    assert_eq!(timeline["endCursor"], cursor(end_seq));
+
+    let older = paired_read(
+        &mut link,
+        page("before", cursor(end_seq)),
+        "fetch_agent_timeline_response",
+    )
+    .await?;
+    assert_eq!(older["startCursor"], cursor(answer_seq));
+    assert_eq!(older["endCursor"], cursor(answer_seq));
+    assert!(older.to_string().contains("Visible answer"));
+    assert!(!older.to_string().contains("Agent operation failed"));
+    assert_eq!(older["hasOlder"], true);
+    assert_eq!(older["hasNewer"], true);
+
+    let filtered = paired_read(
+        &mut link,
+        page("before", cursor(answer_seq)),
+        "fetch_agent_timeline_response",
+    )
+    .await?;
+    assert_eq!(filtered["entries"], json!([]));
+    assert_eq!(filtered["startCursor"], cursor(hidden_seq));
+    assert_eq!(filtered["endCursor"], cursor(hidden_seq));
+    assert_eq!(filtered["hasOlder"], true);
+    let first = paired_read(
+        &mut link,
+        page("before", cursor(hidden_seq)),
+        "fetch_agent_timeline_response",
+    )
+    .await?;
+    assert_eq!(first["startCursor"], cursor(question_seq));
+    assert_eq!(first["hasOlder"], false);
+    assert!(first.to_string().contains("Visible question"));
+
+    let filtered_after = paired_read(
+        &mut link,
+        page("after", cursor(question_seq)),
+        "fetch_agent_timeline_response",
+    )
+    .await?;
+    assert_eq!(filtered_after["entries"], json!([]));
+    assert_eq!(filtered_after["endCursor"], cursor(hidden_seq));
+    assert_eq!(filtered_after["hasNewer"], true);
+    let caught_up = paired_read(
+        &mut link,
+        page("after", cursor(hidden_seq)),
+        "fetch_agent_timeline_response",
+    )
+    .await?;
+    assert_eq!(caught_up["endCursor"], cursor(answer_seq));
+    assert!(caught_up.to_string().contains("Visible answer"));
+    let at_end = paired_read(
+        &mut link,
+        page("after", cursor(end_seq)),
+        "fetch_agent_timeline_response",
+    )
+    .await?;
+    assert_eq!(at_end["entries"], json!([]));
+    assert_eq!(at_end["endCursor"], cursor(end_seq));
+    assert_eq!(at_end["hasNewer"], false);
+    let at_start = paired_read(
+        &mut link,
+        page("before", cursor(question_seq)),
+        "fetch_agent_timeline_response",
+    )
+    .await?;
+    assert_eq!(at_start["entries"], json!([]));
+    assert_eq!(at_start["startCursor"], cursor(question_seq));
+    assert_eq!(at_start["hasOlder"], false);
+
+    let stale = json!({"epoch":format!("ep-{id}-150"),"seq":question_seq});
+    for direction in ["before", "after"] {
+        let reset = paired_read(
+            &mut link,
+            page(direction, stale.clone()),
+            "fetch_agent_timeline_response",
+        )
+        .await?;
+        assert_eq!(reset["staleCursor"], true);
+        assert_eq!(reset["reset"], true);
+        assert_eq!(reset["endCursor"], cursor(end_seq));
+    }
+    let gap = paired_read(
+        &mut link,
+        page("after", cursor(end_seq + 5)),
+        "fetch_agent_timeline_response",
+    )
+    .await?;
+    assert_eq!(gap["gap"], true);
+    assert_eq!(gap["reset"], true);
+    assert_eq!(gap["endCursor"], cursor(end_seq));
+    let other_cursor = json!({"epoch":format!("ep-{outside_id}-1"),"seq":question_seq});
+    let mut hostile = registry.connect(&registration.id).await?;
+    let cross_agent = paired_read(&mut hostile, page("before", other_cursor), "rpc_error").await;
+    assert!(cross_agent.is_err());
+
+    for query in [
+        json!({"type":"fetch_agent_timeline_request","agentId":id,"direction":"before","requestId":"malformed"}),
+        json!({"type":"fetch_agent_timeline_request","agentId":id,"direction":"after","requestId":"malformed"}),
+        json!({"type":"fetch_agent_timeline_request","agentId":id,"direction":"tail","cursor":cursor(end_seq),"requestId":"malformed"}),
+        json!({"type":"fetch_agent_timeline_request","agentId":id,"direction":"before","cursor":cursor(end_seq),"requestId":"malformed","limit":0}),
+    ] {
+        assert!(Operation::directory_read(query).is_err());
+    }
     for query in [
         json!({"type":"fetch_agent_request","agentId":outside_id}),
         json!({"type":"fetch_agent_request","agentId":archived_id}),
@@ -274,8 +399,8 @@ async fn paired_destination_checks_live_scope_and_returns_only_public_active_dat
             rules.deny = Some((method.into(), 2));
         }
         let mut link = registry.connect(&registration.id).await?;
-        let request =
-            json!({"type":"fetch_agent_timeline_request","agentId":id,"requestId":"revoked"});
+        let mut request = page("before", cursor(end_seq));
+        request["requestId"] = json!("revoked");
         let error = link
             .request(Operation::directory_read(request)?)
             .await
@@ -291,7 +416,7 @@ async fn paired_destination_checks_live_scope_and_returns_only_public_active_dat
             checked
                 .iter()
                 .filter(|(name, _)| name == method)
-                .all(|(_, args)| args["agentId"] == id)
+                .all(|(_, args)| args["agentId"] == id && args["cursor"] == cursor(end_seq))
         );
     }
     daemon.stop(&mut owner).await?;

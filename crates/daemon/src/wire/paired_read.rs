@@ -29,8 +29,16 @@ pub(crate) async fn read(
     {
         query["page"] = json!({"limit":20});
     }
-    if kind == "fetch_agent_timeline_request" && query.get("limit").is_none() {
-        query["limit"] = json!(20);
+    if kind == "fetch_agent_timeline_request" {
+        if query.get("limit").is_none() {
+            query["limit"] = json!(20);
+        }
+        if let Some(cursor) = query.get("cursor") {
+            ensure!(
+                valid_timeline_cursor(&query["agentId"], cursor),
+                "invalid paired timeline cursor"
+            );
+        }
     }
     let (canonical, args) = match kind {
         "fetch_agents_request" => ("agent.list", list_scope(&query)),
@@ -113,8 +121,8 @@ pub(crate) async fn read(
                 h.db.call(move |db| Ok(!db.workspace(&workspace)?.archived))
                     .await?;
             ensure!(active, "paired archived workspace unavailable");
-            if let Some(entries) = payload["entries"].as_array_mut() {
-                entries.retain_mut(public_timeline_entry);
+            if kind == "fetch_agent_timeline_request" {
+                protect_timeline(&query, &mut payload);
             }
         }
         "fetch_agents_request" => {
@@ -220,6 +228,47 @@ fn protect_workspace(h: &Host, principal: &access::Principal, workspace: &mut Va
 fn strip_metadata(value: &mut Value) {
     if let Some(object) = value.as_object_mut() {
         object.remove("metadata");
+    }
+}
+
+fn valid_timeline_cursor(agent: &Value, cursor: &Value) -> bool {
+    let (Some(agent), Some(epoch)) = (agent.as_str(), cursor["epoch"].as_str()) else {
+        return false;
+    };
+    let prefix = format!("ep-{agent}-");
+    epoch.strip_prefix(&prefix).is_some_and(|version| {
+        version
+            .as_bytes()
+            .first()
+            .is_some_and(|byte| (b'1'..=b'9').contains(byte))
+            && version.bytes().all(|byte| byte.is_ascii_digit())
+            && version.parse::<i64>().is_ok()
+    })
+}
+
+fn protect_timeline(request: &Value, payload: &mut Value) {
+    if let Some(entries) = payload["entries"].as_array_mut() {
+        entries.retain_mut(public_timeline_entry);
+    }
+
+    // Keep the storage page's boundaries even if every entry was private.
+    // When storage returned no rows, a current in-window cursor is still a
+    // useful boundary. A reset never reuses an old epoch or sequence.
+    if payload["reset"] == false
+        && payload["startCursor"].is_null()
+        && payload["endCursor"].is_null()
+        && let Some(cursor) = request.get("cursor")
+        && cursor["epoch"] == payload["epoch"]
+        && let (Some(seq), Some(first), Some(last)) = (
+            cursor["seq"].as_u64(),
+            payload["window"]["minSeq"].as_u64(),
+            payload["window"]["maxSeq"].as_u64(),
+        )
+        && first > 0
+        && (first..=last).contains(&seq)
+    {
+        payload["startCursor"] = cursor.clone();
+        payload["endCursor"] = cursor.clone();
     }
 }
 

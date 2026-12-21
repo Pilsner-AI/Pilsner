@@ -317,9 +317,14 @@ fn directory_request(request: &Value) -> Result<()> {
                 page_limit(limit)?;
             }
             if let Some(direction) = request.get("direction") {
+                let has_cursor = request.get("cursor").is_some();
                 ensure!(
-                    matches!(direction.as_str(), Some("tail" | "before" | "after")),
-                    "invalid timeline direction"
+                    match direction.as_str() {
+                        Some("tail") => !has_cursor,
+                        Some("before" | "after") => has_cursor,
+                        _ => false,
+                    },
+                    "invalid timeline direction or cursor"
                 );
             }
             if let Some(projection) = request.get("projection") {
@@ -336,7 +341,7 @@ fn directory_request(request: &Value) -> Result<()> {
             }
             if let Some(cursor) = request.get("cursor") {
                 fields(cursor, &["epoch", "seq"])?;
-                bounded_text(&cursor["epoch"], 128, false)?;
+                bounded_text(&cursor["epoch"], 152, false)?;
                 ensure!(
                     cursor["seq"]
                         .as_u64()
