@@ -5,13 +5,13 @@ use anyhow::{Result, ensure};
 use reqwest::{Client, Response, StatusCode};
 use serde::Deserialize;
 use serde_json::json;
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
 use uuid::Uuid;
 
 const DENIED: &str = "Hub permission change is no longer authorized.";
 const CHANGED: &str = "Saved Hub registration changed.";
 const UNCERTAIN: &str =
-    "Could not confirm Hub permission revocation; check the saved registration and Hub.";
+    "Could not confirm Hub permission change; check the saved registration and Hub.";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -114,24 +114,72 @@ pub async fn revoke_execution(
     selected: Snapshot,
     allowed: impl Fn() -> bool + Send + Sync + 'static,
 ) -> Result<Registration> {
+    update(guard, selected, BTreeSet::new(), None, Arc::new(allowed)).await
+}
+
+/// Grant an exact first allowlist. A pending grant can only be reconciled
+/// by an authoritative read of that same allowlist and the next revision.
+pub async fn grant_execution(
+    guard: RegistrationGuard,
+    selected: Snapshot,
+    workspaces: BTreeSet<String>,
+    enrollment_token: String,
+    allowed: impl Fn() -> bool + Send + Sync + 'static,
+) -> Result<Registration> {
+    ensure!(
+        (1..=16).contains(&workspaces.len()) && workspaces.iter().all(|id| crate::setting_id(id)),
+        "Provide 1 to 16 valid registered workspace IDs."
+    );
+    ensure!(
+        enrollment_token.len() == 64
+            && enrollment_token
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit()),
+        "Invalid Hub enrollment grant."
+    );
+    update(
+        guard,
+        selected,
+        workspaces,
+        Some(enrollment_token),
+        Arc::new(allowed),
+    )
+    .await
+}
+
+async fn update(
+    guard: RegistrationGuard,
+    selected: Snapshot,
+    desired: BTreeSet<String>,
+    enrollment_token: Option<String>,
+    allowed: Allowed,
+) -> Result<Registration> {
     let guard = Arc::new(guard);
     let selected = Arc::new(selected);
-    let allowed: Allowed = Arc::new(allowed);
     recheck(guard.clone(), selected.clone(), allowed.clone()).await?;
     let Record::Registered(current) = &selected.record else {
         anyhow::bail!("{CHANGED}");
     };
+    if let Some(token) = &enrollment_token {
+        ensure!(
+            current.workspaces.is_empty(),
+            "An execution grant is already configured."
+        );
+        ensure!(token != &current.token, "Invalid Hub enrollment grant.");
+    }
+    crate::validate_grant(&current.name, &desired).map_err(|_| anyhow::anyhow!("{CHANGED}"))?;
+    let changed = desired != current.workspaces;
     ensure!(
         current
             .pending_workspaces
             .as_ref()
-            .is_none_or(|target| target.is_empty() && !current.workspaces.is_empty()),
+            .is_none_or(|target| changed && target == &desired),
         "{UNCERTAIN}"
     );
     let mut next = current.clone();
     next.pending_workspaces = None;
-    if !current.workspaces.is_empty() {
-        next.workspaces.clear();
+    if changed {
+        next.workspaces.clone_from(&desired);
         next.grant_revision = current
             .grant_revision
             .checked_add(1)
@@ -146,27 +194,45 @@ pub async fn revoke_execution(
         return Ok(next);
     }
     ensure!(remote.matches(current), "{UNCERTAIN}");
-    if current.workspaces.is_empty() {
+    if !changed {
         recheck(guard, selected, allowed).await?;
         return Ok(next);
     }
+    let initial_grant = enrollment_token.is_some();
     let mut pending = current.clone();
-    pending.pending_workspaces = Some(Default::default());
+    let mut input = json!({"expectedRevision":current.grant_revision, "workspaces":desired});
+    if let Some(token) = enrollment_token {
+        input["enrollmentToken"] = json!(token);
+    }
+    pending.pending_workspaces = Some(desired);
     let staged = save(guard.clone(), selected.clone(), pending, allowed.clone()).await?;
     recheck(guard.clone(), staged.clone(), allowed.clone()).await?;
     ensure!(allowed(), "{DENIED}");
-    let result = receipt(
-        client
-            .put(format!(
-                "{}/v1/workers/{}/permissions",
-                current.origin, current.id
-            ))
-            .bearer_auth(&current.token)
-            .json(&json!({"expectedRevision":current.grant_revision,"workspaces":[]}))
-            .send()
-            .await,
-    )
-    .await?;
+    let response = client
+        .put(format!(
+            "{}/v1/workers/{}/permissions",
+            current.origin, current.id
+        ))
+        .bearer_auth(&current.token)
+        .json(&input)
+        .send()
+        .await;
+    if initial_grant
+        && response.as_ref().is_ok_and(|reply| {
+            matches!(
+                reply.status(),
+                StatusCode::BAD_REQUEST
+                    | StatusCode::UNAUTHORIZED
+                    | StatusCode::FORBIDDEN
+                    | StatusCode::CONFLICT
+                    | StatusCode::PAYLOAD_TOO_LARGE
+            )
+        })
+    {
+        save(guard, staged, current.clone(), allowed).await?;
+        anyhow::bail!("Hub rejected the worker permission grant.");
+    }
+    let result = receipt(response).await?;
     ensure!(result.matches(&next), "{UNCERTAIN}");
     save(guard, staged, next.clone(), allowed).await?;
     Ok(next)

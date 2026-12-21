@@ -12,6 +12,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use tokio::task::JoinHandle;
 
 const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+const ENROLLMENT: &str = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
+const WORKSPACE_2: &str = "wsp_22222222222222222222222222222222";
 const WORKSPACE: &str = "private-fixture-workspace";
 
 #[derive(Clone, Copy)]
@@ -24,11 +26,13 @@ enum Mode {
     NoCommit,
     DenyAfterPut,
     PartialRead,
+    Rejected(StatusCode),
 }
 
 struct Hub {
     id: Uuid,
     mode: Mode,
+    grant: bool,
     reads: AtomicUsize,
     writes: AtomicUsize,
     updated: AtomicBool,
@@ -40,7 +44,11 @@ impl Hub {
         let updated = self.updated.load(Ordering::SeqCst);
         json!({
             "id":self.id,"name":"fixture",
-            "workspaces":if updated {vec![]} else {vec![WORKSPACE]},
+            "workspaces":match (self.grant, updated) {
+                (true, true) => vec![WORKSPACE, WORKSPACE_2],
+                (false, false) => vec![WORKSPACE],
+                _ => vec![],
+            },
             "grantRevision":if updated {6} else {5}
         })
     }
@@ -62,13 +70,21 @@ async fn update_fixture(
     Json(input): Json<Value>,
 ) -> Response {
     assert_eq!(headers["authorization"], format!("Bearer {TOKEN}"));
-    assert_eq!(input, json!({"expectedRevision":5,"workspaces":[]}));
+    assert_eq!(
+        input,
+        if hub.grant {
+            json!({"expectedRevision":5,"workspaces":[WORKSPACE, WORKSPACE_2],"enrollmentToken":ENROLLMENT})
+        } else {
+            json!({"expectedRevision":5,"workspaces":[]})
+        }
+    );
     assert_eq!(hub.writes.fetch_add(1, Ordering::SeqCst), 0);
-    if !matches!(hub.mode, Mode::NoCommit) {
+    if !matches!(hub.mode, Mode::NoCommit | Mode::Rejected(_)) {
         hub.updated.store(true, Ordering::SeqCst);
     }
     match hub.mode {
         Mode::Normal | Mode::PartialRead => Json(hub.status()).into_response(),
+        Mode::Rejected(status) => (status, ENROLLMENT).into_response(),
         Mode::Lost | Mode::NoCommit => (StatusCode::SERVICE_UNAVAILABLE, TOKEN).into_response(),
         Mode::Malformed => {
             let mut status = hub.status();
@@ -100,12 +116,17 @@ struct Fixture {
 
 impl Fixture {
     async fn new(mode: Mode) -> Result<Self> {
+        Self::start(mode, false).await
+    }
+
+    async fn start(mode: Mode, grant: bool) -> Result<Self> {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let origin = format!("http://{}", listener.local_addr()?);
         let id = Uuid::new_v4();
         let hub = Arc::new(Hub {
             id,
             mode,
+            grant,
             reads: 0.into(),
             writes: 0.into(),
             updated: false.into(),
@@ -125,7 +146,11 @@ impl Fixture {
             version: 1,
             origin: origin.clone(),
             name: "fixture".into(),
-            workspaces: [WORKSPACE.to_owned()].into(),
+            workspaces: if grant {
+                BTreeSet::new()
+            } else {
+                [WORKSPACE.to_owned()].into()
+            },
         };
         guard.reserve(&draft)?;
         guard.save(&Registration {
@@ -146,6 +171,24 @@ impl Fixture {
         let selected = guard.snapshot()?.unwrap();
         let allowed = self.hub.allowed.clone();
         revoke_execution(guard, selected, move || allowed.load(Ordering::SeqCst)).await
+    }
+
+    async fn grant(
+        &self,
+        desired: BTreeSet<String>,
+        enrollment_token: &str,
+    ) -> Result<Registration> {
+        let guard = RegistrationGuard::acquire(self.home.path())?;
+        let selected = guard.snapshot()?.unwrap();
+        let allowed = self.hub.allowed.clone();
+        grant_execution(
+            guard,
+            selected,
+            desired,
+            enrollment_token.to_owned(),
+            move || allowed.load(Ordering::SeqCst),
+        )
+        .await
     }
 
     fn saved(&self) -> Result<Registration> {
@@ -250,5 +293,100 @@ async fn stale_denied_and_incomplete_inputs_never_retarget() -> Result<()> {
     assert!(fixture.saved()?.pending_workspaces.is_some());
     assert!(fixture.request().await.is_err());
     assert_eq!((fixture.reads(), fixture.writes()), (1, 1));
+    Ok(())
+}
+
+fn initial_allowlist() -> BTreeSet<String> {
+    [WORKSPACE.to_owned(), WORKSPACE_2.to_owned()].into()
+}
+
+#[tokio::test]
+async fn grants_exact_initial_workspaces_and_refuses_replacement() -> Result<()> {
+    let fixture = Fixture::start(Mode::Normal, true).await?;
+    let desired = initial_allowlist();
+    let next = fixture.grant(desired.clone(), ENROLLMENT).await?;
+    assert!(next.workspaces == desired && next.pending_workspaces.is_none());
+    assert_eq!(next.grant_revision, 6);
+    assert!(next.token == TOKEN && fixture.saved()? == next);
+    assert!(fixture.grant(desired, ENROLLMENT).await.is_err());
+    assert_eq!((fixture.reads(), fixture.writes()), (1, 1));
+    let bytes = std::fs::read_to_string(fixture.home.path().join("hub-worker.json"))?;
+    assert!(!bytes.contains(ENROLLMENT));
+    Ok(())
+}
+
+#[tokio::test]
+async fn pending_initial_grant_only_reconciles_the_same_exact_allowlist() -> Result<()> {
+    for mode in [Mode::Lost, Mode::NoCommit, Mode::DenyAfterPut] {
+        let fixture = Fixture::start(mode, true).await?;
+        let desired = initial_allowlist();
+        let Err(error) = fixture.grant(desired.clone(), ENROLLMENT).await else {
+            panic!("accepted unconfirmed grant")
+        };
+        assert!(!format!("{error:#}").contains(ENROLLMENT));
+        assert_eq!((fixture.reads(), fixture.writes()), (1, 1));
+        let pending = fixture.saved()?;
+        assert!(pending.workspaces.is_empty());
+        assert!(pending.pending_workspaces.as_ref() == Some(&desired));
+        assert!(crate::load(fixture.home.path()).is_err());
+        assert!(
+            fixture
+                .grant([WORKSPACE.into()].into(), ENROLLMENT)
+                .await
+                .is_err()
+        );
+        assert!(fixture.request().await.is_err());
+        assert_eq!((fixture.reads(), fixture.writes()), (1, 1));
+        fixture.hub.allowed.store(true, Ordering::SeqCst);
+        let result = fixture.grant(desired, ENROLLMENT).await;
+        if matches!(mode, Mode::NoCommit) {
+            assert!(result.is_err() && fixture.saved()? == pending);
+        } else {
+            assert_eq!(result?.grant_revision, 6);
+            assert!(fixture.saved()?.pending_workspaces.is_none());
+        }
+        assert_eq!((fixture.reads(), fixture.writes()), (2, 1));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn invalid_grant_inputs_never_contact_hub() -> Result<()> {
+    let fixture = Fixture::start(Mode::Normal, true).await?;
+    for workspaces in [
+        BTreeSet::new(),
+        ["has whitespace".into()].into(),
+        (0..17).map(|i| format!("wsp_{i:032x}")).collect(),
+    ] {
+        assert!(fixture.grant(workspaces, ENROLLMENT).await.is_err());
+    }
+    for token in ["no", TOKEN] {
+        assert!(fixture.grant(initial_allowlist(), token).await.is_err());
+    }
+    assert_eq!((fixture.reads(), fixture.writes()), (0, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn definite_initial_grant_rejection_restores_verified_presence() -> Result<()> {
+    for status in [
+        StatusCode::BAD_REQUEST,
+        StatusCode::UNAUTHORIZED,
+        StatusCode::FORBIDDEN,
+        StatusCode::CONFLICT,
+        StatusCode::PAYLOAD_TOO_LARGE,
+    ] {
+        let fixture = Fixture::start(Mode::Rejected(status), true).await?;
+        let original = fixture.saved()?;
+        let Err(error) = fixture.grant(initial_allowlist(), ENROLLMENT).await else {
+            panic!("accepted rejected grant")
+        };
+        assert_eq!(
+            error.to_string(),
+            "Hub rejected the worker permission grant."
+        );
+        assert!(fixture.saved()? == original);
+        assert_eq!((fixture.reads(), fixture.writes()), (1, 1));
+    }
     Ok(())
 }

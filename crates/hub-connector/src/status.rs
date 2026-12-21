@@ -98,7 +98,7 @@ pub async fn revoke(worker: &Registration) -> Result<()> {
 #[cfg(unix)]
 mod execution;
 #[cfg(unix)]
-pub use execution::revoke_execution;
+pub use execution::{grant_execution, revoke_execution};
 
 #[cfg(unix)]
 mod enrollment;
