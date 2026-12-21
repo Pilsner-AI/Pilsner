@@ -5,7 +5,7 @@ use axum::{
         Query, State, WebSocketUpgrade,
         ws::{CloseFrame, Message, WebSocket},
     },
-    http::StatusCode,
+    http::{StatusCode, Uri},
     response::{IntoResponse, Response},
     routing::get,
 };
@@ -176,25 +176,33 @@ pub fn relay_with_limits(limits: Limits) -> Router {
         .with_state(state)
 }
 
-async fn upgrade(
-    State(relay): State<Relay>,
-    Query(query): Query<Upgrade>,
-    ws: WebSocketUpgrade,
-) -> Response {
-    let (version, server) = (query.v.as_deref().unwrap_or("1"), query.server_id);
-    let connection = query.connection_id.unwrap_or_default().trim().to_owned();
-    if server.is_empty() || server.len() > 256 || connection.len() > 256 {
+async fn upgrade(State(relay): State<Relay>, uri: Uri, ws: WebSocketUpgrade) -> Response {
+    if uri.query().is_some_and(|raw| !valid_query_encoding(raw)) {
+        return (StatusCode::BAD_REQUEST, "invalid relay query encoding").into_response();
+    }
+    let Query(query) = match Query::<Upgrade>::try_from_uri(&uri) {
+        Ok(query) => query,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let (version, server) = (
+        query.v.as_deref().unwrap_or_default().trim(),
+        query.server_id,
+    );
+    let connection = query.connection_id.as_deref().unwrap_or_default().trim();
+    if server.is_empty() || server.len() > 256 || (version == "2" && connection.len() > 256) {
         return (StatusCode::BAD_REQUEST, "invalid relay route").into_response();
     }
     let route = match (version, query.role.as_str()) {
-        ("1", "server" | "client") => Route::Legacy(format!("1:{server}"), query.role == "server"),
+        ("" | "1", "server" | "client") => {
+            Route::Legacy(format!("1:{server}"), query.role == "server")
+        }
         ("2", "server") if connection.is_empty() => Route::Control(format!("2:{server}")),
-        ("2", "server") => Route::Data(format!("2:{server}"), connection),
+        ("2", "server") => Route::Data(format!("2:{server}"), connection.to_owned()),
         ("2", "client") => {
             let id = if connection.is_empty() {
                 format!("conn_{}", uuid::Uuid::new_v4().simple())
             } else {
-                connection
+                connection.to_owned()
             };
             Route::Client(format!("2:{server}"), id)
         }
@@ -208,6 +216,30 @@ async fn upgrade(
         .write_buffer_size(32 * 1024)
         .max_write_buffer_size(MAX_FRAME + 64 * 1024)
         .on_upgrade(move |socket| serve(socket, relay, route, permit))
+}
+
+fn valid_query_encoding(raw: &str) -> bool {
+    if !raw.contains('%') {
+        return true;
+    }
+    // Form decoding is lossy on invalid UTF-8. Check the bytes first so
+    // malformed encodings cannot become valid routing keys.
+    fn hex(byte: Option<u8>) -> Option<u8> {
+        char::from(byte?).to_digit(16).map(|digit| digit as u8)
+    }
+    let mut bytes = raw.bytes();
+    let mut decoded = Vec::with_capacity(raw.len());
+    while let Some(byte) = bytes.next() {
+        if byte == b'%' {
+            let (Some(high), Some(low)) = (hex(bytes.next()), hex(bytes.next())) else {
+                return false;
+            };
+            decoded.push((high << 4) | low);
+        } else {
+            decoded.push(byte);
+        }
+    }
+    std::str::from_utf8(&decoded).is_ok()
 }
 
 async fn serve(mut socket: WebSocket, relay: Relay, route: Route, _permit: OwnedSemaphorePermit) {
