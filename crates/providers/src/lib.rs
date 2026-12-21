@@ -202,13 +202,72 @@ impl std::fmt::Debug for LaunchRequest {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ProviderEvent {
-    SessionStarted { session_id: String },
-    TextDelta { text: String },
-    ReasoningDelta { text: String },
-    Native { kind: String, payload: Value },
+    SessionStarted {
+        session_id: String,
+    },
+    TextDelta {
+        text: String,
+    },
+    ReasoningDelta {
+        text: String,
+    },
+    Native {
+        kind: String,
+        payload: Value,
+    },
+    ChildObserved {
+        observation: ProviderChildObservation,
+    },
     Completed,
     Cancelled,
-    Failed { message: String },
+    Failed {
+        message: String,
+    },
+}
+
+/// A live provider child and its immediate parent, as identified by a spawn item.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderChildObservation {
+    pub thread_id: String,
+    pub parent_thread_id: String,
+    pub call_id: String,
+    pub update: ProviderChildUpdate,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ProviderChildUpdate {
+    Started,
+    Status {
+        status: ProviderChildStatus,
+    },
+    TextDelta {
+        text: String,
+    },
+    Tool {
+        item_id: String,
+        kind: ProviderChildTool,
+        completed: bool,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProviderChildStatus {
+    Running,
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProviderChildTool {
+    CommandExecution,
+    FileChange,
+    McpToolCall,
+    DynamicToolCall,
+    WebSearch,
 }
 
 impl ProviderEvent {
