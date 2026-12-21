@@ -389,7 +389,45 @@ Each selected environment must have a granted workspace ID. Hub validates
 every reachable environment and provider pair before installing the
 revision. If the operator revokes access, discovery hides the affected
 workflow and a run cannot use a revoked route. A retry keeps the original
-selection. Computed expressions and prior step outputs are not supported.
+selection. Prior results cannot change the environment or named agent.
+
+To pass data between steps, declare an object schema on the producer and
+use a declared property in a later prompt:
+
+~~~yaml
+name: triage
+on: manual.run
+steps:
+  - id: classify
+    environment: local
+    agent: reviewer
+    prompt: Classify the failing tests. Return a JSON object with the affected area.
+    output:
+      schema:
+        type: object
+        properties:
+          area: {type: string, enum: [search, maps]}
+        required: [area]
+        additionalProperties: false
+  - id: inspect
+    environment: local
+    agent: dev
+    prompt: 'Investigate failing tests in ${{ steps.classify.outputs.area }}.'
+~~~
+
+Use a current connector. It sends the completed initial reply to Hub only
+for steps that declare an output. Return a JSON object without Markdown or
+prose. Schemas are limited to 16 KiB and replies to 64 KiB. Supported types
+are object, array, string, integer, number and boolean; specify properties
+for every object and items for every array. References, patterns, formats
+and schema combinators are unavailable. For Codex, require each property
+and set additionalProperties to false on all objects.
+
+Hub treats inserted text as data. Nested fields such as
+`${{ steps.classify.outputs.owner.team }}` must be declared before use.
+A malformed result, missing field or oversized rendered prompt stops the
+workflow. Activity shows the step status, never the returned object. Result
+data is private to the Hub database and to the jobs that use it.
 
 Named agents may set `model`, `mode` and `thinkingOptionId` alongside
 `provider`. Each queued job keeps the settings of its installed revision.

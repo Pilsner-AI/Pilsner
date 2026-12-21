@@ -174,7 +174,8 @@ Paired hosts: qualify live remote grants, upstream descriptor compatibility,
 explicit connection replacement and recovery after a lost remote grant reply.
 Local add uses only an authenticated invitation. Inspect, update, disable,
 enable and removal operate on existing registrations. The owner SDK and
-Devices view now read these registrations on Unix. Qualify native Windows
+Devices view now read these registrations on Unix. The owner can explicitly
+check reachability via an authenticated status request. Qualify native Windows
 storage protection, remote execution channels and routed SDK clients separately.
 
 Usage: qualify the native Codex, Copilot and Cursor requests against dedicated
@@ -229,8 +230,9 @@ referenced prompt files and Hub resolves them at deployment.
 Typed inputs and interactive discovery are available for project prompts.
 Direct references and bounded concatenations of finite choices can select
 a complete named agent or registered environment. General computed
-expressions and prior-step outputs remain unsupported. Finish structured
-results and conditional workflows, external
+expressions and routing by prior results remain unsupported. Direct
+previous-step fields work in prompts. Complete upstream finish_execution
+MCP parity, richer schemas, conditional workflows, external
 catalog synchronization, live daemon validation and the remaining project
 lifecycle. Integration metadata currently comes from the operator, not
 provider OAuth discovery. Qualify Hub login, logout and trigger export on

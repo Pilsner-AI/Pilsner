@@ -43,9 +43,16 @@ started. Times restart at each epoch. A source location identifies
 the caller; it cannot by itself distinguish SQLite time from scheduling.
 Older releases omit this field.
 
+The optional `recentSlowTurnWrite` array separates SQL work, commit and
+post-commit handling for up to 64 slow, successfully committed turn writes.
+It uses the same per-epoch clock. A failed commit can still appear in the
+general writer samples. The reader accepts hosts without this array.
+
 A failed run attempts a read-only check after the host has stopped.
-`stopped_state` reports integrity and aggregate agent, queue and synthetic
-provider counts. If a scan hits its budget, missing or extra turns are
+`stopped_state` reports separate SQLite quick and full integrity checks,
+plus aggregate agent, queue and synthetic provider counts. The checks
+have independent time budgets. `failureObservedSeconds` on the final
+failure record excludes the time spent collecting this stopped state. If a scan hits its budget, missing or extra turns are
 reported only for fully scanned workers. An extra provider turn may be
 an unacknowledged operation. Neither reconciliation nor a clean database
 changes the outcome of a timeout.

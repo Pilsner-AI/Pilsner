@@ -5,6 +5,31 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+The owner's paired-host connection check passed against a loopback relay
+and two local daemons. Chromium observed no automatic probe, a reachable
+peer and a failed attempt after stopping it. The SDK refused stale IDs,
+password access and disabled registrations; a revoked remote grant was
+unreachable. All 1,211 protocol tests and 479 client tests passed, as did
+app type checking and the web size check (probe-web-96-02.log). Sixteen
+link tests covered changing a grant during a request and withholding the
+reply; the local daemon policy and CLI journeys passed. See
+link-probe-96-tests-01.log and probe-host-integrated-96-01.log.
+
+Hub schema 15 and connector verification: 109 local Rust tests passed,
+25 isolated PostgreSQL cases passed separately, and strict Clippy passed.
+Synthetic Codex received the native schema and the exact schema instruction.
+Only the completed producer's JSON supplied the next prompt. Invalid JSON,
+missing properties and changed retries could not advance a sequence. A
+one-step result stayed out of activity history and NUL and oversized
+substitutions failed before dispatch in additional SQLite checks.
+See hub-output-integrated-95-02.log, hub-output-suite-95-03.log,
+hub-postgres-95-01.log and hub-edge-96-01.log.
+
+The fourth stability attempt stopped after 24,140 confirmed turns and
+6,027 replays. All twenty workers timed out before restart. The provider
+ledger retained every confirmed turn, but stopped-state integrity was
+inconclusive. See performance.md and host-92-24h-01.jsonl.
+
 Ordered manual Hub workflows passed 85 local Hub tests, strict Clippy,
 24 isolated PostgreSQL cases and two real CLI/Hub/connector journeys with
 a synthetic provider. The two-step fixture observed exactly two agent IDs

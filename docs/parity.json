@@ -6002,7 +6002,11 @@
       "crates/hub/src/project_sequences.sql",
       "crates/hub/src/store/projects/sequence/tests.rs",
       "crates/hub/tests/project_activity.rs",
-      "crates/hub/tests/events-browser.mjs"
+      "crates/hub/tests/events-browser.mjs",
+      "crates/hub/src/step_output.rs",
+      "crates/hub/src/model/step_prompt.rs",
+      "crates/hub/src/project_step_outputs.sql",
+      "crates/hub-connector/src/main.rs"
     ]
   },
   {
@@ -6042,7 +6046,9 @@
       "crates/hub/src/model.rs",
       "crates/hub/tests/project_install.rs",
       "crates/hub/src/store/projects/sequence.rs",
-      "tests/hub_sequence_journey.py"
+      "tests/hub_sequence_journey.py",
+      "crates/hub/src/step_output.rs",
+      "crates/hub/src/model/step_prompt.rs"
     ]
   },
   {
@@ -6107,7 +6113,9 @@
       "crates/hub/src/model.rs",
       "crates/hub/tests/project_configuration.rs",
       "crates/hub/src/store/projects/sequence.rs",
-      "tests/hub_sequence_journey.py"
+      "tests/hub_sequence_journey.py",
+      "crates/hub/src/step_output.rs",
+      "crates/hub/src/model/step_prompt.rs"
     ]
   },
   {
@@ -15476,7 +15484,9 @@
     "evidence": [
       "crates/daemon/tests/paired_hosts.rs",
       "tests/sdk_hosts_journey.py",
-      "apps/workspace/scripts/smoke-paired-hosts.mjs"
+      "apps/workspace/scripts/smoke-paired-hosts.mjs",
+      "crates/daemon/src/wire/paired_hosts/probe.rs",
+      "crates/host-links/src/state/registration.rs"
     ]
   },
   {

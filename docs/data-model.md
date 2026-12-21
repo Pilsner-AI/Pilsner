@@ -303,6 +303,16 @@ step in the same transaction. Missing successor data rolls the transaction
 back. A new deployment cannot redirect existing jobs. Single-step revisions
 and receipts need no backfill.
 
+Hub schema 15 adds optional private output contracts, validated result JSON
+and staged prompt parts to `project_run_steps`. These are NULL on existing
+jobs. The sequence row tracks cumulative prompt bytes. A declared single
+producer uses the job protocol too; legacy one-step jobs keep their
+original IDs. The completion transaction records the supplied report's
+fingerprint even for a nonconforming result. Only validated output is
+stored for later interpolation. The public activity details never contain
+step results. The next prompt resolves against successful earlier jobs in
+this run, never a redeployed workflow or another run's output.
+
 For graphical Git creation the operation row binds a workspace ID to the
 normalized request before touching Git. Its phase changes from reserved to
 created in the transaction publishing the workspace and its metadata. A

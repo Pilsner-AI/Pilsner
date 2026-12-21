@@ -1250,6 +1250,18 @@ selectors can use finite string choices, with at most 256 combinations per
 step. The selected bindings and rendered prompts are pinned to the run.
 The combined workflow limit is 512 KiB before and after substitution.
 
+A step may declare `output.schema` using the bounded object subset described
+in the Hub README. Only workers advertising `x-pilsner-step-output: 1`
+can claim such steps. The job carries `output_schema`; the successful
+terminal report carries the JSON object in `output`. The receipt ACK
+confirms processing, even when the result fails validation. Read workflow
+status to distinguish success from failure. An exact retry of a rejected
+result is inert. A replacement report conflicts. The connector reads
+contiguous events only from the original submitted turn and does not send
+later conversation text. The server checks the contract before making
+the next job available. Direct paths in subsequent prompts resolve once;
+job routing and authorization never use result fields.
+
 A connector advertises `x-pilsner-project-binding: 1` on its authenticated
 claim. Only such a worker can receive a project job. Hub sends the
 operator-provided `expected_cwd` in the job, and the connector compares it
@@ -1398,6 +1410,15 @@ streams, with a one-second poll for external updates while observed. An
 unavailable or revoked observation closes the socket for reconciliation.
 Last contact is a timestamp, not a persistent connection. Devices does not
 open a route. This capability grants neither `connectedHosts` nor multiplexing.
+
+If `pilsnerPairedHostProbe` is advertised, an owner can call
+`client.hosts.probePairedHost(registrationId)` to test one enabled pairing.
+The `hosts.probe.request` session frame takes requestId and registrationId;
+`hosts.probe.response` returns those IDs and a reachable boolean. The
+six-second network deadline covers authentication and the peer status
+request. Neither credentials, the relay address nor the peer's raw status
+leave the daemon. This is a transient check, not a route or subscription.
+Limit: two outstanding checks per socket and eight per process.
 
 Use `pilsner host pair --name DEVICE --label DESTINATION` with the invitation
 on stdin. The granting host sees the device name; the destination label is
