@@ -278,3 +278,172 @@ async fn project_claim_checks_exact_workspace_directory_again_after_retry() {
     );
     server.abort();
 }
+
+#[tokio::test]
+async fn declared_step_outputs_are_bound_to_the_completed_initial_turn() {
+    use axum::{Json, Router, routing::post};
+    use serde_json::{Value, json};
+    use std::sync::Mutex;
+
+    let schema = json!({"type":"object","properties":{"selected":{"type":"string"}},
+                        "required":["selected"],"additionalProperties":false});
+    for (fragments, schema, continuation, lose_create, status, expected) in [
+        (
+            vec!["{\"selected\":".into(), "\"initial\"}".into()],
+            Some(schema.clone()),
+            false,
+            true,
+            "succeeded",
+            json!({"selected":"initial"}),
+        ),
+        (
+            vec![],
+            Some(schema.clone()),
+            false,
+            false,
+            "failed",
+            Value::Null,
+        ),
+        (
+            vec!["private prose {\"selected\":\"do not leak\"}".into()],
+            Some(schema.clone()),
+            false,
+            false,
+            "failed",
+            Value::Null,
+        ),
+        (
+            vec!["[\"private array\"]".into()],
+            Some(schema.clone()),
+            false,
+            false,
+            "failed",
+            Value::Null,
+        ),
+        (
+            vec![format!("{{\"selected\":\"{}\"}}", "x".repeat(64 * 1024))],
+            Some(schema.clone()),
+            false,
+            false,
+            "failed",
+            Value::Null,
+        ),
+        (
+            vec!["{\"selected\":\"legacy\"}".into()],
+            None,
+            false,
+            false,
+            "succeeded",
+            Value::Null,
+        ),
+        (
+            vec![],
+            Some(schema.clone()),
+            true,
+            false,
+            "interrupted",
+            Value::Null,
+        ),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        install_fixture(root.path());
+        let run = uuid::Uuid::new_v4();
+        let agent = format!("agt_{}", "2".repeat(32));
+        let worker = uuid::Uuid::new_v4().to_string();
+        let mut events = vec![json!(["user_message", {"text":"test"}])];
+        for fragment in fragments {
+            events.push(json!(["text_delta", {"text":fragment}]));
+        }
+        events.extend([
+            json!(["completed", {}]),
+            json!(["user_message", {"text":"unrelated turn"}]),
+            json!(["text_delta", {"text":"{\"selected\":\"private later response\"}"}]),
+            json!(["completed", {}]),
+        ]);
+        fs::write(
+            root.path().join("step-output.json"),
+            json!({"events":events,"schema":schema,"loseCreate":lose_create}).to_string(),
+        )
+        .unwrap();
+        let reports = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let outcomes = reports.clone();
+        let job = json!({"job":{
+            "run_id":run,"lease_token":"fixture-lease","workspace":WS,
+            "agent":{"provider":"fixture"},"agent_id":continuation.then_some(&agent),
+            "output_schema":schema,"prompt":"test","deadline_ms":now_ms()+60_000,
+        }});
+        let app = Router::new()
+            .route(
+                "/v1/workers/{id}/claim",
+                post(move |req: Request| {
+                    let job = job.clone();
+                    async move {
+                        assert_eq!(req.headers()["x-pilsner-step-output"], "1");
+                        Json(job)
+                    }
+                }),
+            )
+            .route(
+                "/v1/workers/{id}/runs/{run}",
+                post(move |Json(report): Json<Value>| {
+                    let outcomes = outcomes.clone();
+                    async move {
+                        outcomes.lock().unwrap().push(report);
+                        StatusCode::NO_CONTENT
+                    }
+                }),
+            );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(axum::serve(listener, app).into_future());
+        let poll = || connector(root.path(), &url, &worker, "synthetic-worker-token-long");
+
+        if lose_create {
+            // Recover an accepted local create with a lost acknowledgement.
+            assert!(!poll().await.status.success());
+            assert_eq!(
+                fs::read_to_string(root.path().join("create-receipt")).unwrap(),
+                run.to_string()
+            );
+        }
+        let out = poll().await;
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            out.stderr.is_empty(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        {
+            let reports = reports.lock().unwrap();
+            let finals = reports
+                .iter()
+                .filter(|r| r["status"] != "running")
+                .collect::<Vec<_>>();
+            assert_eq!(finals.len(), 1);
+            assert_eq!(finals[0]["status"], status);
+            assert_eq!(finals[0]["output"], expected);
+            assert!(
+                reports
+                    .iter()
+                    .filter(|r| r["status"] == "running")
+                    .all(|r| r["output"].is_null())
+            );
+        }
+        if continuation {
+            assert!(!root.path().join("create-receipt").exists());
+            assert!(!root.path().join("send-receipt").exists());
+        } else {
+            let saved: Value = serde_json::from_str(
+                &fs::read_to_string(root.path().join("state").join(format!("{run}.json"))).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(saved["output_schema"], json!(schema));
+            assert_eq!(saved["agent_id"], agent);
+        }
+        server.abort();
+    }
+}

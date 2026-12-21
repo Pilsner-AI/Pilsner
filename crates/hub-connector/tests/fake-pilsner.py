@@ -17,6 +17,8 @@ ws = "wsp_" + "1" * 32
 agent = "agt_" + "2" * 32
 msg1 = "msg_" + "3" * 32
 msg2 = "msg_" + "4" * 32
+step = home / "step-output.json"
+step = json.loads(step.read_text()) if step.exists() else None
 record = {"id": agent, "workspaceId": ws, "status": "idle", "archived": False,
           "provider": "fixture", "model": None, "sessionId": "synthetic-session"}
 if args == ["workspace", "inspect", "--", ws]:
@@ -25,6 +27,21 @@ if args == ["workspace", "inspect", "--", ws]:
     output = {"id": ws, "projectId": "synthetic", "name": "fixture", "cwd": cwd,
               "kind": "directory", "archived": (home / "archived").exists(),
               "background": False}
+elif step is not None and args[0] == "run":
+    assert args[:6] == ["run", "--no-wait", "--workspace", ws, "--provider", "fixture"]
+    if step["schema"] is not None:
+        assert args[6] == "--hub-output-schema-json"
+        assert json.loads(args[7]) == step["schema"]
+        args = args[:6] + args[8:]
+    assert args[6:] == ["--", "test"]
+    receipt = home / "create-receipt"
+    if receipt.exists():
+        assert receipt.read_text() == key
+    else:
+        receipt.write_text(key)
+        if step["loseCreate"]:
+            sys.exit(1)
+    output = record
 elif args == ["run", "--no-wait", "--workspace", ws, "--provider", "fixture", "--", "test"]:
     (home / "create-receipt").write_text(key)
     output = record
@@ -39,6 +56,8 @@ elif args == ["send", agent, "--", "test"]:
     output = {"messageId": msg2, "accepted": True}
 elif args[:3] == ["logs", agent, "--after"]:
     events = [("user_message", {"clientMessageId": msg1}), ("completed", {})]
+    if step is not None:
+        events = step["events"]
     if (home / "send-receipt").exists():
         events += [("user_message", {"clientMessageId": msg2}), ("failed", {})]
     output = [{"agentId": agent, "seq": n, "kind": kind, "data": data, "at": "fixture"}

@@ -64,6 +64,8 @@ struct Job {
     deadline_ms: i64,
     idle_timeout_ms: Option<u64>,
     #[serde(default)]
+    output_schema: Option<Value>,
+    #[serde(default)]
     agent_id: Option<String>,
 }
 #[derive(Deserialize)]
@@ -119,6 +121,8 @@ struct Entry {
     reuse: bool,
     agent_id: Option<String>,
     message_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    output_schema: Option<Value>,
 }
 
 struct Connector {
@@ -137,6 +141,53 @@ struct Connector {
 
 const PROCESS_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_CLI_BYTES: usize = 2_097_152;
+const MAX_OUTPUT_BYTES: usize = 64 * 1024;
+
+enum InitialOutput {
+    AwaitingPrompt,
+    Text(Option<String>),
+}
+
+impl InitialOutput {
+    fn observe(&mut self, event: &Event, cursor: i64, prompt: &str) -> bool {
+        // A gap or rewind can hide a missing prompt or change the meaning of
+        // streamed text; do not reconstruct an output from ambiguous history.
+        if event.seq != cursor + 1 || event.kind == "rewind" {
+            return false;
+        }
+        match self {
+            Self::AwaitingPrompt => {
+                if event.kind != "user_message" || event.data["text"] != prompt {
+                    return false;
+                }
+                *self = Self::Text(Some(String::new()));
+            }
+            Self::Text(text) => match event.kind.as_str() {
+                "user_message" => return false,
+                "text_delta" => {
+                    if let Some((text, delta)) = text.as_mut().zip(event.data["text"].as_str())
+                        && delta.len() <= MAX_OUTPUT_BYTES - text.len()
+                    {
+                        text.push_str(delta);
+                    } else {
+                        *text = None;
+                    }
+                }
+                _ => {}
+            },
+        }
+        true
+    }
+
+    fn finish(self) -> Option<Value> {
+        let Self::Text(Some(text)) = self else {
+            return None;
+        };
+        let value: Value = serde_json::from_str(&text).ok()?;
+        (value.is_object() && serde_json::to_vec(&value).ok()?.len() <= MAX_OUTPUT_BYTES)
+            .then_some(value)
+    }
+}
 
 #[derive(Debug)]
 struct Refused(&'static str);
@@ -317,6 +368,7 @@ impl Connector {
             request
                 .header("x-pilsner-project-binding", "1")
                 .header("x-pilsner-agent-idle", "1")
+                .header("x-pilsner-step-output", "1")
         } else {
             request
         };
@@ -349,8 +401,8 @@ impl Connector {
             result = renewal => return result.map(|_| true),
         };
         match outcome {
-            Ok((status, agent, session)) => {
-                self.report(&job, status, Some(&agent), session, None)
+            Ok((status, agent, session, output)) => {
+                self.report(&job, status, Some(&agent), session, output)
                     .await?
             }
             Err(error) if error.is::<Refused>() => {
@@ -359,7 +411,9 @@ impl Connector {
                     "interrupted",
                     None,
                     false,
-                    Some(json!({"reason":error.to_string()})),
+                    job.output_schema
+                        .is_none()
+                        .then(|| json!({"reason":error.to_string()})),
                 )
                 .await?;
             }
@@ -370,7 +424,21 @@ impl Connector {
         Ok(true)
     }
 
-    async fn execute(&self, job: &Job) -> Result<(&'static str, String, bool)> {
+    async fn execute(&self, job: &Job) -> Result<(&'static str, String, bool, Option<Value>)> {
+        let schema_json = if let Some(schema) = &job.output_schema {
+            require(
+                job.agent_id.is_none(),
+                "structured output requires a fresh agent",
+            )?;
+            let encoded = serde_json::to_string(schema)?;
+            require(
+                schema.is_object() && encoded.len() <= MAX_OUTPUT_BYTES,
+                "invalid structured output schema",
+            )?;
+            Some(encoded)
+        } else {
+            None
+        };
         require(
             self.workspaces.contains(&job.workspace),
             "workspace is not enabled locally",
@@ -413,6 +481,7 @@ impl Connector {
                     reuse: job.agent_id.is_some(),
                     agent_id: job.agent_id.clone(),
                     message_id: None,
+                    output_schema: job.output_schema.clone(),
                 };
                 self.save(&entry_path, &saved).await?;
                 saved
@@ -423,6 +492,7 @@ impl Connector {
             saved.run_id == job.run_id
                 && saved.workspace == job.workspace
                 && saved.reuse == job.agent_id.is_some()
+                && saved.output_schema == job.output_schema
                 && (!saved.reuse || saved.agent_id == job.agent_id),
             "local job journal does not match the claim",
         )?;
@@ -465,6 +535,9 @@ impl Connector {
             if let Some(thinking) = job.agent.thinking.as_deref() {
                 args.extend(["--thinking", thinking]);
             }
+            if let Some(schema) = schema_json.as_deref() {
+                args.extend(["--hub-output-schema-json", schema]);
+            }
             args.extend(["--", &job.prompt]);
             if job.expected_cwd.is_some() {
                 self.check_workspace(job).await?;
@@ -485,6 +558,10 @@ impl Connector {
         // A newly created agent belongs to this run alone. On an existing agent wait
         // for the exact queued message; earlier or later turns cannot settle this run.
         let mut matched = !saved.reuse;
+        let mut output = job
+            .output_schema
+            .as_ref()
+            .map(|_| InitialOutput::AwaitingPrompt);
         let mut last_observation = None;
         let delay = observation_delay(self.options.poll_seconds, job.idle_timeout_ms);
         loop {
@@ -498,6 +575,11 @@ impl Connector {
                     event.agent_id == agent && event.seq > cursor,
                     "invalid local agent event sequence"
                 );
+                if let Some(output) = &mut output
+                    && !output.observe(&event, cursor, &job.prompt)
+                {
+                    return Ok(("failed", agent.into(), false, None));
+                }
                 cursor = event.seq;
                 if !matched {
                     matched = matches_continuation(&event, saved.message_id.as_deref());
@@ -505,12 +587,20 @@ impl Connector {
                 }
                 match event.kind.as_str() {
                     "completed" => {
+                        let output = if let Some(output) = output {
+                            let Some(output) = output.finish() else {
+                                return Ok(("failed", agent.into(), false, None));
+                            };
+                            Some(output)
+                        } else {
+                            None
+                        };
                         let session = self.check_agent(agent, job).await?.session_id.is_some();
-                        return Ok(("succeeded", agent.into(), session));
+                        return Ok(("succeeded", agent.into(), session, output));
                     }
-                    "failed" => return Ok(("failed", agent.into(), false)),
+                    "failed" => return Ok(("failed", agent.into(), false, None)),
                     "cancelled" | "interrupted" | "stopped" => {
-                        return Ok(("interrupted", agent.into(), false));
+                        return Ok(("interrupted", agent.into(), false, None));
                     }
                     _ => {}
                 }

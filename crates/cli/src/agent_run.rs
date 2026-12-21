@@ -54,6 +54,8 @@ pub(super) struct Run {
     /// Validate the final JSON response against an inline schema or local JSON file.
     #[arg(long)]
     output_schema: Option<String>,
+    #[arg(long, hide = true, requires_all = ["no_wait", "workspace"], conflicts_with_all = ["hidden", "output_schema"])]
+    hub_output_schema_json: Option<String>,
     #[command(flatten)]
     input: PromptInput,
 }
@@ -175,6 +177,25 @@ impl Run {
         } else {
             None
         };
+        let hub_schema = if let Some(input) = self.hub_output_schema_json.as_deref() {
+            ensure!(
+                raw && cli.host.is_none()
+                    && !scope.is_bound()
+                    && cli
+                        .key
+                        .as_deref()
+                        .is_some_and(|key| uuid::Uuid::parse_str(key).is_ok()),
+                "Hub output schemas require a keyed local connector run"
+            );
+            ensure!(
+                client.info["features"]["pilsnerTurnOutputSchema"] == true
+                    && client.info["features"]["pilsnerScopedAgentRun"] == true,
+                "update the host to run with an output schema"
+            );
+            Some(hub_inline_schema(input)?)
+        } else {
+            None
+        };
         ensure!(
             self.cwd.is_none() || (!scope.is_bound() && self.workspace.is_none()),
             "--cwd cannot be combined with --workspace or a launch workspace"
@@ -256,6 +277,8 @@ impl Run {
         }
         if let Some(contract) = &schema {
             args["outputSchema"] = contract.schema.clone();
+        } else if let Some(schema) = hub_schema {
+            args["outputSchema"] = schema;
         }
         if let Some(cwd) = &cwd {
             args["cwd"] = json!(cwd);
@@ -407,6 +430,17 @@ impl Run {
     }
 }
 
+fn hub_inline_schema(input: &str) -> Result<Value> {
+    ensure!(input.len() <= 64 * 1024, "Hub output schema exceeds 64 KiB");
+    let schema: Value = serde_json::from_str(input)
+        .map_err(|_| anyhow!("Hub output schema must be an inline JSON object"))?;
+    ensure!(
+        schema.is_object(),
+        "Hub output schema must be an inline JSON object"
+    );
+    Ok(schema)
+}
+
 fn checked_option<'a>(
     input: &'a Option<String>,
     max: usize,
@@ -520,6 +554,22 @@ mod tests {
             "CONFLICTING_MODEL_OPTIONS"
         );
         assert!(resolve_model("codex/", None).is_err());
+    }
+
+    #[test]
+    fn connector_schema_accepts_bounded_inline_objects_without_loading_paths() -> Result<()> {
+        let schema = json!({"type":"object","additionalProperties":false});
+        assert_eq!(hub_inline_schema(&schema.to_string())?, schema);
+        let path = tempfile::NamedTempFile::new()?;
+        std::fs::write(path.path(), schema.to_string())?;
+        let error = hub_inline_schema(path.path().to_str().unwrap()).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "Hub output schema must be an inline JSON object"
+        );
+        assert!(hub_inline_schema("[]").is_err());
+        assert!(hub_inline_schema(&format!("{{{{{}}}}}", " ".repeat(64 * 1024))).is_err());
+        Ok(())
     }
 
     #[test]
