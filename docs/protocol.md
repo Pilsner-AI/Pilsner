@@ -761,7 +761,8 @@ both maps. A subscription belongs to the requesting socket.
 A history fetch with a cursor defaults to `after`. This always advances
 incrementally except on reset. A stale epoch sets `staleCursor`; a position
 ahead of a restored database or before the available range sets `gap`.
-Either returns a fresh tail with `reset: true`. With `wholeTurns: true`,
+Either returns a fresh tail with `reset: true`. The daemon advertises
+`features.wholeTurnTimeline` so SDKs can send `wholeTurns: true`. With this option,
 tail and before pages extend to the selected turn boundaries, including
 steers and any provider transition attached to the prompt. The host bounds
 whole-turn reads to 4,096 active rows and 8 MiB of stored event JSON. An

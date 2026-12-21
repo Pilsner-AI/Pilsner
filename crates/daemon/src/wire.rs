@@ -373,6 +373,7 @@ async fn authenticate(
         "pilsnerWorkspaceProject",
         "pilsnerManagedWorktrees",
         "selectiveAgentTimeline",
+        "wholeTurnTimeline",
         "workspaceMultiplicity",
         "creationLifecycle",
         "agentRequestReceipts",
