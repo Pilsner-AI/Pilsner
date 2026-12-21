@@ -37,6 +37,8 @@ mod rewind;
 mod scheduled_runs;
 pub use rewind::{Rewind, RewindOutcome};
 mod checkout_edits;
+mod creations;
+pub use creations::CreationClaim;
 mod search;
 mod session_metadata;
 pub use checkout_edits::{CheckoutClaim, CheckoutEdit};
@@ -83,7 +85,7 @@ pub fn update_json_digest(
 }
 
 pub struct Store(Connection);
-const SCHEMA_VERSION: i64 = 26;
+const SCHEMA_VERSION: i64 = 27;
 
 /// A caller supplies the same key and body when retrying a lost response.
 fn receipt(
@@ -354,6 +356,9 @@ impl Store {
             }
             if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 25 {
                 tx.execute_batch(include_str!("026-provider-children.sql"))?;
+            }
+            if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 26 {
+                tx.execute_batch(include_str!("027-wire-creations.sql"))?;
             }
             ensure!(
                 tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?

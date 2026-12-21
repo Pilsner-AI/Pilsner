@@ -184,6 +184,7 @@ fn migrate_with(
     ))?;
     tx.execute_batch(include_str!("../../storage/src/025-forge-operations.sql"))?;
     tx.execute_batch(include_str!("../../storage/src/026-provider-children.sql"))?;
+    tx.execute_batch(include_str!("../../storage/src/027-wire-creations.sql"))?;
     ensure!(
         !tx.prepare("PRAGMA foreign_key_check")?.exists([])?,
         "foreign key verification failed"
