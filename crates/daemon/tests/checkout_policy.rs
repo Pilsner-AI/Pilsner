@@ -1,4 +1,4 @@
-//! Checkout history and stash receipts require current authority over the resolved checkout.
+//! Checkout history and edits require current authority over the resolved checkouts.
 #[path = "support/daemon_fixture.rs"]
 mod daemon_fixture;
 
@@ -256,5 +256,171 @@ async fn checkout_authority_blocks_history_stash_and_success_receipt_replay() ->
     );
     assert_eq!(fs::read_to_string(&tracked)?, ORIGINAL);
     assert_eq!(fs::read(&untracked)?, UNTRACKED);
+    daemon.stop(&mut client).await
+}
+
+const MERGE: &str = "checkout_merge_request";
+
+#[derive(Default)]
+struct MergeRules {
+    scopes: Vec<(Value, PathBuf)>,
+    revoked: Option<usize>,
+    seen: Vec<usize>,
+}
+
+#[derive(Default)]
+struct MergePolicy(Mutex<MergeRules>);
+
+impl MergePolicy {
+    fn revoke(&self, scope: Option<usize>) {
+        let mut rules = self.0.lock().unwrap();
+        rules.revoked = scope;
+        rules.seen.clear();
+    }
+
+    fn assert_checked(&self, scope: usize) {
+        assert!(
+            self.0.lock().unwrap().seen.contains(&scope),
+            "merge policy did not see the resolved scope {scope}"
+        );
+    }
+}
+
+impl AccessPolicy for MergePolicy {
+    fn authorize(&self, _: Origin, _: Option<&str>, method: &str, input: &Value) -> Result<()> {
+        if method == MERGE {
+            let mut rules = self.0.lock().unwrap();
+            let scope = rules
+                .scopes
+                .iter()
+                .position(|(id, cwd)| {
+                    id == &input["workspaceId"]
+                        && input["cwd"].as_str().map(Path::new) == Some(cwd.as_path())
+                })
+                .context(POLICY_DETAIL)?;
+            rules.seen.push(scope);
+            ensure!(rules.revoked != Some(scope), "{POLICY_DETAIL}");
+        }
+        Ok(())
+    }
+}
+
+fn commit_file(cwd: &Path, file: &str) -> Result<String> {
+    fs::write(cwd.join(file), file)?;
+    git(cwd, &["add", "--", file])?;
+    git(cwd, &["-c", "commit.gpgsign=false", "commit", "-qm", file])?;
+    git(cwd, &["rev-parse", "HEAD"])
+}
+
+fn assert_merge_denied(reply: &Value) {
+    assert_eq!(reply["success"], false, "{reply}");
+    assert!(
+        matches!(
+            reply["error"]["code"].as_str(),
+            Some("NOT_ALLOWED" | "UNKNOWN")
+        ),
+        "{reply}"
+    );
+    assert!(reply["error"]["message"].is_string(), "{reply}");
+    assert!(!reply.to_string().contains(POLICY_DETAIL), "{reply}");
+}
+
+#[tokio::test]
+async fn merge_to_base_requires_both_current_checkout_grants_even_for_replay() -> Result<()> {
+    const SOURCE: usize = 0;
+    const TARGET: usize = 1;
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().canonicalize()?;
+    let home = root.join("home");
+    let base = root.join("base checkout");
+    let topic = root.join("topic checkout");
+    let outside = root.join("unregistered checkout");
+    let start = init_repo(&base, "Fixture starting point")?;
+    for (branch, path) in [("topic", &topic), ("private-base", &outside)] {
+        git(
+            &base,
+            &[
+                "worktree",
+                "add",
+                "-qb",
+                branch,
+                path.to_str().context("fixture path")?,
+            ],
+        )?;
+    }
+    let first_source = commit_file(&topic, "source.txt")?;
+    init_home(&home)?;
+    let providers: serde_json::Map<_, _> = ["claude", "codex", "copilot", "omp", "opencode", "pi"]
+        .into_iter()
+        .map(|name| (name.to_owned(), json!({"disabled":true,"probe":false})))
+        .collect();
+    fs::write(
+        home.join("config.json"),
+        json!({"listen":"127.0.0.1:0","providers":providers}).to_string(),
+    )?;
+    let policy = Arc::new(MergePolicy::default());
+    let daemon = DaemonFixture::start(
+        &home,
+        serve_with_policy(home.clone(), None, None, policy.clone()),
+    )
+    .await?;
+    let url = format!("ws://{}/ws", daemon.endpoint.listen);
+    let token = fs::read_to_string(home.join("runtime/local-credential"))?;
+    let mut client = Client::connect(&url, Auth::Local(token)).await?;
+    for cwd in [&topic, &base] {
+        let row = client
+            .request("workspace.create", json!({"cwd":cwd}))
+            .await?;
+        assert!(row["id"].is_string(), "{row}");
+        policy
+            .0
+            .lock()
+            .unwrap()
+            .scopes
+            .push((row["id"].clone(), cwd.clone()));
+    }
+
+    let frame = |id, branch| {
+        json!({"type":MERGE,"requestId":id,"cwd":topic,"baseRef":branch,
+            "strategy":"merge","requireCleanTarget":true})
+    };
+    assert_merge_denied(&exchange(&mut client, &frame("outside", "private-base")).await?);
+    assert_eq!(git(&outside, &["rev-parse", "HEAD"])?, start);
+    assert!(!outside.join("source.txt").exists());
+
+    for (id, revoked) in [("target-denied", TARGET), ("source-denied", SOURCE)] {
+        policy.revoke(Some(revoked));
+        assert_merge_denied(&exchange(&mut client, &frame(id, "main")).await?);
+        policy.assert_checked(revoked);
+        assert_eq!(git(&base, &["rev-parse", "HEAD"])?, start);
+        assert_eq!(git(&topic, &["rev-parse", "HEAD"])?, first_source);
+        assert!(!base.join("source.txt").exists());
+    }
+
+    policy.revoke(None);
+    let original = frame("successful", "main");
+    let receipt = exchange(&mut client, &original).await?;
+    assert_eq!(receipt["success"], true, "{receipt}");
+    policy.assert_checked(SOURCE);
+    policy.assert_checked(TARGET);
+    assert_eq!(fs::read_to_string(base.join("source.txt"))?, "source.txt");
+    let merged = git(&base, &["rev-parse", "HEAD"])?;
+    let newer = commit_file(&topic, "newer.txt")?;
+
+    for revoked in [TARGET, SOURCE] {
+        policy.revoke(Some(revoked));
+        assert_merge_denied(&exchange(&mut client, &original).await?);
+        policy.assert_checked(revoked);
+        assert_eq!(git(&base, &["rev-parse", "HEAD"])?, merged);
+        assert_eq!(git(&topic, &["rev-parse", "HEAD"])?, newer);
+        assert!(!base.join("newer.txt").exists());
+    }
+
+    policy.revoke(None);
+    assert_eq!(exchange(&mut client, &original).await?, receipt);
+    policy.assert_checked(SOURCE);
+    policy.assert_checked(TARGET);
+    assert_eq!(git(&base, &["rev-parse", "HEAD"])?, merged);
+    assert!(!base.join("newer.txt").exists());
     daemon.stop(&mut client).await
 }
