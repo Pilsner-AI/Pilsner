@@ -9,19 +9,31 @@ updates:
       day: monday
     open-pull-requests-limit: 5
     groups:
-      # Keep Expo's runtime and native peers out of editor/tooling updates.
+      # Review these against the Expo and GPUI release pins in their own lockfiles.
       mobile-runtime:
         applies-to: version-updates
         patterns:
           - "react"
           - "react-dom"
           - "react-native*"
-          - "@react-native/*"
+          - "*-react-native"
+          - "@react-native*/*"
           - "@react-navigation/*"
           - "@types/react*"
+          - "@gorhom/*"
+          - "@legendapp/list"
           - "@shopify/react-native-*"
+          - "@mattermost/react-native-*"
           - "expo*"
           - "@expo/*"
+          - "babel-preset-expo"
+          - "eslint-config-expo"
+          - "jest-expo"
+          - "eas-cli"
+          - "serve-sim"
+          - "metro*"
+          - "hermes*"
+          - "babel-plugin-syntax-hermes-parser"
         update-types: [minor, patch]
       editor:
         applies-to: version-updates
@@ -33,7 +45,9 @@ updates:
         update-types: [minor, patch]
       npm-compatible:
         applies-to: version-updates
-        update-types: [minor, patch]
+        # Unknown npm packages get their own PR rather than entering this patch group.
+        patterns: ["@formatjs/*", "@noble/*", "@tanstack/react-query", "i18next", "react-i18next"]
+        update-types: [patch]
   - package-ecosystem: "cargo"
     directories:
       - "/"
