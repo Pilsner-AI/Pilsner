@@ -7,6 +7,8 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
+| M2.20, M3.10 Forge reads | Verified locally | Coordinator and forge workers | Both SDKs, six reads, manual refresh, live revocation, configuration changes and control replies on a delayed read passed. See forge-wire-42-02.log. |
+| M2.20, M3.10 Pull request controls | In progress | Coordinator, adapter and fixture workers | Verify explicit opt-in, trusted checkout identity, head-bound GitHub merge and auto-merge, and restart without repeated remote changes. |
 | M2.12 Upload retention | Verified locally | Coordinator | Stopped-home lock, live and backup references, aggregate dry runs, explicit pruning, malformed snapshots and repeat verified. See upload-retention-27-02.log. |
 | M2.11, M2.16 Muse Code | Verified locally | Coordinator and provider, catalog and usage workers | Native MSP opt-in, model discovery, effort, text, resume, duplicate prevention and synthetic quota reports. See native-muse-28-01.log and muse-cli-28-01.log. Interactive permissions and live qualification remain. |
 | M2.08, M2.11 Bundled ACP adapters | Verified locally | Coordinator, runtime and catalog workers | Hoplite workspace-scoped discovery and progress, Antigravity skills, per-model effort and terminal errors passed synthetic peers and CLI/graphical checks. |
@@ -24,9 +26,9 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M3.09 Large session transfers | Verified locally | Coordinator and client workers | Both pinned SDKs, legacy negotiation, 9/10 MiB concurrent transfers, revisions, disconnect and truncation recovery passed. See large-transfer-39-01.log and large-transfer-negotiation-39-01.log. |
 | M3.10 Branch controls | Verified locally | Coordinator and Git workers | Both pinned SDKs passed rename, refresh and base selection. Restart preserved classification and replay left a later branch intact. See branch-wire-41-02.log and branch-replay-41-01.log. |
 | M3.09 Folder identity | Verified locally | Coordinator and filesystem workers | CI 49945771831 reproduced a same-size edit missed during deletion. Content guards passed 306 integrated Rust tests and the explorer journey. Verify on runner. |
-| M9.10 Community export | Verified locally | Coordinator | Export 64 at 0ae5142 passed 680 Rust tests, all 90 journeys and 6,833 checksums. Repeat after folder and branch changes. |
+| M9.10 Community export | Verified locally | Coordinator | Export 65 at 242b6b9 passed 694 Rust tests, all 92 journeys and 6,840 checksums. Repeat after forge integration. |
 | M2.16 Provider wire contracts | Verified locally | Coordinator and catalog worker | Real catalog and usage responses passed both pinned schemas with synthetic sources. See subscription-live-36-01.log. |
-| M9.06 Managed image | In progress | Coordinator | Run 49935855783: other images started; managed runtime apt rejected Debian signatures. Verify the image without weakening package verification. |
+| M9.06 Managed image | Verified on runner | Coordinator | GitHub run 49945771831 passed packages with the signed runtime layers. |
 | M0.08, M9.10 Download qualification | In progress | Coordinator | Export 63 passed all 88 journeys. Runner 49941379209 exposed a same-size edit on coarse timestamps and a missing Docker cache image. Content check passed locally. Verify both fixes remotely. |
 | M5.05 Composed Hub routes | Verified locally | Hub worker and coordinator | SQLite and all 21 isolated PostgreSQL cases passed, including grants, exact pairs and replay. CLI and connector passed hub-compose-cli-32-01.log. |
 | M0.08, M9.10 Isolated fixture deadlines | Verified locally | Coordinator | Export 62 at 05e3ee9 passed 664 Rust tests, 86 journeys and 6,818 checksums. |

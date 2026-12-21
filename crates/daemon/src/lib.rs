@@ -133,6 +133,7 @@ struct Host {
     desktop_tickets: desktop_tickets::Tickets,
     downloads: downloads::Downloads,
     history_reads: tokio::sync::Semaphore,
+    forge_reads: tokio::sync::Semaphore,
     config: tokio::sync::RwLock<config::Settings>,
     // Under a launch override only, remember the last successfully read listen value.
     reload_lock: Mutex<Option<String>>,
@@ -263,6 +264,7 @@ pub async fn serve_with_policy(
         desktop_tickets: Default::default(),
         downloads: Default::default(),
         history_reads: tokio::sync::Semaphore::new(4),
+        forge_reads: tokio::sync::Semaphore::new(16),
         password_checks: Arc::new(tokio::sync::Semaphore::new(4)),
         password_sessions: watch::channel(config.file_revision.clone()).0,
         config: tokio::sync::RwLock::new(config),

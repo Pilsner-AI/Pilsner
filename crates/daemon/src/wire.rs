@@ -11,6 +11,7 @@ pub(super) mod directory_sync;
 mod directory_versions;
 mod file_stream;
 mod finish;
+mod forge;
 mod hello;
 mod labels;
 pub(super) mod managed;
@@ -568,19 +569,6 @@ async fn handle(
             "fetch_agent_timeline_response",
             timeline::history(h, m, provider_switches).await,
         )),
-        action if pilsner_forge::ForgeBridge::handles_wire(action) => {
-            let cwd = super::dispatch::string(m, "cwd")?;
-            let target = PathBuf::from(&cwd);
-            ensure!(
-                workspace_roots(h).await?.contains(&target),
-                "workspace directory not registered"
-            );
-            let bridge = h.config.read().await.forge.clone();
-            bridge
-                .handle_wire(&target, m)
-                .await?
-                .context("unknown forge request")
-        }
         "checkout_status_request" => Ok(frame(
             "checkout_status_response",
             directory::checkout(h, m).await?,
@@ -1053,6 +1041,7 @@ pub(super) async fn session(
     let mut speech = tokio::task::JoinSet::<Value>::new();
     let mut probes = tokio::task::JoinSet::<Value>::new();
     let mut project_requests = tokio::task::JoinSet::<Value>::new();
+    let mut forge_reads = tokio::task::JoinSet::<Result<forge::Read, Value>>::new();
     let mut reloads = tokio::task::JoinSet::<Value>::new();
     let mut project_list = tokio::task::JoinSet::<Value>::new();
     let icon_snapshots = project_icons::Snapshots::default();
@@ -1137,6 +1126,14 @@ pub(super) async fn session(
                 let Some(Ok(frame))=result else{break};
                 if authorized("project.list.request",&Value::Null).is_err() || send(&mut ws,frame).await.is_err(){break;}
             },
+            result=forge_reads.join_next(),if !forge_reads.is_empty()=>{
+                let Some(Ok(reply))=result else{break};
+                let frame = match reply {
+                    Ok(reply) => reply.deliver(&h,&principal,password_lease.as_ref()).await,
+                    Err(problem) => problem,
+                };
+                if authorized("connect",&Value::Null).is_err() || send(&mut ws,frame).await.is_err(){break;}
+            },
             result=project_requests.join_next(),if !project_requests.is_empty()=>{
                 let Some(Ok(frame))=result else{break};
                 if authorized("connect", &Value::Null).is_err() || send(&mut ws,frame).await.is_err(){break;}
@@ -1170,8 +1167,8 @@ pub(super) async fn session(
             },
             next=updates.recv()=>{
                 let Ok(ev)=next else{break};
-                if let Some(status)=ev.get("checkoutChanged"){
-                    if authorized("checkout_status_request",status).is_ok(){
+                if ev.get("checkoutChanged").is_some(){
+                    if let Some(status)=forge::for_subscriber(&h,&principal,password_lease.as_ref(),&ev).await{
                         if !files.is_idle() || !managed_files.is_idle() {refresh.reset_immediately();}
                         for sub in subs.listeners("checkout_status_update"){
                             if subscriptions::deliver(&mut ws,session_frame("checkout_status_update",status.clone()),sub).await.is_err(){return;}
@@ -1316,6 +1313,17 @@ pub(super) async fn session(
                             continue;
                         }
                         match m["type"].as_str() {
+                            Some(kind) if pilsner_forge::ForgeBridge::handles_wire(kind) => {
+                                let id=&m["requestId"];
+                                if !id.as_str().is_some_and(|s| !s.is_empty() && s.len()<=512) {
+                                    if send(&mut ws,protocol_error(&Value::Null,"Invalid forge request ID")).await.is_err(){break;}
+                                } else if text.len()>32*1024 || forge_reads.len()>=8 {
+                                    if send(&mut ws,protocol_error(id,"Forge request too large or busy")).await.is_err(){break;}
+                                } else {
+                                    forge_reads.spawn(forge::read(h.clone(),principal.clone(),password_lease.clone(),m.clone()));
+                                }
+                                continue;
+                            }
                             Some(branches::REFRESH | branches::RENAME | branches::BASE) => {
                                 if !m["requestId"].as_str().is_some_and(|id| !id.is_empty() && id.len()<=256) || text.len()>16*1024 {
                                     if send(&mut ws,protocol_error(&Value::Null,"Invalid checkout request")).await.is_err(){break;}
@@ -1848,11 +1856,6 @@ async fn terminal_request(
         .context("terminal worker unavailable")?
         .handle_json(m, cwd.as_deref())
         .await
-}
-async fn workspace_roots(host: &Host) -> Result<Vec<PathBuf>> {
-    let (mut roots, managed) = file_roots(host).await?;
-    roots.extend(managed);
-    Ok(roots)
 }
 async fn file_roots(host: &Host) -> Result<(Vec<PathBuf>, Vec<PathBuf>)> {
     let home = host.home.clone();

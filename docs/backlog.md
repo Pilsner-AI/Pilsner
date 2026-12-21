@@ -39,8 +39,10 @@ an immutable object ID. Larger stash lists and external filter setups
 remain unsupported.
 Branch rename and managed base selection passed both pinned SDKs
 locally. Check remote tracking, concurrent external edits and installed
-clients. Refresh currently updates local Git and subscribed diffs; a
-live forge refresh still needs integration with the configured host.
+clients. Configured GitHub refresh and six read requests passed with
+a synthetic CLI. Qualify live accounts and other forge families, review
+threads and larger timelines. Verify PR mutations and auto-merge with
+opt-in writes, policy changes and lost acknowledgments.
 
 Bundled ACP: qualify Hoplite installation and provisioning on a dedicated
 test workspace. Qualify Goose configured inventory, switching and native

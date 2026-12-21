@@ -304,6 +304,7 @@ pub(crate) struct Settings {
     pub tunnels: pilsner_tunnels::TunnelManager,
     pub catalog: Catalog,
     pub forge: pilsner_forge::ForgeBridge,
+    pub(super) forge_revision: String,
 }
 impl std::ops::Deref for Settings {
     type Target = Config;
@@ -337,6 +338,7 @@ impl Settings {
             launch_revision: Arc::new(()),
             catalog,
             forge,
+            forge_revision: pilsner_domain::id("forge"),
             tunnels,
         })
     }

@@ -704,6 +704,24 @@ without an error. Text patches are limited to 256 KiB. Four history reads
 can run on a host at once. Changes to the active registration, exclusions
 or policy during a read invalidate its result.
 
+## Checkout forge reads
+
+With an active registered checkout, use `checkout_pr_status_request`,
+`pull_request_timeline_request`, `forge.search.request` or
+`checkout.forge.get_check_details.request`. The older `github_search_request`
+and `checkout.github.get_check_details.request` are GitHub-only. Search
+supports optional `kinds` and a limit of 1 through 50. The host resolves
+the workspace, checks the requested method and `forge.inspect`, and checks
+them again before delivery. Eight reads may be pending per connection,
+with at most sixteen running per host. A changed registration, configuration
+or grant can invalidate a pending reply.
+
+Manual refresh can include `prStatus` on `checkout_status_update` when
+the host allows network access and both the caller and the subscriber
+can read pull requests. A caller with only local access starts no forge
+tool. Subscription IDs and visibility are specific to each connection.
+An unavailable PR result does not suppress a valid local checkout update.
+
 ## Stash operations
 
 `stash_list_request` defaults to entries labeled `paseo-auto-stash:` for

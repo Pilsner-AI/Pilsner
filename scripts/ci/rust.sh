@@ -88,6 +88,7 @@ case "$mode" in
         python3 -B tests/checkout_history_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/checkout_stash_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/checkout_branch_journey.py "$PWD/target/debug/pilsner"
+        python3 -B tests/forge_read_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/mcp_workspace_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/mcp_provider_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/mcp_scripts_journey.py "$PWD/target/debug/pilsner"

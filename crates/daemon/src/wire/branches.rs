@@ -1,5 +1,5 @@
 //! Resolve checkout identity before policy and keep admitted Git edits alive on disconnect.
-use super::{Host, directory, managed, session_frame};
+use super::{Host, directory, forge, managed, session_frame};
 use crate::{access::Principal, checkout_scope::Scope, password};
 use anyhow::{Context, Result, ensure};
 use pilsner_storage::{CheckoutClaim, CheckoutEdit};
@@ -156,8 +156,14 @@ impl Operation {
     async fn publish_status(&self) -> Result<()> {
         self.authorize("checkout_status_request")?;
         let status = directory::checkout(&self.host, &self.request).await?;
+        let mut event =
+            json!({"checkoutChanged":status, "checkoutWorkspace":self.request["workspaceId"]});
+        if self.request["type"] == REFRESH {
+            forge::attach(&self.host, &self.actor, self.lease.as_ref(), &mut event).await;
+            self.authorize(REFRESH)?;
+        }
         self.authorize("checkout_status_request")?;
-        let _ = self.host.events.send(json!({"checkoutChanged":status}));
+        let _ = self.host.events.send(event);
         Ok(())
     }
 

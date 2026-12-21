@@ -208,6 +208,9 @@ def exercise(binary, root):
                     ("issue", 4, REPO), (kind, 9, REPO),
                 }, payload
             assert legacy["featuresEnabled"] and legacy["githubFeaturesEnabled"], legacy
+            for method, kind in ((METHODS[2], "issue"), (METHODS[3], "pr")):
+                filtered = read(wire, method, repo, kinds=[kind])
+                assert [item["kind"] for item in filtered["items"]] == [kind], filtered
             for payload in (check, old_check):
                 assert payload["error"] is None and payload["success"], payload
                 detail = payload["details"]

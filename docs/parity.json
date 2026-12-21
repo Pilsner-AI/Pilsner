@@ -11145,9 +11145,13 @@
     "capability": "github_search_response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/forge_codec.mjs",
+      "tests/forge_read_journey.py",
+      "crates/daemon/src/wire/forge.rs"
+    ]
   },
   {
     "id": "WIRE-02BE054D511D",
@@ -11288,9 +11292,13 @@
     "capability": "checkout.forge.get_check_details.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/forge_codec.mjs",
+      "tests/forge_read_journey.py",
+      "crates/daemon/src/wire/forge.rs"
+    ]
   },
   {
     "id": "WIRE-08F1AA711A9C",
@@ -11888,9 +11896,13 @@
     "capability": "forge.search.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/forge_codec.mjs",
+      "tests/forge_read_journey.py",
+      "crates/daemon/src/wire/forge.rs"
+    ]
   },
   {
     "id": "WIRE-2F0BAED638EF",
@@ -11964,7 +11976,9 @@
     "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
-      "apps/workspace/scripts/contract-host.mjs"
+      "apps/workspace/scripts/contract-host.mjs",
+      "crates/daemon/tests/forge_refresh.rs",
+      "crates/daemon/src/wire/forge.rs"
     ]
   },
   {
@@ -12674,9 +12688,13 @@
     "capability": "pull_request_timeline_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/forge_codec.mjs",
+      "tests/forge_read_journey.py",
+      "crates/daemon/src/wire/forge.rs"
+    ]
   },
   {
     "id": "WIRE-557315F6ABC5",
@@ -13247,9 +13265,13 @@
     "capability": "checkout.github.get_check_details.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/forge_codec.mjs",
+      "tests/forge_read_journey.py",
+      "crates/daemon/src/wire/forge.rs"
+    ]
   },
   {
     "id": "WIRE-6A284096D4A1",
@@ -13422,7 +13444,10 @@
     "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
-      "apps/workspace/scripts/contract-host.mjs"
+      "apps/workspace/scripts/contract-host.mjs",
+      "tests/forge_codec.mjs",
+      "tests/forge_read_journey.py",
+      "crates/daemon/src/wire/forge.rs"
     ]
   },
   {
@@ -13780,9 +13805,13 @@
     "capability": "github_search_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/forge_codec.mjs",
+      "tests/forge_read_journey.py",
+      "crates/daemon/src/wire/forge.rs"
+    ]
   },
   {
     "id": "WIRE-83AD7BC4FC18",
@@ -14098,9 +14127,13 @@
     "capability": "checkout.github.get_check_details.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/forge_codec.mjs",
+      "tests/forge_read_journey.py",
+      "crates/daemon/src/wire/forge.rs"
+    ]
   },
   {
     "id": "WIRE-8ECFEA8B6D7D",
@@ -14309,9 +14342,13 @@
     "capability": "forge.search.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/forge_codec.mjs",
+      "tests/forge_read_journey.py",
+      "crates/daemon/src/wire/forge.rs"
+    ]
   },
   {
     "id": "WIRE-990C1B70DDF8",
@@ -15544,7 +15581,10 @@
     "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
-      "apps/workspace/scripts/contract-host.mjs"
+      "apps/workspace/scripts/contract-host.mjs",
+      "tests/forge_codec.mjs",
+      "tests/forge_read_journey.py",
+      "crates/daemon/src/wire/forge.rs"
     ]
   },
   {
@@ -16455,9 +16495,13 @@
     "capability": "checkout.forge.get_check_details.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/forge_codec.mjs",
+      "tests/forge_read_journey.py",
+      "crates/daemon/src/wire/forge.rs"
+    ]
   },
   {
     "id": "WIRE-F45CC405FD3C",
@@ -16623,9 +16667,13 @@
     "capability": "pull_request_timeline_response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/forge_codec.mjs",
+      "tests/forge_read_journey.py",
+      "crates/daemon/src/wire/forge.rs"
+    ]
   },
   {
     "id": "WIRE-F9818E40C23F",
@@ -16721,7 +16769,9 @@
     "evidence": [
       "tests/diff_codec.mjs",
       "tests/checkout_branch_journey.py",
-      "crates/daemon/src/wire/branches.rs"
+      "crates/daemon/src/wire/branches.rs",
+      "crates/daemon/tests/forge_refresh.rs",
+      "crates/daemon/src/wire/forge.rs"
     ]
   },
   {
@@ -16754,7 +16804,9 @@
     "evidence": [
       "tests/diff_codec.mjs",
       "tests/checkout_branch_journey.py",
-      "crates/daemon/src/wire/branches.rs"
+      "crates/daemon/src/wire/branches.rs",
+      "crates/daemon/tests/forge_refresh.rs",
+      "crates/daemon/src/wire/forge.rs"
     ]
   },
   {

@@ -1,9 +1,23 @@
 # Integration evidence
 
-Development snapshot: 2026-12-17 UTC. The repository is a working development
+Development snapshot: 2026-12-21 UTC. The repository is a working development
 build. Do not describe it as release-qualified. See backlog.md for remaining gates.
 
 ## What has run
+
+Export 65 at 242b6b9 passed 694 Rust tests (24 ignored), all 92 offline
+journeys and 6,840 source checksums (community-65-242b6b9.log). GitHub
+run 49945771831 passed browser, packages and private jobs. The core and
+Community failures were the folder isolation case described below.
+
+The two pinned clients each exercised all six graphical forge reads with
+a synthetic GitHub CLI, with networking disabled and with matching and
+mismatched repositories. The first integration exposed a dropped `kinds`
+filter. With the filter preserved, the raw journey, both SDKs, three
+policy tests and strict daemon Clippy passed (forge-wire-42-02.log).
+A blocked read did not block a ping on the same socket. Revocation and
+configuration reload discarded late results. Authorized subscribers saw
+the refreshed PR while restricted subscribers received local Git only.
 
 Both pinned SDKs passed branch rename, manual checkout refresh and
 changing the comparison base of a managed worktree. Staged, unstaged
