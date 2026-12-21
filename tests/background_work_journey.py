@@ -203,8 +203,22 @@ def exercise(binary, root, sdk):
             stop(current, first, replacement, token=first_row["stopToken"], error=STOP_ERROR)
             barrier(current, silent=True)
             owned = subscribe(current)
+            # Stop commits before its reply. The subscription can publish first;
+            # Wire.receive normally consumes unrelated frames during correlation.
+            observed = []
+            current.capture_outbound = {UPDATE, STOP + ".response"}
+            current.capture = observed
             stop(current, first, replacement)
-            update(current, owned, first, [])
+            if len(observed) == 1:
+                update(current, owned, first, [])
+            barrier(current, silent=True)
+            messages = [frame["message"] for direction, frame in observed if direction == "outbound"]
+            assert sorted(message["type"] for message in messages) == [STOP + ".response", UPDATE]
+            notice, = [message["payload"] for message in messages if message["type"] == UPDATE]
+            assert notice["agentId"] == first and notice["subscriptionId"] == owned
+            rows(notice["items"], [])
+            print("PASS: same-socket stop order:", ", ".join(message["type"] for message in messages))
+            current.capture = None
             inventory(current, first, [])
             inventory(current, second, [neighbor_id])
             release(current, owned)
