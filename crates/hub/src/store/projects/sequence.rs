@@ -1,6 +1,9 @@
 //! An ordered project workflow has one visible run and one lease identity per step.
 use super::*;
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Deserialize, Serialize)]
 pub(crate) struct Sequence {
     pub max_runtime: String,
@@ -40,9 +43,9 @@ pub(super) fn load(
 pub(super) fn active_binding(conn: &Connection, org: &str, run: &str) -> Result<Option<Binding>> {
     let binding: Option<String> = conn
         .query_row(
-            "SELECT s.binding FROM project_run_steps s JOIN project_run_sequences q
-         ON s.run_id=q.run_id AND s.position=q.position JOIN runs r ON r.id=q.run_id
-         WHERE r.org=?1 AND r.id=?2",
+            "SELECT s.binding FROM project_run_sequences q JOIN runs r ON r.id=q.run_id
+             LEFT JOIN project_run_steps s ON s.run_id=q.run_id AND s.position=q.position
+             WHERE r.org=?1 AND r.id=?2",
             params![org, run],
             |r| r.get(0),
         )
@@ -58,13 +61,17 @@ pub(super) fn replay_permitted(
     grants: &ProjectGrants,
     org: &str,
 ) -> Result<bool> {
-    let bindings: Vec<String> = conn.query(
-        "SELECT binding FROM project_run_steps WHERE run_id=?1 ORDER BY position",
+    let bindings: Vec<(i64, i64, String)> = conn.query(
+        "SELECT q.step_count,s.position,s.binding FROM project_run_sequences q
+         LEFT JOIN project_run_steps s ON q.run_id=s.run_id WHERE q.run_id=?1 ORDER BY s.position",
         params![run],
-        |r| r.get(0),
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
-    for raw in bindings {
-        if !serde_json::from_str::<Binding>(&raw)?.permits(grants, org) {
+    for (index, (count, position, raw)) in bindings.iter().enumerate() {
+        if *count != bindings.len() as i64 || *position != index as i64 {
+            return Err(Fault::Internal);
+        }
+        if !serde_json::from_str::<Binding>(raw)?.permits(grants, org) {
             return Ok(false);
         }
     }
@@ -189,8 +196,8 @@ impl Sequence {
             "INSERT INTO project_run_workflows(run_id,org,project,version,workflow) VALUES(?1,?2,?3,?4,?5)",
             params![run,org,input.project,version,input.name])?;
         tx.execute(
-            "INSERT INTO project_run_sequences(run_id,position,deadline_ms) VALUES(?1,0,?2)",
-            params![run, deadline],
+            "INSERT INTO project_run_sequences(run_id,position,deadline_ms,step_count) VALUES(?1,0,?2,?3)",
+            params![run, deadline, steps.len() as i64],
         )?;
         idle::register(tx, &run, &first.spec)?;
         for (index, (name, selected)) in steps.into_iter().enumerate() {
@@ -218,8 +225,10 @@ impl Selected {
 pub(in crate::store) fn worker_job(conn: &Connection, run: &str) -> Result<Option<String>> {
     Ok(conn
         .query_row(
-            "SELECT s.job_id FROM project_run_sequences q JOIN project_run_steps s
-         ON s.run_id=q.run_id AND s.position=q.position WHERE q.run_id=?1 AND s.state='active'",
+            "SELECT s.job_id FROM project_run_sequences q JOIN runs r ON r.id=q.run_id
+             LEFT JOIN project_run_steps s ON s.run_id=q.run_id AND s.position=q.position
+               AND s.state='active' AND s.worker=r.worker AND s.workspace=r.workspace
+             WHERE q.run_id=?1",
             params![run],
             |r| r.get(0),
         )
@@ -284,10 +293,10 @@ pub(in crate::store) fn finish(
     grants: &ProjectGrants,
     now: i64,
 ) -> Result<()> {
-    let (position, deadline): (i64, i64) = tx.query_row(
-        "SELECT position,deadline_ms FROM project_run_sequences WHERE run_id=?1",
+    let (position, deadline, count): (i64, i64, i64) = tx.query_row(
+        "SELECT position,deadline_ms,step_count FROM project_run_sequences WHERE run_id=?1",
         params![run],
-        |r| Ok((r.get(0)?, r.get(1)?)),
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
     if tx.execute(
         "UPDATE project_run_steps SET state=?3,completion=?4
@@ -299,6 +308,9 @@ pub(in crate::store) fn finish(
     }
     if report.status != "succeeded" {
         skip_pending(tx, run)?;
+        return Ok(());
+    }
+    if position + 1 == count {
         return Ok(());
     }
     let next = tx
@@ -315,9 +327,7 @@ pub(in crate::store) fn finish(
             },
         )
         .optional()?;
-    let Some((worker, raw, spec)) = next else {
-        return Ok(());
-    };
+    let (worker, raw, spec) = next.ok_or(Fault::Internal)?;
     let step = Selected {
         worker,
         binding: serde_json::from_str(&raw)?,
@@ -380,7 +390,7 @@ pub(in crate::store) fn skip_pending(conn: &Connection, run: &str) -> Result<()>
 
 // The scheduler uses the earlier deadline for the active job. If the whole
 // workflow is still within budget, a step timeout is a workflow failure.
-pub(in crate::store) fn expire_steps(conn: &Connection, now: i64) -> Result<()> {
+pub(in crate::store) fn expire_steps(conn: &Connection, now: i64) -> Result<bool> {
     let changed = conn.execute(
         "UPDATE runs SET state='failed',status_changed_ms=?1,details='step deadline reached'
          WHERE state IN ('queued','leased','running')
@@ -388,10 +398,7 @@ pub(in crate::store) fn expire_steps(conn: &Connection, now: i64) -> Result<()> 
            AND id IN (SELECT run_id FROM project_run_sequences WHERE deadline_ms>?1)",
         params![now],
     )?;
-    if changed > 0 {
-        idle::prune(conn)?;
-    }
-    Ok(())
+    Ok(changed > 0)
 }
 
 pub(in crate::store) fn close_stopped(conn: &Connection) -> Result<()> {

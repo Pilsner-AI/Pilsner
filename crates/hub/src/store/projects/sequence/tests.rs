@@ -298,11 +298,44 @@ fn successor_and_retry(store: Store) {
     assert!(f.claim(at + 60_000).is_none());
 }
 
+fn missing_step(store: Store) {
+    let f = Fixture::new(store);
+    let (run, at) = f.admit("incomplete", "2m", "1m", None);
+    let first = f.claim(at).unwrap();
+    f.store
+        .lock()
+        .unwrap()
+        .execute(
+            "DELETE FROM project_run_steps WHERE run_id=?1 AND position=1",
+            params![run],
+        )
+        .unwrap();
+    // The public run must not look successfully finished if its next job is missing.
+    assert!(matches!(
+        f.report(&first, response(&first, "succeeded"), at + 1, None),
+        Err(Fault::Internal)
+    ));
+    assert_eq!(f.state(&run), ("leased".into(), vec!["active".into()]));
+    let db = f.store.lock().unwrap();
+    assert!(matches!(
+        replay_permitted(&db, &run, &f.grants, &f.org),
+        Err(Fault::Internal)
+    ));
+    db.execute(
+        "DELETE FROM project_run_steps WHERE run_id=?1",
+        params![run],
+    )
+    .unwrap();
+    assert!(active_binding(&db, &f.org, &run).is_err());
+    assert!(worker_job(&db, &run).is_err());
+}
+
 #[test]
 fn sqlite_sequence_deadlines_and_terminal_retries() {
     let root = tempfile::tempdir().unwrap();
     deadlines(Store::open(&root.path().join("deadlines.db"), BOOTSTRAP).unwrap());
     successor_and_retry(Store::open(&root.path().join("successor.db"), BOOTSTRAP).unwrap());
+    missing_step(Store::open(&root.path().join("incomplete.db"), BOOTSTRAP).unwrap());
 }
 
 #[test]
@@ -311,4 +344,5 @@ fn postgres_sequence_deadlines_and_terminal_retries() {
     let dsn = std::env::var("PILSNER_TEST_POSTGRES_URL").unwrap();
     deadlines(Store::open_postgres(&dsn, BOOTSTRAP).unwrap());
     successor_and_retry(Store::open_postgres(&dsn, BOOTSTRAP).unwrap());
+    missing_step(Store::open_postgres(&dsn, BOOTSTRAP).unwrap());
 }

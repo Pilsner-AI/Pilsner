@@ -8,7 +8,8 @@ CREATE TABLE IF NOT EXISTS project_sequences (
 );
 CREATE TABLE IF NOT EXISTS project_run_sequences (
     run_id TEXT PRIMARY KEY REFERENCES project_run_workflows(run_id) ON DELETE CASCADE,
-    position BIGINT NOT NULL CHECK(position BETWEEN 0 AND 15),
+    step_count BIGINT NOT NULL CHECK(step_count BETWEEN 1 AND 16),
+    position BIGINT NOT NULL CHECK(position >= 0 AND position < step_count),
     deadline_ms BIGINT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS project_run_steps (
@@ -27,3 +28,5 @@ CREATE TABLE IF NOT EXISTS project_run_steps (
 );
 CREATE INDEX IF NOT EXISTS project_open_step_grants ON project_run_steps(worker,workspace,run_id)
     WHERE state IN ('active','waiting');
+CREATE UNIQUE INDEX IF NOT EXISTS project_active_step ON project_run_steps(run_id)
+    WHERE state='active';

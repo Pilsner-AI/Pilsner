@@ -158,6 +158,9 @@ def exercise(binary, root):
                     env=env, cwd=root, timeout=75, check=True,
                 )
 
+            # Enrollment grants access; only a live connector poll establishes presence.
+            poll()
+            assert not journals() and not delivered()
             admitted = cli(*run_args, extra=config_env, context="manual delivery")
             assert admitted["workflowStatus"] == "running" and admitted["configuredTriggerName"] == "sequence"
             assert admitted["deliveryKey"] == "sequence-once" and admitted["origin"] == origin

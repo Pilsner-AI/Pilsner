@@ -1392,7 +1392,7 @@ fn ready_reply(conn: &Connection, run: &str, now: i64) -> Result<()> {
 }
 
 fn expire(conn: &Connection, now: i64) -> Result<()> {
-    sequence::expire_steps(conn, now)?;
+    let steps_expired = sequence::expire_steps(conn, now)?;
     conn.execute(
         "UPDATE reply_outbox SET state='uncertain',generation=NULL WHERE state='sending' AND due_ms<=?1",
         params![now],
@@ -1408,10 +1408,10 @@ fn expire(conn: &Connection, now: i64) -> Result<()> {
             (SELECT run_id FROM run_idle WHERE idle_until_ms<=?1)",
         params![now],
     )?;
-    if hard > 0 || idle > 0 {
+    if hard > 0 || idle > 0 || steps_expired {
         idle::prune(conn)?;
+        sequence::close_stopped(conn)?;
     }
-    sequence::close_stopped(conn)?;
     conn.execute(
         "UPDATE reply_outbox SET state='ready',due_ms=?1 WHERE state='waiting' AND EXISTS
          (SELECT 1 FROM runs WHERE runs.id=reply_outbox.run_id AND runs.state='timed_out')",
