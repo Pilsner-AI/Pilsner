@@ -782,7 +782,7 @@ impl Session {
         if matched && let Some(items) = self.jobs.claude_metadata(frame) {
             next.events.push(ProviderEvent::BackgroundWork { items });
         }
-        if let Some(id) = str_at(frame, &["/session_id"]) {
+        if !job_metadata && let Some(id) = str_at(frame, &["/session_id"]) {
             self.update_session(id, next);
         }
         match kind {
