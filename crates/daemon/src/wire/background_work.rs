@@ -11,7 +11,7 @@ use chrono::{DateTime, Utc};
 use pilsner_automation::{BackgroundHeartbeat, Store as Schedules};
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::{Arc, RwLock},
     time::Duration,
 };
@@ -68,6 +68,7 @@ type Items = BTreeMap<String, Arc<Entry>>;
 #[derive(Default)]
 pub(crate) struct Inventory {
     entries: RwLock<BTreeMap<String, Items>>,
+    heartbeats: RwLock<Arc<BTreeMap<String, u32>>>,
     sync: Mutex<()>,
 }
 
@@ -97,13 +98,53 @@ impl Inventory {
         Some(summary)
     }
 
-    async fn refresh(&self, h: &Host) -> Result<()> {
+    pub(super) fn heartbeat_counts(&self) -> Arc<BTreeMap<String, u32>> {
+        self.heartbeats
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    async fn update_heartbeat_counts(
+        &self,
+        h: &Host,
+        schedules: &[BackgroundHeartbeat],
+    ) -> Result<()> {
+        let mut next = BTreeMap::new();
+        for row in schedules {
+            *next.entry(row.agent.clone()).or_default() += 1;
+        }
+        let previous = self.heartbeat_counts();
+        if *previous != next {
+            let changed = previous
+                .keys()
+                .chain(next.keys())
+                .filter(|id| previous.get(*id) != next.get(*id))
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .cloned()
+                .collect::<Vec<_>>();
+            let workspaces =
+                h.db.call(move |db| db.heartbeat_workspaces(&changed))
+                    .await?;
+            *self.heartbeats.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(next);
+            if !workspaces.is_empty() {
+                let _ = h
+                    .events
+                    .send(json!({"workspaceHeartbeatsChanged":workspaces}));
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) async fn refresh(&self, h: &Host) -> Result<()> {
         let _guard = self.sync.lock().await;
         let home = h.home.clone();
         let schedules = tokio::task::spawn_blocking(move || {
             Schedules::active_heartbeats(&home, Utc::now().timestamp())
         })
         .await??;
+        self.update_heartbeat_counts(h, &schedules).await?;
         let watches = h.watches.background().await?;
         let sources = schedules
             .into_iter()

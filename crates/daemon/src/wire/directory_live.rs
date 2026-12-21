@@ -70,9 +70,16 @@ impl Directory {
             }
         } else {
             let pending = directory::attention(h).await;
+            let heartbeats = h.background.heartbeat_counts();
             let terminals = h.terminal_activity.priorities().await;
             h.db.call(move |db| {
-                db.workspace_directory_member_with_activity(&key, &request, &pending, &terminals)
+                db.workspace_directory_member_with_heartbeats(
+                    &key,
+                    &request,
+                    &pending,
+                    &terminals,
+                    &heartbeats,
+                )
             })
             .await?
             .map(directory::workspace_item)

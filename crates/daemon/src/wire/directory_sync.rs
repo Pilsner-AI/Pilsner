@@ -131,9 +131,11 @@ async fn project_rows(h: &Host, scope: Scope) -> Result<Projection> {
         Scope::Workspaces(bg) => {
             let attention = directory::attention(h).await;
             let terminals = h.terminal_activity.priorities().await;
+            directory::refresh_workspace_heartbeats(h).await;
+            let heartbeats = h.background.heartbeat_counts();
             let rows = tokio::task::spawn_blocking(move || {
                 Store::read_snapshot(&path, |db| {
-                    db.workspace_sync_rows_with_activity(bg, &attention, &terminals)
+                    db.workspace_sync_rows_with_heartbeats(bg, &attention, &terminals, &heartbeats)
                 })
             })
             .await??;

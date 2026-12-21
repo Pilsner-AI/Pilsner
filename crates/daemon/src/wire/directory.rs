@@ -7,6 +7,7 @@ pub(super) fn workspace_item(row: WorkspaceRow) -> Value {
     let mut item = managed::descriptor(&row.workspace, &row.project, row.fields.as_ref());
     item["activityAt"] = json!(row.activity_at);
     item["status"] = json!(row.status);
+    item["heartbeatCount"] = json!(row.heartbeat_count);
     item
 }
 
@@ -35,6 +36,12 @@ fn page(next: Option<String>) -> Value {
     json!({"hasMore":next.is_some(),"nextCursor":next,"prevCursor":null})
 }
 
+pub(super) async fn refresh_workspace_heartbeats(h: &Host) {
+    // Keep directory reads available when the automation inventory is unavailable.
+    // The shared observer retries and publishes the next successful observation.
+    let _ = h.background.refresh(h).await;
+}
+
 pub(super) async fn fetch(h: &Host, m: &Value) -> Result<Value> {
     ensure!(
         serde_json::to_vec(m)?.len() <= 128 * 1024,
@@ -47,26 +54,36 @@ pub(super) async fn fetch(h: &Host, m: &Value) -> Result<Value> {
     match m["type"].as_str() {
         Some("fetch_workspace_request") => {
             let id = string(m, "workspaceId")?;
+            refresh_workspace_heartbeats(h).await;
+            let heartbeats = h.background.heartbeat_counts();
             let waiting = attention(h).await;
             let terminals = h.terminal_activity.priorities().await;
             let row =
                 h.db.call(move |db| {
-                    db.workspace_directory_member_with_activity(
+                    db.workspace_directory_member_with_heartbeats(
                         &id,
                         &json!({"includeBackground":true}),
                         &waiting,
                         &terminals,
+                        &heartbeats,
                     )
                 })
                 .await?;
             Ok(json!({"workspace":row.map(workspace_item),"error":null}))
         }
         Some("fetch_workspaces_request") => {
+            refresh_workspace_heartbeats(h).await;
+            let heartbeats = h.background.heartbeat_counts();
             let waiting = attention(h).await;
             let terminals = h.terminal_activity.priorities().await;
             let result =
                 h.db.call(move |db| {
-                    db.workspace_directory_with_activity(&request, &waiting, &terminals)
+                    db.workspace_directory_with_heartbeats(
+                        &request,
+                        &waiting,
+                        &terminals,
+                        &heartbeats,
+                    )
                 })
                 .await?;
             let items = result

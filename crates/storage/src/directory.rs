@@ -63,6 +63,7 @@ pub struct WorkspaceRow {
     pub fields: Option<Value>,
     pub activity_at: Option<String>,
     pub status: String,
+    pub heartbeat_count: u32,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -224,7 +225,14 @@ fn normalize_cwd(input: &str) -> Result<String> {
 
 // Terminal reports supplement the persisted agent state by exact workspace ID.
 const BASE: &str = "
-    WITH terminal_priorities AS MATERIALIZED (SELECT key, value FROM json_each(?8))
+    WITH terminal_priorities AS MATERIALIZED (SELECT key, value FROM json_each(?8)),
+         heartbeat_counts AS MATERIALIZED (
+            SELECT a.workspace_id, sum(h.value) AS total
+            FROM json_each(?9) h JOIN agents a ON a.id=h.key
+            WHERE NOT a.archived AND NOT a.internal AND NOT a.background
+                AND (?6 IS NULL OR a.workspace_id=?6)
+            GROUP BY a.workspace_id
+         )
     SELECT w.id,w.project_id,w.name,w.cwd,w.kind,w.archived,w.background,
            coalesce(p.custom_name,p.name),p.root,p.kind,w.metadata,
            nullif(max(coalesce(json_extract(w.metadata,'$.createdAt'),''),
@@ -245,9 +253,10 @@ const BASE: &str = "
                      FROM agents a WHERE a.workspace_id=w.id AND a.archived=0 AND a.internal=0
                        AND (w.background OR NOT a.background)),5),coalesce(t.value,5)) AS status_priority,
            lower(w.name) AS name_sort, lower(w.project_id) AS project_sort,p.custom_name AS project_override,
-           p.custom_icon_revision
+           p.custom_icon_revision, coalesce(h.total,0) AS heartbeat_count
     FROM workspaces w JOIN projects p ON p.id=w.project_id
     LEFT JOIN terminal_priorities t ON t.key=w.id
+    LEFT JOIN heartbeat_counts h ON h.workspace_id=w.id
     WHERE w.archived=0 AND (?1 OR w.background=0 OR w.id=?2)
        AND (?3 IS NULL OR w.project_id=?3)
        AND (?4 IS NULL OR w.cwd=?4 OR substr(w.cwd,1,length(?5))=?5)
@@ -259,7 +268,13 @@ fn select() -> String {
     )
 }
 
-fn parameters(filter: &Filter, id: Option<&str>, attention: &str, terminals: &str) -> Vec<Sql> {
+fn parameters(
+    filter: &Filter,
+    id: Option<&str>,
+    attention: &str,
+    terminals: &str,
+    heartbeats: &str,
+) -> Vec<Sql> {
     fn text(value: Option<&str>) -> Sql {
         value.map_or(Sql::Null, |value| Sql::Text(value.to_owned()))
     }
@@ -280,6 +295,7 @@ fn parameters(filter: &Filter, id: Option<&str>, attention: &str, terminals: &st
         text(id),
         text(Some(attention)),
         text(Some(terminals)),
+        text(Some(heartbeats)),
     ]
 }
 
@@ -304,6 +320,7 @@ fn row(row: &Row<'_>) -> Result<WorkspaceRow> {
             .is_some_and(|fields| !fields.is_empty())
             .then_some(fields),
         activity_at: row.get(11)?,
+        heartbeat_count: row.get("heartbeat_count")?,
         status: [
             "needs_input",
             "failed",
@@ -471,6 +488,18 @@ fn seek(sorts: &[Sort], cursor: &Cursor, values: &mut Vec<Sql>) -> String {
 }
 
 impl Store {
+    /// Resolve changed heartbeat owners for one shared observer notification.
+    pub fn heartbeat_workspaces(&self, agents: &[String]) -> Result<Vec<String>> {
+        let mut query = self.0.prepare_cached(
+            "SELECT DISTINCT a.workspace_id FROM json_each(?1) changed
+             JOIN agents a ON a.id=changed.value JOIN workspaces w ON w.id=a.workspace_id
+             WHERE NOT a.archived AND NOT a.internal AND NOT a.background AND NOT w.archived",
+        )?;
+        Ok(query
+            .query_map([serde_json::to_string(agents)?], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn workspace_directory(&self, request: &Value) -> Result<WorkspacePage> {
         self.workspace_directory_with_attention(request, &[])
     }
@@ -487,6 +516,17 @@ impl Store {
         attention: &[String],
         terminals: &TerminalPriorities,
     ) -> Result<WorkspacePage> {
+        self.workspace_directory_with_heartbeats(request, attention, terminals, &BTreeMap::new())
+    }
+
+    pub fn workspace_directory_with_heartbeats(
+        &self,
+        request: &Value,
+        attention: &[String],
+        terminals: &TerminalPriorities,
+        heartbeats: &BTreeMap<String, u32>,
+    ) -> Result<WorkspacePage> {
+        let heartbeats = serde_json::to_string(heartbeats)?;
         let attention = serde_json::to_string(attention)?;
         let terminals = serde_json::to_string(&terminals.0)?;
         let request = Request::parse(request, true)?;
@@ -532,7 +572,7 @@ impl Store {
         let mut entries = Vec::with_capacity(limit + 1);
         let mut next = None;
         'ranks: for current_rank in cursor.as_ref().map_or(0, |cursor| cursor.rank)..=max_rank {
-            let mut values = parameters(filter, None, &attention, &terminals);
+            let mut values = parameters(filter, None, &attention, &terminals, &heartbeats);
             let after = cursor
                 .as_ref()
                 .filter(|cursor| cursor.rank == current_rank)
@@ -626,6 +666,16 @@ impl Store {
         attention: &[String],
         terminals: &TerminalPriorities,
     ) -> Result<Vec<WorkspaceRow>> {
+        self.workspace_sync_rows_with_heartbeats(background, attention, terminals, &BTreeMap::new())
+    }
+
+    pub fn workspace_sync_rows_with_heartbeats(
+        &self,
+        background: bool,
+        attention: &[String],
+        terminals: &TerminalPriorities,
+        heartbeats: &BTreeMap<String, u32>,
+    ) -> Result<Vec<WorkspaceRow>> {
         let filter = Filter {
             include_background: background,
             ..Default::default()
@@ -635,9 +685,10 @@ impl Store {
             None,
             &serde_json::to_string(attention)?,
             &serde_json::to_string(&terminals.0)?,
+            &serde_json::to_string(heartbeats)?,
         );
         values.push(Sql::Integer((SYNC_ROW_LIMIT + 1) as i64));
-        let mut stmt = self.0.prepare_cached(&format!("{BASE} LIMIT ?9"))?;
+        let mut stmt = self.0.prepare_cached(&format!("{BASE} LIMIT ?10"))?;
         let mut rows = stmt.query(params_from_iter(values))?;
         let mut entries = Vec::new();
         let mut bytes = 0;
@@ -675,6 +726,23 @@ impl Store {
         attention: &[String],
         terminals: &TerminalPriorities,
     ) -> Result<Option<WorkspaceRow>> {
+        self.workspace_directory_member_with_heartbeats(
+            id,
+            request,
+            attention,
+            terminals,
+            &BTreeMap::new(),
+        )
+    }
+
+    pub fn workspace_directory_member_with_heartbeats(
+        &self,
+        id: &str,
+        request: &Value,
+        attention: &[String],
+        terminals: &TerminalPriorities,
+        heartbeats: &BTreeMap<String, u32>,
+    ) -> Result<Option<WorkspaceRow>> {
         let request = Request::parse(request, false)?;
         let mut stmt = self
             .0
@@ -684,6 +752,7 @@ impl Store {
             Some(id),
             &serde_json::to_string(attention)?,
             &serde_json::to_string(&terminals.0)?,
+            &serde_json::to_string(heartbeats)?,
         )))?;
         let entry = rows.next()?.map(row).transpose()?;
         Ok(entry.filter(|entry| rank(request.filter.query.as_deref(), entry).is_some()))

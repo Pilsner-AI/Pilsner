@@ -1174,6 +1174,14 @@ pub(super) async fn session(
             },
             next=updates.recv()=>{
                 let Ok(ev)=next else{break};
+                if let Some(workspaces)=ev["workspaceHeartbeatsChanged"].as_array() {
+                    if subs.directories.watches(false) {
+                        for id in workspaces.iter().filter_map(Value::as_str) {
+                            if subs.directories.workspace(&h,&principal,&mut ws,id).await.is_err(){return;}
+                        }
+                    }
+                    continue;
+                }
                 if let Some(owners)=ev["backgroundChanged"].as_array() {
                     if subs.background_work(&h,&principal,password_lease.as_ref(),&mut ws,owners).await.is_err(){break;}
                     continue;
