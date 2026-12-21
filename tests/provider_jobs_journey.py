@@ -15,12 +15,14 @@ from uuid import uuid4
 from background_work_journey import LIST, STOP, STOP_ERROR, UPDATE, call, exchange, subscribe
 from mcp_fixture import FixtureHost
 from mcp_voice_journey import Wire
-from provider_jobs_peer import LIVE, NATIVE, PRIVATE, QUIET, shell
+from provider_jobs_peer import DROP, LIVE, NATIVE, PRIVATE, QUIET, shell
+
+PRIVATE_MARKERS = (PRIVATE, NATIVE, "Child fixture", "Workflow fixture")
 
 
-def safe(value):
+def safe(value, extra=()):
     text = json.dumps(value)
-    assert not any(marker in text for marker in (PRIVATE, NATIVE, "Child fixture", "Workflow fixture")), (
+    assert not any(marker in text for marker in (*PRIVATE_MARKERS, *extra)), (
         "Provider job command, native ID, subagent or workflow leaked"
     )
 
@@ -86,24 +88,28 @@ def exercise(binary, root, sdk):
 
     agents = set()
 
+    def next_notice(wire, subscription, timeout=15):
+        body = wire.receive(UPDATE, timeout=timeout)
+        assert body.get("subscriptionId") == subscription, body
+        assert body["agentId"] in agents, body
+        safe(body)
+        return body
+
     def notice(wire, subscription, agent, predicate):
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline:
-            body = wire.receive(UPDATE, timeout=max(0.1, deadline - time.monotonic()))
-            assert body.get("subscriptionId") == subscription, body
-            assert body["agentId"] in agents, body
-            safe(body)
+            body = next_notice(wire, subscription, max(0.1, deadline - time.monotonic()))
             if body["agentId"] == agent and predicate(body["items"]):
                 return body["items"]
         raise AssertionError(f"Missing inventory change for {agent}")
 
-    def timeline(wire, agent):
+    def timeline(wire, agent, extra=()):
         for projection in ("canonical", "projected"):
             page = exchange(wire, "fetch_agent_timeline_request", "fetch_agent_timeline_response",
                             agentId=agent, direction="tail", projection=projection, limit=50)
             assert page["error"] is None and page["entries"], page
-            safe(page)
-        safe(cli("logs", agent))
+            safe(page, extra)
+        safe(cli("logs", agent), extra)
 
     def wait(agent):
         assert cli("wait", agent)["status"] == "idle"
@@ -141,16 +147,20 @@ def exercise(binary, root, sdk):
             else:
                 for adapter in ("claude", "omp"):
                     stage_file(root, adapter, 2)
-            for agent, ids in ((claude, claude_ids), (omp, omp_ids)):
-                # Other owner sockets may fill their own queues; wait for the held roster.
-                deadline = time.monotonic() + 15
-                while True:
-                    rows = inventory(reader, agent)
-                    if any(row["description"] == shell(2) for row in rows):
-                        break
-                    assert time.monotonic() < deadline
-                    time.sleep(0.04)
-                assert active(rows, 2) == ids
+            # A foreign Claude empty roster and an exact repeat of each valid roster
+            # must not add events, transiently clear rows, or replace their IDs.
+            expected_ids = {claude: claude_ids, omp: omp_ids}
+            for stage in ((1, 2) if sdk else (2,)):
+                seen = set()
+                for _ in expected_ids:
+                    event = next_notice(events, subscription)
+                    agent = event["agentId"]
+                    assert agent not in seen, "Unexpected repeat or foreign provider roster"
+                    seen.add(agent)
+                    assert active(event["items"], stage) == expected_ids[agent]
+            exchange(events, "ping", "pong", reject=(UPDATE,))
+            for agent, ids in expected_ids.items():
+                assert active(inventory(reader, agent), 2) == ids
 
             stage_file(root, "claude", 3)
             notice(events, subscription, claude, lambda rows: not rows)
@@ -179,12 +189,53 @@ def exercise(binary, root, sdk):
                 timeline(reader, agent)
             exchange(events, "ping", "pong", reject=(UPDATE,))
 
+            # Start another held turn on each established agent, then lose only Claude.
+            for adapter in ("claude", "omp"):
+                (root / (adapter + ".stage")).unlink()
+            held = {}
+            for agent in (claude, omp):
+                cli("agent", "send", agent, "--no-wait", LIVE)
+                held[agent] = notice(events, subscription, agent, lambda rows: len(rows) == 2)
+                active(held[agent], 0)
+                assert inventory(reader, agent) == held[agent]
+
+            stage_file(root, "claude", DROP)
+            cleared = next_notice(events, subscription)
+            assert cleared["agentId"] == claude and cleared["items"] == [], cleared
+            assert inventory(reader, claude) == []
+            assert inventory(reader, omp) == held[omp]
+            exchange(events, "ping", "pong", reject=(UPDATE,))
+
+            # The unrelated roster can still update while its original turn is held.
+            stage_file(root, "omp", 1)
+            survivor = next_notice(events, subscription)
+            assert survivor["agentId"] == omp, survivor
+            assert active(survivor["items"], 1) == active(held[omp], 0)
+            assert inventory(reader, omp) == survivor["items"]
+            assert inventory(reader, claude) == []
+            result = exchange(reader, "cancel_agent_request", "cancel_agent_response", agentId=omp)
+            assert result["error"] is None, result
+            wait(omp)
+            notice(events, subscription, omp, lambda rows: not rows)
+            exchange(events, "ping", "pong", reject=(UPDATE,))
+            ephemeral = ("Monitor fixture", *(shell(i) for i in (0, 1, 2, 4)),
+                         *(item["id"] for rows in held.values() for item in rows))
+            for agent in (claude, omp):
+                timeline(reader, agent, ephemeral)
+            database = home / "data/pilsner.db"
+            assert database.is_file()
+            for path in sorted(database.parent.glob(database.name + "*")):
+                data = path.read_bytes()
+                assert not any(marker.encode() in data for marker in (*PRIVATE_MARKERS, *ephemeral)), (
+                    f"Provider job data was written to {path.name}"
+                )
+
         restarted = daemon.restart()
         with connect(restarted) as reader:
             for agent in (claude, omp):
                 assert inventory(reader, agent) == []
-                timeline(reader, agent)
-    print("PASS: Claude and OMP jobs, scoped updates, redaction, empty roster, completion, cancellation and restart")
+                timeline(reader, agent, ephemeral)
+    print("PASS: Claude and OMP jobs, scoped updates, redaction, completion, cancellation, process loss and restart")
 
 
 if __name__ == "__main__":

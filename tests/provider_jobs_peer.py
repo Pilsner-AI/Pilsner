@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Emit synthetic Claude and OMP job rosters without executing any task."""
 import json
+import os
 from pathlib import Path
 import select
 import sys
@@ -10,6 +11,7 @@ PRIVATE = "fixture-private-provider-command"
 NATIVE = "fixture-private-native-job"
 LIVE = "Report fixture jobs"
 QUIET = "Run next turn without jobs"
+DROP = 6
 
 
 def emit(**frame):
@@ -70,10 +72,17 @@ def controlled(root, adapter, session):
             next_stage = int(marker.read_text())
             if next_stage == 5:
                 return "stop"
+            if next_stage == DROP:
+                # Close the streams mid-turn without a result or an agent_end frame.
+                os._exit(73)
             if next_stage != stage:
                 assert next_stage in (1, 2, 3, 4) and next_stage > stage
                 stage = next_stage
+                if adapter == "claude" and stage == 2:
+                    roster(adapter, 3, session + "-foreign")
                 roster(adapter, stage, session)
+                if stage == 2:
+                    roster(adapter, stage, session)
         if adapter != "omp":
             time.sleep(0.025)
             continue
