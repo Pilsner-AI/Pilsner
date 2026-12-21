@@ -12,6 +12,7 @@ use tokio::{sync::mpsc, time::Instant};
 
 const MAX_PENDING: usize = 8;
 const MAX_CALLBACKS: usize = 1024;
+const MAX_CODEX_FILE_ITEMS: usize = 128;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -215,6 +216,7 @@ pub(crate) struct Permissions {
     listener: Option<PermissionListener>,
     pending: HashMap<PermissionId, Pending>,
     seen: HashSet<String>,
+    codex_file_items: HashMap<String, bool>,
     stopping: bool,
 }
 
@@ -426,7 +428,29 @@ impl Permissions {
             listener,
             pending: HashMap::new(),
             seen: HashSet::new(),
+            codex_file_items: HashMap::new(),
             stopping: false,
+        }
+    }
+
+    pub(crate) fn clear_codex_items(&mut self) {
+        self.codex_file_items.clear();
+    }
+
+    pub(crate) fn observe_codex_item(&mut self, method: &str, item: &Value) {
+        let Some(id) = codex_id(item, "id") else {
+            return;
+        };
+        if let Some(concrete) = self.codex_file_items.get_mut(id) {
+            // Restarted/replaced or completed item IDs cannot be trusted again.
+            *concrete = false;
+            return;
+        }
+        if self.codex_file_items.len() < MAX_CODEX_FILE_ITEMS {
+            self.codex_file_items.insert(
+                id.into(),
+                method == "item/started" && concrete_file_item(item),
+            );
         }
     }
 
@@ -477,17 +501,27 @@ impl Permissions {
                     "Approve command execution".to_owned(),
                     detail.map(display),
                     Options::Codex,
-                    Some(PermissionTool::Native("CodexBash".into())),
+                    (codex_callback_item(params).is_some()
+                        && string(params, "command")
+                            .is_some_and(|command| valid_text(command, 32 * 1024))
+                        && plain_codex_approval(params))
+                    .then(|| PermissionTool::Native("CodexBash".into())),
                 )
             }
             (Provider::Codex, "item/fileChange/requestApproval") => {
                 let detail = string(params, "reason").or_else(|| string(params, "grantRoot"));
+                let concrete = current_session
+                    && !self.seen.contains(&native_key)
+                    && codex_callback_item(params)
+                        .and_then(|item| self.codex_file_items.get_mut(item))
+                        .is_some_and(std::mem::take);
                 (
                     PermissionKind::FileChange,
                     "Approve file changes".to_owned(),
                     detail.map(display),
                     Options::Codex,
-                    Some(PermissionTool::Native("CodexFileChange".into())),
+                    (concrete && plain_codex_approval(params))
+                        .then(|| PermissionTool::Native("CodexFileChange".into())),
                 )
             }
             (Provider::Codex, "item/tool/requestUserInput" | "tool/requestUserInput") => {
@@ -754,6 +788,47 @@ impl Drop for Permissions {
 
 fn string<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value[key].as_str().filter(|s| !s.trim().is_empty())
+}
+
+fn codex_id<'a>(params: &'a Value, key: &str) -> Option<&'a str> {
+    string(params, key)
+        .filter(|id| id.len() <= 512 && id.trim() == *id && !id.chars().any(char::is_control))
+}
+
+fn codex_callback_item(params: &Value) -> Option<&str> {
+    codex_id(params, "threadId")?;
+    codex_id(params, "turnId")?;
+    codex_id(params, "itemId")
+}
+
+fn plain_codex_approval(params: &Value) -> bool {
+    // A concrete shell command or patch is not evidence for a broader grant.
+    [
+        "networkApprovalContext",
+        "additionalPermissions",
+        "proposedExecpolicyAmendment",
+        "proposedNetworkPolicyAmendments",
+        "grantRoot",
+    ]
+    .iter()
+    .all(|key| params[*key].is_null())
+}
+
+fn concrete_file_item(item: &Value) -> bool {
+    item["type"] == "fileChange"
+        && item["status"] == "inProgress"
+        && item["changes"].as_array().is_some_and(|changes| {
+            !changes.is_empty()
+                && changes.len() <= 128
+                && changes.iter().all(|change| {
+                    string(change, "path").is_some_and(|path| {
+                        path.len() <= 8192 && !path.chars().any(char::is_control)
+                    }) && matches!(
+                        change["kind"]["type"].as_str(),
+                        Some("add" | "delete" | "update")
+                    ) && string(change, "diff").is_some()
+                })
+        })
 }
 
 fn display(s: &str) -> String {

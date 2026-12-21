@@ -123,6 +123,50 @@ async fn codex_allows_only_once_and_file_approval_uses_decline() {
 }
 
 #[tokio::test]
+async fn codex_ambiguous_or_expanded_approvals_keep_only_manual_choices() {
+    let cwd = TempDir::new().unwrap();
+    for scenario in [
+        "network-only",
+        "command-with-network",
+        "command-with-expansion",
+        "missing-command",
+        "malformed-command",
+        "missing-turn",
+        "file-no-start",
+        "file-malformed-patch",
+        "file-wrong-item",
+        "file-wrong-turn",
+        "file-completed",
+        "file-malformed-callback",
+        "file-grant-root",
+    ] {
+        let (mut run, mut events) =
+            observe(&cwd, Provider::Codex, scenario, Duration::from_secs(2)).await;
+        let req = requested(&mut events).await;
+        assert_eq!(req.tool(), None, "{scenario}");
+        assert!(
+            req.choices.contains(&PermissionChoice::AllowOnce),
+            "{scenario}"
+        );
+        let choice = if scenario == "network-only" {
+            PermissionChoice::AllowOnce
+        } else {
+            PermissionChoice::Deny
+        };
+        run.control
+            .resolve_permission(req.id, choice)
+            .await
+            .unwrap();
+        assert_eq!(resolved(&mut events).await.choice, choice, "{scenario}");
+        assert_eq!(
+            terminal(&mut run).await,
+            ProviderEvent::Completed,
+            "{scenario}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn codex_user_questions_have_no_policy_identity() {
     let cwd = TempDir::new().unwrap();
     for scenario in ["question", "protected"] {

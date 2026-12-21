@@ -33,11 +33,49 @@ if provider=="codex":
     turn=frame()
     assert turn["method"]=="turn/start"
     answer(turn,{"turn":{"id":"t1"}})
-    method="item/fileChange/requestApproval" if mode=="file" else "item/commandExecution/requestApproval"
+    is_file = mode.startswith("file")
+    method="item/fileChange/requestApproval" if is_file else "item/commandExecution/requestApproval"
     callback={"jsonrpc":"2.0","id":101,"method":method,"params":{
         "threadId":"fixture-thread","turnId":"t1","itemId":"i1","command":"echo fixture","reason":"synthetic patch",
         "toolName":"untrusted-fixture","serverName":"untrusted-fixture",
     }}
+    params = callback["params"]
+    if is_file:
+        params.pop("command")
+        if mode != "file-no-start":
+            item = {
+                "type":"fileChange", "id":"i1", "status":"inProgress",
+                "changes":[{"path":"/workspace/fixture.txt",
+                            "kind":{"type":"update","move_path":None},
+                            "diff":"@@ -1 +1 @@\n-before\n+after\n"}],
+            }
+            if mode == "file-malformed-patch":
+                item["changes"][0]["diff"] = None
+            if mode == "file-wrong-item":
+                item["id"] = "another-item"
+            event = {"jsonrpc":"2.0","method":"item/started","params":{
+                "threadId":"fixture-thread","turnId":"other" if mode=="file-wrong-turn" else "t1",
+                "item":item,
+            }}
+            send(event)
+            if mode == "file-completed":
+                send({**event, "method":"item/completed"})
+        if mode == "file-malformed-callback":
+            params["itemId"] = 12
+        if mode == "file-grant-root":
+            params["grantRoot"] = "/workspace"
+    if mode in ("network-only", "command-with-network"):
+        params["networkApprovalContext"] = {"host":"fixture.invalid","protocol":"https"}
+        if mode == "network-only":
+            params.pop("command")
+    if mode == "command-with-expansion":
+        params["additionalPermissions"] = {"network":{"enabled":True}}
+    if mode == "missing-command":
+        params.pop("command")
+    if mode == "malformed-command":
+        params["command"] = ["echo", "fixture"]
+    if mode == "missing-turn":
+        params.pop("turnId")
     if mode=="wrong-thread":
         callback["params"]["threadId"]="wrong"
     if mode in ("question", "protected"):
@@ -58,7 +96,7 @@ if provider=="codex":
         assert resolved["result"]=={"answers":{}}, resolved
         prompt_status("completed")
         sys.exit(0)
-    expect={"allow":"accept","file":"decline","cancel":"cancel","wrong-thread":"cancel",
+    expect={"allow":"accept","file":"decline","network-only":"accept","cancel":"cancel","wrong-thread":"cancel",
             "stop":"cancel"}.get(mode,"decline")
     assert resolved["result"]["decision"]==expect, resolved
     if mode=="stop":

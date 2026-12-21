@@ -272,10 +272,18 @@ impl Session {
 
     fn update_session(&mut self, id: &str, next: &mut Step) {
         if self.session_id.as_deref() != Some(id) {
+            self.permissions.clear_codex_items();
             self.session_id = Some(id.to_owned());
             next.events.push(ProviderEvent::SessionStarted {
                 session_id: id.into(),
             });
+        }
+    }
+
+    fn update_codex_turn(&mut self, id: &str) {
+        if self.turn_id.as_deref() != Some(id) {
+            self.permissions.clear_codex_items();
+            self.turn_id = Some(id.to_owned());
         }
     }
 
@@ -427,6 +435,18 @@ impl Session {
                 }) {
                     return Ok(None);
                 }
+                if matches!(method, "item/started" | "item/completed")
+                    && self
+                        .session_id
+                        .as_deref()
+                        .is_some_and(|thread| str_at(p, &["/threadId"]) == Some(thread))
+                    && self
+                        .turn_id
+                        .as_deref()
+                        .is_some_and(|turn| str_at(p, &["/turnId"]) == Some(turn))
+                {
+                    self.permissions.observe_codex_item(method, &p["item"]);
+                }
                 match method {
                     "thread/tokenUsage/updated" => {
                         let sample = self
@@ -437,7 +457,7 @@ impl Session {
                     }
                     "turn/started" => {
                         if let Some(id) = str_at(p, &["/turn/id"]) {
-                            self.turn_id = Some(id.to_owned());
+                            self.update_codex_turn(id);
                         }
                     }
                     "item/agentMessage/delta" => {
@@ -466,6 +486,7 @@ impl Session {
                         }) {
                             return Ok(None);
                         }
+                        self.permissions.clear_codex_items();
                         next.terminal = Some(match str_at(p, &["/turn/status"]) {
                             Some("completed") => ProviderEvent::Completed,
                             Some("interrupted") | Some("cancelled") | Some("canceled") => {
@@ -706,7 +727,7 @@ impl Session {
             }
             3 if codex => {
                 if let Some(id) = str_at(r, &["/turn/id"]) {
-                    self.turn_id = Some(id.to_owned());
+                    self.update_codex_turn(id);
                 }
             }
             4 if !codex => {
