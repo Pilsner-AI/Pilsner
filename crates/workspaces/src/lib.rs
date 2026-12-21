@@ -8,6 +8,7 @@ pub mod creation;
 pub mod duplicate;
 mod files;
 mod git;
+pub mod merge;
 pub mod project_directory;
 pub mod project_icons;
 pub mod remove_tree;
