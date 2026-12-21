@@ -325,6 +325,10 @@ impl Host {
         let bool_opt = |key: &str| args[key].as_bool().unwrap_or_default();
         match action {
             "host.directory" => self.host_directory(&principal, &args).await,
+            "mcp.host.read" => self
+                .mcp_host_read(&principal, args, key)
+                .await
+                .map_err(|_| anyhow::anyhow!("paired host read unavailable")),
             "script.list" => {
                 self.script_inventory(&principal, string(&args, "workspaceId")?)
                     .await

@@ -456,6 +456,9 @@ async fn serve_inner(
                             if let pilsner_host_links::Operation::DirectoryRead { request } = &op {
                                 return wire::paired_read::read(&linked, &principal, request).await;
                             }
+                            if let pilsner_host_links::Operation::ToolRead { method, args } = &op {
+                                return linked.paired_tool_read(&principal, method, args).await;
+                            }
                             if let pilsner_host_links::Operation::QueuePrompt {
                                 id,
                                 prompt,

@@ -217,19 +217,18 @@ def exercise(binary, root):
             cli(local, "host", "enable", dest_id)
             remote_reads()
 
-
             def expected(label, status):
                 return {**self_only, "hosts": [{
                     "registrationId": dest_id, "serverId": dest_id,
                     "label": label, "status": status,
                 }]}
 
-            assert directory() == expected("Build computer", None)
+            assert directory() == expected("Build computer", "recently_reachable")
             cli(local, "host", "label", dest_id, "--clear")
-            assert directory() == expected(None, None)
+            assert directory() == expected(None, "recently_reachable")
             cli(local, "host", "label", dest_id, "Build workstation")
             assert local_host.restart()["serverId"] == self_id
-            assert directory() == expected("Build workstation", None)
+            assert directory() == expected("Build workstation", "recently_reachable")
 
             cli(local, "host", "status", dest_id)
             assert directory() == expected("Build workstation", "recently_reachable")
@@ -248,7 +247,7 @@ def exercise(binary, root):
             assert latest["device_id"] != paired_again["device_id"]
             secrets += [fresh, latest["device_id"]]
             remote_reads()
-            assert directory() == expected("Build workstation", None)
+            assert directory() == expected("Build workstation", "recently_reachable")
 
             cli(local, "host", "status", dest_id)
             relay.terminate()

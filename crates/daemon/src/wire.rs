@@ -29,6 +29,9 @@ mod local_merge;
 pub(super) mod managed;
 mod onboarding;
 mod paired_hosts;
+pub(super) fn can_read_paired_hosts(host: &Host, principal: &crate::access::Principal) -> bool {
+    paired_hosts::authorized(host, principal, true)
+}
 pub(crate) mod paired_queue;
 pub(crate) mod paired_read;
 pub(super) mod pairing;
@@ -2033,6 +2036,8 @@ pub(super) async fn session(
                         if !resolves_resource && !resolved_on_wire && let Err(e)=authorized(policy_method,input){
                             let frame=if !rpc && matches!(policy_method, CATALOG_GET | CATALOG_REFRESH) {
                                 catalog_error(policy_method,&m["requestId"],"forbidden","Provider catalog access is not allowed.")
+                            } else if rpc && method == "mcp.host.read" {
+                                protocol_error(&m["requestId"], "paired host read unavailable")
                             } else {protocol_error(&m["requestId"],&e.to_string())};
                             if send(&mut ws,frame).await.is_err(){break;}
                             continue;
