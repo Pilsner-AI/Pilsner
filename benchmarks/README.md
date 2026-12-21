@@ -53,6 +53,11 @@ transactions taking at least 16 ms across SQL, commit and the rest of
 the writer job. Its timestamps share the same clock. The harness rejects
 malformed samples and copies no prompt text, identifiers or SQL.
 
+The optional `recentSlowCheckpoint` array captures the last 64 slow
+PASSIVE and TRUNCATE operations, with elapsed microseconds, result and
+finish time on the writer's clock. Intersect the intervals with the slow
+commit samples within the same epoch. Overlap alone does not show cause.
+
 A failed run attempts a read-only check after the host has stopped.
 `stopped_state` reports separate SQLite quick and full integrity checks,
 plus aggregate agent, queue and synthetic provider counts. The checks
@@ -61,6 +66,13 @@ failure record excludes the time spent collecting this stopped state. If a scan 
 reported only for fully scanned workers. An extra provider turn may be
 an unacknowledged operation. Neither reconciliation nor a clean database
 changes the outcome of a timeout.
+
+The diagnostic `reconciliation` compares numbered synthetic provider
+records with client confirmations, operation receipts and durable timeline
+outcomes. It separates unconfirmed completions, outstanding operations,
+terminal failures and uncertain results. Only aggregate counts are emitted.
+A 10-second budget or a record cap yields a partial report, not a claim
+about missing outcomes. The original failure remains the run result.
 
 The first worker failure adds one `worker_failure` record before the worker
 pool drains. It shows the failure phase, operation (turn or either replay),

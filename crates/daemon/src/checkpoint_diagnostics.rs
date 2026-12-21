@@ -13,6 +13,8 @@ const BUCKETS_US: [u64; 8] = [
 ];
 const SLOW_WRITER_THRESHOLD: Duration = Duration::from_millis(16);
 const SLOW_WRITER_CAPACITY: usize = 64;
+const SLOW_CHECKPOINT_THRESHOLD: Duration = Duration::from_millis(16);
+const SLOW_CHECKPOINT_CAPACITY: usize = 64;
 
 fn micros(elapsed: Duration) -> u64 {
     elapsed.as_micros().try_into().unwrap_or(u64::MAX)
@@ -47,20 +49,41 @@ struct Checkpoints {
 }
 
 impl Checkpoints {
-    fn record(
-        &mut self,
-        outcome: anyhow::Result<pilsner_storage::CheckpointOutcome>,
-        time: Duration,
-    ) {
-        use pilsner_storage::CheckpointOutcome::{Busy, Complete, Incomplete};
+    fn record(&mut self, outcome: CheckpointResult, time: Duration) {
+        use CheckpointResult::{Busy, Complete, Error, Incomplete};
         match outcome {
-            Ok(Complete) => &mut self.complete,
-            Ok(Incomplete) => &mut self.incomplete,
-            Ok(Busy) => &mut self.busy,
-            Err(_) => &mut self.error,
+            Complete => &mut self.complete,
+            Incomplete => &mut self.incomplete,
+            Busy => &mut self.busy,
+            Error => &mut self.error,
         }
         .record(time);
     }
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum CheckpointKind {
+    Passive,
+    Truncate,
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum CheckpointResult {
+    Complete,
+    Incomplete,
+    Busy,
+    Error,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SlowCheckpoint {
+    finished_at_us: u64,
+    duration_us: u64,
+    kind: CheckpointKind,
+    result: CheckpointResult,
 }
 
 #[derive(Clone, Default, Serialize)]
@@ -134,6 +157,7 @@ struct Evidence {
     recent: VecDeque<SlowWrite>,
     recent_turns: VecDeque<TurnWrite>,
     recent_enqueues: VecDeque<EnqueueWrite>,
+    recent_checkpoints: VecDeque<SlowCheckpoint>,
 }
 
 pub(super) struct CheckpointDiagnostics {
@@ -150,6 +174,7 @@ impl Default for CheckpointDiagnostics {
                 recent: VecDeque::with_capacity(SLOW_WRITER_CAPACITY),
                 recent_turns: VecDeque::with_capacity(SLOW_WRITER_CAPACITY),
                 recent_enqueues: VecDeque::with_capacity(SLOW_WRITER_CAPACITY),
+                recent_checkpoints: VecDeque::with_capacity(SLOW_CHECKPOINT_CAPACITY),
             }),
         }
     }
@@ -193,9 +218,15 @@ impl CheckpointDiagnostics {
         outcome: anyhow::Result<pilsner_storage::CheckpointOutcome>,
         time: Duration,
     ) {
-        if let Ok(mut evidence) = self.evidence.lock() {
-            evidence.stats.passive.record(outcome, time);
-        }
+        let finished = Instant::now();
+        use pilsner_storage::CheckpointOutcome::{Busy, Complete, Incomplete};
+        let result = match outcome {
+            Ok(Complete) => CheckpointResult::Complete,
+            Ok(Incomplete) => CheckpointResult::Incomplete,
+            Ok(Busy) => CheckpointResult::Busy,
+            Err(_) => CheckpointResult::Error,
+        };
+        self.record_checkpoint(CheckpointKind::Passive, result, time, finished);
     }
 
     pub(super) fn turn_write(
@@ -264,13 +295,51 @@ impl CheckpointDiagnostics {
     }
 
     pub(super) fn trim(&self, outcome: &anyhow::Result<bool>, time: Duration) {
+        let finished = Instant::now();
+        let result = match outcome {
+            Ok(true) => CheckpointResult::Complete,
+            Ok(false) => CheckpointResult::Busy,
+            Err(_) => CheckpointResult::Error,
+        };
+        self.record_checkpoint(CheckpointKind::Truncate, result, time, finished);
+    }
+
+    fn record_checkpoint(
+        &self,
+        kind: CheckpointKind,
+        result: CheckpointResult,
+        time: Duration,
+        finished: Instant,
+    ) {
         if let Ok(mut evidence) = self.evidence.lock() {
-            match outcome {
-                Ok(true) => &mut evidence.stats.trim.complete,
-                Ok(false) => &mut evidence.stats.trim.busy,
-                Err(_) => &mut evidence.stats.trim.error,
+            match kind {
+                CheckpointKind::Passive => &mut evidence.stats.passive,
+                CheckpointKind::Truncate => &mut evidence.stats.trim,
             }
-            .record(time);
+            .record(result, time);
+            if time < SLOW_CHECKPOINT_THRESHOLD {
+                return;
+            }
+            let finished_at_us = micros(finished.duration_since(self.origin));
+            let records = &mut evidence.recent_checkpoints;
+            // Checkpoints can finish on different threads before recording.
+            let mut index = records.partition_point(|row| row.finished_at_us <= finished_at_us);
+            if records.len() == SLOW_CHECKPOINT_CAPACITY {
+                if index == 0 {
+                    return;
+                }
+                records.pop_front();
+                index -= 1;
+            }
+            records.insert(
+                index,
+                SlowCheckpoint {
+                    finished_at_us,
+                    duration_us: micros(time),
+                    kind,
+                    result,
+                },
+            );
         }
     }
 
@@ -280,12 +349,13 @@ impl CheckpointDiagnostics {
 
     fn write_report(&self, mut output: impl Write) -> anyhow::Result<()> {
         // Take the snapshot before serializing or writing to stderr.
-        let (stats, recent, turns, enqueues) = match self.evidence.lock() {
+        let (stats, recent, turns, enqueues, checkpoints) = match self.evidence.lock() {
             Ok(evidence) => (
                 evidence.stats.clone(),
                 evidence.recent.clone(),
                 evidence.recent_turns.clone(),
                 evidence.recent_enqueues.clone(),
+                evidence.recent_checkpoints.clone(),
             ),
             Err(_) => return Ok(()),
         };
@@ -315,6 +385,12 @@ impl CheckpointDiagnostics {
         let enqueues =
             serde_json::json!({"event":"sqlite_slow_enqueue", "format":1, "rows":enqueues});
         writeln!(output, "sqlite_slow_enqueue {enqueues}")?;
+        let slow_checkpoints = serde_json::json!({
+            "event":"sqlite_slow_checkpoint", "format":1,
+            "thresholdUs":micros(SLOW_CHECKPOINT_THRESHOLD),
+            "capacity":SLOW_CHECKPOINT_CAPACITY,"records":checkpoints,
+        });
+        writeln!(output, "sqlite_slow_checkpoint {slow_checkpoints}")?;
         Ok(())
     }
 }
@@ -362,7 +438,53 @@ mod tests {
             slow_enqueue_line(lines.next().unwrap())?["rows"],
             serde_json::json!([])
         );
+        assert!(lines.next().unwrap().starts_with("sqlite_slow_checkpoint "));
         assert!(lines.next().is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn slow_checkpoints_keep_latest_completions_on_the_writer_clock() -> anyhow::Result<()> {
+        let diagnostics = CheckpointDiagnostics::default();
+        for index in (1..=66).rev() {
+            diagnostics.record_checkpoint(
+                if index % 2 == 0 {
+                    CheckpointKind::Passive
+                } else {
+                    CheckpointKind::Truncate
+                },
+                CheckpointResult::Busy,
+                SLOW_CHECKPOINT_THRESHOLD,
+                diagnostics.origin + Duration::from_secs(index),
+            );
+        }
+        let mut report = Vec::new();
+        diagnostics.write_report(&mut report)?;
+        let report = String::from_utf8(report)?;
+        let records: serde_json::Value = serde_json::from_str(
+            report
+                .lines()
+                .last()
+                .unwrap()
+                .strip_prefix("sqlite_slow_checkpoint ")
+                .unwrap(),
+        )?;
+        assert_eq!(records["thresholdUs"], 16000);
+        assert_eq!(records["capacity"], 64);
+        let rows = records["records"].as_array().unwrap();
+        assert_eq!(rows.len(), 64);
+        assert_eq!(
+            rows[0],
+            serde_json::json!({"finishedAtUs":3000000,"durationUs":16000,"kind":"truncate","result":"busy"})
+        );
+        assert_eq!(
+            rows[63],
+            serde_json::json!({"finishedAtUs":66000000,"durationUs":16000,"kind":"passive","result":"busy"})
+        );
+        assert!(
+            rows.windows(2)
+                .all(|pair| pair[0]["finishedAtUs"].as_u64() < pair[1]["finishedAtUs"].as_u64())
+        );
         Ok(())
     }
 

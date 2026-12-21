@@ -324,10 +324,160 @@ def stopped_ledgers(ledger, sequence):
     return result
 
 
+# Bound reconciliation separately from the existing ledger and integrity scans.
+RECONCILE_TURNS = 250_000
+RECONCILE_TIMELINE_ROWS = 2_000_000
+RECONCILE_SECONDS = 10
+SOAK_RECEIPT = re.compile(r"soak-send-(0|[1-9][0-9]{0,8})-(0|[1-9][0-9]{0,17})")
+SOAK_PROMPT = re.compile(r"soak (0|[1-9][0-9]{0,8}) (0|[1-9][0-9]{0,17})")
+TERMINAL_OUTCOMES = {"completed", "failed", "interrupted", "cancelled", "withdrawn"}
+
+
+def reconcile_stopped_turns(path, ledger, confirmed):
+    """Match only generated worker/turn indexes; return no prompt or identity data."""
+    started = time.monotonic()
+    deadline = started + RECONCILE_SECONDS
+    evidence = {"status": "partial", "confirmedTurns": sum(confirmed)}
+
+    def check(bounded=True):
+        require(time.monotonic() < deadline, "budget")
+        require(bounded, "row_limit")
+
+    def turn(pattern, value):
+        match = pattern.fullmatch(value) if isinstance(value, str) else None
+        if match:
+            worker, number = map(int, match.groups())
+            if worker < len(confirmed):
+                return worker, number
+        return None
+
+    if not path.is_file():
+        return {**evidence, "reason": "missing_database"}
+    try:
+        check(sum(confirmed) <= RECONCILE_TURNS)
+        provider, receipts, timeline = {}, {}, {}
+        observed_rows = duplicates = missing_ledgers = 0
+        for worker in range(len(confirmed)):
+            try:
+                source = (ledger / f"{worker}.timings").open("rb")
+            except FileNotFoundError:
+                missing_ledgers += 1
+                continue
+            with source:
+                while block := source.read(LEDGER_BLOCK_ROWS * TURN_RECORD.size):
+                    require(len(block) % TURN_RECORD.size == 0, "malformed_ledger")
+                    for number, entered, finished in TURN_RECORD.iter_unpack(block):
+                        observed_rows += 1
+                        check(observed_rows <= RECONCILE_TURNS)
+                        require(entered <= finished, "malformed_ledger")
+                        key = worker, number
+                        duplicates += key in provider
+                        provider[key] = provider.get(key, 0) + 1
+
+        duplicate_starts = 0
+        wrong_agents = set()
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=.25)) as db:
+            db.set_progress_handler(lambda: time.monotonic() >= deadline, 1000)
+            db.execute("PRAGMA query_only=ON")
+            db.execute("PRAGMA trusted_schema=OFF")
+            db.execute("BEGIN")
+            has_outcomes = db.execute(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='send_outcomes')"
+            ).fetchone()[0]
+            outcome_join = "LEFT JOIN send_outcomes s ON s.message_id=o.resource_id" if has_outcomes else ""
+            outcome_columns = "s.state, s.agent_id" if has_outcomes else "NULL, NULL"
+            # The statement fragments are fixed and only reflect schema availability.
+            for index, (key, state, agent, queued) in enumerate(db.execute(f"""
+                SELECT substr(o.key,1,80), {outcome_columns}, q.dispatch
+                FROM operations o {outcome_join} LEFT JOIN queue q ON q.id=o.resource_id
+                WHERE o.kind='message' AND o.key >= 'soak-send-' AND o.key < 'soak-send.'
+                LIMIT ?
+            """, (RECONCILE_TURNS + 1,))):
+                check(index < RECONCILE_TURNS)
+                numeric = turn(SOAK_RECEIPT, key)
+                if numeric is not None:
+                    receipts[numeric] = (state, agent, queued)
+
+            pending = {}
+            for index, (agent, kind, prompt) in enumerate(db.execute("""
+                SELECT agent_id, kind, CASE WHEN kind='user_message' THEN
+                    substr(json_extract(data,'$.text'),1,80) END
+                FROM timeline WHERE retired_by IS NULL
+                    AND kind IN ('user_message','completed','failed','interrupted','cancelled')
+                ORDER BY agent_id, seq LIMIT ?
+            """, (RECONCILE_TIMELINE_ROWS + 1,))):
+                check(index < RECONCILE_TIMELINE_ROWS)
+                if kind == "user_message":
+                    key = turn(SOAK_PROMPT, prompt)
+                    pending.pop(agent, None)
+                    if key is None:
+                        continue
+                    duplicate_starts += key in timeline
+                    # Detect cross-agent evidence without exposing the binding.
+                    if receipts.get(key, (None, None, None))[1] not in (None, agent):
+                        wrong_agents.add(key)
+                    timeline[key] = None
+                    check(len(timeline) <= RECONCILE_TURNS)
+                    pending[agent] = key
+                elif agent in pending:
+                    key = pending.pop(agent)
+                    timeline[key] = kind
+
+        counts = dict(confirmedWithoutProvider=0, confirmedWithoutDurableCompletion=0,
+                      providerUnconfirmed=0, unconfirmedCompleted=0, unconfirmedOutstanding=0,
+                      unconfirmedTerminalFailure=0, unconfirmedUncertain=0,
+                      unconfirmedReceiptWithoutProvider=0, receiptTimelineDisagreements=0)
+        extra_outcomes = dict(completed=0, outstanding=0, terminalFailure=0, uncertain=0)
+        all_turns = provider.keys() | receipts.keys() | timeline.keys()
+        all_turns.update((worker, number) for worker, total in enumerate(confirmed) for number in range(total))
+        check(len(all_turns) <= RECONCILE_TURNS)
+        for key in all_turns:
+            check()
+            worker, number = key
+            state, _, queued = receipts.get(key, (None, None, None))
+            terminal = timeline.get(key)
+            disagree = key in wrong_agents or bool(state and terminal and state != terminal)
+            counts["receiptTimelineDisagreements"] += disagree
+            completed = not disagree and (state == "completed" or terminal == "completed")
+            if number < confirmed[worker]:
+                counts["confirmedWithoutProvider"] += key not in provider
+                counts["confirmedWithoutDurableCompletion"] += not completed
+            else:
+                counts["providerUnconfirmed"] += key in provider
+                counts["unconfirmedReceiptWithoutProvider"] += key in receipts and key not in provider
+                if completed:
+                    disposition = "completed"
+                elif disagree:
+                    disposition = "uncertain"
+                elif state in TERMINAL_OUTCOMES or terminal in TERMINAL_OUTCOMES:
+                    disposition = "terminalFailure"
+                elif state in ("queued", "running") or queued in ("pending", "started", "steering"):
+                    disposition = "outstanding"
+                else:
+                    disposition = "uncertain"
+                counts["unconfirmed" + disposition[0].upper() + disposition[1:]] += 1
+                extra_outcomes[disposition] += key in provider
+        return {**evidence, **counts, "status": "complete", "hasSendOutcomes": bool(has_outcomes),
+                "providerUnconfirmedOutcomes": extra_outcomes,
+                "providerDuplicateRecords": duplicates, "durableDuplicateStarts": duplicate_starts,
+                "receiptAgentMismatches": len(wrong_agents), "missingLedgers": missing_ledgers,
+                "receiptTurns": len(receipts), "timelineTurns": len(timeline),
+                "seconds": round(time.monotonic() - started, 3)}
+    except Failure as error:
+        return {**evidence, "reason": str(error)}
+    except sqlite3.Error:
+        return {**evidence, "reason": "budget" if time.monotonic() >= deadline else "sqlite_error"}
+    except OSError:
+        return {**evidence, "reason": "ledger_unavailable"}
+
+
 def failure_stopped_state(evidence, root, sequence):
     try:
-        evidence.write("stopped_state", database=stopped_database(root / "home/data/pilsner.db"),
-                       ledgers=stopped_ledgers(root / "provider-turns", sequence))
+        database = root / "home/data/pilsner.db"
+        ledger = root / "provider-turns"
+        evidence.write("stopped_state", database=stopped_database(database),
+                       ledgers=stopped_ledgers(ledger, sequence),
+                       reconciliation=reconcile_stopped_turns(database, ledger, sequence))
     except BaseException:
         # Even if diagnosis or its output fails, retain the original failure.
         try:
@@ -337,12 +487,14 @@ def failure_stopped_state(evidence, root, sequence):
 
 
 CHECKPOINT_BUCKETS_US = (250, 1000, 4000, 16000, 64000, 256000, 1000000, 5000000)
-# Leave room for the aggregate and all three bounded sample reports.
+# Leave room for the aggregate and all four bounded sample reports.
 CHECKPOINT_LOG_TAIL = 64 * 1024
 SLOW_WRITER_PREFIX = b"sqlite_slow_writer "
 SLOW_TURN_PREFIX = b"sqlite_slow_turn_write "
 SLOW_ENQUEUE_PREFIX = b"sqlite_slow_enqueue "
 SLOW_ENQUEUE_LIMIT = 12 * 1024
+SLOW_CHECKPOINT_PREFIX = b"sqlite_slow_checkpoint "
+SLOW_CHECKPOINT_LIMIT = 12 * 1024
 
 
 def slow_writer_summary(lines):
@@ -439,6 +591,43 @@ def slow_enqueue_summary(lines):
     return row["rows"]
 
 
+def slow_checkpoint_summary(lines):
+    event = SLOW_CHECKPOINT_PREFIX.rstrip()
+    matches = [line for line in lines if line.startswith(event) and line.split(None, 1)[0] == event]
+    if not matches:
+        return None
+    invalid = "invalid_slow_checkpoint_diagnostics"
+    require(len(matches) == 1 and matches[0].startswith(SLOW_CHECKPOINT_PREFIX)
+            and len(matches[0]) <= SLOW_CHECKPOINT_LIMIT, invalid)
+
+    def unique_object(pairs):
+        fields = dict(pairs)
+        require(len(fields) == len(pairs), invalid)
+        return fields
+
+    try:
+        row = json.loads(matches[0][len(SLOW_CHECKPOINT_PREFIX):], object_pairs_hook=unique_object)
+    except (ValueError, RecursionError):
+        raise Failure(invalid) from None
+    require(isinstance(row, dict) and set(row) == {"event", "format", "thresholdUs", "capacity", "records"}
+            and row["event"] == "sqlite_slow_checkpoint"
+            and all(type(row[key]) is int and row[key] == expected
+                    for key, expected in (("format", 1), ("thresholdUs", 16000), ("capacity", 64)))
+            and isinstance(row["records"], list) and len(row["records"]) <= 64, invalid)
+    last = 0
+    for record in row["records"]:
+        require(isinstance(record, dict) and set(record) == {"finishedAtUs", "durationUs", "kind", "result"}
+                and all(type(record[k]) is int and 0 <= record[k] < 2**64
+                        for k in ("finishedAtUs", "durationUs"))
+                and 16000 <= record["durationUs"] <= record["finishedAtUs"]
+                and last <= record["finishedAtUs"], invalid)
+        kind, result = record["kind"], record["result"]
+        require(kind in ("passive", "truncate") and result in ("complete", "incomplete", "busy", "error")
+                and (kind != "truncate" or result != "incomplete"), invalid)
+        last = record["finishedAtUs"]
+    return row["records"]
+
+
 def checkpoint_summary(log, offset):
     # Read a bounded tail and copy only the fixed aggregate schema to evidence.
     with log.open("rb") as source:
@@ -495,6 +684,9 @@ def checkpoint_summary(log, offset):
     enqueues = slow_enqueue_summary(lines)
     if enqueues is not None:
         summary["recentSlowEnqueue"] = enqueues
+    checkpoints = slow_checkpoint_summary(lines)
+    if checkpoints is not None:
+        summary["recentSlowCheckpoint"] = checkpoints
     return summary
 
 
