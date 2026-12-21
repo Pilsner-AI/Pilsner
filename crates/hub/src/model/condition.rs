@@ -1,17 +1,24 @@
 //! Bounded, data-only subset of the upstream Hub workflow expression language.
 use super::{Event, InputRule, valid_slug};
 use serde_json::Value;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 const MAX_BYTES: usize = 4096;
 const MAX_TOKENS: usize = 512;
 const MAX_DEPTH: usize = 32;
+const MAX_VALUES: usize = 64;
+const MAX_VALUE_BYTES: usize = 64 * 1024;
+const MAX_WORK: usize = 32 * 1024;
+const MAX_JSON_BYTES: usize = 1024 * 1024;
 const SYNTAX: &str = "Invalid step condition expression.";
 const LIMIT: &str = "Step condition exceeds its size or depth limit.";
 const PATH: &str = "Unsupported step condition path.";
 const STEP: &str = "Condition output must reference an earlier step with declared outputs.";
 const PROPERTY: &str = "Condition output property must be declared.";
 const MISSING: &str = "Step condition references unavailable output.";
+const NAME: &str = "Invalid workflow value name.";
+const CYCLE: &str = "Workflow values contain a dependency cycle.";
+const JSON: &str = "Workflow expression did not produce a JSON value.";
 
 type Result<T> = std::result::Result<T, &'static str>;
 
@@ -20,7 +27,7 @@ pub(crate) fn validate(
     inputs: &BTreeMap<String, InputRule>,
     schemas: &BTreeMap<String, Value>,
 ) -> Result<()> {
-    parse(source)?.validate(inputs, schemas)
+    validate_with_values(source, inputs, schemas, &BTreeMap::new())
 }
 
 pub(crate) fn evaluate(
@@ -29,8 +36,83 @@ pub(crate) fn evaluate(
     event: &Event,
     outputs: &BTreeMap<String, Value>,
 ) -> Result<bool> {
+    evaluate_with_values(source, inputs, event, outputs, &BTreeMap::new())
+}
+
+pub(crate) fn validate_values(
+    values: &BTreeMap<String, String>,
+    inputs: &BTreeMap<String, InputRule>,
+    schemas: &BTreeMap<String, Value>,
+) -> Result<()> {
+    let graph = compile_values(values)?;
+    let mut state = Validation::new(inputs, schemas, &graph);
+    for name in graph.keys() {
+        state.named(name, 0)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_with_values(
+    source: &str,
+    inputs: &BTreeMap<String, InputRule>,
+    schemas: &BTreeMap<String, Value>,
+    values: &BTreeMap<String, String>,
+) -> Result<()> {
+    let graph = compile_values(values)?;
+    Validation::new(inputs, schemas, &graph)
+        .walk(&parse(source)?, 0)
+        .map(|_| ())
+}
+
+pub(crate) fn evaluate_with_values(
+    source: &str,
+    inputs: &BTreeMap<&str, Value>,
+    event: &Event,
+    outputs: &BTreeMap<String, Value>,
+    values: &BTreeMap<String, String>,
+) -> Result<bool> {
+    let graph = compile_values(values)?;
     let expr = parse(source)?;
-    Ok(expr.evaluate(inputs, event, outputs)?.truthy())
+    let result = Evaluation::new(inputs, event, outputs, &graph).walk(&expr, 0)?;
+    Ok(result.truthy())
+}
+
+pub(crate) fn evaluate_json(
+    source: &str,
+    inputs: &BTreeMap<&str, Value>,
+    event: &Event,
+    outputs: &BTreeMap<String, Value>,
+    values: &BTreeMap<String, String>,
+) -> Result<Value> {
+    let graph = compile_values(values)?;
+    let expr = parse(source)?;
+    let mut state = Evaluation::new(inputs, event, outputs, &graph);
+    state.walk(&expr, 0)?.into_json(&mut state.budget)
+}
+
+type Graph<'a> = BTreeMap<&'a str, Result<Expr<'a>>>;
+
+fn compile_values(values: &BTreeMap<String, String>) -> Result<Graph<'_>> {
+    if values.len() > MAX_VALUES {
+        return Err(LIMIT);
+    }
+    let mut remaining = MAX_VALUE_BYTES;
+    values
+        .iter()
+        .map(|(name, source)| {
+            if !valid_slug(name) {
+                return Err(NAME);
+            }
+            remaining = remaining.checked_sub(source.len()).ok_or(LIMIT)?;
+            // Store parse results so an unvisited branch still short-circuits.
+            Ok((name.as_str(), parse(source)))
+        })
+        .collect()
+}
+
+fn spend(budget: &mut usize) -> Result<()> {
+    *budget = budget.checked_sub(1).ok_or(LIMIT)?;
+    Ok(())
 }
 
 #[derive(Clone, Copy)]
@@ -56,7 +138,7 @@ impl Binary {
 enum Literal {
     Null,
     Bool(bool),
-    Number(f64),
+    Number(f64, Option<serde_json::Number>),
     // JSON strings can contain lone UTF-16 surrogates, as in JavaScript.
     String(Vec<u16>),
 }
@@ -75,6 +157,7 @@ enum Path<'a> {
     Prompt,
     Context,
     Input(&'a str),
+    Named(&'a str),
     Output(&'a str, Vec<&'a str>),
 }
 
@@ -97,18 +180,67 @@ impl<'a> Expr<'a> {
         }
         Ok(Self { node, depth })
     }
+}
 
-    fn validate(
-        &self,
-        inputs: &BTreeMap<String, InputRule>,
-        schemas: &BTreeMap<String, Value>,
-    ) -> Result<()> {
-        match &self.node {
-            Node::Path(Path::Input(name)) if !inputs.contains_key(*name) => {
+struct Validation<'a> {
+    inputs: &'a BTreeMap<String, InputRule>,
+    schemas: &'a BTreeMap<String, Value>,
+    graph: &'a Graph<'a>,
+    active: BTreeSet<&'a str>,
+    checked: BTreeMap<&'a str, usize>,
+    budget: usize,
+}
+
+impl<'a> Validation<'a> {
+    fn new(
+        inputs: &'a BTreeMap<String, InputRule>,
+        schemas: &'a BTreeMap<String, Value>,
+        graph: &'a Graph<'a>,
+    ) -> Self {
+        Self {
+            inputs,
+            schemas,
+            graph,
+            active: BTreeSet::new(),
+            checked: BTreeMap::new(),
+            budget: MAX_WORK,
+        }
+    }
+
+    fn named(&mut self, name: &'a str, depth: usize) -> Result<usize> {
+        if let Some(&height) = self.checked.get(name) {
+            return if depth + height <= MAX_DEPTH {
+                Ok(height)
+            } else {
+                Err(LIMIT)
+            };
+        }
+        if !self.active.insert(name) {
+            return Err(CYCLE);
+        }
+        let expression = self
+            .graph
+            .get(name)
+            .ok_or(PATH)?
+            .as_ref()
+            .map_err(|error| *error)?;
+        let height = self.walk(expression, depth)?;
+        self.active.remove(name);
+        self.checked.insert(name, height);
+        Ok(height)
+    }
+
+    fn walk(&mut self, expression: &'a Expr<'a>, depth: usize) -> Result<usize> {
+        spend(&mut self.budget)?;
+        if depth > MAX_DEPTH {
+            return Err(LIMIT);
+        }
+        match &expression.node {
+            Node::Path(Path::Input(name)) if !self.inputs.contains_key(*name) => {
                 return Err("Step condition input must be declared.");
             }
             Node::Path(Path::Output(step, keys)) => {
-                let mut schema = schemas.get(*step).ok_or(STEP)?;
+                let mut schema = self.schemas.get(*step).ok_or(STEP)?;
                 for key in keys {
                     schema = schema
                         .get("properties")
@@ -117,34 +249,84 @@ impl<'a> Expr<'a> {
                         .ok_or(PROPERTY)?;
                 }
             }
-            Node::Not(expr) => expr.validate(inputs, schemas)?,
+            Node::Path(Path::Named(name)) => return Ok(1 + self.named(name, depth + 1)?),
+            Node::Not(expr) => return Ok(1 + self.walk(expr, depth + 1)?),
             Node::Binary(_, left, right) => {
-                left.validate(inputs, schemas)?;
-                right.validate(inputs, schemas)?;
+                let left = self.walk(left, depth + 1)?;
+                let right = self.walk(right, depth + 1)?;
+                return Ok(1 + left.max(right));
             }
             _ => {}
         }
-        Ok(())
+        Ok(0)
+    }
+}
+
+struct Evaluation<'a> {
+    inputs: &'a BTreeMap<&'a str, Value>,
+    event: &'a Event,
+    outputs: &'a BTreeMap<String, Value>,
+    graph: &'a Graph<'a>,
+    active: BTreeSet<&'a str>,
+    cached: BTreeMap<&'a str, Scalar<'a>>,
+    budget: usize,
+}
+
+impl<'a> Evaluation<'a> {
+    fn new(
+        inputs: &'a BTreeMap<&'a str, Value>,
+        event: &'a Event,
+        outputs: &'a BTreeMap<String, Value>,
+        graph: &'a Graph<'a>,
+    ) -> Self {
+        Self {
+            inputs,
+            event,
+            outputs,
+            graph,
+            active: BTreeSet::new(),
+            cached: BTreeMap::new(),
+            budget: MAX_WORK,
+        }
     }
 
-    fn evaluate<'b>(
-        &'b self,
-        inputs: &'b BTreeMap<&str, Value>,
-        event: &'b Event,
-        outputs: &'b BTreeMap<String, Value>,
-    ) -> Result<Scalar<'b>> {
-        match &self.node {
+    fn named(&mut self, name: &'a str, depth: usize) -> Result<Scalar<'a>> {
+        if let Some(value) = self.cached.get(name) {
+            return Ok(*value);
+        }
+        if !self.active.insert(name) {
+            return Err(CYCLE);
+        }
+        let expression = self
+            .graph
+            .get(name)
+            .ok_or(PATH)?
+            .as_ref()
+            .map_err(|error| *error)?;
+        let value = self.walk(expression, depth)?;
+        self.active.remove(name);
+        self.cached.insert(name, value);
+        Ok(value)
+    }
+
+    fn walk(&mut self, expression: &'a Expr<'a>, depth: usize) -> Result<Scalar<'a>> {
+        spend(&mut self.budget)?;
+        if depth > MAX_DEPTH {
+            return Err(LIMIT);
+        }
+        match &expression.node {
             Node::Literal(literal) => Ok(match literal {
                 Literal::Null => Scalar::Null,
                 Literal::Bool(value) => Scalar::Bool(*value),
-                Literal::Number(value) => Scalar::Number(*value),
+                Literal::Number(value, json) => Scalar::Number(*value, json.as_ref()),
                 Literal::String(value) => Scalar::Utf16(value),
             }),
-            Node::Path(Path::Prompt) => Ok(Scalar::String(&event.body)),
-            Node::Path(Path::Context) => Ok(Scalar::from_json(event.context.as_ref())),
-            Node::Path(Path::Input(name)) => Ok(Scalar::from_json(inputs.get(*name))),
+            Node::Path(Path::Prompt) => Ok(Scalar::String(&self.event.body)),
+            Node::Path(Path::Context) => Ok(Scalar::from_json(self.event.context.as_ref())),
+            Node::Path(Path::Input(name)) => Ok(Scalar::from_json(self.inputs.get(*name))),
+            Node::Path(Path::Named(name)) => self.named(name, depth + 1),
             Node::Path(Path::Output(step, keys)) => {
-                let mut value = outputs.get(*step).ok_or(MISSING)?;
+                let mut value = self.outputs.get(*step).ok_or(MISSING)?;
                 for key in keys {
                     value = value
                         .as_object()
@@ -153,21 +335,17 @@ impl<'a> Expr<'a> {
                 }
                 Ok(Scalar::from_json(Some(value)))
             }
-            Node::Not(expr) => Ok(Scalar::Bool(
-                !expr.evaluate(inputs, event, outputs)?.truthy(),
-            )),
+            Node::Not(expr) => Ok(Scalar::Bool(!self.walk(expr, depth + 1)?.truthy())),
             Node::Binary(operator, left, right) => {
-                let left = left.evaluate(inputs, event, outputs)?;
+                let left = self.walk(left, depth + 1)?;
                 match operator {
                     Binary::And if !left.truthy() => Ok(left),
                     Binary::Or if left.truthy() => Ok(left),
                     Binary::Coalesce if !matches!(left, Scalar::Null) => Ok(left),
-                    Binary::And | Binary::Or | Binary::Coalesce => {
-                        right.evaluate(inputs, event, outputs)
-                    }
+                    Binary::And | Binary::Or | Binary::Coalesce => self.walk(right, depth + 1),
                     Binary::Equal | Binary::Unequal => {
-                        let right = right.evaluate(inputs, event, outputs)?;
-                        let same = left.same(right, 0)?;
+                        let right = self.walk(right, depth + 1)?;
+                        let same = left.same(right, 0, &mut self.budget)?;
                         Ok(Scalar::Bool(same == matches!(operator, Binary::Equal)))
                     }
                 }
@@ -176,10 +354,11 @@ impl<'a> Expr<'a> {
     }
 }
 
+#[derive(Clone, Copy)]
 enum Scalar<'a> {
     Null,
     Bool(bool),
-    Number(f64),
+    Number(f64, Option<&'a serde_json::Number>),
     String(&'a str),
     Utf16(&'a [u16]),
     Container(&'a Value),
@@ -190,9 +369,10 @@ impl<'a> Scalar<'a> {
         match value {
             None | Some(Value::Null) => Self::Null,
             Some(Value::Bool(value)) => Self::Bool(*value),
-            Some(Value::Number(value)) => {
-                Self::Number(value.as_f64().expect("JSON numbers are finite"))
-            }
+            Some(Value::Number(value)) => Self::Number(
+                value.as_f64().expect("JSON numbers are finite"),
+                Some(value),
+            ),
             Some(Value::String(value)) => Self::String(value),
             Some(value @ (Value::Array(_) | Value::Object(_))) => Self::Container(value),
         }
@@ -202,14 +382,32 @@ impl<'a> Scalar<'a> {
         match self {
             Self::Null => false,
             Self::Bool(value) => *value,
-            Self::Number(value) => *value != 0.0,
+            Self::Number(value, _) => *value != 0.0,
             Self::String(value) => !value.is_empty(),
             Self::Utf16(value) => !value.is_empty(),
             Self::Container(_) => true,
         }
     }
 
-    fn same(self, other: Self, depth: usize) -> Result<bool> {
+    fn into_json(self, budget: &mut usize) -> Result<Value> {
+        Ok(match self {
+            Self::Null => Value::Null,
+            Self::Bool(value) => Value::Bool(value),
+            Self::Number(_, Some(value)) => Value::Number(value.clone()),
+            Self::Number(_, None) => return Err(JSON),
+            Self::String(value) if value.len() <= MAX_JSON_BYTES => Value::String(value.into()),
+            Self::String(_) => return Err(LIMIT),
+            Self::Utf16(value) => Value::String(String::from_utf16(value).map_err(|_| JSON)?),
+            Self::Container(value) => {
+                let mut bytes = MAX_JSON_BYTES;
+                bounded_json(value, 0, budget, &mut bytes)?;
+                value.clone()
+            }
+        })
+    }
+
+    fn same(self, other: Self, depth: usize, budget: &mut usize) -> Result<bool> {
+        spend(budget)?;
         if depth > MAX_DEPTH {
             return Err(LIMIT);
         }
@@ -217,7 +415,9 @@ impl<'a> Scalar<'a> {
             (Self::Null, Self::Null) => true,
             (Self::Bool(a), Self::Bool(b)) => a == b,
             // The upstream equality compares the JSON encodings of numbers.
-            (Self::Number(a), Self::Number(b)) => a == b || a.is_infinite() && b.is_infinite(),
+            (Self::Number(a, _), Self::Number(b, _)) => {
+                a == b || a.is_infinite() && b.is_infinite()
+            }
             (Self::String(a), Self::String(b)) => a == b,
             (Self::Utf16(a), Self::Utf16(b)) => a == b,
             (Self::String(a), Self::Utf16(b)) | (Self::Utf16(b), Self::String(a)) => {
@@ -228,7 +428,11 @@ impl<'a> Scalar<'a> {
                     return Ok(false);
                 }
                 for (a, b) in a.iter().zip(b) {
-                    if !Self::from_json(Some(a)).same(Self::from_json(Some(b)), depth + 1)? {
+                    if !Self::from_json(Some(a)).same(
+                        Self::from_json(Some(b)),
+                        depth + 1,
+                        budget,
+                    )? {
                         return Ok(false);
                     }
                 }
@@ -240,8 +444,11 @@ impl<'a> Scalar<'a> {
                 }
                 for ((a_key, a_value), (b_key, b_value)) in a.iter().zip(b) {
                     if a_key != b_key
-                        || !Self::from_json(Some(a_value))
-                            .same(Self::from_json(Some(b_value)), depth + 1)?
+                        || !Self::from_json(Some(a_value)).same(
+                            Self::from_json(Some(b_value)),
+                            depth + 1,
+                            budget,
+                        )?
                     {
                         return Ok(false);
                     }
@@ -251,6 +458,32 @@ impl<'a> Scalar<'a> {
             _ => false,
         })
     }
+}
+
+fn bounded_json(value: &Value, depth: usize, budget: &mut usize, bytes: &mut usize) -> Result<()> {
+    spend(budget)?;
+    if depth > MAX_DEPTH {
+        return Err(LIMIT);
+    }
+    let length = match value {
+        Value::String(text) => text.len(),
+        Value::Array(array) => {
+            for value in array {
+                bounded_json(value, depth + 1, budget, bytes)?;
+            }
+            0
+        }
+        Value::Object(object) => {
+            for (key, value) in object {
+                *bytes = bytes.checked_sub(key.len()).ok_or(LIMIT)?;
+                bounded_json(value, depth + 1, budget, bytes)?;
+            }
+            0
+        }
+        _ => 0,
+    };
+    *bytes = bytes.checked_sub(length).ok_or(LIMIT)?;
+    Ok(())
 }
 
 fn parse(source: &str) -> Result<Expr<'_>> {
@@ -321,8 +554,12 @@ fn parse_path<'a>(first: &'a str, tokens: &mut VecDeque<Token<'a>>) -> Result<Pa
     let mut keys = vec![first];
     while matches!(tokens.front(), Some(Token::Dot)) {
         tokens.pop_front();
-        let Some(Token::Word(key)) = tokens.pop_front() else {
-            return Err(SYNTAX);
+        let key = match tokens.pop_front() {
+            Some(Token::Word(key)) => key,
+            Some(Token::Literal(Literal::Bool(true))) => "true",
+            Some(Token::Literal(Literal::Bool(false))) => "false",
+            Some(Token::Literal(Literal::Null)) => "null",
+            _ => return Err(SYNTAX),
         };
         if keys.len() == MAX_DEPTH {
             return Err(LIMIT);
@@ -333,6 +570,7 @@ fn parse_path<'a>(first: &'a str, tokens: &mut VecDeque<Token<'a>>) -> Result<Pa
         ["paseo" | "pilsner", "prompt"] => Ok(Path::Prompt),
         ["paseo" | "pilsner", "context"] => Ok(Path::Context),
         ["paseo" | "pilsner", "inputs", key] if valid_slug(key) => Ok(Path::Input(key)),
+        ["values", key] if valid_slug(key) => Ok(Path::Named(key)),
         ["steps", step, "outputs", path @ ..] if valid_slug(step) && !path.is_empty() => {
             Ok(Path::Output(step, path.to_vec()))
         }
@@ -360,17 +598,18 @@ fn tokenize(mut source: &str) -> Result<VecDeque<Token<'_>>> {
             [b'.', ..] => (Token::Dot, 1),
             [b'(', ..] => (Token::Left, 1),
             [b')', ..] => (Token::Right, 1),
-            _ if source.starts_with("true") => (Token::Literal(Literal::Bool(true)), 4),
-            _ if source.starts_with("false") => (Token::Literal(Literal::Bool(false)), 5),
-            _ if source.starts_with("null") => (Token::Literal(Literal::Null), 4),
             _ if first == b'"' || first == b'\'' => {
                 let (value, length) = string(source, char::from(first))?;
                 (Token::Literal(Literal::String(value)), length)
             }
             _ if first == b'-' || first.is_ascii_digit() => {
                 let length = number_len(source.as_bytes())?;
-                let value = source[..length].parse().map_err(|_| SYNTAX)?;
-                (Token::Literal(Literal::Number(value)), length)
+                let raw = &source[..length];
+                let value = raw.parse().map_err(|_| SYNTAX)?;
+                (
+                    Token::Literal(Literal::Number(value, serde_json::from_str(raw).ok())),
+                    length,
+                )
             }
             _ if first.is_ascii_lowercase() => {
                 let length = source
@@ -379,7 +618,13 @@ fn tokenize(mut source: &str) -> Result<VecDeque<Token<'_>>> {
                         b.is_ascii_lowercase() || b.is_ascii_digit() || b"-_".contains(b)
                     })
                     .count();
-                (Token::Word(&source[..length]), length)
+                let token = match &source[..length] {
+                    "true" => Token::Literal(Literal::Bool(true)),
+                    "false" => Token::Literal(Literal::Bool(false)),
+                    "null" => Token::Literal(Literal::Null),
+                    word => Token::Word(word),
+                };
+                (token, length)
             }
             _ => return Err(SYNTAX),
         };
@@ -628,5 +873,136 @@ mod tests {
         ] {
             assert!(validate(source, &inputs, &schemas).is_err(), "{source}");
         }
+    }
+    #[test]
+    fn follows_indirect_paths_at_use_sites_and_checks_unused_values() {
+        let inputs = BTreeMap::from([(
+            "repo".into(),
+            serde_json::from_value(json!({"type":"string"})).unwrap(),
+        )]);
+        let schema = json!({"type":"object","properties":{"repo":{"type":"string"}}});
+        let early = BTreeMap::from([("classify".into(), schema.clone())]);
+        let complete = BTreeMap::from([
+            ("classify".into(), schema.clone()),
+            ("later".into(), schema),
+        ]);
+        let values = BTreeMap::from([
+            (
+                "selected".into(),
+                "paseo.inputs.repo ?? steps.classify.outputs.repo".into(),
+            ),
+            ("another".into(), "values.selected".into()),
+            ("unused".into(), "steps.later.outputs.repo".into()),
+        ]);
+        assert_eq!(validate_values(&values, &inputs, &complete), Ok(()));
+        assert_eq!(
+            validate_with_values("values.another == 'hub'", &inputs, &early, &values),
+            Ok(())
+        );
+        assert_eq!(
+            validate_with_values("true || values.another", &inputs, &BTreeMap::new(), &values),
+            Err(STEP)
+        );
+        assert_eq!(
+            validate_with_values("values.unused", &inputs, &early, &values),
+            Err(STEP)
+        );
+        assert_eq!(validate_values(&values, &inputs, &early), Err(STEP));
+    }
+
+    #[test]
+    fn preserves_lazy_results_and_outputs_only_representable_json() {
+        let event = event();
+        let inputs = BTreeMap::new();
+        let outputs = BTreeMap::from([(
+            "classify".into(),
+            json!({"data":{"exact":9007199254740993_u64,"items":[true,null]}}),
+        )]);
+        let values = BTreeMap::from([
+            ("null".into(), "null".into()),
+            (
+                "true-result".into(),
+                "values.null ?? steps.classify.outputs.data".into(),
+            ),
+            ("broken".into(), "broken(".into()),
+            ("cyclic".into(), "values.cyclic".into()),
+        ]);
+        assert_eq!(
+            evaluate_json("values.true-result", &inputs, &event, &outputs, &values),
+            Ok(outputs["classify"]["data"].clone())
+        );
+        assert_eq!(
+            evaluate_json("17", &inputs, &event, &outputs, &values),
+            Ok(json!(17))
+        );
+        assert_eq!(
+            evaluate_json("true || values.broken", &inputs, &event, &outputs, &values),
+            Ok(json!(true))
+        );
+        assert_eq!(
+            evaluate_json("false && values.cyclic", &inputs, &event, &outputs, &values),
+            Ok(json!(false))
+        );
+        assert_eq!(
+            evaluate_with_values("values.cyclic", &inputs, &event, &outputs, &values),
+            Err(CYCLE)
+        );
+        assert_eq!(
+            evaluate_json("values.broken", &inputs, &event, &outputs, &values),
+            Err(PATH)
+        );
+        assert_eq!(
+            evaluate_json(r#""\ud800""#, &inputs, &event, &outputs, &values),
+            Err(JSON)
+        );
+        assert_eq!(
+            evaluate_json("1e999", &inputs, &event, &outputs, &values),
+            Err(JSON)
+        );
+        assert_eq!(
+            evaluate_with_values("1e999", &inputs, &event, &outputs, &values),
+            Ok(true)
+        );
+    }
+
+    #[test]
+    fn memoizes_diamond_dependencies_and_bounds_expanded_depth() {
+        let event = event();
+        let inputs = BTreeMap::new();
+        let outputs = BTreeMap::new();
+        let mut values = BTreeMap::from([("a0".into(), "true".into())]);
+        for step in 1..24 {
+            let previous = step - 1;
+            values.insert(
+                format!("a{step}"),
+                format!("values.a{previous} == values.a{previous}"),
+            );
+        }
+        // Repeated equality doubles naive evaluation work at each level. Count
+        // the reached DAG once, with the parser's expanded depth kept bounded.
+        assert_eq!(
+            validate_values(&values, &BTreeMap::new(), &outputs),
+            Err(LIMIT)
+        );
+        values.retain(|name, _| name[1..].parse::<usize>().unwrap() <= 15);
+        assert_eq!(validate_values(&values, &BTreeMap::new(), &outputs), Ok(()));
+        assert_eq!(
+            evaluate_with_values("values.a15", &inputs, &event, &outputs, &values),
+            Ok(true)
+        );
+        values.insert("unused-cycle".into(), "true || values.unused-cycle".into());
+        assert_eq!(
+            validate_values(&values, &BTreeMap::new(), &outputs),
+            Err(CYCLE)
+        );
+        assert_eq!(
+            evaluate_with_values("values.a15", &inputs, &event, &outputs, &values),
+            Ok(true)
+        );
+        values.insert("bad.path".into(), "true".into());
+        assert_eq!(
+            validate_values(&values, &BTreeMap::new(), &outputs),
+            Err(NAME)
+        );
     }
 }
