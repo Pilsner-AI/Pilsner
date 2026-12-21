@@ -822,3 +822,85 @@ fn discovery_checks_files_and_executable_permissions_without_running_them() {
             .is_none()
     );
 }
+
+#[tokio::test]
+async fn codex_routes_only_proven_children_and_never_targets_them_with_parent_controls() {
+    use pilsner_providers::{ProviderChildStatus, ProviderChildTool, ProviderChildUpdate};
+
+    let cwd = TempDir::new().unwrap();
+    let mut request = request(Provider::Codex, cwd.path(), "child-observation");
+    request.timeout = Some(Duration::from_secs(15));
+    let mut run = launch(request).await.unwrap();
+
+    timeout(Duration::from_secs(10), async {
+        let mut observations = Vec::new();
+        let mut text = String::new();
+        let mut parent_tool = false;
+        let mut guided = false;
+        while let Some(event) = run.events.recv().await {
+            assert!(
+                !serde_json::to_string(&event)
+                    .unwrap()
+                    .contains("private-fixture")
+            );
+            match event {
+                ProviderEvent::TextDelta { text: chunk } => text.push_str(&chunk),
+                ProviderEvent::Native { kind, payload } if kind == "item/started" => {
+                    assert_eq!(payload["params"]["item"]["id"], "parent-tool");
+                    parent_tool = true;
+                }
+                ProviderEvent::ChildObserved { observation } => {
+                    if let ProviderChildUpdate::Status {
+                        status: ProviderChildStatus::Completed,
+                    } = observation.update
+                    {
+                        assert_eq!(observation.thread_id, "child");
+                        run.control
+                            .steer("continue the parent".into())
+                            .await
+                            .unwrap();
+                        guided = true;
+                    }
+                    observations.push(observation);
+                }
+                ProviderEvent::Completed => break,
+                event if event.is_terminal() => panic!("unexpected terminal event: {event:?}"),
+                _ => {}
+            }
+        }
+        assert!(parent_tool && guided);
+        assert_eq!(text, "child-observation");
+        assert_eq!(observations.len(), 7, "{observations:?}");
+        assert_eq!(observations[0].parent_thread_id, "synthetic-thread");
+        assert_eq!(observations[0].thread_id, "child");
+        assert_eq!(observations[0].call_id, "spawn-call");
+        assert_eq!(observations[0].update, ProviderChildUpdate::Started);
+        assert_eq!(observations[1].parent_thread_id, "child");
+        assert_eq!(observations[1].thread_id, "grandchild");
+        assert_eq!(observations[1].call_id, "nested-call");
+        assert_eq!(observations[1].update, ProviderChildUpdate::Started);
+        for (index, (thread, text)) in [("child", "child-only"), ("grandchild", "nested-only")]
+            .into_iter()
+            .enumerate()
+        {
+            assert_eq!(observations[index + 2].thread_id, thread);
+            assert_eq!(
+                observations[index + 2].update,
+                ProviderChildUpdate::TextDelta { text: text.into() }
+            );
+        }
+        for (index, completed) in [(4, false), (5, true)] {
+            assert_eq!(observations[index].thread_id, "child");
+            assert_eq!(
+                observations[index].update,
+                ProviderChildUpdate::Tool {
+                    item_id: "tool".into(),
+                    kind: ProviderChildTool::CommandExecution,
+                    completed,
+                }
+            );
+        }
+    })
+    .await
+    .unwrap();
+}

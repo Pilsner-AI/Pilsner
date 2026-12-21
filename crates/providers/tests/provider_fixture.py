@@ -49,6 +49,53 @@ if provider == "codex":
     notice("turn/started", {"threadId": "synthetic-thread", "turn": {"id": "t1"}})
     notice("item/agentMessage/delta", {"threadId": "someone-else", "delta": "wrong-thread"})
     notice("item/agentMessage/delta", {"threadId": "synthetic-thread", "delta": prompt})
+    if prompt == "child-observation":
+        def stage(method, thread, **params):
+            notice(method, {"threadId": thread, **params})
+        def spawn(parent, child, call, method="item/completed", **extra):
+            stage(method, parent, item={"type": "collabAgentToolCall", "tool": "spawnAgent",
+                                       "id": call, "receiverThreadIds": [child], **extra})
+        spawn("foreign", "orphan", "untrusted-call")
+        spawn("synthetic-thread", "invalid", "mismatched-sender", senderThreadId="foreign")
+        spawn("synthetic-thread", "z" * 300, "oversize-id")
+        stage("item/completed", "synthetic-thread",
+              item={"type": "collabAgentToolCall", "tool": "spawnAgent", "id": "mixed-list",
+                    "receiverThreadIds": ["mixed", 5]})
+        stage("item/completed", "synthetic-thread",
+              item={"type": "collabAgentToolCall", "tool": "spawnAgent", "id": "overbound",
+                    "receiverThreadIds": ["many" + str(i) for i in range(17)]})
+        notice("item/completed", {"cwd": os.getcwd(), "item": {"type": "subAgentActivity",
+              "kind": "started", "id": "missing-call", "agentThreadId": "unscoped"}})
+        spawn("synthetic-thread", "child", "spawn-call", "item/started")
+        spawn("synthetic-thread", "child", "spawn-call")
+        stage("turn/started", "child", turn={"id": "child-turn"})
+        stage("codex/event/item_completed", "child",
+              msg={"type": "item_completed", "item": {"type": "subAgentActivity", "kind": "started",
+                   "id": "nested-call", "agentThreadId": "grandchild"}})
+        spawn("grandchild", "child", "cycle-attempt")
+        for foreign in ("orphan", "invalid", "unscoped", "mixed", "many0", "unknown"):
+            stage("item/agentMessage/delta", foreign, itemId="foreign-item", delta="private-fixture")
+        notice("item/agentMessage/delta", {"cwd": os.getcwd(), "itemId": "lost", "delta": "private-fixture"})
+        stage("item/agentMessage/delta", "child", turnId="wrong-turn", itemId="first", delta="private-fixture")
+        stage("item/agentMessage/delta", "child", turnId="child-turn", itemId="first", delta="child-only")
+        stage("item/completed", "child", turnId="child-turn",
+              item={"type": "agentMessage", "id": "first", "text": "child-only"})
+        stage("item/completed", "grandchild", item={"type": "agentMessage", "id": "final", "text": "nested-only"})
+        stage("item/agentMessage/delta", "child", itemId="large", delta="private-fixture" * 4000)
+        stage("item/reasoning/textDelta", "child", itemId="think", delta="private-fixture")
+        stage("item/started", "child", item={"type": "commandExecution", "id": "tool", "command": "private-fixture"})
+        stage("item/completed", "child", item={"type": "commandExecution", "id": "tool", "output": "private-fixture"})
+        stage("item/started", "synthetic-thread", item={"type": "commandExecution", "id": "parent-tool", "command": "echo fixture"})
+        out({"jsonrpc": "2.0", "method": "item/commandExecution/requestApproval", "id": "child-approval",
+             "params": {"threadId": "child", "turnId": "child-turn", "itemId": "tool", "command": "private-fixture"}})
+        approval = read()
+        assert approval["id"] == "child-approval"
+        assert approval["result"]["decision"] in ("decline", "cancel")
+        stage("turn/completed", "child", turn={"id": "child-turn", "status": "completed"})
+        guide = read()
+        assert guide["method"] == "turn/steer"
+        assert guide["params"]["threadId"] == "synthetic-thread" and guide["params"]["expectedTurnId"] == "t1"
+        response(guide, {"turnId": "t1"})
     if prompt == "usage":
         usage = {"total": {"inputTokens": 1000, "cachedInputTokens": 400, "outputTokens": 200, "reasoningOutputTokens": 20, "totalTokens": 1200},
                  "last": {"inputTokens": 80, "cachedInputTokens": 30, "outputTokens": 20, "reasoningOutputTokens": 5, "totalTokens": 100},

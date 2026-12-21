@@ -3,11 +3,11 @@ use super::{
 };
 use crate::acp_dialects::{ANTIGRAVITY_FAILURE, AntigravityText, HopliteWorkspace};
 use crate::acp_selection::Selection;
-use crate::codex_instructions;
 use crate::images::{LocalImages, inline_images, inline_prompt};
 use crate::permission::Permissions;
 use crate::process::text_input;
 use crate::{PROVIDER_USAGE_EVENT, ProviderUsage, TokenUsage, usage};
+use crate::{codex_children::Children, codex_instructions};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashSet},
@@ -48,6 +48,7 @@ pub struct Session {
     antigravity_text: AntigravityText,
     pi_thinking_phase: u8,
     codex_setup: Option<CodexSetup>,
+    codex_children: Children,
 }
 
 enum CodexSetup {
@@ -138,6 +139,7 @@ impl Session {
             antigravity_text: AntigravityText::default(),
             pi_thinking_phase: 0,
             codex_setup,
+            codex_children: Children::default(),
         }
     }
 
@@ -411,9 +413,15 @@ impl Session {
                 {
                     return Ok(None);
                 }
-                if str_at(p, &["/threadId"])
-                    .is_some_and(|id| self.session_id.as_deref().is_some_and(|s| s != id))
-                {
+                if self.session_id.as_deref().is_none_or(|root| {
+                    self.codex_children.route(
+                        root,
+                        self.turn_id.as_deref(),
+                        method,
+                        p,
+                        &mut next.events,
+                    )
+                }) {
                     return Ok(None);
                 }
                 match method {

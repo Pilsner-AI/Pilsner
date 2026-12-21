@@ -2,6 +2,7 @@
 mod acp_dialects;
 mod acp_selection;
 pub use acp_selection::{acp_model_selector, acp_thinking_selector};
+mod codex_children;
 mod codex_controls;
 mod codex_instructions;
 mod codex_rewind;
