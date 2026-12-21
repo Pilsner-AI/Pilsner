@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Exercise local single-agent deletion through the CLI and graphical wire."""
 
+import argparse
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -16,7 +18,7 @@ from mcp_voice_journey import Wire
 from service_journey import eventually
 
 
-def exercise(binary, root):
+def exercise(binary, root, sdk=None):
     home, checkout, other = (root / name for name in ("home", "checkout", "other"))
     for directory in (home, checkout, other):
         directory.mkdir(mode=0o700)
@@ -186,15 +188,31 @@ def exercise(binary, root):
         assert agent(peer) == clean_peer
         for file, body in files.items():
             assert file.read_bytes() == body, "Checkout data did not survive deletion and restart"
+        if sdk:
+            node = shutil.which("node")
+            assert node, "Node required for the pinned SDK checks"
+            agents = [rpc("agent.create", {**create_args, "title": title})["id"]
+                      for title in ("SDK release fixture", "SDK main fixture")]
+            credential = (home / "runtime/local-credential").read_text().strip()
+            credentials.append(credential)
+            subprocess.run(
+                [node, Path(__file__).with_name("agent_delete_codec.mjs"), *sdk,
+                 endpoint["listen"], *agents],
+                env={**env, "DELETE_FIXTURE_CREDENTIAL": credential}, check=True, timeout=180,
+            )
+            assert ids() == {peer}
+            assert agent(peer) == clean_peer
     check_no_secrets(host.log.read_bytes(), credentials)
     print("PASS: owner-only single-agent deletion, CLI/graphical receipts, active refusal, and restart replay")
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2 or not sys.platform.startswith("linux"):
-        sys.exit(f"usage on Linux: {Path(sys.argv[0]).name} /absolute/path/to/pilsner")
-    binary = Path(sys.argv[1])
-    if not binary.is_absolute():
-        sys.exit("Pass an absolute path to the integrated Pilsner binary")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("--sdk", type=Path, nargs=3)
+    args = parser.parse_args()
+    if not __debug__ or not sys.platform.startswith("linux") or not args.binary.is_absolute():
+        parser.error("Linux, Python assertions and an absolute Pilsner binary path are required")
+    os.umask(0o077)
     with tempfile.TemporaryDirectory(prefix="pilsner-agent-delete-") as directory:
-        exercise(binary.resolve(strict=True), Path(directory).resolve())
+        exercise(args.binary.resolve(strict=True), Path(directory).resolve(), args.sdk)

@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Import synthetic idle threads through both local interfaces without sending a turn."""
+import argparse
 import json
 from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -12,7 +14,7 @@ from mcp_fixture import FixtureHost
 from mcp_voice_journey import Wire
 
 
-def provider(root):
+def provider(root, sdk=False):
     for line in sys.stdin:
         request = json.loads(line)
         method = request["method"]
@@ -26,6 +28,14 @@ def provider(root):
             if "cwd" in request["params"]:
                 assert request["params"]["cwd"] == os.getcwd()
             checkout = str(root / "checkout")
+            if sdk:
+                result = {"data": [
+                    {"id": handle, "name": handle, "cwd": checkout, "updatedAt": 600,
+                     "preview": "Synthetic hidden preview"}
+                    for handle in ("sdk-release", "sdk-main")
+                ]}
+                print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}), flush=True)
+                continue
             result = {"data": [
                 {"id": "native-one", "name": "Attached", "cwd": checkout, "updatedAt": 1000},
                 {"id": "unrelated", "name": "Private title", "cwd": str(root / "other"), "updatedAt": 2000},
@@ -58,19 +68,24 @@ def provider(root):
         print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}), flush=True)
 
 
-def run(binary, root):
+def fixture(root, sdk=False):
     home = root / "home"
     checkout = root / "checkout"
     for folder in [home, checkout, root / "other"]:
         folder.mkdir(mode=0o700)
     config = {"listen": "127.0.0.1:0", "providers": {
         "codex": {"command": sys.executable, "probe": False,
-                  "args": ["-B", str(Path(__file__).resolve()), "--provider", str(root)]},
+                  "args": ["-B", str(Path(__file__).resolve()), "--provider-sdk" if sdk else "--provider", str(root)]},
         **{provider: {"disabled": True} for provider in ("claude", "pi", "omp", "copilot", "opencode")},
     }}
     (home / "config.json").write_text(json.dumps(config))
     env = {"HOME": str(root), "TMPDIR": str(root), "LANG": "C.UTF-8",
            "PATH": os.defpath, "TOKIO_WORKER_THREADS": "2", "GIT_CONFIG_NOSYSTEM": "1"}
+    return home, checkout, config, env
+
+
+def run(binary, root):
+    home, checkout, config, env = fixture(root)
 
     def call(*args, success=True):
         reply = subprocess.run([binary, "--home", home, "--json", *args], cwd=checkout, env=env,
@@ -226,9 +241,50 @@ def run(binary, root):
         print("PASS: scoped CLI and graphical discovery, private previews, attachment filtering, restart replay, no prompt sent")
 
 
+def qualify_sdk(binary, root, sdk):
+    home, checkout, _, env = fixture(root, sdk=True)
+    node = shutil.which("node")
+    assert node, "Node required for the pinned SDK checks"
+    with FixtureHost(binary, home, env) as host:
+        endpoint = host.start()
+        project = subprocess.run(
+            [binary, "--home", home, "--json", "workspace", "create", checkout],
+            cwd=checkout, env=env, capture_output=True, check=True, timeout=30,
+        )
+        wid = json.loads(project.stdout)["id"]
+        credential = (home / "runtime/local-credential").read_text().strip()
+        audit = root / "calls"
+        subprocess.run(
+            [node, Path(__file__).with_name("agent_import_codec.mjs"), *sdk, endpoint["listen"],
+             wid, checkout, root / "other", audit],
+            env={**env, "IMPORT_FIXTURE_CREDENTIAL": credential}, check=True, timeout=180,
+        )
+        providers = audit.read_text().splitlines()
+        assert set(providers) <= {"initialize", "initialized", "thread/list", "thread/read"}
+        agents = subprocess.run(
+            [binary, "--home", home, "--json", "rpc", "agent.list", "{}"],
+            cwd=checkout, env=env, capture_output=True, check=True, timeout=30,
+        )
+        rows = json.loads(agents.stdout)
+        assert len(rows) == 2
+        assert {row["sessionId"] for row in rows} == {"sdk-release", "sdk-main"}
+        assert all(row["workspaceId"] == wid and row["status"] == "idle" for row in rows)
+
+
 if __name__ == "__main__":
-    if sys.argv[1] == "--provider":
-        provider(Path(sys.argv[2]))
+    if len(sys.argv) >= 3 and sys.argv[1] in ("--provider", "--provider-sdk"):
+        provider(Path(sys.argv[2]), sdk=sys.argv[1] == "--provider-sdk")
     else:
+        parser = argparse.ArgumentParser(description=__doc__)
+        parser.add_argument("binary", type=Path)
+        parser.add_argument("--sdk", type=Path, nargs=3)
+        args = parser.parse_args()
+        if not __debug__:
+            parser.error("Python assertions required")
+        os.umask(0o077)
+        binary = args.binary.resolve(strict=True)
         with tempfile.TemporaryDirectory(prefix="pilsner-import-") as temp:
-            run(Path(sys.argv[1]).resolve(strict=True), Path(temp).resolve())
+            run(binary, Path(temp).resolve())
+        if args.sdk:
+            with tempfile.TemporaryDirectory(prefix="pilsner-import-sdk-") as temp:
+                qualify_sdk(binary, Path(temp).resolve(), args.sdk)
