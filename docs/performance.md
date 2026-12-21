@@ -25,6 +25,13 @@ This measures the splitter alone; the render and scrolling targets are open.
 
 ## Concurrent agent recovery
 
+The sixth long-run attempt uses the experimental frame-aware worker on
+the exact binary from the paired runs below. It started 2026-12-21 at
+12:23 UTC. See host-101-24h-01.jsonl for the live result; require 86,400
+active seconds, 20 mixed workers, three restarts, exact replay and integrity
+with the original 25-second operation deadlines. An experiment passing
+does not qualify another revision or change the installed defaults.
+
 The b9c2f964 release passed the 180-second rehearsal with 3,380 turns,
 834 same-epoch replays, 40 post-restart replays, two restarts and clean
 integrity. The largest split commit measurement reached 8.634 seconds.
@@ -129,6 +136,31 @@ with a particular operation (host-dispatch-53-trace-01.jsonl and
 host-dispatch-53-soak-01.jsonl). Keep normal durability during comparisons.
 
 ## Checkpoint scheduling and retained log space
+
+The frame-aware experiment measured outstanding frames with SQLite NOOP,
+coalesced notifications, requested PASSIVE at 750 frames or a dirty age of
+500 ms, and restored the saved automatic checkpoint threshold on worker
+failure or a two-second stall. The synchronous level and 16 MiB physical
+WAL trim trigger stayed unchanged. Four sequential release runs used
+the same binary (5a810927, SHA-256
+7e3c951160e01dad54868968c5da3b076f648e32820f3cfb4f32521315c19f03) with
+harness 09b7c8d0. Each ran 540 active seconds, 20 mixed workers, one
+restart, replay every fourth turn, 900 ms pauses and three-second sampling.
+Both epochs confirmed the requested mode. All passed exact delivery,
+20 restart replays and SQLite integrity.
+
+| Run, in order | Turns | Same-epoch replays | Max turn ms | Max writer queue ms | Peak sampled WAL bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Default 01 | 9,574 | 2,386 | 5,938 | 5,356 | 27,249,712 |
+| Background 01 | 10,316 | 2,573 | 3,891 | 3,831 | 26,380,392 |
+| Background 02 | 9,684 | 2,414 | 7,207 | 7,042 | 40,944,592 |
+| Default 02 | 7,710 | 1,918 | 14,792 | 14,686 | 104,087,712 |
+
+The experimental worker completed more turns in both pairs. The host
+was shared, and the last baseline's PASSIVE operation reached 20.844 s.
+These four runs do not establish a stable percentage improvement. The
+second candidate also had a 6.981 s foreground trim. See
+wal-101-{default,background}-{01,02}.jsonl and wal-comparison-101-{01,02}.log.
 
 The 30-minute release run at aa50fda completed 30,170 ordered turns,
 30,210 reconnects, 7,536 same-epoch replays and 40 post-restart replays.
