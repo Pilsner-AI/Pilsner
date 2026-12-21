@@ -19,6 +19,17 @@ impl std::fmt::Display for InvalidModeTransitions {
     }
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct AdditionalModel {
+    id: String,
+    label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    is_default: Option<bool>,
+}
+
 #[derive(Default, Debug, Clone, Deserialize, Serialize, PartialEq)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProviderConfig {
@@ -33,6 +44,10 @@ pub struct ProviderConfig {
     pub label: Option<String>,
     pub description: Option<String>,
     pub models: Vec<ModelConfig>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) shown_models: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) additional_models: Vec<AdditionalModel>,
     pub modes: Vec<ModeConfig>,
     /// The owner attests that each target has no more permissions than its source.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -44,6 +59,107 @@ pub struct ProviderConfig {
 }
 
 impl ProviderConfig {
+    pub(crate) fn validate_model_preferences(&self) -> Result<()> {
+        let model_id = |id: &str| {
+            !id.is_empty()
+                && id.len() <= 512
+                && id.trim() == id
+                && !id.chars().any(char::is_control)
+        };
+        ensure!(
+            self.additional_models.len() <= 256
+                && self
+                    .models
+                    .len()
+                    .saturating_add(self.additional_models.len())
+                    <= 256,
+            "too many provider models"
+        );
+        let mut ids: BTreeSet<_> = self
+            .models
+            .iter()
+            .flat_map(|model| {
+                std::iter::once(model.id.as_str()).chain(model.aliases.iter().map(String::as_str))
+            })
+            .collect();
+        let default = self.default_model.as_deref();
+        let canonical_default = default.map(|id| {
+            self.models
+                .iter()
+                .find(|model| model.aliases.iter().any(|alias| alias == id))
+                .map_or(id, |model| model.id.as_str())
+        });
+        let mut additional_default = None;
+        for model in &self.additional_models {
+            ensure!(
+                model_id(&model.id) && ids.insert(&model.id),
+                "invalid or conflicting additional model ID"
+            );
+            ensure!(
+                !model.label.trim().is_empty()
+                    && model.label.len() <= 512
+                    && !model.label.chars().any(char::is_control),
+                "invalid additional model label"
+            );
+            ensure!(
+                model
+                    .description
+                    .as_ref()
+                    .is_none_or(|text| text.len() <= 2048 && !text.contains('\0')),
+                "invalid additional model description"
+            );
+            if model.is_default == Some(true) {
+                ensure!(
+                    additional_default.replace(model.id.as_str()).is_none()
+                        && match canonical_default {
+                            Some(id) => id == model.id,
+                            None => self.models.iter().all(|owner| !owner.is_default),
+                        },
+                    "conflicting default model"
+                );
+            }
+        }
+        if let Some(shown) = &self.shown_models {
+            ensure!(shown.len() <= 256, "too many shown models");
+            let unique: BTreeSet<_> = shown.iter().map(String::as_str).collect();
+            ensure!(
+                unique.len() == shown.len() && unique.iter().all(|id| model_id(id)),
+                "invalid or duplicate shown model ID"
+            );
+            if !unique.is_empty() {
+                if let Some(id) = canonical_default.or(additional_default) {
+                    ensure!(
+                        unique.contains(id),
+                        "shown models omit the configured default"
+                    );
+                } else {
+                    ensure!(
+                        self.models
+                            .iter()
+                            .filter(|model| model.is_default)
+                            .all(|model| unique.contains(model.id.as_str())),
+                        "shown models omit a configured default"
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn catalog_models(&self) -> Vec<ModelConfig> {
+        self.models
+            .iter()
+            .cloned()
+            .chain(self.additional_models.iter().map(|model| ModelConfig {
+                id: model.id.clone(),
+                label: Some(model.label.clone()),
+                description: model.description.clone(),
+                aliases: Vec::new(),
+                is_default: model.is_default.unwrap_or(false),
+            }))
+            .collect()
+    }
+
     fn validate_agent_mode_transitions(&self) -> Result<()> {
         let transitions = &self.agent_mode_transitions;
         if transitions.is_empty() {
@@ -347,9 +463,10 @@ impl Settings {
 }
 
 impl Config {
-    fn catalog(&self) -> Result<Catalog> {
+    pub(crate) fn catalog(&self) -> Result<Catalog> {
         let mut profiles = BTreeMap::new();
         for (id, item) in &self.providers {
+            item.validate_model_preferences()?;
             let adapter = item.adapter.as_deref().unwrap_or(id);
             let (native, command, args) = match adapter {
                 "antigravity" => (Adapter::Acp, "agy", vec!["acp"]),
@@ -389,7 +506,7 @@ impl Config {
             }
             profile.label.clone_from(&item.label);
             profile.description.clone_from(&item.description);
-            profile.models.clone_from(&item.models);
+            profile.models = item.catalog_models();
             profile.modes.clone_from(&item.modes);
             profile.default_model.clone_from(&item.default_model);
             profile.default_mode_id.clone_from(&item.default_mode_id);
