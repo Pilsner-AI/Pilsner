@@ -1,9 +1,9 @@
 // Modified for Pilsner: native invitations are explicit and never cached.
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Text, View } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import * as QRCode from "qrcode";
-import { SvgXml } from "react-native-svg";
+import Svg, { Path, Rect, SvgXml } from "react-native-svg";
 import { useMutation } from "@tanstack/react-query";
 import Check from "lucide-react-native/icons/check";
 import Copy from "lucide-react-native/icons/copy";
@@ -88,7 +88,7 @@ function PilsnerPairingSection({
   const state = useSyncExternalStore(invitation.subscribe, invitation.getState, invitation.getState);
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState(false);
-  useEffect(() => () => invitation.reset(), [invitation, client, online]);
+  useLayoutEffect(() => () => invitation.reset(), [invitation, client, online]);
 
   async function copy() {
     const token = invitation.getValidToken();
@@ -128,6 +128,11 @@ function PilsnerPairingSection({
           >
             {t(copied ? "pairing.device.copied" : "pairing.device.pilsnerCopy")}
           </Button>
+          <PilsnerInvitationQr
+            key={state.expiresAt}
+            token={state.token}
+            getValidToken={invitation.getValidToken}
+          />
           {copyError ? (
             <Alert size="sm" variant="error" description={t("pairing.device.pilsnerCopyFailed")} />
           ) : null}
@@ -161,6 +166,82 @@ function PilsnerPairingSection({
         </>
       )}
     </View>
+  );
+}
+
+function PilsnerInvitationQr({
+  token,
+  getValidToken,
+}: {
+  token: string;
+  getValidToken: () => string | null;
+}) {
+  const { t } = useTranslation();
+  const [visible, setVisible] = useState(false);
+  return (
+    <View style={styles.offer}>
+      <Button
+        variant="outline"
+        accessibilityState={{ expanded: visible }}
+        onPress={() => {
+          if (visible) setVisible(false);
+          else if (getValidToken() === token) setVisible(true);
+        }}
+        testID="pilsner-pairing-invitation-qr-toggle"
+      >
+        {t(visible ? "pairing.device.pilsnerHideQr" : "pairing.device.pilsnerShowQr")}
+      </Button>
+      {visible ? <PilsnerInvitationQrImage token={token} /> : null}
+    </View>
+  );
+}
+
+function PilsnerInvitationQrImage({ token }: { token: string }) {
+  const { t } = useTranslation();
+  const image = useMemo(() => {
+    try {
+      const { modules } = QRCode.create(token, { errorCorrectionLevel: "M" });
+      // Four light modules on every edge are required for reliable scanning.
+      const quiet = 4;
+      let path = "";
+      for (let row = 0; row < modules.size; row++) {
+        let start = 0;
+        while (start < modules.size) {
+          if (!modules.get(row, start)) {
+            start++;
+            continue;
+          }
+          let end = start + 1;
+          while (end < modules.size && modules.get(row, end)) end++;
+          const width = end - start;
+          path += `M${start + quiet} ${row + quiet}h${width}v1h-${width}z`;
+          start = end;
+        }
+      }
+      return { size: modules.size + 2 * quiet, path };
+    } catch {
+      return null;
+    }
+  }, [token]);
+  if (!image) return <Text style={styles.hint}>{t("pairing.device.qrUnavailable")}</Text>;
+  const hint = t("pairing.device.pilsnerQrHint");
+  return (
+    <>
+      <View style={styles.pilsnerQrTile} testID="pilsner-pairing-invitation-qr">
+        <Svg
+          width="100%"
+          height="100%"
+          viewBox={`0 0 ${image.size} ${image.size}`}
+          accessible
+          accessibilityRole="image"
+          accessibilityLabel={t("pairing.device.qrAccessibility")}
+        >
+          <Rect width={image.size} height={image.size} fill="#fff" />
+          <Path d={image.path} fill="#000" />
+        </Svg>
+      </View>
+      <Text style={styles.hint} accessibilityLiveRegion="polite">{hint}</Text>
+    </>
   );
 }
 
@@ -532,6 +613,13 @@ const styles = StyleSheet.create((theme) => ({
     borderWidth: 1,
     borderColor: theme.colors.border,
     backgroundColor: theme.colors.palette.white,
+  },
+  pilsnerQrTile: {
+    alignSelf: "center",
+    width: 288,
+    maxWidth: "100%",
+    aspectRatio: 1,
+    backgroundColor: "#fff",
   },
   linkRow: {
     flexDirection: "row",

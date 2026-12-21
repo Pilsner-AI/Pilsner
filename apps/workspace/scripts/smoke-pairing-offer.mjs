@@ -3,11 +3,18 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, expect } from "@playwright/test";
+import { prepareZXingModule, readBarcodes } from "zxing-wasm/reader";
 import { desktopOwner } from "./test-support/desktop-owner.mjs";
+
+const require = createRequire(import.meta.url);
+prepareZXingModule({
+  overrides: { wasmBinary: readFileSync(require.resolve("zxing-wasm/reader/zxing_reader.wasm")) },
+});
 
 const binary = resolve(process.argv[2]);
 const web = resolve(process.env.PILSNER_WEB_DIST ??
@@ -19,9 +26,9 @@ const relay = spawn(join(dirname(binary), "pilsner-relay"), ["--listen", "127.0.
   cwd: root, env, stdio: ["ignore", "ignore", "pipe"],
 });
 let browser;
-async function exercise(address) {
-  const home = join(root, address ? "owner" : "offline");
-  const workspace = join(root, address ? "api" : "local");
+async function exercise(address, width = 1380) {
+  const home = join(root, address ? "owner-" + width : "offline");
+  const workspace = join(root, address ? "api-" + width : "local");
   mkdirSync(home, { mode: 0o700 });
   mkdirSync(workspace);
   const endpointFile = join(home, "runtime/endpoint.json");
@@ -34,7 +41,7 @@ async function exercise(address) {
       .map(name => [name, { disabled: true, probe: false }])),
   }), { mode: 0o600 });
   const context = await browser.newContext({
-    viewport: { width: 1380, height: 900 }, locale: "en-US", serviceWorkers: "block",
+    viewport: { width, height: 900 }, locale: "en-US", serviceWorkers: "block",
   });
 
   try {
@@ -70,8 +77,12 @@ async function exercise(address) {
     await open();
     assert.equal(requests, 0);
     await page.getByTestId("pilsner-pairing-invitation-generate").click();
+    const qr = page.getByTestId("pilsner-pairing-invitation-qr");
+    const toggleQr = page.getByTestId("pilsner-pairing-invitation-qr-toggle");
     if (!address) {
       await expect(page.getByTestId("pilsner-pairing-relay-disabled")).toBeVisible();
+      await expect(toggleQr).toHaveCount(0);
+      await expect(qr).toHaveCount(0);
       assert.equal(requests, 1);
       assert.ok(!existsSync(join(home, "identities/links/owner.db")));
       return;
@@ -83,8 +94,28 @@ async function exercise(address) {
     )).toBe(true);
     // Redeem on stdin. No invitation is copied to argv, a URL or a test report.
     const input = await page.evaluate(() => window.testInvitation);
+    await expect(toggleQr).toBeVisible();
+    await expect(qr).toHaveCount(0);
+    await toggleQr.click();
+    await expect(qr).toBeVisible();
+    const box = await qr.boundingBox();
+    assert.ok(box && box.width >= 200 && box.x >= 0 && box.x + box.width <= width,
+      "The invitation QR must fit and remain scannable");
+    try {
+      const screenshot = await qr.screenshot({ type: "png" });
+      const decoded = await readBarcodes(new Blob([screenshot], { type: "image/png" }), {
+        formats: ["QRCode"], maxNumberOfSymbols: 1,
+      });
+      assert.ok(decoded.length === 1 && decoded[0].text === input,
+        "The rendered QR did not decode to the copied invitation");
+    } catch {
+      // Do not include decoder or screenshot payloads in fixture failures.
+      throw new Error("Could not verify the rendered invitation QR");
+    }
+    await toggleQr.click();
+    await expect(qr).toHaveCount(0);
     function redeem(directory) {
-      const viewer = join(root, directory);
+      const viewer = join(root, directory + "-" + width);
       return spawnSync(binary, ["--home", viewer, "--json", "host", "add", "-", "--name", "Viewer"],
         { ...options, input });
     }
@@ -92,10 +123,14 @@ async function exercise(address) {
     assert.ok(viewer.status === 0, "The copied invitation could not be redeemed");
     assert.equal(JSON.parse(viewer.stdout).scope, "observe");
     assert.ok(redeem("other").status !== 0, "Invitation was reusable");
+    await toggleQr.click();
+    await expect(qr).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(copy).toHaveCount(0);
+    await expect(qr).toHaveCount(0);
     await open();
     await expect(copy).toHaveCount(0);
+    await expect(qr).toHaveCount(0);
     assert.equal(requests, 1);
     assert.equal(leaked, false, "A private invitation reached logs or a URL");
     assert.ok(await page.evaluate(() =>
@@ -114,7 +149,8 @@ try {
   browser = await chromium.launch({ channel: "chrome", headless: true });
   await exercise(null);
   await exercise(address);
-  console.log("PASS: desktop owner invitation, disabled relay, explicit issue, private copy, read-only redemption and reuse refusal");
+  await exercise(address, 390);
+  console.log("PASS: desktop owner invitation, disabled relay, private copy, rendered QR and read-only redemption");
 } finally {
   await browser?.close();
   if (relay.exitCode === null && relay.signalCode === null) {
