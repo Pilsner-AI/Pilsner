@@ -10,6 +10,7 @@ import tempfile
 import time
 
 from mcp_fixture import FixtureHost
+from mcp_voice_journey import Wire
 
 
 PRIVATE = "synthetic-private-approval"
@@ -193,6 +194,31 @@ def exercise(binary, root):
         assert raw_timed["id"] == held and raw_timed["status"] == "timeout" and raw_timed["lastMessage"] is None
         (root / "release").touch()
         expect(typed(held), held, "idle", "Reply to hold")
+
+        (root / "release").unlink()
+        credential = (home / "runtime/local-credential").read_text()
+        with Wire(endpoint["listen"], credential, "mixed-waits") as wire:
+            wire.send("pilsner.request", action="agent.send.scoped", requestId="send",
+                      idempotencyKey="mixed-waits",
+                      args={"args": {"id": main, "prompt": "hold", "activeTurnBehavior": "interrupt"}})
+            receipt = wire.receive("pilsner.response", "send")["result"]
+            assert receipt["accepted"]
+            wire.send("wait_for_finish_request", agentId="Unique wait title",
+                      requestId="snapshot", timeoutMs=5000)
+            wire.send("wait_for_finish_request", agentId=main,
+                      requestId="message", timeoutMs=5000, pilsnerMessageId=receipt["messageId"])
+            wire.send("ping", requestId="registered")
+            wire.receive("pong", "registered", reject_unexpected={"wait_for_finish_response"})
+            (root / "release").touch()
+            settled = {}
+            for _ in range(2):
+                reply = wire.receive("wait_for_finish_response")
+                settled[reply["requestId"]] = reply
+                assert reply["status"] == "idle", reply
+            assert settled["snapshot"]["final"]["title"] == "Unique wait title"
+            assert settled["snapshot"]["lastMessage"] == "Reply to hold"
+            assert settled["message"]["final"] == {"id": main}
+            assert settled["message"]["lastMessage"] is None
 
         approval = run(workspace, "approval", "Approval")
         waiting = typed(approval)
