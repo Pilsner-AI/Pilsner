@@ -9,6 +9,7 @@ import secrets
 import subprocess
 import sys
 import tempfile
+from threading import Event
 import time
 from uuid import uuid4
 
@@ -25,7 +26,7 @@ FEATURE = "pilsnerHubGrantWorkspacesAfterStatus"
 SCOPE = "hub.execute"
 
 
-def exercise(binary, root):
+def exercise(binary, root, *, delayed=False):
     home = root / "home"
     home.mkdir(mode=0o700)
     registration = home / "hub-worker.json"
@@ -45,6 +46,7 @@ def exercise(binary, root):
     credentials.append(bad_grant)
     audited = []
     http_methods = []
+    accepted_put, release_reply = Event(), Event()
 
     def call(program, *args, ok=True):
         result = subprocess.run([program, *args], cwd=root, env=env, capture_output=True, timeout=20)
@@ -96,6 +98,10 @@ def exercise(binary, root):
                     client.request(self.command, self.path, body=data or None, headers=headers)
                     response = client.getresponse()
                     content = response.read()
+                    if delayed and self.command == "PUT" and response.status == 200:
+                        accepted_put.set()
+                        if not release_reply.wait(8):
+                            return
                     self.send_response(response.status)
                     self.send_header("Content-Length", str(len(content)))
                     self.end_headers()
@@ -147,11 +153,18 @@ def exercise(binary, root):
                 return {"grant": [SCOPE], "revoke": [],
                         "pilsnerWorkspaceGrant": {"workspaceIds": ids, "enrollmentToken": token}}
 
-            def deny(peer, ident, code, payload):
-                peer.send(UPDATE, requestId=ident, **payload)
+            def rejection(peer, ident, code):
                 answer = receive(peer, "rpc_error", ident)
                 assert (answer["requestType"], answer["code"]) == (UPDATE, code), answer
                 assert answer["error"]
+
+            def deny(peer, ident, code, payload):
+                peer.send(UPDATE, requestId=ident, **payload)
+                rejection(peer, ident, code)
+
+            def connector_args():
+                return (binary.with_name("pilsner-hub-connector"), "--saved", "--pilsner-home", home,
+                        "--state", root / "connector-state", "--once")
 
             with FixtureHost(binary, home, env) as host:
                 listen = host.start()["listen"]
@@ -174,6 +187,48 @@ def exercise(binary, root):
 
                 with connect(listen) as owner, connect(listen) as different, PasswordWire(listen, password) as visitor:
                     assert owner.server_info["features"].get(FEATURE) is True
+                    if delayed:
+                        reviewed = status(owner)
+                        owner.send(UPDATE, requestId=reviewed, **payload)
+                        try:
+                            assert accepted_put.wait(5), "Hub did not accept the PUT before the archive"
+                            pending = {**base, "pendingWorkspaces": ordered}
+                            assert json.loads(registration.read_text()) == pending
+                            archive = str(uuid4())
+                            different.send("archive_workspace_request", requestId=archive, workspaceId=first)
+                            result = receive(different, "archive_workspace_response", archive)
+                            assert result["workspaceId"] == first and result["error"] is None
+                            assert result["archivedAt"], "Selected workspace was not archived"
+                            barrier = str(uuid4())
+                            owner.send("ping", requestId=barrier)
+                            owner.receive("pong", barrier, reject_unexpected=("rpc_error", UPDATED))
+                        finally:
+                            release_reply.set()
+                        rejection(owner, reviewed, "hub_permissions_unconfirmed")
+
+                        assert json.loads(registration.read_text()) == pending
+                        verified = remote()
+                        assert verified["workspaces"] == ordered and verified["grantRevision"] == 1
+                        deny(owner, reviewed, "hub_status_required", payload)
+                        fresh = str(uuid4())
+                        owner.send(REQUEST, requestId=fresh)
+                        received = receive(owner, RESPONSE, fresh)["status"]
+                        assert received["state"] == "reconnecting" and received["permissions"] == []
+                        deny(owner, fresh, "hub_workspace_unavailable", payload)
+
+                        before = list(http_methods)
+                        call(*connector_args(), ok=False)
+                        args = [arg for workspace in ordered for arg in ("--allow-workspace", workspace)]
+                        call(*connector_args(), "--allow-provider", "codex", *args, ok=False)
+                        assert http_methods == before, "A paused connector contacted Hub"
+                        assert set(http_methods) <= {"GET", "PUT"}, "Unexpected registration or dispatch request"
+                        assert len(audited) == 1, "The paused grant was submitted again"
+                        path_ok, auth_ok, body, provided = audited[0]
+                        assert path_ok and auth_ok and provided == grant
+                        assert body == {"expectedRevision": 0, "workspaces": ordered}
+                        print("PASS: a concurrent workspace archive leaves the accepted remote grant paused locally")
+                        return
+
                     deny(visitor, str(uuid4()), "forbidden", payload)
                     deny(owner, str(uuid4()), "hub_status_required", payload)
                     old = status(owner)
@@ -228,9 +283,7 @@ def exercise(binary, root):
                     assert path_ok and auth_ok and provided == key, "Incorrect grant request routing"
                     assert body == {"expectedRevision": 0, "workspaces": ordered}
 
-                connector = binary.with_name("pilsner-hub-connector")
-                args = (connector, "--saved", "--pilsner-home", home,
-                        "--state", root / "connector-state", "--once", "--allow-provider", "codex")
+                args = (*connector_args(), "--allow-provider", "codex")
                 before = list(http_methods)
                 call(*args, "--allow-workspace", unrelated, ok=False)
                 assert http_methods == before, "Out-of-scope connector reached Hub"
@@ -242,5 +295,7 @@ def exercise(binary, root):
 
 if __name__ == "__main__":
     os.umask(0o077)
-    with tempfile.TemporaryDirectory(prefix="hub-workspace-grant-") as directory:
-        exercise(Path(sys.argv[1]).resolve(strict=True), Path(directory).resolve())
+    binary = Path(sys.argv[1]).resolve(strict=True)
+    for delayed in (False, True):
+        with tempfile.TemporaryDirectory(prefix="hub-workspace-grant-") as directory:
+            exercise(binary, Path(directory).resolve(), delayed=delayed)
