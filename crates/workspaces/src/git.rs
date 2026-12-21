@@ -659,9 +659,9 @@ pub(crate) async fn copy_included(root: &Path, destination: &Path) -> Result<Val
     .await?
 }
 
-struct Output {
-    status: ExitStatus,
-    stdout: Vec<u8>,
+pub(crate) struct Output {
+    pub(crate) status: ExitStatus,
+    pub(crate) stdout: Vec<u8>,
     stderr: Vec<u8>,
 }
 
@@ -706,11 +706,29 @@ async fn mutation(
     run_git(root, args, None, Some("")).await
 }
 
+pub(crate) async fn git_transport(root: &Path, args: &[&str], protocol: &str) -> Result<Output> {
+    ensure!(
+        matches!(protocol, "https" | "ssh") || (cfg!(test) && protocol == "file"),
+        "Unsupported Git transport"
+    );
+    run_git_mode(root, args, None, Some(protocol), true).await
+}
+
 async fn run_git(
     root: &Path,
     args: impl IntoIterator<Item = impl AsRef<OsStr>>,
     stdin: Option<Vec<u8>>,
     protocols: Option<&str>,
+) -> Result<Output> {
+    run_git_mode(root, args, stdin, protocols, false).await
+}
+
+async fn run_git_mode(
+    root: &Path,
+    args: impl IntoIterator<Item = impl AsRef<OsStr>>,
+    stdin: Option<Vec<u8>>,
+    protocols: Option<&str>,
+    restricted_transport: bool,
 ) -> Result<Output> {
     let mut command = Command::new("git");
     if let Some(protocols) = protocols {
@@ -746,6 +764,44 @@ async fn run_git(
                 "-c",
                 "credential.interactive=false",
             ]);
+        }
+    }
+    if restricted_transport {
+        command
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env(
+                "GIT_CONFIG_GLOBAL",
+                if cfg!(windows) { "NUL" } else { "/dev/null" },
+            )
+            .env("GIT_TERMINAL_PROMPT", "0");
+        command.args([
+            "-c", "credential.helper=",
+            "-c", "http.proxy=",
+            "-c", "http.sslVerify=true",
+            "-c", if cfg!(windows) {
+                "core.sshCommand=ssh -F NUL -oBatchMode=yes -oStrictHostKeyChecking=yes -oClearAllForwardings=yes"
+            } else {
+                "core.sshCommand=ssh -F /dev/null -oBatchMode=yes -oStrictHostKeyChecking=yes -oClearAllForwardings=yes"
+            },
+        ]);
+        for name in [
+            "SSH_ASKPASS",
+            "SSH_ASKPASS_REQUIRE",
+            "DISPLAY",
+            "WAYLAND_DISPLAY",
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "ALL_PROXY",
+            "NO_PROXY",
+            "http_proxy",
+            "https_proxy",
+            "all_proxy",
+            "no_proxy",
+            "CURL_CA_BUNDLE",
+            "SSL_CERT_FILE",
+            "SSL_CERT_DIR",
+        ] {
+            command.env_remove(name);
         }
     }
     command

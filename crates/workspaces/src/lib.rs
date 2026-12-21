@@ -13,6 +13,7 @@ pub mod merge;
 pub mod merge_to_base;
 pub mod project_directory;
 pub mod project_icons;
+pub mod remote_sync;
 pub mod remove_tree;
 mod scripts;
 pub mod setup_status;
