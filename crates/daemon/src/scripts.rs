@@ -6,7 +6,6 @@ use super::*;
 use crate::{access::Principal, dispatch::string};
 use pilsner_storage::Workspace;
 use pilsner_terminal::{CreateTerminal, ScriptInfo};
-use pilsner_tunnels::ScriptTarget;
 use pilsner_workspaces::config::{self, AutomationTrust, ScriptKind, WorkspaceConfig};
 use std::{
     collections::{BTreeMap, HashSet},
@@ -14,7 +13,7 @@ use std::{
     path::Path,
 };
 
-pub(super) use tunnel::{TUNNEL_CLOSE, TUNNEL_OPEN, tunnel_reply};
+pub(super) use tunnel::{TUNNEL_CLOSE, TUNNEL_OPEN, TUNNEL_PROVIDERS, tunnel_reply};
 use tunnel::{target, tunnel_row, tunnel_scope, workspace_access};
 
 #[derive(Default)]

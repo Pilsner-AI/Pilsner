@@ -518,9 +518,11 @@ fn classify(method: &str) -> Option<Action> {
         | "schedule/run-once"
         | "agent.background_work.stop.request" => Action::ScheduleDispatch,
         "schedule/list" | "schedule/inspect" | "schedule/logs" => Action::WorkspaceOpen,
-        "tunnel.list" | "tunnel.status" => Action::WorkspaceOpen,
+        "tunnel.list" | "tunnel.status" | "tunnel.providers.list.request" => Action::WorkspaceOpen,
         "tunnel.open"
         | "tunnel.close"
+        | "workspace.script.tunnel.open.request"
+        | "workspace.script.tunnel.close.request"
         | "mcp.change_request.subscribe"
         | "mcp.change_request.unsubscribe" => Action::ToolRequest,
         "provider.list"
@@ -672,6 +674,7 @@ mod tests {
     fn automation_workspace_tools_inherit_the_existing_read_and_write_policy() {
         for method in [
             "workspace.discover",
+            "tunnel.providers.list.request",
             "workspace.github.search_repositories.request",
             "provider.diagnostic",
             "provider_diagnostic_request",
@@ -735,6 +738,8 @@ mod tests {
         for method in [
             "mcp.change_request.subscribe",
             "mcp.change_request.unsubscribe",
+            "workspace.script.tunnel.open.request",
+            "workspace.script.tunnel.close.request",
         ] {
             assert_eq!(classify(method), Some(Action::ToolRequest), "{method}");
         }

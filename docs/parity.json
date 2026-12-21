@@ -11358,6 +11358,15 @@
     ]
   },
   {
+    "id": "WIRE-0A333C016BB8",
+    "capability": "tunnel.exposure.open.response",
+    "source": "paseo/packages/protocol/src/tunnels.ts",
+    "target": "protocol",
+    "status": "inventoried",
+    "test": "Cross-version codec roundtrip",
+    "evidence": []
+  },
+  {
     "id": "WIRE-0A7D50FBD42E",
     "capability": "daemon.tailscale.set.response",
     "source": "paseo/packages/protocol/src/messages.ts",
@@ -11431,6 +11440,15 @@
     "id": "WIRE-0D67FC46D88A",
     "capability": "text",
     "source": "paseo/packages/protocol/src/messages.ts",
+    "target": "protocol",
+    "status": "inventoried",
+    "test": "Cross-version codec roundtrip",
+    "evidence": []
+  },
+  {
+    "id": "WIRE-0D7CF373476E",
+    "capability": "tunnel.exposures.list.response",
+    "source": "paseo/packages/protocol/src/tunnels.ts",
     "target": "protocol",
     "status": "inventoried",
     "test": "Cross-version codec roundtrip",
@@ -13800,6 +13818,15 @@
     ]
   },
   {
+    "id": "WIRE-7DE55509B826",
+    "capability": "tunnel.exposure.close.request",
+    "source": "paseo/packages/protocol/src/tunnels.ts",
+    "target": "protocol",
+    "status": "inventoried",
+    "test": "Cross-version codec roundtrip",
+    "evidence": []
+  },
+  {
     "id": "WIRE-7E53442257DE",
     "capability": "timeline",
     "source": "paseo/packages/protocol/src/messages.ts",
@@ -14010,6 +14037,15 @@
     "evidence": [
       "apps/workspace/scripts/contract-host.mjs"
     ]
+  },
+  {
+    "id": "WIRE-87575088EC9B",
+    "capability": "tunnel.exposure.open.request",
+    "source": "paseo/packages/protocol/src/tunnels.ts",
+    "target": "protocol",
+    "status": "inventoried",
+    "test": "Cross-version codec roundtrip",
+    "evidence": []
   },
   {
     "id": "WIRE-87582C39682E",
@@ -14683,6 +14719,15 @@
     ]
   },
   {
+    "id": "WIRE-A13167A135AF",
+    "capability": "tunnel.exposures.list.request",
+    "source": "paseo/packages/protocol/src/tunnels.ts",
+    "target": "protocol",
+    "status": "inventoried",
+    "test": "Cross-version codec roundtrip",
+    "evidence": []
+  },
+  {
     "id": "WIRE-A1FA0F0F8DA5",
     "capability": "project.create_directory.request",
     "source": "paseo/packages/protocol/src/messages.ts",
@@ -15087,6 +15132,15 @@
     "id": "WIRE-AFC5ADA01E5F",
     "capability": "agent",
     "source": "paseo/packages/protocol/src/messages.ts",
+    "target": "protocol",
+    "status": "inventoried",
+    "test": "Cross-version codec roundtrip",
+    "evidence": []
+  },
+  {
+    "id": "WIRE-B0460AE864DE",
+    "capability": "tunnel.exposure.close.response",
+    "source": "paseo/packages/protocol/src/tunnels.ts",
     "target": "protocol",
     "status": "inventoried",
     "test": "Cross-version codec roundtrip",
@@ -15811,6 +15865,15 @@
     "evidence": []
   },
   {
+    "id": "WIRE-CA460C4E6316",
+    "capability": "tunnel.exposure.changed",
+    "source": "paseo/packages/protocol/src/tunnels.ts",
+    "target": "protocol",
+    "status": "inventoried",
+    "test": "Cross-version codec roundtrip",
+    "evidence": []
+  },
+  {
     "id": "WIRE-CB05851B8FDC",
     "capability": "provider.usage.list.response",
     "source": "paseo/packages/protocol/src/messages.ts",
@@ -16361,6 +16424,15 @@
     ]
   },
   {
+    "id": "WIRE-E43B0407376C",
+    "capability": "tunnel.providers.list.request",
+    "source": "paseo/packages/protocol/src/tunnels.ts",
+    "target": "protocol",
+    "status": "inventoried",
+    "test": "Cross-version codec roundtrip",
+    "evidence": []
+  },
+  {
     "id": "WIRE-E48B4B8D6A0E",
     "capability": "workspace.label.delete.request",
     "source": "paseo/packages/protocol/src/messages.ts",
@@ -16370,6 +16442,15 @@
     "evidence": [
       "apps/workspace/scripts/contract-labels.mjs"
     ]
+  },
+  {
+    "id": "WIRE-E5F194DCE0C4",
+    "capability": "tunnel.providers.list.response",
+    "source": "paseo/packages/protocol/src/tunnels.ts",
+    "target": "protocol",
+    "status": "inventoried",
+    "test": "Cross-version codec roundtrip",
+    "evidence": []
   },
   {
     "id": "WIRE-E661738F1913",

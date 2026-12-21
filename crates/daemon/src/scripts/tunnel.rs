@@ -1,5 +1,8 @@
 //! Script tunnel authorization, worker binding, and request replay.
+mod discovery;
 use super::{listener, *};
+use crate::access::AccessPolicy;
+pub(crate) use discovery::LIST as TUNNEL_PROVIDERS;
 use pilsner_terminal::{TerminalClient, TerminalInfo};
 use pilsner_tunnels::{ScriptExposure, ScriptTarget, TunnelStatus};
 use pilsner_workspaces::config::{self, AutomationTrust, ScriptConfig, ScriptKind};

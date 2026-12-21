@@ -46,7 +46,7 @@ ALLOW = [
     "tests/checkout_discard_journey.py",
     "tests/checkout_remote_journey.py", "tests/legacy_worktrees_journey.py",
     "tests/legacy_pr_worktree_journey.py", "tests/background_work_journey.py",
-    "tests/workspace_heartbeat_journey.py",
+    "tests/workspace_heartbeat_journey.py", "tests/script_tunnel_journey.py",
     "tests/forge_read_journey.py",
     "tests/forge_merge_journey.py",
     "tests/forge_create_journey.py",
