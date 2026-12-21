@@ -5763,6 +5763,8 @@ export const FetchAgentTimelineResponseMessageSchema = z.object({
     retirements: z.array(AgentTimelineRetirementSchema).optional(),
     /** Seq of the latest active provider_switch marker, or 0 if never switched. */
     activeSegmentStartSeq: z.number().int().nonnegative().optional(),
+    /** The final source row is still streaming in this snapshot. */
+    pilsnerLiveAssistantSeq: z.number().int().positive().optional(),
     error: z.string().nullable(),
   }),
 });

@@ -180,6 +180,12 @@ try {
       await expect(fence).toHaveCount(0);
       assertLive();
 
+      // A cold history page for this same running turn must also stay live.
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await expect(bold).toContainText("Bold", { timeout: 20_000 });
+      await expect(reply).not.toContainText("*");
+      assertLive();
+
       advance(1);
       await assertCode(lines.slice(0, 48).join("\n"));
       await expect(bold).toHaveText(boldText);

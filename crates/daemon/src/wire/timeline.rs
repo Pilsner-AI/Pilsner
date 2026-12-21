@@ -184,12 +184,23 @@ async fn page(h: &Host, m: &Value, direction: &str, provider_switches: bool) -> 
         || direction == "before" && window.last > 0 && seq.is_some_and(|s| s <= window.last),
         |e| e.seq < window.last,
     );
-    let result = json!({"agentId":a.id,"agent":agent,"direction":direction,"projection":m["projection"].as_str().unwrap_or("projected"),
+    let mut result = json!({"agentId":a.id,"agent":agent,"direction":direction,"projection":m["projection"].as_str().unwrap_or("projected"),
         "epoch":window.epoch,"reset":window.stale || window.gap,"staleCursor":window.stale,"gap":window.gap,
         "window":{"minSeq":window.first,"maxSeq":window.last,"nextSeq":window.last+1},
         "startCursor":window.events.first().map(cursor),"endCursor":window.events.last().map(cursor),
         "hasOlder":has_older,"hasNewer":has_newer,
         "retirements":retirements,"activeSegmentStartSeq":segment,"entries":entries,"error":null});
+    // A hidden provider event can put the first visible delta behind a
+    // sequence gap. Only the current snapshot can tell recovery it is live.
+    if !log_activity
+        && direction != "before"
+        && a.status == "running"
+        && let Some(last) = window.events.last()
+        && last.seq == window.last
+        && last.kind == "text_delta"
+    {
+        result["pilsnerLiveAssistantSeq"] = json!(last.seq);
+    }
     Ok(result)
 }
 fn history_entries(

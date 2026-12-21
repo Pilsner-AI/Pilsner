@@ -228,6 +228,7 @@ export interface ProcessTimelineResponseInput {
     mergeWindow?: boolean;
     retirements?: TimelineRetirement[];
     activeSegmentStartSeq?: number;
+    pilsnerLiveAssistantSeq?: number;
   };
   currentTail: StreamItem[];
   currentHead: StreamItem[];
@@ -1580,8 +1581,8 @@ export function processTimelineResponse(
     });
   }
 
-  const nextTail = stampTimelineTurnMetrics(timelineResult.tail, payload.epoch, pageEntries);
-  const nextHead = stampTimelineTurnMetrics(timelineResult.head, payload.epoch, pageEntries);
+  let nextTail = stampTimelineTurnMetrics(timelineResult.tail, payload.epoch, pageEntries);
+  let nextHead = stampTimelineTurnMetrics(timelineResult.head, payload.epoch, pageEntries);
   const { cursor: nextCursor, cursorChanged } = mergeResponseActiveSegmentCursor(
     timelineResult.cursor,
     timelineResult.cursorChanged,
@@ -1589,6 +1590,21 @@ export function processTimelineResponse(
     payload.activeSegmentStartSeq,
   );
   sideEffects.push(...timelineResult.sideEffects);
+
+  // A gap recovery can be the first delivery of an unfinished reply.
+  // Never move history for a partial page or over a newer live overlay.
+  const live = payload.pilsnerLiveAssistantSeq;
+  const last = nextTail.at(-1);
+  if (
+    live !== undefined && !discard && payload.direction !== "before" && !payload.hasNewer &&
+    nextHead.length === 0 && last?.kind === "assistant_message" &&
+    payload.window.maxSeq === live && payload.endCursor?.seq === live &&
+    nextCursor?.epoch === payload.epoch && nextCursor.endSeq === live &&
+    last.timelineCursor?.epoch === payload.epoch && last.timelineCursor.seq === live
+  ) {
+    nextHead = [last];
+    nextTail = nextTail.slice(0, -1);
+  }
 
   // ------------------------------------------------------------------
   // Flush pending agent updates side effect

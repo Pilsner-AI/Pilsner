@@ -46,7 +46,9 @@ case "$mode" in
             PILSNER_TEST_WORKSPACE_WASM="$PWD/dist/pilsner-engine.wasm" \
                 node ../../node_modules/vitest/vitest.mjs run --project unit --maxWorkers=2 \
                     src/stores/draft-store src/components/markdown/streaming.test.ts \
-                    src/components/markdown/streaming-rust.test.ts
+                    src/components/markdown/streaming-rust.test.ts \
+                    src/timeline/session-stream-reducers.test.ts src/timeline/viewed-timeline-sync.test.ts \
+                    src/screens/settings/daemon-lifecycle.test.ts
         )
         npm --prefix apps/workspace run build:desktop-main
         node --test apps/desktop/scripts/test-stdio-bridge.cjs apps/desktop/scripts/test-renderer.cjs
@@ -68,6 +70,9 @@ case "$mode" in
         TMPDIR=/tmp node apps/workspace/scripts/smoke-background-work.mjs "$CARGO_TARGET_DIR/debug/pilsner"
         TMPDIR=/tmp node apps/workspace/scripts/smoke-provider-jobs.mjs "$CARGO_TARGET_DIR/debug/pilsner"
         TMPDIR=/tmp node apps/workspace/scripts/smoke-close-items.mjs "$CARGO_TARGET_DIR/debug/pilsner"
+        TMPDIR=/tmp node apps/workspace/scripts/smoke-streaming-markdown.mjs "$CARGO_TARGET_DIR/debug/pilsner"
+        TMPDIR=/tmp node apps/workspace/scripts/smoke-acp-markdown.mjs "$CARGO_TARGET_DIR/debug/pilsner"
+        TMPDIR=/tmp node apps/workspace/scripts/smoke-daemon-restart.mjs "$CARGO_TARGET_DIR/debug/pilsner"
         TMPDIR=/tmp node apps/workspace/scripts/smoke-queue.mjs "$CARGO_TARGET_DIR/debug/pilsner"
         TMPDIR=/tmp node apps/workspace/scripts/smoke-rewind.mjs "$CARGO_TARGET_DIR/debug/pilsner"
         TMPDIR=/tmp node apps/workspace/scripts/smoke-agent-config.mjs "$CARGO_TARGET_DIR/debug/pilsner"

@@ -403,6 +403,40 @@ const baseStreamInput: ProcessAgentStreamEventInput = {
 // ---------------------------------------------------------------------------
 
 describe("processTimelineResponse", () => {
+  it("continues a recovered first delta and settles it once on completion", () => {
+    const payload: ProcessTimelineResponseInput["payload"] = {
+      ...baseTimelineInput.payload,
+      window: { minSeq: 1, maxSeq: 10, nextSeq: 11 },
+      startCursor: { seq: 8 },
+      endCursor: { seq: 10 },
+      entries: [makeTimelineEntry(10, "**Bold")],
+      pilsnerLiveAssistantSeq: 10,
+    };
+    const recover = (changes: Partial<typeof payload>) => processTimelineResponse({
+      ...baseTimelineInput,
+      currentCursor: { epoch: "epoch-1", startSeq: 1, endSeq: 7 },
+      payload: { ...payload, ...changes },
+    });
+    const first = recover({});
+    expect(first.tail).toHaveLength(0);
+    expect(getAssistantTexts(first.head)).toEqual(["**Bold"]);
+    const next = processAgentStreamEvents({
+      currentTail: first.tail, currentHead: first.head, currentCursor: first.cursor ?? undefined,
+      events: [
+        { event: makeTimelineEvent(" text**"), seq: 11, epoch: "epoch-1", timestamp: new Date(3000) },
+        { event: { type: "turn_completed", provider: "claude" },
+          seq: undefined, epoch: undefined, timestamp: new Date(3001) },
+      ],
+    });
+    expect(next.head).toHaveLength(0);
+    expect(getAssistantTexts(next.tail)).toEqual(["**Bold text**"]);
+    for (const stale of [{ pilsnerLiveAssistantSeq: undefined }, { pilsnerLiveAssistantSeq: 9 }, { hasNewer: true }]) {
+      const historical = recover(stale);
+      expect(historical.head).toHaveLength(0);
+      expect(getAssistantTexts(historical.tail)).toEqual(["**Bold"]);
+    }
+  });
+
   it("discards an unchanged resume tail without replacing timeline state", () => {
     const canonical = createUserMessage({
       id: "canonical-prompt",
