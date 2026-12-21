@@ -1,5 +1,6 @@
 use super::*;
 use pilsner_domain::tool_policy::{ToolPolicy, inherit_tool_policy};
+use rusqlite::TransactionBehavior;
 use serde_json::json;
 use std::collections::BTreeMap;
 
@@ -947,6 +948,51 @@ impl Store {
     pub fn record(&mut self, agent: &str, kind: &str, data: Value) -> Result<Event> {
         self.record_turn(agent, kind, data, false)
     }
+
+    /// Append one ordered batch of streamed text to the same timeline as individual events.
+    pub fn record_deltas(
+        &mut self,
+        agent: &str,
+        items: Vec<(&'static str, Value)>,
+    ) -> Result<Vec<Event>> {
+        ensure!(
+            (1..=16).contains(&items.len()),
+            "invalid delta batch length"
+        );
+        let mut bytes = 0;
+        for (kind, data) in &items {
+            ensure!(
+                matches!(*kind, "text_delta" | "reasoning_delta") && data["type"] == *kind,
+                "invalid delta kind"
+            );
+            let text = data["text"].as_str().context("missing delta text")?;
+            bytes += text.len();
+            ensure!(bytes <= 64 * 1024, "delta batch exceeds text limit");
+        }
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut rows = Vec::with_capacity(items.len());
+        {
+            let mut insert = tx.prepare_cached(
+                "INSERT INTO timeline(agent_id,seq,kind,data) VALUES
+                 (?1,1+coalesce((SELECT max(seq) FROM timeline WHERE agent_id=?1),0),?2,?3)
+                 RETURNING *",
+            )?;
+            for (kind, data) in items {
+                rows.push(
+                    insert.query_row(params![agent, kind, data.to_string()], records::event)?,
+                );
+            }
+        }
+        tx.execute(
+            "UPDATE agents SET updated=?1 WHERE id=?2",
+            params![rows.last().expect("validated nonempty batch").at, agent],
+        )?;
+        tx.commit()?;
+        Ok(rows)
+    }
+
     pub fn record_turn(
         &mut self,
         agent: &str,
