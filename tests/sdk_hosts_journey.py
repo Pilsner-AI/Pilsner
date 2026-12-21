@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the public SDK host registry against disposable paired CLI hosts."""
+"""Exercise SDK host registration and read routes against disposable paired hosts."""
 import argparse
 from contextlib import ExitStack
 import json
@@ -10,6 +10,7 @@ import tempfile
 from uuid import uuid4
 
 from mcp_fixture import FixtureHost
+from mcp_voice_journey import Wire
 
 
 PROBE = r"""
@@ -18,7 +19,8 @@ import { spawnSync } from "node:child_process";
 import { setTimeout as pause } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 
-const [, sdk, binary, local, destination, listen, localId, remoteId, relay, phase] = process.argv;
+const [, sdk, binary, local, destination, listen, localId, remoteId, relay, phase,
+  localAgentId, remoteAgentId, remoteWorkspaceId] = process.argv;
 const { createPaseoClient } = await import(pathToFileURL(sdk).href);
 const options = { url: "ws://" + listen + "/ws", reconnect: { enabled: false }, connectTimeoutMs: 3000 };
 const owner = createPaseoClient({ ...options, localOwnerCredential: () => process.env.SDK_LOCAL_OWNER });
@@ -44,6 +46,52 @@ async function until(label, test) {
   assert.fail(label);
 }
 const secrets = [process.env.SDK_FIXTURE_PASSWORD, process.env.SDK_LOCAL_OWNER, relay];
+const routes = new Set();
+const timeout = Symbol("deadline");
+async function deadline(label, operation) {
+  const stop = new AbortController();
+  try {
+    const result = await Promise.race([operation, pause(7000, timeout, { signal: stop.signal })]);
+    if (result === timeout) assert.fail(label);
+    return result;
+  } finally {
+    stop.abort();
+  }
+}
+async function refuse(label, operation) {
+  await assert.rejects(deadline(label + " did not return", operation), error =>
+    error?.code !== "ERR_ASSERTION" && error?.name !== "AbortError");
+}
+async function routed(origin = owner) {
+  const route = await deadline("could not open paired route", origin.hosts.client(remoteId));
+  routes.add(route);
+  return route;
+}
+async function checkRemote(route) {
+  const listing = await deadline("remote agent list stalled", route.agents.list({ scope: "active" }));
+  assert.ok(listing.entries.some(row => row.agent.id === remoteAgentId));
+  assert.ok(!listing.entries.some(row => row.agent.id === localAgentId));
+  const agent = route.agents.ref(remoteAgentId);
+  assert.deepEqual(agent.address, { serverId: remoteId, agentId: remoteAgentId });
+  const current = await deadline("remote agent refresh stalled", agent.refresh());
+  assert.equal(current.agent.id, remoteAgentId);
+  assert.equal(agent.workspaceId, remoteWorkspaceId);
+  const page = await deadline("remote timeline tail stalled",
+    agent.timeline.refetch({ direction: "tail", limit: 20 }));
+  const answer = page.entries.filter(row => row.item.type === "assistant_message")
+    .map(row => row.item.text).join("");
+  assert.equal(answer, "Fixture reply: paired SDK history");
+  publicOnly([listing, current, page]);
+}
+async function checkLocal() {
+  const listing = await owner.agents.list({ scope: "active" });
+  assert.ok(listing.entries.some(row => row.agent.id === localAgentId));
+  assert.ok(!listing.entries.some(row => row.agent.id === remoteAgentId));
+  return listing;
+}
+async function routeEnded(route) {
+  await refuse("read from closed route", route.agents.list({ scope: "active" }));
+}
 function publicOnly(data) {
   const wire = JSON.stringify(data);
   for (const secret of secrets) assert.ok(!wire.includes(secret), "private registration data leaked");
@@ -123,7 +171,25 @@ try {
     await assert.rejects(visitor.hosts.update(first.registrationId, { label: "Forbidden" }), unsupported);
     await assert.rejects(visitor.hosts.remove(first.registrationId), unsupported);
     await assert.rejects(other.hosts.add({ connection: "fixture-no-public-add" }), unsupported);
-    await assert.rejects(other.hosts.client(remoteId), unsupported);
+    await assert.rejects(visitor.hosts.client(remoteId), unsupported);
+    const self = await deadline("local host scope did not open", owner.hosts.client(localId));
+    const selfListing = await self.agents.list({ scope: "active" });
+    assert.ok(selfListing.entries.some(row => row.agent.id === localAgentId));
+    assert.ok(!selfListing.entries.some(row => row.agent.id === remoteAgentId));
+    await self.dispose();
+    await refuse("route to unknown host", owner.hosts.client("srv_unknown_fixture"));
+    await checkLocal();
+
+    const primary = await routed();
+    const independent = await routed();
+    await Promise.all([checkRemote(primary), checkRemote(independent)]);
+    await refuse("mutate over paired route", primary.agents.ref(remoteAgentId).archive());
+    await refuse("nested paired route", primary.hosts.client(localId));
+    await checkRemote(independent);
+    await independent.dispose();
+    await routeEnded(independent);
+    await checkRemote(primary);
+    await checkLocal();
 
     cli(local, ["host", "update", remoteId, "--meta", "discard=old", "--meta", "keep=old"]);
     const beforeInvalid = await owner.hosts.list();
@@ -142,6 +208,9 @@ try {
     assert.equal(amended.label, "Disabled fixture");
     assert.equal(amended.enabled, false);
     assert.equal(amended.status, "disabled");
+    await routeEnded(primary);
+    await refuse("new route to disabled registration", owner.hosts.client(remoteId));
+    await checkLocal();
     await assert.rejects(other.hosts.probePairedHost(first.registrationId));
     assert.deepEqual(amended.metadata, { keep: "new", fresh: "present" });
     const visible = inspect(await changed(live, d => d.hosts[0]?.label === "Disabled fixture"),
@@ -157,13 +226,21 @@ try {
     await changed(live, d => d.hosts[0]?.registrationId === first.registrationId &&
       d.hosts[0]?.enabled === true && d.hosts[0]?.label === "Disabled fixture");
 
+    const beforeReplacement = await routed();
+    await checkRemote(beforeReplacement);
     const replacementDevice = pair("fixture-device-second", "Replacement build host");
     assert.notEqual(device, replacementDevice);
     const replacement = inspect(await changed(live, d => d.hosts[0]?.label === "Replacement build host"),
       "Replacement build host", replacementDevice);
     assert.notEqual(replacement.registrationId, first.registrationId);
+    await routeEnded(beforeReplacement);
     await assert.rejects(other.hosts.probePairedHost(first.registrationId));
+    const afterReplacement = await routed();
+    await checkRemote(afterReplacement);
     assert.equal(cli(destination, ["host", "revoke", replacementDevice]).revoked, true);
+    await routeEnded(afterReplacement);
+    await refuse("new route to revoked device", owner.hosts.client(remoteId));
+    await checkLocal();
     assert.deepEqual(await other.hosts.probePairedHost(replacement.registrationId), {
       registrationId: replacement.registrationId, reachable: false,
     });
@@ -213,6 +290,7 @@ try {
     await owner.hosts.remove(saved.registrationId);
   }
 } finally {
+  await Promise.allSettled([...routes].map(route => route.dispose()));
   await Promise.all([owner.close(), other.close(), visitor.close()]);
 }
 """
@@ -224,6 +302,7 @@ def exercise(binary, sdk, root, baseline):
     password = "fixture-sdk-hosts-" + uuid4().hex
     password_file = root / "password"
     password_file.write_text(password + "\n")
+    fixture = Path(__file__).resolve().with_name("sdk_agents_journey.py")
     env = {"PATH": os.environ["PATH"], "HOME": str(root), "TMPDIR": str(root), "LANG": "C.UTF-8",
            "TOKIO_WORKER_THREADS": "2", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
     with ExitStack() as stack:
@@ -255,13 +334,43 @@ def exercise(binary, sdk, root, baseline):
             }))
             return stack.enter_context(FixtureHost(binary, home, env)).start()
 
-        self_ep = start(local)
-        remote_ep = start(destination, relayUrl=relay_url)
+        fixture_config = {} if baseline else {
+            "providers": {
+                **{name: {"disabled": True, "probe": False}
+                   for name in ("claude", "copilot", "omp", "opencode", "pi")},
+                "codex": {"command": "/usr/bin/python3", "probe": False,
+                          "args": ["-B", str(fixture), "--provider"],
+                          "models": [{"id": "fixture-model", "label": "Fixture", "isDefault": True}]},
+            },
+        }
+        self_ep = start(local, **fixture_config)
+        remote_ep = start(destination, relayUrl=relay_url, **fixture_config)
+        local_agent = remote_agent = remote_workspace = ""
+        if not baseline:
+            def cli(home, *args):
+                proc = subprocess.run([binary, "--home", home, "--json", *args],
+                                      cwd=root, env=env, capture_output=True, check=True, timeout=30)
+                return json.loads(proc.stdout)
+
+            local_checkout, remote_checkout = root / "local-checkout", root / "remote-checkout"
+            for checkout in (local_checkout, remote_checkout):
+                checkout.mkdir(mode=0o700)
+            local_workspace = cli(local, "workspace", "create", local_checkout)["id"]
+            remote_workspace = cli(destination, "workspace", "create", remote_checkout)["id"]
+            local_agent = cli(local, "rpc", "agent.create",
+                              json.dumps({"workspaceId": local_workspace, "provider": "codex",
+                                          "title": "Local SDK fixture"}))["id"]
+            created = cli(destination, "run", "--workspace", remote_workspace, "--provider", "codex",
+                          "--model", "fixture-model", "paired SDK history")
+            assert created["status"] == "idle", created["status"]
+            remote_agent = created["id"]
         token = (local / "runtime/local-credential").read_text().strip()
+        with Wire(self_ep["listen"], token, "sdk-paired-route-feature") as wire:
+            assert (wire.server_info.get("features", {}).get("pilsnerPairedHostRoutes") is True) == (not baseline)
         run = subprocess.run(
             ["node", "--input-type=module", "-e", PROBE, sdk, binary, local, destination,
              self_ep["listen"], self_ep["serverId"], remote_ep["serverId"], relay_url,
-             "baseline" if baseline else "registered"],
+             "baseline" if baseline else "registered", local_agent, remote_agent, remote_workspace],
             cwd=root, stdin=subprocess.DEVNULL, capture_output=True, timeout=90,
             env={**env, "SDK_LOCAL_OWNER": token, "SDK_FIXTURE_PASSWORD": password},
         )
@@ -270,7 +379,7 @@ def exercise(binary, sdk, root, baseline):
     if baseline:
         print("PASS: baseline SDK declines unsupported host directory and leaves it empty")
     else:
-        print("PASS: owner-only SDK host list, update, observation, re-pair fencing, and removal")
+        print("PASS: SDK host directory and read-only paired routes, isolation, disposal, disable, re-pair and revoke")
 
 
 if __name__ == "__main__":
