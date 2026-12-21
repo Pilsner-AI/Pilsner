@@ -1,3 +1,4 @@
+// Modified for Pilsner: supports the host's advertised password rules.
 import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
 import { View } from "react-native";
 import { useTranslation } from "react-i18next";
@@ -26,6 +27,7 @@ const SNAP_POINTS: string[] = ["72%", "92%"];
 function translateFieldError(
   code: DaemonPasswordFieldErrorCode | null,
   t: TFunction,
+  pilsnerRules: boolean,
 ): string | null {
   switch (code) {
     case "current_password_required":
@@ -33,10 +35,19 @@ function translateFieldError(
     case "incorrect_password":
       return t("devices.password.errors.currentIncorrect");
     case "too_short":
-      return t("devices.password.errors.tooShort");
+      return pilsnerRules
+        ? t("devices.password.errors.pilsnerTooShort")
+        : t("devices.password.errors.tooShort");
     case "too_long":
+      return pilsnerRules
+        ? t("devices.password.errors.pilsnerTooLong")
+        : t("devices.password.errors.tooLong");
+    case "invalid_format":
+      return t("devices.password.errors.pilsnerInvalidFormat");
     case "invalid_password":
-      return t("devices.password.errors.tooLong");
+      return pilsnerRules
+        ? t("devices.password.pilsnerRequirements")
+        : t("devices.password.errors.tooLong");
     case "mismatch":
       return t("devices.password.errors.mismatch");
     default:
@@ -133,6 +144,7 @@ function DaemonPasswordStepBanner({
 
 interface PasswordInputFieldProps {
   label: string;
+  hint?: string;
   initialValue: string;
   showPassword: boolean;
   onChangeText: (value: string) => void;
@@ -148,6 +160,7 @@ interface PasswordInputFieldProps {
 
 function PasswordInputField({
   label,
+  hint,
   initialValue,
   showPassword,
   onChangeText,
@@ -163,7 +176,7 @@ function PasswordInputField({
   const { t } = useTranslation();
 
   return (
-    <Field label={label} error={error} testID={`${testID}-field`}>
+    <Field label={label} hint={hint} error={error} testID={`${testID}-field`}>
       <FormTextInput
         initialValue={initialValue}
         onChangeText={onChangeText}
@@ -222,6 +235,7 @@ export function DaemonPasswordFormContent({
     openDaemonPasswordForm({
       mode: initialMode,
       isLocalCredential,
+      pilsnerPasswordRules: serverInfo?.features?.pilsnerPasswordRules === true,
     }),
   );
   const model = externalModel ?? internalModel;
@@ -314,7 +328,9 @@ export function DaemonPasswordFormContent({
           onChangeText={model.setCurrentPassword}
           onToggleShow={model.toggleShowCurrentPassword}
           onSubmitEditing={state.step === "remove" ? handleSubmit : undefined}
-          error={translateFieldError(state.fieldErrors.currentPassword, t)}
+          error={translateFieldError(
+              state.fieldErrors.currentPassword, t, state.pilsnerPasswordRules,
+            )}
           disabled={state.submitting}
           autoFocus
           size={fieldSize}
@@ -328,11 +344,12 @@ export function DaemonPasswordFormContent({
           <PasswordInputField
             key={`new-${state.step}`}
             label={t("devices.password.fields.new")}
+            hint={state.pilsnerPasswordRules ? t("devices.password.pilsnerRequirements") : undefined}
             initialValue={state.newPassword}
             showPassword={state.showNewPassword}
             onChangeText={model.setNewPassword}
             onToggleShow={model.toggleShowNewPassword}
-            error={translateFieldError(state.fieldErrors.newPassword, t)}
+            error={translateFieldError(state.fieldErrors.newPassword, t, state.pilsnerPasswordRules)}
             disabled={state.submitting}
             autoFocus={!showCurrentPassword}
             size={fieldSize}
@@ -350,7 +367,9 @@ export function DaemonPasswordFormContent({
             onChangeText={model.setConfirmPassword}
             onToggleShow={model.toggleShowConfirmPassword}
             onSubmitEditing={handleSubmit}
-            error={translateFieldError(state.fieldErrors.confirmPassword, t)}
+            error={translateFieldError(
+              state.fieldErrors.confirmPassword, t, state.pilsnerPasswordRules,
+            )}
             disabled={state.submitting}
             size={fieldSize}
             returnKeyType="done"

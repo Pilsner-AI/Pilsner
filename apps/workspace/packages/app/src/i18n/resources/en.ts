@@ -1,3 +1,4 @@
+// Modified for Pilsner: localizes host-specific password rules.
 import { pluginGallery } from "./plugin-gallery";
 
 export const en = {
@@ -2098,6 +2099,7 @@ export const en = {
         "Other remote devices disconnect immediately and will need the new password. This device stays connected.",
       removeWarning:
         "Anyone with a pairing link or network access will be able to connect without a password.",
+      pilsnerRequirements: "Use 12 to 256 UTF-8 bytes. Avoid control characters and whitespace at the start or end.",
       fields: {
         current: "Current password",
         new: "New password",
@@ -2105,6 +2107,9 @@ export const en = {
         confirmNew: "Confirm new password",
       },
       errors: {
+        pilsnerTooShort: "Use at least 12 UTF-8 bytes.",
+        pilsnerTooLong: "Use no more than 256 UTF-8 bytes.",
+        pilsnerInvalidFormat: "Remove control characters and any whitespace at the start or end.",
         currentRequired: "Enter the current password.",
         currentIncorrect: "Current password is incorrect.",
         tooShort: "Use at least 8 characters.",

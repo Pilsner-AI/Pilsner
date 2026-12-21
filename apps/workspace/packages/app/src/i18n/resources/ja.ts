@@ -1,3 +1,4 @@
+// Modified for Pilsner: localizes host-specific password rules.
 import { en, type TranslationResources } from "./en";
 import { pluginSettings } from "./plugin-settings";
 
@@ -2087,6 +2088,7 @@ export const ja: TranslationResources = {
         "他のリモートデバイスは即座に切断され、新しいパスワードが必要になります。このデバイスは接続を維持します。",
       removeWarning:
         "ペアリングリンクまたはネットワークアクセスを持つ誰でもパスワードなしで接続できるようになります。",
+      pilsnerRequirements: "UTF-8 で12〜256バイトにしてください。制御文字や先頭・末尾の空白文字は使用できません。",
       fields: {
         current: "現在のパスワード",
         new: "新しいパスワード",
@@ -2094,6 +2096,9 @@ export const ja: TranslationResources = {
         confirmNew: "新しいパスワードの確認",
       },
       errors: {
+        pilsnerTooShort: "UTF-8 で12バイト以上にしてください。",
+        pilsnerTooLong: "UTF-8 で256バイト以下にしてください。",
+        pilsnerInvalidFormat: "制御文字と先頭・末尾の空白文字を削除してください。",
         currentRequired: "現在のパスワードを入力してください。",
         currentIncorrect: "現在のパスワードが正しくありません。",
         tooShort: "8文字以上入力してください。",

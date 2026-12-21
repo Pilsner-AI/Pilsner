@@ -1,3 +1,4 @@
+// Modified for Pilsner: localizes host-specific password rules.
 import { en, type TranslationResources } from "./en";
 import { pluginSettings } from "./plugin-settings";
 
@@ -2083,6 +2084,7 @@ export const ar: TranslationResources = {
       changeInfo:
         "سيتم قطع اتصال الأجهزة البعيدة الأخرى فورًا وستحتاج إلى كلمة المرور الجديدة. سيبقى هذا الجهاز متصلًا.",
       removeWarning: "سيتمكن أي شخص لديه رابط اقتران أو وصول إلى الشبكة من الاتصال دون كلمة مرور.",
+      pilsnerRequirements: "استخدم من 12 إلى 256 بايت بترميز UTF-8، بدون محارف تحكم أو مسافات بيضاء في البداية أو النهاية.",
       fields: {
         current: "كلمة المرور الحالية",
         new: "كلمة المرور الجديدة",
@@ -2090,6 +2092,9 @@ export const ar: TranslationResources = {
         confirmNew: "تأكيد كلمة المرور الجديدة",
       },
       errors: {
+        pilsnerTooShort: "استخدم 12 بايت على الأقل بترميز UTF-8.",
+        pilsnerTooLong: "استخدم 256 بايت على الأكثر بترميز UTF-8.",
+        pilsnerInvalidFormat: "أزل محارف التحكم والمسافات البيضاء في البداية أو النهاية.",
         currentRequired: "أدخل كلمة المرور الحالية.",
         currentIncorrect: "كلمة المرور الحالية غير صحيحة.",
         tooShort: "استخدم 8 أحرف على الأقل.",

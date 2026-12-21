@@ -1,3 +1,4 @@
+// Modified for Pilsner: localizes host-specific password rules.
 import { en, type TranslationResources } from "./en";
 import { pluginSettings } from "./plugin-settings";
 
@@ -2110,6 +2111,7 @@ export const ru: TranslationResources = {
         "Другие удалённые устройства немедленно отключатся и потребуют новый пароль. Это устройство останется подключённым.",
       removeWarning:
         "Любой, у кого есть ссылка для сопряжения или доступ к сети, сможет подключаться без пароля.",
+      pilsnerRequirements: "Используйте от 12 до 256 байт UTF-8 без управляющих символов и пробельных символов в начале или конце.",
       fields: {
         current: "Текущий пароль",
         new: "Новый пароль",
@@ -2117,6 +2119,9 @@ export const ru: TranslationResources = {
         confirmNew: "Подтвердите новый пароль",
       },
       errors: {
+        pilsnerTooShort: "Используйте не менее 12 байт UTF-8.",
+        pilsnerTooLong: "Используйте не более 256 байт UTF-8.",
+        pilsnerInvalidFormat: "Удалите управляющие символы и пробельные символы в начале или конце.",
         currentRequired: "Введите текущий пароль.",
         currentIncorrect: "Неверный текущий пароль.",
         tooShort: "Используйте не менее 8 символов.",

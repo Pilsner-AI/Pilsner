@@ -1,3 +1,4 @@
+// Modified for Pilsner: localizes host-specific password rules.
 import { en, type TranslationResources } from "./en";
 import { pluginSettings } from "./plugin-settings";
 
@@ -2046,6 +2047,7 @@ export const zhCN: TranslationResources = {
       setInfo: "其他远程设备会立即断开连接，并需要输入此密码。当前设备保持连接。",
       changeInfo: "其他远程设备会立即断开连接，并需要输入新密码。当前设备保持连接。",
       removeWarning: "任何拥有配对链接或网络访问权限的人都可以无需密码连接。",
+      pilsnerRequirements: "请使用 12 至 256 个 UTF-8 字节，且不得包含控制字符或首尾空白。",
       fields: {
         current: "当前密码",
         new: "新密码",
@@ -2053,6 +2055,9 @@ export const zhCN: TranslationResources = {
         confirmNew: "确认新密码",
       },
       errors: {
+        pilsnerTooShort: "请至少使用 12 个 UTF-8 字节。",
+        pilsnerTooLong: "请勿超过 256 个 UTF-8 字节。",
+        pilsnerInvalidFormat: "请移除控制字符和首尾空白。",
         currentRequired: "请输入当前密码。",
         currentIncorrect: "当前密码不正确。",
         tooShort: "请至少使用 8 个字符。",

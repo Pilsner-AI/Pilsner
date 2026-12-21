@@ -1,3 +1,4 @@
+// Modified for Pilsner: localizes host-specific password rules.
 import { en, type TranslationResources } from "./en";
 import { pluginSettings } from "./plugin-settings";
 
@@ -2121,6 +2122,7 @@ export const es: TranslationResources = {
         "Los demás dispositivos remotos se desconectarán de inmediato y necesitarán la nueva contraseña. Este dispositivo seguirá conectado.",
       removeWarning:
         "Cualquiera con un enlace de emparejamiento o acceso a la red podrá conectarse sin contraseña.",
+      pilsnerRequirements: "Usa entre 12 y 256 bytes UTF-8, sin caracteres de control ni espacios al principio o al final.",
       fields: {
         current: "Contraseña actual",
         new: "Nueva contraseña",
@@ -2128,6 +2130,9 @@ export const es: TranslationResources = {
         confirmNew: "Confirmar nueva contraseña",
       },
       errors: {
+        pilsnerTooShort: "Usa al menos 12 bytes UTF-8.",
+        pilsnerTooLong: "Usa como máximo 256 bytes UTF-8.",
+        pilsnerInvalidFormat: "Elimina los caracteres de control y los espacios al principio o al final.",
         currentRequired: "Introduce la contraseña actual.",
         currentIncorrect: "La contraseña actual es incorrecta.",
         tooShort: "Usa al menos 8 caracteres.",

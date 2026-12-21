@@ -1,8 +1,14 @@
+// Modified for Pilsner: supports the host's advertised password rules.
 import { isLoopbackEndpoint } from "@/hosts/connection-display";
 import type { HostConnection } from "@/types/host-connection";
 
 export const DAEMON_PASSWORD_MIN_CHARS = 8;
 export const DAEMON_PASSWORD_MAX_BYTES = 72;
+const PILSNER_PASSWORD_MIN_BYTES = 12;
+const PILSNER_PASSWORD_MAX_BYTES = 256;
+const PASSWORD_CONTROL = /\p{Cc}/u;
+// Match Rust's Unicode White_Space property, rather than JavaScript String.trim.
+const PASSWORD_EDGE_SPACE = /^\p{White_Space}|\p{White_Space}$/u;
 
 export type DaemonPasswordFormStep = "set" | "change" | "remove";
 
@@ -12,6 +18,7 @@ export type DaemonPasswordFieldErrorCode =
   | "too_short"
   | "too_long"
   | "mismatch"
+  | "invalid_format"
   | "invalid_password";
 
 export interface DaemonPasswordFormFieldErrors {
@@ -23,6 +30,7 @@ export interface DaemonPasswordFormFieldErrors {
 export interface DaemonPasswordFormState {
   step: DaemonPasswordFormStep;
   isLocalCredential: boolean;
+  pilsnerPasswordRules: boolean;
   currentPassword: string;
   newPassword: string;
   confirmPassword: string;
@@ -37,6 +45,7 @@ export interface DaemonPasswordFormState {
 export interface DaemonPasswordFormSnapshot {
   mode: "set" | "change";
   isLocalCredential: boolean;
+  pilsnerPasswordRules?: boolean;
 }
 
 export type DaemonPasswordSubmitResult =
@@ -63,6 +72,22 @@ const textEncoder = new TextEncoder();
 
 export function utf8ByteLength(value: string): number {
   return textEncoder.encode(value).byteLength;
+}
+
+function validateNewPassword(
+  password: string,
+  pilsnerRules: boolean,
+): DaemonPasswordFieldErrorCode | null {
+  const bytes = utf8ByteLength(password);
+  if (pilsnerRules) {
+    if (bytes < PILSNER_PASSWORD_MIN_BYTES) return "too_short";
+    if (bytes > PILSNER_PASSWORD_MAX_BYTES) return "too_long";
+    if (PASSWORD_CONTROL.test(password) || PASSWORD_EDGE_SPACE.test(password)) return "invalid_format";
+    return null;
+  }
+  if (password.length < DAEMON_PASSWORD_MIN_CHARS) return "too_short";
+  if (bytes > DAEMON_PASSWORD_MAX_BYTES) return "too_long";
+  return null;
 }
 
 export function isLocalOnlyHostConnection(connection: HostConnection): boolean {
@@ -98,6 +123,7 @@ export function openDaemonPasswordForm(
   let state: DaemonPasswordFormState = {
     step: snapshot.mode,
     isLocalCredential: snapshot.isLocalCredential,
+    pilsnerPasswordRules: snapshot.pilsnerPasswordRules === true,
     currentPassword: "",
     newPassword: "",
     confirmPassword: "",
@@ -199,11 +225,8 @@ export function openDaemonPasswordForm(
       }
 
       if (state.step !== "remove") {
-        if (state.newPassword.length < DAEMON_PASSWORD_MIN_CHARS) {
-          fieldErrors.newPassword = "too_short";
-        } else if (utf8ByteLength(state.newPassword) > DAEMON_PASSWORD_MAX_BYTES) {
-          fieldErrors.newPassword = "too_long";
-        } else if (state.confirmPassword !== state.newPassword) {
+        fieldErrors.newPassword = validateNewPassword(state.newPassword, state.pilsnerPasswordRules);
+        if (fieldErrors.newPassword === null && state.confirmPassword !== state.newPassword) {
           fieldErrors.confirmPassword = "mismatch";
         }
       }
@@ -254,7 +277,8 @@ export function openDaemonPasswordForm(
       } else if (error.code === "current_password_required") {
         fieldErrors.currentPassword = "current_password_required";
       } else if (error.code === "invalid_password") {
-        fieldErrors.newPassword = "invalid_password";
+        fieldErrors.newPassword =
+          validateNewPassword(state.newPassword, state.pilsnerPasswordRules) ?? "invalid_password";
       } else {
         submitError = error.message;
       }

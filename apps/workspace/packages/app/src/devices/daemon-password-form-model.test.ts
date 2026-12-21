@@ -1,3 +1,4 @@
+// Modified for Pilsner: exercises negotiated password validation.
 import { describe, expect, test } from "vitest";
 import {
   DAEMON_PASSWORD_MAX_BYTES,
@@ -60,6 +61,38 @@ describe("daemon password form model", () => {
       payload: { password: exact8 },
     });
   });
+
+  test.each([
+    ["\u00e9".repeat(5), "too_short"],
+    ["\u00e9".repeat(129), "too_long"],
+    [" password value", "invalid_format"],
+    ["password value\u00a0", "invalid_format"],
+    ["password\u0085value", "invalid_format"],
+    ["password\u0000value", "invalid_format"],
+  ] as const)("validates Pilsner password format and byte limits: %s", (password, error) => {
+    const form = openDaemonPasswordForm({
+      mode: "set", isLocalCredential: true, pilsnerPasswordRules: true,
+    });
+    form.setNewPassword(password);
+    form.setConfirmPassword(password);
+    expect(form.beginSubmit()).toEqual({ valid: false });
+    expect(form.getState().fieldErrors.newPassword).toBe(error);
+  });
+
+  test.each(["\u00e9".repeat(6), "\u00e9".repeat(128), "valid inner spaces"])(
+    "accepts Pilsner byte boundaries and preserves the provided password",
+    (password) => {
+      const form = openDaemonPasswordForm({
+        mode: "change", isLocalCredential: false, pilsnerPasswordRules: true,
+      });
+      form.setCurrentPassword("legacy");
+      form.setNewPassword(password);
+      form.setConfirmPassword(password);
+      expect(form.beginSubmit()).toEqual({
+        valid: true, payload: { password, currentPassword: "legacy" },
+      });
+    },
+  );
 
   test("change mode requires current password on remote sessions and maps server incorrect_password to field error", () => {
     const form = openDaemonPasswordForm({
