@@ -16,6 +16,7 @@ mod forge;
 mod forge_write;
 mod hello;
 mod labels;
+mod legacy_worktrees;
 mod local_merge;
 pub(super) mod managed;
 mod onboarding;
@@ -1338,6 +1339,16 @@ pub(super) async fn session(
                                     if send(&mut ws,protocol_error(id,"Forge request too large or busy")).await.is_err(){break;}
                                 } else {
                                     forge_reads.spawn(forge::read(h.clone(),principal.clone(),password_lease.clone(),m.clone()));
+                                }
+                                continue;
+                            }
+                            Some(legacy_worktrees::CREATE | legacy_worktrees::LIST | legacy_worktrees::ARCHIVE) => {
+                                if !m["requestId"].as_str().is_some_and(|id| !id.is_empty() && id.len()<=256) || text.len()>64*1024 {
+                                    if send(&mut ws,protocol_error(&Value::Null,"Invalid worktree request")).await.is_err(){break;}
+                                } else if project_requests.len()>=4 {
+                                    if send(&mut ws,legacy_worktrees::busy(m)).await.is_err(){break;}
+                                } else {
+                                    project_requests.spawn(legacy_worktrees::reply(h.clone(),principal.clone(),password_lease.clone(),m.clone()));
                                 }
                                 continue;
                             }

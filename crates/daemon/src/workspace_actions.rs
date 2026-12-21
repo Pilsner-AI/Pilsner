@@ -527,6 +527,29 @@ impl Host {
         Ok(result)
     }
 
+    pub(crate) async fn archive_registered_worktree(
+        &self,
+        principal: &Principal,
+        workspace: Workspace,
+        key: &str,
+    ) -> Result<Value> {
+        ensure!(
+            wire::managed::is_managed(&self.home, &workspace),
+            "managed worktree required"
+        );
+        self.mcp_archive(
+            principal,
+            Archive {
+                workspace_id: workspace.id.clone(),
+                force: false,
+            },
+            Some(workspace),
+            false,
+            key,
+        )
+        .await
+    }
+
     async fn mcp_archive(
         &self,
         principal: &Principal,
