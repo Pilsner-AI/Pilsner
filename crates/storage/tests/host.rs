@@ -276,7 +276,7 @@ fn schema_upgrade_keeps_queued_work_and_limits_new_schemas_to_their_turn() -> an
     drop(db);
     let conn = rusqlite::Connection::open(&path)?;
     conn.execute_batch(
-        "DROP INDEX historical_session_ids;
+        "DROP TABLE forge_operations; DROP INDEX historical_session_ids;
          DROP TABLE agent_environment; DROP TABLE run_output_turn; ALTER TABLE queue DROP COLUMN output_schema;
          UPDATE host SET min_reader=21; PRAGMA user_version=21;",
     )?;

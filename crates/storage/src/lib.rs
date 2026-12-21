@@ -18,7 +18,9 @@ mod project_directory;
 mod project_icons;
 pub use project_directory::DirectoryClaim;
 mod finish;
+mod forge_operations;
 mod fork_context;
+pub use forge_operations::{ForgeClaim, ForgeOutcome};
 mod handoff;
 mod provider_switch;
 pub use directory::{TerminalPriorities, WorkspacePage, WorkspaceRow};
@@ -76,7 +78,7 @@ pub fn update_json_digest(
 }
 
 pub struct Store(Connection);
-const SCHEMA_VERSION: i64 = 24;
+const SCHEMA_VERSION: i64 = 25;
 
 /// A caller supplies the same key and body when retrying a lost response.
 fn receipt(
@@ -246,6 +248,9 @@ impl Store {
             }
             if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 23 {
                 tx.execute_batch(include_str!("024-session-attachments.sql"))?;
+            }
+            if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 24 {
+                tx.execute_batch(include_str!("025-forge-operations.sql"))?;
             }
             ensure!(
                 tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?

@@ -35,6 +35,7 @@ The host and migration crates share the following numbered schema transitions:
 | 22 | Private optional queue output schema and latest structured turn boundaries. Existing and imported queue rows have no schema. Minimum reader 22. |
 | 23 | Per-agent environment stored separately from public records, scoped to the originating provider profile. Imports have no overrides. Minimum reader 23. |
 | 24 | Partial index on native session IDs in session-start and provider-switch events. Includes retired references. Minimum reader 24. |
+| 25 | Forge receipts bind each graphical pull request change to its resolved target, plus the confirmed number and URL for creates. Minimum reader 25. |
 
 The schema contributes to the request digest and queue byte budget.
 Claim stores the user event sequence in `run_output_turn` and terminal
@@ -61,6 +62,14 @@ single child. Publication commits the project and `created` phase together.
 A failed creation keeps its error code. After a crash, an `accepted` operation
 without a confirmed outcome never repeats mkdir or silently adopts an
 existing path. Inspect the directory and add it explicitly if appropriate.
+
+The `forge` operation digest binds the request and active workspace.
+`forge_operations` stores the checked repository, branch and commit
+identities and applicable PR identifiers. It never stores titles or
+bodies. A successful create commits its verified URL and PR number with
+the completion phase. Replays check current authority against the original
+target without contacting the forge. An accepted operation with no final
+acknowledgment remains uncertain and cannot trigger another write.
 
 The `stash` and `checkout_rename` operation kinds record a digest of
 the selected workspace and requested edit. Each moves from `accepted`
