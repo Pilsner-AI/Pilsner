@@ -19,6 +19,7 @@ import {
 export * from "./daemon-clients.js";
 import {
   HostsListRequestSchema,
+  HostsProbeRequestSchema,
   HostsAddRequestSchema,
   HostsUpdateRequestSchema,
   HostsRemoveRequestSchema,
@@ -28,6 +29,7 @@ import {
   HostsRouteFrameRequestSchema,
   HostsRouteCloseRequestSchema,
   HostsListResponseSchema,
+  HostsProbeResponseSchema,
   HostsChangedSchema,
   HostsAddResponseSchema,
   HostsUpdateResponseSchema,
@@ -4005,6 +4007,7 @@ export const SubscriptionReleaseResponseSchema = z.object({
 export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   DaemonClientsListRequestSchema,
   HostsListRequestSchema,
+  HostsProbeRequestSchema,
   HostsAddRequestSchema,
   HostsUpdateRequestSchema,
   HostsRemoveRequestSchema,
@@ -4462,6 +4465,7 @@ export const ServerInfoStatusPayloadSchema = z
         connectedHosts: z.boolean().optional(),
         /** Saved pairing directory and metadata only; no host routing. */
         pilsnerPairedHosts: z.boolean().optional(),
+        pilsnerPairedHostProbe: z.boolean().optional(),
         hostMultiplexing: z.boolean().optional(),
         // COMPAT(usageSetting): added in v0.14, remove after 2027-05-01.
         usageSetting: z.boolean().optional(),
@@ -8786,6 +8790,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   LoopStopResponseSchema,
   DaemonUpdateProgressMessageSchema,
   DaemonUpdateResponseSchema,
+  HostsProbeResponseSchema,
 ]);
 
 export type SessionOutboundMessage = z.infer<typeof SessionOutboundMessageSchema>;

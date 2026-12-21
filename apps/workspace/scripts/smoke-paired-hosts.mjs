@@ -61,6 +61,7 @@ try {
   const { page, ticketCount } = await desktopOwner(context, endpoint, () => snapshot(viewer), view);
   let leaked = false;
   let routeRequests = 0;
+  const probeRequests = [];
   let observed = 0;
   let advertised;
   let registrationId;
@@ -77,6 +78,7 @@ try {
       scan(payload);
       const { message } = JSON.parse(payload);
       if (message?.type === "hosts.list.request" && message.observe === true) observed++;
+      if (message?.type === "hosts.probe.request") probeRequests.push(message.registrationId);
       if (message?.type?.startsWith("hosts.route.") || message?.type?.startsWith("hosts.link.")) {
         routeRequests++;
       }
@@ -90,7 +92,11 @@ try {
       }
       if (message?.type === "status" && message.payload?.status === "server_info") {
         const features = message.payload.features;
-        advertised = { paired: features?.pilsnerPairedHosts === true, full: features?.connectedHosts === true };
+        advertised = {
+          paired: features?.pilsnerPairedHosts === true,
+          probe: features?.pilsnerPairedHostProbe === true,
+          full: features?.connectedHosts === true,
+        };
       }
     });
   });
@@ -101,11 +107,25 @@ try {
   const row = card.getByTestId("devices-outbound-host-" + registrationId);
   await expect(row).toContainText("Assembly fixture", { timeout: 20000 });
   await expect(row).toContainText("Paired host (on demand)");
-  assert.deepEqual(advertised, { paired: true, full: false });
+  assert.deepEqual(advertised, { paired: true, probe: true, full: false });
   assert.ok(ticketCount() > 0 && observed > 0);
-  // Opening settings should not contact the peer. Explicit CLI status still can.
+  // Merely opening the Devices view or expanding the row must not contact the peer.
   assert.equal(routeRequests, 0);
-  assert.equal(view("host", "status", added.id).serverId, snapshot(peer).serverId);
+  assert.deepEqual(probeRequests, []);
+  await row.getByTestId("devices-outbound-host-" + registrationId + "-toggle").click();
+  const check = page.getByRole("button", { name: "Check connection", exact: true });
+  await expect(check).toBeVisible();
+  assert.deepEqual(probeRequests, []);
+  await check.click();
+  await expect(page.getByText("Reachable", { exact: true })).toBeVisible({ timeout: 25000 });
+  assert.deepEqual(probeRequests, [registrationId]);
+  await expect(row).toContainText("Paired host (on demand)");
+
+  remote("daemon", "stop");
+  await check.click();
+  await expect(page.getByText("Could not connect", { exact: true })).toBeVisible({ timeout: 25000 });
+  await expect(page.getByText("Reachable", { exact: true })).toHaveCount(0);
+  assert.deepEqual(probeRequests, [registrationId, registrationId]);
 
   view("host", "update", added.id, "--label", "Renamed fixture");
   await expect(row).toContainText("Renamed fixture", { timeout: 15000 });
@@ -120,7 +140,7 @@ try {
   assert.equal(routeRequests, 0);
   assert.deepEqual([...sockets], ["ws://" + endpoint.listen + "/ws"]);
   assert.deepEqual(errors, []);
-  console.log("PASS: Chromium Devices observed a private saved pairing, CLI rename and removal without routing.");
+  console.log("PASS: Chromium Devices checked a private saved pairing on demand, then observed rename and removal without routing.");
 } finally {
   try {
     await browser?.close();

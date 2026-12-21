@@ -4,11 +4,12 @@ import { DaemonClient } from "../daemon-client.js";
 import type { DaemonTransportFactory } from "../daemon-client-transport-types.js";
 import type { OwnedSubscription } from "../connection/index.js";
 import type { PaseoApi, createPaseoApi } from "../index.js";
-import type { HostAdd, HostUpdate, HostSummary, HostDirectory } from "@getpaseo/protocol/hosts";
+import type { HostAdd, HostUpdate, HostSummary, HostDirectory, HostProbeResult } from "@getpaseo/protocol/hosts";
 
 export interface PaseoHostActions {
   list(): Promise<HostDirectory>;
   observe(): OwnedSubscription<HostDirectory>;
+  probePairedHost(registrationId: string): Promise<HostProbeResult>;
   add(input: HostAdd): Promise<HostSummary>;
   update(registrationId: string, patch: HostUpdate): Promise<HostSummary>;
   remove(registrationId: string): Promise<void>;
@@ -167,6 +168,10 @@ export function createHostActions(
       return origin.listHosts();
     },
     observe: () => owner.own(() => origin.observeHosts()),
+    probePairedHost: async (registrationId) => {
+      assertActive();
+      return origin.probePairedHost(registrationId, owner.signal);
+    },
     add: (input) => {
       assertActive();
       return origin.addHost(input);

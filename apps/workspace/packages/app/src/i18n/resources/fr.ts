@@ -2214,6 +2214,12 @@ export const fr: TranslationResources = {
       unnamed: "Hôte connecté",
       routedCount: "{{count}} routées",
       routedSession: "Session routée",
+      probe: "Vérifier la connexion",
+      probeStatus: {
+        checking: "Vérification…",
+        reachable: "Accessible",
+        failed: "Connexion impossible",
+      },
     },
     scopes: {
       fullAccess: "Accès complet",

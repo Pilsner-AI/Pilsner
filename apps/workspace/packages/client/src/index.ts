@@ -5,7 +5,7 @@ import { parentAddressLabels } from "@getpaseo/protocol/agent-labels";
 export type { AgentAddress } from "@getpaseo/protocol/addresses";
 import { createHostActions, type PaseoHostActions } from "./hosts/index.js";
 export type { PaseoHostActions } from "./hosts/index.js";
-export type { HostAdd, HostUpdate, HostSummary, HostDirectory } from "@getpaseo/protocol/hosts";
+export type { HostAdd, HostUpdate, HostSummary, HostDirectory, HostProbeResult } from "@getpaseo/protocol/hosts";
 export type {
   DaemonClientsSnapshot,
   DaemonSessionSummary,

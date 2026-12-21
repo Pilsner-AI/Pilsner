@@ -12249,6 +12249,7 @@ test("paired host peers expose the saved directory and reject unsupported operat
   await removing;
 
   const frameCount = mock.sent.length;
+  await expect(api.hosts.probePairedHost("fixture")).rejects.toMatchObject({ code: "unsupported_capability" });
   await expect(api.hosts.add({ connection: "fixture" })).rejects.toMatchObject({ code: "unsupported_capability" });
   await expect(api.hosts.update("fixture", { connection: "changed" })).rejects.toMatchObject({ code: "unsupported_capability" });
   await expect(api.hosts.update("fixture", { replaceIdentity: true })).rejects.toMatchObject({ code: "unsupported_capability" });
@@ -12267,6 +12268,42 @@ test("paired host peers expose the saved directory and reject unsupported operat
   );
   reply("subscription.release.response", { subscriptionId: "paired-observation" });
   await releasing;
+  await api.dispose();
+});
+
+test("paired host checks correlate both identities and send no route request", async () => {
+  const mock = createMockTransport();
+  const client = new DaemonClient({
+    url: "ws://origin",
+    clientId: "paired-host-probe",
+    transportFactory: () => mock.transport,
+    reconnect: { enabled: false },
+    logger: createMockLogger(),
+  });
+  clients.push(client);
+  const connecting = client.connect();
+  mock.triggerOpen({ features: { pilsnerPairedHostProbe: true } });
+  await connecting;
+  const api = createPaseoApi(client);
+  const start = mock.sent.length;
+  const called = vi.fn();
+  const probing = api.hosts.probePairedHost("reg_fixture").then(called);
+  const frame = parseSentFrame(mock.sent.at(-1));
+  expect(frame).toEqual({
+    type: "hosts.probe.request", requestId: expect.any(String), registrationId: "reg_fixture",
+  });
+  const reply = (requestId: string, registrationId: string, reachable: boolean) =>
+    mock.triggerMessage(wrapSessionMessage({
+      type: "hosts.probe.response", payload: { requestId, registrationId, reachable },
+    }));
+  reply("other-request", "reg_fixture", true);
+  reply(frame.requestId, "reg_repaired", true);
+  await Promise.resolve();
+  expect(called).not.toHaveBeenCalled();
+  reply(frame.requestId, "reg_fixture", false);
+  await probing;
+  expect(called).toHaveBeenCalledExactlyOnceWith({ registrationId: "reg_fixture", reachable: false });
+  expect(mock.sent).toHaveLength(start + 1);
   await api.dispose();
 });
 

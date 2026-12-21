@@ -2177,6 +2177,12 @@ export const ar: TranslationResources = {
       unnamed: "مضيف متصل",
       routedCount: "{{count}} موجّهة",
       routedSession: "جلسة موجّهة",
+      probe: "تحقق من الاتصال",
+      probeStatus: {
+        checking: "جارٍ التحقق…",
+        reachable: "يمكن الوصول إليه",
+        failed: "تعذر الاتصال",
+      },
     },
     scopes: {
       fullAccess: "وصول كامل",

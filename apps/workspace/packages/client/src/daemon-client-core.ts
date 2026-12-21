@@ -2368,6 +2368,29 @@ export class DaemonClientCore {
       })
     ).directory;
   }
+  async probePairedHost(
+    registrationId: string,
+    signal?: AbortSignal,
+  ): Promise<{ registrationId: string; reachable: boolean }> {
+    if (!this.isConnected || this.lastServerInfoMessage?.features?.pilsnerPairedHostProbe !== true) {
+      throw Object.assign(new Error("Paired host checks are unavailable"), {
+        code: this.isConnected ? "unsupported_capability" : "host_offline",
+      });
+    }
+    try {
+      return await this.sendCorrelatedSessionRequest({
+        message: { type: "hosts.probe.request", registrationId },
+        responseType: "hosts.probe.response",
+        signal,
+        selectPayload: (payload) =>
+          payload.registrationId === registrationId
+            ? { registrationId, reachable: payload.reachable }
+            : null,
+      });
+    } catch {
+      throw new Error("Could not check the paired host connection");
+    }
+  }
   observeHosts(): OwnedSubscription<HostDirectory> {
     this.requireConnectedHosts({ pairedDirectory: true });
     return this.owned.observe(async (accept) => {

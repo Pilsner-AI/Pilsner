@@ -46,6 +46,11 @@ export const HostsListRequestSchema = z.object({
   requestId: z.string(),
   observe: z.boolean().optional(),
 });
+export const HostsProbeRequestSchema = z.object({
+  type: z.literal("hosts.probe.request"),
+  requestId: z.string(),
+  registrationId: z.string(),
+});
 export const HostsAddRequestSchema = z.object({
   type: z.literal("hosts.add.request"),
   requestId: z.string(),
@@ -86,6 +91,15 @@ export const HostsListResponseSchema = z.object({
     directory: HostDirectorySchema,
     subscriptionId: z.string().optional(),
   }),
+});
+export const HostProbeResultSchema = z.object({
+  registrationId: z.string(),
+  reachable: z.boolean(),
+});
+export type HostProbeResult = z.infer<typeof HostProbeResultSchema>;
+export const HostsProbeResponseSchema = z.object({
+  type: z.literal("hosts.probe.response"),
+  payload: HostProbeResultSchema.extend({ requestId: z.string() }),
 });
 export const HostsChangedSchema = z.object({
   type: z.literal("hosts.changed"),

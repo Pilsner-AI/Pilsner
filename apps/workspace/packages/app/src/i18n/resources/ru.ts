@@ -2205,6 +2205,12 @@ export const ru: TranslationResources = {
       unnamed: "Подключённый хост",
       routedCount: "{{count}} маршр.",
       routedSession: "Маршрутизируемая сессия",
+      probe: "Проверить подключение",
+      probeStatus: {
+        checking: "Проверка…",
+        reachable: "Доступен",
+        failed: "Не удалось подключиться",
+      },
     },
     scopes: {
       fullAccess: "Полный доступ",

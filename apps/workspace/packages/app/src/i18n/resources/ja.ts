@@ -2181,6 +2181,12 @@ export const ja: TranslationResources = {
       unnamed: "接続されたホスト",
       routedCount: "{{count}} 件のルート",
       routedSession: "ルーティング済みセッション",
+      probe: "接続を確認",
+      probeStatus: {
+        checking: "確認中…",
+        reachable: "接続可能",
+        failed: "接続できませんでした",
+      },
     },
     scopes: {
       fullAccess: "フルアクセス",

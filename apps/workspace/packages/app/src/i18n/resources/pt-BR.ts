@@ -2200,6 +2200,12 @@ export const ptBR: TranslationResources = {
       unnamed: "Host conectado",
       routedCount: "{{count}} roteadas",
       routedSession: "Sessão roteada",
+      probe: "Verificar conexão",
+      probeStatus: {
+        checking: "Verificando…",
+        reachable: "Acessível",
+        failed: "Não foi possível conectar",
+      },
     },
     scopes: {
       fullAccess: "Acesso total",

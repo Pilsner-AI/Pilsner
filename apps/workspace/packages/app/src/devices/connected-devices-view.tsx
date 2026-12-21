@@ -1,5 +1,5 @@
 // Modified for Pilsner: host password access and owner Hub registration.
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native-unistyles";
@@ -10,6 +10,7 @@ import type {
 } from "@getpaseo/protocol/daemon-clients";
 import type { DaemonPermission } from "@getpaseo/protocol/messages";
 import type { HostDirectory, HostSummary } from "@getpaseo/protocol/hosts";
+import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import {
   SettingsCard,
   SettingsCollapsibleRow,
@@ -18,6 +19,7 @@ import {
   SettingsSection,
 } from "@/components/settings";
 import { StatusBadge } from "@/components/ui/status-badge";
+import { Button } from "@/components/ui/button";
 import { useHostRuntimeClient, useHostRuntimeSnapshot } from "@/runtime/host-runtime";
 import { useSessionStore, type DaemonServerInfo } from "@/stores/session-store";
 import {
@@ -283,7 +285,57 @@ function outboundHostStatusLabel(status: HostSummary["status"], t: TFunction): s
   }
 }
 
-function OutboundHostRow({ host, nowMs }: { host: HostSummary; nowMs: number }) {
+function PairedHostCheck({ client, registrationId }: { client: DaemonClient; registrationId: string }) {
+  const { t } = useTranslation();
+  const [status, setStatus] = useState<"checking" | "reachable" | "failed" | null>(null);
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => {
+    setStatus(null);
+    return () => {
+      request.current?.abort();
+      request.current = null;
+    };
+  }, [client, registrationId]);
+
+  const check = async () => {
+    if (request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setStatus("checking");
+    try {
+      const result = await client.probePairedHost(registrationId, controller.signal);
+      if (!controller.signal.aborted) setStatus(result.reachable ? "reachable" : "failed");
+    } catch {
+      if (!controller.signal.aborted) setStatus("failed");
+    } finally {
+      if (request.current === controller) request.current = null;
+    }
+  };
+  return (
+    <SettingsRow>
+      <View>
+        <Button variant="secondary" disabled={status === "checking"} onPress={() => void check()}>
+          {t("devices.hosts.probe")}
+        </Button>
+        {status ? (
+          <Text style={styles.nestedValue} accessibilityLiveRegion="polite">
+            {t(`devices.hosts.probeStatus.${status}`)}
+          </Text>
+        ) : null}
+      </View>
+    </SettingsRow>
+  );
+}
+
+function OutboundHostRow({
+  host,
+  nowMs,
+  probeClient,
+}: {
+  host: HostSummary;
+  nowMs: number;
+  probeClient: DaemonClient | null;
+}) {
   const { t } = useTranslation();
   const tone = outboundHostTone(host.status);
   const label = host.label ?? host.serverId ?? host.targetDescription;
@@ -308,6 +360,9 @@ function OutboundHostRow({ host, nowMs }: { host: HostSummary; nowMs: number }) 
       trailing={trailing}
       testID={`devices-outbound-host-${host.registrationId}`}
     >
+      {probeClient && host.enabled && host.source.id === "local-owner" ? (
+        <PairedHostCheck client={probeClient} registrationId={host.registrationId} />
+      ) : null}
       {host.permissions ? <AccessDetailRow permissions={host.permissions} t={t} /> : null}
       {host.error ? (
         <SettingsRow label={t("devices.details.error")}>
@@ -571,6 +626,7 @@ export function ConnectedDevicesView({ serverId }: { serverId: string }) {
   const { t } = useTranslation();
   const nowMs = useMinuteTick();
   const connectionStatus = useHostRuntimeSnapshot(serverId)?.connectionStatus;
+  const client = useHostRuntimeClient(serverId);
   const serverInfo = useSessionStore((state) => state.sessions[serverId]?.serverInfo ?? null);
 
   const isOnline = connectionStatus === "online";
@@ -613,6 +669,8 @@ export function ConnectedDevicesView({ serverId }: { serverId: string }) {
   }, [sessions]);
 
   const outboundHosts = outboundDirectory?.hosts ?? [];
+  const probeClient =
+    isOnline && canViewClients && serverInfo?.features?.pilsnerPairedHostProbe === true ? client : null;
   const hasConnectedHosts = inboundDaemons.length > 0 || outboundHosts.length > 0;
 
   return (
@@ -656,7 +714,12 @@ export function ConnectedDevicesView({ serverId }: { serverId: string }) {
               />
             ))}
             {outboundHosts.map((host) => (
-              <OutboundHostRow key={host.registrationId} host={host} nowMs={nowMs} />
+              <OutboundHostRow
+                key={host.registrationId}
+                host={host}
+                nowMs={nowMs}
+                probeClient={probeClient}
+              />
             ))}
           </SettingsCard>
         </SettingsSection>

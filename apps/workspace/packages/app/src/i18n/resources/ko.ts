@@ -2188,6 +2188,12 @@ export const ko: TranslationResources = {
       unnamed: "연결된 호스트",
       routedCount: "라우팅 {{count}}개",
       routedSession: "라우팅된 세션",
+      probe: "연결 확인",
+      probeStatus: {
+        checking: "확인 중…",
+        reachable: "연결 가능",
+        failed: "연결할 수 없음",
+      },
     },
     scopes: {
       fullAccess: "전체 권한",

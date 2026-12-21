@@ -2138,6 +2138,12 @@ export const zhCN: TranslationResources = {
       unnamed: "已连接的主机",
       routedCount: "{{count}} 个路由",
       routedSession: "路由会话",
+      probe: "检查连接",
+      probeStatus: {
+        checking: "正在检查…",
+        reachable: "可连接",
+        failed: "无法连接",
+      },
     },
     scopes: {
       fullAccess: "完全访问",

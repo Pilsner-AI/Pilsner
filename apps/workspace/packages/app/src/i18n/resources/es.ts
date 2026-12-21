@@ -2218,6 +2218,12 @@ export const es: TranslationResources = {
       unnamed: "Host conectado",
       routedCount: "{{count}} enrutadas",
       routedSession: "Sesión enrutada",
+      probe: "Comprobar conexión",
+      probeStatus: {
+        checking: "Comprobando…",
+        reachable: "Accesible",
+        failed: "No se pudo conectar",
+      },
     },
     scopes: {
       fullAccess: "Acceso completo",

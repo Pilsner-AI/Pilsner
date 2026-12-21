@@ -2193,6 +2193,12 @@ export const en = {
       unnamed: "Connected host",
       routedCount: "{{count}} routed",
       routedSession: "Routed session",
+      probe: "Check connection",
+      probeStatus: {
+        checking: "Checking…",
+        reachable: "Reachable",
+        failed: "Could not connect",
+      },
     },
     scopes: {
       fullAccess: "Full access",
