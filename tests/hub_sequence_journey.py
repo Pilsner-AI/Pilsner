@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise Hub sequences, conditions, output routing, and named values through real connectors."""
+"""Exercise Hub sequences, conditions, routes, and prompt expressions through real connectors."""
 import json
 import os
 from pathlib import Path
@@ -39,6 +39,13 @@ COMPUTED_ROUTE_SCHEMA = {
 }
 COMPUTED_PRODUCER = "Select the fixture agent for ${{ paseo.inputs.stage }}."
 COMPUTED_CONSUMER = "Run with ${{ values.chosen }} for ${{ paseo.inputs.stage }}."
+INLINE_PRODUCER = "Provide the label for the inline expression fixture."
+INLINE_OUTPUT = "generated label"
+INLINE_OVERRIDE = "literal:${{values.caption}}"
+INLINE_CONSUMER = (
+    "Selected: ${{ paseo.inputs.label ?? steps.producer.outputs.label }}\n"
+    "Badge: ${{ (paseo.inputs.stage == 'override' && values.caption) || 'from-output' }}"
+)
 
 
 def condition(expression):
@@ -56,7 +63,7 @@ def request(origin, path, token, body=None):
 
 
 def configure(cwd, count, *, structured=False, conditional=False, routed=False,
-              named_values=False, computed_route=False):
+              named_values=False, computed_route=False, inline_prompt=False):
     workflows = cwd / ".paseo/workflows"
     workflows.mkdir(parents=True, exist_ok=True)
     (cwd / ".paseo/hub.yml").write_text(json.dumps({
@@ -118,6 +125,15 @@ def configure(cwd, count, *, structured=False, conditional=False, routed=False,
                         output={"schema": COMPUTED_ROUTE_SCHEMA},
                         **{"if": condition("paseo.inputs.agent == null && paseo.inputs.stage != 'missing'")})
         steps[1].update(agent=condition("values.chosen"), prompt=COMPUTED_CONSUMER)
+    if inline_prompt:
+        workflow["inputs"] = {
+            "stage": {"type": "string", "required": True, "choices": ["produce", "override", "missing"]},
+            "label": {"type": "string"},
+        }
+        workflow["values"] = {"caption": condition("paseo.inputs.label ?? 'unused'")}
+        steps[0].update(id="producer", prompt=INLINE_PRODUCER, output={"schema": VALUE_SCHEMA},
+                        **{"if": condition("paseo.inputs.stage == 'produce'")})
+        steps[1]["prompt"] = INLINE_CONSUMER
     (workflows / "sequence.yml").write_text(json.dumps(workflow), encoding="utf-8")
 
 
@@ -142,6 +158,7 @@ def exercise(binary, root):
 
     prepared_turn, malformed_turn = (schema_turn(prompt, SCHEMA) for prompt in (prepared, malformed))
     value_producer_turn = schema_turn(VALUE_PREPARE, VALUE_SCHEMA)
+    inline_producer_turn = schema_turn(INLINE_PRODUCER, VALUE_SCHEMA)
     computed_turns = {
         stage: schema_turn(COMPUTED_PRODUCER.replace(condition("paseo.inputs.stage"), stage),
                            COMPUTED_ROUTE_SCHEMA)
@@ -167,6 +184,7 @@ def exercise(binary, root):
                               routed_turns["prod"]: json.dumps({"repo": REPO, "agent": "review"}),
                               routed_turns["alt"]: json.dumps({"repo": REPO, "agent": "prepare"}),
                               value_producer_turn: json.dumps({"label": VALUE_OUTPUT}),
+                              inline_producer_turn: json.dumps({"label": INLINE_OUTPUT}),
                               computed_turns["select"]: json.dumps({"agent": "review"}),
                               computed_turns["invalid"]: json.dumps({"agent": "outside"}),
                           }),
@@ -664,6 +682,79 @@ def exercise(binary, root):
                 poll()
                 assert journals() == computed_jobs and delivered() == expected_turns
             print("PASS: finite named values select the exact agent; invalid and missing routes release no job")
+
+            configure(cwd, 2, inline_prompt=True)
+            valid_workflow = workflow_file.read_text(encoding="utf-8")
+            for inactive_ref in ("paseo.inputs.unknown", "steps.producer.outputs.unknown"):
+                invalid = json.loads(valid_workflow)
+                invalid["steps"][1]["prompt"] = "Hidden: " + condition(f"'safe' ?? {inactive_ref}")
+                workflow_file.write_text(json.dumps(invalid), encoding="utf-8")
+                error = cli(*deploy_args, "--dry-run", fail=True, extra=config_env,
+                            context=f"reject inactive inline reference {inactive_ref}")
+                assert "Hub HTTP 422" in error, error
+            workflow_file.write_text(valid_workflow, encoding="utf-8")
+            assert cli(*deploy_args, "--dry-run", extra=config_env, context="inline prompt validation") == valid
+            inline = cli(*deploy_args, extra=config_env, context="inline prompt deploy")
+            assert inline["active"] and inline["version"] == 7 and inline["workflows"] == 1, inline
+
+            def inline_args(stage, label=None):
+                args = ("hub", "run", "sequence", "--project", "atlas", "--actor", "fixture",
+                        "--delivery-key", f"inline-{stage}", "--expected-version-id", inline["versionId"],
+                        "--input", f"stage={stage}")
+                return args if label is None else (*args, "--input", f"label={label}")
+
+            inline_jobs = computed_jobs
+            inline_results = []
+            for stage, supplied, label, badge in (
+                ("produce", None, INLINE_OUTPUT, "from-output"),
+                ("override", INLINE_OVERRIDE, INLINE_OVERRIDE, INLINE_OVERRIDE),
+            ):
+                args = inline_args(stage, supplied)
+                admitted_inline = cli(*args, extra=config_env, context=f"inline expression ({stage})")
+                assert admitted_inline["workflowStatus"] == "running", admitted_inline
+                assert cli(*args, extra=config_env) == admitted_inline
+                if stage == "produce":
+                    poll()
+                    producer_jobs = journals()
+                    producer, = producer_jobs.keys() - inline_jobs.keys()
+                    assert producer != admitted_inline["triggerRunId"]
+                    verify_agent(producer_jobs[producer], INLINE_PRODUCER, MODELS[0])
+                    inline_jobs = producer_jobs
+                    expected_turns.append(inline_producer_turn)
+                    assert delivered() == expected_turns and turns()[-1]["outputSchema"] == VALUE_SCHEMA
+                producer_status = "succeeded" if stage == "produce" else "skipped"
+                assert step_status(admitted_inline) == [("producer", producer_status), ("review", "active")]
+                poll()
+                consumer_jobs = journals()
+                consumer, = consumer_jobs.keys() - inline_jobs.keys()
+                assert consumer != admitted_inline["triggerRunId"]
+                prompt = f"Selected: {label}\nBadge: {badge}"
+                verify_agent(consumer_jobs[consumer], prompt, MODELS[1])
+                inline_jobs = consumer_jobs
+                expected_turns.append(prompt)
+                assert delivered() == expected_turns and "outputSchema" not in turns()[-1]
+                finished = {**admitted_inline, "workflowStatus": "succeeded"}
+                assert cli(*args, extra=config_env) == finished
+                assert step_status(finished) == [("producer", producer_status), ("review", "succeeded")]
+                inline_results.append((args, finished))
+
+            unavailable_args = inline_args("missing")
+            unavailable = cli(*unavailable_args, extra=config_env, context="inline expression missing output")
+            assert unavailable["workflowStatus"] == "failed", unavailable
+            assert step_status(unavailable) == [("producer", "skipped"), ("review", "failed")]
+            inline_results.append((unavailable_args, unavailable))
+            poll()
+            assert journals() == inline_jobs and delivered() == expected_turns
+
+            stop_hub(server)
+            server = start_hub(address, bootstrap, grants)
+            assert hub_address(server) == address
+            for args, result in inline_results:
+                assert cli(*args, extra=config_env) == result
+                poll()
+                assert journals() == inline_jobs and delivered() == expected_turns
+            print("PASS: inline prompt expressions resolve bounded fallbacks without expanding inserted text")
+
 
         finally:
             stop_hub(server)
