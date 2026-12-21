@@ -4459,6 +4459,8 @@ export const ServerInfoStatusPayloadSchema = z
         pilsnerHeartbeatSummaries: z.boolean().optional(),
         providersSnapshot: z.boolean().optional(),
         connectedHosts: z.boolean().optional(),
+        /** Saved pairing directory and metadata only; no host routing. */
+        pilsnerPairedHosts: z.boolean().optional(),
         hostMultiplexing: z.boolean().optional(),
         // COMPAT(usageSetting): added in v0.14, remove after 2027-05-01.
         usageSetting: z.boolean().optional(),

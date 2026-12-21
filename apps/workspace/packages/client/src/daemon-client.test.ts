@@ -19,6 +19,7 @@ import {
   type PluginClientBundleStore,
 } from "./daemon-client";
 import { createHostChannelTransport } from "./hosts/index.js";
+import { createPaseoApi } from "./index.js";
 import { CLIENT_CAPS } from "@getpaseo/protocol/client-capabilities";
 import { ChunkedTransport } from "@getpaseo/protocol/chunked-transport";
 import { BROWSER_AUTOMATION_COMMAND_NAMES } from "@getpaseo/protocol/browser-automation/rpc-schemas";
@@ -12197,6 +12198,109 @@ test("disposing a route before its deferred close does not reopen it on origin r
   await vi.advanceTimersByTimeAsync(0);
   expect(opened).not.toHaveBeenCalled();
   expect(closed).toHaveBeenCalledTimes(1);
+});
+
+test("paired host peers expose the saved directory and reject unsupported operations before sending", async () => {
+  const mock = createMockTransport();
+  const client = new DaemonClient({
+    url: "ws://origin",
+    clientId: "paired-host-directory",
+    transportFactory: () => mock.transport,
+    reconnect: { enabled: false },
+    logger: createMockLogger(),
+  });
+  clients.push(client);
+  const connecting = client.connect();
+  mock.triggerOpen({ features: { ownedSubscriptions: true, pilsnerPairedHosts: true } });
+  await connecting;
+
+  const api = createPaseoApi(client);
+  const directory = { self: { serverId: "srv_test_1", label: "Local" }, hosts: [] };
+  function reply(type: string, payload: Record<string, unknown> = {}) {
+    const { requestId } = parseSentFrame(mock.sent.at(-1));
+    mock.triggerMessage(wrapSessionMessage({ type, payload: { requestId, ...payload } }));
+  }
+  const listing = api.hosts.list();
+  expect(parseSentFrame(mock.sent.at(-1))).toMatchObject({ type: "hosts.list.request" });
+  reply("hosts.list.response", { directory });
+  await expect(listing).resolves.toEqual(directory);
+
+  const observing = api.hosts.observe();
+  await vi.waitFor(() =>
+    expect(parseSentFrame(mock.sent.at(-1))).toMatchObject({ type: "hosts.list.request", observe: true }),
+  );
+  reply("hosts.list.response", { directory, subscriptionId: "paired-observation" });
+  await expect(observing.ready).resolves.toMatchObject(directory);
+
+  const host = {
+    registrationId: "fixture", serverId: "srv_remote", label: "Updated",
+    source: { id: "fixture", key: "remote" }, metadata: {}, enabled: true, status: "offline",
+    targetDescription: "Paired host", lastOnlineAt: null, nextRetryAt: null, error: null,
+  };
+  const updating = api.hosts.update("fixture", { label: "Updated" });
+  expect(parseSentFrame(mock.sent.at(-1))).toMatchObject({
+    type: "hosts.update.request", registrationId: "fixture", patch: { label: "Updated" },
+  });
+  reply("hosts.update.response", { host });
+  await expect(updating).resolves.toMatchObject(host);
+  const removing = api.hosts.remove("fixture");
+  expect(parseSentFrame(mock.sent.at(-1))).toMatchObject({ type: "hosts.remove.request" });
+  reply("hosts.remove.response");
+  await removing;
+
+  const frameCount = mock.sent.length;
+  await expect(api.hosts.add({ connection: "fixture" })).rejects.toMatchObject({ code: "unsupported_capability" });
+  await expect(api.hosts.update("fixture", { connection: "changed" })).rejects.toMatchObject({ code: "unsupported_capability" });
+  await expect(api.hosts.update("fixture", { replaceIdentity: true })).rejects.toMatchObject({ code: "unsupported_capability" });
+  await expect(api.hosts.client("srv_remote")).rejects.toMatchObject({ code: "unsupported_capability" });
+  await expect(client.openHostRoute("srv_remote", "scope")).rejects.toMatchObject({ code: "unsupported_capability" });
+  await expect(client.openHostLink("scope")).rejects.toMatchObject({ code: "unsupported_capability" });
+  const self = await api.hosts.client(directory.self.serverId);
+  await self.dispose();
+  expect(mock.sent).toHaveLength(frameCount);
+
+  const releasing = observing.release();
+  await vi.waitFor(() =>
+    expect(parseSentFrame(mock.sent.at(-1))).toMatchObject({
+      type: "subscription.release.request", subscriptionId: "paired-observation",
+    }),
+  );
+  reply("subscription.release.response", { subscriptionId: "paired-observation" });
+  await releasing;
+  await api.dispose();
+});
+
+test("full connected hosts can still replace identity and open a remote route", async () => {
+  const mock = createMockTransport();
+  const client = new DaemonClient({
+    url: "ws://origin",
+    clientId: "full-host-directory",
+    transportFactory: () => mock.transport,
+    reconnect: { enabled: false },
+    logger: createMockLogger(),
+  });
+  clients.push(client);
+  const connecting = client.connect();
+  mock.triggerOpen({ features: { connectedHosts: true } });
+  await connecting;
+
+  const patch = { connection: "fixture", replaceIdentity: true };
+  const updating = client.updateHost("fixture", patch);
+  const update = parseSentFrame(mock.sent.at(-1));
+  expect(update).toMatchObject({ type: "hosts.update.request", patch });
+  mock.triggerMessage(wrapSessionMessage({
+    type: "rpc_error",
+    payload: { requestId: update.requestId, requestType: update.type, code: "fixture_checked", error: "Checked" },
+  }));
+  await expect(updating).rejects.toMatchObject({ code: "fixture_checked" });
+
+  const opening = client.openHostRoute("srv_remote", "scope");
+  const open = parseSentFrame(mock.sent.at(-1));
+  expect(open).toMatchObject({ type: "hosts.route.open.request", serverId: "srv_remote" });
+  mock.triggerMessage(wrapSessionMessage({
+    type: "hosts.route.open.response", payload: { requestId: open.requestId, routeId: "fixture-route" },
+  }));
+  await expect(opening).resolves.toBe("fixture-route");
 });
 
 describe("findWorkspace", () => {

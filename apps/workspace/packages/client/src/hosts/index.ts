@@ -181,8 +181,9 @@ export function createHostActions(
     },
     async client(serverId) {
       assertActive();
-      origin.requireConnectedHosts();
-      if (origin.getLastServerInfoMessage()?.serverId === serverId) {
+      const self = origin.getLastServerInfoMessage()?.serverId === serverId;
+      origin.requireConnectedHosts({ pairedDirectory: self });
+      if (self) {
         const api = owner.api(origin, { signal: owner.signal });
         const scope = owner.own(() => ({ release: () => api.dispose() }));
         return { ...api, dispose: () => scope.release() };

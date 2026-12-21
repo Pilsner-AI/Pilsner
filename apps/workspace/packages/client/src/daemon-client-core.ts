@@ -2346,19 +2346,21 @@ export class DaemonClientCore {
     if (this.pingProbe) this.pingProbe.receivedActivity = true;
   }
 
-  requireConnectedHosts(): void {
+  requireConnectedHosts(options?: { pairedDirectory?: boolean }): void {
     if (!this.isConnected)
       throw Object.assign(new Error("The managing daemon is offline"), {
         code: "host_offline",
         serverId: this.destinationServerId,
       });
-    if (this.lastServerInfoMessage?.features?.connectedHosts !== true)
-      throw Object.assign(new Error("Update the managing daemon to use connected hosts"), {
-        code: "unsupported_capability",
-      });
+    const features = this.lastServerInfoMessage?.features;
+    if (features?.connectedHosts === true) return;
+    if (options?.pairedDirectory && features?.pilsnerPairedHosts === true) return;
+    throw Object.assign(new Error("The managing daemon does not support this host operation"), {
+      code: "unsupported_capability",
+    });
   }
   async listHosts(): Promise<HostDirectory> {
-    this.requireConnectedHosts();
+    this.requireConnectedHosts({ pairedDirectory: true });
     return (
       await this.sendCorrelatedSessionRequest({
         message: { type: "hosts.list.request" },
@@ -2367,8 +2369,9 @@ export class DaemonClientCore {
     ).directory;
   }
   observeHosts(): OwnedSubscription<HostDirectory> {
-    this.requireConnectedHosts();
+    this.requireConnectedHosts({ pairedDirectory: true });
     return this.owned.observe(async (accept) => {
+      this.requireConnectedHosts({ pairedDirectory: true });
       const result = await this.sendCorrelatedSessionRequest({
         message: { type: "hosts.list.request", observe: true },
         responseType: "hosts.list.response",
@@ -2422,7 +2425,8 @@ export class DaemonClientCore {
     ).host;
   }
   async updateHost(registrationId: string, patch: HostUpdate) {
-    this.requireConnectedHosts();
+    const changesConnection = "connection" in patch || "replaceIdentity" in patch;
+    this.requireConnectedHosts({ pairedDirectory: !changesConnection });
     return (
       await this.sendCorrelatedSessionRequest({
         message: { type: "hosts.update.request", registrationId, patch },
@@ -2431,7 +2435,7 @@ export class DaemonClientCore {
     ).host;
   }
   async removeHost(registrationId: string): Promise<void> {
-    this.requireConnectedHosts();
+    this.requireConnectedHosts({ pairedDirectory: true });
     await this.sendCorrelatedSessionRequest({
       message: { type: "hosts.remove.request", registrationId },
       responseType: "hosts.remove.response",

@@ -576,7 +576,8 @@ export function ConnectedDevicesView({ serverId }: { serverId: string }) {
   const isOnline = connectionStatus === "online";
   // COMPAT(connectedClients): added in v0.19.0, remove gate after 2027-06-01.
   const supportsConnectedClients = serverInfo?.features?.connectedClients === true;
-  const supportsConnectedHosts = serverInfo?.features?.connectedHosts === true;
+  const supportsHostDirectory =
+    serverInfo?.features?.connectedHosts === true || serverInfo?.features?.pilsnerPairedHosts === true;
   const canViewClients =
     !serverInfo?.permissions || serverInfo.permissions.includes("access.manage");
 
@@ -584,7 +585,7 @@ export function ConnectedDevicesView({ serverId }: { serverId: string }) {
     serverId,
     isOnline && supportsConnectedClients && canViewClients,
   );
-  const outboundDirectory = useOutboundHosts(serverId, isOnline && supportsConnectedHosts);
+  const outboundDirectory = useOutboundHosts(serverId, isOnline && supportsHostDirectory);
 
   const sessions =
     clientsState.status === "ready" ? clientsState.snapshot.sessions : EMPTY_SESSIONS;
