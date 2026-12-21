@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import { fetchAgentTimelineOnce } from "./fetch-agent-timeline-once";
 import type { AgentStreamEventPayload } from "@getpaseo/protocol/messages";
 import type { AgentTimelineItem, ToolCallDetail } from "@getpaseo/protocol/agent-types";
 import {
@@ -1173,7 +1175,7 @@ describe("processTimelineResponse", () => {
     });
   });
 
-  it("does not duplicate a live row already covered by the bootstrap page", () => {
+  it("does not duplicate a live row already covered by a bounded bootstrap page", async () => {
     const live = processAgentStreamEvent({
       ...baseStreamInput,
       event: makeTimelineEvent("thinking", "reasoning"),
@@ -1183,20 +1185,45 @@ describe("processTimelineResponse", () => {
       hasAuthoritativeBaseline: false,
     });
 
+    const page = {
+      ...baseTimelineInput.payload,
+      requestId: "bounded-recovery",
+      agent: null,
+      direction: "tail" as const,
+      staleCursor: false,
+      gap: false,
+      startCursor: { epoch: "epoch-1", seq: 61 },
+      endCursor: { epoch: "epoch-1", seq: 100 },
+      entries: [
+        {
+          ...makeTimelineEntry(100, "thinking", "reasoning"),
+          sourceSeqRanges: [{ startSeq: 100, endSeq: 100 }],
+          collapsed: [],
+        },
+      ],
+      hasOlder: true,
+    } satisfies Awaited<ReturnType<DaemonClient["fetchAgentTimeline"]>>;
+    const client = {
+      fetchAgentTimeline: vi.fn<DaemonClient["fetchAgentTimeline"]>()
+        .mockRejectedValueOnce(new Error("Whole-turn timeline exceeds the row limit."))
+        .mockResolvedValueOnce(page),
+    };
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const payload = await fetchAgentTimelineOnce(client, "agent-1", {
+      direction: "tail",
+      projection: "projected",
+      wholeTurns: true,
+    }).finally(() => warning.mockRestore());
     const result = processTimelineResponse({
       ...baseTimelineInput,
       currentTail: live.tail,
       currentHead: live.head,
       isInitializing: true,
       hasActiveInitDeferred: true,
-      payload: {
-        ...baseTimelineInput.payload,
-        direction: "tail",
-        startCursor: { seq: 61 },
-        endCursor: { seq: 100 },
-        entries: [makeTimelineEntry(100, "thinking", "reasoning")],
-      },
+      payload,
     });
+    expect(result.cursor).toMatchObject({ startSeq: 61, endSeq: 100 });
+    expect(result.older).toBe("available");
 
     expect([...result.tail, ...result.head].filter((item) => item.kind === "thought")).toHaveLength(
       1,
