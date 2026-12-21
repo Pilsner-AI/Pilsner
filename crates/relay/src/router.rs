@@ -18,13 +18,19 @@ use std::{
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch};
+use tokio::{
+    sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch},
+    time::{Instant, MissedTickBehavior},
+};
 
 const MAX_FRAME: usize = 32 * 1024 * 1024 - 14;
 const MAX_PENDING: usize = 32;
 const MAX_PENDING_BYTES: usize = 2 * 1024 * 1024;
 const MAX_ROUTES: usize = 256;
 const MAX_PEERS: usize = 16;
+const ATTACH_NUDGE: Duration = Duration::from_secs(10);
+const ATTACH_GRACE: Duration = Duration::from_secs(5);
+const ATTACH_SWEEP: Duration = Duration::from_secs(1);
 
 type Pages = Arc<Mutex<HashMap<String, Session>>>;
 
@@ -75,6 +81,12 @@ struct Connection {
     clients: HashMap<u64, Peer>,
     pending: VecDeque<Arc<Frame>>,
     pending_bytes: usize,
+    attachment: Option<Attachment>,
+}
+
+enum Attachment {
+    NudgeAt(Instant),
+    ResetAt(Instant),
 }
 
 struct Frame {
@@ -177,6 +189,8 @@ async fn serve(mut socket: WebSocket, relay: Relay, route: Route, _permit: Owned
             .await;
         return;
     }
+    let mut attachments = tokio::time::interval_at(Instant::now() + ATTACH_SWEEP, ATTACH_SWEEP);
+    attachments.set_missed_tick_behavior(MissedTickBehavior::Skip);
     loop {
         tokio::select! {
             biased;
@@ -184,6 +198,9 @@ async fn serve(mut socket: WebSocket, relay: Relay, route: Route, _permit: Owned
                 let frame = { closing.borrow_and_update().clone() };
                 let _ = tokio::time::timeout(Duration::from_secs(2), socket.send(Message::Close(frame))).await;
                 break;
+            }
+            _ = attachments.tick(), if matches!(route, Route::Control(_)) => {
+                relay.heal_control(&route, peer.id, Instant::now());
             }
             inbound = socket.recv() => match inbound {
                 Some(Ok(Message::Text(text))) => relay.deliver(&route, &peer, Message::Text(text)),
@@ -210,6 +227,19 @@ fn control(peer: Option<&Peer>, value: serde_json::Value) {
             _memory: None,
         }));
     }
+}
+
+fn sync_control(session: &Session) {
+    let ids: Vec<_> = session
+        .connections
+        .iter()
+        .filter(|(_, connection)| !connection.clients.is_empty())
+        .map(|(id, _)| id)
+        .collect();
+    control(
+        session.server.as_ref(),
+        json!({"type":"sync","connectionIds":ids}),
+    );
 }
 
 fn replace(slot: &mut Option<Peer>, peer: &Peer) {
@@ -241,13 +271,14 @@ impl Relay {
             ),
             Route::Control(_) => {
                 replace(&mut session.server, peer);
-                let ids: Vec<_> = session
-                    .connections
-                    .iter()
-                    .filter(|(_, route)| !route.clients.is_empty())
-                    .map(|(id, _)| id)
-                    .collect();
-                control(Some(peer), json!({"type":"sync","connectionIds":ids}));
+                // The new control receives its own full attachment window.
+                let nudge = Instant::now() + ATTACH_NUDGE;
+                for connection in session.connections.values_mut() {
+                    if !connection.clients.is_empty() && connection.data.is_none() {
+                        connection.attachment = Some(Attachment::NudgeAt(nudge));
+                    }
+                }
+                sync_control(session);
             }
             Route::Data(_, id) => {
                 if session.connections.len() >= MAX_ROUTES && !session.connections.contains_key(id)
@@ -256,6 +287,7 @@ impl Relay {
                 }
                 let connection = session.connections.entry(id.clone()).or_default();
                 replace(&mut connection.data, peer);
+                connection.attachment = None;
                 while let Some(frame) = connection.pending.pop_front() {
                     if !peer.push(frame) {
                         break;
@@ -273,6 +305,10 @@ impl Relay {
                 if connection.clients.len() >= MAX_PEERS {
                     return false;
                 }
+                if connection.data.is_none() && connection.attachment.is_none() {
+                    connection.attachment =
+                        Some(Attachment::NudgeAt(Instant::now() + ATTACH_NUDGE));
+                }
                 connection.clients.insert(peer.id, peer.clone());
                 control(
                     session.server.as_ref(),
@@ -281,6 +317,33 @@ impl Relay {
             }
         }
         true
+    }
+
+    fn heal_control(&self, route: &Route, id: u64, now: Instant) {
+        let mut pages = self.pages.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(session) = pages.get_mut(route.session()) else {
+            return;
+        };
+        let Some(peer) = session.server.as_ref().filter(|peer| peer.id == id) else {
+            return;
+        };
+        let mut sync = false;
+        for connection in session.connections.values_mut() {
+            match connection.attachment {
+                Some(Attachment::ResetAt(deadline)) if now >= deadline => {
+                    peer.close(1011, "Control unresponsive");
+                    return;
+                }
+                Some(Attachment::NudgeAt(deadline)) if now >= deadline => {
+                    connection.attachment = Some(Attachment::ResetAt(now + ATTACH_GRACE));
+                    sync = true;
+                }
+                _ => (),
+            }
+        }
+        if sync {
+            sync_control(session);
+        }
     }
 
     fn deliver(&self, route: &Route, source: &Peer, message: Message) {

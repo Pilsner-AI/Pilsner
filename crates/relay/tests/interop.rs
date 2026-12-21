@@ -204,3 +204,122 @@ fn accepts_original_paseo_noise_vectors_when_supplied() {
         }
     }
 }
+
+async fn control_for(endpoint: &str) -> Ws {
+    connect(format!("{endpoint}?v=2&role=server&serverId=healing")).await
+}
+
+async fn route_for(endpoint: &str, role: &str) -> Ws {
+    connect(format!(
+        "{endpoint}?v=2&role={role}&serverId=healing&connectionId=route"
+    ))
+    .await
+}
+
+async fn control_message(socket: &mut Ws, budget: Duration) -> Value {
+    let frame = tokio::time::timeout(budget, socket.next())
+        .await
+        .expect("expected a v2 control notification")
+        .unwrap()
+        .unwrap();
+    serde_json::from_str(frame.to_text().unwrap()).unwrap()
+}
+
+async fn close_code(socket: &mut Ws, budget: Duration) -> u16 {
+    let frame = tokio::time::timeout(budget, socket.next())
+        .await
+        .expect("expected v2 socket closure")
+        .unwrap()
+        .unwrap();
+    let Message::Close(Some(close)) = frame else {
+        panic!("expected a close frame");
+    };
+    close.code.into()
+}
+
+#[tokio::test]
+async fn v2_reconnects_stalled_control_without_losing_its_waiting_client() {
+    use serde_json::json;
+
+    let (endpoint, relay) = relay().await;
+    let mut control = control_for(&endpoint).await;
+    assert_eq!(
+        text(&mut control).await,
+        json!({"type":"sync","connectionIds":[]})
+    );
+    let mut client = route_for(&endpoint, "client").await;
+    assert_eq!(
+        text(&mut control).await,
+        json!({"type":"connected","connectionId":"route"})
+    );
+    let pending = Message::Binary(vec![0, 255, 1].into());
+    client.send(pending.clone()).await.unwrap();
+    let sync = json!({"type":"sync","connectionIds":["route"]});
+    assert_eq!(
+        control_message(&mut control, Duration::from_secs(13)).await,
+        sync
+    );
+    assert_eq!(close_code(&mut control, Duration::from_secs(8)).await, 1011);
+
+    let mut replacement = control_for(&endpoint).await;
+    assert_eq!(text(&mut replacement).await, sync);
+    let mut data = route_for(&endpoint, "server").await;
+    assert_eq!(recv(&mut data).await, pending);
+    let reply = Message::Text("restored".into());
+    data.send(reply.clone()).await.unwrap();
+    assert_eq!(recv(&mut client).await, reply);
+
+    client.close(None).await.unwrap();
+    assert_eq!(close_code(&mut data, Duration::from_secs(3)).await, 1001);
+    assert_eq!(
+        text(&mut replacement).await,
+        json!({"type":"disconnected","connectionId":"route"})
+    );
+    let mut next = control_for(&endpoint).await;
+    assert_eq!(
+        text(&mut next).await,
+        json!({"type":"sync","connectionIds":[]})
+    );
+    relay.abort();
+}
+
+#[tokio::test]
+async fn v2_a_replaced_control_does_not_inherit_the_previous_reset_deadline() {
+    use serde_json::json;
+
+    let (endpoint, relay) = relay().await;
+    let mut old = control_for(&endpoint).await;
+    assert_eq!(text(&mut old).await["type"], "sync");
+    let mut client = route_for(&endpoint, "client").await;
+    assert_eq!(text(&mut old).await["type"], "connected");
+    assert_eq!(
+        control_message(&mut old, Duration::from_secs(13)).await["type"],
+        "sync"
+    );
+
+    let mut replacement = control_for(&endpoint).await;
+    assert_eq!(
+        text(&mut replacement).await,
+        json!({"type":"sync","connectionIds":["route"]})
+    );
+    assert_eq!(close_code(&mut old, Duration::from_secs(3)).await, 1008);
+    // Pass the old reset deadline while the route still has no data socket.
+    tokio::time::sleep(Duration::from_secs(7)).await;
+    replacement
+        .send(Message::Text(r#"{"type":"ping"}"#.into()))
+        .await
+        .unwrap();
+    assert_eq!(text(&mut replacement).await["type"], "pong");
+
+    let mut data = route_for(&endpoint, "server").await;
+    let reply = Message::Text("attached in replacement window".into());
+    data.send(reply.clone()).await.unwrap();
+    assert_eq!(recv(&mut client).await, reply);
+    // The replacement's nudge would now have been due if data had not arrived.
+    assert!(
+        tokio::time::timeout(Duration::from_secs(5), replacement.next())
+            .await
+            .is_err()
+    );
+    relay.abort();
+}
