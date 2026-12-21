@@ -5,6 +5,27 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+GitHub at 106bacf reported eight medium Dependabot alerts, zero high or
+critical, down from 32. The next scoped glob and minimatch changes at
+18e6424 (integrated as b0549a0) passed real Expo, Sucrase, Electron ASAR,
+oclif and ESLint consumer checks. The 53 renderer checks, app typecheck,
+production web export and Chromium passed (client-glob-50 logs). The
+Linux unpacked package matched all staged artifacts and 83 renderer
+files, and passed restart, dispatch, draft recovery and profile isolation
+in Xvfb (desktop-glob-50 logs). No production sandbox or installer test.
+
+One SQLite sync fixture exceeded five seconds during concurrent builds.
+A clean rerun passed before edits. The fixture now uses the host WAL and
+NORMAL settings, reuses prepared statements and tracks sequence numbers
+without a full scan per write. All 473 tests including cold reopen, strict
+offline install and both matcher and archive consumers passed together
+(client-integrated-51-01.log). The timeout is unchanged.
+
+The first concurrent release rehearsal passed 2,093 exact synthetic turns,
+2,133 authenticated connections and 559 receipt replays over two restarts.
+See [performance](performance.md) for sample boundaries and high turn latency.
+The long stability gate remains open.
+
 Checkout status passed the 0.20.1 and 0.21.3 SDKs with a local repository,
 a stored worktree base, diverged branch names, an upstream removed from
 the cache, disabled remote actions and a redacted origin. Neither status

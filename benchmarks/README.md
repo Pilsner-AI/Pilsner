@@ -1,5 +1,28 @@
 # Linux host benchmark
 
+## Durable agent workload
+
+Build a locked release CLI from a clean revision. On Linux, run in the
+offline launcher with a new SSD evidence file and the revision of the
+binary. Use the harness from 196813f or later:
+
+    python3 -B benchmarks/host_soak.py /path/to/release/pilsner \
+      --revision REV --output /path/to/new-report.jsonl \
+      --duration 180 --concurrency 20 --restarts 2 \
+      --sample-interval 5 --pause-ms 900 --replay-every 4
+
+The duration counts active seconds across epochs. Each independent worker
+authenticates, pings and sends numbered prompts to a synthetic provider.
+The harness replays operation keys within an epoch and across graceful
+restarts, checks the host identity and final agent states, then checks
+the complete ordered provider log and SQLite integrity. A passing report
+must end with `complete` and `outcome: pass`. Samples cover only the daemon
+PID. Timings for turns and replays include starting the CLI. Quantiles
+are histogram upper bounds. Use a sample interval of at least nine
+seconds for 24 hours (10,000 load samples maximum).
+
+## Browser and terminal latency
+
 For browser latency, build the same locked release CLI and terminal worker
 as below, run `npm --prefix apps/workspace ci` and
 `npm --prefix apps/workspace run build:web`, then run:

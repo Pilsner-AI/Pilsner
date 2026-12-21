@@ -208,9 +208,16 @@ requires tar ^7.5.7. Even the builder 27 alpha uses @electron/rebuild
 latest 7.x at that check. On 2026-12-21 the stable parent packages still
 did not select tar 8. Graph f89f564 uses parent-specific overrides; the
 three archive consumers, native addon, packaged Linux desktop, SDK and
-browser passed. Recheck remote alerts and native macOS/Windows packages.
-EAS 28.5 still uses the removed default export of ts-deepmerge. Keep the
-EAS major change separate until its project template consumer works.
+browser passed. At 106bacf, eight medium alerts remained: glob (3),
+minimatch (2), ts-deepmerge, GLib and RSA. Recheck the matcher changes
+at b0549a0 on GitHub and qualify native macOS/Windows packages.
+EAS 28.5 still imports the default export removed in ts-deepmerge 8.
+Resolve its project template consumer before changing major versions.
+The GPUI native menu path through muda 0.15.3 resolves GTK 0.18 and
+GLib 0.18.5 in its lockfile, even though the Linux tray uses a separate
+backend. Qualify a menu upgrade on its target platforms. OpenID Connect
+4.1.0 requires RSA ^0.9.2. The independent SAML RSA 0.10 dependency
+cannot replace this requirement.
 
 CLI schedules: compare human-readable output and errors across versions;
 exercise real remote installations with legacy hosts. The synthetic SSH

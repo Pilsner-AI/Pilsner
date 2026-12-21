@@ -8,6 +8,25 @@ disk activity and main-thread utilization. Check output completeness before
 interpreting latency. Use deterministic local streams to exclude model latency;
 report authenticated vendor runs separately.
 
+## Concurrent agent recovery
+
+The December 21 rehearsal used release CLI 7cacdb4 with the host soak
+harness from 196813f. Twenty synthetic agents ran for 180 active seconds,
+with two graceful restarts, a 900 ms pause and a replay every fourth turn.
+All 2,093 provider turns were unique and ordered. The harness authenticated
+2,133 connections, checked 519 same-epoch and 40 post-restart receipts,
+and finished with zero errors and a clean SQLite integrity check.
+
+The 42 daemon samples ranged from 29,208 to 39,916 KiB RSS and 14 to 39
+file descriptors. These exclude CLI and provider processes. The p95
+histogram upper bounds were 2 ms for ping, 8 ms for reconnect and 5,000 ms
+for a turn. The longest turn took 9,950 ms and a same-epoch replay took
+9,874 ms. Both include a new CLI process. Investigate the delay with
+isolated runs before attributing it to the provider, database or host.
+This rehearsal does not establish 24-hour stability or rendered latency.
+Evidence: host-soak-49-release-20-01.jsonl. See the
+[workload instructions](../benchmarks/README.md).
+
 ## Native session lookup
 
 An isolated SQLite 3.46.1 experiment on December 16 used an in-memory
