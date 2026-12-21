@@ -99,13 +99,12 @@ impl Host {
             current.tunnels.close_workspace(id).await;
         }
         let changed = next.password_file != current.password_file
-            || next.file_revision != *self.password_sessions.borrow()
+            || self.password_sessions.changed(&next.file_revision)
             || next.password_verifier != current.password_verifier;
         *current = next;
         let disconnected = if changed {
-            let count = self.password_sessions.receiver_count();
-            self.password_sessions
-                .send_replace(current.file_revision.clone());
+            let count = self.password_sessions.revoke(current.file_revision.clone());
+            let _ = self.events.send(json!({"passwordChanged":true}));
             count
         } else {
             0

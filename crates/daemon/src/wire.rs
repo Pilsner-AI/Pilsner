@@ -22,6 +22,7 @@ mod legacy_worktrees;
 mod local_merge;
 pub(super) mod managed;
 mod onboarding;
+mod password_management;
 mod project_clone;
 mod project_config;
 mod project_icons;
@@ -187,6 +188,8 @@ async fn send(ws: &mut WebSocket, frame: Value) -> Result<()> {
     Ok(())
 }
 struct Admission {
+    server_info: Value,
+    password_socket: Option<Arc<()>>,
     capabilities: Value,
     origin: Origin,
     identity: Option<String>,
@@ -389,11 +392,22 @@ async fn authenticate(
         "dictation":{"enabled":dictation,"reason":if dictation {""} else {"Dictation is not configured"}},
         "voice":{"enabled":voice_input,"reason":if voice_input {""} else {"Live voice conversations are not configured"}}
     }});
-    let info = json!({"status":"server_info","protocolVersion":1,"serverId":host.server_id,
+    let password_socket = password_lease
+        .as_ref()
+        .map(|lease| host.password_sessions.register(lease))
+        .transpose()?;
+    let mut info = json!({"status":"server_info","protocolVersion":1,"serverId":host.server_id,
         "hostname":"Pilsner","version":env!("CARGO_PKG_VERSION"),"localCredentialAuth":local,
         "passwordConfigured":configured,"capabilities":capabilities,"features":features});
-    send(ws, session_frame("status", info)).await?;
+    let actor = access::Principal {
+        origin,
+        session: session.as_deref().map(Into::into),
+    };
+    password_management::update_info(host, &actor, &mut info).await;
+    send(ws, session_frame("status", info.clone())).await?;
     Ok(Admission {
+        server_info: info,
+        password_socket,
         capabilities: hello["capabilities"].clone(),
         origin,
         identity: session,
@@ -1014,6 +1028,8 @@ pub(super) async fn session(
         return;
     }
     let Ok(Admission {
+        mut server_info,
+        password_socket: _password_socket,
         capabilities,
         origin,
         identity,
@@ -1174,6 +1190,16 @@ pub(super) async fn session(
             },
             next=updates.recv()=>{
                 let Ok(ev)=next else{break};
+                if ev["passwordChanged"] == true {
+                    if subs.listeners("status.server_info").next().is_some(){
+                        if authorized("connect",&Value::Null).is_err(){break;}
+                        password_management::update_info(&h,&principal,&mut server_info).await;
+                        for sub in subs.listeners("status.server_info") {
+                            if subscriptions::deliver(&mut ws,session_frame("status",server_info.clone()),sub).await.is_err(){return;}
+                        }
+                    }
+                    continue;
+                }
                 if let Some(workspaces)=ev["workspaceHeartbeatsChanged"].as_array() {
                     if subs.directories.watches(false) {
                         for id in workspaces.iter().filter_map(Value::as_str) {
@@ -1560,6 +1586,11 @@ pub(super) async fn session(
                                         (request,reply)
                                     });
                                 }
+                                continue;
+                            }
+                            Some(password_management::REQUEST) => {
+                                if let Some(frame)=password_management::start(&mut reloads,&h,&principal,m,text.len())
+                                    && send(&mut ws,frame).await.is_err(){break;}
                                 continue;
                             }
                             Some("daemon.config.reload.request") => {

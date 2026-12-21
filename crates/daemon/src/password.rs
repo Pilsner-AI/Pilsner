@@ -33,13 +33,14 @@ impl TryFrom<String> for Verifier {
     }
 }
 
+pub(super) fn valid(password: &str) -> bool {
+    (12..=256).contains(&password.len())
+        && !password.chars().any(char::is_control)
+        && password.trim() == password
+}
+
 pub fn create_password_verifier(password: &str) -> Result<String> {
-    ensure!(
-        (12..=256).contains(&password.len())
-            && !password.chars().any(char::is_control)
-            && password.trim() == password,
-        "invalid daemon password"
-    );
+    ensure!(valid(password), "invalid daemon password");
     let mut record = [0; RECORD_LEN];
     let (salt, digest) = record.split_at_mut(SALT_LEN);
     SystemRandom::new()
@@ -59,7 +60,7 @@ pub fn create_password_verifier(password: &str) -> Result<String> {
 }
 
 impl Verifier {
-    fn check(&self, input: &str) -> bool {
+    pub(super) fn check(&self, input: &str) -> bool {
         let (salt, digest) = self.0.split_at(SALT_LEN);
         pbkdf2::verify(
             pbkdf2::PBKDF2_HMAC_SHA256,
@@ -74,6 +75,49 @@ impl Verifier {
 
 pub(super) type FileRevision = Option<Zeroizing<[u8; 32]>>;
 pub(super) type Lease = watch::Receiver<FileRevision>;
+
+// A lease is also cloned into jobs and download tickets. Only count authenticated
+// sockets when reporting a rotation; an old socket can finish closing later.
+pub(super) struct Sessions {
+    revision: watch::Sender<FileRevision>,
+    sockets: std::sync::Mutex<Arc<()>>,
+}
+
+impl Sessions {
+    pub fn new(initial: FileRevision) -> Self {
+        Self {
+            revision: watch::channel(initial).0,
+            sockets: Default::default(),
+        }
+    }
+
+    pub fn register(&self, lease: &Lease) -> Result<Arc<()>> {
+        let epoch = self.sockets.lock().unwrap();
+        ensure!(matches!(lease.has_changed(), Ok(false)), "password changed");
+        Ok(Arc::clone(&epoch))
+    }
+
+    pub fn changed(&self, value: &FileRevision) -> bool {
+        *self.revision.borrow() != *value
+    }
+
+    pub fn revoke(&self, value: FileRevision) -> usize {
+        let mut epoch = self.sockets.lock().unwrap();
+        let count = Arc::strong_count(&epoch) - 1;
+        *epoch = Arc::new(());
+        self.revision.send_replace(value);
+        count
+    }
+
+    fn file_login(&self, value: FileRevision) -> Lease {
+        let mut epoch = self.sockets.lock().unwrap();
+        if self.changed(&value) {
+            *epoch = Arc::new(());
+            self.revision.send_replace(value);
+        }
+        self.revision.subscribe()
+    }
+}
 
 pub(super) enum Upgrade {
     HelloOnly,
@@ -100,14 +144,7 @@ impl Host {
             }
             // Existing installations can rotate a file before asking for reload.
             let latest = Some(revision(&expected));
-            self.password_sessions.send_if_modified(|active| {
-                if *active == latest {
-                    return false;
-                }
-                *active = latest;
-                true
-            });
-            return Some(self.password_sessions.subscribe());
+            return Some(self.password_sessions.file_login(latest));
         };
         drop(config);
         // A cancelled socket must not release the CPU slot while hashing continues.
@@ -121,7 +158,7 @@ impl Host {
         .ok()??;
         let config = self.config.read().await;
         (config.password_verifier.as_ref() == Some(&verified))
-            .then(|| self.password_sessions.subscribe())
+            .then(|| self.password_sessions.revision.subscribe())
     }
 }
 

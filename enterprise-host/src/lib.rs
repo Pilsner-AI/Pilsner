@@ -495,7 +495,7 @@ fn classify(method: &str) -> Option<Action> {
         | "workspace.script.stop.request"
         | "write_project_config_request"
         | "start_workspace_script_request" => Action::WorkspaceSetup,
-        "reload" => Action::PolicyChange,
+        "reload" | "daemon.auth.password.set.request" => Action::PolicyChange,
         "file.upload.request"
         | "fs.file.write.request"
         | "file.write"
@@ -702,6 +702,10 @@ mod tests {
         ] {
             assert_eq!(classify(method), Some(Action::WorkspaceCreate), "{method}");
         }
+        assert_eq!(
+            classify("daemon.auth.password.set.request"),
+            Some(Action::PolicyChange)
+        );
         assert_eq!(classify("agent.close"), Some(Action::AgentCancel));
         assert_eq!(classify("resume_agent_request"), Some(Action::AgentResume));
         assert_eq!(classify("stash_save_request"), Some(Action::GitChange));
