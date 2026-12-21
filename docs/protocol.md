@@ -342,6 +342,43 @@ trustedWorkspaces setting can authorize a configured command. Stopping a
 script preserves replay and exit status in the terminal worker. See
 workspace-config.md and terminal-scripts.md.
 
+On hosts with `pilsnerScriptTunnelPicker`, send both `workspaceId` and
+`scriptName` on `tunnel.providers.list.request` to select an exact running
+service. Omit both for the legacy list of eligible services. The picker
+does not accept a host or port. An empty list means no approved profile
+matches the live listener and the caller's current permissions.
+
+On hosts with `creationLifecycle`, send an `idempotencyKey` on
+`workspace.create.request` or `agent.create.request`. A caller can select
+a workspace ID (`wks_` followed by 16 lowercase hex digits) or an agent ID
+(canonical lowercase UUID). Omit the ID for host allocation. Reuse the
+original body and key on retry; only `requestId` and `subscribe` may change.
+The completion reply includes `creation`, the committed receipt, and the
+usual top-level resource fields. The latter can reflect later agent edits.
+
+Use `subscribe:true` on creation for progress, or send
+`creation.subscribe.request` with `kind` (`workspace` or `agent`) and
+`idempotencyKey` to recover a snapshot and subscribe on a new socket.
+Use `subscribe:false` on the latter for one read. A missing key returns
+a null snapshot. Release an observation with `subscription.release.request`.
+Apply only newer revisions of `workspace.create.update` or
+`agent.create.update` for the matching kind and key.
+
+An accepted creation belongs to the host even after disconnection. The host
+allows four pending creates per socket and sixteen across sockets. Progress
+can include `workspace_ready`, `agent_ready` and `prompt_started`, followed
+by `completed` or `failed`. Only the matching initial runtime turn can
+confirm prompt startup. A failed launch can leave a saved agent; inspect
+`failedStage` and the returned IDs. If `outcomeUnknown` is true, reconcile
+the resources and queue before starting any new operation.
+
+When `pilsnerPairingInvitations` is advertised, the local owner may request
+`daemon.get_pairing_offer.request` with a fresh request ID and no options.
+The response uses the legacy `url` field for an opaque `pilsner-invite-v1.`
+invitation, not a browser address. The QR field is null. A disabled relay
+returns `relayEnabled:false` and no invitation. Check `error` before
+interpreting the relay state. Use `pilsner host add -` to redeem via stdin.
+
 Native actions use message type pilsner.request, action, args, requestId and
 idempotencyKey. An accepted reply uses pilsner.response and payload.result.
 Use the same key with the same inputs after an ambiguous creation result. The

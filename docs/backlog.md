@@ -40,8 +40,8 @@ Worktrees and resume: qualify native installation paths. The legacy worktree
 routes cover local Git and approved HTTPS change requests. Qualify live forge
 access, other remotes, naming assistance and safe explicit removal. Verify real provider
 handles and supported resume settings; unknown sessions require import.
-At fe212c3 four medium alerts remain: callback-based glob 6/7, ts-deepmerge,
-GLib and RSA. PR 68 supersedes 67; verify overlapping native and protocol
+At bacdde0 three medium alerts remain: callback-based glob 6/7, GLib and
+RSA. PR 69 supersedes 68; verify overlapping native and protocol
 changes in compatible groups. Expo clipboard and localization PRs 41 and
 40 pass their CI runs but still need coordinated native Expo qualification.
 
@@ -148,9 +148,9 @@ reference hardware. Verify native clients and very large paginated fallbacks.
 
 Daemon configuration: check non-Unix edits and native installer sandboxing.
 Script tunnels: qualify real Cloudflare Tunnel and Tailscale Funnel hosts,
-across Linux kernels and through service restart. General exposure lifecycle,
-target-scoped picker filtering in the app and non-Linux ownership checks
-remain separate work. The inventory now includes the nine dedicated
+across Linux kernels and through service restart. The target-scoped picker passed with two live
+services and synthetic forwarding. General exposure lifecycle and non-Linux
+ownership checks remain open. The inventory now includes the nine dedicated
 tunnel messages in the frozen protocol module.
 
 The Unix password command uses a private terminal and Pilsner verifier;
@@ -237,8 +237,11 @@ three archive consumers, native addon, packaged Linux desktop, SDK and
 browser passed. At 106bacf, eight medium alerts remained: glob (3),
 minimatch (2), ts-deepmerge, GLib and RSA. Recheck the matcher changes
 at b0549a0 on GitHub and qualify native macOS/Windows packages.
-EAS 28.5 still imports the default export removed in ts-deepmerge 8.
-Resolve its project template consumer before changing major versions.
+EAS CLI 28.4 uses a narrow patch for the named merge export in
+ts-deepmerge 8. Recheck this on upgrade; 28.5 still expects the removed
+default export. Nine glob consumers need parent upgrades, including the
+Expo/Jest and Electron packaging chains. The current 14.x export is
+not callable like 6.x or 7.x. See glob-243-consumers.log.
 The GPUI native menu path through muda 0.15.3 resolves GTK 0.18 and
 GLib 0.18.5 in its lockfile, even though the Linux tray uses a separate
 backend. Qualify a menu upgrade on its target platforms. OpenID Connect

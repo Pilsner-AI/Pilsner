@@ -21,6 +21,10 @@ run these against the Rust CLI. The fixture verifies each checkout revision.
     node tests/diff_codec.mjs target/debug/pilsner apps/workspace PASEO_0201 PASEO_0213 --require-modern --require-history --require-stash --require-branches --require-base
     node tests/provider_catalog_codec.mjs target/debug/pilsner apps/workspace PASEO_0201 PASEO_0213
     python3 -B tests/password_management_journey.py target/debug/pilsner --sdk apps/workspace PASEO_0201 PASEO_0213
+    python3 -B tests/pairing_offer_journey.py target/debug/pilsner --sdk apps/workspace PASEO_0201 PASEO_0213
+    python3 -B tests/creation_journey.py target/debug/pilsner --sdk apps/workspace PASEO_0201 PASEO_0213
+    python3 -B tests/creation_disconnect_journey.py target/debug/pilsner
+    python3 -B tests/creation_upgrade.py PREVIOUS_SCHEMA_26_CLI target/debug/pilsner
     python3 -B tests/script_tunnel_journey.py target/debug/pilsner --sdk apps/workspace PASEO_0201 PASEO_0213
     python3 -B tests/editor_bridge_journey.py target/debug/pilsner --sdk apps/workspace PASEO_0201 PASEO_0213
     python3 -B tests/background_work_journey.py target/debug/pilsner --sdk apps/workspace PASEO_0201 PASEO_0213
@@ -74,6 +78,19 @@ Run `tests/onboard_cli_journey.py` and `tests/acp_owner_journey.py` with
 the built CLI to check new and existing homes and owner-only ACP settings.
 Pass `--delayed-receipt` after the binary to `tests/mcp_schedules_journey.py`
 to delay one response past the ordinary command deadline and check replay.
+
+The creation journeys use an isolated synthetic provider. They cover
+owned progress, losing the creator socket, duplicate requests, a crash
+during setup, and a disabled profile after agent registration. The upgrade
+fixture creates both a directory and a Git worktree with nested agents
+before switching binaries and replaying each request twice. Keep both
+CLIs available alongside their own terminal workers.
+
+Run `node apps/workspace/scripts/smoke-pairing-offer.mjs target/debug/pilsner`
+with the adjacent relay executable and a production web build. The test
+uses an isolated browser clipboard, explicit invitation generation and
+stdin redemption in a second home. This checks Pilsner invitations, not
+QR codes or legacy Paseo pairing links.
 
 The password settings smoke uses two Chromium pages with distinct one-use
 desktop tickets. Run `node apps/workspace/scripts/smoke-password-settings.mjs target/debug/pilsner`

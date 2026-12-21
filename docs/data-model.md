@@ -37,6 +37,20 @@ The host and migration crates share the following numbered schema transitions:
 | 24 | Partial index on native session IDs in session-start and provider-switch events. Includes retired references. Minimum reader 24. |
 | 25 | Forge receipts bind each graphical pull request change to its resolved target, plus the confirmed number and URL for creates. Minimum reader 25. |
 | 26 | Parent-bound native Codex children, independent epochs and retained rows, turn replay keys, tool summaries and current provider session lookup. Minimum reader 26. |
+| 27 | Graphical creation receipts, indexed resource references and deletion triggers. Minimum reader 27. |
+
+`wire_creations` binds each resource kind and idempotency key to a digest
+and the last committed public snapshot. It stores no copy of the request.
+The host claims the key before starting work. Each transition advances the
+revision once, checks that referenced records still exist and records the
+next unfinished stage. A terminal row has no unfinished stage. Deleting a
+resource removes its descriptor from the receipt without freeing the key.
+
+On restart the host marks unfinished requests failed with an unknown outcome
+and retains any committed IDs. A client can inspect the snapshot without
+repeating setup or sending the first prompt again. Pre-27 operations keep
+their original workspace, worktree and nested agent keys; the new receipt
+wraps those results when an old request is retried.
 
 A child is identified by a generated ID under a recorded parent. An explicit
 spawn binds its provider thread digest, root session digest, spawning tool

@@ -25,6 +25,14 @@ entry and completion separately from host and client delays. Quantiles
 are histogram upper bounds. Use a sample interval of at least nine
 seconds for 24 hours (10,000 load samples maximum).
 
+Use `--checkpoint-diagnostics` with a supporting host to record SQLite
+writer queue, writer work, passive checkpoint and high-water trim timing.
+The harness enables `PILSNER_CHECKPOINT_DIAGNOSTICS=1` on the disposable
+daemon and validates its aggregate histograms at each clean stop. The
+summaries have separate complete, incomplete, busy and error counts. They
+contain no SQL, paths, prompt text or per-request identifiers. The flag
+does not change the retention policy.
+
 ## Browser and terminal latency
 
 For browser latency, build the same locked release CLI and terminal worker

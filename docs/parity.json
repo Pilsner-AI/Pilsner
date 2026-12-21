@@ -12328,9 +12328,14 @@
     "capability": "creation.subscribe.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/creation_journey.py",
+      "tests/creation_codec.mjs",
+      "tests/creation_disconnect_journey.py",
+      "tests/creation_upgrade.py"
+    ]
   },
   {
     "id": "WIRE-4211A8B9F70B",
@@ -12460,9 +12465,12 @@
     "capability": "daemon.get_pairing_offer.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/pairing_offer_journey.py",
+      "tests/pairing_offer_codec.mjs"
+    ]
   },
   {
     "id": "WIRE-47BB97027247",
@@ -12784,9 +12792,12 @@
     "capability": "daemon.get_pairing_offer.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/pairing_offer_journey.py",
+      "tests/pairing_offer_codec.mjs"
+    ]
   },
   {
     "id": "WIRE-5546D0A99DB4",
@@ -12938,9 +12949,14 @@
     "capability": "agent.create.update",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/creation_journey.py",
+      "tests/creation_codec.mjs",
+      "tests/creation_disconnect_journey.py",
+      "tests/creation_upgrade.py"
+    ]
   },
   {
     "id": "WIRE-5884988AF516",
@@ -13266,9 +13282,14 @@
     "capability": "workspace.create.update",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/creation_journey.py",
+      "tests/creation_codec.mjs",
+      "tests/creation_disconnect_journey.py",
+      "tests/creation_upgrade.py"
+    ]
   },
   {
     "id": "WIRE-644E0BF34DC3",
@@ -16614,9 +16635,14 @@
     "capability": "creation.subscribe.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/creation_journey.py",
+      "tests/creation_codec.mjs",
+      "tests/creation_disconnect_journey.py",
+      "tests/creation_upgrade.py"
+    ]
   },
   {
     "id": "WIRE-EA44341BB438",

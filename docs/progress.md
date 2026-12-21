@@ -5,6 +5,42 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+The schema 27 host at a7430c6 passed both frozen clients for graphical
+creation progress, subscription release and replay. A disconnected creator
+and an in-flight duplicate produced one initial turn. Killing the host
+during setup left a durable unknown outcome; a disabled provider left the
+saved agent without a prompt-start event. The upgrade fixture replayed
+both schema 26 directory and Git worktree creations twice without repeating
+setup or either prompt. The earlier binary restored its pre-upgrade backup.
+See host-integrated-63-01.log. The two daemon policy tests, 32 storage tests,
+nine migration fixtures and strict Clippy passed (rust-integrated-63-01.log).
+The separate managed build passed six tests and strict Clippy
+(managed-integrated-63-01.log).
+
+The same host passed pairing issuance and redemption on both frozen SDKs,
+the relay and the desktop owner path. Chromium also exercised disabled
+relay handling, explicit generation and copying, read-only redemption in
+a separate home, replay rejection, screen closure and storage checks. The
+web build passed a clean strict offline installation of 2,361 packages,
+typechecking, 63 app tests, five tunnel client tests and four browser
+tests. Matching, neighboring, stopped and differently named services were
+checked using real listeners and a synthetic forwarder. The password,
+onboarding, attachment, upload and provider option contracts passed. See
+app-integrated-63-01.log, browser-integrated-63-01.log and
+host-integrated-63-01.log.
+
+GitHub run 50728479796 passed core, browser, managed host, Community and
+the overall check at bacdde0. Export 68 reproduced the nested worktree
+stack overflow fixed by 61dc345. Export 69 stopped in the heartbeat Stop
+fixture when the update preceded its reply. The test now requires exactly
+one of each in either order. Both orders passed in background-order-62-01.log.
+
+The second matched checkpoint comparison retained the current high-water
+policy. See performance.md for timing and limits. The 24-hour release
+workload at 5af5ee4 started at 05:03 UTC on December 21; its final result
+is pending (host-63-24h-01.jsonl). No native or live account qualification
+is implied by these synthetic workloads.
+
 Both pinned SDKs changed and cleared a local password and received scoped
 server-info updates. The existing CLI test passed offline and live edits,
 competing changes and restart (password-59-03.log). Two Chromium owner

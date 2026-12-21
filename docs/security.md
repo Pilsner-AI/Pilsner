@@ -40,6 +40,19 @@ as trusted code. Custom renderer URLs never receive the ticket bridge.
 On Unix, the helper marks inherited desktop descriptors close-on-exec
 before starting a daemon, so the host cannot retain desktop control sockets.
 
+Only a loopback owner session with current policy authority can generate a
+pairing invitation from the Devices screen. A shared password, a paired
+device or an organization login is insufficient. Issuance uses the running
+host's configured relay and identity. Each invitation grants read-only
+observation, expires after ten minutes and can be redeemed once. Treat it
+as a secret even though the compatibility field is called `url`. The screen
+keeps it in memory for explicit copy; closing the screen does not erase an
+already copied value from the operating system clipboard or revoke it.
+
+An idempotency key is not a resource grant. Creation observations and
+replays check the caller's current workspace and agent access. A socket
+disconnect releases observations but does not cancel accepted work.
+
 Native Codex import requires local owner authentication on a loopback host.
 The provider's saved working directory must match an active workspace,
 or an active registered project root when creating a workspace. Creation

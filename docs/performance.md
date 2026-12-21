@@ -82,6 +82,29 @@ settings are not hard file-size limits. The 24-hour gate remains open.
 Evidence: wal-bound-56-{baseline,candidate}-09min-01.jsonl and
 wal-bound-56-supervision.log.
 
+A second pair ran the same 540-second workload with fixed-size writer
+queue and checkpoint histograms. Both passed exact delivery, one restart,
+twenty restart replays and SQLite integrity. Times below are milliseconds;
+percentiles are histogram upper bounds. Neither run attempted a foreground
+trim, so these results do not attribute the difference to trimming.
+
+| Metric | Current policy 6fa6eb7 | SQLite reuse only a84493c |
+| --- | ---: | ---: |
+| Exact turns / same-epoch replays | 10,660 / 2,659 | 9,868 / 2,458 |
+| Peak sampled WAL, bytes | 10,551,352 | 91,492,872 |
+| Final sampled WAL, bytes | 8,388,608 | 8,388,608 |
+| PASSIVE complete / incomplete / busy | 1,308 / 5 / 0 | 1,034 / 6 / 2 |
+| Longest completed PASSIVE | 2,210 | 5,250 |
+| Writer queue p95 / p99 / max | 4 / 64 / 3,149 | 4 / 256 / 3,678 |
+| End-to-end turn p95 / max | 256 / 3,200 | 1,000 / 3,798 |
+
+Keep the existing high-water policy. The reuse-only candidate completed
+7.4% fewer turns and produced 32 samples at or above 16 MiB. Further
+experiments need to distinguish time inside the writer from time waiting
+on it and unrelated work on the same host. Evidence:
+wal-bound-56-matched-{diagnostics,reuse}-01.jsonl and
+wal-bound-56-matched-supervision-01.log.
+
 ## Native session lookup
 
 An isolated SQLite 3.46.1 experiment on December 16 used an in-memory
