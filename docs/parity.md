@@ -19,11 +19,13 @@ streaming, history or rewinds.
 ## Running contract checks
 
 Build the public client with `npm --prefix apps/workspace run build:client`.
-Run each of `tests/sdk_{agents,background,config,hosts,projects,providers,terminals}_journey.py`
+Run each of `tests/sdk_{agents,background,config,hosts,projects,providers,terminals,tool_policy,acp_policy}_journey.py`
 with the current CLI and `apps/workspace/packages/client/dist/index.js`.
 These use an isolated Rust host and synthetic credentials or providers.
-The provider fixture verifies explicit refusal of unsupported tool policies;
-it does not verify automatic approvals. The terminal fixture checks the
+The provider fixture verifies refusal on password connections. The two policy
+fixtures check owner-only Codex decisions, restart, unmatched questions and
+untrusted ACP display names. Native permission behavior on other providers
+still needs coverage. The terminal fixture checks the
 public handle and uses the internal client for resize and live bytes.
 The CLI allows terminal creation only inside the selected workspace.
 The host fixture requires a sibling pilsner-relay executable. The directory

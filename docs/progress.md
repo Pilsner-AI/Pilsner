@@ -5,6 +5,29 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+The a24a943 stability attempt failed after 175,764 completed turns. Eleven
+workers reported timeouts. It did not reach any planned restart or final
+integrity checks. See performance.md and host-72-24h-01.jsonl.
+
+The Rust tool-policy slice passed 208 storage, domain and provider tests,
+163 daemon and runtime tests and strict Clippy. Coverage includes a schema
+27 upgrade retaining the original prompt and receipt, an older upgrade from
+21, child denial without inherited approvals, restart, rejected malformed
+input before reservation, a password turn between owner turns, and two
+mid-session authorization changes. The SDK, CLI, MCP, backup, schedule and
+both pinned creation journeys passed. See policy-storage-89-02.log and
+policy-integrated-89-03.log. These are local fixtures. Native approval
+identification is limited to two Codex callbacks.
+
+In Chromium, Deny originally sent an unsupported note and left the ACP
+provider waiting (permission-browser-baseline-90.log). The Rust host now
+explicitly declares decision-only callbacks and the app omits that note.
+The peer received the expected reject-once, allow-once and cancel replies
+at 1380 and 390 px (permission-browser-candidate-90-01.log). Spoofed native
+and MCP display data never received automatic approval. The contract checks,
+1,211 protocol tests, 478 client tests, app type checking and web export
+passed (permissions-contract-90-01.log, permissions-web-90-01.log).
+
 The independent Community export at 84251015 passed 846 Rust tests (24
 ignored), all 124 offline journeys, 28 manifests and an exact set of 6,998
 files. See community-86-84251015.log. Later work is outside that snapshot.

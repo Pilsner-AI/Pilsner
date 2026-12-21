@@ -38,6 +38,15 @@ The host and migration crates share the following numbered schema transitions:
 | 25 | Forge receipts bind each graphical pull request change to its resolved target, plus the confirmed number and URL for creates. Minimum reader 25. |
 | 26 | Parent-bound native Codex children, independent epochs and retained rows, turn replay keys, tool summaries and current provider session lookup. Minimum reader 26. |
 | 27 | Graphical creation receipts, indexed resource references and deletion triggers. Minimum reader 27. |
+| 28 | Private provider-bound agent tool policies. Existing agents have no saved rules. Minimum reader 28. |
+
+`agent_tool_policy` holds the effective rule set separately from public
+agent records and queue entries. Creation commits it in the same transaction
+as the agent. The caller's policy is part of the receipt digest; omitting
+it leaves the previous digest format intact. A child inherits its parent's
+unmatched denial, never the parent's approvals. Deleting the agent removes
+the rules. Launching the same agent on a different provider profile fails
+before the switch, since reusing a saved approval across profiles is unsafe.
 
 `wire_creations` binds each resource kind and idempotency key to a digest
 and the last committed public snapshot. It stores no copy of the request.

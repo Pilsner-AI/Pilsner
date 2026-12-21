@@ -6901,9 +6901,14 @@
     "capability": "Tool policy",
     "source": "paseo/public-docs/sdk/reference.md",
     "target": "sdk",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Consumer integration",
-    "evidence": []
+    "evidence": [
+      "tests/sdk_tool_policy_journey.py",
+      "tests/sdk_acp_policy_journey.py",
+      "crates/daemon/tests/tool_policy.rs",
+      "crates/storage/tests/tool_policy.rs"
+    ]
   },
   {
     "id": "STATE-0791E73520C0",
@@ -11441,7 +11446,9 @@
     "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
-      "apps/workspace/scripts/contract-host.mjs"
+      "apps/workspace/scripts/contract-host.mjs",
+      "apps/workspace/scripts/smoke-permission-actions.mjs",
+      "tests/sdk_tool_policy_journey.py"
     ]
   },
   {
@@ -13730,7 +13737,9 @@
     "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
-      "apps/workspace/scripts/contract-host.mjs"
+      "apps/workspace/scripts/contract-host.mjs",
+      "apps/workspace/scripts/smoke-permission-actions.mjs",
+      "tests/sdk_tool_policy_journey.py"
     ]
   },
   {
@@ -15767,7 +15776,9 @@
     "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
-      "apps/workspace/scripts/contract-host.mjs"
+      "apps/workspace/scripts/contract-host.mjs",
+      "apps/workspace/scripts/smoke-permission-actions.mjs",
+      "tests/sdk_tool_policy_journey.py"
     ]
   },
   {

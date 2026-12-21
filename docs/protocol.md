@@ -791,6 +791,21 @@ agent. Supported decisions are allow once, deny and cancel. A resolved ID cannot
 be replayed. Updated provider policy or substituted tool inputs are unsupported.
 The response does not prove that a tool executed.
 
+When a private loopback owner negotiates `toolPolicyEvaluation`, agent
+creation accepts `config.toolPolicy`. Example:
+
+    {"preapproved":[{"kind":"tool","name":"CodexFileChange"}],"unmatched":"ask"}
+
+Each approved request receives a one-time decision. Native tool names match
+exactly. An MCP rule uses `{"kind":"mcp","server":"example","tool":"read"}`
+and requires a trusted server and tool identity. A displayed name never
+authorizes a request. The current Codex adapter identifies `CodexBash` and
+`CodexFileChange`. Generic ACP titles, questions and unidentified calls use
+`unmatched`: ask a person by default, or decline with `"deny"`. An optional
+`denyMessage` cannot change a provider's decision-only wire format. These
+rules govern callbacks only; they cannot intercept actions that the provider
+performs on its own. Schedules do not accept the option.
+
 With `pilsnerPermissionOptions`, the local permission listing can opt in
 to per-request `acceptsInput` and `acceptsMessage` flags. For Codex public
 questions only, an explicit allow uses `updatedInput.answers` keyed by

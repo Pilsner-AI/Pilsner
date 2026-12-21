@@ -37,6 +37,16 @@ creation and agent execution. Only grant it to users trusted with that host.
 Direct production connections need TLS at a reverse proxy or a private network.
 Do not expose the loopback endpoint directly to the Internet.
 
+Saved tool approvals require a local owner and private loopback listener.
+An automatic approval checks the active turn's principal, workspace, agent,
+provider and request against current permission rules. A password turn or
+a prompt attributed to another agent cannot borrow the creator's grant.
+Untrusted steering input queues separately. A withdrawn approval right
+produces a decline, and the provider can only receive an allow-once decision.
+Names from display strings, question text and raw arguments never identify
+an approved tool. Policy values are private host data and do not appear in
+agent directory entries. See protocol.md for supported callbacks.
+
 The packaged desktop serves its own renderer and attaches to the selected
 local home. Only the main frame at that renderer's origin can ask for a
 one-use ticket, and only for the verified numeric endpoint. The reusable

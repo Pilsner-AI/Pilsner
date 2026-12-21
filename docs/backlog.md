@@ -163,8 +163,10 @@ retention of local confirmation records, larger selections, managed authority
 and installed desktop/mobile confirmation flows.
 
 SDK: exercise routed host administration, authenticated parent creation,
-tool-policy evaluation, agent permissions and the remaining workspace methods.
-The host currently refuses unsupported tool-policy behavior. Test configuration
+agent permissions and the remaining workspace methods. Tool policies need
+native identification beyond Codex command and file callbacks, verified
+MCP identities, provider-specific denial messages, schedule support and
+managed policy integration. Never infer names from ACP titles. Test configuration
 against live IPv6 loopback and more provider catalog failure paths. Qualify
 relay failover separately from the single-node attachment timeout and sync.
 

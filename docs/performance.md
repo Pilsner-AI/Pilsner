@@ -25,6 +25,16 @@ This measures the splitter alone; the render and scrolling targets are open.
 
 ## Concurrent agent recovery
 
+The third 24-hour attempt (a24a943, host-72-24h-01.jsonl) timed out before
+the first restart after 175,764 completed turns and 43,934 same-epoch replays.
+At 10,393 seconds, one direct client waiting for acceptance timed out; nine
+others were waiting for settlement. Ten CLI subprocesses also timed out.
+Final delivery and integrity are unknown. The shutdown histograms show a
+16.248 s maximum writer queue delay, 16.345 s maximum writer operation,
+20.279 s maximum successful PASSIVE checkpoint and 199 ms maximum successful
+foreground trim. These independent maxima cannot be added or attributed
+to one request. Median and tail throughput cannot substitute for recovery.
+
 The first 24-hour attempt on December 21 failed before a planned restart.
 All 20 workers failed after 41,446 completed turns and 10,353 replays;
 the final exception was TimeoutExpired after 2,890.816 s including shutdown.
