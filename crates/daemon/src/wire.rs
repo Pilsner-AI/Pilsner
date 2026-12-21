@@ -38,6 +38,7 @@ mod schedules;
 mod stash;
 mod subscriptions;
 mod timeline;
+mod tunnel_exposures;
 use axum::extract::ws::{Message, WebSocket};
 use pilsner_catalog::compact::{self, Capabilities, Delivery, Scope};
 use pilsner_storage::{Agent, Project, Workspace};
@@ -415,6 +416,9 @@ async fn authenticate(
         origin,
         session: session.as_deref().map(Into::into),
     };
+    if tunnel_exposures::available(host, &actor, local_owner).await {
+        info["features"]["tunnelExposures"] = Value::Bool(true);
+    }
     if pairing::authorized(host, &actor, local_owner) {
         info["features"]["pilsnerPairingInvitations"] = json!(true);
     }
@@ -1067,6 +1071,7 @@ pub(super) async fn session(
     let mut updates = h.events.subscribe();
     let mut speaker = voice::Listener::default();
     let mut dictation = dictation::Session::default();
+    let mut tunnel_exposures = tunnel_exposures::Socket::default();
     let mut speech = tokio::task::JoinSet::<Value>::new();
     let mut probes = tokio::task::JoinSet::<Value>::new();
     let mut project_requests = tokio::task::JoinSet::<Value>::new();
@@ -1107,6 +1112,9 @@ pub(super) async fn session(
             _=password::revoked(&mut password_lease)=>{
                 hello::close(&mut ws, 4401, "Password changed").await;
                 break;
+            },
+            changed=tunnel_exposures.next()=>{
+                if tunnel_exposures.deliver(&h,&principal,&mut ws,changed).await.is_err(){break;}
             },
             transcript=dictation.next()=>{
                 if let Some(reply)=transcript.response(&h,&principal).await
@@ -1402,6 +1410,10 @@ pub(super) async fn session(
                                 } else {
                                     forge_reads.spawn(forge::read(h.clone(),principal.clone(),password_lease.clone(),m.clone()));
                                 }
+                                continue;
+                            }
+                            Some(kind) if tunnel_exposures::handles(kind) => {
+                                if tunnel_exposures.request(&h,&principal,local_owner,&mut ws,m,text.len()).await.is_err(){break;}
                                 continue;
                             }
                             Some(scripts::TUNNEL_PROVIDERS) => {
@@ -1879,7 +1891,7 @@ pub(super) async fn session(
                                 presence.enable(subs.wants_alerts(),subs.wants_terminal_alerts());
                             }
                             if kind=="subscription.release.request"{queues.release(id);}
-                            if kind=="subscription.release.request"{archives.release(id);}
+                            if kind=="subscription.release.request"{archives.release(id);tunnel_exposures.release(id);}
                             // Typed unsubscribe frames omit cwd, so check both root sets.
                             files.release_typed(kind,id);
                             managed_files.release_typed(kind,id);

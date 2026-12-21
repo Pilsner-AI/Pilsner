@@ -1,5 +1,7 @@
 //! First-party, foreground-only tunnel lifecycles for trusted workspaces.
+mod exposures;
 mod process;
+pub use exposures::{Exposure, ExposureObserver, ExposureScope, PendingExposure};
 
 use serde::{Deserialize, Serialize};
 use std::{
@@ -131,6 +133,7 @@ pub struct ScriptExposure {
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum Owner {
     Workspace(String),
+    General(String),
     Script(ScriptTarget),
 }
 
@@ -145,7 +148,7 @@ fn exposure_id(target: &ScriptTarget, generation: u64) -> String {
 impl Owner {
     fn workspace(&self) -> &str {
         match self {
-            Self::Workspace(workspace) => workspace,
+            Self::Workspace(workspace) | Self::General(workspace) => workspace,
             Self::Script(target) => &target.workspace,
         }
     }
@@ -154,6 +157,7 @@ impl Owner {
 struct Session {
     owner: Owner,
     exposure_generation: Option<u64>,
+    general: Option<Arc<exposures::GeneralState>>,
     published: Arc<AtomicBool>,
     stop: watch::Sender<bool>,
     state: watch::Receiver<TunnelStatus>,
@@ -191,6 +195,7 @@ pub struct TunnelManager {
     sessions: Mutex<BTreeMap<String, Session>>,
     ports: Arc<Ports>,
     allocation: Arc<Mutex<()>>,
+    exposure_events: exposures::ExposureEvents,
 }
 
 impl TunnelManager {
@@ -441,6 +446,7 @@ impl TunnelManager {
                 Session {
                     owner,
                     exposure_generation,
+                    general: None,
                     published: published.clone(),
                     stop: stop.clone(),
                     state: state.clone(),
@@ -451,7 +457,10 @@ impl TunnelManager {
         let ports = self.ports.clone();
         let allocation = self.allocation.clone();
         tokio::spawn(async move {
-            let result = process::run(profile, ports, allocation, stop_rx, &status).await;
+            let announce = |value| {
+                status.send_replace(value);
+            };
+            let result = process::run(profile, ports, allocation, stop_rx, &announce).await;
             status.send_replace(match result {
                 Ok(()) => TunnelStatus::Closed,
                 Err(error) => TunnelStatus::Error {
@@ -526,6 +535,10 @@ struct PendingOpen(Option<watch::Sender<bool>>, Arc<AtomicBool>);
 
 impl PendingOpen {
     fn commit(mut self) {
+        self.publish();
+    }
+
+    fn publish(&mut self) {
         self.1.store(true, Ordering::Release);
         self.0 = None;
     }

@@ -411,3 +411,114 @@ exec /bin/sleep 30
     manager.close_workspace("w_fixture").await;
     assert!(manager.script(&target).await.is_none());
 }
+
+#[tokio::test]
+async fn general_exposures_only_publish_committed_launches_and_close_exact_generations() {
+    let home = TempDir::new().unwrap();
+    let tool = executable(
+        &home,
+        "general-tunnel",
+        r#"
+test "$*" = 'tunnel --no-autoupdate --config /dev/null --url http://127.0.0.1:4207'
+printf '%s\n' 'https://general-fixture.trycloudflare.com'
+exec /bin/sleep 30
+"#,
+    );
+    let mut multi = profile("multi", "cloudflared", tool.clone(), 4207);
+    multi["workspaceIds"] = json!(["w_fixture", "w_other"]);
+    config(
+        &home,
+        true,
+        json!([profile("first", "cloudflared", tool, 4207), multi]),
+    );
+    let manager = TunnelManager::load(home.path()).unwrap();
+    assert!(manager.exposure_scope("multi").is_none());
+    let scope = manager.exposure_scope("first").unwrap();
+    let mut wrong = scope.clone();
+    wrong.port += 1;
+    assert!(matches!(
+        manager
+            .reserve_exposure(&wrong, "wrong".into(), None, None, || true)
+            .await,
+        Err(TunnelError::Denied)
+    ));
+    assert!(matches!(
+        manager
+            .reserve_exposure(&scope, "denied".into(), None, None, || false)
+            .await,
+        Err(TunnelError::Denied)
+    ));
+    let mut observer = manager.observe_exposures();
+    let new_manager = TunnelManager::load(home.path()).unwrap();
+    assert!(!new_manager.owns_observer(&observer));
+
+    let pending = manager
+        .reserve_exposure(&scope, "dropped".into(), None, None, || true)
+        .await
+        .unwrap();
+    assert!(manager.exposures().await.is_empty());
+    drop(pending);
+    assert!(
+        timeout(Duration::from_millis(50), observer.recv())
+            .await
+            .is_err()
+    );
+
+    let pending = manager
+        .reserve_exposure(&scope, "first".into(), Some("Preview".into()), None, || {
+            true
+        })
+        .await
+        .unwrap();
+    assert_eq!(pending.exposure().status, TunnelStatus::Connecting);
+    pending.commit();
+    let connecting = timeout(Duration::from_secs(5), observer.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let ready = timeout(Duration::from_secs(5), observer.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(connecting.status, TunnelStatus::Connecting);
+    assert!(matches!(ready.status, TunnelStatus::Ready { .. }));
+    assert_eq!(ready.id, connecting.id);
+    assert_eq!(ready.label.as_deref(), Some("Preview"));
+    assert!(ready.revision > connecting.revision);
+    assert!(matches!(
+        manager.open("w_fixture", true, "first").await,
+        Err(TunnelError::Busy)
+    ));
+    assert!(matches!(
+        manager.close("w_fixture", "first").await,
+        Err(TunnelError::Denied)
+    ));
+    assert!(matches!(
+        manager.close_exposure(&ready, || false).await,
+        Err(TunnelError::Denied)
+    ));
+    assert!(manager.close_exposure(&ready, || true).await.unwrap());
+    let closed = timeout(Duration::from_secs(5), observer.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (closed.id.as_str(), closed.status),
+        ("first", TunnelStatus::Closed)
+    );
+
+    manager
+        .reserve_exposure(&scope, "replacement".into(), None, None, || true)
+        .await
+        .unwrap()
+        .commit();
+    assert!(
+        !manager
+            .close_exposure(&ready, || panic!("stale identity must not authorize"))
+            .await
+            .unwrap()
+    );
+    assert_eq!(manager.exposures().await[0].id, "replacement");
+    manager.close_workspace("w_fixture").await;
+    assert!(manager.exposures().await.is_empty());
+}

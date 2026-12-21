@@ -27,7 +27,7 @@ pub(crate) async fn run(
     ports: Arc<Ports>,
     allocation: Arc<Mutex<()>>,
     mut stop: watch::Receiver<bool>,
-    status: &watch::Sender<TunnelStatus>,
+    announce: &(impl Fn(TunnelStatus) + Sync),
 ) -> Result<(), TunnelError> {
     let launch = tokio::select! {
         biased;
@@ -82,7 +82,7 @@ pub(crate) async fn run(
                 };
                 if !ready && let Some((url, stability)) = endpoint(&launch, &line) {
                     ready = true;
-                    status.send_replace(TunnelStatus::Ready { url, stability });
+                    announce(TunnelStatus::Ready { url, stability });
                 }
             }
         }
