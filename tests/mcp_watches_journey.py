@@ -166,33 +166,34 @@ def exercise_inventory(daemon, endpoint, home, config, calls, cli, mcp, change, 
     with ExitStack() as stack:
         owner = stack.enter_context(connect(endpoint, "watch-owner"))
         observer = stack.enter_context(connect(endpoint, "watch-observer"))
+        control = stack.enter_context(connect(endpoint, "watch-control"))
         reader = stack.enter_context(PasswordWire(endpoint["listen"], password))
         owner_id, observer_id, reader_id = subscribe(owner), subscribe(observer), subscribe(reader)
-        assert inventory(owner, agent) == []
-        assert inventory(owner, outside_agent) == []
-        denied = wire_call(owner, LIST, agentId="agt_fixture_missing")
+        assert inventory(control, agent) == []
+        assert inventory(control, outside_agent) == []
+        denied = wire_call(control, LIST, agentId="agt_fixture_missing")
         assert denied["error"] and denied["items"] == [], denied
 
         assert mcp(SUB, **context)["subscribed"]
-        original = monitor(inventory(owner, agent))
+        original = monitor(inventory(control, agent))
         assert update(owner, owner_id, agent) == [original]
         assert update(observer, observer_id, agent) == [original]
-        readonly = monitor(inventory(reader, agent), can_stop=False)
-        assert update(reader, reader_id, agent) == [readonly]
+        readonly = monitor(update(reader, reader_id, agent), can_stop=False)
+        assert inventory(reader, agent) == [readonly]
         assert all(original[key] == value for key, value in readonly.items())
         stop(reader, agent, original, error=STOP_ERROR)
-        assert inventory(owner, agent) == [original]
+        assert inventory(control, agent) == [original]
         release(reader, reader_id)
-        assert inventory(owner, peer) == [] and inventory(owner, outside_agent) == []
+        assert inventory(control, peer) == [] and inventory(control, outside_agent) == []
 
         assert mcp(SUB, workspace=workspace, agent=peer)["subscribed"]
-        neighbor = monitor(inventory(owner, peer))
+        neighbor = monitor(inventory(control, peer))
         assert neighbor["stopToken"] != original["stopToken"]
         assert update(owner, owner_id, peer) == [neighbor]
         assert update(observer, observer_id, peer) == [neighbor]
-        stop(owner, peer, original, error=STOP_ERROR)
-        stop(owner, outside_agent, original, error=STOP_ERROR)
-        assert inventory(owner, peer) == [neighbor]
+        stop(control, peer, original, error=STOP_ERROR)
+        stop(control, outside_agent, original, error=STOP_ERROR)
+        assert inventory(control, peer) == [neighbor]
 
         assert mcp(UNSUB, **context) == {"url": URL, "removed": True}
         assert update(owner, owner_id, agent) == []
@@ -200,12 +201,12 @@ def exercise_inventory(daemon, endpoint, home, config, calls, cli, mcp, change, 
         release(observer, observer_id)
 
         assert mcp(SUB, **context)["subscribed"]
-        replacement = monitor(inventory(owner, agent))
+        replacement = monitor(inventory(control, agent))
         assert replacement["stopToken"] != original["stopToken"]
         assert update(owner, owner_id, agent) == [replacement]
         quiet_barrier(observer)
-        stop(owner, agent, original, error=STOP_ERROR)
-        assert inventory(owner, agent) == [replacement] and inventory(owner, peer) == [neighbor]
+        stop(control, agent, original, error=STOP_ERROR)
+        assert inventory(control, agent) == [replacement] and inventory(control, peer) == [neighbor]
 
         assert mcp(UNSUB, workspace=workspace, agent=peer) == {"url": URL, "removed": True}
         assert update(owner, owner_id, peer) == []
@@ -236,16 +237,17 @@ def exercise_inventory(daemon, endpoint, home, config, calls, cli, mcp, change, 
     before = calls.read_bytes()
 
     restarted = daemon.start()
-    with connect(restarted, "watch-offline-owner") as owner:
-        current = monitor(inventory(owner, agent))
+    with (connect(restarted, "watch-offline-owner") as owner,
+          connect(restarted, "watch-offline-control") as control):
+        current = monitor(inventory(control, agent))
         assert current["startedAt"] == replacement["startedAt"]
-        assert inventory(owner, peer) == [] and inventory(owner, outside_agent) == []
+        assert inventory(control, peer) == [] and inventory(control, outside_agent) == []
         assert {unrelated, *notice_ids} <= {row["id"] for row in queue()}
         owner_id = subscribe(owner)
-        stop(owner, agent, original, error=STOP_ERROR)
-        stop(owner, agent, current)
+        stop(control, agent, original, error=STOP_ERROR)
+        stop(control, agent, current)
         assert update(owner, owner_id, agent) == []
-        assert inventory(owner, agent) == []
+        assert inventory(control, agent) == []
         remaining = {row["id"] for row in queue()}
         assert watches() == [] and set(notice_ids).isdisjoint(remaining) and unrelated in remaining
         assert mcp(UNSUB, **context) == {"url": URL, "removed": False}
