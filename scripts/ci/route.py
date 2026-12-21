@@ -6,7 +6,7 @@ import re
 import subprocess
 from pathlib import Path
 
-FLAGS = ("core", "web", "export", "packages", "billing_web")
+FLAGS = ("core", "web", "export", "packages", "billing_web", "enterprise_web")
 PRIVATE = ("enterprise", "managed-host", "issuer", "billing")
 
 
@@ -50,6 +50,8 @@ def select(paths):
                 enable("packages")
         elif path.startswith("enterprise/"):
             private.update(PRIVATE)
+            if path.startswith(("enterprise/src/", "enterprise/web/", "enterprise/tests/fleet_console")) or path.endswith((".toml", ".lock")):
+                enable("enterprise_web")
             if path.endswith((".toml", ".lock")) or path.endswith("/main.rs"):
                 enable("packages")
         elif path.startswith("commercial/issuer/"):

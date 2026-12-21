@@ -140,6 +140,7 @@ impl Management {
         );
         router
             .route("/v1/organizations/{org}/license", put(install_license))
+            .route("/v1/organizations/{org}/machines", get(fleet_inventory))
             .route(
                 "/v1/organizations/{org}/machines/{machine}/license",
                 get(status),
@@ -442,6 +443,29 @@ async fn install_license(
     state
         .db(move |store, now| store.install_license(&org, &body.signed, now))
         .await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FleetPage {
+    after: Option<String>,
+    limit: Option<usize>,
+}
+
+async fn fleet_inventory(
+    State(state): State<Management>,
+    Path(org): Path<String>,
+    headers: HeaderMap,
+    query: Result<Query<FleetPage>, axum::extract::rejection::QueryRejection>,
+) -> Result<impl IntoResponse, ApiError> {
+    state.authorize(&headers, &org, false)?;
+    let Query(page) = query.map_err(|_| ApiError::Store(StoreError::InvalidPaging))?;
+    let inventory = state
+        .db(move |store, now| {
+            store.fleet_inventory(&org, page.after.as_deref(), page.limit.unwrap_or(25), now)
+        })
+        .await?;
+    Ok(([(axum::http::header::CACHE_CONTROL, "no-store")], inventory))
 }
 
 async fn status(

@@ -58,7 +58,7 @@ impl Fixture {
     fn router(&self) -> Router {
         let trust = |key: &SigningKey| [("fixture".into(), key.verifying_key().to_bytes())].into();
         let store = Store::open(
-            &self.dir.path().join("inventory.sqlite"),
+            self.dir.path().join("inventory.sqlite"),
             LicenseVerifier::new(trust(&self.license_key)).unwrap(),
             PolicyVerifier::new(trust(&self.policy_key), None).unwrap(),
         )

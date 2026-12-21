@@ -22,6 +22,6 @@ source_volume=$(docker volume create)
 bash scripts/ci/source-volume.sh "$image" "$source_volume" web
 options=(--rm --mount "type=volume,source=$source_volume,target=/source,readonly,volume-nocopy"
          -v "$work:/work" -v "$cache:/usr/local/cargo/registry"
-         -w /work --shm-size 256m -e CHECK_WEB -e CHECK_BILLING_WEB)
+         -w /work --shm-size 256m -e CHECK_WEB -e CHECK_BILLING_WEB -e CHECK_ENTERPRISE_WEB)
 docker run "${options[@]}" --network host "$image" bash /source/scripts/ci/web.sh prepare
 docker run "${options[@]}" --network none "$image" bash /source/scripts/ci/web.sh check

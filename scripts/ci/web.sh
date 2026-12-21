@@ -17,9 +17,14 @@ case "$mode" in
         cp -a /source/{Cargo.toml,Cargo.lock,LICENSE,LICENSE-APACHE,NOTICE,crates,tests} /work/
         cargo +1.100.1 fetch --locked
     fi
+    if [[ "${CHECK_ENTERPRISE_WEB:-false}" == true || "$CHECK_BILLING_WEB" == true ]]; then
+        cp -a /source/enterprise .
+    fi
+    if [[ "${CHECK_ENTERPRISE_WEB:-false}" == true ]]; then
+        cargo +1.100.1 fetch --locked --manifest-path enterprise/Cargo.toml
+    fi
     if [[ "$CHECK_BILLING_WEB" == true ]]; then
         mkdir -p commercial
-        cp -a /source/enterprise .
         cp -a /source/commercial/{billing,site} commercial/
         cargo +1.100.1 fetch --locked --manifest-path commercial/billing/Cargo.toml
     fi
@@ -136,6 +141,13 @@ case "$mode" in
         TMPDIR=/tmp node apps/workspace/scripts/smoke-attachments.mjs "$CARGO_TARGET_DIR/debug/pilsner"
         TMPDIR=/tmp node apps/workspace/scripts/smoke-codex-options.mjs "$CARGO_TARGET_DIR/debug/pilsner"
         TMPDIR=/tmp python3 tests/index_journey.py "$CARGO_TARGET_DIR/debug/pilsner"
+    fi
+    if [[ "${CHECK_ENTERPRISE_WEB:-false}" == true ]]; then
+        cargo +1.100.1 build --locked --offline --manifest-path enterprise/Cargo.toml
+        PILSNER_PLAYWRIGHT_MODULE=/work/apps/workspace/node_modules/playwright \
+            node enterprise/tests/fleet_console.mjs
+        PILSNER_PLAYWRIGHT_MODULE=/work/apps/workspace/node_modules/playwright \
+            node enterprise/tests/fleet_console_live.mjs "$CARGO_TARGET_DIR/debug/pilsner-enterprise"
     fi
     if [[ "$CHECK_BILLING_WEB" == true ]]; then
         rustc +1.100.1 --edition 2024 -Dwarnings commercial/site/preview.rs -o /work/pilsner-site

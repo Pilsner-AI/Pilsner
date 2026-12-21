@@ -54,6 +54,32 @@ expires under its signed bounds. For immediate on-site withdrawal, stop
 the managed service or locally install the appropriate signed license
 revision.
 
-Reconciliation is a one-shot CLI operation. Fleet-wide rollout orchestration,
-automatic signer renewal, and live vendor or customer deployment
-qualification are outside this implementation.
+For repeated reconciliation, run the [supervised refresh process](fleet-refresh.md).
+
+## Check policy delivery
+
+Connect to the management console with a scoped reader or administrator
+token. Machine inventory lists the current license assignments, including
+machines awaiting enrollment. It shows total capacity, assigned IDs and
+enrolled identities separately. Use Refresh fleet to read the current
+state; installing a signed document also refreshes the list.
+
+| Status | What management knows |
+| --- | --- |
+| Not enrolled | A slot is assigned but no machine identity is enrolled. |
+| No current lease | No valid policy matches the current license and machine at the time of the read. |
+| Awaiting fetch | A matching policy is available but has not been served to the current enrollment. |
+| Served | Management processed an authenticated fetch for both current revisions. |
+
+The fetch record is written in the same transaction as proof consumption,
+before sending the response. It cannot establish that the response arrived,
+that the machine applied it, or that the machine is online. A license-only
+response has a null fetched policy revision. Failed requests do not change
+this history. Reset and retirement clear it even if the same ID later returns.
+
+The API is `GET /v1/organizations/{org}/machines?limit=25`. Follow the
+exclusive `next_after` machine ID as the URL-encoded `after` parameter
+until the cursor is null. The page limit is 1-100. Each page is a separate
+snapshot in machine ID order. Restart from the first page if the license
+revision changes. The API requires an active license, rejects provisioner
+tokens and does not return keys, policy text or proofs.

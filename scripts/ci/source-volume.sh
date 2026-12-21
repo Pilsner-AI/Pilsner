@@ -18,7 +18,8 @@ case "$job" in
     web)
         inputs=(scripts/ci/web.sh apps/workspace)
         if [[ "${CHECK_WEB:-false}" == true ]]; then inputs+=("${root[@]}" apps/desktop tests); fi
-        if [[ "${CHECK_BILLING_WEB:-false}" == true ]]; then inputs+=(enterprise commercial/billing commercial/site); fi
+        if [[ "${CHECK_ENTERPRISE_WEB:-false}" == true || "${CHECK_BILLING_WEB:-false}" == true ]]; then inputs+=(enterprise); fi
+        if [[ "${CHECK_BILLING_WEB:-false}" == true ]]; then inputs+=(commercial/billing commercial/site); fi
         ;;
     *) echo "Unknown CI workspace: $job" >&2; exit 64 ;;
 esac

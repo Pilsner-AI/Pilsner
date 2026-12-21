@@ -8,7 +8,7 @@ class Routing(unittest.TestCase):
     def test_core_changes_check_public_and_dependent_managed_host(self):
         self.assertEqual(select(["crates/daemon/src/lib.rs"]), {
             "core": True, "web": True, "export": True, "packages": False,
-            "billing_web": False, "private": ["managed-host"],
+            "billing_web": False, "enterprise_web": False, "private": ["managed-host"],
         })
 
     def test_billing_site_does_not_rebuild_expo(self):
@@ -61,6 +61,13 @@ class Routing(unittest.TestCase):
 
     def test_enterprise_library_checks_all_dependent_private_workspaces(self):
         self.assertEqual(select(["enterprise/src/lib.rs"])["private"], list(PRIVATE))
+
+    def test_console_changes_check_the_real_server_without_rebuilding_expo(self):
+        for path in ("enterprise/web/app.js", "enterprise/src/http.rs",
+                     "enterprise/tests/fleet_console_live.mjs", "enterprise/Cargo.lock"):
+            result = select([path])
+            self.assertTrue(result["enterprise_web"])
+            self.assertFalse(result["web"] or result["billing_web"])
 
     def test_docker_copy_inputs_trigger_rebuild(self):
         self.assertTrue(select(["NOTICE"])["packages"])

@@ -5,6 +5,14 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Fleet inventory passed 35 Enterprise tests (two opt-in workloads ignored),
+formatting, strict Clippy and two Chromium fixtures. The live local service
+checked activation, enrollment, serving a policy, renewal and scope denial.
+The earlier build did not refresh inventory after installation; the rebuilt
+console does. The simulated API covers late responses, keyboard navigation
+and 390px layout. See fleet-inventory-121-integrated-01.log. Ten CI routing
+tests, ShellCheck and Bash syntax checks passed for the browser job.
+
 The release-profile fleet fixture passed in 160.01 seconds with 1,000
 logical identities, replacement, policy redistribution and three delayed
 reconnections. See fleet-qualification.md and fleet-redistribution-120-01.log.

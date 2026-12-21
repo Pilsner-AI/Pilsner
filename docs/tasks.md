@@ -7,7 +7,11 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
-| M6.10, M6.15, M7.06 Fleet inventory 121 | Running | Store, console, contract workers and coordinator | Page active license assignments, scope by organization and role, distinguish pending from served policy, clear retired identities, verify browser layouts and restart. |
+| M7.16 Canary recovery 123 | Running | Fleet worker and coordinator | Check every inventory page during selected policy publication, replacement and delayed recovery. |
+| M1.13 Crash evidence 123 | Running | Recovery worker and coordinator | Diagnose the export 117 startup timeout without changing the 12-second bound. |
+| M7.06 Policy rollout 122 | Running | Storage, console, HTTP contract workers and coordinator | Validate selected signed leases, preview without changing state, publish all targets atomically, test replay and audit capacity. |
+| M9.10 Community export 120 | Running | Coordinator | f2823b0d: independent source check, Rust suite and offline journeys in community-120-f2823b0d.log. |
+| M6.10, M6.15, M7.06 Fleet inventory 121 | Verified locally | Store, console, contract workers and coordinator | 35 Enterprise tests, access, expiry, paging, restart, synthetic and real-server Chromium, formatting and strict Clippy (fleet-inventory-121-integrated-01.log). |
 | M6.11, M7.16 Fleet refresh 120 | Verified locally | Schedule, recovery, CLI workers and coordinator | 31 Enterprise tests, supervised CLI repeat, strict Clippy and 1,000 logical identities including three delayed reconnects passed. See enterprise-integrated-120-01.log and fleet-redistribution-120-01.log. |
 | M5.05 Local schema references 119 | Verified locally | Resolver, contract, journey workers and coordinator | 121 Hub tests, all 31 PostgreSQL cases, both connector modes, Chromium, and the pinned validator. See hub-refs-integrated-119-02.log, hub-refs-postgres-119-01.log, hub-refs-pinned-119-01.log. |
 | M0.08 Integration 118 | Running | Coordinator | 5704b522: GitHub run 50818396089. |

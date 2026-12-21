@@ -24,6 +24,7 @@ jobs:
       export: ${{ steps.paths.outputs.export }}
       packages: ${{ steps.paths.outputs.packages }}
       billing_web: ${{ steps.paths.outputs.billing_web }}
+      enterprise_web: ${{ steps.paths.outputs.enterprise_web }}
       private: ${{ steps.paths.outputs.private }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -77,7 +78,7 @@ jobs:
 
   browser:
     needs: route
-    if: needs.route.outputs.web == 'true' || needs.route.outputs.billing_web == 'true'
+    if: needs.route.outputs.web == 'true' || needs.route.outputs.billing_web == 'true' || needs.route.outputs.enterprise_web == 'true'
     runs-on: [self-hosted, Linux, X64, local-docker]
     timeout-minutes: 35
     steps:
@@ -88,6 +89,7 @@ jobs:
         env:
           CHECK_WEB: ${{ needs.route.outputs.web }}
           CHECK_BILLING_WEB: ${{ needs.route.outputs.billing_web }}
+          CHECK_ENTERPRISE_WEB: ${{ needs.route.outputs.enterprise_web }}
         run: bash scripts/ci/browser.sh
 
   community:
