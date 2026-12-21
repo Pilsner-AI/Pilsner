@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(crate) mod condition;
 mod manual;
 mod step_prompt;
-pub(crate) use step_prompt::{StepPrompt, validate_step_prompt};
+pub(crate) use step_prompt::{StepPrompt, requires_sequence, validate_step_prompt};
 
 pub const MAX_RUNTIME_MS: i64 = 86_400_000;
 pub use pilsner_hub_bundle::MAX_PROMPT_BYTES;

@@ -431,6 +431,7 @@ fn install_spec(hub: &Hub, workflow: &Workflow, project: &Project) -> Result<Ins
     let first = spec(steps.next().expect("compiler requires at least one step"))?;
     let sequence = if workflow.steps.len() == 1
         && !first.routing.computed()
+        && !crate::model::requires_sequence(&first.prompt)
         && workflow.values.is_empty()
         && first.output_schema.is_none()
         && first.condition.is_none()

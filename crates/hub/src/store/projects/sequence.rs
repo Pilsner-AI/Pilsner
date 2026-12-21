@@ -170,14 +170,7 @@ impl Sequence {
         let value_sources = (!self.values.is_empty())
             .then(|| serde_json::to_string(&self.values))
             .transpose()?;
-        let resolved_inputs = (value_sources.is_some()
-            || self.steps.iter().any(|step| {
-                step.condition.is_some()
-                    || step.routing.computed()
-                    || step.routing.depends_on_outputs()
-            }))
-        .then(|| serde_json::to_string(&inputs))
-        .transpose()?;
+        let mut needs_inputs = value_sources.is_some();
         let mut steps = Vec::with_capacity(self.steps.len());
         let mut bytes = 0;
         let mut renderer = trigger.clone();
@@ -220,12 +213,14 @@ impl Sequence {
             let Ok(prepared) = renderer.prepare_step_prompt(&input.event, &inputs) else {
                 return Ok(Outcome::InvalidInput);
             };
+            let inline = prepared.has_expressions();
+            needs_inputs |= inline || routed || step.routing.computed() || step.condition.is_some();
             bytes += prepared.static_bytes();
             if bytes > 512 * 1024 {
                 return Ok(Outcome::InvalidInput);
             }
             let (prompt, deferred) = if prepared.deferred() || step.condition.is_some() {
-                if steps.is_empty() && prepared.deferred() && value_sources.is_none() {
+                if steps.is_empty() && prepared.deferred() && !inline && value_sources.is_none() {
                     return Err(Fault::Internal);
                 }
                 (String::new(), Some(serde_json::to_string(&prepared)?))
@@ -261,6 +256,9 @@ impl Sequence {
                 condition: step.condition,
             });
         }
+        let resolved_inputs = needs_inputs
+            .then(|| serde_json::to_string(&inputs))
+            .transpose()?;
         let (route, delivery) = manual_receipt_key(input);
         let receipt = id();
         let run = id();
@@ -609,29 +607,18 @@ fn advance(
         }
         if let Some(raw) = deferred {
             let template: model::StepPrompt = serde_json::from_str(&raw)?;
-            let names = template.names();
-            let named = if names.is_empty() {
-                BTreeMap::new()
-            } else {
-                let Ok(named) = model::condition::project(
-                    names,
+            let rendered = if template.has_expressions() || !template.names().is_empty() {
+                template.render_with_context(
                     inputs.as_ref().ok_or(Fault::Internal)?,
                     event.as_ref().ok_or(Fault::Internal)?,
                     &outputs,
                     &definitions,
-                ) else {
-                    transition(tx, run, position, "failed")?;
-                    return fail_resolution(
-                        tx,
-                        org,
-                        run,
-                        now,
-                        "workflow value could not be resolved",
-                    );
-                };
-                named
+                )
+            } else {
+                // Older output-only sequences did not persist typed inputs.
+                template.render(&outputs)
             };
-            let Some(prompt) = resolve_prompt(tx, run, template, &outputs, &named)? else {
+            let Some(prompt) = resolve_prompt(tx, run, template.static_bytes(), rendered)? else {
                 transition(tx, run, position, "failed")?;
                 return fail_resolution(tx, org, run, now, "step prompt could not be resolved");
             };
@@ -741,18 +728,17 @@ fn prior_outputs(tx: &Transaction<'_>, run: &str, start: i64) -> Result<BTreeMap
 fn resolve_prompt(
     tx: &Transaction<'_>,
     run: &str,
-    template: model::StepPrompt,
-    outputs: &BTreeMap<String, Value>,
-    named: &BTreeMap<String, Value>,
+    literal_bytes: usize,
+    rendered: std::result::Result<String, String>,
 ) -> Result<Option<String>> {
-    let Ok(prompt) = template.render_with_values(outputs, named) else {
+    let Ok(prompt) = rendered else {
         return Ok(None);
     };
     if prompt.trim().is_empty() || prompt.contains('\0') {
         return Ok(None);
     }
     // Literal bytes were charged at admission. Only new substitutions count here.
-    let extra = (prompt.len() - template.static_bytes()) as i64;
+    let extra = (prompt.len() - literal_bytes) as i64;
     if tx.execute(
         "UPDATE project_run_sequences SET prompt_bytes=prompt_bytes+?2
          WHERE run_id=?1 AND prompt_bytes+?2<=524288",

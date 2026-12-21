@@ -2858,6 +2858,46 @@ async fn assert_manual_workflow_values(
     let done = request(&app(), MANUAL, &dispatch, Some(body)).await;
     same_sequence_receipt(&done.1, &accepted.1);
     assert_eq!(done.1["workflowStatus"], "succeeded");
+
+    let inline = FLOW
+        .replace(
+            "on: manual.run",
+            "on: manual.run\ninputs:\n  label: {type: string}",
+        )
+        .replace(
+            "Revision one fixture",
+            r#"'Run ${{ paseo.inputs.label ?? "default" }}'"#,
+        );
+    let revision = install_reply(
+        request(&hub, INSTALL, &configure, Some(bundle(HUB, &inline))).await,
+        3,
+    );
+    for (key, input, expected) in [
+        ("inline-default", json!({}), "Run default"),
+        (
+            "inline-override",
+            json!({"label":"${{ unknown }}"}),
+            "Run ${{ unknown }}",
+        ),
+    ] {
+        let mut body = manual(&revision["versionId"], key);
+        body["input"] = input;
+        let accepted = request(&hub, MANUAL, &dispatch, Some(body.clone())).await;
+        assert_eq!(accepted.0, StatusCode::OK, "{:?}", accepted.1);
+        assert_eq!(accepted.1["workflowStatus"], "running");
+        let reopened = app();
+        let job = claim_with(&reopened, &worker, CAPS).await.unwrap();
+        assert_eq!(job.prompt, expected);
+        assert_eq!(
+            report(&reopened, &worker, &job, "succeeded").await,
+            StatusCode::NO_CONTENT
+        );
+        let done = request(&app(), MANUAL, &dispatch, Some(body)).await;
+        same_sequence_receipt(&done.1, &accepted.1);
+        assert_eq!(done.1["workflowStatus"], "succeeded");
+        assert!(stored(done.1["triggerRunId"].as_str().unwrap()).is_none());
+        assert!(claim_with(&reopened, &worker, CAPS).await.is_none());
+    }
 }
 
 #[tokio::test]
