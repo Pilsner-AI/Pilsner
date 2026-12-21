@@ -269,6 +269,7 @@ impl Host {
         }
         let grants = self.grants.clone();
         let completion = self.completion.clone();
+        let delegated = source.is_some();
         let agent = id.clone();
         let actor = principal.clone();
         let payload = json!({"prompt":args["prompt"],"messageId":args["messageId"],
@@ -444,7 +445,13 @@ impl Host {
             let msg = string(&receipt, "messageId")?;
             // Steering never grants permission to stop a turn. On rejection
             // the original queue record stays eligible for normal dispatch.
-            let applied = if let Some(w) = worker {
+            // A steer changes the current turn without creating a new authority
+            // boundary. Queue delegated or untrusted input for its own turn.
+            let applied = if let Some(w) = worker
+                && !(behavior == SendBehavior::Steer
+                    && w.policy_authority.is_some()
+                    && (delegated || !permissions::supports_policy(self, &principal)))
+            {
                 self.active_control(w, &id, &msg, behavior).await?
             } else {
                 false

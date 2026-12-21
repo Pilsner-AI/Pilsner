@@ -19,7 +19,8 @@ enum IdleRetirement {
 #[derive(Clone)]
 pub(super) struct Worker {
     pub wake: Arc<Notify>,
-    pub runtime: AgentRuntime,
+    pub runtime: Arc<AgentRuntime>,
+    pub policy_authority: Option<permissions::TurnAuthority>,
     pub dispatch: Arc<Mutex<()>>,
     pub replacing: Arc<AtomicBool>,
     pub retired: Arc<AtomicBool>,
@@ -101,16 +102,27 @@ impl Host {
     }
 
     pub(super) async fn launch_spec(&self, a: &Agent) -> Result<LaunchRequest> {
+        Ok(self.launch_settings(a).await?.0)
+    }
+
+    async fn launch_settings(
+        &self,
+        a: &Agent,
+    ) -> Result<(
+        LaunchRequest,
+        Option<pilsner_domain::tool_policy::ToolPolicy>,
+    )> {
         let wid = a.workspace_id.clone();
         let id = a.id.clone();
         let provider = a.provider.clone();
-        let (ws, instructions, environment) = self
+        let (ws, instructions, environment, policy) = self
             .db
             .call(move |db| {
                 Ok((
                     db.workspace(&wid)?,
                     db.agent_instructions(&id, &provider)?,
                     db.agent_environment(&id, &provider)?,
+                    db.agent_tool_policy(&id, &provider)?,
                 ))
             })
             .await?;
@@ -170,7 +182,7 @@ impl Host {
                 .and_then(Value::as_str)
                 .map(str::to_owned);
         }
-        Ok(request)
+        Ok((request, policy))
     }
 
     pub(super) async fn lock_worker(
@@ -232,7 +244,7 @@ impl Host {
             Some(target) => pilsner_storage::switch_target(&a, &target)?,
             None => a.clone(),
         };
-        let template = match self.launch_spec(&initial).await {
+        let (template, policy) = match self.launch_settings(&initial).await {
             Ok(t) => t,
             Err(e) => {
                 let aid = a.id.clone();
@@ -268,7 +280,10 @@ impl Host {
             ))),
             pending: Default::default(),
             wake: Arc::new(Notify::new()),
-            runtime: AgentRuntime::spawn_durable_with_permissions(template, send, listener),
+            runtime: Arc::new(AgentRuntime::spawn_durable_with_permissions(
+                template, send, listener,
+            )),
+            policy_authority: policy.as_ref().map(|_| Default::default()),
         };
         workers.insert(a.id.clone(), worker.clone());
         let host = self.clone();
@@ -278,8 +293,48 @@ impl Host {
         let pending = worker.pending.clone();
         let aid = a.id.clone();
         let workspace = a.workspace_id.clone();
+        let provider = initial.provider.clone();
+        let automatic = worker.policy_authority.clone().zip(policy);
+        let runtime = Arc::downgrade(&worker.runtime);
+        let policy_host = Arc::downgrade(self);
         tokio::spawn(async move {
+            let mut automated = std::collections::HashSet::new();
             while let Some(event) = permissions.recv().await {
+                if let Some((authority, policy)) = &automatic {
+                    match &event {
+                        pilsner_runtime::PermissionEvent::Requested { request } => {
+                            let (Some(host), Some(runtime)) =
+                                (policy_host.upgrade(), runtime.upgrade())
+                            else {
+                                break;
+                            };
+                            if let Some(decision) = authority
+                                .automatic(&host, policy, &aid, &workspace, &provider, request)
+                            {
+                                automated.insert(request.id);
+                                // Only the provider's settlement records the actual outcome. Don't expose
+                                // an automatic decision as a pending human approval, even on timeout.
+                                let _ = runtime.resolve_permission(request.id, decision).await;
+                                continue;
+                            }
+                        }
+                        pilsner_runtime::PermissionEvent::Resolved { resolution }
+                            if automated.remove(&resolution.id) =>
+                        {
+                            let agent = aid.clone();
+                            let (_, data) = permissions::log_activity(&event);
+                            if permission_db
+                                .call(move |db| db.record(&agent, "permission_resolved", data))
+                                .await
+                                .is_err()
+                            {
+                                tracing::warn!(agent_id=%aid,"could not record automatic tool decision");
+                            }
+                            continue;
+                        }
+                        _ => {}
+                    }
+                }
                 let (kind, data) = permissions::log_activity(&event);
                 let agent = aid.clone();
                 let alerts = permission_alerts.clone();
@@ -427,6 +482,7 @@ impl Host {
                 }
                 _ => prompt,
             };
+            let delegated = claim.parts.sender.is_some();
             let prompt = if let Some(sender) = claim.parts.sender {
                 agent_sender::render(&sender, &prompt, &message_id)
             } else {
@@ -451,6 +507,11 @@ impl Host {
                 }
                 None => (prompt, None),
             };
+            let _turn_guard = worker
+                .policy_authority
+                .as_ref()
+                .filter(|_| !delegated)
+                .map(|authority| authority.bind(&actor));
             let runtime_id = worker
                 .runtime
                 .send_turn(prompt, images, schema, SendBehavior::Queue)

@@ -116,7 +116,7 @@ async fn tool_policy_needs_owner_creation_and_current_decision_authority() -> Re
     let creation = |key| {
         json!({"type":"workspace.create.request","idempotencyKey":key,"subscribe":false,
             "source":{"kind":"directory","path":project},
-            "agent":{"config":{"provider":"codex","cwd":project,"toolPolicy":guard},"prompt":"first"}})
+            "agent":{"config":{"provider":"codex","cwd":project,"toolPolicy":guard},"initialPrompt":"first"}})
     };
     let refused = exchange(&mut visitor, creation("visitor")).await?;
     assert!(refused["error"].is_string(), "expected creation refusal");
@@ -156,7 +156,7 @@ async fn tool_policy_needs_owner_creation_and_current_decision_authority() -> Re
         assert_ne!(fresh_owner.info["features"]["toolPolicyEvaluation"], true);
         fresh_owner.close().await?;
         let accepted = owner
-            .request("agent.send", json!({"id":agent,"text":"next"}))
+            .request("agent.send", json!({"id":agent,"prompt":"next"}))
             .await?;
         assert!(
             accepted["ok"] == true
@@ -188,5 +188,19 @@ async fn tool_policy_needs_owner_creation_and_current_decision_authority() -> Re
         assert!(!binding.2.to_string().contains(COMMAND));
     }
     policy.deny.store(0, Ordering::SeqCst);
+    visitor
+        .request("agent.send", json!({"id":agent,"prompt":"visitor"}))
+        .await?;
+    assert_eq!(
+        decisions(&log, 4).await?,
+        ["accept", "decline", "decline", "decline"]
+    );
+    owner
+        .request("agent.send", json!({"id":agent,"prompt":"owner again"}))
+        .await?;
+    assert_eq!(
+        decisions(&log, 5).await?,
+        ["accept", "decline", "decline", "decline", "accept"]
+    );
     fixture.stop(&mut owner).await
 }

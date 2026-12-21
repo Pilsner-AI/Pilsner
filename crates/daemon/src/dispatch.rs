@@ -723,6 +723,10 @@ impl Host {
                     registration,
                 } = attribution.unwrap_or_default();
                 let provider = string(&args, "provider")?;
+                let tool_policy = args
+                    .get("toolPolicy")
+                    .map(|value| permissions::creation_policy(self, &principal, value))
+                    .transpose()?;
                 let instructions = args
                     .get("systemPrompt")
                     .map(system_prompt)
@@ -863,6 +867,7 @@ impl Host {
                             client_id.as_deref(),
                             &parts,
                             pilsner_storage::LaunchSettings {
+                                tool_policy: tool_policy.as_ref(),
                                 instructions: instructions.as_deref(),
                                 environment: environment.as_ref(),
                             },

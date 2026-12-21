@@ -4,6 +4,110 @@ use pilsner_runtime::{
     PermissionChoice, PermissionDecision, PermissionEvent, PermissionId, PermissionRequest,
 };
 
+use pilsner_domain::tool_policy::{Decision, ToolPolicy, ToolRef};
+use pilsner_providers::PermissionTool;
+
+fn owner(h: &Host, actor: &access::Principal) -> bool {
+    actor.origin == access::Origin::Local
+        && actor.session.is_none()
+        && !h.remote_listener
+        && h.listen.ip().is_loopback()
+        && !*h.stop.borrow()
+        && actor
+            .check(h.policy.as_ref(), "connect", &Value::Null)
+            .is_ok()
+}
+
+fn authorized(h: &Host, actor: &access::Principal, binding: &Value) -> bool {
+    owner(h, actor)
+        && [
+            "agent.toolPolicy",
+            "permission.resolve",
+            "agent_permission_response",
+        ]
+        .into_iter()
+        .all(|method| actor.check(h.policy.as_ref(), method, binding).is_ok())
+}
+
+pub(super) fn supports_policy(h: &Host, actor: &access::Principal) -> bool {
+    authorized(h, actor, &Value::Null)
+}
+
+pub(super) fn creation_policy(
+    h: &Host,
+    actor: &access::Principal,
+    value: &Value,
+) -> Result<ToolPolicy> {
+    ensure!(
+        supports_policy(h, actor),
+        "tool policies require local owner approval authority"
+    );
+    serde_json::from_value(value.clone()).map_err(|_| anyhow::anyhow!("invalid tool policy"))
+}
+
+// The active turn, not the original creator or the socket that woke an idle
+// worker, determines whether a stored grant can answer an approval.
+#[derive(Clone, Default)]
+pub(super) struct TurnAuthority(Arc<std::sync::Mutex<Option<access::Principal>>>);
+
+pub(super) struct TurnGuard(TurnAuthority);
+
+impl Drop for TurnGuard {
+    fn drop(&mut self) {
+        self.0.clear();
+    }
+}
+
+impl TurnAuthority {
+    pub(super) fn bind(&self, actor: &access::Principal) -> TurnGuard {
+        *self.0.lock().unwrap() = Some(actor.clone());
+        TurnGuard(self.clone())
+    }
+
+    fn clear(&self) {
+        *self.0.lock().unwrap() = None;
+    }
+
+    pub(super) fn automatic(
+        &self,
+        host: &Host,
+        policy: &ToolPolicy,
+        agent: &str,
+        workspace: &str,
+        provider: &str,
+        request: &PermissionRequest,
+    ) -> Option<PermissionDecision> {
+        let tool = request.tool().map(|tool| match tool {
+            PermissionTool::Native(name) => ToolRef::Tool { name: name.clone() },
+            PermissionTool::Mcp { server, tool } => ToolRef::Mcp {
+                server: server.clone(),
+                tool: tool.clone(),
+            },
+        });
+        let decision = match policy.decide(tool.as_ref()) {
+            Decision::Ask => return None,
+            Decision::Deny { message } => {
+                let message = request.accepts_message.then(|| message.to_owned());
+                PermissionDecision::new(PermissionChoice::Deny, None, message)
+                    .unwrap_or_else(|_| PermissionChoice::Deny.into())
+            }
+            Decision::Allow => {
+                let actor = self.0.lock().unwrap().clone();
+                let binding = json!({"agentId":agent,"id":agent,"workspaceId":workspace,"provider":provider,
+                    "requestId":request.id,"choice":PermissionChoice::AllowOnce});
+                if request.choices.contains(&PermissionChoice::AllowOnce)
+                    && actor.is_some_and(|actor| authorized(host, &actor, &binding))
+                {
+                    PermissionChoice::AllowOnce.into()
+                } else {
+                    PermissionChoice::Deny.into()
+                }
+            }
+        };
+        Some(decision)
+    }
+}
+
 #[derive(Default, Clone)]
 pub(super) struct Pending(Arc<std::sync::Mutex<HashMap<PermissionId, PermissionRequest>>>);
 impl Pending {
@@ -64,9 +168,8 @@ pub(super) fn request_payload(request: &PermissionRequest, provider: &str) -> Va
     if request.accepts_input {
         payload["acceptsInput"] = json!(true);
     }
-    if request.accepts_message {
-        payload["acceptsMessage"] = json!(true);
-    }
+    // Omission means a legacy peer; decision-only adapters explicitly opt out.
+    payload["acceptsMessage"] = json!(request.accepts_message);
     payload
 }
 pub(super) fn response(m: &Value) -> Result<PermissionDecision> {

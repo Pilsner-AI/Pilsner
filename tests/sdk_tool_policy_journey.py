@@ -35,7 +35,7 @@ def provider(record):
                 turn = "fixture-turn-" + uuid4().hex
                 prompt = message["params"]["input"][0]["text"]
                 calls = {
-                    "automatic": ["command", "fileChange", "command"],
+                    "automatic": ["command", "fileChange", "command", "question", "protected"],
                     "after restart": ["command", "fileChange"],
                     "ask": ["fileChange"],
                 }[prompt]
@@ -44,14 +44,26 @@ def provider(record):
                 for i, kind in enumerate(calls):
                     callback = f"{turn}-{i}"
                     pending[callback] = {"prompt": prompt, "index": i, "kind": kind}
+                    if kind in ("question", "protected"):
+                        emit(id=callback, method="item/tool/requestUserInput",
+                             params={"threadId": thread, "turnId": turn, "itemId": callback,
+                                     "name": "CodexBash", "questions": [{
+                                         "id": "q", "header": "CodexBash", "question": "fixture-private-question",
+                                         "isSecret": kind == "protected",
+                                     }]})
+                        continue
                     # A provider callback only: this fixture executes no command or file change.
                     emit(id=callback, method=f"item/{kind if kind != 'command' else 'commandExecution'}/requestApproval",
                          params={"threadId": thread, "turnId": turn, "itemId": callback,
                                  "command": "fixture operation", "reason": "synthetic approval"})
             case None:
                 row = pending.pop(message["id"])
-                decision = message["result"]["decision"]
-                assert decision in ("accept", "decline"), decision
+                if row["kind"] in ("question", "protected"):
+                    assert message["result"] == {"answers": {}}
+                    decision = "unanswered"
+                else:
+                    decision = message["result"]["decision"]
+                    assert decision in ("accept", "decline"), decision
                 with record.open("a", encoding="utf-8") as log:
                     print(json.dumps({**row, "decision": decision}), file=log)
                 if not pending:
@@ -104,6 +116,7 @@ async function assertAutomatic(agent, prompt, expected) {
   checkTurn(await running);
   assert.deepEqual(decisions(prompt), expected);
   const log = await agent.timeline.refetch({ direction: "tail", limit: 60 });
+  assert.ok(!JSON.stringify(log.entries).includes("fixture-private-question"));
   assert.ok(!log.entries.some(row => row.item.type === "permission_requested"),
     "automatic approval should not create a manual permit");
 }
@@ -117,18 +130,21 @@ try {
     const guarded = await create(deny);
     await assertAutomatic(guarded, "automatic", [
       ["command", "accept"], ["fileChange", "decline"], ["command", "accept"],
+      ["question", "unanswered"], ["protected", "unanswered"],
     ]);
 
     const asking = await create({ preapproved: deny.preapproved, unmatched: "ask" });
     // While the synthetic provider waits, only the explicit user decision may unblock it.
-    const running = asking.run("ask", { timeoutMs: 8000 });
-    const pending = await until("unmatched tool did not create a manual permit", async () =>
-      (await asking.refresh()).agent.pendingPermissions[0]);
+    const waiting = await asking.run("ask", { timeoutMs: 8000 });
+    assert.equal(waiting.status, "permission");
+    const [pending] = waiting.final.pendingPermissions;
     assert.equal(pending.provider, "codex");
     assert.equal(pending.kind, "tool");
     assert.deepEqual(decisions("ask"), []);
     await asking.respondToPermission({ requestId: pending.id, response: { behavior: "allow" } });
-    checkTurn(await running);
+    await until("explicit permission did not settle", async () =>
+      (await asking.refresh()).agent.pendingPermissions.length === 0);
+    checkTurn(await asking.waitForFinish(8000));
     assert.deepEqual(decisions("ask"), [["fileChange", "accept"]]);
     assert.deepEqual((await asking.refresh()).agent.pendingPermissions, []);
     console.log(JSON.stringify({ guarded: guarded.id }));

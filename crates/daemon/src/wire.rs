@@ -457,6 +457,9 @@ async fn authenticate(
     if tunnel_exposures::available(host, &actor, local_owner).await {
         info["features"]["tunnelExposures"] = Value::Bool(true);
     }
+    if local_owner && permissions::supports_policy(host, &actor) {
+        info["features"]["toolPolicyEvaluation"] = json!(true);
+    }
     if paired_hosts::authorized(host, &actor, local_owner) {
         info["features"]["pilsnerPairedHosts"] = json!(true);
     }
