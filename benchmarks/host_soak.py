@@ -127,6 +127,59 @@ def proc_sample(pid, home):
     return result
 
 
+CHECKPOINT_BUCKETS_US = (250, 1000, 4000, 16000, 64000, 256000, 1000000, 5000000)
+CHECKPOINT_LOG_TAIL = 32768
+
+
+def checkpoint_summary(log, offset):
+    # Read a bounded tail and copy only the fixed aggregate schema to evidence.
+    with log.open("rb") as source:
+        source.seek(0, os.SEEK_END)
+        source.seek(max(offset, source.tell() - CHECKPOINT_LOG_TAIL))
+        lines = source.read(CHECKPOINT_LOG_TAIL).splitlines()
+    summaries = []
+    for line in lines:
+        if b'"sqlite_checkpoint_diagnostics"' not in line:
+            continue
+        try:
+            row = json.loads(line)
+        except (UnicodeError, ValueError):
+            raise Failure("invalid_checkpoint_diagnostics") from None
+        if isinstance(row, dict) and row.get("event") == "sqlite_checkpoint_diagnostics":
+            summaries.append(row)
+    require(len(summaries) == 1, "missing_or_duplicate_checkpoint_diagnostics")
+    row = summaries[0]
+    require(set(row) == {"event", "format", "bucketUpperUs", "metrics"}
+            and row["format"] == 1 and row["bucketUpperUs"] == list(CHECKPOINT_BUCKETS_US),
+            "unknown_checkpoint_diagnostics_format")
+
+    def latency(value):
+        require(isinstance(value, dict) and set(value) == {"count", "sumUs", "maxUs", "buckets"},
+                "invalid_checkpoint_diagnostics_histogram")
+        buckets = value["buckets"]
+        require(isinstance(buckets, list) and len(buckets) == len(CHECKPOINT_BUCKETS_US)+1,
+                "invalid_checkpoint_diagnostics_histogram")
+        require(all(type(x) is int and 0 <= x < 2**64
+                    for x in (*buckets, value["count"], value["sumUs"], value["maxUs"]))
+                and sum(buckets) == value["count"] and value["maxUs"] <= value["sumUs"],
+                "invalid_checkpoint_diagnostics_histogram")
+
+    metrics = row["metrics"]
+    require(isinstance(metrics, dict) and set(metrics) == {"passive", "trim", "writerQueue", "writerWork"},
+            "invalid_checkpoint_diagnostics_metrics")
+    for name in ("passive", "trim"):
+        kinds = metrics[name]
+        require(isinstance(kinds, dict) and set(kinds) == {"complete", "incomplete", "busy", "error"},
+                "invalid_checkpoint_diagnostics_outcomes")
+        for value in kinds.values():
+            latency(value)
+    for name in ("writerQueue", "writerWork"):
+        latency(metrics[name])
+    require(metrics["writerQueue"]["count"] == metrics["writerWork"]["count"],
+            "invalid_checkpoint_diagnostics_writer_count")
+    return {"bucketUpperUs": row["bucketUpperUs"], "metrics": metrics}
+
+
 def workload(args, evidence, root, metrics):
     home, cwd = root / "home", root / "checkout"
     home.mkdir()
@@ -145,6 +198,8 @@ def workload(args, evidence, root, metrics):
     (home / "config.json").write_text(json.dumps(config))
     env = {"HOME": str(root), "TMPDIR": str(root), "PATH": os.defpath, "LANG": "C.UTF-8",
            "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "TOKIO_WORKER_THREADS": "2"}
+    if args.checkpoint_diagnostics:
+        env["PILSNER_CHECKPOINT_DIAGNOSTICS"] = "1"
     sequence = [0] * args.concurrency
     last = [None] * args.concurrency
     op_timeout = 25
@@ -255,6 +310,7 @@ def workload(args, evidence, root, metrics):
             for index in range(args.concurrency)
         ]
         require(len(set(agents)) == args.concurrency, "agent_identity")
+        diagnostic_offset = 0
         for epoch in range(1 + args.restarts):
             sample(epoch, "idle_start", endpoint)
             stop = threading.Event()
@@ -315,6 +371,10 @@ def workload(args, evidence, root, metrics):
                 require(old_credential != credential, "credential_not_rotated")
                 metrics.mark("restart", started)
                 evidence.write("restart", epoch=epoch + 1, **metrics.snapshot())
+                if args.checkpoint_diagnostics:
+                    evidence.write("checkpoint_diagnostics", epoch=epoch,
+                                   **checkpoint_summary(host.log, diagnostic_offset))
+                    diagnostic_offset = host.log.stat().st_size
                 for index, agent in enumerate(agents):
                     ping(index, endpoint, credential, "restart_ping")
                     replay(index, sequence[index] - 1, agent, endpoint, credential, epoch + 1, "restart_replay")
@@ -329,6 +389,9 @@ def workload(args, evidence, root, metrics):
                     "agent_final_state")
         sample(args.restarts, "verified", endpoint)
         host.stop()
+        if args.checkpoint_diagnostics:
+            evidence.write("checkpoint_diagnostics", epoch=args.restarts,
+                           **checkpoint_summary(host.log, diagnostic_offset))
 
     seen = [0] * args.concurrency
     for worker, count in enumerate(sequence):
@@ -369,6 +432,8 @@ def parse_args():
     parser.add_argument("--pause-ms", type=int, default=150, help="pause per worker between turns")
     parser.add_argument("--transport", choices=("cli", "direct", "mixed"), default="cli",
                         help="mixed alternates CLI and WebSocket workers")
+    parser.add_argument("--checkpoint-diagnostics", action="store_true",
+                        help="record aggregate checkpoint and writer queue timings after each clean stop")
     parser.add_argument("--revision", help="optional known build commit, 7-40 lowercase hex")
     args = parser.parse_args()
     if not __debug__ or platform.system() != "Linux":

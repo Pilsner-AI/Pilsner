@@ -1,5 +1,6 @@
 //! WAL maintenance for the single SQLite writer.
 use super::*;
+use crate::checkpoint_diagnostics::CheckpointDiagnostics;
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -29,7 +30,11 @@ pub(super) struct BackgroundCheckpoint {
 }
 
 impl BackgroundCheckpoint {
-    pub(super) fn start(path: &Path, server_id: &str) -> Result<Self> {
+    pub(super) fn start(
+        path: &Path,
+        server_id: &str,
+        diagnostics: Option<Arc<CheckpointDiagnostics>>,
+    ) -> Result<Self> {
         let connection = pilsner_storage::WalCheckpoint::open(path, server_id)?;
         let (wake, pending) = sync_channel(1);
         let pressure = Arc::new(AtomicBool::new(false));
@@ -40,7 +45,14 @@ impl BackgroundCheckpoint {
             .name("pilsner-checkpoint".to_owned())
             .spawn(move || {
                 while pending.recv().is_ok() && !stopping.load(Ordering::Acquire) {
-                    if !under_pressure.load(Ordering::Acquire) && connection.passive().is_err() {
+                    if under_pressure.load(Ordering::Acquire) {
+                        continue;
+                    }
+                    if let Some(diagnostics) = &diagnostics {
+                        let start = Instant::now();
+                        let outcome = connection.passive_outcome();
+                        diagnostics.passive(outcome, start.elapsed());
+                    } else if connection.passive().is_err() {
                         tracing::debug!("background SQLite checkpoint did not complete");
                     }
                 }
@@ -80,10 +92,16 @@ pub(super) struct CheckpointSchedule {
     last_wake: u64,
     next_sample: Instant,
     next_trim: Instant,
+    diagnostics: Option<Arc<CheckpointDiagnostics>>,
 }
 
 impl CheckpointSchedule {
-    pub(super) fn new(store: &Store, path: &Path, wake: Option<CheckpointWake>) -> Result<Self> {
+    pub(super) fn new(
+        store: &Store,
+        path: &Path,
+        wake: Option<CheckpointWake>,
+        diagnostics: Option<Arc<CheckpointDiagnostics>>,
+    ) -> Result<Self> {
         store.limit_reusable_wal(WAL_RETAINED_BYTES)?;
         let mut wal = path.as_os_str().to_owned();
         wal.push("-wal");
@@ -96,6 +114,7 @@ impl CheckpointSchedule {
             last_wake: changes,
             next_sample: now,
             next_trim: now,
+            diagnostics,
         })
     }
 
@@ -140,7 +159,12 @@ impl CheckpointSchedule {
         // The actor admits no more work during this attempt. Suspending passive
         // work also avoids competing for SQLite's checkpoint lock on retries.
         if high && now >= self.next_trim {
-            match store.trim_wal() {
+            let started = self.diagnostics.as_ref().map(|_| Instant::now());
+            let outcome = store.trim_wal();
+            if let (Some(diagnostics), Some(started)) = (&self.diagnostics, started) {
+                diagnostics.trim(&outcome, started.elapsed());
+            }
+            match outcome {
                 Ok(true) => {
                     if let Some(wake) = &self.wake {
                         wake.pressure.store(false, Ordering::Release);
@@ -166,7 +190,7 @@ mod tests {
         let mut store = Store::open(&path)?;
         let project = store.register("/checkpoint-fixture", "Fixture", false)?;
         let id = store.server_id()?;
-        let mut background = BackgroundCheckpoint::start(&path, &id)?;
+        let mut background = BackgroundCheckpoint::start(&path, &id, None)?;
         let wake = background.notification();
         let _ = wake.wake.try_send(());
 
