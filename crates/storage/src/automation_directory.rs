@@ -4,7 +4,52 @@ use rusqlite::{Statement, params};
 use serde_json::{Map, Value, json};
 use std::path::{Component, PathBuf};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Visibility {
+    Local,
+    Paired,
+}
+
 impl Store {
+    /// Run an admitted read against the caller's snapshot. Paired reads never
+    /// use local conveniences such as ID aliases or hidden-workspace lookup.
+    pub fn paired_tool_read(
+        &self,
+        method: &str,
+        args: &Value,
+        attention: &[String],
+        providers: &[String],
+        terminals: &TerminalPriorities,
+    ) -> Result<Value> {
+        let visibility = Visibility::Paired;
+        match method {
+            "agent.discover" => self.automation_agent_list(args, attention, providers, visibility),
+            "workspace.discover" => {
+                self.automation_workspace_list(args, &[], terminals, visibility)
+            }
+            "workspace.inspect" => self.automation_workspace_inspect(
+                args["workspaceId"]
+                    .as_str()
+                    .context("expected workspace ID")?,
+                &[],
+                terminals,
+                visibility,
+            ),
+            "agent.status" => {
+                let id = args["agentId"].as_str().context("expected agent ID")?;
+                let row = self
+                    .agent_directory_member(id, &json!({"scope":"active"}), false)?
+                    .context("agent not found")?;
+                let agent = row.agent;
+                Ok(json!({"status":agent.status,"snapshot":{
+                    "id":agent.id,"workspaceId":agent.workspace_id,"cwd":row.workspace.cwd,
+                    "title":agent.title,"status":agent.status,"provider":agent.provider,"model":agent.model,
+                }}))
+            }
+            _ => anyhow::bail!("unsupported paired tool read"),
+        }
+    }
+
     /// Count and rank within one WAL snapshot. Only summaries leave the host;
     /// native handles, user metadata and per-client tab state stay private.
     pub fn automation_agents(
@@ -13,6 +58,17 @@ impl Store {
         attention: &[String],
         providers: &[String],
     ) -> Result<Value> {
+        self.automation_agent_list(request, attention, providers, Visibility::Local)
+    }
+
+    fn automation_agent_list(
+        &self,
+        request: &Value,
+        attention: &[String],
+        providers: &[String],
+        visibility: Visibility,
+    ) -> Result<Value> {
+        let local = visibility == Visibility::Local;
         let input = request.as_object().context("expected agent filters")?;
         let query = optional_text(input, "query")?.unwrap_or_default();
         ensure!(
@@ -40,13 +96,16 @@ impl Store {
                 "workspaceId" if value.as_str().is_some_and(|s| !s.trim().is_empty()) => {
                     filter[key] = value.clone()
                 }
-                "includeBackground" | "includeArchived" if value.is_boolean() => {
+                "includeBackground" | "includeArchived"
+                    if (local && value.is_boolean()) || value == false =>
+                {
                     filter[key] = value.clone()
                 }
                 "labels"
-                    if value
-                        .as_object()
-                        .is_some_and(|m| m.len() <= 64 && m.values().all(Value::is_string)) =>
+                    if local
+                        && value
+                            .as_object()
+                            .is_some_and(|m| m.len() <= 64 && m.values().all(Value::is_string)) =>
                 {
                     filter[key] = value.clone()
                 }
@@ -66,10 +125,12 @@ impl Store {
                 _ => anyhow::bail!("invalid agent filter"),
             }
         }
-        let (page, total) = self.counted_agent_directory(
-            &json!({"filter":filter,"search":query,"order":"attention","page":{"limit":limit}}),
-            attention,
-        )?;
+        let mut directory = json!({"filter":filter,"search":query,"page":{"limit":limit}});
+        if local {
+            directory["order"] = json!("attention");
+        }
+        let (page, total) =
+            self.counted_agent_directory(&directory, if local { attention } else { &[] })?;
         let agents = page.entries.into_iter().map(|row| {
             let mut a = row.agent;
             let provider = match a.model.as_deref().filter(|s| !s.is_empty()) {
@@ -78,6 +139,9 @@ impl Store {
             };
             let mut item = json!({"agentId":a.id,"title":a.title,"status":a.status,"provider":provider,
                 "workspaceId":a.workspace_id,"cwd":row.workspace.cwd,"updatedAt":a.updated});
+            if !local {
+                return item;
+            }
             if attention.contains(&a.id) {
                 item["requiresAttention"] = json!(true);
                 item["attentionReason"] = json!("permission");
@@ -106,6 +170,16 @@ impl Store {
         attention: &[String],
         terminals: &TerminalPriorities,
     ) -> Result<Value> {
+        self.automation_workspace_list(request, attention, terminals, Visibility::Local)
+    }
+
+    fn automation_workspace_list(
+        &self,
+        request: &Value,
+        attention: &[String],
+        terminals: &TerminalPriorities,
+        visibility: Visibility,
+    ) -> Result<Value> {
         let request = request
             .as_object()
             .context("Expected a workspace list object")?;
@@ -124,6 +198,8 @@ impl Store {
             })
             .transpose()?
             .unwrap_or(false);
+        let local = visibility == Visibility::Local;
+        ensure!(local || !background, "invalid paired workspace scope");
         let limit = request
             .get("limit")
             .map(|value| {
@@ -147,7 +223,11 @@ impl Store {
 
         let mut rows = self.workspace_sync_rows_with_activity(background, attention, terminals)?;
         // The upstream visibility filter makes an exception for exact workspace IDs.
-        if !background && !query.is_empty() && !rows.iter().any(|row| row.workspace.id == query) {
+        if local
+            && !background
+            && !query.is_empty()
+            && !rows.iter().any(|row| row.workspace.id == query)
+        {
             rows.extend(
                 self.workspace_directory_member_with_activity(
                     query,
@@ -172,13 +252,13 @@ impl Store {
                     continue;
                 }
             }
-            let Some(rank) = match_class(&row, &tokens) else {
+            let Some(rank) = match_class(&row, &tokens, visibility) else {
                 continue;
             };
-            let (recency, _) = workspace_times(&mut times, &row)?;
-            matches.push((rank, recency, row));
+            let times = workspace_times(&mut times, &row, visibility)?;
+            matches.push((rank, times.recency, row, times.paired_activity));
         }
-        matches.sort_unstable_by(|(rank_a, time_a, a), (rank_b, time_b, b)| {
+        matches.sort_unstable_by(|(rank_a, time_a, a, _), (rank_b, time_b, b, _)| {
             rank_a
                 .cmp(rank_b)
                 .then_with(|| time_b.cmp(time_a))
@@ -188,7 +268,7 @@ impl Store {
         let items: Vec<_> = matches
             .iter()
             .take(limit)
-            .map(|(_, _, row)| list_item(row))
+            .map(|(_, _, row, activity)| list_item(row, visibility, activity.as_deref()))
             .collect();
         Ok(json!({"workspaces": items, "totalCount": total, "hasMore": total > limit}))
     }
@@ -204,19 +284,39 @@ impl Store {
         attention: &[String],
         terminals: &TerminalPriorities,
     ) -> Result<Value> {
-        let id = id.trim_matches(js_space);
+        self.automation_workspace_inspect(
+            id.trim_matches(js_space),
+            attention,
+            terminals,
+            Visibility::Local,
+        )
+    }
+
+    fn automation_workspace_inspect(
+        &self,
+        id: &str,
+        attention: &[String],
+        terminals: &TerminalPriorities,
+        visibility: Visibility,
+    ) -> Result<Value> {
+        let local = visibility == Visibility::Local;
         ensure!(!id.is_empty(), "Expected a workspace ID");
         let row = self
             .workspace_directory_member_with_activity(
                 id,
-                &json!({"includeBackground": true}),
+                &json!({"includeBackground":local}),
                 attention,
                 terminals,
             )?
             .with_context(|| format!("Workspace {id} not found"))?;
         let mut times = self.0.prepare_cached(WORKSPACE_TIMES)?;
-        let (_, last_message) = workspace_times(&mut times, &row)?;
+        let times = workspace_times(&mut times, &row, visibility)?;
         let fields = fields(&row);
+        let activity_at = if local {
+            row.activity_at.as_deref()
+        } else {
+            times.paired_activity.as_deref()
+        };
         let mut payload = json!({
             "workspaceId": row.workspace.id,
             "projectId": row.workspace.project_id,
@@ -232,52 +332,72 @@ impl Store {
             "branch": fields["branch"].as_str(),
             "baseBranch": fields["baseBranch"].as_str(),
             "background": row.workspace.background,
-            "labels": labels(&row).collect::<Vec<_>>(),
-            "metadata": metadata(&row).cloned().unwrap_or_default(),
             "status": row.status,
-            "activityAt": row.activity_at,
+            "activityAt": activity_at,
             "createdAt": fields["createdAt"].as_str(),
             "updatedAt": fields["updatedAt"].as_str(),
-            "lastUserMessageAt": last_message,
+            "lastUserMessageAt": times.last_message,
         });
-        if let Some(parent) = fields["parentWorkspaceId"]
-            .as_str()
-            .filter(|value| !value.is_empty())
-        {
-            payload["parentWorkspaceId"] = json!(parent);
+        if local {
+            payload["labels"] = json!(labels(&row).collect::<Vec<_>>());
+            payload["metadata"] = json!(metadata(&row).cloned().unwrap_or_default());
+            if let Some(parent) = fields["parentWorkspaceId"]
+                .as_str()
+                .filter(|value| !value.is_empty())
+            {
+                payload["parentWorkspaceId"] = json!(parent);
+            }
         }
         Ok(payload)
     }
 }
 
-// Archived agents still contribute human prompt recency, while internal and
-// background agents don't. Choose the newest visible prompt by time across agents.
+// Local reads include prompt recency from archived agents. Paired reads use
+// only active agents, including for the public workspace activity timestamp.
 const WORKSPACE_TIMES: &str = "
     WITH last_message(at) AS (
         SELECT t.at FROM agents a JOIN timeline t ON t.agent_id=a.id AND t.seq=(
             SELECT m.seq FROM timeline m WHERE m.agent_id=a.id
                 AND m.kind='user_message' AND m.retired_by IS NULL ORDER BY m.seq DESC LIMIT 1
         )
-        WHERE a.workspace_id=?1 AND a.internal=0 AND a.background=0
+        WHERE a.workspace_id=?1 AND a.internal=0 AND a.background=0 AND (NOT ?4 OR NOT a.archived)
         ORDER BY julianday(t.at) DESC, t.at DESC LIMIT 1
     )
     SELECT CAST(max(0, coalesce(unixepoch(?2, 'subsec'),0),
                       coalesce(unixepoch(?3, 'subsec'),0),
                       coalesce(unixepoch((SELECT at FROM last_message), 'subsec'),0)) * 1000 AS INTEGER),
-           (SELECT at FROM last_message)";
+           (SELECT at FROM last_message),
+           CASE WHEN ?4 THEN nullif(max(coalesce(?2,''),coalesce(?3,''),
+                 coalesce((SELECT max(updated) FROM agents WHERE workspace_id=?1
+                     AND NOT internal AND NOT background AND NOT archived),''),
+                 coalesce((SELECT at FROM last_message),'')), '') END";
+
+struct WorkspaceTimes {
+    recency: i64,
+    last_message: Option<String>,
+    paired_activity: Option<String>,
+}
 
 fn workspace_times(
     statement: &mut Statement<'_>,
     row: &WorkspaceRow,
-) -> Result<(i64, Option<String>)> {
+    visibility: Visibility,
+) -> Result<WorkspaceTimes> {
     let fields = fields(row);
     Ok(statement.query_row(
         params![
             row.workspace.id,
             fields["createdAt"].as_str(),
-            fields["updatedAt"].as_str()
+            fields["updatedAt"].as_str(),
+            visibility == Visibility::Paired,
         ],
-        |record| Ok((record.get(0)?, record.get(1)?)),
+        |record| {
+            Ok(WorkspaceTimes {
+                recency: record.get(0)?,
+                last_message: record.get(1)?,
+                paired_activity: record.get(2)?,
+            })
+        },
     )?)
 }
 
@@ -349,8 +469,14 @@ fn isolation(row: &WorkspaceRow) -> &str {
     }
 }
 
-fn list_item(row: &WorkspaceRow) -> Value {
+fn list_item(row: &WorkspaceRow, visibility: Visibility, paired_activity: Option<&str>) -> Value {
     let fields = fields(row);
+    let local = visibility == Visibility::Local;
+    let activity = if local {
+        row.activity_at.as_deref()
+    } else {
+        paired_activity
+    };
     let mut item = json!({
         "workspaceId": row.workspace.id,
         "projectId": row.workspace.project_id,
@@ -358,7 +484,7 @@ fn list_item(row: &WorkspaceRow) -> Value {
         "name": row.workspace.name,
         "cwd": row.workspace.cwd,
         "isolation": isolation(row),
-        "updatedAt": fields["updatedAt"].as_str().or(row.activity_at.as_deref())
+        "updatedAt": fields["updatedAt"].as_str().or(activity)
             .or(fields["createdAt"].as_str()).unwrap_or_default(),
     });
     if let Some(branch) = fields["branch"]
@@ -370,7 +496,7 @@ fn list_item(row: &WorkspaceRow) -> Value {
     if row.workspace.background {
         item["background"] = json!(true);
     }
-    if metadata(row).is_some_and(|metadata| !metadata.is_empty()) {
+    if local && metadata(row).is_some_and(|metadata| !metadata.is_empty()) {
         item["hasMetadata"] = json!(true);
     }
     item
@@ -380,7 +506,7 @@ fn js_space(ch: char) -> bool {
     (ch.is_whitespace() && ch != '\u{85}') || ch == '\u{feff}'
 }
 
-fn match_class(row: &WorkspaceRow, tokens: &[&str]) -> Option<u8> {
+fn match_class(row: &WorkspaceRow, tokens: &[&str], visibility: Visibility) -> Option<u8> {
     if tokens.is_empty() {
         return Some(0);
     }
@@ -396,10 +522,12 @@ fn match_class(row: &WorkspaceRow, tokens: &[&str]) -> Option<u8> {
         workspace.id.as_str(),
     ]
     .into_iter()
-    .chain(labels(row))
     .map(str::to_lowercase)
     .collect::<Vec<_>>();
-    if let Some(metadata) = metadata(row) {
+    if visibility == Visibility::Local {
+        texts.extend(labels(row).map(str::to_lowercase));
+    }
+    if let Some(metadata) = metadata(row).filter(|_| visibility == Visibility::Local) {
         let mut values = Vec::new();
         if let Some(issues) = metadata.get("issues") {
             metadata_text(issues, 0, &mut values);
@@ -634,6 +762,151 @@ mod tests {
                 .to_string(),
             "Workspace archived not found"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn paired_workspace_search_does_not_match_private_annotations_or_hidden_rows() -> Result<()> {
+        let (_temp, store) = fixture()?;
+        let terminals = TerminalPriorities::default();
+        let list = |args| store.paired_tool_read("workspace.discover", &args, &[], &[], &terminals);
+        let result = list(json!({"query":"audit", "projectId":"p", "cwd":"/work/./", "limit":1}))?;
+        assert_eq!(result["totalCount"], 4);
+        assert_eq!(result["hasMore"], true);
+        assert_eq!(result["workspaces"].as_array().unwrap().len(), 1);
+        let visible = list(json!({"query":"feature/a"}))?;
+        assert_eq!(visible["totalCount"], 1);
+        assert_eq!(visible["workspaces"][0]["workspaceId"], "word");
+        assert!(visible["workspaces"][0].get("hasMetadata").is_none());
+        for query in ["Routine", "Reconcile", "412", "hidden", "archived"] {
+            assert_eq!(
+                list(json!({"query":query}))?,
+                json!({
+                    "workspaces":[], "totalCount":0, "hasMore":false,
+                })
+            );
+        }
+        assert!(list(json!({"includeBackground":true})).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn paired_workspace_inspect_uses_exact_visible_ids_and_omits_private_fields() -> Result<()> {
+        let (_temp, store) = fixture()?;
+        let inspect = |id| {
+            store.paired_tool_read(
+                "workspace.inspect",
+                &json!({"workspaceId":id}),
+                &["current".into()],
+                &[],
+                &TerminalPriorities::default(),
+            )
+        };
+        let visible = inspect("word")?;
+        assert_eq!(visible["workspaceId"], "word");
+        assert_eq!(visible["title"], "Billing audit");
+        assert_eq!(visible["branch"], "feature/a");
+        assert_eq!(visible["status"], "running");
+        assert_eq!(visible["lastUserMessageAt"], "2026-01-01T18:00:00Z");
+        assert!(inspect("recent")?["lastUserMessageAt"].is_null());
+        for key in ["metadata", "labels", "hasMetadata", "parentWorkspaceId"] {
+            assert!(visible.get(key).is_none(), "unexpected field {key}");
+        }
+        for id in ["wor", " word ", "hidden", "archived"] {
+            assert!(inspect(id).is_err(), "workspace {id} must not be visible");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn paired_agent_reads_count_and_project_only_active_public_agents() -> Result<()> {
+        let (_temp, store) = fixture()?;
+        store.0.execute_batch(
+            r#"
+            UPDATE agents SET model='model-a',session_id='native-session',attention_reason='error',
+                attention_at='2026-01-01T19:00:00Z',
+                labels='{"stage":"zprivate-label"}',metadata='{"note":"qprivate-metadata"}'
+            WHERE id='current';
+            INSERT INTO agents(id,workspace_id,provider,title,status,internal,background,archived) VALUES
+                ('waiting','recent','codex','Agent audit','idle',0,0,0),
+                ('invisible','hidden','codex','Agent hidden','idle',0,0,0),
+                ('retired','archived','codex','Agent archived workspace','idle',0,0,0),
+                ('internal','word','codex','Agent internal','idle',1,0,0);
+        "#,
+        )?;
+        let read = |method, args| {
+            store.paired_tool_read(
+                method,
+                &args,
+                &["current".into()],
+                &["codex".into()],
+                &TerminalPriorities::default(),
+            )
+        };
+        let page = read("agent.discover", json!({"query":"agent", "limit":1}))?;
+        assert_eq!(page["totalCount"], 2);
+        assert_eq!(page["hasMore"], true);
+        assert_eq!(page["agents"].as_array().unwrap().len(), 1);
+        let filtered = read(
+            "agent.discover",
+            json!({"query":"codex/model-a feature/a",
+            "workspaceId":"word", "statuses":["running"], "cwd":"/work/./"}),
+        )?;
+        assert_eq!(filtered["totalCount"], 1);
+        assert_eq!(filtered["hasMore"], false);
+        let row = &filtered["agents"][0];
+        assert_eq!(row["agentId"], "current");
+        assert_eq!(row["provider"], "codex/model-a");
+        for key in [
+            "labels",
+            "metadata",
+            "requiresAttention",
+            "attentionReason",
+            "sessionId",
+        ] {
+            assert!(row.get(key).is_none(), "unexpected field {key}");
+        }
+        for query in [
+            "zprivate-label",
+            "qprivate-metadata",
+            "native-session",
+            "internal",
+        ] {
+            assert_eq!(
+                read("agent.discover", json!({"query":query}))?["totalCount"],
+                0
+            );
+        }
+        assert!(
+            read(
+                "agent.discover",
+                json!({"labels":{"stage":"zprivate-label"}})
+            )
+            .is_err()
+        );
+        assert!(read("agent.discover", json!({"includeArchived":true})).is_err());
+        assert_eq!(
+            read("agent.status", json!({"agentId":"current"}))?,
+            json!({
+                "status":"running", "snapshot":{"id":"current", "workspaceId":"word",
+                "cwd":"/work/a", "title":"Current agent", "status":"running",
+                "provider":"codex", "model":"model-a"},
+            })
+        );
+        for id in [
+            "curr",
+            " current ",
+            "historical",
+            "machine",
+            "internal",
+            "invisible",
+            "retired",
+        ] {
+            assert!(
+                read("agent.status", json!({"agentId":id})).is_err(),
+                "agent {id} must not be visible"
+            );
+        }
         Ok(())
     }
 }
