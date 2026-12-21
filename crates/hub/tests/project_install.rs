@@ -2518,3 +2518,203 @@ async fn postgres_project_output_routes_validate_exact_pairs_and_replay() {
         std::env::var("PILSNER_TEST_POSTGRES_URL").expect("set an isolated test database URL");
     assert_output_project_routing(|| Store::open_postgres(&dsn, BOOTSTRAP).unwrap()).await;
 }
+
+const NAMED_VALUES_FLOW: &str = r#"
+name: deploy
+on: manual.run
+inputs:
+  target: {type: string}
+  skip: {type: boolean, default: false}
+values:
+  selected: 'paseo.inputs.target ?? steps.choose.outputs.name'
+  label: '${{ values.selected }}'
+  show: 'values.label != "all-skip-target"'
+steps:
+  - id: choose
+    environment: runner
+    agent: default
+    if: 'paseo.inputs.skip != true && paseo.inputs.target == null'
+    prompt: Choose a fixture destination
+    output:
+      schema:
+        type: object
+        required: [name]
+        additionalProperties: false
+        properties:
+          name: {type: string}
+  - id: work
+    environment: runner
+    agent: default
+    if: 'paseo.inputs.skip != true && values.show'
+    prompt: 'Review ${{ values.label }}.'
+"#;
+
+async fn assert_manual_workflow_values(open: impl Fn() -> Store) {
+    const VALIDATE: &str = "/api/v1/configurations/validate";
+    const CAPS: &[&str] = &[PROJECT_BINDING, "x-pilsner-step-output"];
+    const PRIVATE: &str = "synthetic-private-workflow-value";
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("grants.json");
+    let org = format!("workflow-values-{}", uuid::Uuid::new_v4().simple());
+    let store = open();
+    store.create_org(&org, &org).unwrap();
+    let configure = store
+        .issue_key(&org, vec!["configure".into(), "activity".into()])
+        .unwrap()
+        .token;
+    let dispatch = store
+        .issue_key(&org, vec!["runs:dispatch".into()])
+        .unwrap()
+        .token;
+    let worker = store
+        .enroll(&org, "primary", [WORKSPACE.into()].into())
+        .unwrap();
+    drop(store);
+    let app = || application(open(), &path, &org, WORKSPACE);
+    let hub = app();
+    let (header, steps) = NAMED_VALUES_FLOW.split_once("  - id: choose\n").unwrap();
+    let (producer, consumer) = steps.split_once("  - id: work\n").unwrap();
+    let invalid = [
+        NAMED_VALUES_FLOW.replace(
+            "paseo.inputs.target ?? steps.choose.outputs.name",
+            "values.label",
+        ),
+        NAMED_VALUES_FLOW.replace("values.selected", "values.unknown"),
+        NAMED_VALUES_FLOW.replace("'${{ values.selected }}'", "42"),
+        NAMED_VALUES_FLOW.replace("Choose a fixture destination", "${{ values.label }}"),
+        NAMED_VALUES_FLOW.replace(
+            "paseo.inputs.skip != true && paseo.inputs.target == null",
+            "values.show",
+        ),
+        format!("{header}  - id: work\n{consumer}  - id: choose\n{producer}"),
+        NAMED_VALUES_FLOW.replacen("agent: default", "agent: '${{ values.label }}'", 1),
+    ];
+    for route in [VALIDATE, INSTALL] {
+        for flow in &invalid {
+            let (status, problem) = request(&hub, route, &configure, Some(bundle(HUB, flow))).await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{problem}");
+        }
+    }
+    let revision = install_reply(
+        request(
+            &hub,
+            INSTALL,
+            &configure,
+            Some(bundle(HUB, NAMED_VALUES_FLOW)),
+        )
+        .await,
+        1,
+    );
+    let run = |key, input| {
+        let mut body = manual(&revision["versionId"], key);
+        body["input"] = input;
+        body
+    };
+    assert!(claim_with(&hub, &worker, CAPS).await.is_none());
+    let from_output = run("value-from-output", json!({}));
+    let admitted = request(&hub, MANUAL, &dispatch, Some(from_output.clone())).await;
+    assert_eq!(admitted.0, StatusCode::OK, "{:?}", admitted.1);
+    assert_eq!(admitted.1["workflowStatus"], "running");
+    let producer = claim_with(&hub, &worker, CAPS).await.unwrap();
+    assert_eq!(producer.prompt, "Choose a fixture destination");
+    assert!(producer.output_schema.is_some());
+    assert!(claim_with(&hub, &worker, CAPS).await.is_none());
+    let completion = json!({
+        "lease_token":producer.lease_token,"status":"succeeded","output":{"name":PRIVATE},
+    });
+    assert_eq!(
+        worker_report(&hub, &worker, &producer.run_id, completion.clone()).await,
+        StatusCode::NO_CONTENT
+    );
+    drop(hub);
+
+    let hub = app();
+    assert_eq!(
+        request(&hub, MANUAL, &dispatch, Some(from_output.clone())).await,
+        admitted
+    );
+    assert_eq!(
+        worker_report(&hub, &worker, &producer.run_id, completion).await,
+        StatusCode::NO_CONTENT
+    );
+    let consumer = claim_with(&hub, &worker, CAPS).await.unwrap();
+    assert_ne!(consumer.run_id, producer.run_id);
+    assert_eq!(consumer.prompt, format!("Review {PRIVATE}."));
+    assert!(consumer.output_schema.is_none());
+    assert_eq!(
+        report(&hub, &worker, &consumer, "succeeded").await,
+        StatusCode::NO_CONTENT
+    );
+    let completed = request(&hub, MANUAL, &dispatch, Some(from_output.clone())).await;
+    assert_eq!(completed.0, StatusCode::OK, "{:?}", completed.1);
+    same_sequence_receipt(&completed.1, &admitted.1);
+    assert_eq!(completed.1["workflowStatus"], "succeeded");
+    assert!(!completed.1.to_string().contains(PRIVATE));
+    let detail = format!(
+        "/v1/organizations/{org}/activity/runs/{}",
+        completed.1["triggerRunId"].as_str().unwrap()
+    );
+    let public = request(&hub, &detail, &configure, None).await;
+    assert_eq!(public.0, StatusCode::OK, "{:?}", public.1);
+    assert!(!public.1.to_string().contains(PRIVATE));
+    drop(hub);
+
+    let hub = app();
+    assert_eq!(
+        request(&hub, MANUAL, &dispatch, Some(from_output)).await,
+        completed
+    );
+    assert!(claim_with(&hub, &worker, CAPS).await.is_none());
+
+    let from_input = run("value-from-input", json!({"target":"manual-target"}));
+    let admitted = request(&hub, MANUAL, &dispatch, Some(from_input.clone())).await;
+    assert_eq!(admitted.0, StatusCode::OK, "{:?}", admitted.1);
+    let consumer = claim_with(&hub, &worker, CAPS).await.unwrap();
+    assert_eq!(consumer.prompt, "Review manual-target.");
+    assert!(consumer.output_schema.is_none());
+    assert_eq!(
+        report(&hub, &worker, &consumer, "succeeded").await,
+        StatusCode::NO_CONTENT
+    );
+    let done = request(&hub, MANUAL, &dispatch, Some(from_input)).await;
+    same_sequence_receipt(&done.1, &admitted.1);
+    assert_eq!(done.1["workflowStatus"], "succeeded");
+
+    // Neither step reads any value after the first false term. Even then, final
+    // composition evaluates all declarations before marking the run complete.
+    for (key, input, status) in [
+        (
+            "skip-with-value",
+            json!({"skip":true,"target":"all-skip-target"}),
+            "succeeded",
+        ),
+        ("skip-without-value", json!({"skip":true}), "failed"),
+    ] {
+        let body = run(key, input);
+        let result = request(&hub, MANUAL, &dispatch, Some(body.clone())).await;
+        assert_eq!(result.0, StatusCode::OK, "{:?}", result.1);
+        assert_eq!(result.1["workflowStatus"], status);
+        assert!(claim_with(&hub, &worker, CAPS).await.is_none());
+        let reopened = app();
+        assert_eq!(
+            request(&reopened, MANUAL, &dispatch, Some(body)).await,
+            result
+        );
+        assert!(claim_with(&reopened, &worker, CAPS).await.is_none());
+    }
+}
+
+#[tokio::test]
+async fn sqlite_project_workflow_values_evaluate_and_replay() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workflow-values.sqlite");
+    assert_manual_workflow_values(|| Store::open(&path, BOOTSTRAP).unwrap()).await;
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL database and PILSNER_TEST_POSTGRES_URL"]
+async fn postgres_project_workflow_values_evaluate_and_replay() {
+    let dsn =
+        std::env::var("PILSNER_TEST_POSTGRES_URL").expect("set an isolated test database URL");
+    assert_manual_workflow_values(|| Store::open_postgres(&dsn, BOOTSTRAP).unwrap()).await;
+}
