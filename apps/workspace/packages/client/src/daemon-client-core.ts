@@ -2567,7 +2567,7 @@ export class DaemonClientCore {
         code: "unsupported_capability",
       });
   }
-  async openHostRoute(serverId: string, scopeId: string): Promise<string> {
+  async openHostRoute(serverId: string, scopeId: string, signal?: AbortSignal): Promise<string> {
     this.ensureUnroutedHost();
     if (!this.isConnected || this.lastServerInfoMessage?.features?.pilsnerPairedHostRoutes !== true)
       this.requireConnectedHosts();
@@ -2576,6 +2576,7 @@ export class DaemonClientCore {
         await this.sendCorrelatedSessionRequest({
           message: { type: "hosts.route.open.request", serverId, scopeId },
           responseType: "hosts.route.open.response",
+          signal,
         })
       ).routeId;
     } catch (error) {

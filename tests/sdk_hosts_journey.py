@@ -85,6 +85,7 @@ async function refuse(label, operation) {
 async function routed(origin = owner) {
   const count = openedRoutes.length;
   const route = await deadline("could not open paired route", origin.hosts.client(remoteId));
+  assert.equal(route.routeSignal?.aborted, false);
   assert.equal(openedRoutes.length, count + 1);
   routes.set(route, openedRoutes[count]);
   return route;
@@ -113,6 +114,8 @@ async function checkLocal() {
 }
 async function routeEnded(route) {
   await until("expected the exact paired route to close", () => closedRoutes.has(routes.get(route)));
+  await until("child must release its old grant", () => route.routeSignal.aborted);
+  await refuse("read after grant loss", route.agents.list({ scope: "active" }));
   await route.dispose();
   routes.delete(route);
 }

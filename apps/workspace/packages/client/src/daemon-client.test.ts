@@ -12317,12 +12317,14 @@ test.each(["child", "parent"] as const)(
       },
     }));
     const child = await opening;
+    expect(child.routeSignal?.aborted).toBe(false);
     await expect(child.hosts.client("srv_other")).rejects.toMatchObject({
       code: "unsupported_capability", serverId: "srv_other",
     });
     expect(mock.sent).toHaveLength(2);
 
     await (dispose === "child" ? child : api).dispose();
+    expect(child.routeSignal?.aborted).toBe(true);
     expect(mock.sent).toHaveLength(3);
     expect(parseSentFrame(mock.sent.at(-1))).toEqual({
       type: "hosts.route.close.request", routeId: "paired-route",

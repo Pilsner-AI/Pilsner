@@ -26,7 +26,8 @@ export interface PaseoHostActions {
   add(input: HostAdd): Promise<HostSummary>;
   update(registrationId: string, patch: HostUpdate): Promise<HostSummary>;
   remove(registrationId: string): Promise<void>;
-  client(serverId: string): Promise<PaseoApi>;
+  /** A paired route's signal aborts when that grant or connection ends. */
+  client(serverId: string): Promise<PaseoApi & { readonly routeSignal?: AbortSignal }>;
 }
 
 export function createHostChannelTransport(
@@ -230,11 +231,12 @@ export function createHostActions(
         return { ...api, dispose: () => scope.release() };
       }
       const scopeId = safeRandomId();
+      const paired = origin.getLastServerInfoMessage()?.features?.pilsnerPairedHostRoutes === true;
       const cancel = () => origin.cancelHostRoute(scopeId);
       owner.signal.addEventListener("abort", cancel, { once: true });
       let routeId: string;
       try {
-        routeId = await origin.openHostRoute(serverId, scopeId);
+        routeId = await origin.openHostRoute(serverId, scopeId, paired ? owner.signal : undefined);
       } catch (error) {
         throw Object.assign(error instanceof Error ? error : new Error(String(error)), {
           serverId,
@@ -253,23 +255,38 @@ export function createHostActions(
         routedHost: true,
         ...(frameCodecs.length > 0 ? { frameCodecs } : {}),
         transportFactory: createHostChannelTransport(origin, serverId, scopeId, routeId),
-        // Initial acquisition has a deadline; established scopes restore demand on loss.
+        // A replacement paired grant needs a new, explicit open.
         reconnect: { enabled: false },
       });
       const api = owner.api(client, { signal: owner.signal });
+      const route = paired ? new AbortController() : undefined;
+      let stopWatching: (() => void) | undefined;
+      let closing: Promise<void> | undefined;
       const scope = owner.own(() => ({
-        release: async () => {
-          try {
-            await api.dispose();
-          } finally {
-            await client.close();
-          }
+        release: () => {
+          if (closing) return closing;
+          stopWatching?.();
+          closing = api.dispose().finally(() => client.close());
+          route?.abort();
+          return closing;
         },
       }));
       try {
         await client.connect();
-        client.setReconnectEnabled(true);
         assertActive();
+        if (route) {
+          if (client.getLastServerInfoMessage()?.serverId !== serverId)
+            throw new Error("Paired host identity changed");
+          stopWatching = client.subscribeConnectionStatus((state) => {
+            if (state.status !== "connected") void scope.release().catch(() => undefined);
+          });
+          if (route.signal.aborted) {
+            stopWatching();
+            throw new Error("Paired host disconnected");
+          }
+          return { ...api, routeSignal: route.signal, dispose: () => scope.release() };
+        }
+        client.setReconnectEnabled(true);
         return { ...api, dispose: () => scope.release() };
       } catch (error) {
         const failure = Object.assign(
