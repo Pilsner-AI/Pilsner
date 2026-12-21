@@ -28,6 +28,104 @@ const hub = spawn(binary, ["--bind", "127.0.0.1:0", "--database", join(temp, "hu
   stdio: ["ignore", "ignore", "pipe"],
 });
 
+async function customSchedule(browser, base, width) {
+  const page = await browser.newPage({ viewport: { width, height: 844 } });
+  page.setDefaultTimeout(5000);
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.name));
+  try {
+    const name = "custom-calendar-" + width;
+    const draft = `name: ${name}
+on: # Retain this comment
+  manual.run: {}
+run:
+  target: { workspace: fixture }
+  agent: { provider: fixture }
+  prompt: Preview a private fixture calendar.
+`;
+    const editor = page.getByLabel("YAML", { exact: true });
+    const choices = page.getByLabel("Repeat");
+    const preview = page.getByRole("button", { name: "Preview schedule" });
+    const insert = page.getByRole("button", { name: "Add schedule to draft" });
+    const fragment = page.getByLabel("Schedule YAML");
+    const rule = page.getByLabel("Recurrence rule");
+    const start = page.getByLabel("Local start");
+    const startDate = new Date(Math.ceil((Date.now() + 86_400_000) / 60_000) * 60_000);
+    const startTime = startDate.toISOString().slice(0, 19);
+    const expected = [startDate, new Date(startDate.getTime() + 90 * 60_000)];
+    async function openOrg() {
+      await page.getByLabel("Organization ID").fill("browser");
+      await page.getByLabel("Access key").fill(admin);
+      await page.getByRole("button", { name: "Open organization" }).click();
+      await page.getByText("Organization open.", { exact: true }).waitFor();
+    }
+    await page.goto(base);
+    await openOrg();
+    await page.getByLabel("Existing triggers").selectOption("");
+    await page.getByLabel("Trigger name").fill(name);
+    await editor.fill(draft);
+    await page.getByText("Schedule presets", { exact: true }).click();
+    assert.equal(await start.isVisible(), false);
+    await choices.selectOption("custom");
+    assert.equal(await page.getByLabel("Local time", { exact: true }).isVisible(), false);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await start.fill(startTime);
+    await rule.fill("FREQ=SECONDLY");
+    await preview.click();
+    await page.getByText("RRULE does not support secondly schedules", { exact: true }).waitFor();
+    assert.equal(await insert.isVisible(), false);
+    assert.equal(await editor.inputValue(), draft);
+
+    await start.fill("2020-01-01T09:00:00");
+    await rule.fill("FREQ=DAILY;COUNT=1");
+    await preview.click();
+    await page.getByText("No future occurrences found.", { exact: true }).waitFor();
+    assert.equal(await page.locator("#schedule-occurrences time").count(), 0);
+    await start.fill(startTime);
+    await rule.fill("FREQ=MINUTELY;INTERVAL=90;COUNT=2");
+    assert.equal(await insert.isVisible(), false, "Editing the rule must invalidate the old preview");
+    await preview.click();
+    await insert.waitFor();
+    const generated = await fragment.textContent();
+    assert.ok(generated.includes('start: "' + startTime + '"'));
+    assert.ok(generated.includes('rule: "FREQ=MINUTELY;INTERVAL=90;COUNT=2"'));
+    const upcoming = selector => page.locator(selector + " time").evaluateAll(items =>
+      items.map(item => Date.parse(item.dateTime)));
+    assert.deepEqual(await upcoming("#schedule-occurrences"), expected.map(date => date.getTime()));
+    assert.equal(await editor.inputValue(), draft);
+    await insert.click();
+    const saved = await editor.inputValue();
+    assert.equal(saved.replace(generated, ""), draft);
+    await page.getByRole("button", { name: "Save trigger" }).click();
+    try {
+      await page.getByText("Saved revision 1.", { exact: true }).waitFor();
+    } catch (error) {
+      throw new Error("Custom calendar save failed: " + await page.locator("#editor-status").textContent(),
+        { cause: error });
+    }
+
+    await page.reload();
+    await openOrg();
+    await page.getByLabel("Existing triggers").selectOption(name);
+    assert.equal(await editor.inputValue(), saved);
+    await page.getByRole("button", { name: "Review saved schedule" }).click();
+    await page.getByText("Saved revision 1: Calendar times in UTC.", { exact: false }).waitFor();
+    assert.deepEqual(await upcoming("#saved-schedule-occurrences"), expected.map(date => date.getTime()));
+    await page.getByText("Schedule presets", { exact: true }).click();
+    await choices.selectOption("custom");
+    await start.fill(startTime);
+    await rule.fill("FREQ=DAILY");
+    await preview.click();
+    await page.getByText("Existing schedules are kept.", { exact: false }).waitFor();
+    assert.equal(await insert.isVisible(), false);
+    assert.equal(await editor.inputValue(), saved);
+    assert.deepEqual(errors, []);
+    console.log(`Hub custom calendar browser journey passed at ${width}px`);
+  } finally {
+    await page.close();
+  }
+}
+
 async function exercise(base) {
   const prefix = "/v1/organizations/browser";
   async function post(path, body, token = admin, method = "POST") {
@@ -51,6 +149,7 @@ async function exercise(base) {
 
   const browser = await chromium.launch({ executablePath, args: ["--no-sandbox", "--disable-crash-reporter"] });
   try {
+    for (const width of [1100, 390]) await customSchedule(browser, base, width);
     const page = await browser.newPage({ viewport: { width: 420, height: 900 } });
     page.setDefaultTimeout(5000);
     await page.goto(base);
