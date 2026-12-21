@@ -6,6 +6,7 @@ import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { SettingsCard, SettingsRow } from "@/components/settings";
 import { Button } from "@/components/ui/button";
 import { Field, FormTextInput } from "@/components/ui/form-field";
+import { PairedHostJoinScanner } from "./paired-host-join-scanner";
 
 type Review = Awaited<ReturnType<DaemonClient["reviewPairedHostInvitation"]>>;
 
@@ -70,8 +71,8 @@ export function PairedHostJoin({
     return () => clearTimeout(timer);
   }, [review, pending, reset]);
 
-  async function preview() {
-    const value = invitation.current.trim();
+  async function preview(scannedInvitation?: string) {
+    const value = scannedInvitation ?? invitation.current.trim();
     if (active.current || !value || !client.isConnected) return;
     invitation.current = "";
     setHasInvitation(false);
@@ -164,21 +165,24 @@ export function PairedHostJoin({
             ) : (
               <>
                 {pending !== "review" ? (
-                  <Field label={t(`${key}.invitation`)} hint={t(`${key}.invitationHint`)}>
-                    <FormTextInput
-                      accessibilityLabel={t(`${key}.invitation`)}
-                      secureTextEntry
-                      maxLength={16384}
-                      autoCapitalize="none"
-                      autoComplete="off"
-                      autoCorrect={false}
-                      spellCheck={false}
-                      onChangeText={(value) => {
-                        invitation.current = value;
-                        setHasInvitation(!!value.trim());
-                      }}
-                    />
-                  </Field>
+                  <>
+                    <Field label={t(`${key}.invitation`)} hint={t(`${key}.invitationHint`)}>
+                      <FormTextInput
+                        accessibilityLabel={t(`${key}.invitation`)}
+                        secureTextEntry
+                        maxLength={16384}
+                        autoCapitalize="none"
+                        autoComplete="off"
+                        autoCorrect={false}
+                        spellCheck={false}
+                        onChangeText={(value) => {
+                          invitation.current = value;
+                          setHasInvitation(!!value.trim());
+                        }}
+                      />
+                    </Field>
+                    <PairedHostJoinScanner client={client} onInvitation={(value) => void preview(value)} />
+                  </>
                 ) : null}
                 <View style={styles.actions}>
                   <Button disabled={!hasInvitation || !!pending} loading={pending === "review"} onPress={() => void preview()}>
