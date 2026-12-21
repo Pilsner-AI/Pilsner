@@ -1,11 +1,35 @@
 """Tests for the bounded stopped-state soak diagnostics."""
 from pathlib import Path
+import json
 import sqlite3
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from host_soak import TURN_RECORD, stopped_database, stopped_ledgers
+from host_soak import Failure, TURN_RECORD, slow_turn_summary, stopped_database, stopped_ledgers
+
+
+class SlowTurnDiagnostics(unittest.TestCase):
+    def test_optional_record_validates_shape_and_clock(self):
+        self.assertIsNone(slow_turn_summary([b"older log"]))
+        sample = dict(finishedAtUs=90000, terminal=True, sqlUs=4000, commitUs=10000, postCommitUs=2000)
+
+        def line(records):
+            payload = dict(event="sqlite_slow_turn_write", format=1, thresholdUs=16000,
+                           capacity=64, records=records)
+            return b"sqlite_slow_turn_write " + json.dumps(payload).encode("ascii")
+
+        self.assertEqual(slow_turn_summary([line([sample])]), [sample])
+        for invalid in [
+            [line([sample]), line([sample])],
+            [line([{**sample, "agentId": "private"}])],
+            [line([{**sample, "terminal": 1}])],
+            [line([{**sample, "commitUs": -1}])],
+            [line([{**sample, "finishedAtUs": 100}])],
+            [line([sample, {**sample, "finishedAtUs": 80000}])],
+        ]:
+            with self.assertRaises(Failure):
+                slow_turn_summary(invalid)
 
 
 class StoppedState(unittest.TestCase):

@@ -3,6 +3,14 @@ use pilsner_domain::tool_policy::{ToolPolicy, inherit_tool_policy};
 use rusqlite::TransactionBehavior;
 use serde_json::json;
 use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
+
+/// Elapsed work inside the transaction, split at the commit boundary.
+#[derive(Default)]
+pub struct TurnWriteTiming {
+    pub sql: Duration,
+    pub commit: Duration,
+}
 
 /// Private provider inputs never appear in serialized agent records.
 #[derive(Default)]
@@ -1000,6 +1008,29 @@ impl Store {
         data: Value,
         replacing: bool,
     ) -> Result<Event> {
+        self.record_turn_inner(agent, kind, data, replacing, None)
+    }
+
+    pub fn record_turn_timed(
+        &mut self,
+        agent: &str,
+        kind: &str,
+        data: Value,
+        replacing: bool,
+        timing: &mut TurnWriteTiming,
+    ) -> Result<Event> {
+        self.record_turn_inner(agent, kind, data, replacing, Some(timing))
+    }
+
+    fn record_turn_inner(
+        &mut self,
+        agent: &str,
+        kind: &str,
+        data: Value,
+        replacing: bool,
+        timing: Option<&mut TurnWriteTiming>,
+    ) -> Result<Event> {
+        let started = timing.is_some().then(Instant::now);
         let tx = self.0.transaction()?;
         let ev = append(&tx, agent, kind, &data)?;
         match kind {
@@ -1065,7 +1096,15 @@ impl Store {
             }
             _ => {}
         }
-        tx.commit()?;
+        if let (Some(timing), Some(started)) = (timing, started) {
+            let committing = Instant::now();
+            timing.sql = committing.duration_since(started);
+            let result = tx.commit();
+            timing.commit = committing.elapsed();
+            result?;
+        } else {
+            tx.commit()?;
+        }
         Ok(ev)
     }
     pub fn timeline(&self, agent: &str, after: i64, limit: usize) -> Result<Vec<Event>> {

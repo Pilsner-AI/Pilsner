@@ -339,6 +339,7 @@ def failure_stopped_state(evidence, root, sequence):
 CHECKPOINT_BUCKETS_US = (250, 1000, 4000, 16000, 64000, 256000, 1000000, 5000000)
 CHECKPOINT_LOG_TAIL = 32768
 SLOW_WRITER_PREFIX = b"sqlite_slow_writer "
+SLOW_TURN_PREFIX = b"sqlite_slow_turn_write "
 
 
 def slow_writer_summary(lines):
@@ -368,6 +369,35 @@ def slow_writer_summary(lines):
         require(isinstance(source, dict) and set(source) == {"file", "line"}
                 and isinstance(source["file"], str) and source["file"] in names
                 and type(source["line"]) is int and 0 < source["line"] < 2**32, invalid)
+    return row["records"]
+
+
+def slow_turn_summary(lines):
+    matches = [line[len(SLOW_TURN_PREFIX):] for line in lines if line.startswith(SLOW_TURN_PREFIX)]
+    if not matches:
+        return None
+    invalid = "invalid_slow_turn_write_diagnostics"
+    require(len(matches) == 1, invalid)
+    try:
+        row = json.loads(matches[0])
+    except (ValueError, RecursionError):
+        raise Failure(invalid) from None
+    require(isinstance(row, dict) and set(row) == {"event", "format", "thresholdUs", "capacity", "records"}
+            and row["event"] == "sqlite_slow_turn_write"
+            and all(type(row[key]) is int and row[key] == expected
+                    for key, expected in (("format", 1), ("thresholdUs", 16000), ("capacity", 64)))
+            and isinstance(row["records"], list) and len(row["records"]) <= 64, invalid)
+    durations = ("sqlUs", "commitUs", "postCommitUs")
+    last = 0
+    for sample in row["records"]:
+        require(isinstance(sample, dict) and set(sample) == {"finishedAtUs", "terminal", *durations}
+                and type(sample["terminal"]) is bool
+                and all(type(sample[k]) is int and 0 <= sample[k] < 2**64
+                        for k in ("finishedAtUs", *durations)), invalid)
+        total = sum(sample[k] for k in durations)
+        # Microsecond truncation can remove up to two from the threshold.
+        require(15998 <= total <= sample["finishedAtUs"] and sample["finishedAtUs"] >= last, invalid)
+        last = sample["finishedAtUs"]
     return row["records"]
 
 
@@ -421,6 +451,9 @@ def checkpoint_summary(log, offset):
     recent = slow_writer_summary(lines)
     if recent is not None:
         summary["recentSlowWriter"] = recent
+    turns = slow_turn_summary(lines)
+    if turns is not None:
+        summary["recentSlowTurnWrite"] = turns
     return summary
 
 

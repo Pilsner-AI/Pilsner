@@ -656,24 +656,34 @@ impl Host {
                         claim.id.clone(),
                     )
                 });
+                let diagnostics = self.db.1.clone();
                 let (row, schedule) = self
                     .db
                     .call(move |db| {
-                        let row = db.record_turn(&agent, kind, data, replacing)?;
+                        let mut timing = pilsner_storage::TurnWriteTiming::default();
+                        let (row, committed) = if diagnostics.is_some() {
+                            let row =
+                                db.record_turn_timed(&agent, kind, data, replacing, &mut timing)?;
+                            (row, Some(std::time::Instant::now()))
+                        } else {
+                            (db.record_turn(&agent, kind, data, replacing)?, None)
+                        };
                         if let Some(alerts) = alerts {
                             alerts.terminal(db, &row);
                         }
                         if let Some(delivery) = delivery {
                             delivery.settle(db, &agent, kind, replacing);
                         }
-                        let schedule = if let Some((workspace, message)) = initial
-                            && db.is_scheduled_turn(&workspace, &agent, &message)?
-                        {
-                            Some(workspace)
-                        } else {
-                            None
-                        };
-                        Ok((row, schedule))
+                        let schedule = initial
+                            .map(|(workspace, message)| {
+                                db.is_scheduled_turn(&workspace, &agent, &message)
+                                    .map(|scheduled| scheduled.then_some(workspace))
+                            })
+                            .transpose();
+                        if let (Some(diagnostics), Some(committed)) = (diagnostics, committed) {
+                            diagnostics.turn_write(timing, committed, terminal);
+                        }
+                        Ok((row, schedule?.flatten()))
                     })
                     .await?;
                 let _ = self.events.send(serde_json::to_value(row)?);

@@ -61,7 +61,7 @@ pub use wal_checkpoint::{CheckpointOutcome, WalCheckpoint};
 const HOST_SYNCHRONOUS: &str = "NORMAL";
 use sha2::{Digest, Sha256};
 use std::{path::Path, time::Duration};
-pub use turns::{DispatchHead, LaunchSettings, SteerResult, TimelineHead, Window};
+pub use turns::{DispatchHead, LaunchSettings, SteerResult, TimelineHead, TurnWriteTiming, Window};
 
 /// Add the JSON bytes to a SHA-256 digest without buffering the whole value.
 pub fn update_json_digest(
