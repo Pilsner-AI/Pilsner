@@ -456,16 +456,33 @@ async fn serve_inner(
                             if let pilsner_host_links::Operation::DirectoryRead { request } = &op {
                                 return wire::paired_read::read(&linked, &principal, request).await;
                             }
+                            if let pilsner_host_links::Operation::QueuePrompt {
+                                id,
+                                prompt,
+                                message_id,
+                            } = &op
+                            {
+                                return wire::paired_queue::queue(
+                                    &linked, &principal, ctx.scope, id, prompt, message_id,
+                                )
+                                .await;
+                            }
                             let (action, args) = op.rpc();
                             principal.check(linked.policy.as_ref(), action, &args)?;
-                            linked
+                            let mut result = linked
                                 .dispatch(
                                     &principal,
                                     action,
                                     args,
                                     format!("{}:{}", ctx.device_id, ctx.key),
                                 )
-                                .await
+                                .await?;
+                            if matches!(op, pilsner_host_links::Operation::Status)
+                                && ctx.scope == pilsner_host_links::Scope::Interact
+                            {
+                                result["pairedQueuePrompt"] = json!(true);
+                            }
+                            Ok(result)
                         }
                     },
                 )

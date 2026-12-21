@@ -43,7 +43,7 @@ impl Scope {
             | Operation::Agent { .. }
             | Operation::Timeline { .. }
             | Operation::DirectoryRead { .. } => true,
-            Operation::SendPrompt { .. } => self == Self::Interact,
+            Operation::SendPrompt { .. } | Operation::QueuePrompt { .. } => self == Self::Interact,
         }
     }
 }
@@ -56,10 +56,26 @@ pub enum Operation {
     Projects,
     Workspaces,
     Agents,
-    Agent { id: String },
-    Timeline { id: String, after: u64, limit: u16 },
-    SendPrompt { id: String, prompt: String },
-    DirectoryRead { request: Value },
+    Agent {
+        id: String,
+    },
+    Timeline {
+        id: String,
+        after: u64,
+        limit: u16,
+    },
+    SendPrompt {
+        id: String,
+        prompt: String,
+    },
+    QueuePrompt {
+        id: String,
+        prompt: String,
+        message_id: String,
+    },
+    DirectoryRead {
+        request: Value,
+    },
 }
 
 impl Operation {
@@ -69,11 +85,22 @@ impl Operation {
         Ok(Self::DirectoryRead { request })
     }
 
+    pub fn queue_prompt(id: String, prompt: String, message_id: String) -> Result<Self> {
+        let op = Self::QueuePrompt {
+            id,
+            prompt,
+            message_id,
+        };
+        op.validate()?;
+        Ok(op)
+    }
+
     pub(crate) fn validate(&self) -> Result<()> {
         match self {
-            Self::Agent { id } | Self::Timeline { id, .. } | Self::SendPrompt { id, .. } => {
-                valid_id(id)?
-            }
+            Self::Agent { id }
+            | Self::Timeline { id, .. }
+            | Self::SendPrompt { id, .. }
+            | Self::QueuePrompt { id, .. } => valid_id(id)?,
             _ => (),
         }
         match self {
@@ -82,10 +109,13 @@ impl Operation {
                 "invalid timeline bounds"
             ),
             Self::DirectoryRead { request } => directory_request(request)?,
-            Self::SendPrompt { prompt, .. } => ensure!(
-                !prompt.trim().is_empty() && prompt.len() <= 12 * 1024 && !prompt.contains('\0'),
-                "invalid prompt"
-            ),
+            Self::QueuePrompt {
+                prompt, message_id, ..
+            } => {
+                valid_id(message_id)?;
+                validate_prompt(prompt)?;
+            }
+            Self::SendPrompt { prompt, .. } => validate_prompt(prompt)?,
             _ => (),
         }
         Ok(())
@@ -103,10 +133,18 @@ impl Operation {
                 ("agent.logs", json!({"id":id,"after":after,"limit":limit}))
             }
             Self::SendPrompt { id, prompt } => ("agent.send", json!({"id":id,"prompt":prompt})),
-            // Dedicated daemon adapter only; never extract a callable RPC from the request.
             Self::DirectoryRead { .. } => ("directory.read", json!({})),
+            Self::QueuePrompt { .. } => ("paired.queue", json!({})),
         }
     }
+}
+
+fn validate_prompt(prompt: &str) -> Result<()> {
+    ensure!(
+        !prompt.trim().is_empty() && prompt.len() <= 12 * 1024 && !prompt.contains('\0'),
+        "invalid prompt"
+    );
+    Ok(())
 }
 
 fn fields(value: &Value, allowed: &[&str]) -> Result<()> {
