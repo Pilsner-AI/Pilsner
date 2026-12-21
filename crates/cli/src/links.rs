@@ -100,10 +100,14 @@ pub enum HostCommand {
         #[arg(long, default_value_t = 0)]
         after: u64,
     },
+    /// Send a prompt to an agent on an interactive paired host.
     Send {
         host: String,
         agent: String,
         prompt: String,
+        /// Queue with a stable ID. Retry with the same ID, target and prompt.
+        #[arg(long, value_name = "ID")]
+        message_id: Option<String>,
     },
 }
 
@@ -223,7 +227,26 @@ pub async fn execute(home: &Path, cmd: HostCommand) -> Result<Value> {
             host,
             agent,
             prompt,
+            message_id: None,
         } => (host, Operation::SendPrompt { id: agent, prompt }),
+        HostCommand::Send {
+            host,
+            agent,
+            prompt,
+            message_id: Some(message_id),
+        } => {
+            let operation = Operation::queue_prompt(agent, prompt, message_id)?;
+            let mut link = registry()?.connect(&host).await?;
+            ensure!(
+                link.host().scope == Scope::Interact,
+                "queued prompts require an interactive paired host"
+            );
+            ensure!(
+                link.request(Operation::Status).await?["pairedQueuePrompt"] == true,
+                "update the paired host to queue prompts with a message ID"
+            );
+            return link.request(operation).await;
+        }
     };
     registry()?.connect(&id).await?.request(op).await
 }

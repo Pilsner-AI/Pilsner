@@ -25,7 +25,8 @@ with tempfile.TemporaryDirectory(prefix="pilsner-links-") as temp:
     try:
         address=relay.stderr.readline().strip().split()[-1]
         config=host/"config.json"
-        config.write_text(json.dumps({"listen":"127.0.0.1:0","relayUrl":"ws://"+address}))
+        config.write_text(json.dumps({"listen":"127.0.0.1:0","relayUrl":"ws://"+address,
+                                      "providers":{"codex":{"command":"/bin/false","probe":False}}}))
         before=config.read_bytes()
         assert "start the local daemon" in invoke(host,"daemon","pair","--scope","observe",fails=True)
         assert not (host/"identities/links/owner.db").exists()
@@ -93,6 +94,9 @@ with tempfile.TemporaryDirectory(prefix="pilsner-links-") as temp:
         error=invoke(device,"host","inspect",host_id,"agt_missing",fails=True)
         assert "host_operation_failed" in error
         invoke(device,"host","send",host_id,"unknown","denied",fails=True)
+        denied = invoke(device,"host","send",host_id,"agt_missing","private observe prompt",
+                        "--message-id","observe_fixture",fails=True)
+        assert "interactive paired host" in denied and "private observe prompt" not in denied
         disabled={**updated,"enabled":False}
         assert invoke(device,"host","disable",host_id)==disabled
         assert invoke(device,"host","disable",host_id)==disabled
@@ -135,7 +139,27 @@ with tempfile.TemporaryDirectory(prefix="pilsner-links-") as temp:
         assert paired["id"]==host_id and paired["scope"]=="interact"
         assert paired["device_id"]!=link["device_id"]
         assert invoke(device,"host","inspect",host_id)=={**paired,"metadata":{}}
-        print("PASS: local daemon pairing, scoped one-time invitations, metadata and disable/enable")
+        repo = root/"project"
+        repo.mkdir()
+        workspace = invoke(host,"rpc","workspace.create",json.dumps({"cwd":str(repo)}))
+        agent = invoke(host,"rpc","agent.create",json.dumps({"workspaceId":workspace["id"],"provider":"codex"}))
+        agent_id = agent["id"]
+        prompt = "synthetic private queued prompt"
+        message_id = "cli-queue-replay_1"
+        args = ("host","send",host_id,agent_id,prompt,"--message-id",message_id)
+        expected = {"accepted":True,"agentId":agent_id,"messageId":message_id,"activeTurnBehavior":"queue"}
+        assert invoke(device,*args)==expected
+        assert invoke(device,*args)==expected
+        changed = "synthetic different private prompt"
+        conflict = invoke(device,"host","send",host_id,agent_id,changed,"--message-id",message_id,fails=True)
+        assert "host_operation_failed" in conflict and changed not in conflict and prompt not in conflict
+        invalid = invoke(device,"host","send",host_id,agent_id,prompt,"--message-id","invalid:key",fails=True)
+        assert "invalid link identifier" in invalid and prompt not in invalid
+        missing = invoke(device,"host","send",host_id,"agt_missing",prompt,"--message-id","missing",fails=True)
+        assert "host_operation_failed" in missing and prompt not in missing
+        legacy = invoke(device,"host","send",host_id,agent_id,"legacy send without a message ID")
+        assert legacy["accepted"] is True and legacy["messageId"].startswith("msg_")
+        print("PASS: local daemon pairing, scoped one-time invitations, metadata, disable/enable, and queue receipt replay")
     finally:
         if viewer_active:invoke(device,"daemon","stop")
         if active:invoke(host,"daemon","stop")
