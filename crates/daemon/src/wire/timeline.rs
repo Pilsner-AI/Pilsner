@@ -6,7 +6,12 @@ use pilsner_storage::Event;
 static FORK_READERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 static PAGE_READERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
 
-pub(super) async fn fork(h: &Host, principal: &access::Principal, m: &Value) -> Result<Value> {
+pub(super) async fn fork(
+    h: &Host,
+    principal: &access::Principal,
+    m: &Value,
+    rewind: bool,
+) -> Result<Value> {
     let id = crate::dispatch::string(m, "agentId")?;
     ensure!(
         id.len() <= 512 && serde_json::to_vec(m)?.len() <= 8192,
@@ -24,7 +29,7 @@ pub(super) async fn fork(h: &Host, principal: &access::Principal, m: &Value) -> 
     let request = m.clone();
     let result = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        Store::read_fork_context(&path, &id, &request)
+        Store::read_fork_context_for(&path, &id, &request, rewind)
     })
     .await??;
     principal.check(h.policy.as_ref(), "agent.fork_context.request", m)?;
@@ -81,7 +86,7 @@ fn item(ev: &Event, provider_switches: bool, provider: &str, log: bool) -> Optio
         _ => return None,
     })
 }
-pub(super) async fn history(h: &Host, m: &Value, provider_switches: bool) -> Value {
+pub(super) async fn history(h: &Host, m: &Value, provider_switches: bool, rewind: bool) -> Value {
     let direction = m["direction"]
         .as_str()
         .unwrap_or(if m["cursor"].is_object() {
@@ -89,7 +94,7 @@ pub(super) async fn history(h: &Host, m: &Value, provider_switches: bool) -> Val
         } else {
             "tail"
         });
-    let mut response = match page(h, m, direction, provider_switches).await {
+    let mut response = match page(h, m, direction, provider_switches, rewind).await {
         Ok(page) => page,
         Err(error) => {
             json!({"agentId":m["agentId"],"agent":null,"direction":direction,"projection":"projected",
@@ -100,10 +105,19 @@ pub(super) async fn history(h: &Host, m: &Value, provider_switches: bool) -> Val
     if m["mergeWindow"] == true {
         response["mergeWindow"] = json!(true);
     }
+    if !rewind && let Some(payload) = response.as_object_mut() {
+        payload.remove("retirements");
+    }
     response
 }
 
-async fn page(h: &Host, m: &Value, direction: &str, provider_switches: bool) -> Result<Value> {
+async fn page(
+    h: &Host,
+    m: &Value,
+    direction: &str,
+    provider_switches: bool,
+    rewind: bool,
+) -> Result<Value> {
     let agent_id = super::super::dispatch::string(m, "agentId")?;
     ensure!(
         matches!(direction, "tail" | "after" | "before"),
@@ -132,11 +146,23 @@ async fn page(h: &Host, m: &Value, direction: &str, provider_switches: bool) -> 
         let (a, w, window, segment, provider) = Store::read_snapshot(&path, |db| {
             let agent = db.agent(&agent_id)?;
             let workspace = db.workspace(&agent.workspace_id)?;
-            let window = if whole_turns {
-                db.turn_window(&agent_id, &dir, seq, epoch.as_deref(), n)?
+            // Validate the wire cursor and load its rows from the same WAL
+            // snapshot. Never accept the raw epoch after a legacy retirement.
+            let retirements = if rewind {
+                0
             } else {
-                db.window(&agent_id, &dir, seq, epoch.as_deref(), n)?
+                db.retirement_count(&agent_id, None)?
             };
+            let suffix = pilsner_storage::retirement_suffix(retirements);
+            let stored_epoch = epoch
+                .as_deref()
+                .map(|value| value.strip_suffix(&suffix).unwrap_or(""));
+            let mut window = if whole_turns {
+                db.turn_window(&agent_id, &dir, seq, stored_epoch, n)?
+            } else {
+                db.window(&agent_id, &dir, seq, stored_epoch, n)?
+            };
+            window.epoch.push_str(&suffix);
             let segment = db.active_segment(&agent_id)?;
             let provider = match window.events.first() {
                 Some(first) if segment > first.seq => {

@@ -542,6 +542,12 @@ Clients negotiating `timeline_rewind_operations` receive a same-epoch
 `agent.timeline.rewind` marker with `seq` and `retireFromSeq`. History pages
 include the retirement markers in their window. A client without this
 capability receives `agent.timeline.replacement` and must reload history.
+Its visible epoch gains `.r1` on the first confirmed rewind, `.r2` on the
+second and so on. The stored epoch and sequence numbering stay intact.
+Failed, unconfirmed and replayed requests do not advance the suffix.
+Only cursors for the current view and retirement count can resume a
+page, certify a subscription or select a fork boundary. Search, prompt
+indexes and streamed timeline entries use the same view as history.
 Native recovery actions are `agent.rewind.status` and
 `agent.rewind.keep-original`; the latter requires the unresolved request ID.
 

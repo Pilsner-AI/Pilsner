@@ -515,9 +515,15 @@
     "capability": "timeline_rewind_operations",
     "source": "paseo/packages/protocol/src/client-capabilities.ts",
     "target": "transport",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Old and new handshake",
-    "evidence": []
+    "evidence": [
+      "crates/storage/src/rewind.rs",
+      "crates/daemon/src/wire/subscriptions.rs",
+      "crates/daemon/src/wire/timeline.rs",
+      "tests/rewind_epoch_journey.py",
+      "tests/rewind_epoch_codec.mjs"
+    ]
   },
   {
     "id": "CAP-D9DD3821CD5A",
@@ -580,9 +586,15 @@
     "capability": "timeline_replacement_invalidation",
     "source": "paseo/packages/protocol/src/client-capabilities.ts",
     "target": "transport",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Old and new handshake",
-    "evidence": []
+    "evidence": [
+      "crates/storage/src/rewind.rs",
+      "crates/daemon/src/wire/subscriptions.rs",
+      "crates/daemon/src/wire/timeline.rs",
+      "tests/rewind_epoch_journey.py",
+      "tests/rewind_epoch_codec.mjs"
+    ]
   },
   {
     "id": "CAP-F95B4198EFF3",
@@ -11819,9 +11831,15 @@
     "capability": "agent.timeline.replacement",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "crates/storage/src/rewind.rs",
+      "crates/daemon/src/wire/subscriptions.rs",
+      "crates/daemon/src/wire/timeline.rs",
+      "tests/rewind_epoch_journey.py",
+      "tests/rewind_epoch_codec.mjs"
+    ]
   },
   {
     "id": "WIRE-0F511FEF6FF8",

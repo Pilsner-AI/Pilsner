@@ -62,6 +62,12 @@ with that file. The test compares waiting workspace descriptors with the
 0.21.3 compatibility function and both schemas. The 0.20.1 pin predates
 the exact workspace response, so only its descriptor is checked there.
 
+Use the same capture procedure with `tests/rewind_epoch_journey.py` and
+`tests/rewind_epoch_codec.mjs`. Compare modern retirement and legacy
+replacement on one agent, including forward/backward cursors, projected
+history, fork context, subscription freshness, search, restart and replay.
+The comparison runs both frozen legacy epoch functions and message schemas.
+
 Run `tests/frame_transport.mjs` with Node, the CLI and the two pinned checkout
 paths (0.20.1 first). Set PILSNER_ESBUILD_MODULE to the installed application
 esbuild module. Each pin uses its own protocol implementation against an

@@ -74,7 +74,7 @@ JOURNEYS = (
     "provider_logs_cli_journey",
     "mcp_watches_journey", "mcp_voice_journey", "mcp_notify_journey", "dictation_journey",
     "live_voice_journey", "schedule_wire_journey", "schedule_cli_journey", "heartbeat_cli_journey",
-    "crash_journey", "home_recovery_journey", "index_journey", "rewind_journey",
+    "crash_journey", "home_recovery_journey", "index_journey", "rewind_journey", "rewind_epoch_journey",
     "backup_journey", "service_journey", "ssh_journey", "pairing", "tunnel_journey",
 )
 

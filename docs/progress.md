@@ -5,6 +5,25 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+The baseline replaced legacy history without rotating its visible epoch.
+After fixing history and subscriptions the expanded test exposed a second
+problem: search found the retained prompt but returned the raw epoch.
+Both views now pass the real daemon journey, the two pinned epoch helpers
+and message schemas through search, prompt listing, fork boundaries,
+freshness, restart and replay. The companion interruption, recovery and
+paired-read cases passed, as did six focused storage cases and the
+768-delta burst with 45 and 43 writer jobs. See rewind-128-integrated-01.log
+and rewind-129-integrated-01.log. Tests used synthetic Codex sessions.
+
+GitHub run 50825149908 passed all ten jobs at 8b5e9140; the resolved
+dependency graph also passed in 50825150018. The independent Community
+export at f2823b0d timed out during SSH schedule creation. A single run
+then timed out on pause. The diagnostics fixture and a full unchanged
+repeat passed without increasing the 20-second operation limit. The latter
+ran 958 Rust tests (34 ignored) and 132 offline journeys with 28 internal
+manifests and 7,069 unchanged source checksums. See community-120-f2823b0d.log,
+community-ssh-120-reproduce-01.log and community-120-f2823b0d-retry-01.log.
+
 Workspace waiting state previously failed a legacy exact-read assertion.
 Both direct sockets now preserve the same canonical directory revisions
 through a rename and transition to done, with different waiting labels.

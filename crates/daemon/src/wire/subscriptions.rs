@@ -2,6 +2,18 @@
 use super::*;
 use pilsner_storage::TimelineHead;
 
+fn view_head(db: &Store, id: &str, rewind: bool) -> Result<Option<TimelineHead>> {
+    let Some(mut head) = db.timeline_head(id)? else {
+        return Ok(None);
+    };
+    if !rewind {
+        let count = db.retirement_count(id, Some(head.seq))?;
+        head.epoch
+            .push_str(&pilsner_storage::retirement_suffix(count));
+    }
+    Ok(Some(head))
+}
+
 #[derive(Default)]
 pub(super) struct Subscriptions {
     pub owned: bool,
@@ -254,12 +266,13 @@ impl Subscriptions {
         }
         // The socket subscribes to the host broadcast before reading a request.
         // Rows committed after this SQLite read remain buffered for this owner.
+        let rewind = self.rewind;
         let (heads, candidates) =
             h.db.call(move |db| {
                 let mut heads = HashMap::new();
                 let mut candidates = Vec::new();
                 for id in ids {
-                    let Some(head) = db.timeline_head(&id)? else {
+                    let Some(head) = view_head(db, &id, rewind)? else {
                         continue;
                     };
                     if expected
@@ -301,8 +314,7 @@ impl Subscriptions {
                     h.db.call(move |db| {
                         let mut changed = Vec::new();
                         for (id, epoch, seq) in checks {
-                            if db
-                                .timeline_head(&id)?
+                            if view_head(db, &id, rewind)?
                                 .is_none_or(|head| head.epoch != epoch || head.seq != seq)
                             {
                                 changed.push(id);
@@ -367,6 +379,39 @@ impl Subscriptions {
                 .await?;
         }
         let seq = ev["seq"].as_i64();
+        if !self.rewind
+            && ev["kind"] == "rewind"
+            && let Some(seq) = seq
+            && self
+                .timelines
+                .values()
+                .any(|agents| agents.get(id).is_some_and(|head| head.seq < seq))
+        {
+            principal.check(
+                h.policy.as_ref(),
+                "fetch_agent_timeline_request",
+                &json!({"agentId":id}),
+            )?;
+            let agent = id.to_owned();
+            let epoch =
+                h.db.call(move |db| {
+                    let (_, mut epoch) = db.timeline_binding(&agent)?;
+                    epoch.push_str(&pilsner_storage::retirement_suffix(
+                        db.retirement_count(&agent, Some(seq))?,
+                    ));
+                    Ok(epoch)
+                })
+                .await?;
+            // A new subscription can already include this queued retirement.
+            for agents in self.timelines.values_mut() {
+                if let Some(head) = agents.get_mut(id)
+                    && head.seq < seq
+                {
+                    head.epoch.clone_from(&epoch);
+                    head.seq = seq;
+                }
+            }
+        }
         let next = timeline::switched_to(ev["kind"].as_str().unwrap_or_default(), &ev["data"]);
         if let (Some(next), Some(seq)) = (next, seq) {
             for agents in self.timelines.values_mut() {

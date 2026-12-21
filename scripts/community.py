@@ -102,6 +102,7 @@ ALLOW = [
     "tests/crash_journey.py", "tests/crash_provider.py", "docs/client-connection.md",
     "tests/service_journey.py", "tests/service_fixture.py", "tests/script_cli_journey.py",
     "tests/rewind_journey.py", "tests/rewind_provider.py", "docs/codex-rollback.md",
+    "tests/rewind_epoch_journey.py", "tests/rewind_epoch_codec.mjs",
     "docs/provider-usage.md", "docs/provider-snapshots.md",
     "docs/acp-discovery.md", "docs/provider-thinking.md", "docs/provider-commands.md",
     "tests/pairing.py", "tests/tunnel_journey.py", "docs/upstream.md", "docs/recovery.md",

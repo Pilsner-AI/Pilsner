@@ -27,6 +27,11 @@ second-scenario endpoint deadline. Two direct repeats and a full unchanged
 export rerun passed. Preserve the deadline and collect launch state and
 safe log markers on recurrence; no root cause is established.
 
+SSH fixture: creation and then pause exceeded the 20-second deadline in
+separate runs on the f2823b0d export. Its unchanged full repeat passed.
+Retain the deadline; use the new bridge-entry and JSON-completion flags
+to locate any recurrence before attributing it to a transport phase.
+
 Explorer: qualify the installed desktop and mobile flows. The two pinned
 protocols passed file, folder and download frames. Verify remote delivery
 through SSH and relay beyond the two local session SDK checks. Implement

@@ -25,6 +25,16 @@ This measures the splitter alone; the render and scrolling targets are open.
 
 ## Concurrent agent recovery
 
+The dba46778 release with the standard checkpoint schedule completed the
+180-second, 20-worker mixed rehearsal with 3,086 turns, 767 same-epoch
+replays, 40 restart replays, two restarts and clean integrity. The three
+epochs recorded 33, 61 and 41 slow admissions; the longest measured
+admission commit was 2.030 seconds. See host-126-rehearsal-01.jsonl.
+The 24-hour run started 2026-12-21 at 15:11 UTC with the same SHA-256
+5bebbba0583cea251f9abfa1d72b75cef00fcc511f886848f597e45db303d539.
+See host-126-24h-01.jsonl. Require a passing final record, 86,400 active
+seconds, three restarts and unchanged 25-second operation deadlines.
+
 The sixth long-run attempt used the experimental checkpoint worker on
 the exact binary from the paired runs below. At 8,884.604 seconds the first
 25-second deadline elapsed. All ten CLI and ten direct workers timed out

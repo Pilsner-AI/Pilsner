@@ -88,7 +88,7 @@ pub(crate) async fn read(
             directory::fetch(h, &query).await,
         ),
         "fetch_agent_timeline_request" => {
-            let result = timeline::history(h, &query, false).await;
+            let result = timeline::history(h, &query, false, false).await;
             if result["error"].is_null() {
                 ("fetch_agent_timeline_response", Ok(result))
             } else {
@@ -236,14 +236,20 @@ fn valid_timeline_cursor(agent: &Value, cursor: &Value) -> bool {
         return false;
     };
     let prefix = format!("ep-{agent}-");
-    epoch.strip_prefix(&prefix).is_some_and(|version| {
+    let positive = |version: &str| {
         version
             .as_bytes()
             .first()
             .is_some_and(|byte| (b'1'..=b'9').contains(byte))
             && version.bytes().all(|byte| byte.is_ascii_digit())
             && version.parse::<i64>().is_ok()
-    })
+    };
+    epoch
+        .strip_prefix(&prefix)
+        .is_some_and(|version| match version.split_once(".r") {
+            Some((base, count)) => positive(base) && positive(count),
+            None => positive(version),
+        })
 }
 
 fn protect_timeline(request: &Value, payload: &mut Value) {

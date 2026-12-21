@@ -561,6 +561,7 @@ struct RequestCapabilities {
     agent_behaviors: bool,
     provider_switches: bool,
     background_agents: bool,
+    rewind: bool,
 }
 
 async fn handle(
@@ -712,13 +713,13 @@ async fn handle(
                 None
             };
             let result = tokio::task::spawn_blocking(move || {
-                Store::find(&path, &id, query.as_deref(), cursor)
+                Store::find_for(&path, &id, query.as_deref(), cursor, capabilities.rewind)
             })
             .await??;
             Ok(frame(&kind.replace(".request", ".response"), result))
         }
         "agent.fork_context.request" => {
-            let mut result = match timeline::fork(h, principal, m).await {
+            let mut result = match timeline::fork(h, principal, m, capabilities.rewind).await {
                 Ok(value) => value,
                 Err(e) => {
                     json!({"attachment":null,"itemCount":0,"boundaryCursor":m["boundaryCursor"],
@@ -741,7 +742,7 @@ async fn handle(
         }
         "fetch_agent_timeline_request" => Ok(frame(
             "fetch_agent_timeline_response",
-            timeline::history(h, m, capabilities.provider_switches).await,
+            timeline::history(h, m, capabilities.provider_switches, capabilities.rewind).await,
         )),
         "provider.installation.inspect.request"
         | "provider.installation.check_updates.request"
@@ -1222,12 +1223,13 @@ pub(super) async fn session(
         agent_behaviors: capabilities["agent_active_turn_behaviors"] == true,
         provider_switches: capabilities["timeline_provider_switches"] == true,
         background_agents: capabilities["background_agents"] == true,
+        rewind: capabilities["timeline_rewind_operations"] == true,
     };
     let mut subs = subscriptions::Subscriptions {
         owned: capabilities["owned_subscriptions"] == true,
         selective: capabilities["selective_agent_timeline"] == true,
         explicit_events: capabilities["explicit_event_subscriptions"] == true,
-        rewind: capabilities["timeline_rewind_operations"] == true,
+        rewind: request_caps.rewind,
         provider_switches: request_caps.provider_switches,
         background_agents: request_caps.background_agents,
         setup_observation: capabilities["workspace_setup_observation"] == true,
@@ -2308,7 +2310,6 @@ pub(super) async fn session(
                             if send(&mut ws,protocol_error(&m["requestId"],&e.to_string())).await.is_err(){break;}
                             continue;
                         }
-                        if !subs.rewind && kind=="fetch_agent_timeline_request" && let Some(payload)=reply["message"]["payload"].as_object_mut(){payload.remove("retirements");}
                         if kind=="cancel_agent_request" && reply.is_null(){continue;}
                         if !matches!(reply["message"]["type"].as_str(),Some("error"|"rpc_error"))
                             && subs.register(m,&mut reply).is_err(){break;}
