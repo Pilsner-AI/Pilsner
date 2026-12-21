@@ -64,11 +64,13 @@ impl WorkerDescriptor {
                 return Err(TerminalError::Authentication);
             }
         }
+        Self::from_reader(std::fs::File::open(path)?)
+    }
+
+    /// Parse an already-open, private registration without reopening its path.
+    pub fn from_reader(reader: impl std::io::Read) -> Result<Self, TerminalError> {
         let mut record = Vec::new();
-        std::io::Read::read_to_end(
-            &mut std::io::Read::take(std::fs::File::open(path)?, RECORD_LIMIT + 1),
-            &mut record,
-        )?;
+        std::io::Read::read_to_end(&mut reader.take(RECORD_LIMIT + 1), &mut record)?;
         if record.len() as u64 > RECORD_LIMIT {
             return Err(TerminalError::Protocol("oversized worker record".into()));
         }
@@ -79,10 +81,13 @@ impl WorkerDescriptor {
                 descriptor.version
             )));
         }
+        if descriptor.pid == 0 {
+            return Err(protocol("missing worker process identity"));
+        }
         Ok(descriptor)
     }
 
-    fn matches(&self, other: &Self) -> bool {
+    pub fn matches(&self, other: &Self) -> bool {
         self.version == other.version
             && self.pid == other.pid
             && self.endpoint == other.endpoint

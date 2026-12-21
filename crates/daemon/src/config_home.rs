@@ -12,7 +12,7 @@ use std::{
 };
 
 const CONFIG: &str = "config.json";
-const DRAIN: &str = "terminal-drain.json";
+pub(crate) const DRAIN: &str = "terminal-drain.json";
 #[cfg(target_os = "linux")]
 const SKILLS: &str = "skills.json";
 const MAX_CONFIG: u64 = 1024 * 1024;
@@ -145,7 +145,7 @@ fn publish(dir: &OwnedFd, destination: &str, bytes: &[u8]) -> Result<()> {
 
 pub struct Runtime(OwnedFd);
 
-#[derive(serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DrainReceipt {
     pub pid: u32,
@@ -153,6 +153,10 @@ pub(crate) struct DrainReceipt {
 }
 
 impl Runtime {
+    pub(crate) fn directory(&self) -> Result<File> {
+        Ok(File::from(self.0.try_clone()?))
+    }
+
     pub(crate) fn pending_drain(&self) -> Result<Option<DrainReceipt>> {
         let Some(bytes) = read(&self.0, DRAIN, MAX_RUNTIME, true)? else {
             return Ok(None);

@@ -1,6 +1,6 @@
 //! Keep a worker generation stable while checking and committing an explicit drain.
 use super::{Host, Principal, RESTART, SHUTDOWN, owner};
-use crate::config_home::{DrainReceipt, Home, Runtime};
+use crate::config_home::{DRAIN, DrainReceipt, Home, Runtime};
 use anyhow::{Context, Result, ensure};
 use pilsner_terminal::{TerminalClient, WorkerDescriptor};
 use rustix::{
@@ -10,17 +10,13 @@ use rustix::{
 use serde_json::{Value, json};
 use std::{
     fs::File,
-    io::Read,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
 };
-use subtle::ConstantTimeEq;
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 
 const RECORD: &str = "worker.json";
-const RECEIPT: &str = "terminal-drain.json";
-const RECORD_LIMIT: u64 = 16 * 1024;
 // Start before prepare is sent. The worker gives the reservation 10 seconds,
 // including the time it spends sending back the roster.
 const SUBMIT_BUDGET: Duration = Duration::from_secs(9);
@@ -28,7 +24,6 @@ const READ: OFlags = OFlags::RDONLY
     .union(OFlags::NOFOLLOW)
     .union(OFlags::CLOEXEC)
     .union(OFlags::NONBLOCK);
-const DIRECTORY: OFlags = READ.union(OFlags::DIRECTORY);
 
 pub(super) fn authorized(h: &Host, actor: &Principal, local: bool, restart: bool) -> bool {
     let policy = h.policy.as_ref();
@@ -46,17 +41,12 @@ pub(super) fn authorized(h: &Host, actor: &Principal, local: bool, restart: bool
         }
 }
 
-fn open_directory(path: &Path) -> Result<File> {
-    ensure!(path.is_absolute());
-    let mut dir = fs::open("/", DIRECTORY, Mode::empty())?;
-    for part in path.components() {
-        match part {
-            Component::RootDir => (),
-            Component::Normal(part) => dir = fs::openat(&dir, part, DIRECTORY, Mode::empty())?,
-            _ => anyhow::bail!("invalid runtime path"),
-        }
-    }
-    Ok(File::from(dir))
+fn runtime_at(path: &Path) -> Result<Runtime> {
+    ensure!(path.file_name().is_some_and(|name| name == "runtime"));
+    Home::open(path.parent().context("missing home")?)?
+        .context("missing host")?
+        .runtime()?
+        .context("missing runtime")
 }
 
 fn same_inode(a: &Stat, b: &Stat) -> bool {
@@ -76,7 +66,6 @@ fn same_entry(a: &Stat, b: &Stat) -> bool {
 
 struct WorkerRegistration {
     descriptor: WorkerDescriptor,
-    contents: Vec<u8>,
     record: Stat,
     socket: Stat,
     marker: Stat,
@@ -87,25 +76,27 @@ impl WorkerRegistration {
         same_entry(&self.record, &current.record)
             && same_entry(&self.socket, &current.socket)
             && same_entry(&self.marker, &current.marker)
-            && bool::from(self.contents.ct_eq(&current.contents))
+            && self.descriptor.matches(&current.descriptor)
     }
 }
 
 struct Publication {
+    storage: Runtime,
     dir: File,
     root: PathBuf,
 }
 
 impl Publication {
     fn reserve(root: PathBuf) -> Result<Self> {
-        let dir = open_directory(&root)?;
+        let storage = runtime_at(&root)?;
+        let dir = storage.directory()?;
         dir.try_lock()?;
-        Ok(Self { dir, root })
+        Ok(Self { dir, root, storage })
     }
 
     fn verify_directory(&self) -> Result<Stat> {
         let held = fs::fstat(&self.dir)?;
-        let named = fs::fstat(open_directory(&self.root)?)?;
+        let named = fs::fstat(runtime_at(&self.root)?.directory()?)?;
         ensure!(held.st_mode & 0o077 == 0 && same_inode(&held, &named));
         Ok(held)
     }
@@ -129,20 +120,12 @@ impl Publication {
                         && before.st_mode & 0o077 == 0
                         && before.st_nlink == 1
                 );
-                let mut contents = Vec::new();
-                File::from(fd)
-                    .take(RECORD_LIMIT + 1)
-                    .read_to_end(&mut contents)?;
-                ensure!(contents.len() as u64 <= RECORD_LIMIT);
+                let descriptor = WorkerDescriptor::from_reader(File::from(fd))?;
                 ensure!(
                     self.entry(RECORD)?
                         .is_some_and(|named| same_entry(&before, &named))
                 );
-                Some((
-                    serde_json::from_slice::<WorkerDescriptor>(&contents)?,
-                    contents,
-                    before,
-                ))
+                Some((descriptor, before))
             }
             Err(Errno::NOENT) => None,
             Err(error) => return Err(error.into()),
@@ -181,14 +164,13 @@ impl Publication {
                 ensure!(self.entry(RECORD)?.is_none());
                 Ok(None)
             }
-            Some((descriptor, contents, record)) => {
+            Some((descriptor, record)) => {
                 ensure!(
                     self.entry(RECORD)?
                         .is_some_and(|named| same_entry(&record, &named))
                 );
                 Ok(Some(WorkerRegistration {
                     descriptor,
-                    contents,
                     record,
                     socket: socket.context("missing worker socket")?,
                     marker: marker.context("missing worker marker")?,
@@ -212,31 +194,27 @@ pub(super) struct Guard<'a> {
 /// Owns cleanup for a new receipt until we may have written a commit frame.
 struct Receipt {
     publication: Arc<Publication>,
-    storage: Arc<Runtime>,
     worker: DrainReceipt,
     entry: Stat,
     fresh: bool,
 }
 
 impl Receipt {
-    fn begin(
-        publication: Arc<Publication>,
-        storage: Runtime,
-        worker: DrainReceipt,
-    ) -> Result<Self, Failure> {
+    fn begin(publication: Arc<Publication>, worker: DrainReceipt) -> Result<Self, Failure> {
         use Failure::*;
+        let storage = &publication.storage;
         let prior = storage.pending_drain().map_err(|_| Unconfirmed)?;
         if prior.as_ref().is_some_and(|value| value != &worker) {
             return Err(Unconfirmed);
         }
-        let before = publication.entry(RECEIPT).map_err(|_| Unconfirmed)?;
+        let before = publication.entry(DRAIN).map_err(|_| Unconfirmed)?;
         if before.is_some() != prior.is_some() {
             return Err(Unconfirmed);
         }
         // The publication lock serializes every daemon writer. Saving can
         // fail after rename, so inspect the result even if fsync reports an error.
         let saved = storage.begin_drain(&worker);
-        let Some(entry) = publication.entry(RECEIPT).map_err(|_| Unconfirmed)? else {
+        let Some(entry) = publication.entry(DRAIN).map_err(|_| Unconfirmed)? else {
             return Err(
                 if prior.is_none() && matches!(storage.pending_drain(), Ok(None)) {
                     Unavailable
@@ -252,7 +230,6 @@ impl Receipt {
         }
         let receipt = Self {
             publication,
-            storage: Arc::new(storage),
             worker,
             entry,
             fresh: prior.is_none(),
@@ -269,7 +246,10 @@ impl Receipt {
 
     fn abandon(mut self) -> Failure {
         let fresh = std::mem::take(&mut self.fresh);
-        if fresh && self.still_current() && self.storage.confirm_drain(&self.worker).is_ok() {
+        if fresh
+            && self.still_current()
+            && self.publication.storage.confirm_drain(&self.worker).is_ok()
+        {
             Failure::Unavailable
         } else {
             Failure::Unconfirmed
@@ -285,16 +265,12 @@ impl Drop for Receipt {
         // Cancellation before submission must not leave a new receipt behind.
         // Keep the publication lock through the asynchronous cleanup.
         let publication = self.publication.clone();
-        let storage = self.storage.clone();
         let entry = self.entry;
-        let worker = DrainReceipt {
-            pid: self.worker.pid,
-            generation: self.worker.generation.clone(),
-        };
+        let worker = self.worker.clone();
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
             handle.spawn_blocking(move || {
                 if receipt_matches(&publication, &entry) {
-                    let _ = storage.confirm_drain(&worker);
+                    let _ = publication.storage.confirm_drain(&worker);
                 }
             });
         }
@@ -303,7 +279,7 @@ impl Drop for Receipt {
 
 fn receipt_matches(publication: &Publication, expected: &Stat) -> bool {
     publication
-        .entry(RECEIPT)
+        .entry(DRAIN)
         .is_ok_and(|entry| entry.is_some_and(|entry| same_entry(expected, &entry)))
 }
 
@@ -317,20 +293,15 @@ pub(super) async fn close<'a>(
     let _scripts = h.script_ports.try_lock().map_err(|_| Unavailable)?;
     let admission = h.terminal_admission.try_write().map_err(|_| Unavailable)?;
     let runtime = h.home.join("runtime");
-    let (registration, worker, storage, prior) =
-        tokio::task::spawn_blocking(move || -> Result<_> {
-            let registration = Arc::new(Publication::reserve(runtime)?);
-            let storage = Home::open(registration.root.parent().context("missing home")?)?
-                .context("missing home")?
-                .runtime()?
-                .context("missing runtime")?;
-            let worker = registration.inspect()?;
-            let prior = storage.pending_drain()?;
-            Ok((registration, worker, storage, prior))
-        })
-        .await
-        .map_err(|_| Unavailable)?
-        .map_err(|_| Unavailable)?;
+    let (registration, worker, prior) = tokio::task::spawn_blocking(move || -> Result<_> {
+        let registration = Arc::new(Publication::reserve(runtime)?);
+        let worker = registration.inspect()?;
+        let prior = registration.storage.pending_drain()?;
+        Ok((registration, worker, prior))
+    })
+    .await
+    .map_err(|_| Unavailable)?
+    .map_err(|_| Unavailable)?;
     let guard = Guard {
         _admission: admission,
         _registration: registration.clone(),
@@ -375,10 +346,9 @@ pub(super) async fn close<'a>(
         .map_err(|_| preflight_failure())?;
 
     let publication = registration.clone();
-    let mut receipt =
-        tokio::task::spawn_blocking(move || Receipt::begin(publication, storage, receipt))
-            .await
-            .map_err(|_| Unconfirmed)??;
+    let mut receipt = tokio::task::spawn_blocking(move || Receipt::begin(publication, receipt))
+        .await
+        .map_err(|_| Unconfirmed)??;
     let scripts = drain.scripts.clone();
     let receipt_entry = receipt.entry;
     let current = Instant::now() < deadline
@@ -438,7 +408,7 @@ pub(super) async fn close<'a>(
     }
     tokio::task::spawn_blocking(move || {
         ensure!(receipt.still_current());
-        receipt.storage.confirm_drain(&receipt.worker)
+        receipt.publication.storage.confirm_drain(&receipt.worker)
     })
     .await
     .map_err(|_| Unconfirmed)?
@@ -483,6 +453,12 @@ mod tests {
         fs::set_permissions(&endpoint, fs::Permissions::from_mode(0o600))?;
         private(&marker, b"")?;
         let record = runtime.join(RECORD);
+        for (version, pid) in [(2, 7), (1, 0)] {
+            let invalid =
+                json!({"version":version, "pid":pid, "endpoint":endpoint, "token":"fixture"});
+            private(&record, &serde_json::to_vec(&invalid)?)?;
+            assert!(publication.inspect().is_err());
+        }
         private(&record, &bytes)?;
         let original = publication.inspect()?.unwrap();
         assert!(original.matches(&publication.inspect()?.unwrap()));
@@ -505,40 +481,33 @@ mod tests {
         let home = temporary.path().canonicalize()?;
         let runtime = runtime(&home);
         let publication = Arc::new(Publication::reserve(runtime.clone())?);
-        let storage = || {
-            Home::open(&home)
-                .unwrap()
-                .unwrap()
-                .runtime()
-                .unwrap()
-                .unwrap()
-        };
+        let storage = &publication.storage;
         let worker = || DrainReceipt {
             pid: 7,
             generation: "0123456789abcdef".into(),
         };
 
-        let fresh = Receipt::begin(publication.clone(), storage(), worker()).unwrap();
+        let fresh = Receipt::begin(publication.clone(), worker()).unwrap();
         assert!(matches!(fresh.abandon(), Failure::Unavailable));
-        assert!(storage().pending_drain()?.is_none());
+        assert!(storage.pending_drain()?.is_none());
 
-        storage().begin_drain(&worker())?;
-        let prior = Receipt::begin(publication.clone(), storage(), worker()).unwrap();
+        storage.begin_drain(&worker())?;
+        let prior = Receipt::begin(publication.clone(), worker()).unwrap();
         assert!(matches!(prior.abandon(), Failure::Unconfirmed));
         assert!(
-            storage()
+            storage
                 .pending_drain()?
                 .is_some_and(|receipt| receipt == worker())
         );
 
-        storage().confirm_drain(&worker())?;
-        let fresh = Receipt::begin(publication.clone(), storage(), worker()).unwrap();
-        let filename = runtime.join(RECEIPT);
+        storage.confirm_drain(&worker())?;
+        let fresh = Receipt::begin(publication.clone(), worker()).unwrap();
+        let filename = runtime.join(DRAIN);
         fs::rename(&filename, runtime.join("old-receipt"))?;
-        storage().begin_drain(&worker())?;
+        storage.begin_drain(&worker())?;
         assert!(matches!(fresh.abandon(), Failure::Unconfirmed));
         assert!(
-            storage()
+            storage
                 .pending_drain()?
                 .is_some_and(|receipt| receipt == worker())
         );

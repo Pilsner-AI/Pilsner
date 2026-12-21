@@ -76,6 +76,10 @@ def peer(runtime):
                     self.send("error", message="Fixture worker already reserved")
                     return
                 try:
+                    swap = runtime / "fixture-replace-registration"
+                    if swap.exists():
+                        # Identical contents under a different inode must invalidate this reservation.
+                        swap.replace(record)
                     self.send("drain_prepared", terminals=[], scripts={})
                     if self.receive() != {"type": "commit_drain"}:
                         return
@@ -196,6 +200,18 @@ def exercise(binary, root):
             return pending
 
         with Wire(initial["listen"], first_token, str(uuid4())) as owner:
+            swap = runtime / "fixture-replace-registration"
+            swap.write_bytes(original)
+            request_id = request_restart(owner, close=True)
+            error = owner.receive("rpc_error", request_id, timeout=20)
+            assert_safe(error)
+            assert error["requestType"] == RESTART and error["code"] == "terminal_cleanup_unavailable"
+            assert not swap.exists() and record.read_bytes() == original
+            assert status(owner)["terminalCleanupUnconfirmed"] == []
+            assert not (runtime / "terminal-drain.json").exists()
+            assert commits.read_text() == "0" and endpoint() == initial
+            print("PASS: replacing a registration before commit cancelled the reservation without draining")
+
             request_id = request_restart(owner, close=True)
             error = owner.receive("rpc_error", request_id, timeout=20)
             assert_safe(error)

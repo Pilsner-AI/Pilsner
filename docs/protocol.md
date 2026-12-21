@@ -57,7 +57,11 @@ or setting it false on shutdown also requests closure. Unsupervised hosts
 refuse these operations. A supported worker freezes creation, script launch
 and conflicting closes on one authenticated connection for up to ten seconds.
 An abandoned reservation closes nothing. The host validates every binding
-and permission before sending a commit on that connection. The successful
+and permission, records the intent and rechecks the frozen roster and
+the worker's private registration, socket and marker before committing over
+that same connection. Its nine-second submission budget starts before
+the prepare request. A failed recheck may remove only the new, unsubmitted
+receipt for this reservation. The successful
 response follows direct child reaping and worker registration removal.
 `terminal_cleanup_unavailable` means preparation failed;
 `terminal_cleanup_unconfirmed` means the caller must inspect worker state.
