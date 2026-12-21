@@ -1,20 +1,91 @@
 import { useEffect, useRef, useState } from "react";
+import { View } from "react-native";
 import { useTranslation } from "react-i18next";
+import { StyleSheet } from "react-native-unistyles";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { SettingsCard, SettingsRow, SettingsSection } from "@/components/settings";
 import { Button } from "@/components/ui/button";
+import { Field, FormTextInput } from "@/components/ui/form-field";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { confirmDialog } from "@/utils/confirm-dialog";
 
 type Status = Awaited<ReturnType<DaemonClient["getHubStatus"]>>["status"];
 type Review = { requestId: string; expiresAt: number };
-type Action = "check" | "disconnect" | "revoke";
+type Action = "check" | "disconnect" | "revoke" | "enroll";
+type Enrollment = { origin: string; token: string };
 const REVIEW_TTL_MS = 30_000;
 
-export function HubRegistration({ serverId, canDisconnect, canRevokeExecution }: {
+function canonicalHubOrigin(input: string): string | null {
+  const value = input.trim();
+  if (!/^https?:\/\/[^/?#\\\s@]+\/?$/i.test(value)) return null;
+  try {
+    const url = new URL(value);
+    const loopback = ["127.0.0.1", "[::1]", "localhost"].includes(url.hostname);
+    return url.protocol === "https:" || (url.protocol === "http:" && loopback) ? url.origin : null;
+  } catch {
+    return null;
+  }
+}
+
+function HubEnrollmentForm({ onCancel, onSubmit }: {
+  onCancel: () => void;
+  onSubmit: (enrollment: Enrollment) => void;
+}) {
+  const { t } = useTranslation();
+  const [originText, setOriginText] = useState("");
+  const [tokenText, setTokenText] = useState("");
+  const [submitted, setSubmitted] = useState(false);
+  const origin = canonicalHubOrigin(originText);
+  const token = tokenText.trim();
+  const validToken = /^[a-f0-9]{64}$/i.test(token);
+  return (
+    <View style={styles.enrollment} testID="hub-registration-enrollment-form">
+      <Field label={t("devices.hub.enrollment.origin")}
+        error={submitted && !origin ? t("devices.hub.enrollment.originError") : undefined}>
+        <FormTextInput
+          accessibilityLabel={t("devices.hub.enrollment.origin")}
+          autoCapitalize="none"
+          autoComplete="off"
+          autoCorrect={false}
+          keyboardType="url"
+          maxLength={2048}
+          onChangeText={setOriginText}
+          testID="hub-registration-enrollment-origin"
+        />
+      </Field>
+      <Field label={t("devices.hub.enrollment.token")}
+        error={submitted && !validToken ? t("devices.hub.enrollment.tokenError") : undefined}>
+        <FormTextInput
+          accessibilityLabel={t("devices.hub.enrollment.token")}
+          autoCapitalize="none"
+          autoComplete="off"
+          autoCorrect={false}
+          secureTextEntry
+          maxLength={256}
+          onChangeText={setTokenText}
+          testID="hub-registration-enrollment-token"
+        />
+      </Field>
+      <View style={styles.actions}>
+        <Button variant="secondary" onPress={onCancel} testID="hub-registration-enrollment-cancel">
+          {t("common.actions.cancel")}
+        </Button>
+        <Button onPress={() => {
+          setSubmitted(true);
+          if (origin && validToken) onSubmit({ origin, token });
+        }} testID="hub-registration-enrollment-submit">
+          {t("devices.hub.enrollment.review")}
+        </Button>
+      </View>
+    </View>
+  );
+}
+
+export function HubRegistration({ serverId, canDisconnect, canRevokeExecution, canEnroll }: {
   serverId: string;
   canDisconnect: boolean;
   canRevokeExecution: boolean;
+  canEnroll: boolean;
 }) {
   const client = useHostRuntimeClient(serverId);
   const { t } = useTranslation();
@@ -22,22 +93,26 @@ export function HubRegistration({ serverId, canDisconnect, canRevokeExecution }:
   const [review, setReview] = useState<Review | null>(null);
   const [pending, setPending] = useState<Action | null>(null);
   const [failed, setFailed] = useState(false);
-  const [executionRemoved, setExecutionRemoved] = useState(false);
+  const [completed, setCompleted] = useState<"revoke" | "enroll" | null>(null);
+  const [formReviewId, setFormReviewId] = useState<string | null>(null);
   const generation = useRef(0);
   const busy = useRef(false);
   const origin = status?.hubOrigin;
   const registered = status?.state === "connected" && !!origin;
   const canExecute = registered && status.permissions.includes("hub.execute");
+  const absent = status?.state === "not_connected";
+  const enrollmentFormOpen = canEnroll && absent && !!review && formReviewId === review.requestId;
 
   useEffect(() => {
     setStatus(null);
     setReview(null);
     setPending(null);
     setFailed(false);
-    setExecutionRemoved(false);
+    setCompleted(null);
+    setFormReviewId(null);
     busy.current = false;
     return () => { generation.current++; };
-  }, [client, canDisconnect, canRevokeExecution]);
+  }, [client, canDisconnect, canRevokeExecution, canEnroll]);
 
   useEffect(() => {
     if (!review) return;
@@ -48,28 +123,49 @@ export function HubRegistration({ serverId, canDisconnect, canRevokeExecution }:
     return () => clearTimeout(timer);
   }, [review]);
 
-  async function run(action: Action) {
+  async function run(action: Action, enrollment?: Enrollment) {
     if (!client || busy.current) return;
     if (action !== "check" && (
-      !registered || !review || Date.now() >= review.expiresAt ||
-      (action === "disconnect" ? !canDisconnect : !canRevokeExecution || !canExecute)
+      !review || Date.now() >= review.expiresAt ||
+      (action === "enroll" ? !enrollmentFormOpen || !enrollment : !registered ||
+        (action === "disconnect" ? !canDisconnect : !canRevokeExecution || !canExecute))
     )) return;
     const current = ++generation.current;
     busy.current = true;
     setPending(action);
     setFailed(false);
+    setFormReviewId(null);
     try {
       if (action === "check") {
         setReview(null);
-        setExecutionRemoved(false);
+        setCompleted(null);
         // Count the round trip against the review lifetime.
         const expiresAt = Date.now() + REVIEW_TTL_MS;
         const result = await client.getHubStatus();
         if (current !== generation.current) return;
         setStatus(result.status);
-        if (result.status.state === "connected" && result.status.hubOrigin && Date.now() < expiresAt) {
+        if (Date.now() < expiresAt && (
+          (result.status.state === "connected" && result.status.hubOrigin) ||
+          (canEnroll && result.status.state === "not_connected")
+        )) {
           setReview({ requestId: result.requestId, expiresAt });
         }
+      } else if (action === "enroll" && enrollment && review) {
+        const accepted = await confirmDialog({
+          title: t("devices.hub.enrollment.confirmTitle"),
+          message: t("devices.hub.enrollment.confirmMessage", { origin: enrollment.origin }),
+          cancelLabel: t("common.actions.cancel"),
+          confirmLabel: t("devices.hub.enrollment.connect"),
+        });
+        if (!accepted || current !== generation.current) return;
+        setReview(null);
+        if (Date.now() >= review.expiresAt) return;
+        const result = await client.connectHub(enrollment.origin, enrollment.token, [], review.requestId);
+        if (current !== generation.current) return;
+        if (result.status.state !== "connected" || result.status.hubOrigin !== enrollment.origin ||
+            result.status.permissions.length !== 0) throw new Error("Unexpected Hub enrollment receipt");
+        setStatus(result.status);
+        setCompleted("enroll");
       } else if (review) {
         const revoke = action === "revoke";
         const accepted = await confirmDialog({
@@ -96,13 +192,13 @@ export function HubRegistration({ serverId, canDisconnect, canRevokeExecution }:
         }
         // Receipts describe the result but never authorize the next operation.
         setStatus(result.status);
-        setExecutionRemoved(revoke);
+        setCompleted(revoke ? "revoke" : null);
       }
     } catch {
       if (current === generation.current) {
         setStatus(null);
         setReview(null);
-        setExecutionRemoved(false);
+        setCompleted(null);
         setFailed(true);
       }
     } finally {
@@ -115,7 +211,7 @@ export function HubRegistration({ serverId, canDisconnect, canRevokeExecution }:
 
   let label = t("devices.hub.registration");
   if (registered) label = t("devices.hub.registered");
-  else if (status?.state === "not_connected") label = t("devices.hub.absent");
+  else if (absent) label = t("devices.hub.absent");
   else if (status) label = t("devices.hub.unverified");
 
   return (
@@ -136,11 +232,33 @@ export function HubRegistration({ serverId, canDisconnect, canRevokeExecution }:
             {t("devices.hub.check")}
           </Button>
         </SettingsRow>
+        {canEnroll && absent ? (
+          enrollmentFormOpen ? (
+            <HubEnrollmentForm
+              onCancel={() => setFormReviewId(null)}
+              onSubmit={(enrollment) => void run("enroll", enrollment)}
+            />
+          ) : (
+            <SettingsRow hint={!review && !pending ? t("devices.hub.reviewRequired") : undefined}>
+              <Button
+                disabled={!client || !!pending || !review}
+                loading={pending === "enroll"}
+                onPress={() => {
+                  if (review && Date.now() < review.expiresAt) setFormReviewId(review.requestId);
+                }}
+                testID="hub-registration-enroll"
+              >
+                {t("devices.hub.enrollment.connect")}
+              </Button>
+            </SettingsRow>
+          )
+        ) : null}
         {registered ? (
           <>
             <SettingsRow
               label={canExecute ? t("devices.hub.execution") : t("devices.hub.presence")}
-              hint={executionRemoved ? t("devices.hub.executionRemoved") : undefined}
+              hint={completed === "revoke" ? t("devices.hub.executionRemoved") :
+                completed === "enroll" ? t("devices.hub.enrollment.connected") : undefined}
             />
             {!review && (canDisconnect || (canRevokeExecution && canExecute)) ? (
               <SettingsRow hint={t("devices.hub.reviewRequired")} />
@@ -175,3 +293,8 @@ export function HubRegistration({ serverId, canDisconnect, canRevokeExecution }:
     </SettingsSection>
   );
 }
+
+const styles = StyleSheet.create((theme) => ({
+  enrollment: { padding: theme.spacing[4], gap: theme.spacing[3] },
+  actions: { flexDirection: "row", flexWrap: "wrap", gap: theme.spacing[2] },
+}));
