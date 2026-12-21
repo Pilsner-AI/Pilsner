@@ -18,6 +18,16 @@ streaming, history or rewinds.
 
 ## Running contract checks
 
+Build the public client with `npm --prefix apps/workspace run build:client`.
+Run each of `tests/sdk_{agents,config,projects,providers,terminals}_journey.py`
+with the current CLI and `apps/workspace/packages/client/dist/index.js`.
+These use an isolated Rust host and synthetic credentials or providers.
+The provider fixture verifies explicit refusal of unsupported tool policies;
+it does not verify automatic approvals. The terminal fixture checks the
+public handle and uses the internal client for resize and live bytes.
+The CLI allows terminal creation only inside the selected workspace.
+Tests with the frozen packages are separate from these direct SDK checks.
+
 The supervised local host contract requires an explicit empty cleanup
 list both with and without provider discovery. The unsupervised Rust
 fixture checks omission. The recovery journey replaces the registration
@@ -112,11 +122,19 @@ tests also check malformed databases and a committed, uncheckpointed WAL.
 
 `tests/agent_delete_journey.py` exercises local and graphical deletion,
 protected active work, heartbeat refusal, directory subscriptions,
-reconnect and restart replay. The Rust `agent_delete_policy` test denies
+reconnect and restart replay. It also exercises bulk preview, directory
+boundaries, changed plan contents, cross-host refusal and partial retries.
+Bulk plans are limited to 100 visible agents. They require confirmation,
+never interrupt a live turn and never rescan at confirmation time.
+The Rust `agent_delete_policy` test denies
 an already selected target at commit and rechecks access on replay.
 
 Run `tests/onboard_cli_journey.py` and `tests/acp_owner_journey.py` with
 the built CLI to check new and existing homes and owner-only ACP settings.
+Onboarding covers literal loopback TCP and port shorthand; Unix sockets
+are outside this path. The explicit timeout is bounded to 600 seconds.
+The CLI restart journey verifies keep and close requests through a local
+owner connection, including real shell output across stop and start.
 Pass `--delayed-receipt` after the binary to `tests/mcp_schedules_journey.py`
 to delay one response past the ordinary command deadline and check replay.
 

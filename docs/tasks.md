@@ -7,13 +7,17 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
-| M2.17 Terminal flags | In progress | Lifecycle and journey workers | Exercise explicit preservation on stop, authorized close on restart, ambiguous responses and retained host identity. |
-| M2.17 Onboarding listener | In progress | CLI onboarding worker | Verify explicit loopback port and address, running and saved listener conflicts and dynamic defaults. |
-| M0.08 Local status contract | Fixed locally | Coordinator | Run 50756552182 passed core and Community but failed the owner status contract. Reproduced and fixed in f5601d55; see ci-host-contract-81-02.log. Verify on runner. |
-| M9.10 Community export 78 | Investigating | Coordinator | The three bridge readiness waits expired in community-78-c759a21.log. An unchanged focused retry passed. Check the entire export again and surface any early worker error. |
-| M3.11, M9.02 Packaged terminal | Measured | Coordinator and benchmark workers | Verified 600 keys, all 83 web files, bundle hashes and 4,140 deltas (terminal-paired-79-01.log). Raw control in terminal-raw-repro-80.json. Physical display qualification remains. |
+| M3.05 Oversized recovery | Verified locally | Client worker | A 4,203-row turn recovered in Chromium with cursor retained, more history available and a subsequent reply shown once across reload (e7babbad). |
+| M4.10 Public SDK consumers | Verified locally | Coordinator and SDK workers | Five real-daemon journeys including whole turns, provider failures, terminal reconnect and final output. See sdk-consumers-86-01.log. Background and policy gaps tracked separately. |
+| M4.06 Relay attachment and bounds | Verified locally | Coordinator and relay workers | 14 tests including routing, attachment recovery, stale control, budgets and frozen vectors; strict Clippy. See relay-routes-85-01.log. |
+| M4.13 Queue and ancestry recovery | Verified with fixtures | Coordinator and migration worker | Invalid ancestry, UTF-16, queue metadata, interruption and scale passed in relay-migration-83-02.log. |
+| M2.17 Terminal flags | Verified locally | Coordinator and lifecycle workers | Explicit stop with retained shells and restart with verified child and worker exit. Both SDKs, rejection paths and integration checks in cli-integrated-81-01.log. |
+| M2.17 Onboarding listener | Verified locally | Coordinator and CLI worker | Loopback ports and numeric addresses, running and saved conflict refusal and unchanged existing settings. See cli-integrated-81-01.log. Unix socket paths remain. |
+| M0.08 Local status contract | Verified on runner | Coordinator | The owner status contract failed at c759a21. Reproduced locally, fixed in f5601d55. All ten jobs passed in 50759746927 at e81e4601. |
+| M9.10 Community export 78 | Verified locally on retry | Coordinator | c759a21, 819 Rust tests, 124 journeys, 28 manifests, 6,986 files. See community-78-c759a21-retry-01.log. Fixture now distinguishes registration and handshake failures. |
+| M3.11, M9.02 Packaged terminal | Target open | Coordinator and benchmark workers | Two runs showed an earlier DOM change and worse pixel timing. Rejected 4dc12196. See terminal-paired-85-{01,02}.log and performance.md. |
 | M1.05 Terminal reservation | Verified locally | Coordinator | Changed registration, lost confirmation, shell and service shutdown, both SDKs and Chromium passed in terminal-race-integrated-80-01.log. |
-| M2.17 Bulk agent removal | In progress | CLI worker | Freeze an exact selection for --cwd and --all; verify replay after new agents arrive, active-agent refusal and partial errors. |
+| M2.17 Bulk agent removal | Verified locally | Coordinator and CLI worker | Exact saved selection, substitution and wrong-host refusal, active work, partial outcomes, restart replay. See cli-integrated-81-01.log. Bounded to 100 targets. |
 | M2.16 Codex usage | Verified with fixtures | Usage worker and coordinator | 43 Rust tests and CLI journey. See codex-native-usage-rust-80.log. Explicit token only. Live deployment pending. |
 | M5.14 Custom calendar | Verified locally | Hub worker | 79 Rust tests and real Chromium at 1100 and 390 pixels (48754ba7). PostgreSQL and live operations remain. |
 | M1.05, M3.18 Graphical restart | Verified locally | Coordinator and lifecycle workers | Background owner only. Both SDKs, fresh credential, lock and invalid-config refusal, retained shell and Chromium reconnect passed in restart-integrated-75-01.log and inline-web-75-01.log. |

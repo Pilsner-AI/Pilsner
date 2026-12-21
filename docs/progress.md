@@ -5,6 +5,45 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+GitHub Actions 50759746927 at e81e4601 passed all ten jobs including the
+previously failing browser contract. Export 78 at c759a21 had three terminal
+readiness timeouts on its first run. Both focused and complete unchanged
+retries passed: 819 Rust tests (24 ignored), 124 offline journeys, 28
+manifests and 6,986 checksums (community-78-c759a21-retry-01.log).
+
+The integrated CLI covered two pinned SDKs, explicit terminal stop and
+restart options, changed registrations, scoped bulk deletion with saved
+confirmation and retry, and onboarding on a requested port. The same run
+passed 72 Rust CLI/client tests, strict Clippy and the full Hub browser
+journey including desktop and narrow custom rules (cli-integrated-81-01.log).
+
+Migration now recovers visible roots when ancestry is cyclic or unavailable.
+Unpaired UTF-16 escapes in inline timeline data no longer block imports.
+Held queue JSON and counters survive exactly. After the changes both
+four-year tests passed including 120,000 timeline rows, 2,000 held prompts,
+repeat import and forced termination before commit, before publication
+and after publication. See relay-migration-83-02.log. The single-node
+relay also passed the 14-test suite with frozen vectors, replacement,
+route encoding, attachment recovery and pending limits, plus strict
+Clippy (relay-routes-85-01.log). No multi-node qualification.
+
+Five public SDK journeys passed on the integrated daemon, including
+complete-turn negotiation, live reconnect, owner configuration, Git
+worktrees, provider discovery and terminal exit. The direct provider
+read now returns a correlated, redacted rejection on an unregistered
+directory. Repeating a graphical close succeeds for a missing terminal
+but still fails for a retiring or unreachable worker. The ordinary CLI
+preserves strict lookup. See sdk-consumers-86-01.log. The SDK suite passed
+476 tests on an unchanged rerun after one five-second SQLite timeout;
+the isolated suite passed 15 tests (sdk-integrated-83-02.log and
+sdk-sync-83-01.log).
+
+The oversized history app fixture reproduced the row-limit failure in
+the original build. A real Rust conversation with 4,203 records now
+recovers its tail and older-history marker; the next turn appears once
+across reload. See e7babbad. The 8 MiB limit uses the same app fallback
+and has unit coverage. Explicit SDK reads and search jumps stay strict.
+
 At c759a21 in 50756552182, core and Community passed. The browser run
 reached an outdated assertion that forbade a cleanup list on the supervised
 owner connection. Reproduced in ci-host-contract-81-01.log. The corrected

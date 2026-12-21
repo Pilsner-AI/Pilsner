@@ -108,6 +108,16 @@ refuses active, uncertain or queued work, parent agents with children,
 and agents retained by schedules. Reuse the original key and selector
 if a reply is lost. Use archive instead to keep a recoverable conversation.
 
+For a local bulk cleanup, preview with `pilsner agent delete --cwd PATH`
+(including child directories) or `pilsner agent delete --all`. Review the
+IDs, titles and states before running `pilsner agent delete --confirm TOKEN`
+in the same home. A preview includes up to 100 visible agents, including
+archived and background agents in active workspaces. Narrow larger selections.
+The token names an exact saved selection. Confirmation checks each agent
+separately. If any fail, the command reports partial results and exits
+unsuccessfully. Retry the same token after resolving the failures. Agents
+created after the preview are never added.
+
 Use `pilsner agent reload ID_OR_PREFIX_OR_TITLE` to interrupt a turn and
 reload a saved conversation. This holds queued prompts, preserves the
 session and reports the visible timeline size. Reloading an archived agent
@@ -289,6 +299,20 @@ to choose another home and wait up to 45 seconds. Existing configuration
 is preserved. For a configured relay or non-loopback listener, use
 `pilsner daemon start` explicitly. See `pilsner daemon status` for the
 active address. Onboarding does not install providers or download models.
+
+To request a specific local port, use `pilsner onboard --port 7878` or
+`pilsner onboard --listen 127.0.0.1:7878`. Use one flag, with port 0 for
+automatic assignment. Only numeric loopback addresses are accepted. A new
+home saves the requested listener. A home with existing settings and no
+listener uses the override for this launch only. A conflict with an active
+or saved listener fails without changing that listener.
+
+Use `pilsner daemon stop --keep-terminals` to explicitly preserve shells
+for the next start. To close all bound terminals and restart a supervised
+daemon at its current address, use `pilsner daemon restart --kill-terminals`.
+Both require a local owner connection. Omit `--host`, `--key`, `--listen`
+and `--web`. Ordinary restarts preserve shells. If closure is unconfirmed,
+check [recovery](docs/recovery.md) before retrying.
 
 ## Terminal activity
 

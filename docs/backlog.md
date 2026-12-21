@@ -157,9 +157,16 @@ Project removal currently forgets empty registrations only. Upstream
 multi-workspace archival, live remote administration and recovery of
 interrupted project teardown require separate design and qualification.
 
-Agent deletion supports one inactive local target. Upstream bulk selection
-by directory or all agents, interruption before removal, managed authority,
-and installed desktop/mobile confirmation flows remain unqualified.
+Agent deletion: local previews are limited to 100 visible agents in active
+workspaces. Confirming a saved selection never interrupts live work. Review
+retention of local confirmation records, larger selections, managed authority
+and installed desktop/mobile confirmation flows.
+
+SDK: exercise connected host administration, parent and background creation,
+tool-policy evaluation, agent permissions and the remaining workspace methods.
+The host currently refuses unsupported tool-policy behavior. Test configuration
+against live IPv6 loopback and more provider catalog failure paths. Qualify
+relay failover separately from the single-node attachment timeout and sync.
 
 Paired hosts: qualify live remote grants, upstream descriptor compatibility,
 explicit connection replacement and recovery after a lost remote grant reply.
@@ -170,10 +177,11 @@ Usage: qualify the native Codex, Copilot and Cursor requests against dedicated
 vendor test accounts. These adapters accept explicit host token variables;
 profile discovery and token renewal are not implemented.
 
-Terminal response: distinguish keydown to incoming binary echo, xterm DOM
-mutation and actual desktop presentation under load. Confirm on the installed
-client, including accelerated rendering and a slow consumer. The Linux DOM
-benchmark exercises one visible terminal and twenty active host streams.
+Terminal response: the packaged Xvfb marker missed 35 ms p95 on both typing
+and scrolling at 20 streams. A guarded immediate refresh helped DOM timing
+but regressed typing pixel p95 twice. See performance.md. Investigate the
+browser frame and presentation path with accelerated rendering, and test
+a slow consumer and native displays.
 
 Directory follow-up: measure large snapshots and concurrent reconnects on
 reference hardware. Verify native clients and very large paginated fallbacks.

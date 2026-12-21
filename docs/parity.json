@@ -4030,9 +4030,12 @@
     "capability": "agent/delete.ts: --all",
     "source": "paseo/packages/cli/src/commands/agent/delete.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/agent_delete.rs",
+      "tests/agent_delete_journey.py"
+    ]
   },
   {
     "id": "FLAG-0F6320F1DE65",
@@ -4350,9 +4353,13 @@
     "capability": "daemon/stop.ts: --keep-terminals",
     "source": "paseo/packages/cli/src/commands/daemon/stop.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/daemon_lifecycle/terminal_options.rs",
+      "tests/daemon_restart_journey.py",
+      "tests/terminal_drain_recovery_journey.py"
+    ]
   },
   {
     "id": "FLAG-44C09A5D97D2",
@@ -4792,9 +4799,12 @@
     "capability": "agent/delete.ts: --cwd <path>",
     "source": "paseo/packages/cli/src/commands/agent/delete.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/agent_delete.rs",
+      "tests/agent_delete_journey.py"
+    ]
   },
   {
     "id": "FLAG-7EF1B56B4958",
@@ -5010,9 +5020,12 @@
     "capability": "onboard.ts: --listen <listen>",
     "source": "paseo/packages/cli/src/commands/onboard.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/daemon_lifecycle/onboard.rs",
+      "tests/onboard_cli_journey.py"
+    ]
   },
   {
     "id": "FLAG-9AC3DF8FD6FE",
@@ -5485,9 +5498,13 @@
     "capability": "daemon/restart.ts: --kill-terminals",
     "source": "paseo/packages/cli/src/commands/daemon/restart.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/daemon_lifecycle/terminal_options.rs",
+      "tests/daemon_restart_journey.py",
+      "tests/terminal_drain_recovery_journey.py"
+    ]
   },
   {
     "id": "FLAG-DF5B998AD46B",
@@ -5630,9 +5647,12 @@
     "capability": "onboard.ts: --port <port>",
     "source": "paseo/packages/cli/src/commands/onboard.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/daemon_lifecycle/onboard.rs",
+      "tests/onboard_cli_journey.py"
+    ]
   },
   {
     "id": "FLAG-F0A77480F526",
@@ -5662,9 +5682,12 @@
     "capability": "onboard.ts: --timeout <seconds>",
     "source": "paseo/packages/cli/src/commands/onboard.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "crates/cli/src/daemon_lifecycle/onboard.rs",
+      "tests/onboard_cli_journey.py"
+    ]
   },
   {
     "id": "FLAG-F397CDDBF493",
@@ -6670,9 +6693,15 @@
     "capability": "Runtime contract",
     "source": "relay/README.md",
     "target": "relay",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Two-node interoperability",
-    "evidence": []
+    "evidence": [
+      "crates/relay/src/router.rs",
+      "crates/relay/src/settings.rs",
+      "crates/relay/tests/routing.rs",
+      "crates/relay/tests/interop.rs",
+      "crates/relay/tests/limits.rs"
+    ]
   },
   {
     "id": "RELAY-409E88916A16",
@@ -6706,18 +6735,27 @@
     "capability": "Protocol compatibility",
     "source": "relay/README.md",
     "target": "relay",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Two-node interoperability",
-    "evidence": []
+    "evidence": [
+      "crates/relay/src/router.rs",
+      "crates/relay/src/settings.rs",
+      "crates/relay/tests/routing.rs",
+      "crates/relay/tests/interop.rs",
+      "crates/relay/tests/limits.rs"
+    ]
   },
   {
     "id": "SDK-00EB3FABAEA0",
     "capability": "Timeline handle",
     "source": "paseo/public-docs/sdk/reference.md",
     "target": "sdk",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Consumer integration",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/client/src/index.ts",
+      "tests/sdk_agents_journey.py"
+    ]
   },
   {
     "id": "SDK-09C3DB1F25D4",
@@ -6733,90 +6771,120 @@
     "capability": "`client.providers`",
     "source": "paseo/public-docs/sdk/reference.md",
     "target": "sdk",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Consumer integration",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/client/src/index.ts",
+      "tests/sdk_providers_journey.py"
+    ]
   },
   {
     "id": "SDK-2BA83254E848",
     "capability": "`client.projects`",
     "source": "paseo/public-docs/sdk/reference.md",
     "target": "sdk",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Consumer integration",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/client/src/index.ts",
+      "tests/sdk_projects_journey.py"
+    ]
   },
   {
     "id": "SDK-3AFEBC313C05",
     "capability": "Errors and cleanup",
     "source": "paseo/public-docs/sdk/reference.md",
     "target": "sdk",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Consumer integration",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/client/src/index.ts",
+      "tests/sdk_agents_journey.py"
+    ]
   },
   {
     "id": "SDK-3F58B0456BE0",
     "capability": "`client.agents`",
     "source": "paseo/public-docs/sdk/reference.md",
     "target": "sdk",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Consumer integration",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/client/src/index.ts",
+      "tests/sdk_agents_journey.py"
+    ]
   },
   {
     "id": "SDK-4A1AF2813F61",
     "capability": "Agent handle",
     "source": "paseo/public-docs/sdk/reference.md",
     "target": "sdk",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Consumer integration",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/client/src/index.ts",
+      "tests/sdk_agents_journey.py"
+    ]
   },
   {
     "id": "SDK-6F9AFFF7DEB4",
     "capability": "`client.config`",
     "source": "paseo/public-docs/sdk/reference.md",
     "target": "sdk",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Consumer integration",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/client/src/index.ts",
+      "tests/sdk_config_journey.py"
+    ]
   },
   {
     "id": "SDK-B9D547508097",
     "capability": "Client lifecycle",
     "source": "paseo/public-docs/sdk/reference.md",
     "target": "sdk",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Consumer integration",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/client/src/index.ts",
+      "tests/sdk_agents_journey.py"
+    ]
   },
   {
     "id": "SDK-DA16E7E275A1",
     "capability": "`client.workspaces`",
     "source": "paseo/public-docs/sdk/reference.md",
     "target": "sdk",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Consumer integration",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/client/src/index.ts",
+      "tests/sdk_projects_journey.py"
+    ]
   },
   {
     "id": "SDK-EF58E71B14E6",
     "capability": "`createPaseoClient(config)`",
     "source": "paseo/public-docs/sdk/reference.md",
     "target": "sdk",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Consumer integration",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/client/src/index.ts",
+      "tests/sdk_config_journey.py"
+    ]
   },
   {
     "id": "SDK-F0488ABAB507",
     "capability": "`client.terminals`",
     "source": "paseo/public-docs/sdk/reference.md",
     "target": "sdk",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Consumer integration",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/client/src/index.ts",
+      "tests/sdk_terminals_journey.py"
+    ]
   },
   {
     "id": "SDK-F1BC7A6DF970",
@@ -6877,9 +6945,15 @@
     "capability": "Agent timelines",
     "source": "paseo/docs/data-model.md",
     "target": "storage/migration",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Fresh, legacy and interrupted migration",
-    "evidence": []
+    "evidence": [
+      "crates/migration/src/records.rs",
+      "crates/migration/src/sqlite.rs",
+      "crates/migration/tests/import.rs",
+      "crates/migration/src/recovery_tests.rs",
+      "crates/migration/tests/fixtures/scale.rs"
+    ]
   },
   {
     "id": "STATE-20B8DE762598",
@@ -7003,9 +7077,15 @@
     "capability": "Agent message queues",
     "source": "paseo/docs/data-model.md",
     "target": "storage/migration",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Fresh, legacy and interrupted migration",
-    "evidence": []
+    "evidence": [
+      "crates/migration/src/records.rs",
+      "crates/migration/src/sqlite.rs",
+      "crates/migration/tests/import.rs",
+      "crates/migration/src/recovery_tests.rs",
+      "crates/migration/tests/fixtures/scale.rs"
+    ]
   },
   {
     "id": "STATE-5ECAEE5857BC",
@@ -7111,9 +7191,15 @@
     "capability": "1. Agent Record",
     "source": "paseo/docs/data-model.md",
     "target": "storage/migration",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Fresh, legacy and interrupted migration",
-    "evidence": []
+    "evidence": [
+      "crates/migration/src/records.rs",
+      "crates/migration/src/sqlite.rs",
+      "crates/migration/tests/import.rs",
+      "crates/migration/src/recovery_tests.rs",
+      "crates/migration/tests/fixtures/scale.rs"
+    ]
   },
   {
     "id": "STATE-E238CC61B9FC",

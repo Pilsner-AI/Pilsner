@@ -37,6 +37,18 @@ It does not access recorded working directories or worktrees. Missing workspace
 references become archived records. Duplicate project roots stop the import
 because the target requires unique project roots.
 
+Agents whose recorded parent is missing, belongs to another server,
+points to themselves, or forms a cycle become roots. The import report
+counts discarded links and cyclic links. Only the reserved ancestry labels
+are removed for those agents so they remain visible in root history.
+Valid children of a recovered root keep their links.
+
+JavaScript can store an unpaired UTF-16 surrogate as a JSON escape. The
+importer uses a replacement character for display and reports the number
+of affected timeline items. The source retains the original history,
+and queue metadata retains the original escaped JSON. Invalid JSON still
+aborts the import before publication.
+
 If a recognized workspace label journal is still prepared, the importer
 restores the previous label catalog and workspace assignments in the new
 database and records that recovery in the report. A committed journal
