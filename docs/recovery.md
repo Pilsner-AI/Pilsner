@@ -220,3 +220,14 @@ The importer stages before publication. Use a dedicated, previously unused home.
 Run import paseo --report to inspect exclusions. With the destination host stopped,
 import paseo --rollback parks a marked imported database without deleting it.
 An unrecognized database or remaining sidecar blocks parking.
+
+## Interrupted skill changes
+
+The private host file `skills.json` contains the saved selection and any
+unfinished change. Each provider directory is published separately.
+After an interruption, inspect the current state in Tools. Reapply the
+intended selection explicitly, reviewing removals again. A status read or
+daemon restart does not resume a deletion. Move local edits to a separate
+skill before retrying; do not delete or forge the ownership marker. A
+hidden `.pilsner-stage-*` directory can remain after a crash or a race.
+Inspect it with the daemon stopped and preserve any unfamiliar contents.

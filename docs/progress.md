@@ -5,6 +5,38 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Community export 70 at b952676 finished all 110 offline journeys. The
+independent tree resolved 28 manifests, passed 776 Rust tests (24 ignored)
+and preserved all 6,925 checksums. See community-70-b952676.log. GitHub
+run 50732575142 passed every job including browser, packages, core,
+Community and all four private workspaces.
+
+The two frozen clients passed project suggestions, repository search,
+synthetic GitHub clone, deletion of a registration without removing its
+checkout, and replay (project_contract_journey.py). Both also imported
+synthetic Codex sessions, verified refusal cases and decoded the deletion
+acknowledgement and directory removal. The graphical import response
+reports null persistence, but the native handles were present in storage.
+The old schemas discard the additional Pilsner delete capability. Evidence:
+agent-import-65-sdk-03.log and agent-delete-65-sdk-03.log.
+
+Both SDKs passed the five owner skill operations in a private Linux
+home. Seven daemon tests including interrupted publication and preservation
+of a newer state format passed with strict Clippy. The separate managed
+build passed its six checks (skills-integrated-64-01.log, skills-check-64-02.log
+and skills-managed-64-01.log). The app typecheck and 51 tests passed.
+The initial browser test checked the toggle before the install response.
+The reply-correlated run passed explicit install, canceled and confirmed
+removal, uninstall, reload and Linux file access monitoring of two synthetic
+legacy files (skills-browser-64-02.log). No real provider files were used.
+
+PR 69 failed npm ci on mismatched Metro and missing Hermes versions.
+The six package patches in 21417c4 independently passed a strict offline
+install, browser export, native desktop bridge, Wasm comparison, both owner
+settings flows and all 476 client tests (patches-integrated-64-01.log).
+The isolated graph passed 99 relay and 185 highlighting tests. The native
+runtime upgrade remains separate.
+
 The owner Hub settings check passed both pinned SDKs and Chromium. The
 owner reviewed the exact origin, declined a disconnect, then exercised
 lost and failed responses before a 204 removed the record. A stale,

@@ -994,6 +994,23 @@ not persisted. There is no partial or resumed download; request a fresh
 grant after an interruption. Linux x86_64 and aarch64 with procfs are
 supported by the reader. Other platforms refuse issuance.
 
+## Bundled skills
+
+On Linux, `skillManagement` and `pilsnerManagedSkills` identify the local
+owner flow. The `agent.skills.` operations are `get_status`, `reconcile`,
+`save_selection`, `uninstall` and `import_legacy_selection`, each with
+`.request` and `.response` and a correlated request ID. A selection is
+`{"mode":"all"}` or `{"mode":"custom","skills":["pilsner-help"]}`.
+The available names come from the executable, never from a request path.
+
+Status reports the available and installed names and the pending add,
+update and delete operations. Reconcile adds or repairs selected copies
+without deleting anything. To remove deselected entries, submit the same
+save after reviewing the returned `confirmationRequired.removals`, passing
+them as `confirmedRemovals`. Uninstall preserves the selection. Explicit
+legacy import translates known names and only sets an unset selection.
+It neither installs files nor reads the former application home.
+
 ## Hub CLI authorization
 
 `POST /api/v1/cli-authorizations` starts a ten-minute request. The CLI

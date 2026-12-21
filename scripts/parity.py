@@ -44,6 +44,7 @@ def discover(base, previous):
     for kind, file, pattern, target, test in [
         ("WIRE", p/"packages/protocol/src/schedule/rpc-schemas.ts", r'type: z.literal\("(schedule/[^"]+)"\)', "protocol", "Cross-version codec roundtrip"),
         ("WIRE", p/"packages/protocol/src/messages.ts", r'type: z.literal\("([^"]+)"\)', "protocol", "Cross-version codec roundtrip"),
+        ("WIRE", p/"packages/protocol/src/messages.ts", r'(?:agentSkillsRequest|agentSkillsStatusResponse|pluginIdRequest|pluginActionResponse)\(\s*"([^"]+)"', "protocol", "Cross-version codec roundtrip"),
         ("WIRE", p/"packages/protocol/src/tunnels.ts", r'type: z.literal\("([^"]+)"\)', "protocol", "Cross-version codec roundtrip"),
         ("CAP", p/"packages/protocol/src/client-capabilities.ts", r'^\s+\w+: "([^"]+)"', "transport", "Old and new handshake"),
         ("TOOL", p/"packages/server/src/server/agent/tools/paseo-tools.ts", r'registerTool\(\s*"([^"]+)"', "mcp", "MCP list, scoped call and denied call"),

@@ -45,6 +45,11 @@ RSA. PR 69 supersedes 68; verify overlapping native and protocol
 changes in compatible groups. Expo clipboard and localization PRs 41 and
 40 pass their CI runs but still need coordinated native Expo qualification.
 
+Bundled skills: qualify provider discovery in real installations and support
+other native filesystems. Linux does not install automatically, replace
+locally edited files, or migrate an old application's skill directories.
+Confirm recovery of hidden staging data after machine loss on native hosts.
+
 Hub registration: graphical status and normal revocation require a local owner.
 Complete graphical enrollment and workspace-specific permission editing, preserving
 the separate operator approval needed for execution. Qualify live infrastructure.

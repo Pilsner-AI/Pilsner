@@ -11272,12 +11272,14 @@
     "capability": "project.suggestions.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "implemented",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
       "crates/daemon/src/wire/project_suggestions.rs",
       "crates/daemon/tests/project_suggestions_policy.rs",
-      "tests/project_suggestions_journey.py"
+      "tests/project_suggestions_journey.py",
+      "tests/project_contract_journey.py",
+      "tests/project_contract_codec.mjs"
     ]
   },
   {
@@ -11531,12 +11533,14 @@
     "capability": "project.github.clone.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "implemented",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
       "crates/daemon/src/wire/project_clone.rs",
       "crates/storage/src/project_clone.rs",
-      "tests/project_clone_journey.py"
+      "tests/project_clone_journey.py",
+      "tests/project_contract_journey.py",
+      "tests/project_contract_codec.mjs"
     ]
   },
   {
@@ -11648,6 +11652,19 @@
     ]
   },
   {
+    "id": "WIRE-1892FC6F45B5",
+    "capability": "agent.skills.uninstall.request",
+    "source": "paseo/packages/protocol/src/messages.ts",
+    "target": "protocol",
+    "status": "verified",
+    "test": "Cross-version codec roundtrip",
+    "evidence": [
+      "tests/agent_skills_journey.py",
+      "tests/agent_skills_codec.mjs",
+      "crates/daemon/src/skills/selection.rs"
+    ]
+  },
+  {
     "id": "WIRE-195B0ABB1CCC",
     "capability": "dictation_stream_ack",
     "source": "paseo/packages/protocol/src/messages.ts",
@@ -11747,6 +11764,15 @@
     "evidence": [
       "apps/workspace/scripts/contract-host.mjs"
     ]
+  },
+  {
+    "id": "WIRE-201A459AACF3",
+    "capability": "plugin.reload.request",
+    "source": "paseo/packages/protocol/src/messages.ts",
+    "target": "protocol",
+    "status": "excluded",
+    "test": "Cross-version codec roundtrip",
+    "evidence": []
   },
   {
     "id": "WIRE-2050AFC0D2D3",
@@ -11918,9 +11944,13 @@
     "capability": "agent.skills.save_selection.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/agent_skills_journey.py",
+      "tests/agent_skills_codec.mjs",
+      "crates/daemon/src/skills/selection.rs"
+    ]
   },
   {
     "id": "WIRE-2C96E273ED49",
@@ -12191,12 +12221,13 @@
     "capability": "delete_agent_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "implemented",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
       "crates/daemon/src/agent_delete.rs",
       "crates/daemon/tests/agent_delete_policy.rs",
-      "tests/agent_delete_journey.py"
+      "tests/agent_delete_journey.py",
+      "tests/agent_delete_codec.mjs"
     ]
   },
   {
@@ -12409,6 +12440,19 @@
     ]
   },
   {
+    "id": "WIRE-45A06DCE0F01",
+    "capability": "agent.skills.reconcile.request",
+    "source": "paseo/packages/protocol/src/messages.ts",
+    "target": "protocol",
+    "status": "verified",
+    "test": "Cross-version codec roundtrip",
+    "evidence": [
+      "tests/agent_skills_journey.py",
+      "tests/agent_skills_codec.mjs",
+      "crates/daemon/src/skills/selection.rs"
+    ]
+  },
+  {
     "id": "WIRE-45B05BFC5B39",
     "capability": "fetch_agent_history_response",
     "source": "paseo/packages/protocol/src/messages.ts",
@@ -12557,13 +12601,15 @@
     "capability": "workspace.github.search_repositories.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "implemented",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
       "crates/daemon/src/wire/repository_picker.rs",
       "crates/forge/src/repository_search.rs",
       "crates/daemon/tests/project_repository_picker.rs",
-      "apps/workspace/scripts/smoke-project-onboarding.mjs"
+      "apps/workspace/scripts/smoke-project-onboarding.mjs",
+      "tests/project_contract_journey.py",
+      "tests/project_contract_codec.mjs"
     ]
   },
   {
@@ -12919,6 +12965,15 @@
     ]
   },
   {
+    "id": "WIRE-57C07197B33D",
+    "capability": "plugin.enable.response",
+    "source": "paseo/packages/protocol/src/messages.ts",
+    "target": "protocol",
+    "status": "excluded",
+    "test": "Cross-version codec roundtrip",
+    "evidence": []
+  },
+  {
     "id": "WIRE-57DA457EC4C0",
     "capability": "plugin.directory.install.request",
     "source": "paseo/packages/protocol/src/messages.ts",
@@ -12945,7 +13000,7 @@
     "capability": "fetch_recent_provider_sessions_response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "implemented",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
       "crates/daemon/src/agent_import/discovery.rs",
@@ -12953,7 +13008,8 @@
       "tests/agent_import_journey.py",
       "apps/workspace/scripts/smoke-import-session.mjs",
       "crates/daemon/tests/agent_import_policy.rs",
-      "apps/workspace/packages/app/src/components/import-session-sheet.test.tsx"
+      "apps/workspace/packages/app/src/components/import-session-sheet.test.tsx",
+      "tests/agent_import_codec.mjs"
     ]
   },
   {
@@ -13039,6 +13095,19 @@
     ]
   },
   {
+    "id": "WIRE-5D305E69BE69",
+    "capability": "agent.skills.get_status.request",
+    "source": "paseo/packages/protocol/src/messages.ts",
+    "target": "protocol",
+    "status": "verified",
+    "test": "Cross-version codec roundtrip",
+    "evidence": [
+      "tests/agent_skills_journey.py",
+      "tests/agent_skills_codec.mjs",
+      "crates/daemon/src/skills/selection.rs"
+    ]
+  },
+  {
     "id": "WIRE-5D91B3DCD841",
     "capability": "plugin.list.response",
     "source": "paseo/packages/protocol/src/messages.ts",
@@ -13105,11 +13174,13 @@
     "capability": "project.remove.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "implemented",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
       "crates/daemon/src/wire.rs",
-      "crates/daemon/tests/project_remove_wire.rs"
+      "crates/daemon/tests/project_remove_wire.rs",
+      "tests/project_contract_journey.py",
+      "tests/project_contract_codec.mjs"
     ]
   },
   {
@@ -13717,9 +13788,13 @@
     "capability": "agent.skills.import_legacy_selection.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/agent_skills_journey.py",
+      "tests/agent_skills_codec.mjs",
+      "crates/daemon/src/skills/selection.rs"
+    ]
   },
   {
     "id": "WIRE-74BA8CF7980F",
@@ -13906,6 +13981,19 @@
     "evidence": []
   },
   {
+    "id": "WIRE-7F8A5E197983",
+    "capability": "agent.skills.reconcile.response",
+    "source": "paseo/packages/protocol/src/messages.ts",
+    "target": "protocol",
+    "status": "verified",
+    "test": "Cross-version codec roundtrip",
+    "evidence": [
+      "tests/agent_skills_journey.py",
+      "tests/agent_skills_codec.mjs",
+      "crates/daemon/src/skills/selection.rs"
+    ]
+  },
+  {
     "id": "WIRE-8066B1B74DBD",
     "capability": "schedule/resume/response",
     "source": "paseo/packages/protocol/src/schedule/rpc-schemas.ts",
@@ -14024,11 +14112,13 @@
     "capability": "project.remove.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "implemented",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
       "crates/daemon/src/wire.rs",
-      "crates/daemon/tests/project_remove_wire.rs"
+      "crates/daemon/tests/project_remove_wire.rs",
+      "tests/project_contract_journey.py",
+      "tests/project_contract_codec.mjs"
     ]
   },
   {
@@ -14036,11 +14126,12 @@
     "capability": "agent_deleted",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "implemented",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
       "crates/daemon/src/wire.rs",
-      "tests/agent_delete_journey.py"
+      "tests/agent_delete_journey.py",
+      "tests/agent_delete_codec.mjs"
     ]
   },
   {
@@ -14189,7 +14280,7 @@
     "capability": "fetch_recent_provider_sessions_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "implemented",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
       "crates/daemon/src/agent_import/discovery.rs",
@@ -14197,7 +14288,8 @@
       "tests/agent_import_journey.py",
       "apps/workspace/scripts/smoke-import-session.mjs",
       "crates/daemon/tests/agent_import_policy.rs",
-      "apps/workspace/packages/app/src/components/import-session-sheet.test.tsx"
+      "apps/workspace/packages/app/src/components/import-session-sheet.test.tsx",
+      "tests/agent_import_codec.mjs"
     ]
   },
   {
@@ -14251,6 +14343,15 @@
     ]
   },
   {
+    "id": "WIRE-8B67E09CD764",
+    "capability": "plugin.disable.request",
+    "source": "paseo/packages/protocol/src/messages.ts",
+    "target": "protocol",
+    "status": "excluded",
+    "test": "Cross-version codec roundtrip",
+    "evidence": []
+  },
+  {
     "id": "WIRE-8B6B33B5FAA3",
     "capability": "daemon.update.response",
     "source": "paseo/packages/protocol/src/messages.ts",
@@ -14276,13 +14377,15 @@
     "capability": "workspace.github.search_repositories.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "implemented",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
       "crates/daemon/src/wire/repository_picker.rs",
       "crates/forge/src/repository_search.rs",
       "crates/daemon/tests/project_repository_picker.rs",
-      "apps/workspace/scripts/smoke-project-onboarding.mjs"
+      "apps/workspace/scripts/smoke-project-onboarding.mjs",
+      "tests/project_contract_journey.py",
+      "tests/project_contract_codec.mjs"
     ]
   },
   {
@@ -14687,9 +14790,13 @@
     "capability": "agent.skills.import_legacy_selection.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/agent_skills_journey.py",
+      "tests/agent_skills_codec.mjs",
+      "crates/daemon/src/skills/selection.rs"
+    ]
   },
   {
     "id": "WIRE-9CF03D302DBB",
@@ -14737,6 +14844,15 @@
       "apps/workspace/scripts/contract-host.mjs",
       "crates/catalog/tests/catalog.rs"
     ]
+  },
+  {
+    "id": "WIRE-9E9C999F287F",
+    "capability": "plugin.remove.request",
+    "source": "paseo/packages/protocol/src/messages.ts",
+    "target": "protocol",
+    "status": "excluded",
+    "test": "Cross-version codec roundtrip",
+    "evidence": []
   },
   {
     "id": "WIRE-9EE3479C2158",
@@ -14910,6 +15026,15 @@
     "evidence": [
       "apps/workspace/scripts/contract-labels.mjs"
     ]
+  },
+  {
+    "id": "WIRE-A629D5731F33",
+    "capability": "plugin.reload.response",
+    "source": "paseo/packages/protocol/src/messages.ts",
+    "target": "protocol",
+    "status": "excluded",
+    "test": "Cross-version codec roundtrip",
+    "evidence": []
   },
   {
     "id": "WIRE-A6C70327404F",
@@ -15211,6 +15336,19 @@
     "evidence": [
       "apps/workspace/scripts/contract-project-icons.mjs",
       "apps/workspace/scripts/smoke-project-icons.mjs"
+    ]
+  },
+  {
+    "id": "WIRE-AFA54F28252A",
+    "capability": "agent.skills.uninstall.response",
+    "source": "paseo/packages/protocol/src/messages.ts",
+    "target": "protocol",
+    "status": "verified",
+    "test": "Cross-version codec roundtrip",
+    "evidence": [
+      "tests/agent_skills_journey.py",
+      "tests/agent_skills_codec.mjs",
+      "crates/daemon/src/skills/selection.rs"
     ]
   },
   {
@@ -15868,6 +16006,15 @@
     ]
   },
   {
+    "id": "WIRE-C5B17D3B2983",
+    "capability": "plugin.disable.response",
+    "source": "paseo/packages/protocol/src/messages.ts",
+    "target": "protocol",
+    "status": "excluded",
+    "test": "Cross-version codec roundtrip",
+    "evidence": []
+  },
+  {
     "id": "WIRE-C7F7956D3AC2",
     "capability": "workspace.script.stop.request",
     "source": "paseo/packages/protocol/src/messages.ts",
@@ -16024,12 +16171,14 @@
     "capability": "project.suggestions.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "implemented",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
       "crates/daemon/src/wire/project_suggestions.rs",
       "crates/daemon/tests/project_suggestions_policy.rs",
-      "tests/project_suggestions_journey.py"
+      "tests/project_suggestions_journey.py",
+      "tests/project_contract_journey.py",
+      "tests/project_contract_codec.mjs"
     ]
   },
   {
@@ -16176,6 +16325,15 @@
     ]
   },
   {
+    "id": "WIRE-D24BC2F0EAF9",
+    "capability": "plugin.set_required.response",
+    "source": "paseo/packages/protocol/src/messages.ts",
+    "target": "protocol",
+    "status": "excluded",
+    "test": "Cross-version codec roundtrip",
+    "evidence": []
+  },
+  {
     "id": "WIRE-D29AA9D3B0B3",
     "capability": "agent_status",
     "source": "paseo/packages/protocol/src/messages.ts",
@@ -16247,6 +16405,19 @@
     "evidence": [
       "apps/workspace/scripts/contract-project-onboarding.mjs",
       "crates/daemon/tests/project_onboarding_policy.rs"
+    ]
+  },
+  {
+    "id": "WIRE-D5E0EFC3FCC1",
+    "capability": "agent.skills.get_status.response",
+    "source": "paseo/packages/protocol/src/messages.ts",
+    "target": "protocol",
+    "status": "verified",
+    "test": "Cross-version codec roundtrip",
+    "evidence": [
+      "tests/agent_skills_journey.py",
+      "tests/agent_skills_codec.mjs",
+      "crates/daemon/src/skills/selection.rs"
     ]
   },
   {
@@ -16612,9 +16783,13 @@
     "capability": "agent.skills.save_selection.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/agent_skills_journey.py",
+      "tests/agent_skills_codec.mjs",
+      "crates/daemon/src/skills/selection.rs"
+    ]
   },
   {
     "id": "WIRE-E7FD273E1483",
@@ -16777,13 +16952,15 @@
     "capability": "project.github.clone.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "implemented",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
       "crates/daemon/src/wire/project_clone.rs",
       "crates/daemon/src/project_clone/operation.rs",
       "crates/daemon/tests/project_onboarding_policy.rs",
-      "tests/project_clone_journey.py"
+      "tests/project_clone_journey.py",
+      "tests/project_contract_journey.py",
+      "tests/project_contract_codec.mjs"
     ]
   },
   {
@@ -16811,14 +16988,15 @@
     "capability": "import_agent_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "implemented",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
       "crates/daemon/src/agent_import.rs",
       "crates/daemon/src/wire.rs",
       "crates/daemon/tests/agent_import_policy.rs",
       "tests/agent_import_journey.py",
-      "apps/workspace/scripts/smoke-import-session.mjs"
+      "apps/workspace/scripts/smoke-import-session.mjs",
+      "tests/agent_import_codec.mjs"
     ]
   },
   {
@@ -17156,6 +17334,15 @@
       "tests/mcp_watches_journey.py",
       "apps/workspace/scripts/smoke-background-work.mjs"
     ]
+  },
+  {
+    "id": "WIRE-FD488F74C94A",
+    "capability": "plugin.enable.request",
+    "source": "paseo/packages/protocol/src/messages.ts",
+    "target": "protocol",
+    "status": "excluded",
+    "test": "Cross-version codec roundtrip",
+    "evidence": []
   },
   {
     "id": "WIRE-FDB3CD45A40E",

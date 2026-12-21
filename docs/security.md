@@ -89,6 +89,15 @@ The offline owner command in [recovery](recovery.md) checks local database
 references and validates the complete upload inventory before removal.
 It does not expose paths, upload IDs, owners or content in the report.
 
+Bundled skills are opt-in, local owner operations. Linux uses the daemon
+account's `.agents/skills`, `.claude/skills` and `.gemini/config/skills`
+roots. No request can substitute a provider root, URL or skill body. The
+host checks anchored directories, a private marker with its server ID and
+the saved content digest. A symlink, edited file, extra file or ownership
+conflict blocks the affected change, including a confirmed removal. Reads
+and startup never install skills. Restart affected provider sessions after
+changing the catalog if the provider caches skill discovery.
+
 A worktree isolates Git state; it does not isolate processes, files outside the
 checkout or the network. The daemon controls workspace tool trust using its own
 trustedWorkspaces list. Third-party application plugin installation is unsupported.
