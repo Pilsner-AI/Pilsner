@@ -203,11 +203,17 @@ pub(super) fn execute(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    fn private_home() -> std::io::Result<tempfile::TempDir> {
+        tempfile::Builder::new()
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir()
+    }
 
     #[test]
     fn partial_save_keeps_prior_selection_until_an_explicit_retry() -> Result<()> {
-        let host = tempfile::tempdir()?;
+        let host = private_home()?;
         let user = tempfile::tempdir()?;
         let home = host.path();
         crate::init_home(home)?;
@@ -245,8 +251,7 @@ mod tests {
 
     #[test]
     fn invalid_selection_storage_is_never_replaced_by_defaults() -> Result<()> {
-        use std::os::unix::fs::PermissionsExt;
-        let home = tempfile::tempdir()?;
+        let home = private_home()?;
         let user = tempfile::tempdir()?;
         crate::init_home(home.path())?;
         let path = home.path().join("skills.json");
