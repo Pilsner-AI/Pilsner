@@ -5,6 +5,40 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Terminal Find now discards cached results when a replay replaces the buffer.
+PR 73's search add-on requires xterm 6.1.0-beta.340; aligning the app
+removed the duplicate runtime under the app. The two browser suites first
+hit an obsolete Vitest import, then reproduced one stale result when the
+previous contents were absent. After the fix, 52 Chromium cases passed
+including Unicode ANSI matches, navigation both ways and clearing Find.
+The terminal unit suite passed 90 cases, along with ten desktop tests,
+Native/Wasm comparison and the PTY activity contract. See
+xterm-78-qualify-01.log and xterm-78-browser-{01,02,03}.log.
+
+Both frozen clients and Chromium exercised terminal-preserving and closing
+restarts of a supervised Linux background daemon. Cancelling either dialog
+left the original shell available. A reservation on a single worker socket
+excluded competing launches, scripts and other closes. Dropping it released
+admission; a ten-second expiry refused the stale commit without stopping
+the child. The worker confirmed reaping each direct child before success.
+An unidentified listener or unbound terminal prevented the entire operation.
+After removing the unbound terminal, a real loopback service, its listener,
+the workspace shell and worker exited, with no service relaunch.
+The lost-reply fixture retained a private uncertainty record over an ordinary
+restart without another commit. Only an explicit same-worker retry cleared it.
+See terminal-worker-76-02.log, terminal-expiry-77-01.log and
+terminal-recovery-77-01.log (107 daemon tests and strict Clippy).
+
+Community export 75 at 317d3f0 passed 811 Rust tests (24 ignored), 122
+offline journeys, 28 independent manifests and all 6,981 source checksums.
+See community-75-317d3f0.log and CI run 50750733993.
+
+PR 74's source branch failed its two checks on the earlier Hub fixture and
+strict schema. Its five package updates passed a clean strict npm install,
+web export, budget, typecheck, 102 relay tests (one skipped), 476 client
+tests, browser startup and matcher checks. The independent GPUI manifest
+passed dependency resolution only. See deps-74-77-{check,gpui}-01.log.
+
 At 317d3f0 the release renderer and Rust host passed partial bold, inert
 unfinished links, completed links, exact Unicode code blocks, two independent
 ACP turns and reload in Chromium. The first assistant delta had been filed

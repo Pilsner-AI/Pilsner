@@ -49,6 +49,10 @@ case "$mode" in
                     src/components/markdown/streaming-rust.test.ts \
                     src/timeline/session-stream-reducers.test.ts src/timeline/viewed-timeline-sync.test.ts \
                     src/screens/settings/daemon-lifecycle.test.ts
+            PILSNER_BROWSER_PATH=/usr/bin/chromium \
+                node ../../node_modules/vitest/vitest.mjs run --project browser --maxWorkers=1 \
+                    src/terminal/runtime/terminal-emulator-runtime.browser.test.ts \
+                    src/terminal/runtime/terminal-resize-repro.browser.test.ts
         )
         npm --prefix apps/workspace run build:desktop-main
         node --test apps/desktop/scripts/test-stdio-bridge.cjs apps/desktop/scripts/test-renderer.cjs

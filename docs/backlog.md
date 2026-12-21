@@ -44,10 +44,12 @@ Worktrees and resume: qualify native installation paths. The legacy worktree
 routes cover local Git and approved HTTPS change requests. Qualify live forge
 access, other remotes, naming assistance and safe explicit removal. Verify real provider
 handles and supported resume settings; unknown sessions require import.
-At bacdde0 three medium alerts remain: callback-based glob 6/7, GLib and
-RSA. PR 70 supersedes 69 and still mixes incompatible Metro and Hermes versions. Verify native and protocol
-changes in compatible groups. Expo clipboard and localization PRs 41 and
-40 pass their CI runs but still need coordinated native Expo qualification.
+Three medium alerts remain: callback-based glob 6/7, GLib and RSA.
+PR 74 replaced the incompatible group in 70 and passed focused local checks.
+Qualify the terminal search add-on together with its minimum supported core.
+Expo sharing, clipboard and localization require coordinated Expo 58 native
+qualification. PR 72's module scripts change failed the matcher check
+(glob 13.0.7 instead of 14.0.9). Verify parent packages before integration.
 
 Bundled skills: qualify provider discovery in real installations and support
 other native filesystems. Linux does not install automatically, replace
@@ -68,7 +70,9 @@ settlement. OpenCode needs the v2 shell events and a session-owned list.
 Check distributed permissions, long-lived updates and native devices.
 
 Graphical lifecycle: qualify installed Unix clients and Windows supervisor
-launch, managed and foreground restart, and explicit terminal teardown.
+launch, managed and foreground restart, and orphaned child processes beyond
+the direct PTY children. Implement reviewed reconciliation when an unconfirmed
+worker is no longer reachable. Do not replace its receipt with another worker.
 The background restart preserves the original loopback address; use CLI
 restart to change listeners. Batch close currently archives idle agents only.
 Qualify active agents, larger selections and native desktop windows.

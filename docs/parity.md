@@ -29,6 +29,8 @@ run these against the Rust CLI. The fixture verifies each checkout revision.
     python3 -B tests/close_items_journey.py target/debug/pilsner --sdk apps/workspace PASEO_0201 PASEO_0213
     python3 -B tests/daemon_shutdown_journey.py target/debug/pilsner --sdk apps/workspace PASEO_0201 PASEO_0213
     python3 -B tests/daemon_restart_journey.py target/debug/pilsner --sdk apps/workspace PASEO_0201 PASEO_0213
+    python3 -B tests/terminal_drain_recovery_journey.py target/debug/pilsner
+    python3 -B tests/terminal_service_drain_journey.py target/debug/pilsner
     node apps/workspace/scripts/smoke-daemon-restart.mjs target/debug/pilsner
     node apps/workspace/scripts/smoke-streaming-markdown.mjs target/debug/pilsner
     node apps/workspace/scripts/smoke-acp-markdown.mjs target/debug/pilsner

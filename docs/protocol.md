@@ -39,7 +39,7 @@ to `status.daemon_config_changed` for owner updates and
 an active inventory read, retry that read against the new catalog.
 
 A loopback owner advertising `pilsnerShutdownKeepTerminals` accepts
-`shutdown_server_request` only with explicit `keepTerminals:true`.
+`shutdown_server_request` with explicit `keepTerminals:true`.
 The correlated `shutdown_requested` status includes the authenticated
 hello's client ID. Acknowledgement is not verification of process exit.
 On a Unix background worker, an authorized loopback owner also receives
@@ -49,8 +49,20 @@ status echoes a nonblank reason (at most 512 bytes, no control characters).
 Use `daemonStatusRpc` to compare the verified server ID and PID before and
 after reconnect. An acknowledgement alone does not mean a replacement is
 ready. The local supervisor keeps the original endpoint, rotates the local
-credential and preserves the independent terminal worker. Unsupervised
-hosts and requests to close all terminals still refuse the operation.
+credential and preserves the independent terminal worker by default.
+
+When the same connection advertises `terminalsSurviveRestart`, an explicit
+`killTerminals:true` restarts with terminal closure. Omitting `keepTerminals`
+or setting it false on shutdown also requests closure. Unsupervised hosts
+refuse these operations. A supported worker freezes creation, script launch
+and conflicting closes on one authenticated connection for up to ten seconds.
+An abandoned reservation closes nothing. The host validates every binding
+and permission before sending a commit on that connection. The successful
+response follows direct child reaping and worker registration removal.
+`terminal_cleanup_unavailable` means preparation failed;
+`terminal_cleanup_unconfirmed` means the caller must inspect worker state.
+Read `terminalCleanupUnconfirmed` on an authorized status request. There is
+no automatic repeat after a lost reply. See recovery.md.
 
 A timeline response can include `pilsnerLiveAssistantSeq` when the latest
 row of the same active snapshot is an assistant delta. Only move the last

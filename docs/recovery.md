@@ -221,6 +221,24 @@ Run import paseo --report to inspect exclusions. With the destination host stopp
 import paseo --rollback parks a marked imported database without deleting it.
 An unrecognized database or remaining sidecar blocks parking.
 
+## Unconfirmed terminal closure
+
+A normal restart keeps the terminal worker and running shells. Only use
+the separate close-terminals action after reviewing the affected work.
+If a worker cannot prove exclusive registration or a terminal is not bound
+to an active workspace, the host refuses the whole request. Inspect the
+shells and services first. Close an unbound terminal individually only
+after identifying it. Do not signal a PID copied from a status report.
+
+If the worker loses its confirmation, the current daemon stays available.
+Its owner status reports the worker PID and an unconfirmed outcome. A
+preserving restart carries the private `runtime/terminal-drain.json`
+receipt forward and does not repeat the request. A fresh explicit attempt
+can clear it after the same worker generation confirms closure. If that
+worker no longer exists, keep the receipt and inspect the old host before
+further cleanup. A different worker or an empty listing cannot confirm
+the previous operation. Do not move a runtime directory between machines.
+
 ## Unconfirmed Hub changes
 
 Check Devices or run `pilsner hub status` using the original private home.
