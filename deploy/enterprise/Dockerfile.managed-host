@@ -3,6 +3,8 @@ ARG DEBIAN_IMAGE=debian:bookworm-slim
 
 FROM ${RUST_IMAGE} AS build
 ARG CARGO_BUILD_JOBS=4
+# Use the installed compiler without fetching developer components during packaging.
+ENV RUSTUP_TOOLCHAIN=1.100.1 RUSTUP_AUTO_INSTALL=0
 WORKDIR /src
 RUN apt-get update && apt-get install --yes --no-install-recommends build-essential pkg-config libssl-dev \
     && rm -rf /var/lib/apt/lists/*
