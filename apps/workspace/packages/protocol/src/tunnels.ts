@@ -73,6 +73,9 @@ export type WorkspaceScriptTunnel = z.infer<typeof WorkspaceScriptTunnelSchema>;
 export const TunnelProvidersListRequestSchema = z.object({
   type: z.literal("tunnel.providers.list.request"),
   requestId: z.string(),
+  // Pilsner extension: scope discovery without allowing the client to pick a port.
+  workspaceId: z.string().min(1).max(256).optional(),
+  scriptName: z.string().min(1).max(256).optional(),
 });
 
 export const TunnelProvidersListResponseSchema = z.object({

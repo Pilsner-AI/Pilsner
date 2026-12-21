@@ -1,3 +1,4 @@
+// Modified for Pilsner: show only the selected service profile list.
 import { useCallback, useEffect, useMemo, type ReactElement } from "react";
 import { Text, View } from "react-native";
 import RotateCw from "lucide-react-native/icons/rotate-cw";
@@ -97,15 +98,18 @@ export function TunnelProvidersPage({
   const { t } = useTranslation();
   const { loadTunnelProviders, openTunnel } = actions;
 
-  useEffect(() => {
-    loadTunnelProviders();
-  }, [loadTunnelProviders]);
+  const scriptName = script.scriptName;
+  const loadSelected = useCallback(() => loadTunnelProviders(scriptName), [loadTunnelProviders, scriptName]);
+  useEffect(loadSelected, [loadSelected]);
 
-  const isOpening = actions.isOpeningTunnel(script.scriptName);
+  const matches = !actions.supportsScopedTunnelPicker || actions.tunnelProvidersScriptName === scriptName;
+  const providers = matches ? actions.tunnelProviders : [];
+  const status = matches ? actions.tunnelProvidersStatus : "idle";
+  const isOpening = actions.isOpeningTunnel(scriptName);
 
   if (
-    actions.tunnelProvidersStatus === "loading" ||
-    (actions.tunnelProvidersStatus === "idle" && actions.tunnelProviders.length === 0)
+    status === "loading" ||
+    (status === "idle" && providers.length === 0)
   ) {
     return (
       <DropdownMenuItem
@@ -118,13 +122,13 @@ export function TunnelProvidersPage({
     );
   }
 
-  if (actions.tunnelProvidersStatus === "error") {
+  if (status === "error") {
     return (
       <DropdownMenuItem
         leading={RETRY_ICON}
         description={actions.tunnelProvidersError ?? undefined}
         closeOnSelect={false}
-        onSelect={loadTunnelProviders}
+        onSelect={loadSelected}
         testID={`workspace-scripts-tunnel-${script.scriptName}-retry`}
       >
         {t("workspace.scripts.tunnel.retry")}
@@ -132,13 +136,13 @@ export function TunnelProvidersPage({
     );
   }
 
-  if (actions.tunnelProviders.length === 0) {
+  if (providers.length === 0) {
     return <DropdownMenuHint>{t("workspace.scripts.tunnel.noProviders")}</DropdownMenuHint>;
   }
 
   return (
     <>
-      {actions.tunnelProviders.map((provider) => (
+      {providers.map((provider) => (
         <TunnelProviderOption
           key={provider.id}
           script={script}

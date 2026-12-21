@@ -1,3 +1,4 @@
+// Modified for Pilsner: scope profile discovery to a workspace service.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as Clipboard from "expo-clipboard";
 import { useMutation } from "@tanstack/react-query";
@@ -28,10 +29,12 @@ export interface WorkspaceScriptActions {
   isStartPending: boolean;
   isStopPending: boolean;
   supportsTunnels: boolean;
+  supportsScopedTunnelPicker: boolean;
+  tunnelProvidersScriptName: string | null;
   tunnelProviders: readonly TunnelProviderInfo[];
   tunnelProvidersStatus: TunnelProvidersLoadStatus;
   tunnelProvidersError: string | null;
-  loadTunnelProviders: () => void;
+  loadTunnelProviders: (scriptName?: string) => void;
   openTunnel: (script: WorkspaceScript, providerId: string) => void;
   closeTunnel: (script: WorkspaceScript) => void;
   isOpeningTunnel: (scriptName: string) => boolean;
@@ -79,27 +82,47 @@ export function useWorkspaceScriptActions({
   const supportsTunnels = useSessionStore(
     (state) => state.sessions[serverId]?.serverInfo?.features?.workspaceScriptTunnels === true,
   );
+  const supportsScopedTunnelPicker = useSessionStore(
+    (state) => state.sessions[serverId]?.serverInfo?.features?.pilsnerScriptTunnelPicker === true,
+  );
   const pendingRestartRef = useRef<Set<string>>(new Set());
-  const [tunnelProvidersRequested, setTunnelProvidersRequested] = useState(false);
+  const [requestedScript, setRequestedScript] = useState<string | null | undefined>(undefined);
+  const requestedScriptRef = useRef<string | null | undefined>(undefined);
+  const selectedScript = supportsScopedTunnelPicker && requestedScript
+    ? scripts.find((script) =>
+        script.scriptName === requestedScript && script.type === "service" &&
+        script.lifecycle === "running" && script.port !== null,
+      )
+    : undefined;
+  const tunnelProvidersRequested = supportsScopedTunnelPicker
+    ? Boolean(selectedScript)
+    : requestedScript === null;
   const [openingTunnels, setOpeningTunnels] = useState<ReadonlySet<string>>(() => new Set());
   const [closingTunnels, setClosingTunnels] = useState<ReadonlySet<string>>(() => new Set());
   const [tunnelErrors, setTunnelErrors] = useState<Record<string, string>>({});
 
   const tunnelProvidersQuery = useFetchQuery({
-    queryKey: ["tunnel-providers", serverId],
-    dataShape: "list",
+    queryKey: supportsScopedTunnelPicker
+      ? ["tunnel-providers", serverId, workspaceId, requestedScript, selectedScript?.terminalId]
+      : ["tunnel-providers", serverId],
+    // Do not use another service's previous data while a scoped request loads.
+    dataShape: supportsScopedTunnelPicker ? "value" : "list",
     queryFn: async () => {
       if (!client) {
         throw new Error(t("common.errors.daemonClientUnavailable"));
       }
-      const response = await client.listTunnelProviders();
+      const response = await client.listTunnelProviders(
+        undefined,
+        supportsScopedTunnelPicker && selectedScript
+          ? { workspaceId, scriptName: selectedScript.scriptName }
+          : undefined,
+      );
       return response.providers;
     },
     enabled: supportsTunnels && client !== null && tunnelProvidersRequested,
     staleTimeMs: TUNNEL_PROVIDERS_STALE_MS,
   });
 
-  const tunnelProvidersRequestedRef = useRef(false);
   const tunnelProvidersFetchingRef = useRef(false);
   tunnelProvidersFetchingRef.current = tunnelProvidersQuery.isFetching;
   const tunnelProvidersNeedsRefreshRef = useRef(false);
@@ -107,17 +130,18 @@ export function useWorkspaceScriptActions({
     tunnelProvidersQuery.isStale || tunnelProvidersQuery.isError;
 
   const refetchTunnelProviders = tunnelProvidersQuery.refetch;
-  const loadTunnelProviders = useCallback(() => {
-    if (!supportsTunnels || !client) return;
-    if (!tunnelProvidersRequestedRef.current) {
-      tunnelProvidersRequestedRef.current = true;
-      setTunnelProvidersRequested(true);
+  const loadTunnelProviders = useCallback((scriptName?: string) => {
+    if (!supportsTunnels || !client || (supportsScopedTunnelPicker && !scriptName)) return;
+    const target = supportsScopedTunnelPicker ? (scriptName ?? null) : null;
+    if (requestedScriptRef.current !== target) {
+      requestedScriptRef.current = target;
+      setRequestedScript(target);
       return;
     }
     if (!tunnelProvidersFetchingRef.current && tunnelProvidersNeedsRefreshRef.current) {
       void refetchTunnelProviders();
     }
-  }, [client, refetchTunnelProviders, supportsTunnels]);
+  }, [client, refetchTunnelProviders, supportsScopedTunnelPicker, supportsTunnels]);
 
   const startScriptMutation = useMutation({
     mutationFn: async (scriptName: string) => {
@@ -340,7 +364,10 @@ export function useWorkspaceScriptActions({
     [tunnelErrors],
   );
 
-  const tunnelProviders = tunnelProvidersQuery.data ?? EMPTY_PROVIDERS;
+  const tunnelProvidersScriptName = selectedScript?.scriptName ?? null;
+  const tunnelProviders = tunnelProvidersRequested
+    ? (tunnelProvidersQuery.data ?? EMPTY_PROVIDERS)
+    : EMPTY_PROVIDERS;
   const tunnelProvidersStatus = resolveTunnelProvidersStatus({
     requested: tunnelProvidersRequested,
     isPending: tunnelProvidersQuery.isPending,
@@ -369,6 +396,8 @@ export function useWorkspaceScriptActions({
       isStartPending: startScriptMutation.isPending,
       isStopPending: stopScriptMutation.isPending,
       supportsTunnels,
+      supportsScopedTunnelPicker,
+      tunnelProvidersScriptName,
       tunnelProviders,
       tunnelProvidersStatus,
       tunnelProvidersError,
@@ -390,6 +419,8 @@ export function useWorkspaceScriptActions({
       startScriptMutation.isPending,
       stopScriptMutation.isPending,
       supportsTunnels,
+      supportsScopedTunnelPicker,
+      tunnelProvidersScriptName,
       tunnelProviders,
       tunnelProvidersStatus,
       tunnelProvidersError,

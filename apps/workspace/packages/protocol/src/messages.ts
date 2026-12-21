@@ -4555,6 +4555,7 @@ export const ServerInfoStatusPayloadSchema = z
         // Daemons with tunnelProviders but not this flag neither report a script's tunnel
         // nor close it when the service stops.
         workspaceScriptTunnels: z.boolean().optional(),
+        pilsnerScriptTunnelPicker: z.boolean().optional(),
         // COMPAT(usageReportUpdates): added in v0.18.2, remove gate after 2027-05-27.
         // Older hosts reject the `status.usage_report_changed` subscription, so subscribe only here.
         usageReportUpdates: z.boolean().optional(),

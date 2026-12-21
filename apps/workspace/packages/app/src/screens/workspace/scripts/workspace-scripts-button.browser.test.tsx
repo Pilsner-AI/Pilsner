@@ -77,6 +77,8 @@ const ACTIONS: WorkspaceScriptActions = {
   isStartPending: false,
   isStopPending: false,
   supportsTunnels: true,
+  supportsScopedTunnelPicker: false,
+  tunnelProvidersScriptName: null,
   tunnelProviders: PROVIDERS,
   tunnelProvidersStatus: "ready",
   tunnelProvidersError: null,
@@ -103,14 +105,17 @@ function wait(ms: number): Promise<void> {
   return new Promise<void>((resolve) => setTimeout(resolve, ms));
 }
 
-async function openScriptsMenu(script: WorkspaceScriptPayload): Promise<void> {
+async function openScriptsMenu(
+  script: WorkspaceScriptPayload,
+  actions: WorkspaceScriptActions = ACTIONS,
+): Promise<void> {
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRegistriesRoot(container);
   act(() =>
     root?.render(
       <View style={AT_HEADER_RIGHT}>
-        <WorkspaceScriptsButton actions={ACTIONS} scripts={[script]} />
+        <WorkspaceScriptsButton actions={actions} scripts={[script]} />
       </View>,
     ),
   );
@@ -182,6 +187,22 @@ describe("Scripts menu tunnel rows", () => {
     expect(picker.textContent).toContain("Cloudflare Tunnel");
     expect(picker.textContent).not.toContain("quick tunnels");
     expect(picker.textContent).not.toContain("NeedsLogin");
+  });
+
+  it("does not offer cached providers from a different script in the scoped picker", async () => {
+    const requested: Array<string | undefined> = [];
+    await openScriptsMenu(service(null), {
+      ...ACTIONS,
+      supportsScopedTunnelPicker: true,
+      tunnelProvidersScriptName: "another service",
+      loadTunnelProviders: (name) => { requested.push(name); },
+    });
+    act(() => element("workspace-scripts-tunnel-web").click());
+    await wait(PLACED_MS);
+    expect([...new Set(requested.filter(Boolean))]).toEqual(["web"]);
+    const picker = element("workspace-scripts-menu-workspace-scripts-tunnel/web");
+    expect(picker.textContent).not.toContain("Cloudflare Tunnel");
+    expect(element("workspace-scripts-tunnel-web-loading")).toBeTruthy();
   });
 
   it("shows a ready tunnel as one host row with its actions on the right rail", async () => {

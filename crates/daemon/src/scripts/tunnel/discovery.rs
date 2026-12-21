@@ -1,9 +1,46 @@
-//! The pinned picker has no workspace parameter. Project only eligible live
-//! services; opening always validates the selected workspace again.
+//! Project only eligible live services. Legacy clients list eligible profiles
+//! across authorized workspaces; current pickers can select exactly one script.
 use super::*;
 use pilsner_tunnels::Provider;
 
 pub(crate) const LIST: &str = "tunnel.providers.list.request";
+
+#[derive(Debug, PartialEq, Eq)]
+struct PickerTarget<'a> {
+    workspace: &'a str,
+    script: &'a str,
+}
+
+impl<'a> PickerTarget<'a> {
+    fn parse(request: &'a Value) -> Result<Option<Self>> {
+        ensure!(
+            request
+                .as_object()
+                .is_some_and(|fields| fields.keys().all(|key| matches!(
+                    key.as_str(),
+                    "type" | "requestId" | "workspaceId" | "scriptName"
+                ))),
+            "invalid picker fields"
+        );
+        match (request.get("workspaceId"), request.get("scriptName")) {
+            (None, None) => Ok(None),
+            (Some(workspace), Some(script)) => {
+                let exact = |value: &'a Value| {
+                    value.as_str().filter(|value| {
+                        !value.is_empty()
+                            && value.len() <= 256
+                            && !value.chars().any(char::is_control)
+                    })
+                };
+                Ok(Some(Self {
+                    workspace: exact(workspace).context("invalid workspace")?,
+                    script: exact(script).context("invalid script")?,
+                }))
+            }
+            _ => anyhow::bail!("workspace and script must be selected together"),
+        }
+    }
+}
 
 fn may_list(h: &Host, actor: &Principal, w: &Workspace, scope: &Value) -> bool {
     let policy = h.policy.as_ref();
@@ -14,7 +51,11 @@ fn may_list(h: &Host, actor: &Principal, w: &Workspace, scope: &Value) -> bool {
 }
 
 impl Host {
-    async fn eligible_profiles(&self, actor: &Principal) -> Result<Vec<Value>> {
+    async fn eligible_profiles(
+        &self,
+        actor: &Principal,
+        picker: Option<PickerTarget<'_>>,
+    ) -> Result<Vec<Value>> {
         let Some(worker) = self.existing_worker().await? else {
             return Ok(vec![]);
         };
@@ -32,7 +73,11 @@ impl Host {
             }
             let mut candidates = Vec::new();
             for (workspace, runs) in &inventory {
-                if !settings.trusted_workspaces.contains(workspace) {
+                if picker
+                    .as_ref()
+                    .is_some_and(|picker| picker.workspace != workspace.as_str())
+                    || !settings.trusted_workspaces.contains(workspace)
+                {
                     continue;
                 }
                 let profiles = settings.tunnels.list(workspace, true);
@@ -40,7 +85,11 @@ impl Host {
                     let Some(target) = target(workspace, run) else {
                         continue;
                     };
-                    if by_port.get(&target.port) != Some(&1) {
+                    if picker
+                        .as_ref()
+                        .is_some_and(|picker| picker.script != target.name.as_str())
+                        || by_port.get(&target.port) != Some(&1)
+                    {
                         continue;
                     }
                     for profile in &profiles {
@@ -101,12 +150,20 @@ impl Host {
         self: Arc<Self>,
         actor: Principal,
         lease: Option<crate::password::Lease>,
-        id: Value,
+        request: Value,
     ) -> Value {
+        let id = &request["requestId"];
+        let Ok(picker) = PickerTarget::parse(&request) else {
+            return crate::wire::session_frame(
+                "rpc_error",
+                json!({"requestId":id,"requestType":LIST,"code":"invalid_request",
+                       "error":"Select a workspace service by its workspace ID and script name"}),
+            );
+        };
         let lookup = async {
             current_lease(lease.as_ref())?;
             actor.check(self.policy.as_ref(), "connect", &Value::Null)?;
-            let profiles = self.eligible_profiles(&actor).await?;
+            let profiles = self.eligible_profiles(&actor, picker).await?;
             current_lease(lease.as_ref())?;
             Ok::<_, anyhow::Error>(profiles)
         };
@@ -122,6 +179,34 @@ impl Host {
                     "error":"Could not read available tunnel profiles"
                 }),
             ),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn picker_requires_exact_workspace_and_script_and_never_a_port() {
+        assert_eq!(
+            PickerTarget::parse(&json!({"requestId":"legacy"})).unwrap(),
+            None
+        );
+        let primary = json!({"workspaceId":"wks_a","scriptName":"web"});
+        let other_workspace = json!({"workspaceId":"wks_b","scriptName":"web"});
+        let other_script = json!({"workspaceId":"wks_a","scriptName":"Web"});
+        let target = PickerTarget::parse(&primary).unwrap();
+        assert_ne!(target, PickerTarget::parse(&other_workspace).unwrap());
+        assert_ne!(target, PickerTarget::parse(&other_script).unwrap());
+        for request in [
+            json!({"workspaceId":"wks_a"}),
+            json!({"scriptName":"web"}),
+            json!({"workspaceId":"wks_a","scriptName":"web","port":1234}),
+            json!({"workspaceId":"wks_a","scriptName":"web","localHost":"127.0.0.1"}),
+            json!({"workspaceId":"wks_a","scriptName":null}),
+        ] {
+            assert!(PickerTarget::parse(&request).is_err());
         }
     }
 }

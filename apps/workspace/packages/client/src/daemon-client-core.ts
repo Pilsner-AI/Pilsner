@@ -6886,13 +6886,19 @@ export class DaemonClientCore {
 
   async listTunnelProviders(
     requestId?: string,
+    target?: { workspaceId: string; scriptName: string },
   ): Promise<
     Extract<SessionOutboundMessage, { type: "tunnel.providers.list.response" }>["payload"]
   > {
     this.requireTunnelProviders();
     return this.sendNamespacedCorrelatedSessionRequest<"tunnel.providers.list.response">({
       requestId,
-      message: { type: "tunnel.providers.list.request" },
+      message: {
+        type: "tunnel.providers.list.request",
+        ...(target && this.getLastServerInfoMessage()?.features?.pilsnerScriptTunnelPicker === true
+          ? { workspaceId: target.workspaceId, scriptName: target.scriptName }
+          : {}),
+      },
     });
   }
 

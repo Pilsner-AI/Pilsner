@@ -192,6 +192,32 @@ describe("DaemonClient tunnel RPCs", () => {
     await client.close();
   });
 
+  test.each([false, true])("sends an exact picker target only when negotiated (%s)", async (enabled) => {
+    const { transport, sent } = createFakeTransport({
+      tunnelProviders: true, pilsnerScriptTunnelPicker: enabled,
+    });
+    const client = new DaemonClient({
+      url: "ws://127.0.0.1:6767/ws", clientId: "test-client", transportFactory: () => transport,
+    });
+    try {
+      await client.connect();
+      const target = { workspaceId: "wks_primary", scriptName: "web preview", port: 9999 };
+      await client.listTunnelProviders("targeted", target);
+      await client.listTunnelProviders("legacy");
+      const requests = sent.map((entry) => (entry as { message?: { type?: string } }).message)
+        .filter((message) => message?.type === "tunnel.providers.list.request");
+      expect(requests).toEqual([
+        {
+          type: "tunnel.providers.list.request", requestId: "targeted",
+          ...(enabled ? { workspaceId: "wks_primary", scriptName: "web preview" } : {}),
+        },
+        { type: "tunnel.providers.list.request", requestId: "legacy" },
+      ]);
+    } finally {
+      await client.close();
+    }
+  });
+
   test("lists tunnel providers, then opens and closes a script tunnel", async () => {
     const { transport } = createFakeTransport({
       tunnelProviders: true,

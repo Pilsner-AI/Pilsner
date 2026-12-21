@@ -292,6 +292,7 @@ async fn authenticate(
         "pilsnerVoiceOutput":voice_output,
         "workspaceScriptTunnels":script_tunnels,
         "tunnelProviders":script_tunnels,
+        "pilsnerScriptTunnelPicker":script_tunnels,
         "uploadedImageAttachments":cfg!(unix),
         "diffSubscription":hello["capabilities"]["binary_chunking_v1"]==true,
         "checkoutDiffAll":true,
@@ -1401,7 +1402,7 @@ pub(super) async fn session(
                                     let reply=session_frame("rpc_error",json!({"requestId":id,"requestType":scripts::TUNNEL_PROVIDERS,"code":"busy","error":"Tunnel discovery is busy"}));
                                     if send(&mut ws,reply).await.is_err(){break;}
                                 } else {
-                                    project_requests.spawn(h.clone().tunnel_providers(principal.clone(),password_lease.clone(),id.clone()));
+                                    project_requests.spawn(h.clone().tunnel_providers(principal.clone(),password_lease.clone(),m.clone()));
                                 }
                                 continue;
                             }
