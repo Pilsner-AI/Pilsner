@@ -11215,9 +11215,14 @@
     "capability": "agent.background_work.update",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/background_work_journey.py",
+      "tests/background_work_codec.mjs",
+      "tests/mcp_watches_journey.py",
+      "apps/workspace/scripts/smoke-background-work.mjs"
+    ]
   },
   {
     "id": "WIRE-04A80DAA7B39",
@@ -14269,9 +14274,14 @@
     "capability": "agent.background_work.stop.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/background_work_journey.py",
+      "tests/background_work_codec.mjs",
+      "tests/mcp_watches_journey.py",
+      "apps/workspace/scripts/smoke-background-work.mjs"
+    ]
   },
   {
     "id": "WIRE-8F4EC2B64C47",
@@ -16131,9 +16141,14 @@
     "capability": "agent.background_work.stop.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/background_work_journey.py",
+      "tests/background_work_codec.mjs",
+      "tests/mcp_watches_journey.py",
+      "apps/workspace/scripts/smoke-background-work.mjs"
+    ]
   },
   {
     "id": "WIRE-D8CB058A4A4D",
@@ -16772,9 +16787,14 @@
     "capability": "agent.background_work.list.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/background_work_journey.py",
+      "tests/background_work_codec.mjs",
+      "tests/mcp_watches_journey.py",
+      "apps/workspace/scripts/smoke-background-work.mjs"
+    ]
   },
   {
     "id": "WIRE-F5F405684044",
@@ -16931,9 +16951,14 @@
     "capability": "agent.background_work.list.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/background_work_journey.py",
+      "tests/background_work_codec.mjs",
+      "tests/mcp_watches_journey.py",
+      "apps/workspace/scripts/smoke-background-work.mjs"
+    ]
   },
   {
     "id": "WIRE-FDB3CD45A40E",

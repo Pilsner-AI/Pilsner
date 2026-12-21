@@ -5,6 +5,45 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Community export 67 at 110ed26 passed 749 Rust tests (24 ignored),
+101 offline journeys, 28 independent manifests and 6,887 checksums before
+and after execution (community-67-110ed26.log). This predates heartbeat
+inventory, PR-source worktrees and the background checkpoint candidate.
+
+Both pinned SDKs listed and stopped heartbeat work, observed scoped events,
+checked rejection of stale and foreign tokens and survived a restart
+(background-host-55-01.log and background-summaries-55-03.log). The
+automation v5 migration, private snapshot and same-second reactivation
+passed 28 tests. The offline watch journey at 217a1d5 verified list,
+stop, replacement at the same URL, password-reader token omission and
+targeted notice withdrawal with forge networking disabled. A queued
+unrelated message survived. Six managed-host tests and Clippy passed
+(background-managed-55-02.log).
+
+Chromium checked automatic, prompt-free agent track requests and explicit
+management details on the same host, plus live CLI creation and deletion
+and reload (background-browser-55.log). The schedule UUID is matched to
+the exact Pilsner agent ID. The sequenced workspace count, updated browser,
+reader-safe WAL trim, writer shutdown and two crash journeys also passed
+together (integrated-host-56-01.log).
+
+The two legacy PR checkout forms use the trusted, approved HTTPS origin
+and keep the exact detached commit on retry. A changed origin between
+discovery and fetch was refused. An offline real Git fixture, policy
+tests, two pinned worktree clients, schedule recovery, child histories
+and strict Clippy passed (background-integrated-55-02.log).
+The Codex child parser also recovers a verified final text suffix and
+ignores ambiguous and duplicate completions (provider-child-text-54-final.log).
+
+Run 50718417346 at fe212c3 passed core, browser, Community and the four
+private jobs. Packages failed on a Rustup component sync. The exact
+minimal Rust image plus the repository toolchain file reproduced the
+failure without networking. Selecting the installed compiler and disabling
+auto-install made the same locked release probe build and run offline
+(package-rust-selection-56-03.log). Compose, Helm and 16 packaging and
+routing tests passed (package-routing-56-01.log). Four medium dependency
+alerts remain, no critical or high.
+
 Native Codex child support at 87498e6 passed two pinned SDKs, scoped live
 updates, stable titles, parent isolation, revocation, page boundaries,
 stale cursors, multi-turn continuation and restart. The 25 to 26 upgrade

@@ -702,7 +702,12 @@ the daemon never starts a provider to answer a history request.
 For a registered Git project, `create_paseo_worktree_request` takes
 `cwd`, optional `projectId`, `worktreeSlug`, `refName` and a local
 `branch-off` or `checkout` action. Naming hints do not invoke agents.
-This route runs no setup scripts. `paseo_worktree_list_request` returns
+This route runs no setup scripts. Change requests may use either
+`checkoutSource` or `githubPrNumber` with a trusted source and repository,
+configured Git and explicit network authority. This legacy route accepts
+only a single approved HTTPS origin. It pins the advertised commit and
+rejects replacements of the selected origin before fetch.
+`paseo_worktree_list_request` returns
 the registered live worktrees for a matching `cwd` or `repoRoot`.
 `paseo_worktree_archive_request` archives one managed workspace and
 retains the Git directory and files. It rejects forced or destructive
@@ -1029,6 +1034,31 @@ reuse it. Hub rechecks project authority before accepting a worker renewal
 or completion. A changed grant returns 403 and records an interruption;
 further reports with the invalidated lease return 409. Activity displays
 the project slug and workflow from the actual run revision.
+
+## Background work and heartbeat summaries
+
+`agent.background_work.list.request` takes a registered `agentId`.
+Subscribe to `agent.background_work.update` through the per-socket event
+subscription. An update replaces the whole agent inventory, including
+when the last item disappears. Inventory reads use local schedule and
+watch state; they do not run agents or contact a forge. A heartbeat
+counts in the workspace sidebar without making the workspace active.
+Background, archived and internal agents do not contribute to that count.
+
+The local automation owner may receive `canStop` and a `stopToken`.
+Send the agent ID, item ID, current token and request ID to
+`agent.background_work.stop.request`. The host checks the active record
+again before removing it. Recreated watches and reactivated heartbeats
+do not accept stale tokens. Shared password sessions cannot use a token
+to stop an item through this route. A stopped watch withdraws its own
+undispatched notices and leaves unrelated pending work intact.
+
+When `pilsnerHeartbeatSummaries` is advertised, the agent panel sends
+the same flag on `schedule/list`. This lists active and paused agent
+schedules without their prompts. A single space satisfies the older
+required prompt field. Never use those rows as edit state. The separate
+schedule management query still returns full authorized records. Agent
+targets use the same UUID represented in the local `agt_` identifier.
 
 ## Scheduled run workspaces
 

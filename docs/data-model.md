@@ -47,6 +47,14 @@ text update is split on UTF-8 boundaries and committed atomically. Child
 rows cascade on agent deletion. Existing Paseo child scopes are still
 reported as unsupported during import.
 
+The separate automation database now uses schema 5. It projects the
+heartbeat name and agent ID on writes and indexes active rows. Pausing,
+resuming and editing change the activation generation, including changes
+within one second. Run bookkeeping does not. Pre-upgrade snapshots are
+published under `automation/backups/` after SQLite integrity and version
+checks. A read-only inventory can open older schedules without migrating
+them or creating an empty database.
+
 The schema contributes to the request digest and queue byte budget.
 Claim stores the user event sequence in `run_output_turn` and terminal
 publication sets the end sequence. Later ordinary messages leave this

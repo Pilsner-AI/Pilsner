@@ -37,11 +37,18 @@ Qualify larger histories beyond the bounded local window, tool-rich
 conversations, real devices and nested interactions.
 
 Worktrees and resume: qualify native installation paths. The legacy worktree
-routes support local Git and preserve directories. Add remote change-request
-sources, naming assistance and safe explicit removal. Verify real provider
+routes cover local Git and approved HTTPS change requests. Qualify live forge
+access, other remotes, naming assistance and safe explicit removal. Verify real provider
 handles and supported resume settings; unknown sessions require import.
-At 707cb7e five medium alerts remain. Check newer Expo matcher parents and
-the callback-based glob 6/7 consumers separately.
+At fe212c3 four medium alerts remain: callback-based glob 6/7, ts-deepmerge,
+GLib and RSA. PR 68 supersedes 67; verify overlapping native and protocol
+changes in compatible groups. Expo clipboard and localization PRs 41 and
+40 pass their CI runs but still need coordinated native Expo qualification.
+
+Background work: qualify provider-native shell and monitor jobs in addition
+to the observed local heartbeats and forge watches. Check distributed
+permissions, long-lived updates and native devices. Test the separate
+management screen on mobile and desktop.
 
 Git: qualify cached checkout facts on native clients, shallow histories
 and unusual remote layouts. Status refuses indirect configuration and
