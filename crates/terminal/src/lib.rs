@@ -14,4 +14,4 @@ pub use manager::{
     CreateTerminal, ScriptInfo, TerminalCapture, TerminalCaptureOptions, TerminalError,
     TerminalInfo, TerminalManager, TerminalOutput, TerminalReplay,
 };
-pub use wire::{TerminalClient, WorkerDescriptor, serve_worker};
+pub use wire::{PreparedDrain, TerminalClient, WorkerDescriptor, serve_worker};

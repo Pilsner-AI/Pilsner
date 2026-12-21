@@ -21,6 +21,7 @@ use tokio::{
 const VERSION: u32 = 1;
 const FRAME_LIMIT: usize = 8 * 1024 * 1024;
 const NETWORK_DEADLINE: Duration = Duration::from_secs(10);
+const PREPARE_DEADLINE: Duration = Duration::from_secs(10);
 const REGISTRATION_INTERVAL: Duration = Duration::from_secs(1);
 const RECORD_LIMIT: u64 = 16 * 1024;
 
@@ -80,6 +81,13 @@ impl WorkerDescriptor {
         }
         Ok(descriptor)
     }
+
+    fn matches(&self, other: &Self) -> bool {
+        self.version == other.version
+            && self.pid == other.pid
+            && self.endpoint == other.endpoint
+            && token_matches(&self.token, &other.token)
+    }
 }
 
 impl std::fmt::Debug for WorkerDescriptor {
@@ -104,6 +112,8 @@ struct Hello {
     terminal_tools_capability: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     terminal_activity_capability: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    terminal_drain_capability: bool,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -173,20 +183,30 @@ enum Request {
         workspace: String,
         name: String,
     },
+    PrepareDrain,
+    CommitDrain,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Capabilities {
+    #[serde(default, skip_serializing_if = "is_false")]
+    scripts: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    script_inventory: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    terminal_tools: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    terminal_activity: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    terminal_drain: bool,
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Response {
     Authenticated {
-        #[serde(default, skip_serializing_if = "is_false")]
-        scripts: bool,
-        #[serde(default, skip_serializing_if = "is_false")]
-        script_inventory: bool,
-        #[serde(default, skip_serializing_if = "is_false")]
-        terminal_tools: bool,
-        #[serde(default, skip_serializing_if = "is_false")]
-        terminal_activity: bool,
+        #[serde(flatten)]
+        capabilities: Capabilities,
     },
     Error {
         message: String,
@@ -228,6 +248,11 @@ enum Response {
         name: String,
     },
     InvalidScriptRegistration,
+    DrainPrepared {
+        terminals: Vec<TerminalInfo>,
+        scripts: BTreeMap<String, Vec<ScriptInfo>>,
+    },
+    DrainCommitted,
     Ok,
 }
 
@@ -272,6 +297,37 @@ pub struct TerminalClient {
     script_inventory: bool,
     terminal_tools: bool,
     terminal_activity: bool,
+    terminal_drain: bool,
+}
+
+/// A frozen roster on one authenticated socket. Dropping it aborts the reservation.
+#[derive(Debug)]
+pub struct PreparedDrain {
+    pub terminals: Vec<TerminalInfo>,
+    pub scripts: BTreeMap<String, Vec<ScriptInfo>>,
+    connection: Stream,
+}
+
+impl PreparedDrain {
+    /// Consume the reservation. An I/O error leaves the drain outcome unconfirmed.
+    pub async fn commit(self) -> Result<(), TerminalError> {
+        let mut stream = self.connection;
+        let unconfirmed =
+            |error: TerminalError| protocol(format!("terminal drain unconfirmed: {error}"));
+        send_frame(&mut stream, &Request::CommitDrain)
+            .await
+            .map_err(unconfirmed)?;
+        match timeout(NETWORK_DEADLINE, read_frame(&mut stream))
+            .await
+            .map_err(|_| protocol("terminal drain confirmation timed out"))
+            .map_err(unconfirmed)?
+            .map_err(unconfirmed)?
+        {
+            Response::DrainCommitted => Ok(()),
+            Response::Error { message } => Err(unconfirmed(protocol(message))),
+            _ => Err(unconfirmed(protocol("invalid terminal drain confirmation"))),
+        }
+    }
 }
 
 impl TerminalClient {
@@ -337,24 +393,26 @@ impl TerminalClient {
             script_inventory: false,
             terminal_tools: false,
             terminal_activity: false,
+            terminal_drain: false,
         };
-        let (_, scripts, script_inventory, terminal_tools, terminal_activity) =
-            client.authenticate(true).await?;
-        client.terminal_tools = terminal_tools;
-        client.terminal_activity = terminal_activity;
-        client.scripts = scripts;
-        client.script_inventory = script_inventory;
+        let (_, capabilities) = client.authenticate(true, true).await?;
+        client.terminal_tools = capabilities.terminal_tools;
+        client.terminal_activity = capabilities.terminal_activity;
+        client.scripts = capabilities.scripts;
+        client.script_inventory = capabilities.script_inventory;
+        client.terminal_drain = capabilities.terminal_drain;
         Ok(client)
     }
 
     async fn open(&self) -> Result<Stream, TerminalError> {
-        Ok(self.authenticate(false).await?.0)
+        Ok(self.authenticate(false, false).await?.0)
     }
 
     async fn authenticate(
         &self,
         script_capability: bool,
-    ) -> Result<(Stream, bool, bool, bool, bool), TerminalError> {
+        terminal_drain_capability: bool,
+    ) -> Result<(Stream, Capabilities), TerminalError> {
         #[cfg(unix)]
         let connection = Stream::connect(&self.descriptor.endpoint);
         #[cfg(windows)]
@@ -378,6 +436,7 @@ impl TerminalClient {
                 script_inventory_capability: script_capability,
                 terminal_tools_capability: script_capability,
                 terminal_activity_capability: script_capability,
+                terminal_drain_capability,
             },
         )
         .await?;
@@ -385,19 +444,42 @@ impl TerminalClient {
             .await
             .map_err(protocol)?
         {
-            Ok(Response::Authenticated {
-                scripts,
-                script_inventory,
-                terminal_tools,
-                terminal_activity,
-            }) => Ok((
-                stream,
-                scripts,
-                script_inventory,
-                terminal_tools,
-                terminal_activity,
-            )),
+            Ok(Response::Authenticated { capabilities }) => Ok((stream, capabilities)),
             _ => Err(TerminalError::Authentication),
+        }
+    }
+
+    pub fn supports_drain(&self) -> bool {
+        self.terminal_drain
+    }
+
+    /// Compare the exact live registration without exposing its credential.
+    pub fn matches_registration(&self, path: &Path) -> bool {
+        WorkerDescriptor::read(path).is_ok_and(|record| self.descriptor.matches(&record))
+    }
+
+    /// Reserve the current worker without replacing it or touching its terminals.
+    pub async fn prepare_drain(&self) -> Result<PreparedDrain, TerminalError> {
+        let unavailable = || protocol("the running terminal worker does not support drain");
+        if !self.supports_drain() {
+            return Err(unavailable());
+        }
+        let (mut connection, capabilities) = self.authenticate(false, true).await?;
+        if !capabilities.terminal_drain {
+            return Err(unavailable());
+        }
+        send_frame(&mut connection, &Request::PrepareDrain).await?;
+        match timeout(NETWORK_DEADLINE, read_frame(&mut connection))
+            .await
+            .map_err(protocol)??
+        {
+            Response::DrainPrepared { terminals, scripts } => Ok(PreparedDrain {
+                terminals,
+                scripts,
+                connection,
+            }),
+            Response::Error { message } => Err(protocol(message)),
+            _ => Err(protocol("invalid terminal drain preparation reply")),
         }
     }
 
@@ -736,6 +818,7 @@ async fn handle(
     mut stream: Stream,
     token: &str,
     terminals: TerminalManager,
+    drained: mpsc::Sender<()>,
 ) -> Result<(), TerminalError> {
     let hello: Hello = timeout(NETWORK_DEADLINE, read_frame(&mut stream))
         .await
@@ -746,10 +829,13 @@ async fn handle(
     send_frame(
         &mut stream,
         &Response::Authenticated {
-            scripts: hello.script_capability,
-            script_inventory: hello.script_inventory_capability,
-            terminal_tools: hello.terminal_tools_capability,
-            terminal_activity: hello.terminal_activity_capability,
+            capabilities: Capabilities {
+                scripts: hello.script_capability,
+                script_inventory: hello.script_inventory_capability,
+                terminal_tools: hello.terminal_tools_capability,
+                terminal_activity: hello.terminal_activity_capability,
+                terminal_drain: hello.terminal_drain_capability,
+            },
         },
     )
     .await?;
@@ -757,6 +843,52 @@ async fn handle(
         .await
         .map_err(protocol)??;
     let result = match request {
+        Request::PrepareDrain if hello.terminal_drain_capability => {
+            match terminals.prepare_drain() {
+                Ok(drain) => {
+                    // The deadline covers delivering the snapshot and waiting for commit.
+                    let followup = timeout(PREPARE_DEADLINE, async {
+                        send_frame(
+                            &mut stream,
+                            &Response::DrainPrepared {
+                                terminals: drain.terminals.clone(),
+                                scripts: drain.scripts.clone(),
+                            },
+                        )
+                        .await?;
+                        read_frame::<Request>(&mut stream).await
+                    })
+                    .await
+                    .map_err(protocol)??;
+                    if !matches!(followup, Request::CommitDrain) {
+                        drop(drain);
+                        Err(protocol("expected drain commit on this connection"))
+                    } else {
+                        match drain.commit().await {
+                            Ok(()) => {
+                                let confirmation = async {
+                                    send_frame(&mut stream, &Response::DrainCommitted).await?;
+                                    timeout(NETWORK_DEADLINE, stream.shutdown())
+                                        .await
+                                        .map_err(protocol)??;
+                                    Ok(())
+                                }
+                                .await;
+                                // Manager admission stays closed even if the peer lost the reply.
+                                let _ = drained.try_send(());
+                                return confirmation;
+                            }
+                            Err(error) => Err(error),
+                        }
+                    }
+                }
+                Err(error) => Err(error),
+            }
+        }
+        Request::PrepareDrain => Err(protocol("terminal drain capability was not negotiated")),
+        Request::CommitDrain => Err(protocol(
+            "terminal drain was not prepared on this connection",
+        )),
         Request::ObserveActivity => {
             let mut updates = terminals.subscribe_activity();
             send_frame(&mut stream, &Response::Ok).await?;
@@ -938,11 +1070,7 @@ impl Registration {
     // A temporary I/O error isn't evidence that the registration changed.
     fn still_owned(&self) -> Option<bool> {
         match WorkerDescriptor::read(&self.path) {
-            Ok(found) => Some(
-                found.pid == self.owner.pid
-                    && found.endpoint == self.owner.endpoint
-                    && token_matches(&self.owner.token, &found.token),
-            ),
+            Ok(found) => Some(self.owner.matches(&found)),
             Err(TerminalError::Io(error)) if error.kind() != io::ErrorKind::NotFound => None,
             Err(_) => Some(false),
         }
@@ -1020,9 +1148,11 @@ pub async fn serve_worker(
     registrations.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let (manager, _activity_server) = crate::activity_http::serve().await?;
     let connections = Arc::new(Semaphore::new(128));
+    let (drained, mut completion) = mpsc::channel(1);
     tokio::pin!(stop);
     loop {
         tokio::select! {
+            Some(()) = completion.recv() => return Ok(()),
             _ = &mut stop => break,
             _ = registrations.tick() => {
                 if registration.still_owned() == Some(false) && manager.retire_if_idle() {
@@ -1035,9 +1165,10 @@ pub async fn serve_worker(
                 if let Ok(permit) = connections.clone().try_acquire_owned() {
                     let token = token.clone();
                     let sessions = manager.clone();
+                    let drained = drained.clone();
                     tokio::spawn(async move {
                         let _permit = permit;
-                        let _ = handle(stream, &token, sessions).await;
+                        let _ = handle(stream, &token, sessions, drained).await;
                     });
                 }
             }
@@ -1105,6 +1236,8 @@ mod tests {
             Err(TerminalError::ScriptUnavailable)
         ));
         assert!(!client.supports_terminal_activity());
+        assert!(!client.supports_drain());
+        assert!(client.prepare_drain().await.is_err());
         assert!(matches!(
             client.clear_attention("terminal").await,
             Err(TerminalError::ActivityUnavailable)
@@ -1135,9 +1268,14 @@ mod tests {
         let listener = Listener::bind(&endpoint).unwrap();
         let worker = tokio::spawn(async move {
             let (stream, _) = listener.accept().await.unwrap();
-            handle(stream, "fixture", TerminalManager::new())
-                .await
-                .unwrap();
+            handle(
+                stream,
+                "fixture",
+                TerminalManager::new(),
+                mpsc::channel(1).0,
+            )
+            .await
+            .unwrap();
         });
         let mut stream = Stream::connect(&endpoint).await.unwrap();
         send_frame(&mut stream, &json!({"version":1,"token":"fixture"}))
