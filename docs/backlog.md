@@ -147,6 +147,12 @@ Directory follow-up: measure large snapshots and concurrent reconnects on
 reference hardware. Verify native clients and very large paginated fallbacks.
 
 Daemon configuration: check non-Unix edits and native installer sandboxing.
+Script tunnels: qualify real Cloudflare Tunnel and Tailscale Funnel hosts,
+across Linux kernels and through service restart. General exposure lifecycle,
+target-scoped picker filtering in the app and non-Linux ownership checks
+remain separate work. The inventory now includes the nine dedicated
+tunnel messages in the frozen protocol module.
+
 The Unix password command uses a private terminal and Pilsner verifier;
 upstream password-file migration, OS credential-store support and native
 Windows entry still need qualification. Pairing uses a scoped invitation

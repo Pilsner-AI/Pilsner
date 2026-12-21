@@ -198,9 +198,45 @@ A rejected bearer offer cannot be retried with another password on the
 same connection. Open a fresh socket to supply a different credential.
 Use hello alone when a password is not a valid subprotocol token.
 The local owner's detailed reload reply includes `passwordConfigured`
-and, on a change, `disconnectedSessionCount` (leases signalled for
-closure, not a count of client acknowledgements). The generic config
-editor redacts `passwordVerifier` and refuses to set or delete it.
+and, on a change, `disconnectedSessionCount`. This counts authenticated
+physical sockets signalled for closure. Cloned leases held by in-flight
+jobs or download tickets are invalidated without inflating the count.
+The generic config editor redacts `passwordVerifier` and refuses to set
+or delete it.
+
+On Unix, a loopback owner can negotiate `daemonPasswordManagement`.
+Send `daemon.auth.password.set.request` with a request ID and a string
+`password`, or an explicit null to remove it. A local credential or
+one-use desktop ticket already proves ownership. If the caller supplies
+`currentPassword` for an existing verifier, it must match. With
+`pilsnerPasswordRules`, new passwords are 12 to 256 UTF-8 bytes without
+control characters or leading/trailing whitespace. The success response
+reports the request ID, `passwordConfigured` and the disconnection count.
+Subscribers to `status.server_info` receive their own updated status.
+The RPC refuses externally managed files (`managed_by_env`), stale
+credentials on disk (`config_conflict`), invalid inputs and callers
+without a local owner grant. Reload and inspect status after an uncertain
+save; do not retry a rotation in the background.
+
+On Linux, `tunnelProviders` and `workspaceScriptTunnels` require configured
+first-party loopback profiles. The pinned provider list lacks a workspace
+argument. It returns a sorted union of profile IDs for authorized, trusted
+workspaces with a verified service bound to the configured port. It never
+returns executable paths, commands or workspace IDs. The separate open
+and close requests must select that exact workspace and service. Opening
+rechecks the terminal and listener after startup. Receipts are bounded to
+the latest 512 script operations in this daemon process; replay of an old
+close cannot stop another exposure while its receipt is retained. Manual
+tunnels and service-owned tunnels have separate ownership. Reconnect after
+adding a profile to negotiate the new capabilities.
+
+The legacy `list_available_editors_request` and `open_in_editor_request`
+support an explicitly configured Linux editor. Set `PILSNER_VSCODE_EXECUTABLE`
+to an absolute path to an executable that is not group- or world-writable.
+Only a loopback owner can select the `vscode` ID with mode `open`. Use an
+exact canonical, trusted checkout and a regular file inside it. The editor
+receives a validated path, not a pinned descriptor. Reveal mode and
+automatic discovery are unavailable.
 
 `daemon.get_status.request` returns the authenticated server's identity,
 actual bound address, process start time and optional provider summary.

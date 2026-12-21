@@ -12,6 +12,15 @@ The command rejects remote targets and inherited agent launch contexts.
 If saving succeeds but live reload fails, fix the reported configuration
 and reload or restart the daemon before assuming the change is in effect.
 
+The local Devices screen uses the same verifier and owner-only configuration
+lock. A password-authenticated visitor or organization login cannot change
+this credential through the graphical RPC. A managed local owner also needs
+policy-change authority. Only the authorization verb reaches policy.
+The daemon checks authority again after hashing, compares both the running
+and the saved verifier, and preserves unrelated pending edits without
+applying them. Removing the verifier disables password access; it never
+enables anonymous login. Disable remote access before removing the password.
+
 An alternative external `passwordFile` must be an absolute path and contain
 12–256 bytes after trimming trailing whitespace. Do not mix the two
 password sources. After replacing the file, run `pilsner daemon reload`

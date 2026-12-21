@@ -11825,9 +11825,13 @@
     "capability": "workspace.script.tunnel.open.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/script_tunnel_journey.py",
+      "tests/script_tunnel_codec.mjs",
+      "crates/tunnels/tests/lifecycle.rs"
+    ]
   },
   {
     "id": "WIRE-272E99C2A9C0",
@@ -12259,9 +12263,12 @@
     "capability": "list_available_editors_response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/editor_bridge_journey.py",
+      "tests/editor_bridge_codec.mjs"
+    ]
   },
   {
     "id": "WIRE-3D8E0537AC32",
@@ -12341,9 +12348,13 @@
     "capability": "workspace.script.tunnel.close.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/script_tunnel_journey.py",
+      "tests/script_tunnel_codec.mjs",
+      "crates/tunnels/tests/lifecycle.rs"
+    ]
   },
   {
     "id": "WIRE-442FA12EE72B",
@@ -12361,9 +12372,14 @@
     "capability": "daemon.auth.password.set.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/password_management_journey.py",
+      "tests/password_management_codec.mjs",
+      "crates/daemon/tests/password_policy.rs",
+      "apps/workspace/scripts/smoke-password-settings.mjs"
+    ]
   },
   {
     "id": "WIRE-444849FA1545",
@@ -12754,9 +12770,14 @@
     "capability": "daemon.auth.password.set.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/password_management_journey.py",
+      "tests/password_management_codec.mjs",
+      "crates/daemon/tests/password_policy.rs",
+      "apps/workspace/scripts/smoke-password-settings.mjs"
+    ]
   },
   {
     "id": "WIRE-54FC64C5958F",
@@ -13254,9 +13275,13 @@
     "capability": "workspace.script.tunnel.close.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/script_tunnel_journey.py",
+      "tests/script_tunnel_codec.mjs",
+      "crates/tunnels/tests/lifecycle.rs"
+    ]
   },
   {
     "id": "WIRE-651EC863826D",
@@ -15040,9 +15065,12 @@
     "capability": "open_in_editor_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/editor_bridge_journey.py",
+      "tests/editor_bridge_codec.mjs"
+    ]
   },
   {
     "id": "WIRE-ADD69C360F62",
@@ -15300,9 +15328,12 @@
     "capability": "open_in_editor_response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/editor_bridge_journey.py",
+      "tests/editor_bridge_codec.mjs"
+    ]
   },
   {
     "id": "WIRE-B4C3955D6A84",
@@ -15687,9 +15718,12 @@
     "capability": "list_available_editors_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/editor_bridge_journey.py",
+      "tests/editor_bridge_codec.mjs"
+    ]
   },
   {
     "id": "WIRE-C3764A763565",
@@ -16054,9 +16088,13 @@
     "capability": "workspace.script.tunnel.open.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/script_tunnel_journey.py",
+      "tests/script_tunnel_codec.mjs",
+      "crates/tunnels/tests/lifecycle.rs"
+    ]
   },
   {
     "id": "WIRE-D21AA3406D3C",
@@ -16428,9 +16466,13 @@
     "capability": "tunnel.providers.list.request",
     "source": "paseo/packages/protocol/src/tunnels.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/script_tunnel_journey.py",
+      "tests/script_tunnel_codec.mjs",
+      "crates/tunnels/tests/lifecycle.rs"
+    ]
   },
   {
     "id": "WIRE-E48B4B8D6A0E",
@@ -16448,9 +16490,13 @@
     "capability": "tunnel.providers.list.response",
     "source": "paseo/packages/protocol/src/tunnels.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/script_tunnel_journey.py",
+      "tests/script_tunnel_codec.mjs",
+      "crates/tunnels/tests/lifecycle.rs"
+    ]
   },
   {
     "id": "WIRE-E661738F1913",

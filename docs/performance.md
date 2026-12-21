@@ -48,6 +48,40 @@ process tree. These traces do not identify an individual SQLite syscall
 with a particular operation (host-dispatch-53-trace-01.jsonl and
 host-dispatch-53-soak-01.jsonl). Keep normal durability during comparisons.
 
+## Checkpoint scheduling and retained log space
+
+The 30-minute release run at aa50fda completed 30,170 ordered turns,
+30,210 reconnects, 7,536 same-epoch replays and 40 post-restart replays.
+Both restarts and SQLite integrity passed with no errors. Turn p95 and
+p99 histogram upper bounds were 1,000 and 5,000 ms. The largest sampled
+WAL was 193,413,432 bytes despite the background PASSIVE checkpoint
+worker (wal-checkpoint-55-30min-01.jsonl).
+
+Two sequential 540-second runs compared that strategy against an 8 MiB
+retained-log setting and rate-limited TRUNCATE attempts above 16 MiB.
+Both used 20 synthetic workers, half CLI and half direct WebSocket, a
+900 ms pause, one restart and replay every fourth turn. Both finished
+with zero errors, exact dispatch and clean SQLite integrity.
+
+| Metric | Baseline 56e1e08 | Candidate a616ff6 |
+| --- | ---: | ---: |
+| Exact turns | 10,553 | 9,652 |
+| Same-epoch / post-restart replays | 2,628 / 20 | 2,405 / 20 |
+| Largest sampled WAL, bytes | 24,621,152 | 16,039,192 |
+| Last sampled WAL, bytes | 24,621,152 | 8,388,608 |
+| Peak sampled RSS, KiB | 41,160 | 41,468 |
+| Turn p50 / p95 / p99, ms upper bounds | 64 / 512 / 2,000 | 128 / 1,000 / 5,000 |
+| Maximum turn, ms | 2,528 | 5,332 |
+
+The smaller peak came with 8.5% fewer completed turns in this pair.
+This is not proof that a particular checkpoint caused the slower turns:
+a two-second sample can miss a high-water crossing and the runs were
+sequential. Measure trim attempts and writer queue delay before calling
+this an improvement. A long-lived reader can delay reclamation; the
+settings are not hard file-size limits. The 24-hour gate remains open.
+Evidence: wal-bound-56-{baseline,candidate}-09min-01.jsonl and
+wal-bound-56-supervision.log.
+
 ## Native session lookup
 
 An isolated SQLite 3.46.1 experiment on December 16 used an in-memory

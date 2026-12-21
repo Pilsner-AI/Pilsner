@@ -5,6 +5,38 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Both pinned SDKs changed and cleared a local password and received scoped
+server-info updates. The existing CLI test passed offline and live edits,
+competing changes and restart (password-59-03.log). Two Chromium owner
+windows observed set, change, reload and removal without sharing a long-lived
+credential. The restored Codex picker also passed using the same ticket
+helper (owner-browser-59-02.log). The production bundle and typecheck passed.
+A cold translation scan exceeded the unit timeout; the two suites passed
+59 tests on rerun without relaxing deadlines (password-ui-unit-59-02.log).
+
+The integrated Linux editor journey used the two pinned schemas to
+exercise list and open, exact arguments, a desktop owner ticket, password
+denial, trust revocation and rejection of nested, special and linked files
+(integrated-host-59-04.log). This used a synthetic executable. The six
+managed-host checks and strict Clippy passed (managed-host-59-04.log).
+
+Both pinned SDKs discovered only the matching tunnel profile, opened it,
+reused it and closed it using synthetic forwarding. The replacement survived
+replay of a previous close. The service journey passed restart and shutdown
+(tunnel-59-03.log). No public service was exposed.
+
+Run 50723105452 at 0cb9bfc passed packaging, Community and all four
+private jobs. The browser check read a count of one after heartbeat
+deletion and reload (smoke-background-work.mjs). Chromium now waits for
+the live zero-count workspace update and a new directory response on
+reload. Both were present in heartbeat-resync-59-01.log.
+
+The 30-minute host rehearsal passed 30,170 exact turns and two restarts.
+Both subsequent nine-minute mixed runs preserved all deliveries and
+receipts. The candidate cut sampled WAL peak by 34.9% but completed 8.5%
+fewer turns. The latency regression is open. See the checkpoint comparison
+in performance.md for revisions, distributions and evidence files.
+
 Community export 67 at 110ed26 passed 749 Rust tests (24 ignored),
 101 offline journeys, 28 independent manifests and 6,887 checksums before
 and after execution (community-67-110ed26.log). This predates heartbeat
