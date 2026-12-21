@@ -15,6 +15,7 @@ import type {
 
 interface SkillSelectionSheetProps {
   visible: boolean;
+  managed: boolean;
   available: readonly string[];
   selection: SkillSelection;
   isSaving: boolean;
@@ -35,6 +36,7 @@ function isSkillSelected(draft: SkillSelection, name: string): boolean {
  */
 export function SkillSelectionSheet({
   visible,
+  managed,
   available,
   selection,
   isSaving,
@@ -86,9 +88,12 @@ export function SkillSelectionSheet({
         if (attempt.confirmationRequired) {
           const confirmed = await confirmDialog({
             title: t("settings.host.skills.removeTitle"),
-            message: t("settings.host.skills.removeMessage", {
-              skills: attempt.confirmationRequired.removals.join(", "),
-            }),
+            message: t(
+              managed
+                ? "settings.host.skills.managedRemoveMessage"
+                : "settings.host.skills.removeMessage",
+              { skills: attempt.confirmationRequired.removals.join(", ") },
+            ),
             confirmLabel: t("settings.host.skills.actions.remove"),
             destructive: true,
           });
@@ -106,7 +111,7 @@ export function SkillSelectionSheet({
         setSaveError(t("settings.host.skills.saveFailed"));
       }
     })();
-  }, [draft, onClose, onSave, t]);
+  }, [draft, managed, onClose, onSave, t]);
 
   const handleDismiss = useCallback(() => {
     if (isSaving) return;
@@ -211,6 +216,7 @@ function SkillRow({
         onValueChange={handleValueChange}
         disabled={disabled}
         accessibilityLabel={name}
+        testID={`skill-selection-choice-${name}`}
       />
     </SettingsRow>
   );

@@ -33,7 +33,7 @@ function formatUpdateMessage(ops: readonly AgentSkillOperation[], t: TFunction):
     .join("\n");
 }
 
-/** Whether the host has Paseo's skills installed in any form, current or not. */
+/** Whether the host has bundled skills installed in any form, current or not. */
 export function areSkillsInstalled(status: AgentSkillsStatus | null): boolean {
   return status !== null && status.state !== "not-installed";
 }
@@ -48,7 +48,7 @@ export function hasSelectedSkills(status: AgentSkillsStatus | null): boolean {
 export function AgentSkillsSection({ serverId }: { serverId: string }) {
   const { t } = useTranslation();
   const skills = useAgentSkills(serverId);
-  const { refresh, connected, supported, reconcile, uninstall } = skills;
+  const { refresh, connected, supported, managed, reconcile, uninstall } = skills;
   useFocusEffect(
     useCallback(() => {
       if (connected && supported) void refresh();
@@ -62,12 +62,15 @@ export function AgentSkillsSection({ serverId }: { serverId: string }) {
     [reconcile, uninstall],
   );
   const docsLink = useMemo(
-    () => ({
-      href: SKILLS_DOCS_URL,
-      label: t("settings.host.skills.docs"),
-      accessibilityLabel: t("settings.host.skills.openDocs"),
-    }),
-    [t],
+    () =>
+      managed
+        ? undefined
+        : {
+            href: SKILLS_DOCS_URL,
+            label: t("settings.host.skills.docs"),
+            accessibilityLabel: t("settings.host.skills.openDocs"),
+          },
+    [managed, t],
   );
 
   if (!connected || !supported) {
@@ -116,7 +119,7 @@ export function AgentSkillsRow({
   disabled?: boolean;
 }) {
   const { t } = useTranslation();
-  const { status, isWorking, reconcile, saveSelection } = skills;
+  const { status, managed, isWorking, reconcile, saveSelection } = skills;
   const [isChoosing, setIsChoosing] = useState(false);
   // Deleting a deselected skill is a choice made in the picker, not an update to offer here.
   const maintenanceOps = useMemo(
@@ -146,9 +149,11 @@ export function AgentSkillsRow({
       <SettingsRow
         label={t("settings.host.skills.title")}
         hint={
-          needsUpdate
-            ? t("settings.host.skills.updateAvailable")
-            : t("settings.host.skills.description")
+          managed
+            ? t("settings.host.skills.managedDescription")
+            : needsUpdate
+              ? t("settings.host.skills.updateAvailable")
+              : t("settings.host.skills.description")
         }
       >
         <View style={styles.controls}>
@@ -165,6 +170,7 @@ export function AgentSkillsRow({
             onPress={handleOpen}
             disabled={disabled || status === null || isWorking}
             accessibilityLabel={t("settings.host.skills.choose")}
+            testID="host-agent-skills-choose"
           />
           <Switch
             value={value}
@@ -174,12 +180,14 @@ export function AgentSkillsRow({
               disabled || status === null || isWorking || (!value && !hasSelectedSkills(status))
             }
             accessibilityLabel={t("settings.host.skills.title")}
+            testID="host-agent-skills-toggle"
           />
         </View>
       </SettingsRow>
       {status ? (
         <SkillSelectionSheet
           visible={isChoosing}
+          managed={managed}
           available={status.available}
           selection={status.selection}
           isSaving={isWorking}

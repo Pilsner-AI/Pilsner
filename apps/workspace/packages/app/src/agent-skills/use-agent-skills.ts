@@ -21,6 +21,7 @@ export function useAgentSkills(serverId: string) {
   const client = useHostRuntimeClient(serverId);
   const connected = useHostRuntimeIsConnected(serverId);
   const supported = useHostFeature(serverId, "skillManagement");
+  const managed = useHostFeature(serverId, "pilsnerManagedSkills");
   const queryKey = useMemo(() => ["host", serverId, "agent-skills"] as const, [serverId]);
   const reportedQueryError = useRef<Error | null>(null);
   const report = useCallback(
@@ -95,12 +96,15 @@ export function useAgentSkills(serverId: string) {
       ),
     [reconcileAsync],
   );
-  // Uninstalling deletes whole skill folders, including anything the user added inside them, so
-  // it always asks first. Declining resolves false, as a failure does.
+  // Let the user confirm removal before asking the host to uninstall.
   const runUninstall = useCallback(async () => {
     const confirmed = await confirmDialog({
       title: t("settings.host.skills.uninstallTitle"),
-      message: t("settings.host.skills.uninstallMessage"),
+      message: t(
+        managed
+          ? "settings.host.skills.managedUninstallMessage"
+          : "settings.host.skills.uninstallMessage",
+      ),
       confirmLabel: t("settings.host.skills.actions.uninstall"),
       destructive: true,
     });
@@ -109,7 +113,7 @@ export function useAgentSkills(serverId: string) {
       (status) => status.state === "not-installed",
       () => false,
     );
-  }, [t, uninstallAsync]);
+  }, [managed, t, uninstallAsync]);
   const saveSelection = useCallback(
     (selection: AgentSkillSelection, confirmedRemovals: readonly string[] = []) =>
       saveAsync({ selection, confirmedRemovals }),
@@ -118,6 +122,7 @@ export function useAgentSkills(serverId: string) {
   return {
     connected,
     supported,
+    managed,
     status: query.data ?? null,
     isLoading: query.isLoading,
     isWorking,

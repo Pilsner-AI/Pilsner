@@ -3478,6 +3478,12 @@ export const ar: TranslationResources = {
         uninstallTitle: "إلغاء تثبيت مهارات Pilsner ؟",
         uninstallMessage:
           "يزيل جميع مهارات تنسيق Pilsner من ~/.agents و~/.claude و~/.codex و~/.gemini/config.",
+        managedDescription:
+          "يثبّت المهارات المرفقة في ~/.agents/skills و~/.claude/skills و~/.gemini/config/skills. تبقى الملفات التي عدّلتها أو أضفتها.",
+        managedUninstallMessage:
+          "هل تريد إلغاء تثبيت مهارات Pilsner المُدارة على هذا المضيف؟ يبقى اختيارك وتبقى الملفات المعدّلة أو غير المُدارة.",
+        managedRemoveMessage:
+          "هل تريد إزالة النسخ المُدارة من {{skills}}؟ تبقى الملفات التي عدّلتها أو أضفتها.",
         choose: "اختيار المهارات",
         chooseAll: "كل المهارات",
         chooseAllHint: "أبقِ جميع المهارات المرفقة مثبتة، بما فيها ما يُضاف لاحقًا.",

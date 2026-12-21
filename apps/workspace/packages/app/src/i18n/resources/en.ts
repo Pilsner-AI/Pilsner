@@ -3595,6 +3595,12 @@ export const en = {
         uninstallTitle: "Uninstall Pilsner skills?",
         uninstallMessage:
           "Removes all Pilsner orchestration skills from ~/.agents, ~/.claude, ~/.codex, and ~/.gemini/config on this host.",
+        managedDescription:
+          "Install bundled skills in ~/.agents/skills, ~/.claude/skills, and ~/.gemini/config/skills. Edited files and files you added are preserved.",
+        managedUninstallMessage:
+          "Uninstall managed Pilsner skills from this host? Your selection and any edited or unowned files are preserved.",
+        managedRemoveMessage:
+          "Remove the managed copies of {{skills}}? Edited files and files you added are preserved.",
         choose: "Choose skills",
         chooseAll: "All skills",
         chooseAllHint: "Keep every bundled skill installed, including ones added later.",

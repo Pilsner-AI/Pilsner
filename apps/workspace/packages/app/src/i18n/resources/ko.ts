@@ -3507,6 +3507,10 @@ export const ko: TranslationResources = {
         uninstallTitle: "Pilsner 스킬을 제거할까요?",
         uninstallMessage:
           "~/.agents, ~/.claude, ~/.codex, ~/.gemini/config에서 모든 Pilsner 오케스트레이션 스킬을 제거합니다.",
+        managedDescription:
+          "번들 스킬을 ~/.agents/skills, ~/.claude/skills 및 ~/.gemini/config/skills에 설치합니다. 수정하거나 추가한 파일은 보존됩니다.",
+        managedUninstallMessage: "이 호스트에서 관리되는 Pilsner 스킬을 제거할까요? 선택과 수정한 파일 또는 관리되지 않는 파일은 보존됩니다.",
+        managedRemoveMessage: "관리되는 {{skills}} 사본을 삭제할까요? 수정하거나 추가한 파일은 보존됩니다.",
         choose: "스킬 선택",
         chooseAll: "모든 스킬",
         chooseAllHint: "나중에 추가되는 항목을 포함하여 모든 번들 스킬을 설치된 상태로 유지합니다.",

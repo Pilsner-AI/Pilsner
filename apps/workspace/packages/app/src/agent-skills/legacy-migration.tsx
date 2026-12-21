@@ -1,9 +1,10 @@
 import { useEffect } from "react";
 import type { AgentSkillSelection } from "@getpaseo/protocol/messages";
-import { getDesktopDaemonStatus, shouldUseDesktopDaemon } from "@/desktop/daemon/desktop-daemon";
 import {
   deleteLegacySkillSelection,
+  getDesktopDaemonStatus,
   readLegacySkillSelection,
+  shouldUseDesktopDaemon,
 } from "@/desktop/daemon/desktop-daemon";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
@@ -28,7 +29,11 @@ export async function migrateLegacyAgentSkillsSelection(
 export function LegacyAgentSkillsMigration() {
   const connectedManagedHosts = useSessionStore((state) =>
     Object.entries(state.sessions)
-      .filter(([, session]) => session.serverInfo?.desktopManaged === true)
+      .filter(
+        ([, session]) =>
+          session.serverInfo?.desktopManaged === true &&
+          session.serverInfo?.features?.pilsnerManagedSkills !== true,
+      )
       .map(([serverId]) => serverId)
       .sort()
       .join(","),
@@ -38,6 +43,8 @@ export function LegacyAgentSkillsMigration() {
     async function migrate(): Promise<void> {
       const status = await getDesktopDaemonStatus();
       if (status.status !== "running" || !status.desktopManaged) return;
+      const features = useSessionStore.getState().sessions[status.serverId]?.serverInfo?.features;
+      if (features?.pilsnerManagedSkills === true) return;
       const client = getHostRuntimeStore().getSnapshot(status.serverId)?.client;
       if (!client) return;
       await migrateLegacyAgentSkillsSelection(client);

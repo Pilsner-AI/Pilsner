@@ -3503,6 +3503,12 @@ export const fr: TranslationResources = {
         uninstallTitle: "Désinstaller les skills Pilsner ?",
         uninstallMessage:
           "Supprime tous les skills d’orchestration Pilsner de ~/.agents, ~/.claude, ~/.codex et ~/.gemini/config sur cet hôte.",
+        managedDescription:
+          "Installe les compétences fournies dans ~/.agents/skills, ~/.claude/skills et ~/.gemini/config/skills. Les fichiers modifiés et ceux que vous avez ajoutés sont conservés.",
+        managedUninstallMessage:
+          "Désinstaller les compétences Pilsner gérées sur cet hôte ? Votre sélection et les fichiers modifiés ou non gérés sont conservés.",
+        managedRemoveMessage:
+          "Supprimer les copies gérées de {{skills}} ? Les fichiers modifiés et ceux que vous avez ajoutés sont conservés.",
         choose: "Choisir les skills",
         chooseAll: "Tous les skills",
         chooseAllHint:

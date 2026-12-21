@@ -3385,6 +3385,10 @@ export const zhCN: TranslationResources = {
         uninstallTitle: "卸载 Pilsner skills？",
         uninstallMessage:
           "会从 ~/.agents、~/.claude、~/.codex、~/.gemini/config 移除所有 Pilsner 编排 skills。",
+        managedDescription:
+          "将内置技能安装到 ~/.agents/skills、~/.claude/skills 和 ~/.gemini/config/skills。已编辑和自行添加的文件会保留。",
+        managedUninstallMessage: "要卸载此主机上由 Pilsner 管理的技能吗？你的选择以及已编辑或不受管理的文件会保留。",
+        managedRemoveMessage: "要移除由 Pilsner 管理的 {{skills}} 副本吗？已编辑和自行添加的文件会保留。",
         choose: "选择 skills",
         chooseAll: "全部 skills",
         chooseAllHint: "保持安装所有内置 skills，包括以后新增的。",

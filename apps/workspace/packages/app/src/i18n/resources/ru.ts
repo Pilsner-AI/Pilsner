@@ -3496,6 +3496,12 @@ export const ru: TranslationResources = {
         uninstallTitle: "Удалить навыки Pilsner?",
         uninstallMessage:
           "Удаляет все навыки оркестрации Pilsner из ~/.agents, ~/.claude, ~/.codex и ~/.gemini/config на этом хосте.",
+        managedDescription:
+          "Устанавливает встроенные навыки в ~/.agents/skills, ~/.claude/skills и ~/.gemini/config/skills. Изменённые и добавленные вами файлы сохраняются.",
+        managedUninstallMessage:
+          "Удалить управляемые навыки Pilsner с этого хоста? Выбранные навыки и изменённые или неуправляемые файлы сохранятся.",
+        managedRemoveMessage:
+          "Удалить управляемые копии {{skills}}? Изменённые и добавленные вами файлы сохранятся.",
         choose: "Выбрать навыки",
         chooseAll: "Все навыки",
         chooseAllHint: "Устанавливать все встроенные навыки, включая добавленные позже.",

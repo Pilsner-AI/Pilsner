@@ -3455,6 +3455,11 @@ export const ja: TranslationResources = {
         uninstallTitle: "Paseoスキルをアンインストールしますか？",
         uninstallMessage:
           "~/.agents、~/.claude、~/.codex、~/.gemini/configからすべてのPaseoオーケストレーションスキルを削除します。",
+        managedDescription:
+          "同梱スキルを ~/.agents/skills、~/.claude/skills、~/.gemini/config/skills にインストールします。編集したファイルや追加したファイルは保持されます。",
+        managedUninstallMessage:
+          "このホストで管理対象の Pilsner スキルをアンインストールしますか？選択内容と、編集済みまたは管理対象外のファイルは保持されます。",
+        managedRemoveMessage: "管理対象の {{skills}} を削除しますか？編集したファイルや追加したファイルは保持されます。",
         choose: "スキルを選択",
         chooseAll: "すべてのスキル",
         chooseAllHint:
