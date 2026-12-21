@@ -32,7 +32,9 @@ def exercise(binary, root, sdk):
                       for name in ("claude", "codex", "copilot", "omp", "opencode", "pi")},
     }
     env = {"HOME": str(root), "PATH": os.defpath, "TMPDIR": str(root), "LANG": "C.UTF-8"}
-    first = "\u00e9" * 6
+    # The bearer subprotocol is an ASCII HTTP token. The rotated password
+    # exercises the UTF-8 upper bound through hello without that subprotocol.
+    first = uuid4().hex[:12]
     second = "\u00e9" * 128
     short = "\u00e9" * 5
     too_long = "\u00e9" * 129

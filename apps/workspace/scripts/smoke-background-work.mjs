@@ -34,6 +34,8 @@ const authKinds = new Set();
 const promptExposures = new Set();
 const subscriptions = [];
 const inventories = [];
+const workspaceUpdates = [];
+let workspaceSnapshots = 0;
 const scheduleTargets = new Map();
 const scheduleRequests = new Map();
 const managementResponses = new Set();
@@ -110,6 +112,10 @@ try {
       if (typeof payload !== "string" || !payload.startsWith("{")) return;
       const frame = JSON.parse(payload);
       const message = frame.message;
+      if (message?.type === "fetch_workspaces_response") workspaceSnapshots++;
+      if (message?.type === "workspace_update" && message.payload.workspace?.id === workspaceId) {
+        workspaceUpdates.push(message.payload.workspace.heartbeatCount);
+      }
       const scheduleRequest = message?.type === "schedule/list/response"
         ? scheduleRequests.get(message.payload.requestId) : undefined;
       if (payload.includes(privatePrompt)) {
@@ -167,8 +173,8 @@ try {
     await page.reload();
     await show(row);
   }
-  const displayedCount = await counts().count();
-  if (displayedCount) assert.match(await counts().first().getAttribute("aria-label") ?? "", /\b1\b/);
+  await counts().first().waitFor({ timeout: 6000 });
+  assert.match(await counts().first().getAttribute("aria-label") ?? "", /\b1\b/);
   check(!(await page.locator("body").innerText()).includes(privatePrompt),
     "Private heartbeat prompt is visible in the agent view");
   const stopControl = page.getByRole("button", { name: /Stop.*Orchard heartbeat fixture/i })
@@ -190,6 +196,8 @@ try {
   await page.goto(agentUrl);
   await show(row);
 
+  await counts().first().waitFor({ timeout: 6000 });
+  const beforeRemoval = workspaceUpdates.length;
   phase = "removing the heartbeat from the local owner CLI";
   assert.deepEqual(cli("rpc", "schedule.tools.delete-heartbeat", JSON.stringify({
     ...heartbeatOwner, scheduleId: job.id,
@@ -200,11 +208,22 @@ try {
   } catch {
     errors.push("The heartbeat track did not update live after CLI deletion");
   }
+  // The sidebar directory and the agent track subscribe independently.
+  await counts().first().waitFor({ state: "hidden", timeout: 6000 });
+  assert.ok(workspaceUpdates.slice(beforeRemoval).includes(0), "Missing live zero-count workspace update");
+  phase = "checking the synchronized sidebar after reload";
+  const beforeReload = workspaceSnapshots;
   await page.reload();
   await agent.waitFor();
+  for (let attempt = 0; attempt < 120 && workspaceSnapshots === beforeReload; attempt++) {
+    await delay(50);
+  }
+  assert.ok(workspaceSnapshots > beforeReload, "Missing workspace synchronization after reload");
+  await sidebar.waitFor();
   await pill.waitFor({ state: "hidden" });
   assert.equal(await row.count(), 0);
-  if (displayedCount) assert.equal(await counts().count(), 0);
+  await counts().first().waitFor({ state: "hidden", timeout: 6000 });
+  assert.equal(await counts().count(), 0);
   assert.deepEqual(pageErrors, []);
   assert.deepEqual([...externalOrigins], []);
   const automaticRequests = [...scheduleRequests.values()].filter(value => !value.management);
@@ -223,7 +242,7 @@ try {
   console.log("PASS: Chromium shows and removes a named heartbeat without exposing prompts or a background-work stop control");
 } catch (error) {
   console.error("Heartbeat browser diagnostics:", {
-    phase, agentId, heartbeatTarget: scheduleTargets.get(heartbeatId),
+    phase, agentId, workspaceSnapshots, workspaceUpdates, heartbeatTarget: scheduleTargets.get(heartbeatId),
     promptExposureTypes: [...promptExposures], inventoryFrames: inventories.length,
     scheduleRequests: [...scheduleRequests.values()], errors,
   });

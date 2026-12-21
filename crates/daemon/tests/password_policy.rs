@@ -29,7 +29,7 @@ impl AccessPolicy for Grant {
             assert!(input.is_null(), "credential request reached policy");
             ensure!(
                 self.0
-                    .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                    .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
                     .is_ok(),
                 "private policy detail"
             );

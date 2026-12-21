@@ -1,3 +1,4 @@
+import { desktopOwner } from "./test-support/desktop-owner.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -48,7 +49,7 @@ const cli = (...args) => JSON.parse(execFileSync(binary, ["--home", home, "--jso
 }));
 const sent = [];
 const received = [];
-let browser, page, ticketsIssued = 0;
+let browser, page;
 function snapshot() {
   return JSON.parse(readFileSync(endpointFile, "utf8"));
 }
@@ -82,34 +83,8 @@ try {
   const context = await browser.newContext({
     viewport: { width: 1680, height: 1000 }, locale: "en-US", serviceWorkers: "block",
   });
-  await context.route("**/*", req =>
-    req.request().url().startsWith(base + "/") ? req.continue() : req.abort());
-  await context.routeWebSocket("**", ws =>
-    ws.url() === "ws://" + endpoint.listen + "/ws" ? ws.connectToServer() : ws.close());
-  await context.exposeBinding("fixtureIssueDesktopTicket", ({ frame, page: source }, target) => {
-    const current = snapshot();
-    if (source !== page || frame !== page.mainFrame() || new URL(frame.url()).origin !== base ||
-        target !== endpoint.listen || current.listen !== target || current.serverId !== endpoint.serverId) {
-      return null;
-    }
-    // The trusted side uses the CLI's owner channel. Only a one-use daemon
-    // ticket is returned to the renderer, just as in the packaged desktop.
-    const { ticket } = cli("rpc", "desktop.ticket", "{}");
-    assert.ok(typeof ticket === "string" && /^pdt1_[a-f0-9]{64}$/.test(ticket), "Expected a one-use desktop ticket");
-    ticketsIssued += 1;
-    return ticket;
-  });
-  await context.addInitScript(({ listen, origin }) => {
-    if (location.origin !== origin || window !== window.top) return;
-    window.__PASEO_INITIAL_DAEMON_CONNECTION__ = { listen };
-    window.pilsnerLocalHost = {
-      current: () => listen,
-      onMove: () => {},
-      ticket: target => window.fixtureIssueDesktopTicket(target),
-    };
-  }, { listen: endpoint.listen, origin: base });
-
-  page = await context.newPage();
+  const owner = await desktopOwner(context, endpoint, snapshot, cli);
+  page = owner.page;
   page.on("websocket", ws => {
     collect(ws, "framesent", sent);
     collect(ws, "framereceived", received);
@@ -165,7 +140,7 @@ try {
   await page.reload();
   await expect(entry).toBeVisible();
   await expectTranscript();
-  assert.ok(ticketsIssued >= 2, "Expected a fresh desktop ticket after reload");
+  assert.ok(owner.ticketCount() >= 2, "Expected a fresh desktop ticket after reload");
 
   const before = sent.length;
   await openPicker();
