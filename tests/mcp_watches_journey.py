@@ -11,6 +11,7 @@ import tempfile
 import time
 from uuid import uuid4
 
+from daemon_password_journey import PasswordWire
 from mcp_fixture import FixtureHost
 from mcp_voice_journey import Wire
 
@@ -119,12 +120,15 @@ def stop(wire, agent, item, error=None):
     assert result["error"] == error, result
 
 
-def monitor(items):
+def monitor(items, *, can_stop=True):
     item, = items
     assert item["id"] == WATCH_ID and item["kind"] == "monitor", item
-    assert item["canStop"] is True and isinstance(item["stopToken"], str) and item["stopToken"], item
     assert datetime.fromisoformat(item["startedAt"]).tzinfo, item
-    assert set(item) == {"id", "kind", "description", "startedAt", "canStop", "stopToken"}, item
+    fields = {"id", "kind", "description", "startedAt"}
+    if can_stop:
+        fields.update(("canStop", "stopToken"))
+        assert item["canStop"] is True and isinstance(item["stopToken"], str) and item["stopToken"], item
+    assert set(item) == fields, item
     for fragment in (PRIVATE_CHECK, PRIVATE_ACTIVITY, SHA, "Pilsner change request update"):
         assert fragment not in json.dumps(item), item
     return item
@@ -143,7 +147,7 @@ def update(wire, subscription, agent):
 
 
 def exercise_inventory(daemon, endpoint, home, config, calls, cli, mcp, change, watches,
-                       context, peer, outside_agent):
+                       context, peer, outside_agent, password):
     agent, workspace = context["agent"], context["workspace"]
     change(state="OPEN", decision="", check="PENDING", check_name=PRIVATE_CHECK,
            activity_pages={}, comments=[], inline=[], reviews=[])
@@ -162,7 +166,8 @@ def exercise_inventory(daemon, endpoint, home, config, calls, cli, mcp, change, 
     with ExitStack() as stack:
         owner = stack.enter_context(connect(endpoint, "watch-owner"))
         observer = stack.enter_context(connect(endpoint, "watch-observer"))
-        owner_id, observer_id = subscribe(owner), subscribe(observer)
+        reader = stack.enter_context(PasswordWire(endpoint["listen"], password))
+        owner_id, observer_id, reader_id = subscribe(owner), subscribe(observer), subscribe(reader)
         assert inventory(owner, agent) == []
         assert inventory(owner, outside_agent) == []
         denied = wire_call(owner, LIST, agentId="agt_fixture_missing")
@@ -172,6 +177,12 @@ def exercise_inventory(daemon, endpoint, home, config, calls, cli, mcp, change, 
         original = monitor(inventory(owner, agent))
         assert update(owner, owner_id, agent) == [original]
         assert update(observer, observer_id, agent) == [original]
+        readonly = monitor(inventory(reader, agent), can_stop=False)
+        assert update(reader, reader_id, agent) == [readonly]
+        assert all(original[key] == value for key, value in readonly.items())
+        stop(reader, agent, original, error=STOP_ERROR)
+        assert inventory(owner, agent) == [original]
+        release(reader, reader_id)
         assert inventory(owner, peer) == [] and inventory(owner, outside_agent) == []
 
         assert mcp(SUB, workspace=workspace, agent=peer)["subscribed"]
@@ -253,10 +264,14 @@ def exercise(binary, root):
     tool = root / "gh"
     tool.write_text(f"#!{sys.executable}\n" + FORGE)
     tool.chmod(0o700)
+    password = "fixture-watch-" + uuid4().hex
+    password_file = home / "password"
+    password_file.touch(mode=0o600)
+    password_file.write_text(password)
     config = home / "config.json"
     provider = Path(__file__).resolve().parents[1] / "crates/providers/tests/provider_fixture.py"
     config.write_text(json.dumps({
-        "listen": "127.0.0.1:0",
+        "listen": "127.0.0.1:0", "passwordFile": str(password_file),
         "providers": {"codex": {"command": sys.executable, "args": [str(provider), "codex"]}},
         "forge": {
             "git": "/usr/bin/git", "gh": str(tool), "allowNetwork": True,
@@ -423,7 +438,7 @@ def exercise(binary, root):
             "workspaceId": outside, "provider": "codex", "model": "fixture/base",
         }))["id"]
         exercise_inventory(daemon, endpoint, home, config, calls, cli, call, change, watches,
-                           context, peer, outside_agent)
+                           context, peer, outside_agent, password)
         assert len(messages(agent)) == 2
 
 
