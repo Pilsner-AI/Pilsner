@@ -39,7 +39,7 @@ export async function directoryContract({
   workspaceId,
 }) {
   const left = await connection(listen, hello);
-  const right = await connection(listen, hello);
+  const right = await connection(listen, hello, { background_agents: true });
   const outside = mkdtempSync(join(tmpdir(), "pilsner-directory-contract-"));
   const prefix = `directory-${randomUUID().slice(0, 8)}`;
   const archivedWorkspaces = new Set();
@@ -203,12 +203,13 @@ export async function directoryContract({
       }).then(agentIds),
       [],
     );
+    const inclusive = { ...agentFilter, includeBackground: true };
     assert.deepEqual(
-      sorted(
-        agentIds(
-          await fetchAgents(right, { ...agentFilter, includeBackground: true }),
-        ),
-      ),
+      sorted(agentIds(await fetchAgents(left, inclusive))),
+      sorted([a.id, b.id, c.id]),
+    );
+    assert.deepEqual(
+      sorted(agentIds(await fetchAgents(right, inclusive))),
       sorted([a.id, b.id, c.id, bgAgent.id]),
     );
 
